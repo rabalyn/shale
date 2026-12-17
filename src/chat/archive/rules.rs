@@ -2,12 +2,12 @@
 //! its notes, and how a deleted message is taken out of one. The core's history purge and holding
 //! window use these rules without naming this module.
 
-use super::{follow, notes};
+use super::{follow, notes, owned};
 use crate::note_rules::NoteRules;
 
 /// The rules of the archive notes of chats (`type: chat-*`).
 pub fn note_rules() -> NoteRules {
-    NoteRules { is_note: |text| notes::kind_of(text).is_some(), redact: follow::redact_text }
+    NoteRules { is_note: |text| notes::kind_of(text).is_some(), redact: follow::redact_text, parts: Some(owned::parts_rule()), blocks: Some(owned::blocks_rule()) }
 }
 
 #[cfg(test)]

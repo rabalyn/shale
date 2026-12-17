@@ -40,6 +40,8 @@ pub enum Icon {
     Mail,
     Social,
     Chat,
+    /// the forge accounts: a branching line (FRG-132)
+    Forge,
     Backlinks,
     Outgoing,
     Outline,
@@ -60,6 +62,24 @@ pub enum Icon {
     Callout(crate::callout::Kind),
 }
 
+/// The search icon: a lens and its handle.
+fn paint_search(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
+    p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
+}
+
+/// The forge icon: a line that forks, the trunk below, two branches above, a dot at each end.
+fn paint_forge(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
+    let (base, left, right) = (cx + Vec2::new(0.0, w * 0.34), cx + Vec2::new(-w * 0.24, -w * 0.3), cx + Vec2::new(w * 0.24, -w * 0.3));
+    let fork = cx + Vec2::new(0.0, w * 0.08);
+    p.line_segment([base, fork], s);
+    p.line_segment([fork, left], s);
+    p.line_segment([fork, right], s);
+    for dot in [base, left, right] {
+        p.circle_filled(dot, w * 0.07, c);
+    }
+}
+
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let s = Stroke::new(1.5, c);
     let cx = r.center();
@@ -70,10 +90,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             let b = Rect::from_center_size(cx + Vec2::new(0.0, 1.0), Vec2::new(w * 0.8, w * 0.6));
             p.add(Shape::closed_line(vec![b.left_top(), b.left_top() + Vec2::new(w * 0.28, 0.0), b.left_top() + Vec2::new(w * 0.36, w * 0.1), b.right_top() + Vec2::new(0.0, w * 0.1), b.right_bottom(), b.left_bottom()], s));
         }
-        Icon::Search => {
-            p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
-            p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
-        }
+        Icon::Search => paint_search(p, cx, w, s),
         Icon::Graph => {
             let a = cx + Vec2::new(-w * 0.3, w * 0.2);
             let b = cx + Vec2::new(w * 0.3, w * 0.25);
@@ -285,6 +302,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.circle_filled(cx + Vec2::new(w * dx, -w * 0.04), w * 0.04, c);
             }
         }
+        Icon::Forge => paint_forge(p, cx, w, s, c),
         Icon::Social => {
             // a speech bubble with two lines of text
             let b = Rect::from_center_size(cx - Vec2::new(0.0, w * 0.07), Vec2::new(w * 0.8, w * 0.56));
@@ -1088,10 +1106,13 @@ impl ShaleApp {
                 let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
                 let week_monday = self.cfg.calendar.week_starts_monday;
                 let types = self.settings_note_types(ui.ctx());
+                let prefixes = self.cfg.search.prefixes();
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        let click =
-                            self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), v.index_epoch()));
+                        let worker = &mut self.search_worker;
+                        let click = self.graphs.split(&id).and_then(|(g, roster)| {
+                            g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), crate::graph::Env { epoch: v.index_epoch(), worker })
+                        });
                         if let Some(c) = click {
                             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }

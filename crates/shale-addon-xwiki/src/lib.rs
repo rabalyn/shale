@@ -6,7 +6,8 @@
 //! - [`writer`] writes a note's tree as XWiki 2.1 (the crate carries no Markdown parser), [`layout`] the five office layouts around it.
 //! - [`names`] makes the nested pages of the folders, [`address`] is the target as names and the split of a pasted page address (pure text).
 //! - [`config`] reads the sink's settings, [`plan`] works out every page and attachment from the plan entries, reading only.
-//! - [`client`] makes the REST calls as `http/request`s of the host; [`push`] decides per page and keeps the state, [`status`] the states of the notes for the
+//! - [`client`] makes the REST calls as `http/request`s of the host (and the browser's form posts of the one-version save); [`one_version`] saves a page and its
+//!   files as one version (XWIKI-172, [`multipart`] makes the upload body, [`moment`] reads a page's date); [`push`] decides per page and keeps the state, [`status`] the states of the notes for the
 //!   file list, [`export`] writes the pages as files (the mode `files`), [`result`] says how it ended.
 //! - [`sink`] is the two requests of the sink point, [`server`] the helper's side of the protocol on the add-on SDK (`shale-addon-sdk`: the request loop, the
 //!   host calls, the retry waits); the binary `shale-source-xwiki` only serves it on stdio.
@@ -22,7 +23,10 @@ pub mod export;
 pub mod fake_host;
 pub mod files;
 pub mod layout;
+pub mod moment;
+pub mod multipart;
 pub mod names;
+pub mod one_version;
 pub mod plan;
 pub mod push;
 pub mod result;
@@ -40,6 +44,8 @@ mod client_tests;
 mod files_tests;
 #[cfg(test)]
 mod names_tests;
+#[cfg(test)]
+mod one_version_tests;
 #[cfg(test)]
 mod plan_tests;
 #[cfg(test)]

@@ -18,13 +18,22 @@ pub const MAX_DEPTH: usize = 3;
 
 /// `text`, the text of the note `rel`, with each embedded note written out. The same text when there is none.
 pub fn expand<'a>(vault: &Vault, rel: &Path, text: &'a str) -> Cow<'a, str> {
-    // the query blocks first: the notes they match are written out where they stand (QUERY-037)
-    let blocks = crate::query_block::export::expand(vault, rel, text);
-    let embedded = expand_embeds(vault, rel, &blocks);
-    if let Cow::Owned(s) = embedded {
-        return Cow::Owned(s);
+    // **first of all** the check line and the person's versions of the host note go (OWN-020): nothing below reads a picture address, an embed or a heading of a block
+    let own = super::export_prep::private_out(text, &crate::vault::rel_to_string(rel));
+    let base: &str = &own;
+    // the query blocks: the notes they match are written out where they stand (QUERY-037)
+    let blocks = crate::query_block::export::expand(vault, rel, base);
+    let done: Option<String> = match expand_embeds(vault, rel, &blocks) {
+        Cow::Owned(s) => Some(s),
+        Cow::Borrowed(_) => match blocks {
+            Cow::Owned(s) => Some(s),
+            Cow::Borrowed(_) => None,
+        },
+    };
+    match (done, own) {
+        (Some(s), _) | (None, Cow::Owned(s)) => Cow::Owned(s),
+        (None, Cow::Borrowed(_)) => Cow::Borrowed(text),
     }
-    blocks
 }
 
 /// `text` with every picture and PDF embed whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
@@ -123,8 +132,9 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>) -> Optio
     if open.len() > MAX_DEPTH {
         return Some(format!("*“{label}” is nested too deep*"));
     }
-    let text = vault.notes.get(&rel).map(|n| n.text.as_str()).unwrap_or_default();
-    let Some(shown) = transclusion::excerpt(text, part) else {
+    // the embedded note without its versions of the person's, before a heading or a block is cut out of it (OWN-020)
+    let text = super::export_prep::note_text(vault, &rel);
+    let Some(shown) = transclusion::excerpt(&text, part) else {
         let what = if part.is_some_and(|p| p.trim_start().starts_with('^')) { "block" } else { "heading" };
         return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
     };

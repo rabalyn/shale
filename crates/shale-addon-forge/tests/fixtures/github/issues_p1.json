@@ -1,0 +1,1109 @@
+[
+ {
+  "number": 155,
+  "title": "Feature 5: Folder sidebar sync token",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:17Z",
+  "updated_at": "2026-12-14T15:40:17Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/pull/155",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Issue link search table issue commit folder sandbox folder sidebar table graph table layout tree search sync pane table render vault helper table issue index search protocol render.\n\nToken comment folder comment image commit table protocol label vault render vault cache issue.\n\nComment table index cache sync link table index pane label vault sync token index branch issue label branch render graph tree comment index sync token pane render.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null,
+  "pull_request": {
+   "url": "https://api.github.com/repos/labowner/forge-lab/pulls/155"
+  },
+  "draft": false
+ },
+ {
+  "number": 154,
+  "title": "Feature 4: Image folder image index",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:15Z",
+  "updated_at": "2026-12-14T15:40:15Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/pull/154",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Branch protocol protocol search search render pane branch tree protocol table helper graph comment table commit index sandbox cache tree keyring render sidebar commit sync token helper search render sandbox pane pane folder sync layout issue helper render.\n\nKeyring helper vault protocol render tree keyring table tree editor image editor commit keyring render render folder branch token editor table issue tree table index tree note vault graph render label.\n\nSync render keyring sidebar branch tree search vault note keyring link sandbox tree search commit graph sidebar issue sync token link table",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null,
+  "pull_request": {
+   "url": "https://api.github.com/repos/labowner/forge-lab/pulls/154"
+  },
+  "draft": false
+ },
+ {
+  "number": 153,
+  "title": "Feature 3: Commit sync layout table",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:13Z",
+  "updated_at": "2026-12-14T15:40:13Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/pull/153",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Sandbox render protocol image pane folder render index cache sync image vault render index comment render helper keyring layout comment render search markdown cache layout editor.\n\nLayout sandbox image comment layout note token label image folder.\n\nRender search commit commit sidebar protocol branch note search label commit folder editor note sidebar markdown note render.\n\nProtocol commit note markdown layout graph sidebar table pane pane issue render index editor render.\n\nIssue sandbox note sidebar image protocol link commit note editor table render link search index search image token protoc",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null,
+  "pull_request": {
+   "url": "https://api.github.com/repos/labowner/forge-lab/pulls/153"
+  },
+  "draft": false
+ },
+ {
+  "number": 152,
+  "title": "Feature 2: Helper render markdown keyring",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:10Z",
+  "updated_at": "2026-12-14T15:40:10Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/pull/152",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Token sync image image pane branch vault render index link render sidebar sync protocol search sync issue image helper search editor note token cache note search tree.\n\nVault note markdown search table search index table layout layout protocol label note pane sync table index vault protocol comment image render search vault.\n\nProtocol comment vault label sandbox sync graph note editor render tree link sandbox image layout keyring label cache pane label graph layout render sidebar table graph protocol render index cache table render link.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null,
+  "pull_request": {
+   "url": "https://api.github.com/repos/labowner/forge-lab/pulls/152"
+  },
+  "draft": false
+ },
+ {
+  "number": 151,
+  "title": "Feature 1: Index image commit issue",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:08Z",
+  "updated_at": "2026-12-14T15:40:08Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/pull/151",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Sync layout sidebar tree folder sync graph search link protocol index label sync note graph label render editor issue commit.\n\nPane sandbox commit index issue graph sidebar search sidebar sidebar.\n\nIssue index link sandbox pane keyring graph protocol branch markdown keyring layout sandbox note label image table.\n\nSearch cache sidebar branch keyring cache commit markdown folder vault index keyring markdown issue commit token markdown sync protocol table render graph search keyring issue table image issue image cache folder helper editor table sidebar table.\n\nComment layout comment sidebar searc",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null,
+  "pull_request": {
+   "url": "https://api.github.com/repos/labowner/forge-lab/pulls/151"
+  },
+  "draft": false
+ },
+ {
+  "number": 150,
+  "title": "Issue 150: Graph search graph pane folder sandbox protocol",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:04Z",
+  "updated_at": "2026-12-14T15:40:06Z",
+  "closed_at": "2026-12-14T15:40:06Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/150",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Render graph image note table protocol commit issue comment keyring image index label commit sync keyring markdown layout comment render comment render sandbox sync folder search markdown comment protocol editor.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 149,
+  "title": "Issue 149: Sidebar vault commit comment pane",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:02Z",
+  "updated_at": "2026-12-14T15:40:02Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/149",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Markdown helper tree helper note sandbox table token editor table cache comment commit table protocol comment sandbox graph layout sidebar commit sidebar vault.\n\nVault label index layout sync vault render note link keyring graph search tree label folder comment folder sidebar markdown render search render render folder issue issue vault label image protocol branch layout vault.\n\nLabel render pane folder image label search layout sandbox markdown vault label editor cache graph render render cache markdown keyring label editor table index search branch commit vault helper comment commit render.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 148,
+  "title": "Issue 148: Search index helper commit link sandbox tree",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:40:00Z",
+  "updated_at": "2026-12-14T15:40:00Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/148",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Commit tree sandbox issue link keyring token image protocol index graph comment cache search link cache markdown commit markdown label table sidebar sidebar label comment note.\n\nMarkdown image editor markdown pane pane folder sidebar sync cache index search label search protocol vault graph sidebar table issue image render image.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 147,
+  "title": "Issue 147: Sidebar graph cache commit note sidebar search render",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:57Z",
+  "updated_at": "2026-12-14T15:39:58Z",
+  "closed_at": "2026-12-14T15:39:58Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/147",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Link markdown layout render render token branch helper render tree tree token tree helper commit comment.\n\nIssue graph protocol issue note commit keyring comment markdown note helper keyring tree note vault sandbox tree cache label render search sidebar sidebar sync render sandbox tree pane pane cache cache helper image tree branch render branch.\n\nGraph link keyring layout label note layout issue note image table note graph table comment tree image pane comment render sync vault protocol protocol token index index index render sandbox.\n\nSearch sidebar graph render keyring commit markdown index",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 146,
+  "title": "Issue 146: Folder vault vault render",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:55Z",
+  "updated_at": "2026-12-14T15:39:55Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/146",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Label render pane editor table protocol tree image editor label commit folder token editor cache markdown tree sync index protocol note keyring editor sidebar cache search sidebar cache label note link sync issue commit keyring issue.\n\nSidebar link keyring graph sync commit index sidebar sandbox image.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 145,
+  "title": "Issue 145: Commit sidebar editor index branch vault label graph",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:53Z",
+  "updated_at": "2026-12-14T15:39:53Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/145",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Note index protocol render label sidebar graph cache token protocol image sandbox tree helper commit tree.\n\nGraph image sandbox branch cache layout editor pane helper graph editor cache token helper sidebar markdown editor keyring vault editor search table search sync sandbox render search folder.\n\nRender layout note helper graph comment branch folder editor keyring sandbox tree branch vault link commit search tree comment sidebar table note.\n\nSandbox tree markdown keyring image keyring comment sidebar link comment image render commit image commit graph markdown table issue sidebar branch help",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 144,
+  "title": "Issue 144: Sandbox protocol sandbox label",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:49Z",
+  "updated_at": "2026-12-14T15:39:51Z",
+  "closed_at": "2026-12-14T15:39:51Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/144",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Keyring issue branch render cache keyring sync layout keyring note link protocol token cache search.\n\nMarkdown vault sandbox protocol table markdown helper branch table sidebar table.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 143,
+  "title": "Issue 143: Search note render table render sidebar image",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:48Z",
+  "updated_at": "2026-12-14T15:39:48Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/143",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Tree render issue cache issue vault pane comment note table link keyring comment commit token.\n\nSync sidebar graph keyring branch note layout tree issue render cache label sync vault label issue tree sync cache issue cache branch image sync commit protocol tree commit tree graph tree.\n\nMarkdown tree index branch markdown render tree pane index table link table layout table keyring.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![screenshot](https://example.invalid/img143.png) and a [link](https://example.invalid/143)",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 142,
+  "title": "Issue 142: Token tree protocol branch cache sync",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:46Z",
+  "updated_at": "2026-12-14T15:39:46Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/142",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Helper sync render image index note token issue comment note graph sync render search branch commit protocol sidebar sync note token render sidebar keyring branch.\n\nCommit render render render sandbox pane layout branch layout sidebar folder cache render commit image branch index note token search token graph sidebar sidebar commit pane editor image sidebar sidebar branch.\n\nIssue cache helper token editor helper render sidebar note index issue commit table cache commit cache pane vault label table render keyring note index cache commit render render layout sandbox protocol markdown branch rend",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 141,
+  "title": "Issue 141: Pane helper keyring sidebar note render label",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:42Z",
+  "updated_at": "2026-12-14T15:39:44Z",
+  "closed_at": "2026-12-14T15:39:44Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/141",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Folder sidebar editor layout folder sync graph label markdown branch commit sync note search index editor tree sandbox layout render label sync link comment render sandbox cache.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 140,
+  "title": "Issue 140: Search sandbox layout comment graph issue tree pane",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:41Z",
+  "updated_at": "2026-12-14T15:39:41Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/140",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Pane search sandbox editor token folder cache graph pane comment table render pane tree commit graph graph note editor tree folder keyring branch table note layout comment sidebar layout editor commit helper render editor label render keyring search keyring link.\n\nLayout protocol note markdown folder editor label sync helper pane tree branch issue table cache pane keyring comment tree markdown editor editor commit link keyring token note commit keyring comment keyring note render note folder link pane link search token.\n\nTable search vault vault cache sandbox protocol graph index render tree m",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 139,
+  "title": "Issue 139: Folder folder image label sync",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:39Z",
+  "updated_at": "2026-12-14T15:39:39Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/139",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Sync comment search folder keyring folder markdown index token render branch render sync comment folder token.\n\nPane tree folder markdown search commit label folder index sync tree tree keyring markdown folder render table layout markdown keyring pane.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 138,
+  "title": "Issue 138: Helper editor layout protocol editor",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:35Z",
+  "updated_at": "2026-12-14T15:39:37Z",
+  "closed_at": "2026-12-14T15:39:37Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/138",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Editor vault image cache search link issue sync graph note graph image sandbox tree token commit protocol issue issue folder markdown tree folder image issue.\n\nSearch render graph note search folder pane folder commit search graph pane label markdown search render tree comment vault folder branch folder render token token protocol sync editor note table render layout commit keyring search.\n\nTree tree sidebar vault image table render branch render branch keyring note keyring render label keyring sandbox keyring token layout render vault folder table.\n\nFolder label vault link note branch link la",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 137,
+  "title": "Issue 137: Folder index tree pane branch issue",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:33Z",
+  "updated_at": "2026-12-14T15:39:33Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/137",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Commit sidebar folder sync pane folder table label helper graph table commit search markdown editor graph sidebar markdown link token vault folder vault sidebar note label table index markdown editor commit protocol protocol comment issue.\n\nKeyring link label token tree issue protocol render render branch render keyring label search branch keyring comment editor note sandbox note sandbox graph branch token image keyring layout sandbox.\n\nMarkdown folder folder sync pane commit tree keyring commit link helper render comment folder render render image layout cache commit render graph table search",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 136,
+  "title": "Issue 136: Markdown comment layout",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "security",
+    "color": "b60205"
+   },
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:32Z",
+  "updated_at": "2026-12-14T15:39:32Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/136",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Render protocol cache sync tree label search issue editor index keyring folder token note markdown issue index graph sidebar label.\n\nSidebar editor render image commit render tree sync render comment sync branch table pane branch issue sandbox index graph issue pane graph cache.\n\nLabel render keyring protocol protocol branch issue layout token graph note image helper pane token token branch token helper token vault label markdown link protocol markdown index search.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 135,
+  "title": "Issue 135: Image label token label",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:28Z",
+  "updated_at": "2026-12-14T15:39:30Z",
+  "closed_at": "2026-12-14T15:39:30Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/135",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Token link folder keyring search label markdown tree link markdown.\n\nIndex token layout sidebar markdown render render graph index commit render commit branch keyring label.\n\nKeyring graph token markdown keyring keyring keyring vault sidebar cache layout link comment image sync tree pane index protocol markdown graph vault commit.\n\nTree image table sandbox folder index search image layout note helper layout issue keyring editor comment layout token sandbox.\n\nBranch cache issue issue graph graph issue folder token markdown keyring issue sidebar note folder keyring layout cache issue cache.\n\nGra",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 134,
+  "title": "Issue 134: Image branch image keyring comment branch",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:26Z",
+  "updated_at": "2026-12-14T15:39:26Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/134",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Cache tree helper cache sidebar graph graph index sidebar helper markdown note link image helper render comment table link tree protocol sandbox editor image folder issue render index tree editor helper pane pane protocol.\n\nLayout cache protocol layout protocol folder editor branch sidebar protocol keyring keyring helper render issue token vault editor table.\n\nProtocol token markdown keyring folder sandbox label label note editor link markdown cache layout keyring folder layout sidebar branch label.\n\nBranch vault editor image index label layout token layout note note helper image markdown rend",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 133,
+  "title": "Issue 133: Pane keyring table vault label editor",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "security",
+    "color": "b60205"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:25Z",
+  "updated_at": "2026-12-14T15:39:25Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/133",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Render image layout issue layout folder sidebar issue markdown vault vault label label label render issue render.\n\nFolder label markdown index folder image render index image render issue token sync table sync vault.\n\nRender pane comment layout markdown keyring keyring issue search comment token index image sync render pane markdown tree vault pane commit label folder label index cache keyring pane render vault graph commit helper index search graph table sync.\n\nGraph keyring folder table branch sync issue tree markdown token vault commit sandbox table.\n\nLink protocol label layout helper sandb",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 132,
+  "title": "Issue 132: Folder image image branch",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:21Z",
+  "updated_at": "2026-12-14T15:39:23Z",
+  "closed_at": "2026-12-14T15:39:23Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/132",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Render commit graph render graph label tree comment tree link protocol branch render pane render vault note graph layout helper graph render sync editor issue comment sidebar render protocol comment commit render note markdown.\n\nRender render keyring protocol graph keyring render link table protocol protocol pane render helper.\n\nKeyring sandbox render protocol tree sidebar token sidebar label render index comment sandbox link sync sync tree commit render render vault note helper index issue sync folder folder tree helper label keyring.\n\nEditor sync keyring helper layout table search comment to",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 131,
+  "title": "Issue 131: Branch helper sidebar",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:19Z",
+  "updated_at": "2026-12-14T15:39:19Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/131",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Sync protocol issue protocol layout issue branch tree commit search comment search issue comment.\n\nRender search comment layout render comment index pane link sandbox image render vault vault search protocol commit issue protocol link token markdown image helper commit table keyring sync note pane markdown note.\n\nMarkdown commit index markdown token vault note comment comment markdown search pane image image cache issue comment issue tree helper comment comment link markdown index search sync image link protocol tree editor editor.\n\nSandbox folder issue editor render search sidebar editor rend",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 130,
+  "title": "Issue 130: Keyring tree sandbox sync issue sidebar keyring image",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:18Z",
+  "updated_at": "2026-12-14T15:39:18Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/130",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Editor table search helper issue commit markdown search sandbox branch image link table issue vault render sidebar markdown link sidebar index label cache branch keyring sandbox folder tree pane.\n\nGraph label sidebar render link token render protocol keyring search table sidebar table layout issue label markdown vault issue note comment render table sync issue issue protocol commit branch.\n\nImage label commit commit comment render search pane keyring search issue sidebar markdown token label commit helper helper editor folder.\n\nLink sandbox commit tree table editor pane comment editor render p",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 129,
+  "title": "Issue 129: Branch sandbox image",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:14Z",
+  "updated_at": "2026-12-14T15:39:16Z",
+  "closed_at": "2026-12-14T15:39:16Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/129",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Pane commit vault protocol helper branch layout token markdown folder render.\n\nVault markdown pane keyring label commit protocol issue table markdown branch keyring editor issue layout branch commit sandbox cache label token link link markdown sidebar issue folder helper tree.\n\nLink layout link sync sidebar image issue branch cache protocol index helper.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 128,
+  "title": "Issue 128: Label search sync label",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:12Z",
+  "updated_at": "2026-12-14T15:39:12Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/128",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Link commit sidebar commit folder sidebar issue keyring tree commit graph tree protocol helper table helper token cache folder sync comment editor image search label.\n\nGraph helper token comment render issue index tree table table branch branch layout.\n\nCache editor layout note markdown vault protocol render protocol pane pane issue issue note sidebar graph markdown pane token search index tree keyring vault sync folder image sidebar link table image helper comment.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 127,
+  "title": "Issue 127: Graph search table issue table index comment sidebar",
+  "state": "open",
+  "state_reason": null,
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:11Z",
+  "updated_at": "2026-12-14T15:39:11Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/127",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Tree render label keyring commit cache sandbox sync pane token helper keyring sandbox issue vault table commit sandbox label sync cache note sidebar cache branch search index helper protocol cache link comment table.\n\nKeyring markdown graph render sandbox render protocol cache cache cache folder keyring tree keyring protocol comment folder comment sync vault note vault sync editor table helper index link token issue protocol.\n\nSync search note token tree graph comment sidebar note pane.",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 126,
+  "title": "Issue 126: Graph index pane",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:39:07Z",
+  "updated_at": "2026-12-14T15:39:09Z",
+  "closed_at": "2026-12-14T15:39:09Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/126",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Pane pane helper layout note issue layout note layout graph render sync protocol index graph markdown search sync helper image label image layout editor sandbox markdown graph branch issue tree comment sidebar editor layout helper.\n\n```rust\nfn main() {\n    println!(\"issue 126\");\n}\n```",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ }
+]

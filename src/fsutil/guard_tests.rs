@@ -175,10 +175,36 @@ fn word_at(m: &[char], mut k: usize) -> (String, usize) {
     (m[s..k].iter().collect(), k)
 }
 
+/// If a macro call starts at `k` (`name!`, `a::b::name!`), its opening bracket: `{`, `(` or `[`.
+fn macro_call_bracket(m: &[char], mut k: usize) -> Option<char> {
+    loop {
+        let (w, after) = word_at(m, k);
+        if w.is_empty() {
+            return None;
+        }
+        k = after;
+        while k < m.len() && m[k].is_whitespace() {
+            k += 1;
+        }
+        if m.get(k) == Some(&':') && m.get(k + 1) == Some(&':') {
+            k += 2;
+        } else if m.get(k) == Some(&'!') {
+            k += 1;
+            while k < m.len() && m[k].is_whitespace() {
+                k += 1;
+            }
+            return m.get(k).copied().filter(|c| matches!(c, '{' | '(' | '['));
+        } else {
+            return None;
+        }
+    }
+}
+
 /// The end (exclusive) of the item, field, variant or statement that starts at `start` in masked
 /// text: after the `;` that ends it, after the `}` that closes its block when it is a block item
 /// (`fn`, `mod`, `impl`, `struct`, `enum`, `trait`, `union`, `macro_rules`, a bare block, `if`, `match`,
-/// `for`, `while`, `loop`), after a `,` that ends a field or a variant, or before the closing bracket of
+/// `for`, `while`, `loop`) or a macro call with braces (`thread_local! { … }`, also with a path), after the `;` of a
+/// macro call with `(…)` or `[…]`, after a `,` that ends a field or a variant, or before the closing bracket of
 /// what contains it (the last field). The ends lean towards **less** skipped: an `if … else`, which ends at
 /// the first block, leaves its `else` in view.
 pub(super) fn item_end(m: &[char], start: usize) -> usize {
@@ -238,7 +264,16 @@ pub(super) fn item_end(m: &[char], start: usize) -> usize {
                 plain_decl = true;
                 break;
             }
-            _ => break,
+            _ => {
+                // a macro call, also with a path (`std::thread_local! { … }`): braces end it at the closing brace,
+                // `(…)` and `[…]` at the `;` after them (#1418)
+                match macro_call_bracket(m, k) {
+                    Some('{') => block_item = true,
+                    Some(_) => plain_decl = true,
+                    None => {}
+                }
+                break;
+            }
         }
     }
     let mut depth = 0i32;
@@ -563,6 +598,31 @@ mod tests {
 
     // spec: DATA-010
     #[test]
+    fn data_010_a_test_only_macro_call_ends_where_it_ends() {
+        // #1418: a macro call with braces was no block item, so it ran on to the next `;` or `,` outside a
+        // bracket, and the code in between was never looked at
+        let plain = format!("#[cfg(test)]\nthread_local! {{\n    static A: u8 = 1;\n}}\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &plain), vec![6], "a macro with braces ends at its closing brace (line 6 is lost without the fix)");
+        let path = format!("#[cfg(test)]\nstd::thread_local! {{\n    static A: u8 = 1;\n}}\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &path), vec![6], "also with a path (line 6 is lost without the fix)");
+        let spaced = format!("#[cfg(test)]\na::b::m !\n{{\n    x\n}}\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &spaced), vec![7], "white space around the `!` does not matter (line 7 is lost without the fix)");
+        let paren = format!("#[cfg(test)]\nfn_like!(a, b);\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &paren), vec![4], "a macro with parentheses ends at its semicolon");
+        let paren_stmt = format!("fn real() {{\n    #[cfg(test)]\n    m!(a);\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &paren_stmt), vec![4], "a statement macro ends at its semicolon");
+        let square = format!("#[cfg(test)]\nstd::m![1, 2];\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &square), vec![4], "a macro with brackets ends at its semicolon");
+        let rules = format!("#[cfg(test)]\nmacro_rules! m {{\n    () => {{ 1 }};\n}}\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &rules), vec![6], "`macro_rules!` keeps ending at its closing brace");
+        let inside = format!("#[cfg(test)]\nm! {{\n{CALL}}}\nfn real() {{\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &inside), vec![6], "a call inside the skipped macro is skipped, the one after it is not");
+        let not_a_macro = format!("fn real(a: u8, b: u8) {{\n    #[cfg(test)]\n    a != b;\n{CALL}}}\n");
+        assert_eq!(lines("a.rs", &not_a_macro), vec![4], "`!=` is no macro call");
+    }
+
+    // spec: DATA-010
+    #[test]
     fn data_010_all_test_conditions_count_and_others_do_not() {
         let all = format!("#[cfg(all(test, unix))]\nfn a() {{\n{CALL}}}\n");
         assert!(lines("a.rs", &all).is_empty());
@@ -621,6 +681,10 @@ mod tests {
         assert_eq!(end_of(t, "enum"), "enum E { A, B }".chars().count());
         let t = "x: u8, y";
         assert_eq!(end_of(t, "x:"), "x: u8,".chars().count());
+        let t = "std::thread_local! { static A: u8 = 1; } y";
+        assert_eq!(end_of(t, "std"), "std::thread_local! { static A: u8 = 1; }".chars().count());
+        let t = "m![1, 2]; y";
+        assert_eq!(end_of(t, "m!"), "m![1, 2];".chars().count());
         let t = "{ a; b } y";
         assert_eq!(end_of(t, "{"), "{ a; b }".chars().count());
     }

@@ -134,3 +134,68 @@ fn tpl_062_the_properties_are_those_of_the_known_sinks_each_once() {
     set_known(vec![]);
     assert!(properties().is_empty());
 }
+
+// ----- another program saves the new note between its making and the hook (DATA-003, XWIKI-148, #1432) -----
+
+#[cfg(unix)]
+mod race {
+    use super::*;
+    use crate::vault::race_tests::{saves, their_moments, Theirs};
+
+    const MADE: &str = "---\ntitle: T\n---\nbody\n";
+
+    // spec: XWIKI-148, DATA-003
+    #[test]
+    fn xwiki_148_a_new_note_that_another_program_saves_before_the_hook_replaces_it_keeps_that_text_and_gets_the_property() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for plain in [false, true] {
+            let dir = vault_with_home(&format!("new-note-race-{plain}"), "Work");
+            std::fs::create_dir_all(dir.join("Work")).unwrap();
+            if !plain && !shale_fsio::exchange_supported(&dir.join("Work")) {
+                continue;
+            }
+            // (plain: the note is made first, which is the first read-back; the replace of the hook is the second)
+            // the break: in `mark_note` replace the `replace_file_bytes(...)` call by `fsutil::write_atomic_in(root, file, new.as_bytes())?` (the unchecked write): their text is overwritten
+            let armed = their_moments(&dir.join("Work/A.md"), &[saves("---\ntitle: T\n---\nbody typed meanwhile\n")], plain, 1);
+            let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+            drop(armed);
+            assert_eq!(rel, Path::new("Work/A.md"));
+            assert_eq!(read(&dir, &rel), "---\ntitle: T\nwiki: true\n---\nbody typed meanwhile\n", "their text, with the property, plain {plain}");
+        }
+    }
+
+    // spec: XWIKI-148, DATA-003
+    #[test]
+    fn xwiki_148_a_new_note_that_is_saved_at_every_try_is_left_as_that_program_saved_it_and_is_not_removed() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = vault_with_home("new-note-race-tries", "Work");
+        std::fs::create_dir_all(dir.join("Work")).unwrap();
+        if !shale_fsio::exchange_supported(&dir.join("Work")) {
+            return;
+        }
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!("---\ntitle: T\n---\nsaved {i}\n"))).collect();
+        // the break: in `mark_note` read `for _ in 0..1` (the last text is not theirs), or remove the note when the hook fails
+        let armed = their_moments(&dir.join("Work/A.md"), &theirs, false, 0);
+        let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+        drop(armed);
+        assert_eq!(read(&dir, &rel), format!("---\ntitle: T\n---\nsaved {}\n", crate::vault::NOTE_TRIES - 1), "the note stays, as saved");
+    }
+
+    // spec: XWIKI-148, DATA-003
+    #[test]
+    fn xwiki_148_a_new_note_that_another_program_deletes_before_the_hook_replaces_it_is_not_made_again() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for plain in [false, true] {
+            let dir = vault_with_home(&format!("new-note-race-gone-{plain}"), "Work");
+            std::fs::create_dir_all(dir.join("Work")).unwrap();
+            if !plain && !shale_fsio::exchange_supported(&dir.join("Work")) {
+                continue;
+            }
+            // the break: in `mark_note` answer the `NotFound` of the replace with the unchecked write: the deleted note is back
+            let armed = their_moments(&dir.join("Work/A.md"), &[None], plain, 1);
+            let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+            drop(armed);
+            assert!(!dir.join(&rel).exists(), "plain {plain}");
+        }
+    }
+}

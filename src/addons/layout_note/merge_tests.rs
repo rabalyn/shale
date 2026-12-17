@@ -2,13 +2,18 @@
 //! did not have as such (a list merged by union, a prefix list, an absent key, a late key, the count and frozen keys), the
 //! cases in which the generic merge differs from `zammad/note.rs` on purpose, and the fingerprint.
 
-use super::hash::{edited, fingerprint, owned_text};
+use super::hash::{fingerprint, owned_text};
 use super::merge::{merge, plan, Options};
 use super::parse::Existing;
 use super::section::Resolved;
 use super::zammad_fixture::{sample, section};
 use super::zammad_layout;
-use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal};
+use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal, NoteLayout};
+
+/// The legacy hash of the note does not match its owned text (what `hash::edited` told before the check values of OWN-001; the legacy hash is now only a proof, OWN-017).
+fn edited(layout: &NoteLayout, e: &Existing) -> bool {
+    e.hash.as_deref() != Some(fingerprint(&owned_text(layout, e)).as_str())
+}
 
 fn key(k: &str, v: KeyValue) -> LayoutKey {
     LayoutKey { key: k.into(), value: v }
@@ -82,7 +87,7 @@ fn ext_111_a_leading_union_key_writes_the_new_values_first_then_the_old_ones_onc
     let first = go(&contact(&["julia@acme.example"]), None);
     assert!(first.text.contains("emails: [julia@acme.example]\n"), "{}", first.text);
     assert!(!first.text.contains("zammad-hash"), "a family with no hash key has no fingerprint: {}", first.text);
-    assert!(!first.edited);
+    assert!(!first.copy && first.blocks == 0);
     // the person added an address by hand (no `@`-filter), and the current address is now another one
     let by_hand = first.text.replace("emails: [julia@acme.example]", "emails: [julia@acme.example, work, Old@Acme.example]");
     let second = go(&contact(&["new@acme.example", "JULIA@acme.example"]), Some(&by_hand));
@@ -90,13 +95,14 @@ fn ext_111_a_leading_union_key_writes_the_new_values_first_then_the_old_ones_onc
     // the same proposal again is the same text, and an edit of an owned key is no conflict
     assert_eq!(go(&contact(&["new@acme.example", "JULIA@acme.example"]), Some(&second.text)).text, second.text);
     let edited = second.text.replace("name: Julia Agent", "name: Julia A.");
-    assert!(!go(&contact(&["x@acme.example"]), Some(&edited)).edited, "no hash key: replaced at every update, no copy");
+    let after = go(&contact(&["x@acme.example"]), Some(&edited));
+    assert!(!after.copy && after.blocks == 0 && after.text.contains("name: Julia A."), "the source says nothing new about the name: the person's value stays and nothing is copied (OWN-009 a)");
     // nothing to say and nothing known: the key is left out
     assert!(!go(&contact(&[]), None).text.contains("emails"));
     // the person's keys and text stay byte for byte, the keys of the matching with them
     let mine = second.text.replace("---\n\n# ", "own-contact: \"[[Mine/Julia]]\"\nown-contact-match: email\nmy-key: 1\n---\n\n# ") + "my text\n";
     let third = go(&contact(&["new@acme.example"]), Some(&mine)).text;
-    assert!(third.contains("own-contact: \"[[Mine/Julia]]\"\nown-contact-match: email\nmy-key: 1\n---\n") && third.ends_with("my text\n"), "{third}");
+    assert!(third.contains("own-contact: \"[[Mine/Julia]]\"\nown-contact-match: email\nmy-key: 1\n---\n") && third.contains("\nmy text\n\n<!-- shale: check 1 "), "{third}");
 }
 
 // spec: EXT-096, EXT-097, ZAM-050
@@ -226,9 +232,13 @@ fn ext_097_a_proposal_without_a_title_keeps_the_notes_title_line_and_text_betwee
     let untitled = LayoutProposal { title: String::new(), ..sample() };
     let after = go(&untitled, Some(&with_head));
     assert!(after.contains("\nA line of mine.\n\n# Printer (renamed by me)\n\nAn intro of mine.\n\n## 1. Ann"), "{after}");
-    // with a title the line follows the add-on, the person's lines around it stay
-    let retitled = go(&sample(), Some(&with_head));
-    assert!(retitled.contains("\nA line of mine.\n\n# Printer\n\nAn intro of mine.\n\n## 1. Ann"), "{retitled}");
+    // a title the source did not change is not new: the person's own title stays (OWN-009 a)
+    let same = go(&sample(), Some(&with_head));
+    assert!(same.contains("\nA line of mine.\n\n# Printer (renamed by me)\n\nAn intro of mine.\n\n## 1. Ann"), "{same}");
+    // a title the source changed follows the add-on, the person's lines around it stay and their title is in a block below the line (OWN-009 d)
+    let retitled = go(&LayoutProposal { title: "Printer 2".into(), ..sample() }, Some(&with_head));
+    assert!(retitled.contains("\nA line of mine.\n\n# Printer 2\n\n<!-- shale: mine -->\n**Printer (renamed by me)**"), "{retitled}");
+    assert!(retitled.contains("<!-- /shale: mine -->\n\nAn intro of mine.\n\n## 1. Ann"), "{retitled}");
 }
 
 // spec: EXT-097
@@ -296,4 +306,34 @@ fn ext_097_the_links_of_the_files_are_written_below_the_body_only_for_a_section_
     let only_b = Resolved { by_key: [("b".to_string(), Some("[[d/b2.pdf]]".to_string()))].into() };
     let after = merge(&layout, &p, Some(&e), &only_b, &Options::default()).text;
     assert!(after.contains("eins\n\n- ![[d/a.png]]\n\n## 2.") && after.contains("ZWEI\n\n- [[d/b2.pdf]]\n"), "{after}");
+}
+
+/// The ids of the check line of `note`, in the order it has them.
+fn check_ids(note: &str) -> Vec<String> {
+    let line = note.lines().rev().find(|l| crate::own::line::is_shaped(l)).unwrap_or_else(|| panic!("no check line: {note}"));
+    match crate::own::line::parse(line) {
+        crate::own::line::State::Entries(e) => e.into_iter().map(|e| e.id).collect(),
+        other => panic!("the check line reads as {other:?}: {line}"),
+    }
+}
+
+// spec: OWN-003, OWN-025
+#[test]
+fn own_003_a_new_check_line_has_its_entries_sorted_by_id_not_in_the_order_the_parts_stand_in_the_note() {
+    let mut p = sample();
+    p.sections = vec![section("1", "one"), section("2", "two"), section("3", "three"), section("4", "four")];
+    let note = go(&p, None);
+    let ids = check_ids(&note);
+    // (the parts stand in the note as fields, title, then a section and its heading each: more than a dozen, and their ids are no such order)
+    assert!(ids.len() >= 12, "{ids:?}");
+    let mut sorted = ids.clone();
+    sorted.sort();
+    // (the line that makes it fail: `entries.sort_by(|a, b| a.id.cmp(&b.id));` in `in_line_order`, `merge.rs`)
+    assert_eq!(ids, sorted, "two devices that write the same note write the same line: {note}");
+    // one more section: the line changes, so it is sorted by id again
+    p.sections.push(section("5", "five"));
+    let more = check_ids(&go(&p, Some(&note)));
+    let mut more_sorted = more.clone();
+    more_sorted.sort();
+    assert_eq!(more, more_sorted, "a changed line is sorted by id");
 }

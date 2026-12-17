@@ -136,7 +136,7 @@ fn pointer_drag_moves_the_selection_with_labels_and_connections() {
 #[test]
 fn pointer_drag_after_zoom_moves_by_world_distance() {
     let (mut h, mut d) = setup();
-    d.zoom = 2.0;
+    d.camera.zoom = 2.0;
     h.settle(&mut d);
     let from = H::at(&d, 45.0, 90.0);
     h.drag(&mut d, from, from + Vec2::new(100.0, 0.0));
@@ -480,16 +480,16 @@ fn pointer_the_hand_and_the_space_bar_pan_the_view() {
     let (mut h, mut d) = plain();
     let before = d.scene.elements.iter().map(|e| (e.x, e.y)).collect::<Vec<_>>();
     tool(&mut h, &mut d, Tool::Hand);
-    let o = d.offset;
+    let o = d.camera.offset;
     h.drag_w(&mut d, (300.0, 300.0), (400.0, 340.0));
-    assert!(near(d.offset.x as f64, (o.x + 100.0) as f64) && near(d.offset.y as f64, (o.y + 40.0) as f64), "{:?} -> {:?}", o, d.offset);
+    assert!(near(d.camera.offset.x as f64, (o.x + 100.0) as f64) && near(d.camera.offset.y as f64, (o.y + 40.0) as f64), "{:?} -> {:?}", o, d.camera.offset);
     tool(&mut h, &mut d, Tool::Select);
-    let o = d.offset;
+    let o = d.camera.offset;
     let key = |pressed| Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
     h.frame(&mut d, vec![key(true)]);
     h.drag_w(&mut d, (45.0, 90.0), (25.0, 90.0));
     h.frame(&mut d, vec![key(false)]);
-    assert!(d.offset.x < o.x - 10.0, "Space and drag pan: {:?} -> {:?}", o, d.offset);
+    assert!(d.camera.offset.x < o.x - 10.0, "Space and drag pan: {:?} -> {:?}", o, d.camera.offset);
     assert_eq!(before, d.scene.elements.iter().map(|e| (e.x, e.y)).collect::<Vec<_>>(), "panning moves nothing");
     assert!(!d.dirty);
 }

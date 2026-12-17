@@ -1,0 +1,146 @@
+//! The view of a canvas: the world to screen transform, the camera that pans and zooms it (fit on
+//! open, the wheel, the zoom buttons), the dotted grid and the zoom controls.
+
+use super::chrome::{panel_frame, UiRects};
+use eframe::egui::{self, Color32, Pos2, Rect, Ui, Vec2};
+
+const MIN_ZOOM: f32 = 0.1;
+const MAX_ZOOM: f32 = 10.0;
+
+/// World → screen transform.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub origin: Pos2,
+    pub offset: Vec2,
+    pub zoom: f32,
+}
+
+impl View {
+    pub fn to_screen(self, p: Pos2) -> Pos2 {
+        self.origin + (p.to_vec2() + self.offset) * self.zoom
+    }
+
+    pub fn to_world(self, p: Pos2) -> Pos2 {
+        ((p - self.origin) / self.zoom - self.offset).to_pos2()
+    }
+}
+
+/// Where a canvas looks: the pan offset (world units), the zoom, and whether the first fit is done.
+pub struct Camera {
+    pub offset: Vec2,
+    pub zoom: f32,
+    centered: bool,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Camera { offset: Vec2::ZERO, zoom: 1.0, centered: false }
+    }
+}
+
+impl Camera {
+    /// The transform for a canvas drawn into `rect`.
+    pub fn view(&self, rect: Rect) -> View {
+        View { origin: rect.min, offset: self.offset, zoom: self.zoom }
+    }
+
+    /// The first frame: show the whole content (`bounds` gives its box in world coordinates, none when empty; it is only called for the first fit).
+    pub fn fit_once(&mut self, rect: Rect, bounds: impl FnOnce() -> Option<Rect>) {
+        if !self.centered {
+            self.centered = true;
+            if let Some(b) = bounds() {
+                let z = (rect.width() / (b.width() + 120.0)).min(rect.height() / (b.height() + 200.0)).clamp(MIN_ZOOM, 1.0);
+                self.zoom = z;
+                self.offset = rect.size() / 2.0 / z - b.center().to_vec2();
+            } else {
+                self.offset = Vec2::new(260.0, 120.0);
+            }
+        }
+    }
+
+    /// Fit the content again at the next `fit_once`.
+    pub fn refit(&mut self) {
+        self.centered = false;
+    }
+
+    /// Move the content with the pointer by `screen_delta` screen pixels.
+    pub fn pan(&mut self, screen_delta: Vec2) {
+        self.offset += screen_delta / self.zoom;
+    }
+
+    /// Zoom by `factor` (kept between 10% and 1000%) so the world point under the screen point `at` stays there.
+    pub fn zoom_at(&mut self, canvas: Rect, at: Pos2, factor: f32) {
+        let view = self.view(canvas);
+        let before = view.to_world(at);
+        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let after = View { zoom: self.zoom, ..view }.to_world(at);
+        self.offset += after - before;
+    }
+
+    /// Zoom by `factor` about the middle of the canvas.
+    pub fn zoom_about(&mut self, canvas: Rect, factor: f32) {
+        self.zoom_at(canvas, canvas.center(), factor);
+    }
+
+    /// Wheel: scroll pans, ctrl+wheel / pinch zooms about the pointer.
+    pub fn wheel(&mut self, ui: &Ui, rect: Rect, resp: &egui::Response) {
+        if resp.contains_pointer() {
+            let (zoom_delta, scroll, hover) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos()));
+            if zoom_delta != 1.0 {
+                if let Some(hp) = hover {
+                    self.zoom_at(rect, hp, zoom_delta);
+                }
+            } else if scroll != Vec2::ZERO {
+                self.pan(scroll);
+            }
+        }
+    }
+}
+
+/// The dotted grid behind a canvas.
+pub fn paint_grid(painter: &egui::Painter, rect: Rect, view: &View, dark: bool) {
+    let grid = 20.0 * view.zoom;
+    if grid > 7.0 {
+        let dot = if dark { Color32::from_gray(42) } else { Color32::from_gray(222) };
+        let start = view.to_screen(Pos2::ZERO);
+        let ox = (start.x - rect.min.x).rem_euclid(grid);
+        let oy = (start.y - rect.min.y).rem_euclid(grid);
+        let mut y = rect.min.y + oy;
+        while y < rect.max.y {
+            let mut x = rect.min.x + ox;
+            while x < rect.max.x {
+                painter.circle_filled(Pos2::new(x, y), 0.9, dot);
+                x += grid;
+            }
+            y += grid;
+        }
+    }
+}
+
+/// The panel with the zoom buttons (zoom out, reset to 100%, zoom in, fit), recorded in `rects`.
+pub fn zoom_controls(ui: &mut Ui, canvas: Rect, dark: bool, camera: &mut Camera, rects: &mut UiRects) {
+    panel_frame(dark).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let b = ui.button(" − ");
+            rects.push("zoom-out", b.rect);
+            if b.on_hover_text("Zoom out").clicked() {
+                camera.zoom_about(canvas, 1.0 / 1.2);
+            }
+            let b = ui.button(format!("{:.0}%", camera.zoom * 100.0));
+            rects.push("zoom-reset", b.rect);
+            if b.on_hover_text("Reset zoom to 100%").clicked() {
+                camera.zoom_about(canvas, 1.0 / camera.zoom);
+            }
+            let b = ui.button(" + ");
+            rects.push("zoom-in", b.rect);
+            if b.on_hover_text("Zoom in").clicked() {
+                camera.zoom_about(canvas, 1.2);
+            }
+            let b = ui.button("Fit");
+            rects.push("fit", b.rect);
+            if b.on_hover_text("Show the whole drawing").clicked() {
+                camera.refit();
+            }
+        });
+    });
+}

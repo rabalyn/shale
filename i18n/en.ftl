@@ -316,6 +316,35 @@ graph-sign-filter-focus-off = filter: { $focus }, { $off } off
 graph-sign-older-hidden = +{ $hidden } older hidden
 graph-sign-hidden = +{ $hidden } hidden
 
+# graph: the search field, its kinds, and what the graph says while a term is set (LINK-077 to LINK-084)
+graph-search-hint = Search the graph…
+graph-search-tip = Show only the notes that match. The query language of the search works here. / or Ctrl+F jumps to this field
+graph-search-clear = Clear the search
+graph-search-kind-notes = Notes
+graph-search-kind-tip = Search only { $kind }{ $letter }
+graph-search-kind-prefix-tip = The prefix in the text chooses the kind
+graph-search-depth = Depth
+graph-search-depth-tip = How many links away from a hit notes are shown. 0 shows only the hits
+graph-search-addon-off = add-on off
+graph-search-searching = Searching…
+graph-search-partial = partial
+graph-search-partial-tip = The search stopped early. Narrow the query
+graph-search-none = No notes match
+graph-search-hidden =
+    { $count ->
+        [one] { $shown } hit hidden by the filters
+       *[other] { $shown } hits hidden by the filters
+    }
+graph-search-refused = { $source } is not in the graph
+graph-search-several = Choose one kind of notes
+graph-count-hits =
+    { $count ->
+        [one] { $shown } hit
+       *[other] { $shown } hits
+    }
+graph-count-hits-limited = showing { $shown } of { $total } hits
+graph-count-near = { $shown } nearby
+
 # graph: the filter popup and its submenu (LINK-034 to LINK-036, LINK-048, LINK-049, LINK-053)
 graph-filter = Filter
 graph-filter-off = Filter ({ $off } off)
@@ -453,6 +482,13 @@ graph-back-tags-on = Tags on
 graph-back-tag-scope = Choice of tags
 graph-back-focus = Focus on { $month } { $year }
 graph-back-filter-change = Filter change
+graph-back-search = Search “{ $term }”
+graph-back-search-clear = Clear the search
+graph-back-search-change = Search change
+
+# search: the button that shows the search in a graph view (NAV-082)
+search-show-in-graph = Graph
+search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
 
@@ -577,7 +613,10 @@ group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
 group-insert-none = There is no group in the address books
 palette-insert-group = Insert group…
-group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
+group-update-more = and { $n } more
+group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
+group-leave-still-updating = The group lists in the notes are still being updated, so the vault is not left. Try again when that is done
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
@@ -618,9 +657,116 @@ addons-move-rewrite =
         [one] The links in { $shown } note are rewritten to follow what moves.
        *[other] The links in { $shown } notes are rewritten to follow what moves.
     }
+addons-move-open-links =
+    { $count ->
+        [one] { $shown } note has links that an earlier move could not rewrite; they are tried again.
+       *[other] { $shown } notes have links that an earlier move could not rewrite; they are tried again.
+    }
+addons-move-open-title =
+    { $count ->
+        [one] The links in { $shown } note could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+       *[other] The links in { $shown } notes could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+    }
+addons-move-open-item = { $note }: { $why }
+addons-move-open-more =
+    { $count ->
+        [one] and { $shown } more note
+       *[other] and { $shown } more notes
+    }
 addons-move-count-failed = What would move could not be counted: { $why }
 addons-move-hint = Nothing in this folder has been changed. The move is one entry of the history and can be stopped; what is left is moved the next time. Until you answer, nothing is written into the source folders and the add-ons wait. Not now asks again the next time Shale starts.
 addons-move-yes = Move
 addons-move-yes-hover = Shale remembers your answer for this folder on this computer, then moves the notes and their files.
 addons-move-not-now = Not now
 addons-move-not-now-hover = Nothing changes. You can still use Move now in Settings → Vault.
+
+# the forge views: issues, pull requests, commits and CI runs of GitHub, Gitea, Forgejo and GitLab accounts (FRG-130 to FRG-139)
+forge-title = Forges
+forge-kind-issues = Issues
+forge-kind-pulls = Pull requests
+forge-kind-commits = Commits
+forge-kind-runs = Actions
+forge-state-open = open
+forge-state-closed = closed
+forge-state-merged = merged
+forge-state-draft = draft
+forge-state-unknown = unknown
+forge-ci-passed = passed
+forge-ci-failed = failed
+forge-ci-pending = pending
+forge-ci-running = running
+forge-ci-cancelled = cancelled
+forge-ci-skipped = skipped
+forge-ci-unknown = unknown
+forge-ci-overall = CI
+forge-ci = CI
+forge-ci-failed-marker = CI failed on a repository you follow
+forge-ago-now = just now
+forge-ago-seconds =
+    { $count ->
+        [one] { $shown } second ago
+       *[other] { $shown } seconds ago
+    }
+forge-ago-minutes =
+    { $count ->
+        [one] { $shown } minute ago
+       *[other] { $shown } minutes ago
+    }
+forge-ago-hours =
+    { $count ->
+        [one] { $shown } hour ago
+       *[other] { $shown } hours ago
+    }
+forge-ago-days =
+    { $count ->
+        [one] { $shown } day ago
+       *[other] { $shown } days ago
+    }
+forge-comments =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-comments-title =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-chip-open = Open
+forge-chip-closed = Closed
+forge-chip-all = All
+forge-chip-mine = Mine
+forge-chip-assigned = Assigned
+forge-chip-review = Review requested
+forge-chip-label = Label
+forge-no-labels = No labels on the pages that are loaded
+forge-filter-hint = Filter, Enter asks the server
+forge-nothing-here = Nothing here.
+forge-no-match = Nothing matches.
+forge-loading = Loading…
+forge-retry = Try again
+forge-failed = The forge did not answer: { $why }
+forge-not-running = The forge add-on is not running. What was loaded is shown.
+forge-footer-count = { $shown } of { $total }
+forge-footer-shown = { $shown } shown
+forge-updated = updated { $age }
+forge-stale = stale, refreshing
+forge-refresh = Refresh
+forge-shortened = The text is longer than this and was shortened. Open it in the browser to read the rest.
+forge-no-account = No forge account yet. Add one in Settings → Add-ons → Forges.
+forge-add-account = Open the add-on's page
+forge-choose = Choose a repository in the sidebar.
+forge-back = Back to the list
+forge-close = Close the detail
+forge-opened-by = opened by { $author } { $age }
+forge-assigned = Assigned to { $names }
+forge-milestone = Milestone { $name }
+forge-branch = Branch { $name }
+forge-open-browser = Open in browser
+forge-copy-link = Copy link
+forge-copy-md-link = Copy as Markdown link
+forge-more-comments = More comments
+forge-all-repos = All repos…
+forge-picker-hint = Find a repository
+forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
+forge-addon-off = The forge views need the add-on { $name }, which is switched off.

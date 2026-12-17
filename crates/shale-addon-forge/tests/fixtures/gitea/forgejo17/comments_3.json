@@ -1,0 +1,38 @@
+[
+ {
+  "id": 11,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/3#issuecomment-11",
+  "body": "Comment 1 on 3. Branch label link commit vault sync tree comment token keyring sidebar link image token note commit protocol helper note render vault sidebar layout cache issue commit image sync sidebar commit keyring branch.",
+  "created_at": "2026-12-14T15:31:17Z",
+  "updated_at": "2026-12-14T15:31:17Z",
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  }
+ },
+ {
+  "id": 12,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/3#issuecomment-12",
+  "body": "Comment 2 on 3. Table layout sync branch markdown tree editor sidebar table link helper token token index vault keyring render label label keyring sync table keyring sync layout issue.",
+  "created_at": "2026-12-14T15:31:17Z",
+  "updated_at": "2026-12-14T15:31:17Z",
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  }
+ },
+ {
+  "id": 13,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/3#issuecomment-13",
+  "body": "Comment 3 on 3. Layout table table comment markdown image sidebar sandbox layout.",
+  "created_at": "2026-12-14T15:31:17Z",
+  "updated_at": "2026-12-14T15:31:17Z",
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  }
+ }
+]

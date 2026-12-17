@@ -856,7 +856,11 @@ fn all_headers(headers: &str, name: &str) -> Vec<String> {
     last.lines().skip(1).filter_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string())).collect()
 }
 
-/// The headers of the last answer in `headers` whose name starts with `X`, the last value of each name, with the name as the server wrote it.
+/// The longest `Link` header value passed on, in bytes (EXT-305).
+const MAX_LINK_HEADER: usize = 8 * 1024;
+
+/// The headers of the last answer in `headers` whose name starts with `X`, and `Link` (the paging header of RFC 8288, EXT-305), the last value of each
+/// name, with the name as the server wrote it. A `Link` over [`MAX_LINK_HEADER`] bytes is dropped.
 fn x_headers(headers: &str) -> Vec<(String, String)> {
     let block = headers.replace("\r\n", "\n");
     let Some(last) = block.split("\n\n").filter(|b| !b.trim().is_empty()).last() else { return Vec::new() };
@@ -864,7 +868,8 @@ fn x_headers(headers: &str) -> Vec<(String, String)> {
     for line in last.lines().skip(1) {
         let Some((k, v)) = line.split_once(':') else { continue };
         let (k, v) = (k.trim(), v.trim());
-        if !k.starts_with(['x', 'X']) || v.is_empty() || has_control(v) || has_control(k) || k.contains(' ') {
+        let link = k.eq_ignore_ascii_case("link");
+        if !(link || k.starts_with(['x', 'X'])) || v.is_empty() || has_control(v) || has_control(k) || k.contains(' ') || (link && v.len() > MAX_LINK_HEADER) {
             continue;
         }
         out.retain(|(name, _)| !name.eq_ignore_ascii_case(k));
@@ -1552,6 +1557,18 @@ pub(crate) mod tests {
         let head = "HTTP/1.1 302 Found\r\nX-Old: 1\r\n\r\nHTTP/1.1 200 OK\r\nX-User: ada\r\nx-user: grace\r\nContent-Type: a\r\nX-Empty:\r\nX-Token: t\r\nSet-Cookie: a=b\r\n\r\n";
         assert_eq!(x_headers(head), [("x-user".to_string(), "grace".to_string()), ("X-Token".to_string(), "t".to_string())], "the last answer, the last value of a name, nothing empty, no cookie");
         assert!(x_headers("").is_empty());
+    }
+
+    // spec: EXT-305
+    #[test]
+    fn ext_305_the_link_header_is_collected_up_to_8_kib_and_never_with_a_control_character() {
+        let head = "HTTP/1.1 200 OK\r\nLink: <https://h.example/r?page=2>; rel=\"next\"\r\nX-A: 1\r\n\r\n";
+        assert_eq!(x_headers(head), [("Link".to_string(), "<https://h.example/r?page=2>; rel=\"next\"".to_string()), ("X-A".to_string(), "1".to_string())]);
+        let big = format!("HTTP/1.1 200 OK\r\nlink: {}\r\n\r\n", "a".repeat(MAX_LINK_HEADER + 1));
+        assert!(x_headers(&big).is_empty(), "over 8 KiB is dropped");
+        let ok = format!("HTTP/1.1 200 OK\r\nlink: {}\r\n\r\n", "a".repeat(MAX_LINK_HEADER));
+        assert_eq!(x_headers(&ok).len(), 1, "exactly 8 KiB stays");
+        assert!(x_headers("HTTP/1.1 200 OK\r\nLink: <a>\u{7}\r\n\r\n").is_empty(), "a control character drops it");
     }
 
     // spec: SEC-051, SEC-066, XWIKI-047

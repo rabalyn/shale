@@ -63,6 +63,7 @@ pub(crate) struct PaneStates {
     pub calendar: crate::calendar::sidebar_pane::CalendarPane,
     pub social: crate::social::sidebar_pane::SocialPane,
     pub chat: crate::chat::sidebar_pane::ChatPane,
+    pub forge: crate::forge::sidebar::ForgePane,
 }
 
 /// A drop of Files, Search or Tags on the other side that waits for the answer to "Move or copy?".

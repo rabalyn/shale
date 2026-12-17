@@ -54,6 +54,8 @@ downloaded and included (the box "Include images from the web" of the export dia
 image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes. For
 `export pdf` of a folder (a book) the flag includes the images of all its notes.
 
+`export pdf` and `export docx` do not replace a file that is there: they end with exit 1 and write nothing, so one note's export never overwrites another's. `--replace` says the file may be replaced. In the export dialogs the first press of **Export** on a file that is there says so, and the second replaces it.
+
 `export pdf` takes `--engine builtin|latex|typst`, the engine choice of the export dialog ([[PDF]]); without it the
 built-in engine makes the PDF. `--template` names the template: for `latex` a set and kind of the vault's template sets
 (`set/kind`, or a set or a kind alone; without it the note's `latex-template:` property, else the set's own kind), for `typst`

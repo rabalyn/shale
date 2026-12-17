@@ -7,13 +7,18 @@ use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
 pub mod action;
+mod conflict_file;
+mod copy_undo;
 mod cycle;
+mod foreign;
+mod interrupted;
 pub mod movein;
 pub mod moveout;
+mod own_merge;
 pub mod schedule;
 pub mod wizard;
 
-pub use cycle::{connect, sync, Report};
+pub use cycle::{connect, sync, sync_report, Report, SyncFailure};
 
 /// [`connect`], after the local-only history of the vault was moved into its new `.git`
 /// (SYNC-072, SYNC-073). True: a history was moved. A failure of the move connects nothing and
@@ -35,11 +40,19 @@ mod movein_tests;
 mod moveout_tests;
 
 #[cfg(test)]
+mod before_tests;
+#[cfg(all(test, unix))]
+mod conflict_file_tests;
+#[cfg(all(test, unix))]
+mod copy_undo_tests;
+#[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
 mod decisions_tests;
 #[cfg(test)]
 mod env_support_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -49,6 +62,16 @@ mod holding_tests;
 #[cfg(test)]
 mod ignore_sync_tests;
 #[cfg(test)]
+mod interrupted_tests;
+#[cfg(all(test, unix))]
+mod no_loss_fault_tests;
+#[cfg(test)]
+mod purge_blocks_tests;
+#[cfg(all(test, unix))]
+mod purge_race_tests;
+#[cfg(test)]
 mod purge_sync_tests;
+#[cfg(test)]
+mod random_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

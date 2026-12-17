@@ -18,7 +18,7 @@ features = ["board"]
 
 [[set]]
 name = "Drawing & media"
-features = ["drawing", "media", "svg_safe"]
+features = ["drawing", "diagram_canvas", "media", "svg_safe"]
 
 [[set]]
 name = "Vault & files"
@@ -52,6 +52,10 @@ name = "Chat"
 features = ["chat"]
 
 [[set]]
+name = "Forges"
+features = ["forge"]
+
+[[set]]
 name = "Import & export"
 features = ["import", "importers", "sinks", "sink_doc", "clip", "addons", "docx_export", "pdf", "typst_engine", "latex_engine", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
 
@@ -69,7 +73,7 @@ features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance
 
 [[set]]
 name = "Add-on platform"
-features = ["extension", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant", "logins"]
+features = ["extension", "own", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant", "logins"]
 
 [[set]]
 name = "Developer tooling"

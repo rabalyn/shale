@@ -2125,7 +2125,20 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
     theme::with_palette(theme::Palette::shale(), || export_note_in_shale(vault, rel, text, opts, cancel))
 }
 
+/// The boxes of the dialog print a list after the contents, unless the note has a marker line for it (PDF-032): the marker of each list and the line it takes.
+fn list_boxes(thesis: Option<&crate::thesis::View>, opts: &ExportOptions, blocks: &[crate::thesis::view::Block]) -> Vec<(thesis::Marker, usize)> {
+    thesis.map_or_else(Vec::new, |v| {
+        [(opts.list_of_figures, thesis::Marker::ListOfFigures, thesis::Kind::Figure), (opts.list_of_tables, thesis::Marker::ListOfTables, thesis::Kind::Table)]
+            .into_iter()
+            .filter(|(on, marker, kind)| *on && !blocks.iter().any(|b| b.what == *marker) && !v.floats(*kind).is_empty())
+            .enumerate()
+            .map(|(n, (_, marker, _))| (marker, usize::MAX - n))
+            .collect()
+    })
+}
+
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
+    markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
     let embedded = markdown::export_embeds::expand(vault, rel, text);
@@ -2138,21 +2151,14 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
     warnings.extend(web.warnings);
+    markdown::export_prep::finish(&mut warnings)?;
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
     let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());
     // the thesis syntax (PDF-032): numbers, citations and the bibliography come from the same view the reading view has
     let thesis = crate::thesis::export::Bibliographies::new(vault).view(vault, rel, text, opts.citation_style);
     let blocks = thesis.as_ref().map(|v| v.blocks(text)).unwrap_or_default();
-    // the boxes of the dialog print a list after the contents, unless the note has a marker line for it (PDF-032)
-    let boxes: Vec<(thesis::Marker, usize)> = thesis.as_ref().map_or_else(Vec::new, |v| {
-        [(opts.list_of_figures, thesis::Marker::ListOfFigures, thesis::Kind::Figure), (opts.list_of_tables, thesis::Marker::ListOfTables, thesis::Kind::Table)]
-            .into_iter()
-            .filter(|(on, marker, kind)| *on && !blocks.iter().any(|b| b.what == *marker) && !v.floats(*kind).is_empty())
-            .enumerate()
-            .map(|(n, (_, marker, _))| (marker, usize::MAX - n))
-            .collect()
-    });
+    let boxes = list_boxes(thesis.as_deref(), opts, &blocks);
     let (thesis, text) = match thesis {
         Some(view) => {
             warnings.extend(view.warnings(text));

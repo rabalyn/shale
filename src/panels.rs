@@ -76,6 +76,16 @@ impl ShaleApp {
                             self.actions.push(Action::open_feed_post(feed, post));
                         }
                     }
+                    // a click on a repository's entry opens its list in a forge tab (FRG-132)
+                    Pane::Forge => {
+                        let out = self.side.panes.forge.show(ui, &mut self.forge);
+                        if let Some(p) = out.pick {
+                            self.forge_ask(crate::forge::view::Ask::Open { r: p.r, new_tab: p.new_tab });
+                        }
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
+                        }
+                    }
                     // a click on a room opens it in a chat tab (CHAT-109)
                     Pane::Chat => {
                         if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {
@@ -748,10 +758,11 @@ impl ShaleApp {
         if self.graphs.local.focus.as_deref() != Some(rel) {
             self.graphs.local.focus = Some(rel.to_path_buf());
         }
-        let (week_monday, epoch) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch());
+        let (week_monday, epoch, prefixes) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch(), self.cfg.search.prefixes());
         let types = self.settings_note_types(ui.ctx());
         let (view, roster) = self.graphs.split_local();
-        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), epoch) {
+        let env = crate::graph::Env { epoch, worker: &mut self.search_worker };
+        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), env) {
             let id = self.graphs.local.id.clone();
             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
         }
@@ -1303,6 +1314,7 @@ impl ShaleApp {
                     },
                 );
                 let done = st.6;
+                self.settings_leave(&mut asks);
                 if done || asks.close {
                     keep = false;
                 }
@@ -1473,22 +1485,17 @@ impl ShaleApp {
             let resp = crate::dialog::Dialog::new("export-pdf", title).width(460.0).show_with_footer(&ctx, &mut st, |ui, (d, _)| crate::pdf::export_dialog::show(ui, d), |ui, (d, out)| *out = crate::pdf::export_dialog::footer(ui, d));
             let close_asked = resp.should_close();
             let result = st.1;
-            let done = |s: &mut Self, d: &mut crate::pdf::export_dialog::ExportDialog, out: PathBuf| {
-                s.toast(format!("Exported to {}", out.display()));
-                if d.open_after {
-                    if let Err(e) = crate::opener::open_exported_pdf(&out) {
-                        s.toast(e);
-                    }
-                }
-            };
             match finished {
                 Some(Ok(out)) => {
-                    done(self, d, out);
+                    self.exported(d, out);
                     keep = false;
                 }
-                Some(Err(e)) => d.error = Some(e),
+                Some(Err(e)) => d.error = self.export_failed(e),
                 None => {}
             }
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            let cancelled = result == crate::pdf::export_dialog::DialogResult::Cancel;
+            let result = self.gate_replace(d, result);
             match result {
                 // an export that waited for the font scan starts when it is in, or after a while (PDF-037)
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
@@ -1519,6 +1526,10 @@ impl ShaleApp {
             }
             if close_asked {
                 keep = false;
+            }
+            // a cancelled export or a closed dialog does not leave the answer "replace" behind (DATA-016)
+            if cancelled || !keep {
+                self.export_replace = None;
             }
         }
         if let Modal::ExportDocx(d) = &mut modal {

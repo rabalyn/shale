@@ -100,7 +100,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
   ![[import-outside.webp]]
 
-- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. What the note or a file held before, when it differs from what the import writes, is first copied to the trash (`.trash/<date>/…` in the vault); when that copy cannot be made, that note or file is not replaced and the import says why. Your own edits are still gone from the note, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went

@@ -83,7 +83,7 @@ impl H {
 
     /// Where the world point `p` is on screen right now.
     fn screen(d: &DrawingDoc, p: Pos2) -> Pos2 {
-        View { origin: Self::rect(d, "canvas").min, offset: d.offset, zoom: d.zoom }.to_screen(p)
+        View { origin: Self::rect(d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom }.to_screen(p)
     }
 
     /// Click the control named `key` (as recorded in `ui_rects`).
@@ -324,16 +324,16 @@ fn toolbar_buttons() {
 fn zoom_buttons() {
     let (mut h, mut d) = setup();
     h.click(&mut d, "zoom-reset");
-    assert!((d.zoom - 1.0).abs() < 1e-3, "reset to 100%");
+    assert!((d.camera.zoom - 1.0).abs() < 1e-3, "reset to 100%");
     h.click(&mut d, "zoom-in");
-    assert!(d.zoom > 1.1, "zoom in");
+    assert!(d.camera.zoom > 1.1, "zoom in");
     h.click(&mut d, "zoom-out");
     h.click(&mut d, "zoom-out");
-    assert!(d.zoom < 1.0, "zoom out");
-    d.offset += Vec2::new(5000.0, 0.0);
+    assert!(d.camera.zoom < 1.0, "zoom out");
+    d.camera.offset += Vec2::new(5000.0, 0.0);
     h.click(&mut d, "fit");
     let b = d.scene.bounds().unwrap();
-    let view = View { origin: Pos2::ZERO, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: Pos2::ZERO, offset: d.camera.offset, zoom: d.camera.zoom };
     assert!(view.to_screen(b.center()).x < 1400.0, "fit brings the drawing back into view");
 }
 
@@ -424,7 +424,7 @@ fn a_canvas_is_shown_read_only() {
     assert!(d.selection.is_empty() && d.editing_text.is_none());
     assert!(h.actions.is_empty(), "a card without a link does nothing");
     // dragging pans the view
-    let offset = d.offset;
+    let offset = d.camera.offset;
     let from = H::screen(&d, Pos2::new(300.0, 120.0));
     let btn = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
     h.frame(&mut d, vec![Event::PointerMoved(from), btn(from, true)]);
@@ -432,7 +432,7 @@ fn a_canvas_is_shown_read_only() {
         h.frame(&mut d, vec![Event::PointerMoved(from + Vec2::new(20.0 * i as f32, 0.0))]);
     }
     h.frame(&mut d, vec![btn(from + Vec2::new(100.0, 0.0), false)]);
-    assert!(d.offset.x > offset.x + 20.0, "dragging pans: {:?} -> {:?}", offset, d.offset);
+    assert!(d.camera.offset.x > offset.x + 20.0, "dragging pans: {:?} -> {:?}", offset, d.camera.offset);
     // nothing changed, nothing is written
     assert_eq!(d.scene.elements.iter().map(|e| (&e.id, e.x, e.y, &e.text)).collect::<Vec<_>>(), before.iter().map(|e| (&e.id, e.x, e.y, &e.text)).collect::<Vec<_>>());
     assert!(!d.dirty && d.file_text().is_err());
@@ -475,7 +475,7 @@ fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
     assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea [[Notes and links]]"));
     h.settle(&mut d);
     // the rectangle now carries a link mark; clicking it follows the link (Shift: new tab)
-    let mark = d.links_on_screen(&View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom }).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
+    let mark = d.links_on_screen(&View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom }).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     h.mods = Modifiers::SHIFT;
     h.click_at(&mut d, mark.center());
     h.mods = Modifiers::NONE;
@@ -499,7 +499,7 @@ fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.settle(&mut d);
-    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom };
     let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     // away from the mark: no tooltip
     let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
@@ -523,7 +523,7 @@ fn edit_168_the_pointer_on_the_mark_of_a_link_to_a_note_reports_the_hover_and_of
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.settle(&mut d);
-    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom };
     let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
     h.frame(&mut d, vec![Event::PointerMoved(corner)]);
@@ -546,11 +546,11 @@ fn draw_014_the_create_entry_of_the_list_asks_for_the_note_and_the_link_is_rewri
     assert_eq!(d.text_buf, "Idea [[Brand new idea]]");
     let cursor = "Idea [[Brand new idea]]".chars().count();
     assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::CreateLinkedNote { name, cursor: c })] if name == "Brand new idea" && *c == cursor), "{:?}", h.actions.len());
-    let steps = d.undo.len();
+    let steps = d.history.undo_len();
     // the window made the note under another name (the date prefix): the link in the box follows it
     assert!(d.relink_text("Brand new idea", "240101_Brand new idea"));
     assert_eq!(d.text_buf, "Idea [[240101_Brand new idea|Brand new idea]]");
-    assert_eq!(d.undo.len(), steps, "the edit's own undo step covers it");
+    assert_eq!(d.history.undo_len(), steps, "the edit's own undo step covers it");
     assert!(!d.relink_text("Unknown", "x"), "no link to the name, nothing changes");
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);

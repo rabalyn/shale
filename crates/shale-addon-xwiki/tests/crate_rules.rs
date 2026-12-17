@@ -43,9 +43,10 @@ fn ext_141_the_crate_depends_on_the_protocol_crate_and_external_crates_only_and_
 
 /// The source files of the crate that are not tests, without their comments.
 fn sources() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = fs::read_dir(root().join("src"))
-        .unwrap()
-        .flatten()
+    // `src/` and the submodules of `client.rs` (`src/client/`)
+    let mut out: Vec<(String, String)> = ["src", "src/client"]
+        .iter()
+        .flat_map(|dir| fs::read_dir(root().join(dir)).unwrap().flatten())
         .filter(|e| e.path().extension().is_some_and(|x| x == "rs") && !e.file_name().to_string_lossy().ends_with("_tests.rs") && e.file_name() != "fake_host.rs")
         .map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read_to_string(e.path()).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")))
         .collect();

@@ -67,16 +67,16 @@ fn written(vault: &Vault, host: &Path, block: &Block, snapshot: &crate::search_a
     let partial = run.stopped == Some(Stop::Budget);
     if let Some(plan) = &resolved.plan {
         let listed = entries::arrange_base(vault, host, &notes, plan, partial);
-        return lines_of(&listed, true, &plan.headers);
+        return lines_of(vault, &listed, true, &plan.headers);
     }
     match entries::arrange(vault, host, &notes, &lines, &resolved.sort, spec, partial) {
-        Ok(listed) => lines_of(&listed, spec.table, &spec.columns),
+        Ok(listed) => lines_of(vault, &listed, spec.table, &spec.columns),
         Err(why) => failure(&why),
     }
 }
 
 /// The Markdown of a result: a list, or a table with the columns.
-fn lines_of(listed: &Listed, table: bool, columns: &[String]) -> Vec<String> {
+fn lines_of(vault: &Vault, listed: &Listed, table: bool, columns: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     if listed.entries.is_empty() {
         return failure("No notes match");
@@ -108,7 +108,9 @@ fn lines_of(listed: &Listed, table: bool, columns: &[String]) -> Vec<String> {
         for e in &listed.entries {
             out.push(format!("- {}", escape(&e.title)));
             // the matching lines of an Obsidian search, under their note (QUERY-049)
-            out.extend(e.lines.iter().map(|l| format!("  - {}", escape(&l.text))));
+            // (a line of a version of the person's, or of a note whose markers cannot be told, is never listed: OWN-020)
+            let private = vault.notes.get(&e.rel).map(|n| crate::own::output::private_lines(&n.text)).unwrap_or_default();
+            out.extend(e.lines.iter().filter(|l| !private.get(l.line).copied().unwrap_or(false)).map(|l| format!("  - {}", escape(&l.text))));
         }
     }
     if listed.more > 0 {

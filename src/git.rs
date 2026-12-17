@@ -560,39 +560,71 @@ impl Options {
 /// holds it while it writes notes, so a save never lands inside a merge (SYNC-013). The guard
 /// owns its handle, so a window function can keep it across `&mut self` calls.
 #[derive(Clone, Default)]
-pub struct TreeLock(Arc<(Mutex<bool>, Condvar)>);
+pub struct TreeLock(Arc<(Mutex<TreeState>, Condvar)>);
+
+/// What the mutex of a [`TreeLock`] guards: whether the tree is held, and the call that a waiter left to be told when it is let go.
+#[derive(Default)]
+struct TreeState {
+    held: bool,
+    wake: Option<Box<dyn FnOnce() + Send>>,
+}
 
 /// Releases the lock when dropped, also when the holder panics.
 pub struct TreeGuard(TreeLock);
 
 impl TreeLock {
-    fn state(&self) -> MutexGuard<'_, bool> {
-        // the flag is only ever flipped, so a poisoned mutex still holds a true answer
+    fn state(&self) -> MutexGuard<'_, TreeState> {
+        // the state is only ever flipped or replaced whole, so a poisoned mutex still holds a true answer
         self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The lock if it is free right now (the window never blocks on it).
     pub fn try_hold(&self) -> Option<TreeGuard> {
-        let mut held = self.state();
-        if *held {
+        let mut state = self.state();
+        if state.held {
             return None;
         }
-        *held = true;
+        state.held = true;
         Some(TreeGuard(self.clone()))
+    }
+
+    /// The lock if it is free right now; if not, `wake` is kept (a later one replaces it) and called once, by the thread that
+    /// lets the lock go, with the mutex free again (#1364). Taking the lock and keeping `wake` happen under one lock of the
+    /// mutex, so a release between the check and the keeping is never missed: the lock is then simply taken.
+    pub fn try_hold_or_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<TreeGuard> {
+        let mut state = self.state();
+        if state.held {
+            state.wake = Some(Box::new(wake));
+            return None;
+        }
+        state.held = true;
+        Some(TreeGuard(self.clone()))
+    }
+
+    /// Whether somebody has the lock right now: for work that can wait for a better time. It says nothing about the next moment, so what
+    /// changes files still takes the lock.
+    pub fn is_held(&self) -> bool {
+        self.state().held
+    }
+
+    /// Whether the next release calls a wake that was kept.
+    #[cfg(test)]
+    pub(crate) fn wakes_on_release(&self) -> bool {
+        self.state().wake.is_some()
     }
 
     /// Wait for the lock for at most `limit`.
     pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
         let end = Instant::now() + limit;
-        let mut held = self.state();
-        while *held {
+        let mut state = self.state();
+        while state.held {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
             }
-            held = self.0 .1.wait_timeout(held, left).unwrap_or_else(PoisonError::into_inner).0;
+            state = self.0 .1.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        *held = true;
+        state.held = true;
         Some(TreeGuard(self.clone()))
     }
 
@@ -608,8 +640,16 @@ impl TreeLock {
 
 impl Drop for TreeGuard {
     fn drop(&mut self) {
-        *self.0.state() = false;
+        let wake = {
+            let mut state = self.0.state();
+            state.held = false;
+            state.wake.take()
+        };
         self.0 .0 .1.notify_all();
+        // with the mutex free: the call may take the lock itself
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 
@@ -663,6 +703,13 @@ pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
         let p = git.ok(vault, args!["rev-parse", "--git-path", marker])?.text();
         if vault.join(&p).exists() {
             return Err(format!("git is in the middle of {what}; finish or abort it in the vault first (sync paused)"));
+        }
+    }
+    // SYNC-124: a lock file of git that no program holds any more (it is old) stops every commit: said with its reason, never deleted
+    let lock = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "index.lock"])?.text());
+    if let Ok(age) = std::fs::metadata(&lock).and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default()) {
+        if age > Duration::from_secs(600) {
+            return Err(format!("git's lock file {} is left over from a git program that ended; if no git program runs, delete it (sync paused)", lock.display()));
         }
     }
     let head = git.run(vault, args!["symbolic-ref", "--quiet", "--short", "HEAD"])?;
@@ -820,6 +867,7 @@ pub mod history;
 pub mod holding;
 pub mod host;
 pub mod ignore;
+pub mod incoming;
 pub mod install;
 pub mod install_ui;
 pub mod known;
@@ -829,6 +877,7 @@ pub mod purge;
 pub mod scan;
 pub mod sources;
 pub mod status;
+pub mod taken_in;
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
 #[cfg(test)]
@@ -875,6 +924,10 @@ mod detect_tests;
 #[cfg(test)]
 pub(crate) mod ignore_tests;
 #[cfg(all(test, unix))]
+mod incoming_race_tests;
+#[cfg(test)]
+mod incoming_tests;
+#[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]
 mod install_ui_tests;
@@ -888,5 +941,7 @@ mod scan_tests;
 mod sources_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tree_lock_tests;
 #[cfg(all(test, unix))]
 pub(crate) mod trust_tests;

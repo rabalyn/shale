@@ -2,7 +2,8 @@
 //! adds the login (HTTP Basic, or the pasted cookies, EXT-135) and sends it to the origin the person typed and to no other, and passes the response
 //! headers on except `Set-Cookie`. The form token of a cookie login and the `XWiki-User` check stay here. One request after the other, the answers read
 //! through [`crate::xml`]. Only the stock calls are used: `GET /rest/`, `GET` and `PUT` of a page, `PUT` of an attachment, and (XWIKI-063) the list of a
-//! page's attachments, `DELETE` of one, and a search for the pages that show an attachment. **A page is never deleted** (XWIKI-004, EXT-142): there is no
+//! page's attachments, `DELETE` of one, and a search for the pages that show an attachment; for a page that has a file to send also the browser's own upload and save form
+//! (`client/save.rs`, XWIKI-172). **A page is never deleted** (XWIKI-004, EXT-142): there is no
 //! function here that sends a `DELETE` to anything but an attachment.
 
 use crate::config::{Config, Login};
@@ -14,6 +15,9 @@ use shale_addon_sdk::host::{request, Host};
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::time::Duration;
+
+mod save;
+pub use save::{bin_path, parse_save_answer, Saved};
 
 /// The most bytes of a page text that is pushed, of an attachment, and of an answer of the server (XWIKI-013).
 pub const MAX_PAGE: usize = 1 << 20;
@@ -69,6 +73,16 @@ pub struct Remote {
     pub version: String,
     pub author: String,
     pub modified: String,
+    /// the title, the text and the syntax of the page as the server has them, exactly (no trimming); `None` when the answer has no such element, which
+    /// is never equal to anything (XWIKI-003, XWIKI-166)
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub syntax: Option<String>,
+    /// the page is marked hidden: the listing of its attachments is empty although the files are there (#1413)
+    pub hidden: bool,
+    /// the files of the page with their versions, when the answer had them (`GET …/pages/WebHome?attachments=true`, which lists them also for a hidden page and
+    /// in the same answer as the version, XWIKI-171); none for an answer without an `<attachments>` element (an older XWiki, a `PUT`)
+    pub files: Option<Vec<RemoteAttachment>>,
 }
 
 /// One version of a page in its history: its number and who made it.
@@ -83,6 +97,20 @@ pub struct Revision {
 pub struct RemoteAttachment {
     pub name: String,
     pub version: String,
+}
+
+/// What the server says of one attachment asked for by its name (XWIKI-141, #1413). The listing of a hidden page is empty although every file is there, so a
+/// name the listing lacks is asked for singly, and only a `404` for the file itself says that it is missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Here {
+    /// in the listing, with its version
+    Listed(String),
+    /// not in the listing, but the request for the file itself is answered 200: it is there, and what version it has is not known
+    Unlisted,
+    /// the request for the file itself is answered 404
+    Gone,
+    /// the file could not be asked for (another answer, or one that could not be read): it is neither known to be there nor to be missing
+    Unclear(String),
 }
 
 /// What the server says of the target page (XWIKI-058).
@@ -154,6 +182,11 @@ pub struct Client {
     wiki_resolved: bool,
     /// set by the push for a vault whose stored wiki differed only in case: every stored attachment is checked once by its download (XWIKI-145)
     check_stored: bool,
+    /// set around a request whose answer the caller reads as it is (the save of a page and the upload of a file, XWIKI-172): no redirect is followed or taken for an
+    /// ended session, a `429` or `503` is not waited out and the request is not sent again (a save is never sent twice blindly)
+    raw: bool,
+    /// whether the server keeps an uploaded file until the page is saved: none until the first upload of the run showed it (XWIKI-174)
+    temporary: Option<bool>,
 }
 
 impl Client {
@@ -171,6 +204,8 @@ impl Client {
             typed_wiki: config.wiki.clone(),
             wiki_resolved: false,
             check_stored: false,
+            raw: false,
+            temporary: None,
         }
     }
 
@@ -211,12 +246,12 @@ impl Client {
         loop {
             let r = self.once(host, method, url, headers, body)?;
             // a form token the server no longer takes (the session was renewed): ask for a new one once
-            if self.cookie() && is_write(method) && r.status == 403 && !token_retried {
+            if self.cookie() && is_write(method) && r.status == 403 && !token_retried && !self.raw {
                 token_retried = true;
                 self.token = None;
                 continue;
             }
-            if matches!(r.status, 429 | 503) {
+            if matches!(r.status, 429 | 503) && !self.raw {
                 if let Some(wait) = retry.next_delay(r.header("Retry-After")) {
                     host.wait(wait);
                     continue;
@@ -240,7 +275,7 @@ impl Client {
             Body::Input(name) => (None, Some((*name).to_string()), None),
             Body::Output(name) => (None, None, Some((*name).to_string())),
         };
-        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie(), to_blob: false, from_input: input, from_output: output };
+        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie() && !self.raw, to_blob: false, from_input: input, from_output: output };
         let r: HttpResponse = request(host, methods::HTTP_REQUEST, &req).map_err(|e| err(Kind::Server, e.message))?;
         // an answer over one line the host keeps and the helper reads in chunks (EXT-110): a page of a megabyte is one
         let body = match &r.large {
@@ -248,7 +283,7 @@ impl Client {
             None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| err(Kind::Server, "the answer of the server could not be read"))?,
         };
         let answer = Answer { status: r.status, body, headers: r.headers };
-        if self.cookie() && matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
+        if self.cookie() && !self.raw && matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
             return Err(err(Kind::Session, EXPIRED));
         }
         if self.cookie() {
@@ -446,6 +481,74 @@ impl Client {
         }
     }
 
+    /// The page and its files of the same moment, in one answer (`GET …/pages/WebHome?attachments=true`, XWIKI-171): the version, the date and the files with their
+    /// versions, also for a hidden page. A server that does not know the parameter answers the page alone: `files` is then none.
+    pub fn page_and_files(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Option<Remote>, Error> {
+        let url = format!("{}?attachments=true", self.page_url(page));
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        match r.status {
+            404 => Ok(None),
+            200 => remote_of(&r.text()).map(Some),
+            s => Err(err(Kind::Page, format!("{}: the server answered with status {s}", page.reference()))),
+        }
+    }
+
+    /// The files of the page with their versions: from the answer of [`Client::page_and_files`] when it has them, else the listing.
+    pub fn files_of(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Vec<RemoteAttachment>, Error> {
+        match self.page_and_files(host, page)? {
+            Some(Remote { files: Some(files), .. }) => Ok(files),
+            _ => self.attachments(host, page),
+        }
+    }
+
+    /// The versions the file `name` of the page has, as the server lists them (`GET …/attachments/{name}/history`, XML): only versions that exist, so a number can
+    /// be missing between two (measured: a save with a file takes it from 1.1 to 1.3). A file that is not there has none. (XWIKI-177)
+    pub fn attachment_history(&mut self, host: &mut dyn Host, page: &PageRef, name: &str) -> Result<Vec<String>, Error> {
+        let url = format!("{}/history", self.attachment_url(page, name));
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        match r.status {
+            404 => Ok(Vec::new()),
+            200 => Ok(attachments_of(&r.text())?.into_iter().map(|a| a.version).collect()),
+            s => Err(err(Kind::Page, format!("{name}: the history of the file could not be read (status {s})"))),
+        }
+    }
+
+    /// Each of `names` as the server has it (XWIKI-141, #1413): its version when the list has it; else the file itself is asked for, because the listing of
+    /// a hidden page is empty although the files are there: 200 is [`Here::Unlisted`], 404 is [`Here::Gone`] (the only proof that it is missing), anything
+    /// else is [`Here::Unclear`]. `known` is the list of the answer of [`Client::page_and_files`], which is trusted for the names it has (a name it lacks still
+    /// needs the 404 of the file itself); none reads the listing (an older XWiki). A listing that fails is the error of the listing; a login or server problem
+    /// of a single request ends the call.
+    pub fn attachments_named(&mut self, host: &mut dyn Host, page: &PageRef, known: Option<&[RemoteAttachment]>, names: &[&str]) -> Result<Vec<(String, Here)>, Error> {
+        let list = match known {
+            Some(list) => list.to_vec(),
+            None => self.attachments(host, page)?,
+        };
+        let mut out = Vec::new();
+        for name in names {
+            let here = match list.iter().find(|a| a.name == *name) {
+                Some(a) => Here::Listed(a.version.clone()),
+                None => self.asked_for(host, page, name)?,
+            };
+            out.push(((*name).to_string(), here));
+        }
+        Ok(out)
+    }
+
+    /// `GET` of the file itself, `…/attachments/{name}`: the answer is the file, up to the size of an attachment.
+    fn asked_for(&mut self, host: &mut dyn Host, page: &PageRef, name: &str) -> Result<Here, Error> {
+        let url = self.attachment_url(page, name);
+        self.max_answer = MAX_ATTACHMENT + 1;
+        let got = self.send(host, "GET", &url, &[], &Body::None);
+        self.max_answer = MAX_ANSWER;
+        match got {
+            Ok(r) if r.status == 200 => Ok(Here::Unlisted),
+            Ok(r) if r.status == 404 => Ok(Here::Gone),
+            Ok(r) => Ok(Here::Unclear(format!("the server answered with status {}", r.status))),
+            Err(e) if e.kind == Kind::Page => Ok(Here::Unclear(e.message)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Delete the attachment `name` of the page (XWIKI-063): `DELETE …/pages/WebHome/attachments/{name}`, no body, the form token of a cookie
     /// login (XWIKI-049). The only `DELETE` the add-on sends, and only to an attachment address (XWIKI-004, EXT-142). 204 (or 200) deleted it, 404
     /// says it is gone already. A refusal (401 of a signed-in user as the stock 18.4.8 answers, or 403: the person has no right to delete) is an
@@ -578,7 +681,11 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
     let field = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(|t| t.trim().to_string());
     let version = field("version").filter(|v| !v.is_empty()).ok_or_else(|| err(Kind::Page, "the answer of the server has no version"))?;
-    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default() })
+    // the text of an element as it is, not trimmed: it is compared with what Shale would send (XWIKI-166)
+    let raw = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>());
+    let hidden = field("hidden").is_some_and(|h| h.eq_ignore_ascii_case("true"));
+    let files = doc.descendants().any(|n| n.has_tag_name("attachments")).then(|| attachment_list(&doc));
+    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()), hidden, files })
 }
 
 /// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it
@@ -592,8 +699,13 @@ pub fn history_of(text: &str) -> Result<Vec<Revision>, Error> {
 /// The attachments an answer of `…/attachments` lists, with their versions.
 pub fn attachments_of(text: &str) -> Result<Vec<RemoteAttachment>, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
+    Ok(attachment_list(&doc))
+}
+
+/// The `<attachment>` elements of a parsed answer, with a name and a version.
+fn attachment_list(doc: &roxmltree::Document) -> Vec<RemoteAttachment> {
     let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    Ok(doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect())
+    doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect()
 }
 
 /// The ids of the wikis `GET /rest/wikis` lists (XWIKI-145).

@@ -84,6 +84,9 @@ const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help:
 /// `--web-images` (EDIT-186, CLI-036): the exports' box "Include images from the web", off by default.
 const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
 
+/// `--replace` (DATA-016, #1387): an export does not replace a file that is there, unless this says it may.
+const REPLACE: Opt = Opt { long: "replace", short: None, value: None, help: "replace the file if it is there (without it the command ends with exit 1 and writes nothing)", required: false };
+
 /// `--engine` and `--template` of `export pdf` (CLI-037): the engine choice of the PDF dialog and its template.
 const ENGINE: Opt = Opt { long: "engine", short: None, value: Some("engine"), help: "builtin (default), latex or typst: what makes the PDF", required: false };
 const TEMPLATE: Opt = Opt { long: "template", short: None, value: Some("template"), help: "latex: set/kind of the vault's template sets; typst: thesis, pub or beamer (Thesis, Article, Slides; a folder takes no slides)", required: false };
@@ -142,7 +145,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
         args: &[Arg { name: "source", required: true, many: false }],
-        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE],
+        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE, REPLACE],
         dry_run: false,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -152,7 +155,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "docx"],
         help: "write a note as a Word file (needs pandoc)",
         args: &[Arg { name: "note", required: true, many: false }],
-        options: &[OUT, WEB_IMAGES],
+        options: &[OUT, WEB_IMAGES, REPLACE],
         dry_run: false,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -372,7 +375,7 @@ mod tests {
     #[test]
     fn cli_002_usage_and_help_are_made_from_the_table() {
         let c = find(&["export", "pdf"]).unwrap();
-        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>]");
+        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>] [--replace]");
         assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--web-images] [--dry-run]");
         let help = c.long_help();
         assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");

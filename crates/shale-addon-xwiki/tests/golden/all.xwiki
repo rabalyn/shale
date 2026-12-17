@@ -1,0 +1,129 @@
+{{toc/}}
+
+Plain paragraph with **bold**, //italic//, --strike--, {{{code}}}, marked, H,,2,,O, x^^2^^, a [[web link>>https://example.org/]], a [[Other note>>doc:Space.Other note.WebHome]] link, a footnote{{footnote}}The footnote text.{{/footnote}} and special signs ~{~{ ~[~[ ~*~* ~/~/ | = ~~.
+
+line one
+\\line two
+
+{{info}}
+**With a title**
+
+First paragraph.
+
+Second paragraph.
+
+* one
+* two
+
+Last paragraph.
+{{/info}}
+
+{{warning}}
+Only text, no title.
+{{/warning}}
+
+{{success}}
+**List only**
+
+* a
+** b
+
+1. c
+{{/success}}
+
+{{error}}
+**With code**
+
+{{code language="rust"}}
+fn main() {
+
+    println!("x");
+}
+{{/code}}
+{{/error}}
+
+{{info}}
+**Nested**
+
+Outer.
+
+{{error}}
+**Inner**
+
+Inner text.
+{{/error}}
+{{/info}}
+
+{{info}}
+|=A|=B
+|1|2
+{{/info}}
+
+== Tables ==
+
+|=Name|=Value|=Note
+|a|1|x
+| | | 
+|b| |**bold**
+|c ~| d|{{{code}}}|[[Other note>>doc:Space.Other note.WebHome]]
+
+Text right after.
+
+|=Empty head|= 
+| | 
+
+== Lists ==
+
+* one
+** nested
+**1. deep
+* two
+
+a second paragraph of two
+
+* ☐ open task
+* ☑ done task
+
+1. first
+1. second
+
+== Quote, rule, code ==
+
+> A quote
+>
+> second paragraph of it
+>> nested quote
+> 
+
+----
+
+{{code language="python"}}
+def f():
+
+    return 1
+{{/code}}
+
+{{code language="latex"}}
+E = mc^2
+{{/code}}
+
+Inline {{{$a^2$}}} math.
+
+; Term
+: Definition
+
+[[image:pic.png]]
+
+[[image:pic.png||alt="A sea" title="Sea view"]]
+
+{{gallery}}
+[[image:pic.png]]
+
+[[image:pic.png||width="100"]]
+{{/gallery}}
+
+[[image:mermaid-1.png||alt="Diagram 1"]]
+
+{{include reference="Space.Other note.WebHome"/}}
+
+{{putFootnotes/}}

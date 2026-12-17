@@ -10,6 +10,128 @@
 
 use std::borrow::Cow;
 
+thread_local! {
+    /// How many of the person's versions the exports of this thread left out since the count was last taken.
+    static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The notes that were refused since the list was last taken: "name: line N has a marker without a partner".
+    static REFUSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The notes whose versions of the person's were counted since the export began: a note that is embedded twice leaves its versions out once.
+    static COUNTED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// Set while a text is read for something that is not the output (a title, an anchor, a property): nothing is counted or recorded then.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` without counting or recording what the pass leaves out: for a second reading of a note that the output reads once (the anchors of a chapter, its title).
+pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
+    let before = QUIET.with(|q| q.replace(true));
+    let out = f();
+    QUIET.with(|q| q.set(before));
+    out
+}
+
+/// The start of an export: what an earlier export, a preview or a push status left in the thread is gone, so that its count never reaches this one's message.
+pub fn begin() {
+    LEFT_OUT.with(|c| c.set(0));
+    REFUSED.with(|r| r.borrow_mut().clear());
+    COUNTED.with(|c| c.borrow_mut().clear());
+}
+
+/// How many of the person's versions (blocks, OWN-009) the exports of this thread left out since the last call, and the count starts again. An export calls it after it has
+/// read its notes and puts [`left_out_words`] into its warnings: the export never drops a person's version silently (OWN-020).
+pub fn take_left_out() -> usize {
+    LEFT_OUT.with(|c| c.replace(0))
+}
+
+/// The notes that were refused since the last call (a marker without a partner, OWN-020): none of their text was read. A single export ends with this as its error, a book or a
+/// site leaves the note out and says so.
+pub fn take_refused() -> Vec<String> {
+    REFUSED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+/// The end of an export: what was left out of it is said in `warnings`, and a note whose markers of the person's versions do not pair ends it with the error (OWN-020).
+pub fn finish(warnings: &mut Vec<String>) -> Result<(), String> {
+    warnings.extend(left_out_words(take_left_out(), "exported"));
+    refused_as_error()
+}
+
+/// `Err` with the words of the refusals, when there are any ([`take_refused`]): for the exports of one note.
+pub fn refused_as_error() -> Result<(), String> {
+    let r = take_refused();
+    if r.is_empty() {
+        Ok(())
+    } else {
+        Err(r.join("; "))
+    }
+}
+
+/// What an export says of the versions it left out: "3 of your versions were not exported" (None for none).
+pub fn left_out_words(n: usize, verb: &str) -> Option<String> {
+    (n > 0).then(|| format!("{n} of your versions {} not {verb}", if n == 1 { "was" } else { "were" }))
+}
+
+/// A note's text as an export may read it, **before anything else reads it** (OWN-020): without the check line and without the person's versions, which are counted. A note with
+/// a marker that has no partner is refused: its text is not read at all (the empty text), and [`take_refused`] names it. A note that has none of these is the text itself.
+pub fn private_out<'a>(text: &'a str, name: &str) -> Cow<'a, str> {
+    if !crate::own::output::mentions_marker(text) {
+        return Cow::Borrowed(text);
+    }
+    match crate::own::output::strip_for_export(text) {
+        Ok((own, left)) => {
+            if own == text {
+                return Cow::Borrowed(text);
+            }
+            // (a note that the export reads twice, an embed of it in two places, leaves its versions out once)
+            if !QUIET.with(|q| q.get()) && (name.is_empty() || COUNTED.with(|c| c.borrow_mut().insert(name.to_string()))) {
+                LEFT_OUT.with(|c| c.set(c.get() + left));
+            }
+            Cow::Owned(own)
+        }
+        Err(e) => {
+            let who = if name.is_empty() { "a note".to_string() } else { format!("“{name}”") };
+            if !QUIET.with(|q| q.get()) {
+                REFUSED.with(|r| r.borrow_mut().push(format!("{who} is not exported: line {} has a marker of your version without its partner, so Shale cannot tell what is private", e.line)));
+            }
+            Cow::Owned(String::new())
+        }
+    }
+}
+
+/// A note's text for something that is not the output (a title, an anchor, a property, a bibliography of the top note): the same stripping, **not counted and not recorded**.
+pub fn note_text_quiet<'a>(vault: &'a crate::vault::Vault, rel: &std::path::Path) -> Cow<'a, str> {
+    quietly(|| note_text(vault, rel))
+}
+
+/// The notices of one note for a book or a site: the refusal, then the versions left out ("name: 2 of your versions were not exported").
+pub fn notices(name: &str) -> Vec<String> {
+    let mut out = take_refused();
+    out.extend(left_out_note(name));
+    out
+}
+
+/// The words of the refusal of a note whose markers of the person's versions have a partner missing (OWN-020), or None: for a book or a site that leaves such a note out before it
+/// reads anything of it. `name` is the note's.
+pub fn refusal(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<String> {
+    let text = &vault.notes.get(rel)?.text;
+    if !crate::own::output::mentions_marker(text) {
+        return None;
+    }
+    let e = crate::own::output::strip_for_export(text).err()?;
+    Some(format!("“{}” is left out: line {} has a marker of your version without its partner, so Shale cannot tell what is private", crate::vault::rel_to_string(rel), e.line))
+}
+
+/// A note of the vault as an export reads it: [`private_out`] of its text. **The one accessor** that the code of the exports uses instead of `vault.notes[..].text`.
+pub fn note_text<'a>(vault: &'a crate::vault::Vault, rel: &std::path::Path) -> Cow<'a, str> {
+    match vault.notes.get(rel) {
+        Some(n) => private_out(&n.text, &crate::vault::rel_to_string(rel)),
+        None => Cow::Borrowed(""),
+    }
+}
+
+/// [`left_out_words`] for the note `name` (what a book or a site says per note), and the count starts again.
+pub fn left_out_note(name: &str) -> Option<String> {
+    left_out_words(take_left_out(), "exported").map(|w| format!("{name}: {w}"))
+}
+
 /// The text of a note as an export reads it.
 pub fn prepare_for_export(text: &str) -> Cow<'_, str> {
     prepare_with_block_marks(text, &|_| String::new())
@@ -18,6 +140,14 @@ pub fn prepare_for_export(text: &str) -> Cow<'_, str> {
 /// [`prepare_for_export`], with the marker `^id` of every block ID turned into `mark(id)` (the ID in lower
 /// case) instead of taken out: the site makes an anchor of it (LINK-009, #756).
 pub fn prepare_with_block_marks<'a>(text: &'a str, mark: &dyn Fn(&str) -> String) -> Cow<'a, str> {
+    // the check line, the markers of the person's versions and what is between them never leave the note (OWN-020); how many were left out is counted for the export's result
+    match private_out(text, "") {
+        Cow::Borrowed(t) => prepare_inner(t, mark),
+        Cow::Owned(own) => Cow::Owned(prepare_inner(&own, mark).into_owned()),
+    }
+}
+
+fn prepare_inner<'a>(text: &'a str, mark: &dyn Fn(&str) -> String) -> Cow<'a, str> {
     let stripped = super::comments::strip(text);
     // the `^id` markers of blocks (LINK-009) come out after the comments, so one in a comment is gone already
     let stripped = match super::blocks::replace(&stripped, mark) {
@@ -38,5 +168,49 @@ pub fn prepare_with_block_marks<'a>(text: &'a str, mark: &dyn Fn(&str) -> String
     match super::inline_notes_as_definitions(&flat) {
         Cow::Owned(s) => Cow::Owned(s),
         Cow::Borrowed(_) => flat,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: OWN-020
+    #[test]
+    fn own_020_an_export_reads_a_note_without_its_line_and_the_versions_of_the_person_and_counts_them() {
+        take_left_out();
+        let plain = "# T\n\nbody\n";
+        let note = format!("{plain}\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n\n<!-- shale: mine -->\nSECOND\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n");
+        let read = prepare_for_export(&note);
+        assert_eq!(&*read, &*prepare_for_export(plain));
+        assert!(!read.contains("SECRET") && !read.contains("SECOND") && !read.contains("shale"), "{read}");
+        assert_eq!(left_out_words(take_left_out(), "exported").as_deref(), Some("2 of your versions were not exported"));
+        assert_eq!(take_left_out(), 0, "taken once");
+        // a note without any: nothing counted
+        prepare_for_export(plain);
+        assert_eq!(take_left_out(), 0);
+    }
+
+    // spec: OWN-020
+    #[test]
+    fn own_020_what_an_export_that_failed_or_a_preview_left_behind_never_reaches_the_next_export_and_a_refused_note_reads_as_nothing() {
+        let with = "# T\n\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+        prepare_for_export(with);
+        // an export that ended in an error never took its count: the next one begins clean
+        begin();
+        prepare_for_export("# T\n\nplain\n");
+        assert_eq!(take_left_out(), 0);
+        assert!(take_refused().is_empty());
+        // a note whose marker has no partner: nothing of it is read, and the refusal names the line
+        begin();
+        let read = prepare_for_export("# T\n\n<!-- shale: mine -->\nSECRET\n");
+        assert!(!read.contains("SECRET"));
+        let refused = refused_as_error().unwrap_err();
+        assert!(refused.contains("line 3"), "{refused}");
+        assert_eq!(refused_as_error(), Ok(()), "taken once");
+        // a quiet reading counts nothing
+        begin();
+        quietly(|| prepare_for_export(with));
+        assert_eq!(take_left_out(), 0);
     }
 }

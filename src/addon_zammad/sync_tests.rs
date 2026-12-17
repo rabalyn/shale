@@ -100,7 +100,7 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert_eq!((again.new, again.changed, again.failed), (0, 0, 0), "{again:?}");
     assert!(rig.written.is_empty(), "the notes are not proposed again: {:?}", rig.written);
     // the person writes under My notes and adds a key of their own: not an edit of an owned part
-    let edit = |text: String| text.replacen("zammad-hash", "rating: 5\nzammad-hash", 1) + "Meine Notiz.\n";
+    let edit = |text: String| crate::own::line::typed_at_end(&text.replacen("zammad-hash", "rating: 5\nzammad-hash", 1), "Meine Notiz.\n");
     let (path, text) = note_of(&rig.all_notes(), 1);
     rig.write(&path, &edit(text));
     rig.server(|z| touch(z, 1, 1, "closed"));
@@ -110,25 +110,20 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
     assert!(contacts_of(&rig.written).iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "the people of the ticket are proposed again and have not changed: {:?}", rig.written);
     let now = rig.note(1);
-    assert!(now.contains("rating: 5\n") && now.ends_with("## My notes\nMeine Notiz.\n") && now.contains("state: closed\n"), "{now}");
+    assert!(now.contains("rating: 5\n") && now.contains("## My notes\nMeine Notiz.\n\n<!-- shale: check 1 ") && now.contains("state: closed\n"), "{now}");
     assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(golden.notes(), &golden.base()), "the update is the one of today");
     assert_eq!(rig.files().len(), 3, "no copy");
-    // the person corrects a word in an article: an owned part
+    // the person corrects a word in an article: an owned part. The ticket changes at the source, the article does not: the source says nothing new
+    // about the article, so the person's word stays, nothing is copied and no block is made (OWN-009 a; the block of an article that the source changed is
+    // in `addons/layout_note/owned_tests.rs`)
     let fix = |text: String| text.replace("Hello from ticket 1", "Hello, I changed this");
     rig.write(&path, &fix(rig.note(1)));
     rig.server(|z| touch(z, 1, 2, "open"));
     rig.sync();
-    golden.run();
-    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 1, .. }]), "{:?}", rig.written);
-    assert!(rig.result_line().unwrap().contains("1 conflict copies"), "{:?}", rig.result_line());
-    let files = rig.files();
-    assert_eq!(files.len(), 4);
-    let copy = files.iter().find(|f| f.contains("(my edit ")).expect("a conflict copy");
-    assert!(std::fs::read_to_string(rig.root.join(copy)).unwrap().contains("Hello, I changed this"), "their version is kept");
+    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 0, .. }]), "{:?}", rig.written);
+    assert_eq!(rig.files().len(), 3, "no copy");
     let fresh = rig.note(1);
-    assert!(fresh.contains("Hello from ticket 1") && !fresh.contains("I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.ends_with("## My notes\nMeine Notiz.\n"), "{fresh}");
-    let main_notes = |notes: std::collections::BTreeMap<String, String>| notes.into_iter().filter(|(p, _)| !p.contains("(my edit ")).collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(same_server(main_notes(rig.all_notes()), &rig.base), same_server(main_notes(golden.notes()), &golden.base()));
+    assert!(fresh.contains("Hello, I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.contains("## My notes\nMeine Notiz.\n"), "{fresh}");
 }
 
 // spec: ZAM-053, ZAM-054, ZAM-121, EXT-101
@@ -376,7 +371,7 @@ fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_sta
     golden.run();
     // the person's text and keys in the note of Max, and the keys the matching with the own address book wrote
     let (path, text) = contact_of(&rig.contacts(), "Max Mustermann");
-    let edit = |t: &str| t.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n", 1) + "Meine Notiz.\n";
+    let edit = |t: &str| crate::own::line::typed_at_end(&t.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n", 1), "Meine Notiz.\n");
     rig.write(&path, &edit(&text));
     // Zammad changes Max and deactivates him; no ticket moves, so no ticket is read again
     let change = |s: &mut dyn Seed| {
@@ -397,7 +392,10 @@ fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_sta
     let now = rig.contacts();
     let (_, changed) = contact_of(&now, "Max Mustermann");
     assert!(changed.contains("email: max.new@kunde.example\nemails: [max.new@kunde.example, max@kunde.example]\nphone: +49 30 999\n") && changed.contains("department: Verkauf\n") && changed.contains("zammad-active: false\n"), "{changed}");
-    assert!(changed.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n") && changed.ends_with("## My notes\nMeine Notiz.\n"), "the keys of the matching, the person's keys and text stay: {changed}");
+    assert!(
+        changed.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n") && crate::own::line::without_line(&changed).ends_with("## My notes\nMeine Notiz.\n"),
+        "the keys of the matching, the person's keys and text stay: {changed}"
+    );
     // (today's run also matches the contacts with the own address book at its end, which takes a link no own note supports away: that is the
     // host's service now, EXT-115, and its keys are the matching's)
     let without_matching =
@@ -482,10 +480,21 @@ fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_
     rig.set_books(vec![book.clone()]);
     let (tickets, contacts) = (rig.all_notes(), rig.contacts());
     assert_eq!(contacts.len(), 2);
-    // the first run of the add-on finds every note by its identity keys and rewrites none: no ticket, no contact, no second note
+    // the first run of the add-on finds every note by its identity keys and rewrites none: no second note. A note of the built-in Zammad has no check line (OWN-003): it is
+    // made once, nothing else of the note changes (OWN-017: the text is what the source gives, so the parts are adopted, no copy), which is the one change a note may report
     let done = rig.sync();
     assert_eq!(done.outcome, Ran::Done);
-    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
-    assert_eq!((rig.all_notes(), rig.contacts()), (tickets, contacts), "the same bytes, in the same places");
-    assert_eq!(rig.settings.address_books, vec![book], "no second book");
+    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged | Change::Changed, conflicts: 0, .. })), "{:?}", rig.written);
+    let after = rig.all_notes();
+    assert_eq!(after.keys().collect::<Vec<_>>(), tickets.keys().collect::<Vec<_>>(), "the same places, no second note");
+    for (path, text) in &after {
+        assert_eq!(&crate::own::line::without_line(text), &tickets[path], "{path}: the bytes of the note of today, and the line");
+    }
+    assert_eq!(rig.settings.address_books, vec![book.clone()], "no second book");
+    // the second run changes nothing: not a byte, not a report
+    let (notes, books) = (rig.all_notes(), rig.settings.address_books.clone());
+    rig.sync();
+    assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
+    assert_eq!((rig.all_notes(), rig.settings.address_books.clone()), (notes, books), "the second run changes nothing");
+    let _ = contacts;
 }

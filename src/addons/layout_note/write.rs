@@ -57,6 +57,8 @@ pub enum Change {
     Unchanged,
     /// The note has the frozen key: nothing is written (ZAM-048).
     Frozen,
+    /// The note's check line was written by a newer Shale: nothing is written, and the person is told once per run how many notes were left (OWN-003).
+    Foreign,
 }
 
 /// The result of one write.
@@ -65,7 +67,7 @@ pub struct Written {
     /// The note, vault-relative.
     pub path: PathBuf,
     pub change: Change,
-    /// Copies of the person's version that were kept (EXT-098).
+    /// The places where the person's version was kept: a block below a part, or a copy of the whole note (OWN-009, OWN-019, EXT-098).
     pub conflicts: u32,
     /// Files that were not saved because they repeat an earlier one (EXT-101).
     pub files_skipped: u32,
@@ -109,9 +111,21 @@ fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]
     }
 }
 
-/// Keep `old`, the person's version of the note `note`, as a copy beside it (EXT-098). The caller holds the vault's lock.
+/// Copy the note `note` whole, as it is now (`old`), beside it as `Name (conflict …).md` (OWN-019), the name of a conflict copy of the sync, so that everything that skips conflict
+/// copies skips this one. A copy of the same bytes that is there already (a write that crashed after the copy) is the copy: no second one is made (OWN-018). The caller
+/// holds the vault's lock.
 pub fn keep_copy(root: &Path, note: &Path, old: &str) -> Result<(), String> {
-    let copy = crate::git::numbered_name(note, &format!("my edit {}", crate::git::stamp_now()), |p| p.exists());
+    let name = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let same = |dir: &Path| {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|f| {
+            let n = f.file_name().to_string_lossy().into_owned();
+            crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name) && crate::fsutil::read(f.path()).is_ok_and(|b| b == old.as_bytes())
+        })
+    };
+    if note.parent().is_some_and(same) {
+        return Ok(());
+    }
+    let copy = crate::git::conflict_name(note, &crate::git::stamp_now(), |p| p.exists());
     crate::fsutil::ensure_no_links(root, &copy).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
     crate::fsutil::create_new(&copy, old.as_bytes()).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))
 }
@@ -199,6 +213,18 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     Err("the note changed again and again while its files were fetched: nothing was written, the next run tries again".into())
 }
 
+/// Replace the note `rel`, which held `old` when it was merged, with `text`, **only if it still holds `old`** (`vault::replace_file_bytes`, #1432). False: another
+/// program saved it since, its version stays and nothing was written (the caller reads it again). A note that was deleted meanwhile is an error and is not made
+/// again: nothing is written, and the next run decides as it does for any note it does not find.
+fn replace_note(root: &Path, rel: &Path, old: &str, text: &str) -> Result<bool, String> {
+    match crate::vault::replace_file_bytes(root, rel, old.as_bytes(), text.as_bytes()) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(true),
+        Ok(crate::vault::BytesWrite::Changed { .. }) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{} was deleted while it was written: nothing was written", rel.display())),
+        Err(e) => Err(format!("could not write {}: {e}", rel.display())),
+    }
+}
+
 /// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
 /// write the note.
 fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
@@ -209,7 +235,7 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     let rel_of = |abs: &Path| abs.strip_prefix(root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
     if p.plan.frozen {
         let path = rel_of(p.path.as_deref().unwrap_or(root))?;
-        return Ok(Attempt::Done(Written { path, change: Change::Frozen, conflicts: 0, files_skipped: 0, text: None }));
+        return Ok(Attempt::Done(Written { path, change: if p.plan.foreign { Change::Foreign } else { Change::Frozen }, conflicts: 0, files_skipped: 0, text: None }));
     }
     let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
     let done = match files::place(&target, proposal, &p.plan.fetch, got)? {
@@ -228,24 +254,30 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
         if crate::fsutil::read_to_string(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))? != *old {
             return Ok(Attempt::Again);
         }
-        // the person changed what the add-on owns: their version is kept as a copy (EXT-098)
-        if merged.edited {
+        // a part of unknown state is replaced: the note is copied whole first, in its own write (OWN-017, OWN-018)
+        if merged.copy {
             keep_copy(root, &p.place_abs, old)?;
             conflicts = 1;
         }
+        conflicts += merged.blocks;
     }
     let abs = crate::vault::abs_checked_in(root, &place_rel).map_err(|e| format!("{}: {e}", place_rel.display()))?;
     // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
-    let change = if p.old_text.is_some() {
-        crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
+    let change = if let Some(old) = &p.old_text {
+        // only if the note still holds the text that was merged: a save in the moment since the comparison above is not replaced (#1432)
+        if !replace_note(root, &place_rel, old, &text)? {
+            return Ok(Attempt::Again);
+        }
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {
             // the same proposal over the stamped note: its keys in the order of the layout and the fingerprint of what it owns now (`created:` may be
             // an owned key), so a later proposal that changes nothing makes the same text and writes nothing
-            text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &p.opts).text);
+            // (the stamped note is Shale's: every part of it is, OWN-017)
+            let opts = Options { trust: true, ..p.opts.clone() };
+            text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &opts).text);
         }
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;

@@ -33,6 +33,10 @@ ADMIN_PASSWORD=shale-xwiki-env-admin-1
 # the local account the export tests log in with: it alone may edit (the seed writes the right below)
 USER_NAME=shale
 USER_PASSWORD=shale-xwiki-env-user-1
+# a second made-up account of a colleague: the browser check of the pages (tests/xwiki-env/browser.sh, XWIKI-170) opens and edits a page as a person
+# who did not push it. It may edit like `shale`.
+COLLEAGUE_NAME=colleague
+COLLEAGUE_PASSWORD=shale-xwiki-env-colleague-1
 IMAGE=docker.io/library/xwiki:18.4.8-postgres-tomcat
 # the default flavor of the office, the Standard flavor: the XAR org.xwiki.platform:xwiki-platform-distribution-flavor-mainwiki at the version of the
 # image (https://nexus.xwiki.org/nexus/content/groups/public/org/xwiki/platform/xwiki-platform-distribution-flavor-mainwiki/18.4.8/). Move it with IMAGE.
@@ -115,20 +119,33 @@ post_object() {
 
 # the local user `shale`, and the right that it may edit (a wiki without a flavor lets everybody, even an anonymous visitor, edit, and the
 # tests must see a server that asks for a login; the flavor's own rights already ask for one, and this one is the same for `shale`)
+# the page of a local user: made by `seed_user <name> <password> <first name>`
+seed_user() {
+  api PUT "/wikis/xwiki/spaces/XWiki/pages/$1" -H 'Content-Type: application/xml' --data-binary "<page xmlns=\"http://www.xwiki.org\"><title>$3 test user</title></page>" -o /dev/null
+  post_object "XWiki/pages/$1" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiUsers</className><property name=\"first_name\"><value>$3</value></property><property name=\"last_name\"><value>Test</value></property><property name=\"password\"><value>$2</value></property><property name=\"active\"><value>1</value></property></object>" || return 1
+}
+
 seed_account() {
-  api PUT "/wikis/xwiki/spaces/XWiki/pages/$USER_NAME" -H 'Content-Type: application/xml' --data-binary '<page xmlns="http://www.xwiki.org"><title>Shale test user</title></page>' -o /dev/null
-  post_object "XWiki/pages/$USER_NAME" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiUsers</className><property name=\"first_name\"><value>Shale</value></property><property name=\"last_name\"><value>Test</value></property><property name=\"password\"><value>$USER_PASSWORD</value></property><property name=\"active\"><value>1</value></property></object>" || return 1
+  seed_user "$USER_NAME" "$USER_PASSWORD" Shale || return 1
+  seed_user "$COLLEAGUE_NAME" "$COLLEAGUE_PASSWORD" Colleague || return 1
   # the flavor has this page already (and its own rights): a PUT of a bare page is only for a wiki without one
   if [ "$(api GET "/wikis/xwiki/spaces/XWiki/pages/XWikiPreferences" -o /dev/null -w '%{http_code}')" = 404 ]; then
     api PUT "/wikis/xwiki/spaces/XWiki/pages/XWikiPreferences" -H 'Content-Type: application/xml' --data-binary '<page xmlns="http://www.xwiki.org"><title>Preferences</title></page>' -o /dev/null
   fi
-  post_object "XWiki/pages/XWikiPreferences" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiGlobalRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.$USER_NAME</value></property><property name=\"allow\"><value>1</value></property></object>" || return 1
+  post_object "XWiki/pages/XWikiPreferences" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiGlobalRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.$USER_NAME,XWiki.$COLLEAGUE_NAME</value></property><property name=\"allow\"><value>1</value></property></object>" || return 1
+}
+
+# a server seeded before the colleague existed gets the account on the next `up`
+seed_colleague_late() {
+  [ "$(api GET "/wikis/xwiki/spaces/XWiki/pages/$COLLEAGUE_NAME" -o /dev/null -w '%{http_code}')" = 404 ] || return 0
+  seed_user "$COLLEAGUE_NAME" "$COLLEAGUE_PASSWORD" Colleague || return 1
+  post_object "XWiki/pages/XWikiPreferences" "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiGlobalRights</className><property name=\"levels\"><value>edit</value></property><property name=\"users\"><value>XWiki.$COLLEAGUE_NAME</value></property><property name=\"allow\"><value>1</value></property></object>" || return 1
 }
 
 # the pages the tests start from: made up, in the space ShaleEnvSeed (the tests make their own spaces for what they write)
 seed() {
   # an already seeded server (a second up) keeps its pages
-  if curl -q -sf -o /dev/null -u "$ADMIN:$ADMIN_PASSWORD" "$URL/rest/wikis/xwiki/spaces/ShaleEnvSeed/pages/WebHome" 2>/dev/null; then return 0; fi
+  if curl -q -sf -o /dev/null -u "$ADMIN:$ADMIN_PASSWORD" "$URL/rest/wikis/xwiki/spaces/ShaleEnvSeed/pages/WebHome" 2>/dev/null; then seed_colleague_late; return; fi
   seed_account || return 1
   _ok=201
   [ "$(put_page ShaleEnvSeed 'Seed home' 'The seed space of the Shale test environment. Everything here is made up.')" = $_ok ] || return 1

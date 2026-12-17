@@ -33,6 +33,10 @@ inside, only by their file name. The list follows a formula file that is added, 
 
 ![[sidebar-search.webp]]
 
+## Show the search in the graph
+
+Next to the gear is a button **Graph**. It shows what you typed in a graph view, where only the notes that match are dots (see [[Graph and backlinks]]): the text with its prefix and the tab you chose go along, so with the tab of an add-on, or its prefix letter, it is that add-on's notes. The button is off while the box is empty or the query is wrong, and greyed, with the reason as its tooltip, while Mail, Posts or Chat is the tab or the prefix, because they make no notes.
+
 ## The filter form (the gear button)
 
 Next to the search box, in the sidebar and in the picker, is a **gear** button. It opens a **filter form** under

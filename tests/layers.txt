@@ -55,6 +55,7 @@ cursor_style shared
 data_usage feature
 device_local base
 diag shared
+diagram_canvas shared
 dialog shared
 digest base
 dms feature
@@ -83,6 +84,7 @@ fold shared
 fold_ui shared
 font_list shared
 fonts shared
+forge feature
 format shared
 format_bar shared
 formula_builder shared
@@ -144,6 +146,7 @@ notify feature
 oauth_loopback base
 open_sources shell
 opener base
+own base
 outline_follow shared
 overlay shared
 palette shared
@@ -326,6 +329,7 @@ extension -> chat
 extension -> connect
 extension -> contacts
 extension -> data_usage
+extension -> forge
 extension -> import
 extension -> notify
 extension -> open_sources
@@ -355,7 +359,6 @@ git -> update
 gitsync -> actions
 gitsync -> addons
 gitsync -> app
-gitsync -> drawing
 graph -> graph_tree
 heading_levels -> app
 history -> app

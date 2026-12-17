@@ -96,6 +96,7 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod diag;
+mod diagram_canvas;
 mod dialog;
 mod digest;
 mod dms;
@@ -137,6 +138,7 @@ mod font_list;
 mod fonts;
 #[cfg(test)]
 mod fonts_ui_tests;
+mod forge;
 mod format;
 mod format_bar;
 #[cfg(test)]
@@ -240,6 +242,7 @@ mod open_sources_tests;
 mod opener;
 mod outline_follow;
 mod overlay;
+mod own;
 #[cfg(test)]
 mod page_break_ui_tests;
 mod palette;

@@ -27,6 +27,8 @@ pub enum Action {
     SignInAgain(String),
     /// "Purge now": the deletions that wait are taken out of the history now (CHAT-447)
     PurgeNow,
+    /// show the question about the text below deleted messages (OWN-016)
+    ShowQuestions,
     /// the sentence was typed for this account
     Allow {
         id: String,
@@ -310,6 +312,16 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
     if let Some(s) = &archive.purge_status {
         theme::hint(ui, s.as_str());
     }
+    if archive.questions > 0 {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} deleted messages still have text of yours below them", archive.questions));
+            let b = ui.small_button("Show");
+            rects.push(("archive-questions-show".into(), b.rect));
+            if b.clicked() {
+                actions.push(Action::ShowQuestions);
+            }
+        });
+    }
     theme::hint(ui, crate::git::purge::LIMITS);
 }
 
@@ -326,6 +338,8 @@ pub struct ArchiveSettings {
     /// deletions that wait for the purge of the history, and what the last run said (CHAT-447)
     pub purge_waiting: usize,
     pub purge_status: Option<String>,
+    /// deleted messages that still have a block of the person's below them (OWN-016)
+    pub questions: usize,
 }
 
 /// What Settings → Matrix → Sending edits (CHAT-512): the keys of the settings file, as the dialog shows them.
@@ -410,7 +424,7 @@ pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(St
 pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
     match action {
         // the window runs the jobs (CHAT-447) and opens the add-on's page: no account changes
-        Action::PurgeNow | Action::OpenAddon(_) => false,
+        Action::PurgeNow | Action::ShowQuestions | Action::OpenAddon(_) => false,
         Action::AddDemo => {
             let demo = fake::entry();
             if entries.iter().any(|e| e.id == demo.id) {

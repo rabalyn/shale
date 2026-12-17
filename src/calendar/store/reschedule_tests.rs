@@ -219,6 +219,64 @@ fn cal_040_a_failed_move_leaves_no_step_and_a_failed_undo_keeps_its_step() {
 
 // spec: CAL-040
 #[test]
+fn cal_040_an_undo_is_refused_when_someone_else_changed_the_event_since_the_move_and_their_change_stays() {
+    let (mut store, src, file, _dir) = local("undo-theirs");
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    // another program, or a sync, changes the moved event, and the store has loaded their version
+    let text = crate::fsutil::read_to_string(&file).unwrap();
+    assert!(text.contains("SUMMARY:Once"), "{text}");
+    crate::fsutil::write_atomic(&file, text.replace("SUMMARY:Once", "SUMMARY:Theirs").as_bytes()).unwrap();
+    store.reload_local();
+    let theirs = std::fs::read(&file).unwrap();
+    // the line that undoes the fix: remove the `content(&now) != step.after` check of `undo_last`
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), theirs, "their change is still in the file");
+    assert_eq!(store.undo_title(), Some("Once"), "the step stays");
+}
+
+// spec: CAL-040, CAL-049
+#[test]
+fn cal_040_an_event_with_an_organizer_attendees_and_a_repeat_is_undone_after_it_was_written_and_read_back_and_an_added_attendee_refuses_it() {
+    let dir = test_dir::TestDir::new("calresched-people");
+    let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+    let src = store.new_local_source("Home", &[]);
+    let file = file_of(&src).unwrap().to_path_buf();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let meeting = Event {
+        uid: "review".into(),
+        summary: "Review".into(),
+        description: "Bring the mock-ups.".into(),
+        location: "Room 2.14".into(),
+        organizer: "Ada Lovelace <ada@example.com>".into(),
+        attendees: vec!["Grace Hopper <grace@example.com>".into(), "alan@example.com".into(), "Müller, Hans <h@x.de>".into()],
+        rrule: Some("FREQ=WEEKLY;COUNT=4".into()),
+        start: start(),
+        end: start() + H,
+        ..Default::default()
+    };
+    crate::fsutil::write_atomic(&file, crate::calendar::ics::to_ics("Home", std::slice::from_ref(&meeting)).as_bytes()).unwrap();
+    store.set_sources(vec![src.clone()]);
+    let o = occ(&store, "Review", start());
+    // the move is written and read back through the ICS code, and the undo still goes through
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    assert_eq!(undo(&mut store, &src).unwrap(), "Undone: “Review” is back as it was");
+    assert_eq!(stored(&file)[0].start, start());
+    // someone adds an attendee after the next move: the undo is refused
+    let o = occ(&store, "Review", start());
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    let mut theirs = stored(&file);
+    theirs[0].attendees.push("new@example.com".into());
+    crate::fsutil::write_atomic(&file, crate::calendar::ics::to_ics("Home", &theirs).as_bytes()).unwrap();
+    store.reload_local();
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert!(stored(&file)[0].attendees.contains(&"new@example.com".to_string()));
+}
+
+// spec: CAL-040
+#[test]
 fn cal_040_only_the_last_20_steps_are_kept() {
     let (mut store, src, _file, _dir) = local("undo-cap");
     for n in 0..(super::reschedule::UNDO_STEPS as i64 + 3) {
@@ -296,7 +354,7 @@ fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leave
     settle(&mut store);
     assert_eq!(text_events(&link, "once.ics")[0].summary, "Theirs");
     assert!(store.undo_title().is_none(), "a refused move leaves no step");
-    // loaded again, the move goes through; then they change it once more, and the undo is refused and can be tried again
+    // loaded again, the move goes through; then they change it once more, and the undo is refused, by the server first and, once their version is loaded, by the window
     let o = occ(&store, "Theirs", o.start);
     run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
     settle(&mut store);
@@ -304,10 +362,33 @@ fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leave
     let err = undo(&mut store, &src).unwrap_err();
     assert!(err.contains("changed on the server meanwhile"), "{err}");
     assert_eq!(store.undo_title(), Some("Theirs"), "the step is still there");
+    // the refusal made the window load their version; an undo that goes through now would write over it without a copy (#1385, CAL-040), so it is refused too
     settle(&mut store);
-    undo(&mut store, &src).unwrap();
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
     settle(&mut store);
-    assert_eq!(text_events(&link, "once.ics")[0].start, o.start, "the event is back where it was");
+    assert_eq!(text_events(&link, "once.ics")[0].summary, "Second thought", "their change is still on the server");
+    assert_eq!(store.undo_title(), Some("Theirs"), "the step is still there");
+}
+
+// spec: CAL-040, EXT-195
+#[test]
+fn cal_040_an_undo_on_a_calendar_of_an_add_on_is_refused_when_a_sync_loaded_someone_elses_change_since_the_move() {
+    let (mut store, src, link, _dir) = addon_store("addon-undo-theirs");
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    settle(&mut store);
+    link.change("once.ics", &fake_text_with(&link, "SUMMARY:Once", "SUMMARY:Theirs"));
+    store.sync_now(&src.id);
+    settle(&mut store);
+    let theirs = link.text("once.ics");
+    let puts = link.log().iter().filter(|l| l.starts_with("put")).count();
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    settle(&mut store);
+    assert_eq!(link.text("once.ics"), theirs, "their version is still on the server");
+    assert_eq!(link.log().iter().filter(|l| l.starts_with("put")).count(), puts, "nothing was sent");
+    assert_eq!(store.undo_title(), Some("Once"), "the step stays");
 }
 
 /// The text of the resource `once.ics` with a line replaced.

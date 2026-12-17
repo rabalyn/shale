@@ -106,40 +106,53 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     build_with(vault, false)
 }
 
-/// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
-pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
-    let settings = rules::read_settings(&vault.root)?;
-    let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
-    if !settings.publish.enabled {
-        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
-    }
-    let published = chosen_notes(vault, &settings);
-    if published.is_empty() {
-        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
-    }
-    let text_of = |rel: &Path| vault.notes.get(rel).map_or("", |n| n.text.as_str());
-    let name = vault_name(vault);
-    let layout = Layout::build(&published, &name, &|n| flagged(text_of(n)));
-    let folder_title = |dir: &Path| if dir.as_os_str().is_empty() { name.clone() } else { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
-    // the title of a page: a folder note is its folder's page
+/// The title of every published page: a folder note is its folder's page, unless it has a title of its own; a title with a link in it could name a note that is not
+/// published, so the title line is the title then. The notes are read without their versions of the person's (OWN-020).
+fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_title: &dyn Fn(&Path) -> String) -> HashMap<PathBuf, String> {
     let section_of: HashMap<&PathBuf, &PathBuf> = layout.folder_notes.iter().map(|(dir, note)| (note, dir)).collect();
-    let titles: HashMap<PathBuf, String> = published
+    let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
+    published
         .iter()
         .map(|rel| {
-            let own = markdown::front_matter_values(text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
+            let own = markdown::front_matter_values(&text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
             let title = match section_of.get(rel) {
                 Some(dir) if !own => folder_title(dir),
-                _ => front::page_title(rel, text_of(rel)),
+                _ => front::page_title(rel, &text_of(rel)),
             };
             // a title with a link in it could name a note that is not published: the title line is the title then
             let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
             (rel.clone(), title)
         })
-        .collect();
+        .collect()
+}
+
+/// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
+pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
+    markdown::export_prep::begin();
+    let settings = rules::read_settings(&vault.root)?;
+    let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
+    if !settings.publish.enabled {
+        return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
+    }
+    // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
+    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
+    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
+    if published.is_empty() {
+        return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
+    }
+    // what is read of a note for its title, its flags and its place is read without its versions of the person's (OWN-020); the page itself is made by `expand`, which strips first
+    let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
+    let raw_of = |rel: &Path| vault.notes.get(rel).map_or("", |n| n.text.as_str());
+    let name = vault_name(vault);
+    let layout = Layout::build(&published, &name, &|n| flagged(&text_of(n)));
+    let folder_title = |dir: &Path| if dir.as_os_str().is_empty() { name.clone() } else { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
+    // the title of a page: a folder note is its folder's page
+    let titles = page_titles(vault, &published, &layout, &folder_title);
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
     let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
     let mut st = State::default();
+    st.warnings.extend(refused);
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
@@ -148,12 +161,13 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
-        let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
+        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
+        st.warnings.extend(markdown::export_prep::notices(&rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);

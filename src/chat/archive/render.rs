@@ -13,17 +13,7 @@ pub fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::digest::fnv(event_id))
 }
 
-/// The block id a line ends with, or is (the line starts at the left edge and is no quote). The id is
-/// returned with its `m-`.
-pub fn anchor_of_line(line: &str) -> Option<&str> {
-    if line.starts_with(char::is_whitespace) || line.starts_with('>') {
-        return None;
-    }
-    let text = line.trim_end();
-    let id = text.rsplit_once(" ^").map(|(_, id)| id).or_else(|| text.strip_prefix('^'))?;
-    let hex = id.strip_prefix("m-")?;
-    (hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
-}
+pub use crate::own::canon::anchor_of_line;
 
 /// A text for one line of Markdown: no line break, and no character that starts emphasis, a link or
 /// a block id.
@@ -109,6 +99,8 @@ pub struct Msg {
     pub user: String,
     /// the paragraphs of the message, without blank lines around them and without its block id
     pub body: String,
+    /// the person's blocks directly below the message, as they stand between their markers (OWN-006)
+    pub blocks: Vec<String>,
 }
 
 /// What an event's content says, as the parts of its block (CHAT-405): the text and the attachment of a message
@@ -228,7 +220,7 @@ pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> 
         parts.push(reactions_line(e));
     }
     parts.extend(shield_line(e));
-    Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n") })
+    Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n"), blocks: vec![] })
 }
 
 #[cfg(test)]

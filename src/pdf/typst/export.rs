@@ -78,12 +78,15 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, re
 /// [`template::named`]). The same first steps as the other exports: embedded notes, images from the web (when the box is
 /// ticked), comments. What Typst cannot do is named in the warnings (TYP-004).
 pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
+    markdown::export_prep::begin();
     let id = opts.typst.unwrap_or("thesis");
     let template = template::named(id).ok_or_else(|| format!("There is no Typst template “{id}”: thesis, pub or beamer"))?;
     let embedded = markdown::export_embeds::expand(vault, rel, text);
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let flat = markdown::export_prep::prepare_for_export(&web.text);
     let mut warnings = web.warnings;
+    warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
+    markdown::export_prep::refused_as_error()?;
     // the bibliography of the note, else the vault's default: the files are one `.bib` for the compile
     let (bib, messages) = crate::bibliography::load::load_bib(vault, Some((rel, text)), &opts.thesis.default_bibliography, false);
     warnings.extend(messages);

@@ -312,6 +312,25 @@ fn ext_094_the_grant_and_the_credentials_follow_the_declared_scheme() {
     assert!(credential::net_account(addon, &unknown, &account("acct1", "https://x.example"), None).unwrap_err().contains("digest"));
 }
 
+// spec: FRG-112
+#[test]
+fn frg_112_the_own_server_of_an_account_is_the_host_the_manifest_maps_its_address_to() {
+    let addon = "frg112";
+    let mut decl = manifest("bearer").credential.unwrap();
+    decl.own_hosts.insert("github.com".into(), "api.github.com".into());
+    // the address github.com is served by api.github.com: that is the host that is the account's own, and so the one the login goes to
+    let g = credential::grant(addon, &decl, &account("acct112", "https://GitHub.com/")).unwrap();
+    assert!(g.is_own("api.github.com", 443) && !g.permits("github.com", 443), "only the API host");
+    // another address is its own server as before, and so is an address with another port
+    let g = credential::grant(addon, &decl, &account("acct112b", "https://git.example.org")).unwrap();
+    assert!(g.is_own("git.example.org", 443) && !g.permits("api.github.com", 443));
+    let g = credential::grant(addon, &decl, &account("acct112c", "https://github.com:8443")).unwrap();
+    assert!(g.is_own("github.com", 8443) && !g.permits("api.github.com", 443), "the map is for port 443");
+    // a manifest without the map keeps the address
+    let plain = manifest("bearer").credential.unwrap();
+    assert!(credential::grant(addon, &plain, &account("acct112d", "https://github.com")).unwrap().is_own("github.com", 443));
+}
+
 // spec: SEC-066, EXT-094
 #[test]
 fn sec_066_an_answer_to_the_question_extends_the_add_ons_approved_host_list() {
@@ -465,6 +484,15 @@ fn ext_105_the_host_announces_the_features_it_serves_and_the_add_on_uses_the_one
     host.ensure_started();
     wait_for("the hello of an add-on that lists none", || host.negotiated().is_some());
     assert!(host.negotiated().unwrap().features.is_empty());
+}
+
+// spec: EXT-192, EXT-195
+#[test]
+fn ext_192_the_host_announces_the_calendar_features_to_an_add_on_that_offers_calendars_and_to_no_other() {
+    let caldav: Manifest = toml::from_str(shale_addon_caldav::MANIFEST).unwrap();
+    assert_eq!(family_features(Some(&caldav)), ["item-versions", "item-write", "collection-discovery"]);
+    let zammad: Manifest = toml::from_str(shale_addon_zammad::MANIFEST).unwrap();
+    assert!(family_features(Some(&zammad)).is_empty() && family_features(None).is_empty());
 }
 
 // ---------------------------------------------------------------- the logins registry (EXT-194)

@@ -71,6 +71,41 @@ fn mark(ui: &Ui, rect: egui::Rect) {
     ui.painter().rect_stroke(rect.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.5, theme::palette().accent), egui::StrokeKind::Outside);
 }
 
+/// The "Show in graph" button next to the gear: greyed with its reason while the term cannot be a graph's (Mail, Posts or Chat soloed or in the prefix make no nodes, NAV-082).
+fn graph_button(ui: &mut egui::Ui, shown: &Result<crate::graph::search::Term, crate::graph::search::Refused>, graphable: bool) -> egui::Response {
+    let tip = match shown {
+        Ok(_) => crate::i18n::tr("search-show-in-graph-tip"),
+        Err(why) => why.message(),
+    };
+    ui.add_enabled(graphable && shown.is_ok(), egui::Button::new(crate::i18n::tr("search-show-in-graph"))).on_hover_text(tip.clone()).on_disabled_hover_text(tip)
+}
+
+impl ShaleApp {
+    /// Ctrl+Shift+F: the focus goes into the box, with the old search selected (type to replace it, or press an arrow key to change it).
+    fn take_search_focus(&mut self, ui: &mut Ui, id: egui::Id) {
+        if std::mem::take(&mut self.search.focus) {
+            crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// The term of "Show in graph" (the text and the tab that is soloed, NAV-082; the check is the one of the text box) and whether the text may be sent at all.
+    fn graph_term(&mut self, prefixes: crate::search_sources::Prefixes) -> (Result<crate::graph::search::Term, crate::graph::search::Refused>, bool) {
+        let checked = self.search.check.get(&self.search.query, prefixes);
+        let graphable = !self.search.query.trim().is_empty() && checked.error().is_none();
+        (crate::graph::search::Term::from_checked(checked, self.search.filter.solo), graphable)
+    }
+
+    /// A click on "Show in graph" asks the window for a graph view of the term.
+    fn ask_graph(&mut self, graph: &egui::Response, shown: Result<crate::graph::search::Term, crate::graph::search::Refused>) {
+        if graph.clicked() {
+            if let Ok(term) = shown {
+                self.actions.push(Action::ShowInGraph(term));
+            }
+        }
+    }
+}
+
 impl ShaleApp {
     /// Are the lines of notes that the search found drawn rendered now (NAV-058)? The setting
     /// `search.hit_display` says; "follow the editor" is rendered when the Markdown preview is on or
@@ -83,12 +118,7 @@ impl ShaleApp {
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Search").size(13.0).color(theme::palette().muted));
         let id = egui::Id::unique("search-input");
-        if std::mem::take(&mut self.search.focus) {
-            // Ctrl+Shift+F: always into the box, with the old search selected (type to replace it,
-            // or press an arrow key to change it)
-            crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
-            ui.ctx().memory_mut(|m| m.request_focus(id));
-        }
+        self.take_search_focus(ui, id);
         // ↓ in the box goes into the result list (checked before the box sees the key)
         let box_focused = ui.ctx().memory(|m| m.has_focus(id));
         let down_from_box = box_focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
@@ -103,17 +133,23 @@ impl ShaleApp {
         let tabbed = step.0 || step.1;
         // (the text box underlines what is wrong with the query, QUERY-008)
         // (laid out from the right: the ⚙ button first, then the box takes what is left, in this frame, NAV-079)
-        let (r, gear) = ui
+        // (the text and the tab that is soloed make the term of "Show in graph", NAV-082; the check is the one of the text box)
+        let prefixes = self.cfg.search.prefixes();
+        let (shown, graphable) = self.graph_term(prefixes);
+        let (r, gear, graph) = ui
             .horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let gear = ui.add(egui::Button::new("⚙").selected(self.search.form_open)).on_hover_text("Filter form");
+                    // (greyed with its reason while Mail, Posts or Chat is soloed or in the prefix: they make no nodes)
+                    let graph = graph_button(ui, &shown, graphable);
                     let mut layouter = search_sources::error_layouter(&mut self.search.check, self.cfg.search.prefixes(), None);
                     let r = ui.add(egui::TextEdit::singleline(&mut self.search.query).id(id).hint_text("Search notes, mail and posts…").desired_width(ui.available_width()).lock_focus(true).layouter(&mut layouter));
-                    (r, gear)
+                    (r, gear, graph)
                 })
                 .inner
             })
             .inner;
+        self.ask_graph(&graph, shown);
         // (the key of the form works in the box, and while the form is open)
         let form_key = (box_focused || self.search.form_open) && ui.input_mut(|i| self.keymap.take(i, KeyAction::HitForm));
         if gear.clicked() || form_key {
@@ -148,7 +184,6 @@ impl ShaleApp {
         // the same engine as the picker; Enter in the box makes the list of what is typed now, and
         // an emptied box empties the list at once
         let typed = !self.search.query.trim().is_empty();
-        let prefixes = self.cfg.search.prefixes();
         let prefixed = prefixes.parse(&self.search.query).prefix.is_some();
         let available = Bar::available(data.mail.is_some(), data.chat_open());
         if !prefixed && tabbed {
@@ -872,5 +907,140 @@ mod tests {
         app.actions.clear();
         press(&mut frame, &mut app, Key::Enter, Modifiers::NONE);
         assert!(matches!(app.actions.pop(), Some(Action::GotoMatch { rel, line: 1, col: 4 }) if rel == Path::new("Uses.md")));
+    }
+
+    /// The middle of the text `label` on the last frame, where a button of that name is.
+    fn text_centre(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<Pos2> {
+        fn walk(shape: &egui::epaint::Shape, label: &str) -> Option<Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.rect.center().to_vec2()),
+                egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| walk(s, label)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|c| walk(&c.shape, label))
+    }
+
+    /// A click at `p`: the pointer goes there, is pressed and let go.
+    fn click(frame: &mut dyn FnMut(&mut ShaleApp, Vec<Event>), app: &mut ShaleApp, p: Pos2) {
+        frame(app, vec![Event::PointerMoved(p)]);
+        for pressed in [true, false] {
+            frame(app, vec![Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+        }
+    }
+
+    /// The term the sidebar asked a graph view for, if it did.
+    fn asked(app: &ShaleApp) -> Option<crate::graph::search::Term> {
+        app.actions.iter().find_map(|a| if let Action::ShowInGraph(t) = a { Some(t.clone()) } else { None })
+    }
+
+    /// The id of the graph view that a tab shows.
+    fn graph_tab(app: &ShaleApp) -> Option<crate::graph::GraphId> {
+        app.tabbar.tabs.iter().find_map(|t| if let crate::app::View::Graph(id) = &t.view { Some(id.clone()) } else { None })
+    }
+
+    // spec: NAV-082
+    #[test]
+    fn nav_082_show_in_graph_opens_a_graph_view_with_the_text_and_the_soloed_kind() {
+        let (mut app, _d) = browse_app("show-in-graph");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let at = std::cell::Cell::new(None::<Pos2>);
+        let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.search_panel(ui));
+            });
+            out.textures_delta.clear();
+            at.set(text_centre(&out.shapes, "Graph"));
+        };
+        frame(&mut app, vec![]);
+        let button = at.get().expect("the button is next to the gear");
+        click(&mut frame, &mut app, button);
+        assert!(asked(&app).is_none(), "the button is off while nothing is typed");
+        app.search.query = "apple".into();
+        frame(&mut app, vec![]);
+        click(&mut frame, &mut app, button);
+        let term = asked(&app).expect("a click asks for a graph view");
+        assert_eq!((term.text.as_str(), term.kind.as_str(), term.depth), ("apple", "", 0), "the text as typed, and notes");
+        // the window makes a graph view of it, in a new tab, as no graph view is open
+        assert!(graph_tab(&app).is_none());
+        let tabs = app.tabbar.tabs.len();
+        app.show_in_graph(term.clone());
+        let id = graph_tab(&app).expect("a graph view is open now");
+        assert_eq!(app.tabbar.tabs.len(), tabs + 1, "in a new tab");
+        assert_eq!(app.graphs.view(&id).map(|v| v.term().clone()), Some(term), "its term is the text, a step of its history");
+        // a prefix and a soloed tab of the search go with it
+        app.actions.clear();
+        app.search.query = "printer".into();
+        app.search.filter.solo = Some(search_sources::Kind::NOTES);
+        frame(&mut app, vec![]);
+        click(&mut frame, &mut app, button);
+        assert_eq!(asked(&app).map(|t| (t.text, t.kind)), Some(("printer".to_string(), String::new())));
+    }
+
+    // spec: NAV-082
+    #[test]
+    fn nav_082_show_in_graph_reuses_the_graph_view_that_is_open() {
+        let (mut app, _d) = browse_app("show-in-graph-reuse");
+        let term = |text: &str| crate::graph::search::Term { text: text.into(), ..Default::default() };
+        app.show_in_graph(term("apple"));
+        let id = graph_tab(&app).expect("a graph view");
+        let tabs = app.tabbar.tabs.len();
+        app.show_in_graph(term("banana"));
+        assert_eq!((app.tabbar.tabs.len(), graph_tab(&app).as_ref()), (tabs, Some(&id)), "the view in the active tab takes it: no new tab");
+        assert_eq!(app.graphs.view(&id).map(|v| v.term().text.clone()).as_deref(), Some("banana"));
+        // the graph view is in a tab that is not the active one: that tab is brought forward
+        app.show_view(crate::app::View::Tasks, true);
+        assert!(!matches!(app.tabbar.tabs[app.tabbar.active].view, crate::app::View::Graph(_)));
+        let tabs = app.tabbar.tabs.len();
+        app.show_in_graph(term("cherry"));
+        assert_eq!(app.tabbar.tabs.len(), tabs, "no new tab");
+        assert!(matches!(&app.tabbar.tabs[app.tabbar.active].view, crate::app::View::Graph(g) if *g == id), "the tab of the graph view is in front");
+        assert_eq!(app.graphs.view(&id).map(|v| v.term().text.clone()).as_deref(), Some("cherry"));
+    }
+
+    // spec: NAV-082
+    #[test]
+    fn nav_082_the_button_is_greyed_for_mail_posts_and_chat() {
+        let (mut app, _d) = browse_app("show-in-graph-grey");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let at = std::cell::Cell::new(None::<Pos2>);
+        let mut frame = |app: &mut ShaleApp, events: Vec<Event>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.search_panel(ui));
+            });
+            out.textures_delta.clear();
+            at.set(text_centre(&out.shapes, "Graph"));
+        };
+        app.search.query = "apple".into();
+        frame(&mut app, vec![]);
+        let button = at.get().expect("the button");
+        for kind in [search_sources::Kind::MAIL, search_sources::Kind::POSTS, search_sources::Kind::CHAT] {
+            app.search.filter.solo = Some(kind);
+            frame(&mut app, vec![]);
+            click(&mut frame, &mut app, button);
+            assert!(asked(&app).is_none(), "{} is soloed: the button does nothing", kind.group());
+        }
+        // a prefix of one of them does the same
+        app.search.filter.solo = None;
+        app.search.query = "m: apple".into();
+        frame(&mut app, vec![]);
+        click(&mut frame, &mut app, button);
+        assert!(asked(&app).is_none(), "the prefix m: is Mail");
+        // and a text that fails the check
+        app.search.query = "apple AND".into();
+        frame(&mut app, vec![]);
+        click(&mut frame, &mut app, button);
+        assert!(asked(&app).is_none());
+        // notes: the button works
+        app.search.query = "apple".into();
+        frame(&mut app, vec![]);
+        click(&mut frame, &mut app, button);
+        assert!(asked(&app).is_some());
     }
 }

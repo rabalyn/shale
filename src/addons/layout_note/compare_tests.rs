@@ -3,16 +3,30 @@
 //! deleted in #1020) wrote for the same ticket, which are the golden files of `golden/` (EXT-097, EXT-098, EXT-099).
 
 use super::golden;
-use super::hash::edited;
-use super::merge::{merge, plan, Options};
+use super::hash::{fingerprint, owned_text};
+use super::merge::{merge as merge_with_line, plan, Merged, Options};
 use super::parse::Existing;
 use super::section::Resolved;
 use super::zammad_fixture::{arts, input, names, proposal, ticket};
 use super::zammad_layout;
+use super::LayoutExt;
 use crate::property_test_support;
 use proptest::prelude::*;
 use serde_json::json;
 use shale_addon_zammad::note::TicketIn;
+use shale_source_protocol::{LayoutProposal, NoteLayout};
+
+/// The merge of the host, with the note as the golden files of the built-in renderer have it: without the check line, which the host writes last since #1396 (OWN-003). A note
+/// without the line is read by its legacy hash, which proves it unedited (OWN-017), so a note that is fed back is read as the notes of before were.
+fn merge(layout: &NoteLayout, p: &LayoutProposal, existing: Option<&Existing>, resolved: &Resolved, opts: &Options) -> Merged {
+    let m = merge_with_line(layout, p, existing, resolved, opts);
+    Merged { text: crate::own::line::take(&m.text, &|_| false).text, ..m }
+}
+
+/// The legacy hash of the note does not match its owned text (what `hash::edited` told before OWN-001; the hash is now only a proof, OWN-017).
+fn edited(layout: &NoteLayout, e: &Existing) -> bool {
+    layout.hash().is_some() && e.hash.as_deref() != Some(fingerprint(&owned_text(layout, e)).as_str())
+}
 
 /// The note through the generic code, and the bytes of the golden file of the built-in renderer: the same.
 fn both(t: &TicketIn, old: Option<&str>) -> String {
@@ -202,7 +216,8 @@ fn ext_098_a_person_edit_of_an_owned_part_is_seen_and_the_person_edit_of_their_o
     let no_articles = arts(&[]);
     let t2 = input(&t, Some(&no_articles), None, &[]);
     let merged = merge(&layout, &proposal(&t2), Existing::parse(&layout, &edited_note).as_ref(), &Resolved::default(), &Options::default());
-    assert!(merged.edited);
+    // (the proposal names no article: nothing of the part is replaced, so there is no copy and no block, OWN-009 a; the hash of the note is what tells)
+    assert!(!merged.copy && merged.blocks == 0 && merged.text.contains("Text EINS"));
 }
 
 // spec: EXT-097, ZAM-055

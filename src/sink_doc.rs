@@ -67,10 +67,15 @@ fn split_target(s: &str) -> Option<(&str, Option<String>, usize)> {
     (!src.is_empty() && !src.contains(' ')).then_some((src, None, end + 1))
 }
 
-/// The alt text and the width of the part after the `|` of an embed: `200`, `alt text` or `alt text|200`.
+/// The alt text and the width of the part after the `|` of an embed: `200`, `alt text` or `alt text|200`, and `120x90` or `alt text|120x90` the way
+/// Shale reads it (EDIT-052, EDIT-165, `LinkSpan::embed_ask`): the width counts. The tree has no height, so the picture keeps its proportions.
 fn split_alias(alias: Option<&str>) -> (String, Option<u32>) {
     let Some(a) = alias.map(str::trim).filter(|a| !a.is_empty()) else { return (String::new(), None) };
-    let width = |w: &str| w.trim().parse::<u32>().ok().filter(|w| *w > 0);
+    let digits = |n: &str| Some(n).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 0);
+    let width = |w: &str| match w.trim().split_once(['x', 'X']) {
+        Some((w, h)) => digits(h).and(digits(w)),
+        None => digits(w.trim()),
+    };
     if let Some(w) = width(a) {
         return (String::new(), Some(w));
     }
@@ -178,7 +183,13 @@ impl Ctx<'_> {
             return if f.image {
                 Inline::Embed { key: f.key, url: None, alt, title: link.title.clone().unwrap_or_default(), width }
             } else {
-                Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text: link.display() }] }
+                // a size after the bar (`![[clip.mp4|200]]`) is no link text (XWIKI-165): a file with only a size shows its name
+                let text = match (&link.alias, width) {
+                    (Some(_), Some(_)) if alt.is_empty() => markdown::LinkSpan { alias: None, ..link.clone() }.display(),
+                    (Some(_), Some(_)) => alt,
+                    _ => link.display(),
+                };
+                Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text }] }
             };
         }
         // a note that is shown inside a line has no form: it is a link to it, or its text when it is not pushed
@@ -569,6 +580,14 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
 
 /// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads.
 pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Built {
+    // the check line and the person's versions are not in the tree (OWN-020); a note without them is read as it is
+    let own = crate::sinks::stripped::bytes(text);
+    let (text, left_out, refused) = match &own {
+        Ok(Some((bytes, left))) => (std::str::from_utf8(bytes).unwrap_or(""), *left, None),
+        Ok(None) => (text, 0, None),
+        // a marker without a partner: nothing of the note is read (the callers do not send it; this is the guard behind them)
+        Err(why) => ("", 0, Some(why.clone())),
+    };
     let parsed = blocks::parse_anchored(text, &Default::default());
     let fm = markdown::front_matter_values(text);
     let nodes = tag(&crate::callout::model::find(text), parsed);
@@ -600,7 +619,10 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
             }
         }
     }
-    Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings: cx.warnings }
+    let mut warnings = cx.warnings;
+    warnings.extend(crate::sinks::stripped::words(left_out));
+    warnings.extend(refused);
+    Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings }
 }
 
 /// The targets of a vault: a link names a note or file of the plan or nothing (SITE-007), and a diagram is drawn when its number is in `drawn`.

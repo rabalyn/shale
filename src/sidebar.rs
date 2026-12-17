@@ -47,6 +47,8 @@ impl Item {
     pub const SOCIAL: Item = Item::Source(SidebarSource::SOCIAL);
     /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
     pub const CHAT: Item = Item::Source(SidebarSource::CHAT);
+    /// the forge accounts' views (FRG-132); hidden until an account is added
+    pub const FORGE: Item = Item::Source(SidebarSource::FORGE);
 
     /// All items in their default order: the ribbon's, then the panels'.
     pub fn all() -> Vec<Item> {
@@ -568,9 +570,9 @@ mod tests {
         Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
     }
 
-    /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
+    /// What is hidden besides the Chat and Forges icons, which are hidden until an account is added (CHAT-109, FRG-132).
     fn hidden_of(l: &Layout) -> Vec<Item> {
-        l.hidden.iter().copied().filter(|i| *i != Item::CHAT).collect()
+        l.hidden.iter().copied().filter(|i| *i != Item::CHAT && *i != Item::FORGE).collect()
     }
 
     fn cfg_with(ribbon: &[&str], views: &[(&[&str], &str)]) -> Config {
@@ -593,7 +595,7 @@ mod tests {
         assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (16, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
-        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
+        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && *i != Item::FORGE && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
         assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], "missing panels make a view, in default order");
         let mut c = Config::default();
@@ -1099,10 +1101,10 @@ mod tests {
     #[test]
     fn chat_109_the_chat_icon_waits_hidden_until_an_account_is_added() {
         let d = Layout::default();
-        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT], "the default layout does not show it");
+        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT, Item::FORGE], "the default layout does not show it");
         // a layout saved before the icon existed does not get it in the ribbon either
         let old = Layout::from_config(&cfg_with(&["files", "mail"], &[]));
-        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT]);
+        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT, Item::FORGE]);
         every_icon_once(&old);
         // restoring it (the first account) puts it at the end of the ribbon, and it is stored so
         let mut l = old;
@@ -1112,5 +1114,23 @@ mod tests {
         l.store(&mut c);
         assert_eq!(Layout::from_config(&c), l);
         assert!(Item::CHAT.is_movable() && Item::CHAT.fits_right(), "it can be in the right sidebar like Mail and Feeds");
+    }
+
+    // spec: FRG-132, LAY-002
+    #[test]
+    fn frg_132_a_sidebar_arranged_before_the_forges_icon_existed_does_not_change_because_of_it() {
+        let mut saved = cfg_with(&["tags", "files", "search", "mail"], &[(&["panel:outline", "panel:backlinks"], "panel:backlinks")]);
+        saved.sidebars.hidden = vec!["graph".into()];
+        let l = Layout::from_config(&saved);
+        assert_eq!(l.ribbon[..4], [Item::Tags, Item::Files, Item::Search, Item::MAIL], "the person's order of the ribbon is kept");
+        assert_eq!(l.views[0].icons[..2], [Item::Panel(Outline), Item::Panel(Backlinks)], "and the order of the view");
+        assert_eq!(l.views[0].active, Item::Panel(Backlinks));
+        assert!(l.hidden.contains(&Item::Graph), "what the person hid stays hidden");
+        assert!(!l.on_left(Item::FORGE) && !l.on_right(Item::FORGE) && l.hidden.contains(&Item::FORGE), "the Forges icon waits hidden for the first account");
+        every_icon_once(&l);
+        // what is kept and loaded again is the same layout: nothing is reset, nothing appears
+        let mut kept = saved.clone();
+        l.store(&mut kept);
+        assert_eq!(Layout::from_config(&kept), l);
     }
 }

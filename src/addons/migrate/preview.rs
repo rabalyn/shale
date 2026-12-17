@@ -2,7 +2,7 @@
 //! index and at the plan ([`super::plan::make`]) and changes nothing, and it never reads the journal of an interrupted move (that is not read or repaired
 //! before the yes). The window runs it in the background, on a vault of its own that it opens for the count, so no frame waits for it.
 
-use super::{journal, plan, retry, Inputs};
+use super::{journal, open_links, plan, retry, Inputs};
 use crate::vault::{rel_to_string, Vault};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -29,6 +29,8 @@ pub struct Preview {
     pub left_files: usize,
     /// A journal of an interrupted move is in the folder (only that it is there is known: it is not read).
     pub interrupted: bool,
+    /// Notes whose links an earlier move could not rewrite (the list is read, not changed; ADDON-042).
+    pub open_links: usize,
 }
 
 /// Count what [`super::run`] would move in `vault`, by its plan.
@@ -50,5 +52,11 @@ pub fn make(vault: &Vault, inputs: &Inputs) -> Preview {
         }
     }
     let rewritten = vault.notes.values().map(|n| &**n).chain(vault.drawings.values()).filter(|n| n.resolved.iter().flatten().any(|r| moving.contains(r.as_path()))).count();
-    Preview { groups: groups.into_iter().map(|((from, to), (notes, files))| Group { from, to, notes, files }).collect(), rewritten, left_files: retry::read(root).len(), interrupted: journal::interrupted(root) }
+    Preview {
+        groups: groups.into_iter().map(|((from, to), (notes, files))| Group { from, to, notes, files }).collect(),
+        rewritten,
+        left_files: retry::read(root).len(),
+        interrupted: journal::interrupted(root),
+        open_links: open_links::peek(root).entries.len(),
+    }
 }

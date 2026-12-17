@@ -33,6 +33,33 @@ pub enum Step {
     Rename,
     /// the exchange of two files (`replace_if_unchanged`)
     Exchange,
+    /// the question, asked once per folder before a checked save writes anything, whether the file system of the folder can exchange two
+    /// files (`Fault::Unsupported`: it cannot, and the save does not give the new file a swap name at all, #1421)
+    ProbeExchange,
+    /// reading a file back after it was written and closed, before it is put in place or reported done (#1421)
+    ReadBack,
+    /// the call `renameat2(RENAME_NOREPLACE)` of a no-replace rename (`Fault::Unsupported`: the file system does not have it, #1424)
+    NoReplace,
+    /// a move by copy (#1424): before the copy and the file are compared; `Fault::Run` can change one of them
+    MoveCompare,
+    /// a move by copy: before the source is looked at again (same file, same length, same time as before the copy)
+    MoveRecheck,
+    /// a move by copy: the removal of the source, from the moment it was tried the copy is never removed (`Fault::Error` is a removal that fails,
+    /// `Fault::RunThenError` one that was done and still answers an error)
+    MoveRemove,
+    /// writing the one byte of a probe file (a full disk: the probe file is removed again and the answer is not remembered)
+    ProbeWrite,
+    /// making an existing file empty in place (an empty text on a file system with no rename that never replaces, #1421): nothing is changed before it
+    Truncate,
+    /// each look at a note that was emptied in place, whether it reads empty yet (`Fault::Run`: the file system shows the old text again)
+    EmptyCheck,
+    /// a wait of the read before a folder is moved, for a name that is listed and not found (`Fault::Run`: it shows up now)
+    SettleWait,
+    /// the read of one recent file below a folder before the folder is renamed (#1424)
+    SettleRead,
+    /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
+    /// (`Fault::Unsupported`: it has neither, and the file is made in place, #1423)
+    ProbeNoReplace,
     /// reading the file that came out of the exchange
     Verify,
     /// the hard link of the no-replace fallback
@@ -45,8 +72,10 @@ pub enum Step {
 
 /// What happens at the step.
 pub enum Fault {
-    /// a plain I/O error (EIO)
+    /// a plain I/O error (no code of the system)
     Error,
+    /// the I/O error that the system names EIO (`raw_os_error() == Some(EIO)`): what a mount answers for a read that goes wrong in the mount itself
+    Eio,
     /// the disk is full (ENOSPC)
     NoSpace,
     /// the file system cannot do this (ENOTSUP): for the syncs this is no failure
@@ -103,6 +132,15 @@ pub fn reset() {
     STATE.with(|s| *s.borrow_mut() = State::default());
 }
 
+/// Whether a fault is armed on this thread (or a crash fired): only then do the waits of the crate shorten themselves, so that a test of a fault does not
+/// wait seconds, while a test against a real file system (the mounts of `smb_fuse_env`) waits as long as the program does.
+pub fn armed() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.crashed || !s.plans.is_empty()
+    })
+}
+
 /// The steps this thread went through since the last [`reset`] or [`arm`], in order.
 pub fn seen() -> Vec<Step> {
     STATE.with(|s| s.borrow().seen.clone())
@@ -120,6 +158,10 @@ fn error_of(fault: &Fault) -> io::Error {
         Fault::NoSpace => io::Error::from_raw_os_error(libc::ENOSPC),
         #[cfg(not(unix))]
         Fault::NoSpace => io::Error::from_raw_os_error(112),
+        #[cfg(unix)]
+        Fault::Eio => io::Error::from_raw_os_error(libc::EIO),
+        #[cfg(not(unix))]
+        Fault::Eio => io::Error::from_raw_os_error(5),
         Fault::Unsupported => io::Error::new(io::ErrorKind::Unsupported, "injected: not supported here"),
         Fault::Crash => io::Error::other("injected crash"),
         _ => io::Error::other("injected I/O error"),

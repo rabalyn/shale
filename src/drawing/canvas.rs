@@ -317,7 +317,7 @@ pub fn decorate(scene: &mut Scene, vault: &crate::vault::Vault, rel: &Path) {
                 scene.embedded.push((file_id, target.to_string()));
                 inserts.push((at + 1, el));
             }
-        } else if let Some(note) = vault.notes.get(&file) {
+        } else if vault.notes.contains_key(&file) {
             let name = vault.file(&file).map(|f| f.display_name()).unwrap_or_default();
             let title = match sub {
                 Some(s) if !s.starts_with('^') => format!("{name} > {}", s.trim()),
@@ -325,7 +325,8 @@ pub fn decorate(scene: &mut Scene, vault: &crate::vault::Vault, rel: &Path) {
             };
             let heading = sub.filter(|s| !s.starts_with('^'));
             let mut lines = vec![title];
-            lines.extend(excerpt(&note.text, heading, w, h));
+            // (a card of a canvas shows the note without its versions of the person's: it is drawn and exported, OWN-020)
+            lines.extend(excerpt(&crate::markdown::export_prep::note_text_quiet(vault, &file), heading, w, h));
             let text = lines.join("\n");
             if let Some(l) = scene.elements.iter_mut().find(|e| e.id == label) {
                 l.text = Some(text.clone());

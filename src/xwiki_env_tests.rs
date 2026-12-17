@@ -13,7 +13,10 @@
 //! helper script documents.
 
 mod cookie;
+mod editor;
 mod export;
+mod hidden;
+mod one_version;
 mod recorder;
 
 use crate::actions::sink::publish_with;

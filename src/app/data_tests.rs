@@ -643,3 +643,27 @@ fn addon_025_a_note_dragged_out_of_the_addons_folder_says_that_it_stays_private_
     app.move_into(Path::new("addons/Mail/2026/12/Invoice.md"), Path::new("Dir")).unwrap();
     assert!(toasted(&app, "the notes of the type email stay private"), "{:?}", app.toasts);
 }
+
+// spec: DATA-003, OWN-009
+#[test]
+fn a_whole_note_that_an_add_on_proposes_over_an_unsaved_buffer_loses_neither_text() {
+    use crate::extension::services::propose::{Grant, Outcome, Propose};
+    use serde_json::json;
+    let (mut app, d) = app_in("whole-buffer", &[]);
+    let propose = Propose::new("zammad", "Zammad").unwrap();
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
+    let whole = |text: &str| json!({"account": "a", "id": "t1", "title": "One", "text": text});
+    propose.propose(&whole("first")).unwrap();
+    let Outcome::Written { path, .. } = propose.apply(app.vault.as_mut().unwrap(), "addons").remove(0) else { panic!("written") };
+    let rel = path.to_string_lossy().replace('\\', "/");
+    app.open(&path, false);
+    let typed = app.notes[&path].text.as_str().replace("first", "first, typed in the open note");
+    type_text(&mut app, &rel, &typed);
+    // the proposal is written over the file while the buffer is dirty, then the buffer is saved
+    propose.propose(&whole("second")).unwrap();
+    propose.apply(app.vault.as_mut().unwrap(), "addons");
+    app.autosave();
+    let all: Vec<String> = std::fs::read_dir(d.join(path.parent().unwrap())).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
+    assert!(all.iter().any(|t| t.contains("second")), "the add-on's version is there: {all:?}");
+    assert!(all.iter().any(|t| t.contains("first, typed in the open note")), "and so is what was typed in the open note: {all:?}");
+}

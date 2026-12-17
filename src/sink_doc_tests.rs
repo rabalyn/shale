@@ -180,3 +180,16 @@ fn ext_149_markdown_to_tree_to_markdown_keeps_the_writers_subset() {
     kept.validate().unwrap();
     assert_eq!(markdown(&kept), "see [[Other Space.Page]]\n");
 }
+
+// spec: OWN-020, EXT-149
+#[test]
+fn own_020_the_tree_of_a_note_has_no_check_line_and_no_version_of_the_person_and_the_same_tree_when_only_the_line_changed() {
+    let plain = "# T\n\ntext\n";
+    let with = |value: &str| format!("{plain}\n<!-- shale: mine -->\nSECRET of mine\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a={value} -->\n");
+    let (a, b) = (build(&with("0123456789abcdef"), &[], &mut fake()), build(&with("fedcba9876543210"), &[], &mut fake()));
+    let json = |x: &super::Built| serde_json::to_string(&x.doc).unwrap();
+    assert!(!json(&a).contains("SECRET") && !json(&a).contains("shale:"), "{}", json(&a));
+    assert_eq!(json(&a), json(&b), "a changed line is no new page");
+    assert_eq!(json(&a), json(&build(plain, &[], &mut fake())), "the tree of the note without them");
+    assert_eq!(a.warnings, vec!["1 of your versions was not sent".to_string()]);
+}

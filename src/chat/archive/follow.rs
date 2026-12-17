@@ -17,7 +17,8 @@
 use super::auto::Written;
 use super::index::Index;
 use super::notes::{self, Kind};
-use super::render::{self, anchor, Msg};
+use super::owned;
+use super::render::{self, anchor, anchor_of_line, Msg};
 use super::{consent, purge, transcript, NoteIo};
 use crate::chat::{ChatAccountEntry, ChatCommand, Content, EventItem};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -230,10 +231,16 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
     for e in events.iter().filter(|e| !matches!(e.content, Content::Undecryptable(_) | Content::State(_))) {
         let Some((rel, Kind::Archive)) = index.find(&entry.user_id, &e.event_id).cloned() else { continue };
         let did = if matches!(e.content, Content::Redacted) { redact_block(io, &rel, &e.event_id) } else { rewrite_block(io, &rel, e) };
-        if did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))? {
+        let changed = did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))?;
+        // a note of a newer Shale: a deletion took the text out of it (OWN-027) and the rest was left, which the person is told (OWN-003)
+        let left = super::save::text_of(&*io, &rel).is_some_and(|t| transcript::parse(&t).foreign.is_some());
+        if changed || left {
             match written.iter_mut().find(|w| w.path == rel) {
-                Some(w) => w.changed += 1,
-                None => written.push(Written { path: rel, created: false, added: 0, changed: 1 }),
+                Some(w) => {
+                    w.changed += usize::from(changed);
+                    w.left |= left;
+                }
+                None => written.push(Written { path: rel, created: false, added: 0, changed: usize::from(changed), left }),
             }
         }
     }
@@ -246,14 +253,29 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
 fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
     let id = anchor(&e.event_id);
     let media = crate::media::MediaFolder::load(&io.vault().root);
-    io.edit(rel, &|text| {
+    super::owned::edit(io, rel, &|text| {
         let doc = transcript::parse(text);
         let old = doc.msgs.iter().find(|m| m.anchor == id)?;
         let new = Msg { body: render::refreshed(&old.body, e, &media)?, ..old.clone() };
-        let changed = notes::replace_message(text, &new);
+        let (changed, copy) = notes::replace_message_owned(text, &new).map_or((None, false), |(t, c)| (Some(t), c));
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
-        (done != text).then_some(done)
+        (done != text).then_some((done, copy))
     })
+    .map(super::owned::Edited::changed)
+}
+
+/// The messages of `events` that are deleted at the source and that the note `rel` holds as they were: each goes through [`redact_block`], the one way a deletion goes
+/// (CHAT-440, CHAT-444, OWN-016), in a write of its own. The sync of a room, a save and every other update of a note do this **before** they write the messages, so that
+/// the text of a deleted message is in no copy of the note that another message makes necessary.
+pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> io::Result<()> {
+    for e in events.iter().filter(|e| matches!(e.content, Content::Redacted)) {
+        let id = anchor(&e.event_id);
+        let Some(text) = super::save::text_of(&*io, rel) else { return Ok(()) };
+        if transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED) {
+            redact_block(io, rel, &e.event_id)?;
+        }
+    }
+    Ok(())
 }
 
 /// **The one place where an archived event turns out to be deleted** (CHAT-440, CHAT-444): its block becomes "Message
@@ -262,31 +284,60 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
 /// when the note changed.
 pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<bool> {
     let before = purge::block_of(io, rel, event_id);
-    let changed = io.edit(rel, &|text| redact_text(text, event_id))?;
+    // what the person wrote under the message may stay as a block, and then they are asked (OWN-016): the question is written down first, so that a crash between this and the
+    // change of the note cannot lose it; a record whose note shows no block is dropped later
+    if before.is_some() {
+        io.purge_store().and_then(|d| super::questions::record(&d, rel, &anchor(event_id), crate::time::now()))?;
+    }
+    let changed = io.edit(rel, &|text| redact_keeping(text, event_id))?;
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;
     }
     Ok(changed)
 }
 
+/// [`redact_text`] for a note that is in use (the live note, a note saved by hand that holds the message): what the person wrote under the message or in it is kept first as a
+/// block, and the person is to be asked about it (OWN-016, [`owned::questions`]). The value of the message leaves the check line (a value could confirm a guessed text).
+pub fn redact_keeping(text: &str, event_id: &str) -> Option<String> {
+    redacted(text, event_id, true)
+}
+
 /// The text of a note with the message of `event_id` deleted (CHAT-440): its block (when the note has it) is "Message
 /// deleted", it leaves the list of the messages that could not be read, and the quote of a reply to it forgets its
-/// text, also in a note that has only the reply (CHAT-444). None
+/// text, also in a note that has only the reply (CHAT-444). Its value leaves the check line, and every line of the note that is one, a broken one too (OWN-016). None
 /// when nothing changes. Pure: the same function rewrites the earlier versions of the note in the file history
-/// (CHAT-446).
+/// (CHAT-446), which are no notes in use: no block is made there. A note of a newer Shale is changed as far as its text goes; its line, which this Shale cannot read,
+/// is left as it is (OWN-027).
 pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
+    redacted(text, event_id, false)
+}
+
+fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
     let id = anchor(event_id);
-    let doc = transcript::parse(text);
-    let mut done = text.to_string();
-    if let Some(old) = doc.msgs.iter().find(|m| m.anchor == id) {
-        let new = Msg { body: render::DELETED.into(), ..old.clone() };
-        done = notes::replace_message(text, &new).unwrap_or(done);
+    // a note of the first version (monthly) is changed where the messages are, with the same steps (OWN-017)
+    if notes::front_value(text, "month").is_some() {
+        let done = owned::redact_legacy(text, &id, keep, &|body| forget_quote(body, &id));
+        let done = crate::own::line::forget(done.as_deref().unwrap_or(text), &id, &|l| anchor_of_line(l).is_some());
+        let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+        return (done != text).then_some(done);
     }
-    for reply in doc.msgs.iter().filter(|m| m.anchor != id) {
-        if let Some(body) = forget_quote(&reply.body, &id) {
-            done = notes::replace_message(&done, &Msg { body, ..reply.clone() }).unwrap_or(done);
+    let mut doc = transcript::parse(text);
+    let mut changed = false;
+    if let Some(i) = doc.msgs.iter().position(|m| m.anchor == id) {
+        owned::delete(&mut doc, i, keep);
+        changed = true;
+    }
+    for j in 0..doc.msgs.len() {
+        if doc.msgs[j].anchor != id {
+            if let Some(body) = forget_quote(&doc.msgs[j].body, &id) {
+                owned::rewrite(&mut doc, j, body);
+                changed = true;
+            }
         }
     }
+    // (a value in any line of the note, a broken one too, would confirm a guessed text)
+    let base = if changed { transcript::render(&doc, !notes::is_daily(text)) } else { text.to_string() };
+    let done = crate::own::line::forget(&base, &id, &|l| anchor_of_line(l).is_some());
     let done = notes::track_undecrypted(&done, &[(event_id, false)]);
     (done != text).then_some(done)
 }
@@ -486,7 +537,7 @@ mod tests {
             m.edited = true;
         }
         let w = apply(&mut v, &entry, std::slice::from_ref(&edited)).unwrap();
-        assert_eq!(w, [Written { path: note.clone(), created: false, added: 0, changed: 1 }]);
+        assert_eq!(w, [Written { path: note.clone(), created: false, added: 0, changed: 1, left: false }]);
         let t = text(&v, &note);
         assert!(t.contains("Edited: yes, after lunch. *(edited)*") && t.contains(&quote), "{t}");
         assert_eq!(notes::anchors(&t), notes::anchors(&before), "in place: the same messages in the same order");
@@ -519,6 +570,53 @@ mod tests {
         assert!(t.contains("*Message deleted*") && !t.contains("undecrypted-ids") && !t.contains("[!warning]"), "{t}");
         // a message of notes the person saved is not the archive's to change
         assert!(!redact_block(&mut v2, &note2, "$nobody:x").unwrap(), "a block that is not there is no change");
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_deletion_keeps_what_the_person_wrote_below_the_message_in_a_block_and_the_value_leaves_every_line() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d, entry, note) = archived("chat-follow-own-delete", &events);
+        let id = anchor(&events[0].event_id);
+        // the person wrote under the message, and the note holds a broken copy of the check line with the message's value in it
+        let with = text(&v, &note).replacen(&format!(" ^{id}"), &format!("\n\nMy own comment ^{id}"), 1);
+        v.edit_note(&note, |_| Some(with.clone())).unwrap();
+        // the history of the note is rewritten with the same function: no block is made there, and no text of the message stays
+        let old = redact_text(&with, &events[0].event_id).unwrap();
+        assert!(!old.contains("Back from lunch") && !old.contains(&format!("{id}=")), "{old}");
+        let mut gone = events[0].clone();
+        gone.content = Content::Redacted;
+        apply(&mut v, &entry, &[gone]).unwrap();
+        let t = text(&v, &note);
+        assert!(t.contains("*Message deleted*") && !t.contains("Back from lunch") && !t.contains(&format!("{id}=")), "{t}");
+        assert!(t.contains("<!-- shale: mine -->\nMy own comment\n<!-- /shale: mine -->"), "{t}");
+        assert_eq!(owned::questions(&t), std::slice::from_ref(&id), "the person is asked about it");
+        // a second answer changes nothing, and the block stays
+        let mut again = events[0].clone();
+        again.content = Content::Redacted;
+        assert!(apply(&mut v, &entry, &[again]).unwrap().is_empty());
+        assert_eq!(text(&v, &note), t);
+    }
+
+    /// A note of the head `front` with one message (`kept`) and a check line that holds the value of `kept` and of the message `gone`, which the note does not have.
+    fn note_with_a_value_of_no_message(front: &str, kept: &str, gone: &str) -> String {
+        format!("---\n{front}---\n\n# Dev\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{kept}\n\nfirst\n\n<!-- shale: check 1 sha256-64 {kept}=aaaaaaaaaaaaaaaa {gone}=bbbbbbbbbbbbbbbb -->\n")
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_the_value_of_a_message_leaves_the_check_line_of_a_note_that_has_no_block_of_it() {
+        let event = "$gone:x";
+        let gone = anchor(event);
+        let kept = "m-0000000000000001";
+        // nothing but the value changes here (no block, no quote), so the text of the note goes through no other step that would take the value out:
+        // (the line that makes it fail: the `crate::own::line::forget` at the end of `redacted`, for a note of a day, and the one after `redact_legacy`, for a monthly note of the first version)
+        for (what, front) in [("a note of a day", "type: chat-archive\ndate: 2026-11-20\n"), ("a monthly note", "type: chat-archive\nmonth: 2026-11\n")] {
+            let note = note_with_a_value_of_no_message(front, kept, &gone);
+            let out = redact_text(&note, event).unwrap_or_else(|| panic!("{what}: the value of the message is taken out, so the note changes"));
+            assert!(!out.contains(&format!("{gone}=")), "{what}: {out}");
+            assert!(out.contains(&format!("{kept}=aaaaaaaaaaaaaaaa")) && out.contains("\nfirst\n"), "{what}: the value and the text of the other message stay: {out}");
+        }
     }
 
     /// The archived demo room with the file of its picture saved and linked: the vault, the account, the note of the

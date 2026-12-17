@@ -99,14 +99,14 @@ fn data_009_closing_the_vault_is_refused_for_a_text_buffer_that_could_not_be_sav
     open_text(&mut app, "T.txt");
     type_typed(&mut app, "T.txt");
     // the button of the settings: it says whether the vault closed, and the settings stay open when it did not
-    assert!(!app.close_vault_to_start(), "the button does nothing");
+    assert!(!app.leave_open_vault(), "the button does nothing");
     assert!(app.vault.is_some() && doc_of(&app, "T.txt").dirty);
     app.close_vault(&d, crate::app::vault_close::Remove::default());
     assert!(app.vault.is_some(), "Close of the vault list does nothing either");
     assert!(toasted(&app, "so the vault is not switched"), "{:?}", app.toasts);
     // the edit is saved (as UTF-8): the vault closes
     app.text_act(Path::new("T.txt"), &d.join("T.txt"), Act::SaveUtf8);
-    assert!(app.close_vault_to_start(), "{:?}", app.toasts);
+    assert!(app.leave_open_vault(), "{:?}", app.toasts);
     assert!(app.vault.is_none() && app.text_tabs.is_empty());
     assert_eq!(std::fs::read_to_string(d.join("T.txt")).unwrap(), TYPED);
 }

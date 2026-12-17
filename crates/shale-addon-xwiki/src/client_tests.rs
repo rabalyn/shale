@@ -1,7 +1,7 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-010, XWIKI-012, XWIKI-013, XWIKI-020, XWIKI-047 to XWIKI-050, XWIKI-058, XWIKI-062 to XWIKI-066: the REST calls as `http/request`s of the host,
 //! against the pretend XWiki of `fake_host.rs`. What the helper sends is read from the host's record, never from a clock.
 
-use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
+use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Here, Kind, Put, Saved, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
 use crate::config::{Config, Home, Login};
 use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
@@ -307,4 +307,139 @@ fn xwiki_003_a_history_entry_without_a_version_is_kept_with_an_empty_one_and_exp
     assert_eq!((list[1].version.as_str(), list[1].modifier.as_str()), ("", "XWiki.colleague"));
     assert!(!crate::push::explained_by_us("1.1", Some(&list[..]), 3, Some("XWiki.me")), "the entry that could be an edit of another explains nothing");
     assert!(crate::push::explained_by_us("1.1", Some(&[list[0].clone(), list[2].clone()][..]), 1, Some("XWiki.me")), "the opposite: without it, our own version is explained");
+}
+
+// spec: XWIKI-141, XWIKI-064, XWIKI-171, #1413
+#[test]
+fn xwiki_141_a_name_the_listing_lacks_is_asked_for_itself_and_only_404_says_it_is_gone() {
+    let (_d, mut h) = host("xwiki-client-named");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "a");
+    {
+        let p = h.xwiki.pages.get_mut("Docs.Note").unwrap();
+        p.attachments.insert("a.png".into(), Default::default());
+        p.attachments.insert("b.png".into(), Default::default());
+    }
+    let mut c = client(Login::Basic);
+    // a visible page: the listing has both, and no request for a file itself is made
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png", "b.png", "c.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Listed("1.0".into())), ("b.png".to_string(), Here::Listed("1.0".into())), ("c.png".to_string(), Here::Gone)]);
+    let asks = |h: &FakeHost| h.seen().into_iter().filter(|r| r.ends_with("/attachments/c.png") || r.ends_with("/attachments/a.png")).collect::<Vec<_>>();
+    assert_eq!(asks(&h).len(), 1, "only the name the listing lacks was asked for: {:?}", h.seen());
+    // a hidden page lists nothing: each file is there (200), the one that is not answers 404
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png", "c.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Unlisted), ("c.png".to_string(), Here::Gone)]);
+    // any other answer proves nothing: neither there nor missing
+    // (a server that is too busy stops the call: that is no answer about the file)
+    h.xwiki.attachment_get_status = Some(503);
+    assert_eq!(c.attachments_named(&mut h, &page(), None, &["a.png"]).unwrap_err().kind, Kind::Server);
+    h.xwiki.attachment_get_status = Some(500);
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png"]).unwrap();
+    assert!(matches!(found.as_slice(), [(_, Here::Unclear(why))] if why.contains("500")), "{found:?}");
+    // the page is marked hidden in what the server says of it
+    assert!(c.page(&mut h, &page()).unwrap().unwrap().hidden);
+}
+
+// spec: XWIKI-173, XWIKI-178
+#[test]
+fn xwiki_173_a_save_is_sent_once_whatever_the_answer_and_a_redirect_is_the_answer_not_an_ended_session() {
+    let (_d, mut h) = host("xwiki-client-save");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "xwiki:XWiki.shale");
+    for login in [Login::Basic, Login::Cookie] {
+        let mut c = client(login);
+        c.check(&mut h).unwrap();
+        h.requests.clear();
+        let fields = [("form_token", TOKEN), ("content", "x"), ("title", "T")];
+        // a redirect: not followed, no ended session (a cookie login takes every other redirect for one), the answer is as it is
+        h.xwiki.login_redirect_on_save = true;
+        let answer = c.save_page(&mut h, &page(), &fields).unwrap();
+        assert!(matches!(&answer, Saved::Unclear(why) if why.contains("to sign in")), "{login:?}: {answer:?}");
+        let posts: Vec<_> = h.requests.iter().filter(|r| r.method == "POST").collect();
+        assert_eq!((posts.len(), posts[0].follow), (1, false), "{login:?}");
+        h.xwiki.login_redirect_on_save = false;
+        // a busy server is not waited out and the form is not sent again: the caller reads the page
+        h.requests.clear();
+        h.xwiki.busy.push_back((503, Some("1".into())));
+        let e = c.save_page(&mut h, &page(), &fields).unwrap_err();
+        assert_eq!(e.kind, Kind::Server, "{login:?}");
+        assert_eq!(h.requests.iter().filter(|r| r.method == "POST").count(), 1, "{login:?}: sent once");
+        assert!(h.waits.is_empty(), "{login:?}: nothing was waited");
+    }
+}
+
+// spec: XWIKI-174, XWIKI-175
+#[test]
+fn xwiki_175_an_upload_is_a_post_of_the_file_of_the_output_folder_with_the_temporary_header_and_its_error_is_the_files_alone() {
+    let (d, mut h) = host("xwiki-client-upload");
+    let output = d.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    h.output = Some(output.clone());
+    let output = output.to_string_lossy().into_owned();
+    let boundary = "----ShaleXWikiAAA";
+    let file = crate::files::write_upload(&output, &crate::multipart::body(boundary, "a.png", b"BYTES")).unwrap();
+    let mut c = client(Login::Basic);
+    let token = c.fresh_form_token(&mut h).unwrap();
+    assert_eq!(token, TOKEN);
+    c.upload_temporary(&mut h, &page(), &file, boundary, &token).unwrap();
+    let r = h.requests.last().unwrap();
+    assert_eq!((r.method.as_str(), r.from_output.as_deref(), r.follow, r.body.is_none()), ("POST", Some("upload.part"), false, true));
+    assert!(r.url.ends_with("/bin/get/Docs/Note/WebHome?sheet=XWiki.WYSIWYG.FileUploader&outputSyntax=plain&form_token=tok-1&initiator=filetools"), "{}", r.url);
+    assert!(r.headers.iter().any(|x| x.name == "X-XWiki-Temporary-Attachment-Support" && x.value == "true"));
+    assert!(r.headers.iter().any(|x| x.name == "Content-Type" && x.value == format!("multipart/form-data; boundary={boundary}")));
+    // a form token the server does not take (a redirect) and a server without the call are errors of the file, never of the run
+    for (wrong, calls) in [("wrong", true), (TOKEN, false)] {
+        h.xwiki.browser_calls = calls;
+        let e = c.upload_temporary(&mut h, &page(), &file, boundary, wrong).unwrap_err();
+        assert_eq!(e.kind, Kind::Page, "{e}");
+    }
+    // a name that the address of /bin/ cannot carry (a slash, an empty name, `.` and `..`) is refused before any request; a dot, a colon or a backslash goes as one
+    // percent-encoded segment, and a server that refuses such an address is an error of the file, which leads to the old way
+    let sent = h.requests.len();
+    for odd in ["a/b", "", ".", ".."] {
+        let page = PageRef(vec!["Docs".into(), odd.into()]);
+        assert_eq!(c.upload_temporary(&mut h, &page, &file, boundary, &token).unwrap_err().kind, Kind::Page, "{odd:?}");
+    }
+    assert_eq!(h.requests.len(), sent);
+    h.xwiki.browser_calls = true;
+    let dotted = PageRef(vec!["Docs".into(), "v1.2 notes".into(), "a:b".into(), "a\\b".into()]);
+    c.upload_temporary(&mut h, &dotted, &file, boundary, &token).unwrap();
+    assert!(h.requests.last().unwrap().url.contains("/bin/get/Docs/v1.2%20notes/a%3Ab/a%5Cb/WebHome?"), "{}", h.requests.last().unwrap().url);
+    h.xwiki.browser_calls = false;
+    assert_eq!(c.upload_temporary(&mut h, &dotted, &file, boundary, &token).unwrap_err().kind, Kind::Page, "a server that refuses the address leads to the old way");
+}
+
+// spec: XWIKI-175, XWIKI-171
+#[test]
+fn xwiki_175_what_the_host_says_of_a_failed_upload_never_carries_the_form_token_or_the_address() {
+    let (d, mut h) = host("xwiki-client-upload-secret");
+    let output = d.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    h.output = Some(output.clone());
+    let file = crate::files::write_upload(&output.to_string_lossy(), &crate::multipart::body("----ShaleXWikiAAA", "a.png", b"BYTES")).unwrap();
+    h.xwiki.fail_upload_with_url = true;
+    let mut c = client(Login::Basic);
+    let e = c.upload_temporary(&mut h, &page(), &file, "----ShaleXWikiAAA", TOKEN).unwrap_err();
+    assert!(!e.message.contains(TOKEN) && !e.message.contains("form_token") && !e.message.contains("/bin/get/") && !e.message.contains(SERVER), "{e}");
+    assert!(h.requests.iter().any(|r| r.url.contains("form_token=tok-1")), "the request itself did carry the token");
+}
+
+// spec: XWIKI-171, XWIKI-173
+#[test]
+fn xwiki_171_the_page_and_its_files_come_in_one_answer_also_for_a_hidden_page_and_an_older_server_gives_the_page_alone() {
+    let (_d, mut h) = host("xwiki-client-page-files");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "a");
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.insert("a.png".into(), Default::default());
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
+    let mut c = client(Login::Basic);
+    let r = c.page_and_files(&mut h, &page()).unwrap().unwrap();
+    assert_eq!((r.hidden, r.files.as_deref().map(|f| f.iter().map(|a| (a.name.as_str(), a.version.as_str())).collect::<Vec<_>>())), (true, Some(vec![("a.png", "1.0")])), "the files of a hidden page are in the answer");
+    assert!(h.requests.last().unwrap().url.ends_with("/pages/WebHome?attachments=true"));
+    assert_eq!(c.files_of(&mut h, &page()).unwrap().len(), 1);
+    // a name the answer lacks still needs the 404 of the file itself
+    let found = c.attachments_named(&mut h, &page(), r.files.as_deref(), &["a.png", "b.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Listed("1.0".into())), ("b.png".to_string(), Here::Gone)]);
+    // an older server does not know the parameter: no `files`
+    h.xwiki.no_attachments_param = true;
+    assert_eq!(c.page_and_files(&mut h, &page()).unwrap().unwrap().files, None);
+    assert!(c.page_and_files(&mut h, &PageRef(vec!["Docs".into(), "none".into()])).unwrap().is_none());
 }

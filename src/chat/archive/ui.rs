@@ -474,6 +474,61 @@ pub fn prompt(ctx: &egui::Context, st: &mut ChatState, entries: &[ChatAccountEnt
     ask.map(|a| (account, typed, st.archive.prompt.take().and_then(|p| p.then), a))
 }
 
+/// The window with the question about the text below deleted messages (OWN-016): one window for the whole batch, each message with its note and the person's text as it
+/// is in the note now, and Keep or Delete for each. Closing it, or Later, answers nothing: it is never Delete, and what was shown is put off (by note and block id, not by
+/// number). What was answered is returned with the note and the block id it was asked for, never an index of a list that may have changed.
+pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState) -> Vec<(PathBuf, String, super::questions::Reply)> {
+    use super::questions::Reply;
+    if !st.questions_open {
+        return vec![];
+    }
+    let (mut replies, mut later, mut open) = (vec![], false, true);
+    egui::Window::new("Your text below deleted messages")
+        .id(egui::Id::unique(("chat", "archive-questions")))
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.label("This message was deleted. Your text below it may contain parts of it. Delete your text too?");
+            theme::hint(ui, super::questions::WHAT_DELETE_DOES);
+            for q in &st.questions {
+                ui.push_id((q.note.clone(), q.anchor.clone()), |ui| {
+                    ui.separator();
+                    ui.label(RichText::new(crate::vault::rel_to_string(&q.note)).strong());
+                    for b in &q.blocks {
+                        ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
+                    }
+                    // an answer that waits for the sync to be done: the entry says so and takes no second answer
+                    if let Some(a) = st.answers.iter().find(|a| a.question.note == q.note && a.question.anchor == q.anchor) {
+                        ui.label(muted(if a.reply == Reply::Keep { "Keep: waiting until the sync is done" } else { "Delete: waiting until the sync is done" }));
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Keep));
+                        }
+                        if ui.button("Delete").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Delete));
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            if ui.button("Later").clicked() {
+                later = true;
+            }
+        });
+    if later || !open {
+        st.questions_open = false;
+        let put_off: Vec<(PathBuf, String)> = st.questions.iter().filter(|q| !q.kept).map(|q| (q.note.clone(), q.anchor.clone())).collect();
+        st.questions_later.extend(put_off);
+    }
+    replies
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

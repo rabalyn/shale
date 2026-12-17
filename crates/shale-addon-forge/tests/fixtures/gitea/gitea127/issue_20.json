@@ -1,0 +1,33 @@
+{
+ "number": 20,
+ "title": "Issue 20: Tree helper tree commit folder search vault token",
+ "body": "Label search folder editor issue sandbox label index label vault index image editor search note cache render markdown sandbox graph helper graph note helper.\n\nKeyring render link image note vault vault render vault editor.",
+ "state": "open",
+ "comments": 35,
+ "created_at": "2026-12-14T15:31:21Z",
+ "updated_at": "2026-12-14T15:31:23Z",
+ "closed_at": null,
+ "html_url": "https://forge.example/labowner/forge-lab/issues/20",
+ "is_locked": false,
+ "user": {
+  "login": "labowner",
+  "full_name": "",
+  "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+ },
+ "labels": [
+  {
+   "name": "feature",
+   "color": "a2eeef"
+  },
+  {
+   "name": "perf",
+   "color": "fbca04"
+  }
+ ],
+ "assignees": null,
+ "milestone": null,
+ "pull_request": null,
+ "repository": {
+  "full_name": "labowner/forge-lab"
+ }
+}
