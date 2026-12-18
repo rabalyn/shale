@@ -226,6 +226,7 @@ impl FakeSource {
 
     fn answer(&mut self, cmd: &ForgeCommand) -> Vec<ForgeUpdate> {
         match cmd {
+            ForgeCommand::Branches { account, repo, page } => vec![ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: vec!["main".into(), "feature/topic".into()], next_page: None }],
             ForgeCommand::Repos { account, .. } => vec![ForgeUpdate::Repos { account: account.clone(), repos: repos_of(account) }],
             ForgeCommand::List(key) => {
                 let all: Vec<Item> = all_items(&key.r.account, &key.r.repo, key.r.kind).into_iter().filter(|i| matches(i, &key.filter, key.r.kind)).collect();

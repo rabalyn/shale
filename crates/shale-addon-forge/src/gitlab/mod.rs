@@ -151,7 +151,7 @@ impl Gitlab {
 
     fn commits_page(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
-        let reply = cx.get(&format!("/projects/{}/repository/commits?per_page={}&page={}", project(&p.repo), p.per_page, p.page), etag)?;
+        let reply = cx.get(&format!("/projects/{}/repository/commits?per_page={}&page={}{}", project(&p.repo), p.per_page, p.page, p.filter.branch.as_deref().map(|name| format!("&ref_name={}", encode(name))).unwrap_or_default()), etag)?;
         fetched(&reply, || {
             let list = array(&reply)?;
             let items = list.iter().enumerate().map(|(i, v)| map::commit_item(ctx, v).unwrap_or_else(|_| map::unreadable(ctx, ForgeItemKind::Commit, p.page, i))).collect();

@@ -91,6 +91,7 @@ impl H {
         let mut h = H::demo(ItemKind::Issue);
         let log: Arc<Mutex<Vec<ForgeCommand>>> = Arc::default();
         h.st.set_source(Box::new(Silent { log: log.clone(), extra: h.extra.clone() }));
+        h.log = log.clone();
         (h, log)
     }
 

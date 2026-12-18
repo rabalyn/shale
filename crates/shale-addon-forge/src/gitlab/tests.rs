@@ -217,7 +217,7 @@ fn frg_172_a_list_sends_per_page_follows_x_next_page_and_reports_x_total() {
 fn frg_178_the_list_filters_go_to_gitlabs_own_parameters_and_a_merge_request_list_sends_no_review_filter() {
     let b = bench();
     let mut issues = list_params(REPO, ForgeItemKind::Issue, 1);
-    issues.filter = ForgeListFilter { state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
+    issues.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
     let _ = Gitlab.list(&b.cx(), &issues, None);
     let mut pulls = list_params(REPO, ForgeItemKind::Pull, 1);
     pulls.filter = ForgeListFilter { state: ForgeStateFilter::All, assigned: true, review_requested: true, ..ForgeListFilter::default() };
@@ -410,4 +410,13 @@ fn frg_005_no_request_of_a_read_session_carries_a_login_and_the_session_holds_no
     assert!(sent.len() >= 9 && sent.iter().flatten().all(|(n, _)| !["authorization", "private-token", "cookie", "job-token", "deploy-token"].contains(&n.to_ascii_lowercase().as_str())), "the host adds the login, the add-on has none");
     let everything = format!("{:?} {:?} {:?}", b.fake.requests(), sent, b.account);
     assert!(!everything.contains("glpat-") && !everything.contains("Bearer") && !everything.contains("127.0.0.1"), "{everything:.200}");
+}
+
+#[test]
+fn frg_245_commit_history_uses_the_selected_gitlab_ref_on_later_pages() {
+    let b = bench();
+    let mut p = list_params(REPO, ForgeItemKind::Commit, 2);
+    p.filter.branch = Some("release/v2".into());
+    Gitlab.list(&b.cx(), &p, None).unwrap();
+    assert!(b.fake.requests()[0].ends_with("/repository/commits?per_page=30&page=2&ref_name=release%2Fv2"));
 }

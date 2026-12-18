@@ -582,3 +582,14 @@ fn frg_166_the_hostile_items_pass_through_whole_and_inert_on_every_forge() {
     assert_eq!(page.details[0].body_markdown, "body");
     assert!(validator(&[json!({"updated_at": "yesterday"})], 30).is_none(), "a time that is none gives no validator");
 }
+
+#[test]
+fn frg_245_commit_history_uses_the_selected_forgejo_and_gitea_ref_on_later_pages() {
+    for flavour in FLAVOURS {
+        let b = bench(flavour);
+        let mut p = params(ForgeItemKind::Commit, 2);
+        p.filter.branch = Some("release/v2".into());
+        b.list_with(&p);
+        assert!(b.fake.requests()[0].ends_with("/commits?limit=30&page=2&stat=false&verification=false&files=false&sha=release%2Fv2"));
+    }
+}

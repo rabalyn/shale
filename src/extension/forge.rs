@@ -136,6 +136,7 @@ pub fn allow_accounts(ids: &[String]) {
 
 /// What a request in flight is for.
 enum What {
+    Branches(String, String, u32),
     Repos(String),
     List(ListKey),
     Item(ItemKey),
@@ -194,6 +195,7 @@ fn filter_out(f: &forge::Filter) -> ForgeListFilter {
             StateFilter::Closed => ForgeStateFilter::Closed,
             StateFilter::All => ForgeStateFilter::All,
         },
+        branch: f.branch.clone(),
         mine: f.mine,
         assigned: f.assigned,
         review_requested: f.review,
@@ -347,6 +349,7 @@ impl ProtocolForgeSource {
 
     fn fail(&mut self, what: What, why: String) {
         let failed = match what {
+            What::Branches(account, repo, page) => Failed::Branches { account, repo, page },
             What::Repos(a) => Failed::Repos(a),
             What::List(k) => Failed::List(k),
             What::Item(k) => Failed::Item(k),
@@ -365,7 +368,7 @@ impl ProtocolForgeSource {
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
         let account = match &cmd {
-            ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } => Some(account.clone()),
+            ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
             ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Follow { key, .. } => Some(key.r.account.clone()),
@@ -375,6 +378,9 @@ impl ProtocolForgeSource {
             self.tell(&a);
         }
         match cmd {
+            ForgeCommand::Branches { account, repo, page } => {
+                self.send(shale_source_protocol::FORGE_BRANCHES, &shale_source_protocol::ForgeBranchesParams { account: account.clone(), repo: repo.clone(), page }, What::Branches(account, repo, page))
+            }
             ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page }, What::Repos(account)),
             ForgeCommand::List(key) if key.r.kind == ItemKind::Run => {
                 let p = ForgeRunsParams { account: key.r.account.clone(), repo: key.r.repo.clone(), branch: None, page: key.page };
@@ -465,6 +471,9 @@ impl ProtocolForgeSource {
 
     fn answer(&mut self, what: What, value: Value) {
         let update = match &what {
+            What::Branches(account, repo, page) => {
+                answer_of::<shale_source_protocol::ForgeBranchesAnswer>(value).map(|a| ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: a.branches, next_page: a.next_page })
+            }
             What::Repos(account) => answer_of::<ForgeReposAnswer>(value).map(|a| ForgeUpdate::Repos { account: account.clone(), repos: a.repos.iter().map(repo_in).collect() }),
             What::List(key) if key.r.kind == ItemKind::Run => answer_of::<ForgeRunsAnswer>(value).map(|a| self.runs_list(key, a)),
             What::List(key) => answer_of::<ForgeListAnswer>(value).map(|a| ForgeUpdate::List {

@@ -28,6 +28,8 @@ The **Forges** icon in the ribbon (a forking line) comes once the first account 
 - A row shows the state as an icon **and** a word, the number, the title, labels, the author, how long ago and the number of comments. A run in Actions also has a CI chip with its state in words. The commits list shows the short id and the subject; Actions shows the workflow, the branch and what started the run.
 - `j` and `k` move, Enter opens the item, `n` and `p` turn the page, `/` goes to the filter box. **Review requested** is on the pull request lists; GitLab has no such filter, so on a GitLab account the chip has no effect. The footer says how many items are shown, when the list was updated and, when it is older than it should be, that it is refreshing.
 
+In **Commits**, use the branch picker above the list to see the history of another branch. **Default branch** follows the repository’s current default. Switching branches starts at the first page.
+
 # The detail
 
 Choosing an item shows it in a split on the right, or in the place of the list in a narrow window, with a **Back** button.

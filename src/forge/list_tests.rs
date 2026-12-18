@@ -183,6 +183,84 @@ fn frg_137_the_commits_view_shows_the_short_sha_subject_author_date_and_ci_chip_
     assert!(h.has_part("Refs #1: change number 1"));
 }
 
+fn branch_test_commit(id: &str) -> Item {
+    Item { id: id.into(), title: format!("Commit {id}"), state: ItemState::Unknown, labels: vec![], author: "tester".into(), assignees: vec![], updated: 0, comments: 0, ci: Ci::None, url: String::new(), head: String::new() }
+}
+
+fn branch_test_page(key: ListKey, id: &str, next_page: Option<u32>) -> ForgeUpdate {
+    ForgeUpdate::List { key, items: vec![branch_test_commit(id)], next_page, total: None, stale: false, fetched: 0 }
+}
+
+// spec: FRG-245
+#[test]
+fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off_the_screen() {
+    let (mut h, _) = H::silent();
+    let r = main_ref(ItemKind::Commit);
+    h.r = Some(r.clone());
+    h.frame(vec![]);
+    let default_page = ListKey { r: r.clone(), filter: Filter::default(), page: 1 };
+    assert_eq!(h.lists(), [default_page.clone()]);
+    assert!(h.has("Default branch"));
+    let default_second_page = ListKey { page: 2, ..default_page.clone() };
+    h.extra.lock().unwrap().extend([branch_test_page(default_page.clone(), "default-first", Some(2)), branch_test_page(default_second_page, "default-second", None)]);
+    h.key(Key::N);
+    h.click("forge:row:default-second");
+    assert_eq!(h.ui().page(), 2);
+    assert_eq!(h.ui().sel.as_deref(), Some("default-second"));
+    assert!(h.rect("forge:close").is_some());
+
+    let branches = |page| ForgeCommand::Branches { account: r.account.clone(), repo: r.repo.clone(), page };
+    h.click("forge:branch");
+    assert!(h.commands().contains(&branches(1)));
+    h.extra.lock().unwrap().push(ForgeUpdate::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 1, branches: vec!["main".into()], next_page: Some(2) });
+    h.frame(vec![]);
+    h.click("forge:branch:more");
+    assert!(h.commands().contains(&branches(2)));
+    h.extra.lock().unwrap().push(ForgeUpdate::Failed { what: Failed::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 2 }, why: "Temporarily unavailable".into() });
+    h.frame(vec![]);
+    assert!(h.rect("forge:branch:name:main").is_some(), "already discovered branches remain selectable");
+    h.click("forge:branch:retry");
+    assert_eq!(h.commands().iter().filter(|cmd| **cmd == branches(2)).count(), 2);
+    h.extra.lock().unwrap().push(ForgeUpdate::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 2, branches: vec!["topic/fix-list".into()], next_page: None });
+    h.frame(vec![]);
+    h.click("forge:branch:name:topic/fix-list");
+    assert_eq!(h.ui().page(), 1);
+    assert_eq!(h.ui().cursor, 0);
+    assert_eq!(h.ui().sel, None);
+    assert!(h.rect("forge:close").is_none());
+    let topic = ListKey { r: r.clone(), filter: Filter { branch: Some("topic/fix-list".into()), ..Filter::default() }, page: 1 };
+    assert_eq!(h.lists().last(), Some(&topic));
+
+    let old_detail = Detail { item: branch_test_commit("default-second"), body: String::new(), body_truncated: false, created: 0, milestone: String::new(), message: "Old commit detail".into(), checks: vec![] };
+    h.extra.lock().unwrap().extend([
+        branch_test_page(default_page, "default-late", None),
+        ForgeUpdate::Item { key: ItemKey { r, id: "default-second".into() }, detail: Box::new(old_detail), comments: vec![], next_page: None, stale: false, fetched: 0 },
+        branch_test_page(topic, "topic-first", None),
+    ]);
+    h.frame(vec![]);
+    assert!(h.rect("forge:row:topic-first").is_some());
+    assert!(h.rect("forge:row:default-late").is_none());
+    assert!(!h.has_part("Old commit detail"));
+
+    h.click("forge:branch");
+    h.click("forge:branch:default");
+    assert_eq!(h.ui().filter.branch, None);
+    assert_eq!(h.ui().page(), 1);
+    assert!(h.rect("forge:row:default-late").is_some());
+    assert!(h.rect("forge:row:topic-first").is_none());
+}
+
+// spec: FRG-245
+#[test]
+fn frg_245_only_commits_show_a_branch_picker() {
+    for kind in [ItemKind::Issue, ItemKind::Pull, ItemKind::Run] {
+        let mut h = H::demo(kind);
+        h.frame(vec![]);
+        assert!(h.rect("forge:branch").is_none(), "{kind:?}");
+        assert!(!h.commands().iter().any(|cmd| matches!(cmd, ForgeCommand::Branches { .. })));
+    }
+}
+
 // spec: FRG-133
 #[test]
 fn frg_133_a_page_that_has_not_come_says_loading_a_failed_one_says_why_and_try_again_asks_again() {

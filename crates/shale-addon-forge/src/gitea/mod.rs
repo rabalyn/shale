@@ -188,7 +188,7 @@ impl Gitea {
     fn commits(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let n = limit(p.per_page);
-        let reply = cx.get(&format!("/repos/{repo}/commits?limit={n}&page={}&stat=false&verification=false&files=false", p.page), etag)?;
+        let reply = cx.get(&format!("/repos/{repo}/commits?limit={n}&page={}&stat=false&verification=false&files=false{}", p.page, p.filter.branch.as_deref().map(|name| format!("&sha={}", encode(name))).unwrap_or_default()), etag)?;
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
         fetched(&reply, || {
             let list = array(&reply)?;

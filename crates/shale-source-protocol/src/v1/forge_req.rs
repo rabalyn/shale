@@ -31,7 +31,8 @@ pub const FORGE_ACT: &str = "forge/act";
 pub const FORGE_CHANGED: &str = "forge/changed";
 
 /// The requests of the forge, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen. `forge/changed` is a notification and is not in it.
-pub const FORGE_METHODS: [&str; 9] = [FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT];
+pub const FORGE_BRANCHES: &str = "forge/branches";
+pub const FORGE_METHODS: [&str; 10] = [FORGE_BRANCHES, FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT];
 
 /// The most keys of one `forge/view` or one `forge/changed`.
 pub const MAX_FORGE_KEYS: usize = 1000;
@@ -102,6 +103,34 @@ pub struct ForgeReposAnswer {
     pub next_page: Option<u32>,
 }
 
+/// A page of repository branch names for the commit picker.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgeBranchesParams {
+    pub account: String,
+    pub repo: String,
+    pub page: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgeBranchesAnswer {
+    pub branches: Vec<String>,
+    pub next_page: Option<u32>,
+}
+
+impl Validate for ForgeBranchesParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("forge.branches.account", &self.account)?;
+        check_forge_repo("forge.branches.repo", &self.repo)?;
+        check_page("forge.branches.page", self.page)
+    }
+}
+
+impl Validate for ForgeBranchesAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_list("forge.branches", &self.branches, |name| check_forge_line("forge.branch", name, MAX_FORGE_TITLE, false))
+    }
+}
+
 /// Which state a list shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,6 +146,8 @@ pub enum ForgeStateFilter {
 /// What narrows a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeListFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     #[serde(default)]
     pub state: ForgeStateFilter,
     /// Created by the account's user.
@@ -137,6 +168,9 @@ pub struct ForgeListFilter {
 
 impl ForgeListFilter {
     pub fn check(&self) -> Result<(), ValidationError> {
+        if let Some(branch) = &self.branch {
+            check_forge_line("forge.filter.branch", branch, MAX_FORGE_TITLE, false)?;
+        }
         if self.state == ForgeStateFilter::Unknown {
             return Err(fail("forge.filter.state", "is a state this side does not know"));
         }

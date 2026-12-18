@@ -5,7 +5,9 @@
 use super::detail;
 use super::list;
 use super::state::ForgeState;
+use super::text::line;
 use super::*;
+use crate::i18n::{tr, tr_args};
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 
@@ -90,6 +92,9 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
     if st.addon_note.is_some() {
         setup_note(ui, st, asks);
     }
+    if r.kind == ItemKind::Commit {
+        branch_picker(ui, st, r);
+    }
     let sel = st.ui_of(r).sel.clone().map(|id| ItemKey { r: r.clone(), id });
     let width = ui.available_width();
     match sel {
@@ -113,5 +118,65 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             list::show(ui, st, r);
         }
         None => list::show(ui, st, r),
+    }
+}
+
+fn branch_picker(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
+    let active = st.ui_of(r).filter.branch.clone();
+    let default = tr("forge-branch-default");
+    let current = active.as_deref().map_or_else(|| default.clone(), line);
+    ui.horizontal(|ui| {
+        let label = ui.label(tr("forge-branch"));
+        let picker = egui::ComboBox::from_id_salt(("forge-branch", r)).width(210.0).truncate().selected_text(&current).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+            let option = ui.selectable_label(active.is_none(), &default);
+            st.rects.push(("forge:branch:default".into(), option.rect));
+            if option.clicked() {
+                ui.close();
+                return Some(None);
+            }
+            if let Some(data) = st.branches.get(r) {
+                for name in &data.names {
+                    let label = line(name);
+                    let option = ui.add(egui::Button::selectable(active.as_ref() == Some(name), &label).truncate()).on_hover_text(label);
+                    st.rects.push((format!("forge:branch:name:{name}"), option.rect));
+                    if option.clicked() {
+                        ui.close();
+                        return Some(Some(name.clone()));
+                    }
+                }
+            }
+            branch_pages(ui, st, r);
+            None
+        });
+        let button = picker.response.labelled_by(label.id).on_hover_text(current);
+        st.rects.push(("forge:branch".into(), button.rect));
+        if let Some(Some(branch)) = picker.inner {
+            st.ui_of(r).select_branch(branch);
+        }
+    });
+}
+
+fn branch_pages(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
+    if !st.has_source() {
+        return;
+    }
+    let Some(page) = st.branches.get(r).map_or(Some(1), |data| data.next_page) else { return };
+    let cmd = ForgeCommand::Branches { account: r.account.clone(), repo: r.repo.clone(), page };
+    if let Some(why) = st.failure(&cmd) {
+        ui.label(RichText::new(tr_args("forge-failed", &[("why", why)])).color(theme::palette().link_missing));
+        let retry = ui.button(tr("forge-retry"));
+        st.rects.push(("forge:branch:retry".into(), retry.rect));
+        if retry.clicked() {
+            st.retry(cmd);
+        }
+    } else if page == 1 || st.pending(&cmd) {
+        ui.label(RichText::new(tr("forge-loading")).color(theme::palette().muted));
+        st.ask(cmd);
+    } else {
+        let more = ui.button(tr("forge-branch-more"));
+        st.rects.push(("forge:branch:more".into(), more.rect));
+        if more.clicked() {
+            st.ask(cmd);
+        }
     }
 }

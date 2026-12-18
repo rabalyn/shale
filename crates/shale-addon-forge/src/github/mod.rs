@@ -159,7 +159,7 @@ impl Github {
                 format!("/repos/{repo}/issues?state={state}&per_page={n}&page={page}&sort=updated&direction=desc{labels}")
             }
             ForgeItemKind::Pull => format!("/repos/{repo}/pulls?state={state}&per_page={n}&page={page}&sort=updated&direction=desc"),
-            _ => format!("/repos/{repo}/commits?per_page={n}&page={page}"),
+            _ => format!("/repos/{repo}/commits?per_page={n}&page={page}{}", p.filter.branch.as_deref().map(|name| format!("&sha={}", encode(name))).unwrap_or_default()),
         };
         let reply = cx.get(&target, etag)?;
         fetched(&reply, || {

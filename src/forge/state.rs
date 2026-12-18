@@ -54,6 +54,12 @@ pub struct ListData {
     pub fetched: i64,
 }
 
+/// Branches discovered so far for a repository.
+pub struct BranchData {
+    pub names: Vec<String>,
+    pub next_page: Option<u32>,
+}
+
 /// An item as it arrived, with the comments loaded so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetailData {
@@ -93,6 +99,19 @@ impl ListUi {
         self.page.max(1)
     }
 
+    pub fn select_branch(&mut self, branch: Option<String>) {
+        if self.filter.branch == branch {
+            return;
+        }
+        self.filter.branch = branch;
+        self.page = 1;
+        self.cursor = 0;
+        self.sel = None;
+        self.scroll_to = Some(0.0);
+        self.open_cursor = false;
+        self.viewed = None;
+    }
+
     /// Whether showing item `id` in this tab is a new view (FRG-204): the first one, or another item than the one counted last. The window asks for the detail it shows in every
     /// frame, and two tabs side by side ask alternately, so only a change counts.
     pub fn counts_view(&mut self, id: &str) -> bool {
@@ -109,6 +128,7 @@ pub struct ForgeState {
     source: Option<Box<dyn ForgeSource>>,
     pub accounts: Vec<AccountRt>,
     pub lists: HashMap<ListKey, ListData>,
+    pub branches: HashMap<ForgeRef, BranchData>,
     pub details: HashMap<ItemKey, DetailData>,
     /// The state of the latest run of a repository, by account and repository (the red marker of the sidebar).
     pub ci: HashMap<(String, String), Ci>,
@@ -181,6 +201,7 @@ impl ForgeState {
             source: None,
             accounts: Vec::new(),
             lists: HashMap::new(),
+            branches: HashMap::new(),
             details: HashMap::new(),
             ci: HashMap::new(),
             asked: HashSet::new(),
@@ -258,6 +279,7 @@ impl ForgeState {
         let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
         for id in &gone {
             self.lists.retain(|k, _| k.r.account != *id);
+            self.branches.retain(|r, _| r.account != *id);
             self.details.retain(|k, _| k.r.account != *id);
             self.ci.retain(|k, _| k.0 != *id);
             self.ui.retain(|r, _| r.account != *id);
@@ -279,7 +301,7 @@ impl ForgeState {
     }
 
     /// Asks the source unless the same request is in flight or failed (a failed one is asked again by the person: Try again, Refresh).
-    fn ask(&mut self, cmd: ForgeCommand) {
+    pub(super) fn ask(&mut self, cmd: ForgeCommand) {
         let id = req_id(&cmd);
         if !self.failed.contains_key(&id) && self.asked.insert(id) {
             self.send(cmd);
@@ -318,18 +340,23 @@ impl ForgeState {
 
     /// Asks again for a list (the refresh button); what is held stays on screen until the answer comes.
     pub fn refresh_list(&mut self, key: &ListKey) {
-        let cmd = ForgeCommand::List(key.clone());
-        self.failed.remove(&req_id(&cmd));
-        self.asked.remove(&req_id(&cmd));
-        self.ask(cmd);
+        self.retry(ForgeCommand::List(key.clone()));
     }
 
     /// Asks again for an item and its first comments.
     pub fn refresh_item(&mut self, key: &ItemKey) {
-        let cmd = ForgeCommand::Item(key.clone());
-        self.failed.remove(&req_id(&cmd));
-        self.asked.remove(&req_id(&cmd));
+        self.retry(ForgeCommand::Item(key.clone()));
+    }
+
+    pub(super) fn retry(&mut self, cmd: ForgeCommand) {
+        let id = req_id(&cmd);
+        self.failed.remove(&id);
+        self.asked.remove(&id);
         self.ask(cmd);
+    }
+
+    pub(super) fn pending(&self, cmd: &ForgeCommand) -> bool {
+        self.asked.contains(&req_id(cmd))
     }
 
     /// Asks for the next page of the comments of an item (FRG-136).
@@ -391,6 +418,26 @@ impl ForgeState {
                 if let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == account) {
                     repos.truncate(MAX_REPOS);
                     a.repos = repos;
+                }
+            }
+            ForgeUpdate::Branches { account, repo, page, mut branches, next_page } => {
+                let id = req_id(&ForgeCommand::Branches { account: account.clone(), repo: repo.clone(), page });
+                self.asked.remove(&id);
+                self.failed.remove(&id);
+                if self.account(&account).is_none() {
+                    return;
+                }
+                let r = ForgeRef { account, repo, kind: ItemKind::Commit };
+                let next_page = next_page.filter(|next| *next > page);
+                if page == 1 {
+                    branches.sort_unstable();
+                    branches.dedup();
+                    put_capped(&mut self.branches, r, BranchData { names: branches, next_page }, MAX_KEPT);
+                } else if let Some(data) = self.branches.get_mut(&r).filter(|data| data.next_page == Some(page)) {
+                    data.names.append(&mut branches);
+                    data.names.sort_unstable();
+                    data.names.dedup();
+                    data.next_page = next_page;
                 }
             }
             ForgeUpdate::List { key, mut items, next_page, total, stale, fetched } => {
@@ -462,6 +509,7 @@ impl ForgeState {
     fn fail(&mut self, what: Failed, why: String) {
         let cmd = match what {
             Failed::Repos(account) => ForgeCommand::Repos { account, page: 1 },
+            Failed::Branches { account, repo, page } => ForgeCommand::Branches { account, repo, page },
             Failed::List(key) => ForgeCommand::List(key),
             Failed::Item(key) => ForgeCommand::Item(key),
             Failed::Runs { account, repo } => {

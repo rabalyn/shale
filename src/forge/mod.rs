@@ -269,6 +269,7 @@ pub enum StateFilter {
 /// The filter chips and the server's search text of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Filter {
+    pub branch: Option<String>,
     pub state: StateFilter,
     pub mine: bool,
     pub assigned: bool,
@@ -296,6 +297,11 @@ pub struct ItemKey {
 /// What the window asks of the source. Every command names its account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForgeCommand {
+    Branches {
+        account: String,
+        repo: String,
+        page: u32,
+    },
     /// The repositories of an account (a page).
     Repos {
         account: String,
@@ -330,6 +336,13 @@ pub enum ForgeCommand {
 /// What a source delivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForgeUpdate {
+    Branches {
+        account: String,
+        repo: String,
+        page: u32,
+        branches: Vec<String>,
+        next_page: Option<u32>,
+    },
     Repos {
         account: String,
         repos: Vec<Repo>,
@@ -384,6 +397,7 @@ pub enum ForgeUpdate {
 /// What a failed request was for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failed {
+    Branches { account: String, repo: String, page: u32 },
     Repos(String),
     List(ListKey),
     Item(ItemKey),

@@ -133,7 +133,7 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
 // spec: EXT-300
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
-    assert_eq!(FORGE_METHODS.len(), 9);
+    assert_eq!(FORGE_METHODS.len(), 10);
     for m in FORGE_METHODS {
         assert!(m.starts_with("forge/"), "{m}");
         assert!(!methods::ALL.contains(&m));
@@ -284,7 +284,7 @@ fn ext_302_the_read_requests_round_trip_and_leave_out_the_defaults() {
     let lean: ForgeListParams = serde_json::from_value(json!({"account": "gh", "repo": "o/n", "kind": "pull"})).unwrap();
     assert_eq!((lean.page, lean.per_page, lean.filter.state), (1, 30, ForgeStateFilter::Open));
     let mut filtered = list_params();
-    filtered.filter = ForgeListFilter { state: ForgeStateFilter::All, mine: true, assigned: true, review_requested: true, labels: vec!["bug".into()], query: "crash".into() };
+    filtered.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::All, mine: true, assigned: true, review_requested: true, labels: vec!["bug".into()], query: "crash".into() };
     round_trip(&filtered);
     filtered.validate().unwrap();
 
