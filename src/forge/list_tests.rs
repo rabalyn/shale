@@ -198,8 +198,9 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
     let r = main_ref(ItemKind::Commit);
     h.r = Some(r.clone());
     h.frame(vec![]);
+    h.frame(vec![]);
     let default_page = ListKey { r: r.clone(), filter: Filter::default(), page: 1 };
-    assert_eq!(h.lists(), [default_page.clone()]);
+    assert_eq!(h.lists().as_slice(), std::slice::from_ref(&default_page));
     assert!(h.has("Default branch"));
     let default_second_page = ListKey { page: 2, ..default_page.clone() };
     h.extra.lock().unwrap().extend([branch_test_page(default_page.clone(), "default-first", Some(2)), branch_test_page(default_second_page, "default-second", None)]);
@@ -214,14 +215,17 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
     assert!(h.commands().contains(&branches(1)));
     h.extra.lock().unwrap().push(ForgeUpdate::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 1, branches: vec!["main".into()], next_page: Some(2) });
     h.frame(vec![]);
+    h.frame(vec![]);
     h.click("forge:branch:more");
     assert!(h.commands().contains(&branches(2)));
     h.extra.lock().unwrap().push(ForgeUpdate::Failed { what: Failed::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 2 }, why: "Temporarily unavailable".into() });
+    h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.rect("forge:branch:name:main").is_some(), "already discovered branches remain selectable");
     h.click("forge:branch:retry");
     assert_eq!(h.commands().iter().filter(|cmd| **cmd == branches(2)).count(), 2);
     h.extra.lock().unwrap().push(ForgeUpdate::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 2, branches: vec!["topic/fix-list".into()], next_page: None });
+    h.frame(vec![]);
     h.frame(vec![]);
     h.click("forge:branch:name:topic/fix-list");
     assert_eq!(h.ui().page(), 1);
@@ -237,6 +241,7 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
         ForgeUpdate::Item { key: ItemKey { r, id: "default-second".into() }, detail: Box::new(old_detail), comments: vec![], next_page: None, stale: false, fetched: 0 },
         branch_test_page(topic, "topic-first", None),
     ]);
+    h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.rect("forge:row:topic-first").is_some());
     assert!(h.rect("forge:row:default-late").is_none());

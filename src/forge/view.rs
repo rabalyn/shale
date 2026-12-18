@@ -126,7 +126,7 @@ fn branch_picker(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let default = tr("forge-branch-default");
     let current = active.as_deref().map_or_else(|| default.clone(), line);
     ui.horizontal(|ui| {
-        let label = ui.label(tr("forge-branch"));
+        let label = ui.label(tr("forge-branch-label"));
         let picker = egui::ComboBox::from_id_salt(("forge-branch", r)).width(210.0).truncate().selected_text(&current).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
             let option = ui.selectable_label(active.is_none(), &default);
             st.rects.push(("forge:branch:default".into(), option.rect));
