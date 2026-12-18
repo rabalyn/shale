@@ -276,3 +276,61 @@ fn frg_114_the_helper_is_told_the_account_before_its_first_request_again_after_a
     source.poll();
     assert_eq!(link.sent(methods::INVOKE).len(), 4, "removed once");
 }
+
+// spec: EXT-324, FRG-203
+#[test]
+fn ext_324_a_click_of_follow_never_makes_its_note_in_a_vault_that_was_opened_before_the_forge_answered() {
+    use crate::extension::app::services::Services;
+    use crate::extension::net::NetService;
+    use crate::extension::services::propose::Grant;
+    use crate::extension::services::spool::Spool;
+    use crate::extension::services::ServiceHandler;
+    use crate::vault::Vault;
+    use shale_source_protocol::framing::{Id, Request};
+
+    let manifest: shale_source_protocol::Manifest = toml::from_str(include_str!("../../crates/shale-addon-forge/manifest.toml")).expect("the manifest of the forge add-on reads");
+    let (work, a, b) = (test_dir::TestDir::new("follow-spool"), test_dir::TestDir::new("follow-vault-a"), test_dir::TestDir::new("follow-vault-b"));
+    let services = Services::new(ADDON, Some(&manifest), Arc::new(NetService::new()), Arc::new(Spool::new(&work.join("spool")).unwrap()));
+    let link = Arc::new(RecordingLink::default());
+    let clicks = Arc::new(Clicks::default());
+    let mut source = ProtocolForgeSource::new(link.clone(), Arc::default(), Arc::default()).with_clicks(Arc::clone(&clicks));
+    services.set_clicks(clicks);
+    let (mut vault_a, mut vault_b) = (Vault::open(&a).unwrap(), Vault::open(&b).unwrap());
+    // both vaults let the add-on write: only the host's memory of the click keeps the note out of the second one
+    let grant = || Grant { folders: vec!["addons".into()] };
+    let key = |id: &str| ItemKey { r: repo(ItemKind::Issue), id: id.into() };
+    // what the helper sends when the forge has answered
+    let proposes = |id: &str| {
+        let text = |key: &str, value: &str| json!({"key": key, "value": {"type": "text", "value": value}});
+        let keys = json!([text("forge-account", "a1"), text("forge-id", &format!("o/n#{id}")), text("forge-title", "A title")]);
+        let section = json!({"id": "description", "heading": "Description", "block": ["id: description"], "body": {"kind": "markdown", "text": "Text"}});
+        let params = json!({"account": "a1", "id": format!("o/n#{id}"), "layout": {"keys": keys, "title": "A title", "sections": [section], "name": format!("n {id} A title"), "month": "2026-12"}});
+        let request = Request { id: Id::Number(1), method: methods::VAULT_PROPOSE.into(), params };
+        services.handle(&request, &HashSet::from(["a1".to_string()]), &[feature::VAULT_LAYOUT.to_string()])
+    };
+
+    // the click is made in the first vault, the second one is opened, then the note is ready
+    services.bind(Some(&a), "addons");
+    source.command(ForgeCommand::Follow { key: key("1"), update: false, vault: Some(vault_a.root.clone()) });
+    services.bind(Some(&b), "addons");
+    let refused = proposes("1").expect_err("the click was made in another vault");
+    link.complete(0, Err(refused));
+    let got = polled(&mut source);
+    assert!(matches!(got.as_slice(), [ForgeUpdate::Followed { update: false, result: Err(why), .. }] if *why == tr("forge-follow-other-vault")), "the person is told why: {got:?}");
+    assert!(services.apply(&mut vault_b, grant()).is_empty(), "no note in the vault of nobody's click");
+    assert!(!b.join("addons").exists(), "no file of it");
+
+    // the same click in the vault that is open makes the note there
+    source.command(ForgeCommand::Follow { key: key("1"), update: false, vault: Some(vault_b.root.clone()) });
+    proposes("1").expect("the click was made in this vault");
+    link.complete(1, Ok(json!({"forge_id": "o/n#1"})));
+    let got = polled(&mut source);
+    assert!(matches!(got.as_slice(), [ForgeUpdate::Followed { result: Ok(id), .. }] if id == "o/n#1"), "{got:?}");
+    assert_eq!(services.apply(&mut vault_b, grant()).len(), 1, "one note");
+    assert!(b.join("addons").exists());
+
+    // back in the first vault: the request of the click is over, and nothing is made without one
+    services.bind(Some(&a), "addons");
+    assert!(proposes("1").is_err(), "nobody asks for it any more");
+    assert!(services.apply(&mut vault_a, grant()).is_empty() && !a.join("addons").exists());
+}

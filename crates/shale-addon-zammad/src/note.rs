@@ -438,7 +438,7 @@ pub fn proposal(t: &TicketIn) -> LayoutProposal {
     // (a ticket with more files than a proposal may list keeps the first ones; the others are not lost from Zammad)
     files.truncate(MAX_FILES);
     too_big.truncate(MAX_FILES - files.len());
-    LayoutProposal { keys, late_keys, title: cut(&one_line(&tk.title), 1000).to_string(), sections, files, too_big, name: name_hint(tk), month: t.zone.month_of_created(tk.raw["created_at"].as_str().unwrap_or("")) }
+    LayoutProposal { keys, late_keys, title: cut(&one_line(&tk.title), 1000).to_string(), sections, files, too_big, name: name_hint(tk), month: t.zone.month_of_created(tk.raw["created_at"].as_str().unwrap_or("")), update_only: false }
 }
 
 /// The size of a value as JSON, in bytes.

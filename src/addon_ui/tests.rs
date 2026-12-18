@@ -660,3 +660,11 @@ fn ext_090_switching_the_add_on_off_removes_the_view_and_keeps_a_saved_tab() {
     assert!(w.app.restore_view_tab(&kind, &st, true), "the add-on is on: its view opens");
     assert!(w.shows("Printer broken"));
 }
+
+// spec: EXT-017, EXT-090, FRG-213
+#[test]
+fn ext_090_an_add_on_has_a_window_of_its_own_when_shale_has_a_built_in_view_named_like_it() {
+    use crate::addon_ui::register::has_window;
+    assert!(has_window("forge") && has_window("calendar") && has_window("chat"));
+    assert!(!has_window("zammad") && !has_window("matrix") && !has_window("") && !has_window("a/b"), "no add-on of the others, and no name that is no key");
+}

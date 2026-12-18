@@ -251,6 +251,7 @@ impl FakeSource {
             },
             ForgeCommand::Runs { account, repo } => vec![ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: all_items(account, repo, ItemKind::Run) }],
             ForgeCommand::View { .. } => vec![],
+            ForgeCommand::Follow { key, update, .. } => vec![ForgeUpdate::Followed { key: key.clone(), update: *update, result: Ok(format!("{}#{}", key.r.repo, key.id)) }],
         }
     }
 }

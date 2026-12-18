@@ -54,6 +54,8 @@ pub struct FakeGithub {
     pub quota: Option<(u64, u64)>,
     /// Every answer is `403 API rate limit exceeded` (a used-up quota).
     pub exhausted: bool,
+    /// Every request below this repository (`owner/name`) answers `403` that is no rate limit: a token that may not read it.
+    pub forbid_repo: Option<String>,
     /// `check-runs` answers `403`.
     pub forbid_check_runs: bool,
     /// `actions/runs` answers `404` (a repository without Actions).
@@ -157,6 +159,9 @@ impl FakeGithub {
             return Ok(self.reply(403, vec![], &json!({"message": "API rate limit exceeded for user."}).to_string()));
         }
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if self.forbid_repo.as_ref().is_some_and(|r| path.starts_with(&format!("/repos/{r}"))) {
+            return Ok(self.reply(403, vec![], &json!({"message": "Resource not accessible by personal access token"}).to_string()));
+        }
         if self.forbid_check_runs && path.ends_with("/check-runs") {
             return Ok(self.reply(403, vec![], &json!({"message": "Resource not accessible by personal access token"}).to_string()));
         }

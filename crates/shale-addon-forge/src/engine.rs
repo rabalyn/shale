@@ -19,6 +19,7 @@ use shale_source_protocol::{
     ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// After a refresh failed the entry is asked for again in this long (a forge that is down is not asked at every request).
@@ -71,11 +72,58 @@ pub struct Engine {
     accounts: Mutex<HashMap<String, Arc<AccountConfig>>>,
     /// The keys the host shows (`forge/view`), and those of the requests served since; `None` until either happened.
     view: Mutex<Option<Vec<String>>>,
+    /// How many requests of the person (a list, an item, a search) are being served now: the index sync waits behind them (FRG-201).
+    views: AtomicUsize,
+}
+
+/// Counts a request of the person while it is served (see [`Engine::views_busy`]).
+struct Serving<'a>(&'a AtomicUsize);
+
+impl<'a> Serving<'a> {
+    fn begin(count: &'a AtomicUsize) -> Serving<'a> {
+        count.fetch_add(1, Ordering::SeqCst);
+        Serving(count)
+    }
+}
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Engine {
     pub fn new(config: Config) -> Arc<Engine> {
-        Arc::new(Engine { client: Client::new(Arc::clone(&config.clock)), clock: config.clock, cache: Mutex::new(Cache::new(config.limits)), exec: config.exec, accounts: Mutex::new(HashMap::new()), view: Mutex::new(None) })
+        Arc::new(Engine {
+            client: Client::new(Arc::clone(&config.clock)),
+            clock: config.clock,
+            cache: Mutex::new(Cache::new(config.limits)),
+            exec: config.exec,
+            accounts: Mutex::new(HashMap::new()),
+            view: Mutex::new(None),
+            views: AtomicUsize::new(0),
+        })
+    }
+
+    /// The client of the add-on (its quota and its retries), for the index sync.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// The time of the engine's clock, in milliseconds since 1970.
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.clock.now_ms()
+    }
+
+    /// How many requests of the person are being served now (a view waits for no sync, a sync waits for the views).
+    pub(crate) fn views_busy(&self) -> usize {
+        self.views.load(Ordering::SeqCst)
+    }
+
+    /// Marks a request of the person as being served until the mark is dropped; the index sync waits while there is one. Used by the tests to hold a request.
+    #[cfg(test)]
+    pub(crate) fn hold_view(&self) -> impl Drop + '_ {
+        Serving::begin(&self.views)
     }
 
     /// The executor, for the tests that run its jobs and for the server that stops it.
@@ -166,6 +214,7 @@ impl Engine {
 
     /// The answer to a read: from the cache when it is there (a stale one at once, with a refresh queued), else from the forge.
     pub fn serve(self: &Arc<Self>, net: &Arc<dyn Net>, req: &Req) -> Result<Served, ForgeError> {
+        let _serving = Serving::begin(&self.views);
         let now = self.clock.now_ms();
         self.note_shown(&req.public_key());
         let cached = lock(&self.cache).get(&req.key());

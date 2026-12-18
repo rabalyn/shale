@@ -66,10 +66,18 @@ impl ShaleApp {
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
+        // a forge view that is on screen asks for a run of the index when the last one is a minute old (FRG-201)
+        if self.forge.showing() {
+            self.addons_app.refresh_when_stale(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, (Instant::now(), crate::forge::ADDON));
+        }
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
             self.save_config();
         }
         for done in self.addons_app.poll_syncs() {
+            // a run of the forge index that ended well: the followed notes are compared with it (FRG-203)
+            if done.addon == crate::forge::ADDON && done.outcome == Outcome::Done {
+                self.forge.follow.run_ended();
+            }
             let name = crate::extension::app::page::name_of(&done.addon);
             // (a run that failed still says what it did, ZAM-035)
             let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
@@ -114,7 +122,14 @@ impl ShaleApp {
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
             for (addon, outcome) in &outcomes {
-                if let crate::extension::services::propose::Outcome::Refused { why, .. } = outcome {
+                if let crate::extension::services::propose::Outcome::Refused { account, id, update_only, why } = outcome {
+                    if addon.as_str() == crate::forge::ADDON {
+                        // Updating a followed note can be refused if the person deleted it (FRG-203).
+                        if *update_only {
+                            continue;
+                        }
+                        self.forge.follow.refused(account, id);
+                    }
                     let name = crate::extension::app::page::name_of(addon);
                     self.toast(format!("A note of {name} was not written: {why}"));
                 }

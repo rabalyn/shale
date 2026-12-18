@@ -72,6 +72,30 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert!(f.app.sync_by_hand(&addons, "zammad", "ghost", &root, &RunEnv { enabled: &enabled, waker: &w }).unwrap_err().contains("no such account"), "by hand is the same start, with the sign that the person asked");
 }
 
+// spec: EXT-310, FRG-201
+#[test]
+fn ext_310_a_start_that_fails_before_the_run_begins_is_tried_once_a_minute_when_the_scheduler_and_a_view_ask_every_second() {
+    let mut f = plain("tryfail");
+    let (vault, enabled, addons) = (TestDir::new("tryfail-vault"), vec!["zammad".to_string()], addons_with("zammad", "a1"));
+    let (root, w, t0) = (vault.to_path_buf(), waker(), Instant::now());
+    f.app.claim(&root, "zammad", "laptop").unwrap();
+    // the source folders are being moved: every start is refused before a run begins
+    f.app.set_paused(true);
+    let at = (root.clone(), ("zammad".to_string(), "a1".to_string()));
+    let mut last = Vec::new();
+    for second in 0..300 {
+        let now = t0 + Duration::from_secs(second);
+        assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, now).is_empty());
+        f.app.refresh_when_stale(&addons, &enabled, Some(&root), "laptop", &w, (now, "zammad"));
+        let tried = f.app.scheduler.tried_at(&at).map(|t| t.duration_since(t0).as_secs());
+        if last.last() != Some(&tried) {
+            last.push(tried);
+        }
+    }
+    assert_eq!(last, [Some(0), Some(60), Some(120), Some(180), Some(240)], "five tries in five minutes, not three hundred");
+    assert!(!f.app.scheduler.is_running("zammad", "a1"), "no run began");
+}
+
 // spec: EXT-105
 #[test]
 fn ext_105_a_question_of_a_big_first_sync_is_answered_through_the_state() {
@@ -321,4 +345,28 @@ fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_ent
     super::accounts::sync_writing(&busy, &mut writing, &[("zammad".to_string(), Some((1, 2)))]);
     super::accounts::sync_writing(&busy, &mut writing, &[]);
     assert!(labels(&busy).is_empty());
+}
+
+// spec: FRG-010, EXT-021, EXT-314
+#[test]
+fn frg_010_removing_an_account_takes_its_rows_and_its_token_out_of_the_index_file_when_the_add_on_is_not_wired_and_leaves_the_others() {
+    use crate::extension::services::index::Index;
+    use shale_source_protocol::{Changes, Family, Item};
+    let mut f = with_settings("remove-index", PAPER_ACCOUNTS);
+    let enabled = vec!["paper".to_string()];
+    let file = crate::extension::launch::work_dir(&f.data, "paper").join("index.json");
+    let item = |id: &str| Item { id: id.into(), collection: "o/n".into(), family: Family::Generic, envelope: Default::default(), body: None, attachments: vec![], payload: None };
+    let mut index = Index::new();
+    for account in ["r1", "r2"] {
+        index.apply(&Changes { account: account.into(), collection: "o/n".into(), upserts: vec![item("issue/1"), item("issue/2")], ..Changes::default() });
+        index.apply(&Changes { account: account.into(), collection: "*".into(), new_token: Some(format!("cursors of {account}")), ..Changes::default() });
+    }
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    index.save(&file).unwrap();
+    let mut addons = addons_with("paper", "r1");
+    model::upsert(&mut addons, "paper", account("r2"));
+    assert!(f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()));
+    let back = Index::load(&file).unwrap();
+    assert_eq!((back.len(), back.token("r1", "*"), back.token("r2", "*")), (2, None, Some("cursors of r2")), "the removed account's items and token are gone, the other account's stay");
+    assert!(back.get("r1", "o/n", "issue/1").is_none() && back.get("r2", "o/n", "issue/1").is_some());
 }

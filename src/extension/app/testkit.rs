@@ -57,6 +57,11 @@ pub(crate) fn waker() -> crate::chat::Waker {
     Arc::new(|| {})
 }
 
+/// The result of the running host's handshake with an add-on.
+pub(crate) fn negotiated(app: &AddonsApp, id: &str) -> Option<shale_source_protocol::Negotiated> {
+    app.hosts.get(id)?.host.negotiated()
+}
+
 /// The `hello` of the fake add-on `id` that offers `features`.
 pub(crate) fn hello_with(id: &str, features: &[String]) -> Hello {
     let features: Vec<&str> = features.iter().map(String::as_str).collect();

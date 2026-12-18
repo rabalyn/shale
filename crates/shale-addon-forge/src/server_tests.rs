@@ -145,7 +145,7 @@ fn frg_100_a_request_the_helper_cannot_serve_is_an_error_in_words_with_the_right
     w.finish();
 }
 
-// spec: FRG-114
+// spec: FRG-114, FRG-010
 #[test]
 fn frg_006_the_invoke_actions_set_the_account_check_it_and_forget_it() {
     let mut w = wire();

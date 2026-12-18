@@ -5,6 +5,10 @@ id = "forge"
 # the name the host shows
 name = "Forges"
 version = "0.9.0"
+# The prefix of the search over everything (`g:`) and of the completion after `[[` (`[[g `): the issues, pull requests, commits and repositories of the followed repositories,
+# read from the host's index (FRG-202, FRG-204).
+search_prefix = "g"
+link_assist = "g"
 
 # 1.3 has the `forge` feature (EXT-300); the add-on also speaks the older minors, so that a host that does not know 1.3 can read the manifest.
 [protocol]
@@ -49,7 +53,7 @@ id = "repos"
 label = "Repositories to follow"
 kind = "list"
 max_records = 200
-help = "The repositories of this account that the views list, as owner/name (on GitLab group/project). Without any, the repositories the token can see are listed."
+help = "The repositories of this account that the views list and whose issues, pull requests and commits are indexed, as owner/name (on GitLab group/project). Search with g:, the completion after [[g and the chips of links in notes need this list: without any repository nothing is indexed (the views then list the repositories the token can see)."
 
 [[account_schema.fields.fields]]
 id = "name"
@@ -57,5 +61,43 @@ label = "Repository"
 kind = "text"
 required = true
 
-# No field for the write permission (`write`, FRG-007, #1335) and none for the poll interval (`poll_minutes`, #1336) until the code behind them is there: every write answers "not built yet" and
-# nothing polls with the interval. The helper keeps its defaults (write off, 10 minutes) when a record has no such value.
+# How often the index of the followed repositories looks for changes (`poll_minutes`, FRG-201, EXT-310): the host's scheduler reads this field by its reserved name and runs the
+# account's sync that often; 0 means only when Shale starts and by hand, at least 2 and at most 1440 (a day) otherwise.
+[[account_schema.fields]]
+id = "poll_minutes"
+label = "Look for changes every (minutes)"
+kind = "number"
+default = 5
+help = "How often the index of the repositories above is brought up to date while Shale runs (2 to 1440). 0: only when Shale starts and when you press Sync now. A view of the forge also asks when its last run is older than a minute."
+
+# The settings of the add-on that are not of an account (EXT-089): the host draws them in Settings, Add-ons, Forges, and stores them as [addons.forge].
+# The window reads both (FRG-204): the prefix after [[ and the text of the link that a pick writes.
+[settings_schema]
+type = "object"
+order = ["link_prefix", "link_label"]
+
+[settings_schema.properties.link_prefix]
+type = "string"
+title = "Prefix after [["
+description = "What you type after [[ to complete the items of your forges, for example g in [[g shale. Empty: g. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
+default = ""
+
+[settings_schema.properties.link_label]
+type = "string"
+enum = ["short", "title"]
+title = "Label of links"
+description = "The text of the link when you pick an item after [[: short is shale#1062, title adds the title of the item."
+default = "short"
+
+# The note that Follow makes of one issue or pull request (FRG-203, EXT-095): only after a click, only through the host's layout merge. It owns the keys `forge-*`
+# (`forge-account`, `forge-id`, `forge-url`, `forge-state`, `forge-labels`, `forge-author`, `forge-updated`, `forge-title`) and one section, the description; the person's part
+# `## My notes` is the person's. The note is found by `forge-account` and `forge-id`, so the person may rename or move it; `forge-hash` lets the host keep an edit of an owned part (EXT-098).
+[note_layout]
+owned_prefixes = ["forge-"]
+identity_keys = ["forge-account", "forge-id"]
+hash_key = "forge-hash"
+person_heading = "## My notes"
+block_info = "forge-description"
+block_id_key = "id"
+# The address of the item on the forge, which every note holds: the host draws "Open on the forge" from it (EXT-125).
+source_url_key = "forge-url"

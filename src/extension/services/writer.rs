@@ -270,8 +270,7 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
             indexes.generation = snap.folders.generation();
             indexes.expired = expired;
         }
-        let id = p.id.clone();
-        let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::refused(&p, why), text: None });
         // the note is written (or was as it should be, or is frozen): its entry leaves the ledger; a refusal, whatever the reason, leaves it (EXT-289)
         if let Some(ledger) = &snap.ledger {
             ledger.settle(&Key::of(&p), matches!(finished.outcome, Outcome::Layout { .. } | Outcome::Written { .. }));
@@ -347,7 +346,7 @@ fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, 
 }
 
 fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
-    let refused = |why: String| Finished { outcome: Outcome::Refused { id: p.id.clone(), why }, text: None };
+    let refused = |why: String| Finished { outcome: Outcome::refused(p, why), text: None };
     let (Some(support), Some(parts)) = (&snap.layout, &p.layout) else { return refused("the manifest of this add-on has no note_layout".into()) };
     let layout = match support.families.get(p.family.as_deref()) {
         Ok(l) => l,

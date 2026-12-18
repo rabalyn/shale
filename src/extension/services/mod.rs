@@ -7,6 +7,7 @@
 //! * [`vault`] and [`state`] (EXT-102, EXT-103): the add-on's own notes (list, retire) and the per-vault state.
 //! * [`propose`] (EXT-057, EXT-096): `vault/propose`, queued for the UI thread that owns the vault; [`folders`] are the folders of the
 //!   accounts' notes, shared by `propose` and `vault`.
+//! * [`clicks`] (EXT-324): which vault a click that makes a note was made in.
 //! * [`net`] and [`spool`] (EXT-101): the files of a proposal through the add-on's own connection, and the host's folder for the
 //!   blobs of `http/request` with `to_blob`.
 //!
@@ -26,6 +27,7 @@ pub mod actions;
 #[cfg(test)]
 pub mod adapter;
 pub mod banner;
+pub mod clicks;
 pub mod folders;
 pub mod index;
 pub mod ledger;

@@ -140,6 +140,8 @@ shale-fsio = { path = "crates/shale-fsio", features = ["testing", "fault-injecti
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
 # the CalDAV add-on, run in process with its pretend server by the host-side suite `addon_caldav` (EXT-198; the add-on never depends on `shale`)
 shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
+# the forge add-on, run in process through the window host and a loopback GitHub (FRG-201)
+shale-addon-forge = { path = "crates/shale-addon-forge", features = ["fake"] }
 # the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`

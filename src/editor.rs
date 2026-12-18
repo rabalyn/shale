@@ -22,6 +22,8 @@ mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
 mod layouter;
+#[cfg(test)]
+mod link_prefix_ui_tests;
 mod mermaid_ui;
 mod page_keys;
 #[cfg(test)]
@@ -845,6 +847,8 @@ pub enum EditorAction {
     },
     /// A web link: open it in the default browser.
     OpenUrl(String),
+    /// A click on an address an add-on knows (`link_chip`, FRG-206): open the thing it names in the window of the add-on. Shift+click and the middle button open the browser.
+    OpenChip(String),
     /// A date of the front matter's card: show this day (a day number, `time`) in the calendar (EDIT-081)
     OpenDay(i64),
     /// The folded front matter's edited card (EDIT-187): a change of a property or of a type, which the window applies
@@ -1950,9 +1954,23 @@ impl NoteEditor {
         action
     }
 
+    /// What the pointer on a web address says: the lines of the card of an address an add-on knows (FRG-206; none for any other), and the words under them about what a click does.
+    fn web_card(url: &str, ctrl_to_follow: bool) -> (Vec<String>, String) {
+        let card = crate::link_chip::card(url);
+        let hint = match (card.is_empty(), ctrl_to_follow) {
+            (false, true) => crate::i18n::tr("link-chip-hint-editor-ctrl"),
+            (false, false) => crate::i18n::tr("link-chip-hint-editor"),
+            (true, true) => "Ctrl+click to open in your browser".to_string(),
+            (true, false) => "Click to open in your browser · Ctrl+click to edit".to_string(),
+        };
+        (card, hint)
+    }
+
     /// What following a link does: the one place a click and `gt` (EDIT-023) share.
     fn follow_action(link: Option<&(LinkSpan, bool)>, web: Option<&crate::lists::WebLink>, new_tab: bool) -> Option<EditorAction> {
         match (web, link) {
+            // (an address an add-on knows opens there; with Shift or the middle button, as a link of a note opens in a new tab, it opens the browser)
+            (Some(w), _) if !new_tab && crate::link_chip::chip(&w.url).is_some() => Some(EditorAction::OpenChip(w.url.clone())),
             (Some(w), _) => Some(EditorAction::OpenUrl(w.url.clone())),
             (None, Some((l, _))) => Some(EditorAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab, at: Some(l.range.start) }),
             (None, None) => None,
@@ -2797,14 +2815,14 @@ impl NoteEditor {
                     if follow_ok {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    let hint = if ctrl_to_follow { "Ctrl+click to open in your browser" } else { "Click to open in your browser · Ctrl+click to edit" };
+                    let (card, hint) = Self::web_card(&w.url, ctrl_to_follow);
                     // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
                     let paperless = crate::dms::links::recognise_in(ui.ctx(), &w.url);
                     resp.clone().on_hover_ui_at_pointer(|ui| {
                         if let Some(doc) = &paperless {
                             crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
                         }
-                        ui.label(egui::RichText::new(&w.url).color(theme::palette().link));
+                        crate::link_chip::card_ui(ui, &card, &w.url);
                         ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
                     });
                     if paperless.is_some() && resp.secondary_clicked() {
@@ -7059,5 +7077,36 @@ mod tests {
         assert!(!h.frame(&mut ed, &mut text, &v, rel, vec![]).0 && text == original && ed.pending_relink.is_none());
         ed.pending_relink = Some((rel.to_path_buf(), vec![("@Media/zzz.png".into(), PathBuf::from("z_media/z.png"))]));
         assert!(!h.frame(&mut ed, &mut text, &v, rel, vec![]).0 && text == original);
+    }
+
+    /// Knows the addresses of one host: what the decorator of an add-on does for the click and the card of the editor.
+    struct KnowsHost;
+
+    impl crate::link_chip::Decorator for KnowsHost {
+        fn chip(&self, url: &str) -> Option<crate::link_chip::Chip> {
+            url.contains("editorchip.example").then(|| crate::link_chip::Chip { icon: "●", bare: "known".into(), tone: crate::link_chip::Tone::Good })
+        }
+
+        fn card(&self, url: &str) -> Vec<String> {
+            if url.contains("editorchip.example") {
+                vec!["Known item".to_string()]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    // spec: FRG-206, EXT-316
+    #[test]
+    fn frg_206_a_click_on_an_address_an_add_on_knows_opens_it_there_and_shift_or_the_middle_button_or_an_unknown_address_opens_the_browser() {
+        crate::link_chip::this_is_the_window();
+        crate::link_chip::register("editor-chip-test", std::sync::Arc::new(KnowsHost));
+        let web = |url: &str| crate::lists::WebLink { range: 0..url.len(), label_range: 0..url.len(), label: url.into(), url: url.into() };
+        let (known, other) = (web("https://editorchip.example.test/ada/shale/issues/1"), web("https://elsewhere.example.test/x"));
+        assert!(matches!(NoteEditor::follow_action(None, Some(&known), false), Some(EditorAction::OpenChip(u)) if u == known.url));
+        assert!(matches!(NoteEditor::follow_action(None, Some(&known), true), Some(EditorAction::OpenUrl(u)) if u == known.url), "shift or the middle button: the browser");
+        assert!(matches!(NoteEditor::follow_action(None, Some(&other), false), Some(EditorAction::OpenUrl(u)) if u == other.url), "an address nobody knows is the plain link of today");
+        crate::link_chip::unregister("editor-chip-test");
+        assert!(matches!(NoteEditor::follow_action(None, Some(&known), false), Some(EditorAction::OpenUrl(_))), "with the add-on off it is the plain link too");
     }
 }

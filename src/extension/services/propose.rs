@@ -90,8 +90,14 @@ pub enum Outcome {
     /// (EXT-111: its name, `default` for a main family that names none), so the window can add the book of an address-book family
     /// (EXT-114).
     Layout { account: String, family: String, id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
-    /// Not written, with the reason in words.
-    Refused { id: String, why: String },
+    /// Not written, with the proposal's account, identity and reason in words.
+    Refused { account: String, id: String, update_only: bool, why: String },
+}
+
+impl Outcome {
+    pub(super) fn refused(p: &VaultPropose, why: String) -> Self {
+        Self::Refused { account: p.account.clone(), id: p.id.clone(), update_only: p.layout.as_ref().is_some_and(|layout| layout.update_only), why }
+    }
 }
 
 /// What one call of the frame did ([`Propose::pump`]).
@@ -562,7 +568,7 @@ impl Propose {
                 lock(&self.state).written.insert(key, (path.clone(), left));
                 Outcome::Written { id: p.id.clone(), path, replaced }
             }
-            Err(why) => Outcome::Refused { id: p.id.clone(), why },
+            Err(why) => Outcome::refused(p, why),
         };
         // a written note leaves the ledger; a refused one stays in it (EXT-289)
         if let Some(ledger) = self.ledger() {
