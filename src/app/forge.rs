@@ -3,6 +3,7 @@
 //! through `extension::forge`, started when there is an account and the add-on is installed and on.
 
 use super::{ShaleApp, View};
+use crate::forge::follow::Followed;
 use crate::forge::view::{self, Ask};
 use crate::forge::{fake, AccountEntry, AddonNote, ForgeRef, ItemKind, Kind, ADDON};
 use crate::i18n::tr_args;
@@ -40,6 +41,19 @@ pub(crate) fn forge_note(down: Option<crate::extension::app::runs::Down>) -> Opt
     Some(AddonNote { note, button, addon: ADDON.to_string() })
 }
 
+/// What the host's index holds of the item a note follows: its kind and the time it was updated at, in seconds. The payload comes from a file on disk and is not trusted: it is read
+/// with the type's own check, and an item that fails it is not there. A GitLab merge request (`!`) is a pull request; of a `#` the index says which it is.
+fn indexed(index: &crate::extension::services::index::Index, f: &Followed) -> Option<(ItemKind, i64)> {
+    let kinds: &[(&str, ItemKind)] = if f.bang { &[("pull", ItemKind::Pull)] } else { &[("issue", ItemKind::Issue), ("pull", ItemKind::Pull)] };
+    kinds.iter().find_map(|(word, kind)| {
+        let item = index.get(&f.account, &f.repo, &format!("{word}/{}", f.number))?;
+        let Some(shale_source_protocol::Payload::Other(value)) = &item.payload else { return None };
+        let row: shale_source_protocol::ForgeItem = serde_json::from_value(value.clone()).ok()?;
+        row.check().ok()?;
+        Some((*kind, crate::forge::parse_time(&row.updated)?))
+    })
+}
+
 impl ShaleApp {
     /// The forge tab on screen: `r` is the list its view says.
     pub fn forge_view(&mut self, ui: &mut Ui, r: Option<ForgeRef>) {
@@ -56,6 +70,7 @@ impl ShaleApp {
             Ask::Open { r, new_tab } => self.open_forge(r, new_tab),
             Ask::OpenUrl(url) => crate::ui_text::open_web(&url),
             Ask::OpenAddon(id) => self.open_addon_page(&id, None),
+            Ask::OpenNote(rel) => self.actions.push(crate::app::Action::Open { rel, new_tab: false }),
         }
     }
 
@@ -73,6 +88,8 @@ impl ShaleApp {
 
     /// Every frame: the accounts of the settings, the source, and what the source delivered; its messages are shown as toasts.
     pub fn forge_tick(&mut self, ctx: &Context) {
+        // (this thread draws the window: it gets the chips of notes, `link_chip`; an export on a job of its own gets none)
+        crate::link_chip::this_is_the_window();
         self.forge.set_ctx(ctx);
         if self.forge.demo {
             self.forge.now = fake::NOW;
@@ -86,6 +103,9 @@ impl ShaleApp {
             let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
             crate::extension::forge::set_records(records);
             self.forge.sync_accounts(&entries);
+            let declared = manifest.as_ref().and_then(|m| m.link_assist.clone());
+            self.forge_links(ctx, &entries, declared);
+            self.forge_follow();
             if !entries.is_empty() {
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                 crate::extension::forge::allow_accounts(&ids);
@@ -107,6 +127,98 @@ impl ShaleApp {
         }
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
+        }
+    }
+
+    /// Every frame: the snapshot of the index follows the accounts and the add-on being on, the sources that read it (`g:`, `[[g `, the chips of notes) are there while it is,
+    /// and the server search of `g:` is asked when its pause is over (FRG-202, FRG-204, FRG-206, FRG-212). Each does something only when what it is given changed.
+    fn forge_links(&mut self, ctx: &Context, entries: &[AccountEntry], declared: Option<String>) {
+        use crate::extension::forge_index::{remote_tick_real, remote_wake_in, sync_sources, sync_state, Wanted};
+        let on = self.addons_app.index(ADDON).is_some() && !entries.is_empty();
+        sync_state(on, entries);
+        let setting = |key: &str| self.cfg.addons.get(ADDON).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(str::to_string);
+        let chosen = setting("link_prefix");
+        sync_sources(&Wanted { on, prefix: declared, chosen: chosen.clone(), label: setting("link_label").unwrap_or_default() });
+        self.tell_link_clash();
+        self.tell_link_prefix(chosen.as_deref());
+        if on {
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            let now = crate::scheduler::now();
+            remote_tick_real(&ids, now, crate::search_sources::take_search_drawn());
+            if let Some(wait) = remote_wake_in(now) {
+                ctx.request_repaint_after(wait);
+            }
+        }
+    }
+
+    /// A prefix of `[[` that the forge add-on declares and another add-on has (EXT-024): the add-on is installed and its completion waits for the person to choose another prefix;
+    /// the person is told once for as long as it is so.
+    pub(crate) fn tell_link_clash(&mut self) {
+        match crate::link_prefix::clashes().into_iter().find(|(owner, _)| owner == ADDON) {
+            Some((_, prefix)) => {
+                if !std::mem::replace(&mut self.forge.link_clash_told, true) {
+                    self.toast(tr_args("forge-link-clash", &[("prefix", prefix.as_str())]));
+                }
+            }
+            None => self.forge.link_clash_told = false,
+        }
+    }
+
+    /// A text in the setting for the prefix of `[[` that cannot be a prefix (not one to eight letters or digits): the person is told at once, once for as long as the setting holds it,
+    /// and the prefix the add-on declares stays (FRG-204).
+    pub(crate) fn tell_link_prefix(&mut self, chosen: Option<&str>) {
+        let bad = chosen.map(str::trim).filter(|c| !c.is_empty() && !crate::link_prefix::is_prefix(c));
+        match bad {
+            Some(text) => {
+                if self.forge.link_invalid_told.as_deref() != Some(text) {
+                    self.forge.link_invalid_told = Some(text.to_string());
+                    self.toast(tr_args("forge-link-invalid", &[("prefix", text)]));
+                }
+            }
+            None => self.forge.link_invalid_told = None,
+        }
+    }
+
+    /// Shows the list of `r` with `id` selected in it (none: the list alone): what a pick of `g:` and a click on a chip open (FRG-202, FRG-206).
+    pub fn show_forge_item(&mut self, r: ForgeRef, id: String) {
+        if !id.is_empty() {
+            self.forge.ui_of(&r).sel = Some(id);
+        }
+        self.open_forge(r, false);
+    }
+
+    /// A click on an address that the forge add-on knows (a chip): the item opens in the forge window; an address that is not known any more opens the browser as it always did.
+    pub fn open_chip(&mut self, url: &str) {
+        let target = crate::forge::index::current().and_then(|s| s.find_address(url).map(crate::forge::index::target_of));
+        match target {
+            Some((r, id)) => self.show_forge_item(r, id),
+            None => self.open_external_url(url),
+        }
+    }
+
+    /// Tracks Follow notes for the current vault (FRG-203).
+    fn forge_follow(&mut self) {
+        // Follow makes a note in the open vault (FRG-203): without one the button is off, with the reason. Another vault drops what belonged to the old one; the notes are looked at
+        // only when a forge view is on screen or a comparison with the index is due, never on every save
+        self.forge.follow.vault_open = self.vault.is_some();
+        self.forge.follow.vault_seen(self.vault.as_ref());
+        let showing = self.forge.showing();
+        self.forge.follow.refresh(self.vault.as_ref(), showing);
+        self.forge_updates();
+    }
+
+    /// The followed notes are brought up to date (FRG-203): when a run of the index ended well, or a vault with such notes opened, each note is compared once with the item the host's
+    /// index holds, and the ones that are older are asked for one after the other. Only on the computer that syncs this vault and only while the add-on is on; it reads no file and
+    /// no network by itself (the request goes through the add-on, and its proposal through the host's layout merge, which never makes a note that is not there).
+    fn forge_updates(&mut self) {
+        if self.forge.follow.check_due() {
+            let root = self.vault.as_ref().map(|v| v.root.clone());
+            // (the comparison is made, and its reason spent, also where nothing is asked: the next run is the next reason)
+            let handle = self.addons_app.index_for_updates(&self.cfg.enabled_addons, root.as_deref(), &crate::git::host_name(), ADDON);
+            self.forge.follow.compare(|f| handle.and_then(|h| h.with(|index| indexed(index, f))));
+        }
+        if let Some(cmd) = self.forge.follow.next_update() {
+            self.forge.send_follow(cmd);
         }
     }
 

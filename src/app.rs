@@ -349,6 +349,8 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+#[cfg(test)]
+mod forge_tests;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
@@ -747,6 +749,8 @@ pub enum Action {
     Toast(String),
     /// open a web or mail address (checked, see `opener`)
     OpenUrl(String),
+    /// a click on an address that an add-on knows (a chip, FRG-206): open the thing it names in the window of the add-on; the browser when it is not known any more
+    OpenChip(String),
     /// make a contact note in the people folder (from `[[p Name`)
     CreatePerson(String),
     /// the list of `[[` made the link `[[name]]` in `from` (the cursor is after it, at char `cursor`) and the note it names is to be made (EDIT-001)
@@ -4121,6 +4125,12 @@ impl ShaleApp {
         self.remember_open_files();
     }
 
+    fn open_external_url(&mut self, url: &str) {
+        if let Err(e) = crate::opener::open_url(url) {
+            self.toast(e);
+        }
+    }
+
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
@@ -4198,11 +4208,8 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
-                Action::OpenUrl(url) => {
-                    if let Err(e) = crate::opener::open_url(&url) {
-                        self.toast(e);
-                    }
-                }
+                Action::OpenUrl(url) => self.open_external_url(&url),
+                Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
@@ -4855,6 +4862,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),
         EditorAction::Pasted(msg) => {
@@ -4885,6 +4893,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        ReaderAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         ReaderAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         ReaderAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
     }

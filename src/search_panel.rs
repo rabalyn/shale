@@ -191,7 +191,7 @@ impl ShaleApp {
         }
         let query = &self.search.query;
         let checked = self.search.check.get(query, prefixes);
-        let ask = Query::sidebar(query).with_sources(prefixes, self.search.filter.shown(self.cfg.search.selection())).with_checked(checked);
+        let ask = search_all::note_drawn(Query::sidebar(query).with_sources(prefixes, self.search.filter.shown(self.cfg.search.selection())).with_checked(checked));
         let worker = &mut self.search_worker;
         let listed = ask.listed();
         let by = Ask { slot: Slot::SIDEBAR, text: query, stamp: data.stamp(), debounced: typed, now: enter_from_box, listed: ask.listed(), blank: ask.is_blank(), invalid: checked.error().is_some() };

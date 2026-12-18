@@ -59,6 +59,9 @@ struct Stored {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Index {
     collections: HashMap<(String, String), Collection>,
+    /// The accounts that were taken out (FRG-010): a `changes` that is still on its way for one of them is ignored. Kept for this run only; a run that starts
+    /// for an account readmits it ([`Index::readmit`]).
+    gone: BTreeSet<String>,
 }
 
 fn moment(item: &Item) -> i64 {
@@ -89,6 +92,9 @@ impl Index {
     /// Applies one batch (EXT-011): a reset first (it also forgets the token), then the upserts, the deletes, the
     /// ordered list edits in order, and the new token.
     pub fn apply(&mut self, c: &Changes) {
+        if self.gone.contains(&c.account) {
+            return;
+        }
         let coll = self.collections.entry((c.account.clone(), c.collection.clone())).or_default();
         if c.reset {
             *coll = Collection::default();
@@ -117,11 +123,39 @@ impl Index {
         }
     }
 
-    /// The token of the last batch of a collection, to send with the next `sync`; none means a first sync.
-    /// Built for tests only until the step that syncs a collection (accounts and family views, #1027).
-    #[cfg(test)]
+    /// The token of the last batch of a collection, to send with the next `sync`; none means a first sync. The scheduled run of an account asks for the collection
+    /// `*` (EXT-310): an add-on that keeps its cursors there (the forge add-on) gets them back, and one that sends no such token gets none.
     pub fn token(&self, account: &str, collection: &str) -> Option<&str> {
         self.collections.get(&(account.to_string(), collection.to_string()))?.sync_token.as_deref()
+    }
+
+    /// An account was taken out (FRG-010): its items and its tokens leave the index, and a batch of it that arrives later is ignored. Whether the index held anything of it.
+    pub fn forget(&mut self, account: &str) -> bool {
+        let before = self.collections.len();
+        self.collections.retain(|(a, _), _| a != account);
+        let held = self.collections.len() != before;
+        self.gone.insert(account.to_string());
+        held
+    }
+
+    /// An account that runs again takes its batches again (a run starts for it, so it exists).
+    pub fn readmit(&mut self, account: &str) {
+        self.gone.remove(account);
+    }
+
+    /// Takes `account` out of the index file at `path`, when the add-on is not wired: the file is read, the account's collections
+    /// leave it and it is written again atomically. A file that is not there, or holds nothing of the account, is left alone. Whether the file changed.
+    pub fn forget_in_file(path: &Path, account: &str) -> io::Result<bool> {
+        let mut index = match Index::load(path) {
+            Ok(index) => index,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if !index.forget(account) {
+            return Ok(false);
+        }
+        crate::fsutil::write_atomic(path, &index.to_bytes()?)?;
+        Ok(true)
     }
 
     pub fn get(&self, account: &str, collection: &str, id: &str) -> Option<&Item> {
@@ -134,7 +168,21 @@ impl Index {
         self.collections.iter().filter(|((a, _), _)| a == account).filter_map(|((_, c), coll)| coll.items.get(id).map(|i| (c.as_str(), i))).min_by_key(|(c, _)| *c)
     }
 
+    /// The `(account, collection)` of every collection, sorted. A reader that must not hold a lock for the whole index takes them first and then the items of one collection at a time
+    /// ([`Index::items_of`]), so what waits for the lock waits for one collection and not for all of them (FRG-212).
+    pub fn collection_keys(&self) -> Vec<(String, String)> {
+        let mut keys: Vec<(String, String)> = self.collections.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// The items of one collection, cloned (none for a collection that is not there), in no order.
+    pub fn items_of(&self, account: &str, collection: &str) -> Vec<Item> {
+        self.collections.get(&(account.to_string(), collection.to_string())).map(|c| c.items.values().cloned().collect()).unwrap_or_default()
+    }
+
     /// How many items the index holds.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.collections.values().map(|c| c.items.len()).sum()
     }
@@ -217,7 +265,7 @@ impl Index {
         if stored.version != 1 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("an index of version {}", stored.version)));
         }
-        Ok(Index { collections: stored.collections.into_iter().map(|c| ((c.account, c.collection), c.body)).collect() })
+        Ok(Index { collections: stored.collections.into_iter().map(|c| ((c.account, c.collection), c.body)).collect(), ..Index::default() })
     }
 }
 
@@ -345,6 +393,46 @@ mod tests {
         assert!(Index::load(&path).is_err());
         std::fs::write(&path, br#"{"version": 2, "collections": []}"#).unwrap();
         assert!(Index::load(&path).unwrap_err().to_string().contains("version 2"));
+    }
+
+    // spec: FRG-010, EXT-314
+    #[test]
+    fn frg_010_an_account_that_is_taken_out_loses_its_items_and_its_token_and_a_late_batch_of_it_is_ignored() {
+        let mut ix = Index::new();
+        ix.apply(&batch(vec![item("1", "One", 1)], "t1"));
+        ix.apply(&Changes { account: "a".into(), collection: "*".into(), new_token: Some("cursors".into()), ..Changes::default() });
+        ix.apply(&Changes { account: "b".into(), collection: "inbox".into(), upserts: vec![item("9", "Other account", 9)], new_token: Some("tb".into()), ..Changes::default() });
+        assert_eq!(ix.token("a", "*"), Some("cursors"), "the token of `*` is the cursor of an add-on that keeps it here (EXT-310)");
+        assert!(ix.forget("a"), "it held something");
+        assert_eq!((ix.len(), ix.token("a", "*"), ix.token("a", "inbox"), ix.token("b", "inbox")), (1, None, None, Some("tb")), "only the other account is left");
+        assert!(!ix.forget("a"), "nothing more to forget");
+        ix.apply(&batch(vec![item("2", "Late", 2)], "late"));
+        ix.apply(&Changes { account: "a".into(), collection: "*".into(), new_token: Some("late".into()), ..Changes::default() });
+        assert_eq!((ix.len(), ix.token("a", "*")), (1, None), "a batch that was on its way is ignored, token included");
+        ix.apply(&Changes { account: "b".into(), collection: "inbox".into(), upserts: vec![item("8", "Still taken", 8)], ..Changes::default() });
+        assert_eq!(ix.len(), 2, "the other account goes on");
+        ix.readmit("a");
+        ix.apply(&batch(vec![item("3", "Again", 3)], "t3"));
+        assert_eq!(ix.token("a", "inbox"), Some("t3"));
+    }
+
+    // spec: FRG-010
+    #[test]
+    fn frg_010_an_account_is_taken_out_of_the_index_file_when_nothing_holds_the_index() {
+        let dir = test_dir::TestDir::new("ext-index-forget");
+        let path = dir.join("index.json");
+        assert!(!Index::forget_in_file(&path, "a").unwrap(), "no file, nothing to do");
+        let mut ix = Index::new();
+        ix.apply(&batch(vec![item("1", "One", 1)], "t1"));
+        ix.apply(&Changes { account: "b".into(), collection: "inbox".into(), upserts: vec![item("9", "Kept", 9)], ..Changes::default() });
+        ix.save(&path).unwrap();
+        assert!(!Index::forget_in_file(&path, "nobody").unwrap(), "an account the file does not hold leaves it alone");
+        assert!(Index::forget_in_file(&path, "a").unwrap());
+        let back = Index::load(&path).unwrap();
+        assert_eq!((back.len(), back.token("a", "inbox"), back.get("b", "inbox", "9").is_some()), (1, None, true));
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(Index::forget_in_file(&path, "a").is_err(), "a file that is no index is not touched");
+        assert_eq!(std::fs::read(&path).unwrap(), b"not json");
     }
 
     fn sync<R: std::io::Read, W: std::io::Write>(host: &mut FakeHost<R, W>, ix: &mut Index) -> usize {

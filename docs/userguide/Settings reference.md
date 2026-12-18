@@ -452,6 +452,15 @@ Add-ons page has a link **Open the page of …** for each add-on. The search fin
 | `addons.<id>.accounts` | the accounts of an add-on, one `[[addons.<id>.accounts]]` table each: `id` (made by Shale), `name`, `url`, `folder`, `sync_on_start` (default true), `sync_hours` (default 1; 0: not regularly) and the fields the add-on's manifest asks for (a list of entries is `[[addons.<id>.accounts.<name>]]`); a secret is never in the file, it is in the system keyring; the table of an add-on that is not installed is kept as it is | Settings → Add-ons → the add-on, "Accounts of …" |
 | `addons.<id>.folders` | empty (not in the file while empty); a table of the folder below the addons folder for each kind of note of an add-on that has a folder of its own, by the name of the kind (`addons.zammad.folders.contact`); a kind that is not in it uses the folder the add-on gives it | Settings → Add-ons, "Folders of …" (a name that is not a plain folder below the addons folder, or that another kind of the add-on uses, is refused and the old one stays) |
 | `addon_grants` | empty (not in the file while empty); for each add-on id what it may write into this vault: its `folders`, the vault-relative folders the question named (an entry with none lets the add-on write nothing) | Settings → Add-ons, "In this vault" and Revoke |
+### Forges ([[Forges]])
+
+Under **Settings → Add-ons → Forges**, add the repositories to index in **Repositories to follow**. Use `owner/repo` for Forgejo or `group/project` for GitLab. **Sync now** requests an update.
+
+| Key | Default | Where |
+|---|---|---|
+| `poll_minutes` | 5 minutes. Choose 2–1440 for periodic updates or 0 to turn off the timer. | Forges → account → Look for changes every (minutes) |
+| `link_prefix` | Empty uses `g`. Type `[[g ` to complete a link from the index. | Forges → Prefix after [[ |
+| `link_label` | `short` uses the repository and item number. `title` adds the title. | Forges → Label of links |
 
 ## Updates ([[Updates]])
 

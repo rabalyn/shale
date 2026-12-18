@@ -4,7 +4,7 @@
 //! Every request to a forge goes out as `http/request` to the host, which adds the token for the account's server only: the add-on never sees it and opens no
 //! connection of its own (FRG-002, FRG-005). The crate holds the account settings (`account`), one `Backend` per kind of forge (`backend`, `github`; the Gitea family and
 //! GitLab follow), the in-memory cache with stale-while-revalidate (`cache`), the prefetch that runs ahead of the person (`prefetch`, `exec`), the cleaning of hostile text
-//! (`sanitize`) and the protocol requests (`engine`, `server`). The helper binary `shale-source-forge` only serves the protocol on stdio (`server::serve`); the host's tests
+//! (`sanitize`), the index of the followed repositories (`index`, `sync`), the note of Follow (`follow`) and the protocol requests (`engine`, `server`). The helper binary `shale-source-forge` only serves the protocol on stdio (`server::serve`); the host's tests
 //! run the same library in process.
 //!
 //! Depends on `shale-source-protocol`, the add-on SDK `shale-addon-sdk` and external crates only (BUILD-056), and touches no file at all (a guard in `tests/crate_rules.rs`
@@ -19,9 +19,11 @@ pub mod clock;
 pub mod engine;
 pub mod error;
 pub mod exec;
+pub mod follow;
 pub mod gitea;
 pub mod github;
 pub mod gitlab;
+pub mod index;
 pub mod net;
 pub mod page;
 pub mod parse;
@@ -29,6 +31,7 @@ pub mod prefetch;
 pub mod req;
 pub mod sanitize;
 pub mod server;
+pub mod sync;
 
 #[cfg(test)]
 pub mod fake_gitea;

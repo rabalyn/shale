@@ -453,7 +453,7 @@ mod helper {
             assert_eq!((red_log.lock().unwrap().len(), good_log.lock().unwrap().len()), (2, 1), "the redirector once per try, the good mirror once");
         }
 
-        // spec: TEX-006, EXT-273, EXT-274
+        // spec: TEX-006, EXT-273, EXT-274, DEV-055
         #[test]
         fn mirrors_that_all_send_broken_archives_end_the_import_with_every_mirror_named_and_the_vault_as_it_was() {
             let (a, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
@@ -463,7 +463,13 @@ mod helper {
             pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
             let v = vault("imp-ctan-all-broken");
             let before = listing(&v);
-            let helpers: Vec<Ticket> = (0..3).map(|n| saying_broken(&format!("ctan-all-{n}")).0).collect();
+            // Keep each helper's data guard alive while the import uses its ticket.
+            let (helpers, _helper_dirs): (Vec<_>, Vec<_>) = (0..3)
+                .map(|n| {
+                    let (ticket, _, dir) = saying_broken(&format!("ctan-all-{n}"));
+                    (ticket, dir)
+                })
+                .unzip();
             let e = run(requests(&v, What::Ctan, helpers)).unwrap_err();
             for m in [&a, &b, &c] {
                 assert!(e.contains(m.as_str()) && e.contains("it sent a broken archive"), "{e}");

@@ -319,11 +319,11 @@ fn soc_012_a_saved_post_goes_below_the_social_folder_by_its_date_and_its_picture
 fn addon_026_on_windows_only_the_title_part_of_the_note_name_is_shortened() {
     let (v, _d) = vault("limit");
     let o = options("");
-    // the limit is a parameter, so the Windows rule is tested here: a title of 100 characters under a small limit
-    let limit = 150;
+    let utf16 = |p: &Path| p.to_string_lossy().encode_utf16().count();
+    // Simulate the Windows limit with fixed room after the vault root, whose length varies with the temp directory.
+    let limit = utf16(&v.root) + 100;
     let title = format!("2026-11-13 {}", "Lang ".repeat(20).trim());
     let longest_file = longest(["Grundriß EG.pdf"]);
-    let utf16 = |p: &Path| p.to_string_lossy().encode_utf16().count();
     let limited = target_within(Some(limit), &v, &o, Addon::MailImport, (2026, 11), &title, longest_file).unwrap();
     let name = limited.note.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.starts_with("2026-11-13 Lang") && name.ends_with(".md") && name.len() < title.len(), "the date part stays, the title is cut: {name}");

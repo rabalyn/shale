@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The tries after the first one (FRG-011).
 pub const MAX_RETRIES: u32 = 3;
+/// The quota an account has left when the index sync stops asking (FRG-201): the views and the person's own requests keep what is left.
+pub const QUOTA_FLOOR: u64 = 200;
 /// The longest a quota's reset or a `Retry-After` is obeyed, in seconds.
 pub const MAX_WAIT_SECS: u64 = 300;
 /// The version of the GitHub REST API every request names (FRG-020).
@@ -112,11 +114,13 @@ enum Verdict {
 pub struct Client {
     clock: Arc<dyn Clock>,
     blocked: Mutex<HashMap<String, u64>>,
+    /// When background sync can try again for accounts with less than [`QUOTA_FLOOR`] requests left.
+    low_until: Mutex<HashMap<String, u64>>,
 }
 
 impl Client {
     pub fn new(clock: Arc<dyn Clock>) -> Client {
-        Client { clock, blocked: Mutex::new(HashMap::new()) }
+        Client { clock, blocked: Mutex::new(HashMap::new()), low_until: Mutex::new(HashMap::new()) }
     }
 
     /// Whether the quota of the account is used up and the time (RFC 3339) Shale asks again, from the last answer.
@@ -137,14 +141,27 @@ impl Client {
     fn note_quota(&self, account: &str, reply: &Reply) {
         let Some(remaining) = reply.header("x-ratelimit-remaining").and_then(|v| v.trim().parse::<u64>().ok()) else { return };
         let now = self.clock.now_ms();
+        let cap = now.saturating_add(MAX_WAIT_SECS * 1000);
+        let reset = reply.header("x-ratelimit-reset").and_then(|v| v.trim().parse::<u64>().ok()).map(|s| s.saturating_mul(1000));
+        {
+            let mut low_until = lock(&self.low_until);
+            if remaining < QUOTA_FLOOR {
+                low_until.insert(account.to_string(), reset.filter(|t| *t > now).unwrap_or(cap));
+            } else {
+                low_until.remove(account);
+            }
+        }
         let mut blocked = lock(&self.blocked);
         if remaining == 0 {
-            let cap = now + MAX_WAIT_SECS * 1000;
-            let reset = reply.header("x-ratelimit-reset").and_then(|v| v.trim().parse::<u64>().ok()).map_or(cap, |s| s.saturating_mul(1000).min(cap));
-            blocked.insert(account.to_string(), reset.max(now));
+            blocked.insert(account.to_string(), reset.unwrap_or(cap).clamp(now, cap));
         } else {
             blocked.remove(account);
         }
+    }
+
+    /// Whether the quota of the account is nearly used up (the last answer that told it, FRG-201): the index sync stops, the views do not.
+    pub fn quota_low(&self, account: &str) -> bool {
+        lock(&self.low_until).get(account).is_some_and(|until| *until > self.clock.now_ms())
     }
 
     fn rate_limited(&self, account: &str, message: String) -> ForgeError {

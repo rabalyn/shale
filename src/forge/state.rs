@@ -84,11 +84,23 @@ pub struct ListUi {
     pub viewport: f32,
     /// Enter was pressed: the row of the cursor opens in the detail pane.
     pub open_cursor: bool,
+    /// The id of the item that was counted as viewed in this tab (FRG-204): a tab counts a view when the item it shows changes, not each time the window asks for it.
+    pub viewed: Option<String>,
 }
 
 impl ListUi {
     pub fn page(&self) -> u32 {
         self.page.max(1)
+    }
+
+    /// Whether showing item `id` in this tab is a new view (FRG-204): the first one, or another item than the one counted last. The window asks for the detail it shows in every
+    /// frame, and two tabs side by side ask alternately, so only a change counts.
+    pub fn counts_view(&mut self, id: &str) -> bool {
+        if self.viewed.as_deref() == Some(id) {
+            return false;
+        }
+        self.viewed = Some(id.to_string());
+        true
     }
 }
 
@@ -122,6 +134,12 @@ pub struct ForgeState {
     pub demo: bool,
     /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
     pub accounts_seen: bool,
+    /// The person was told that the prefix of `[[` that the add-on declares is another add-on's (EXT-024): once for as long as it is so.
+    pub link_clash_told: bool,
+    /// The text the person was told cannot be a prefix of `[[` (FRG-204): told once for as long as the setting holds it.
+    pub link_invalid_told: Option<String>,
+    /// Follow (FRG-203): the requests of the note of an item, and the notes of the vault.
+    pub follow: super::follow::FollowState,
     ctx: Arc<Mutex<Option<egui::Context>>>,
 }
 
@@ -177,6 +195,9 @@ impl ForgeState {
             last_view: Vec::new(),
             demo: false,
             accounts_seen: false,
+            link_clash_told: false,
+            link_invalid_told: None,
+            follow: super::follow::FollowState::default(),
             ctx: Arc::default(),
         }
     }
@@ -203,9 +224,25 @@ impl ForgeState {
         })
     }
 
+    /// Whether a forge view is on screen (the keys the last frame showed were told to the source): the index asks for a run when the last one is old (FRG-201).
+    pub fn showing(&self) -> bool {
+        !self.last_view.is_empty()
+    }
+
     /// Whether a request is on its way: the window looks again soon, whether or not the source wakes it.
     pub fn waiting(&self) -> bool {
-        !self.asked.is_empty()
+        !self.asked.is_empty() || self.follow.waiting()
+    }
+
+    /// Sends a Follow request, or tells Follow that the source is unavailable.
+    pub fn send_follow(&mut self, cmd: ForgeCommand) {
+        if self.source.is_some() {
+            self.send(cmd);
+        } else if let ForgeCommand::Follow { key, update, .. } = cmd {
+            if let Some(words) = self.follow.finished(&key, update, &Err(crate::i18n::tr("forge-no-source"))) {
+                self.messages.push(words);
+            }
+        }
     }
 
     pub fn has_source(&self) -> bool {
@@ -263,6 +300,10 @@ impl ForgeState {
     }
 
     pub fn want_detail(&mut self, key: &ItemKey) {
+        // (what the window shows, `[[g ` lists before the others, FRG-204; two tabs side by side ask in every frame, so a view is counted when the item of a tab changes)
+        if self.ui_of(&key.r).counts_view(&key.id) {
+            super::index::viewed(&key.r, &key.id);
+        }
         if !self.details.contains_key(key) {
             self.ask(ForgeCommand::Item(key.clone()));
         }
@@ -389,6 +430,11 @@ impl ForgeState {
             }
             ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
             ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why)),
+            ForgeUpdate::Followed { key, update, result } => {
+                if let Some(words) = self.follow.finished(&key, update, &result) {
+                    self.messages.push(words);
+                }
+            }
         }
     }
 

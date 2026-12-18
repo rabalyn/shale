@@ -6,7 +6,7 @@
 
 mod map;
 
-use crate::account::Checked;
+use crate::account::{AccountConfig, Checked};
 use crate::backend::{Backend, Cx, Fetch, Listed};
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
@@ -33,8 +33,8 @@ fn project(repo: &str) -> String {
 }
 
 /// The address of the web pages of the instance: the API's address without `/api/v4`.
-fn web_base(cx: &Cx) -> String {
-    cx.account.api.strip_suffix("/api/v4").unwrap_or(&cx.account.api).to_string()
+pub(crate) fn web_base(account: &AccountConfig) -> &str {
+    account.api.strip_suffix("/api/v4").unwrap_or(&account.url)
 }
 
 fn array(reply: &Reply) -> Result<Vec<Value>, ForgeError> {
@@ -298,7 +298,7 @@ impl Backend for Gitlab {
             ForgeItemKind::Issue | ForgeItemKind::Pull => {
                 let (seg, id) = (segment(p.kind).unwrap_or("issues"), number_id(&p.id)?);
                 let page_of_web = if p.kind == ForgeItemKind::Pull { "merge_requests" } else { "issues" };
-                (format!("/projects/{repo}/{seg}/{id}/notes?per_page={COMMENTS_PER_PAGE}&page={}&sort=asc&order_by=created_at", p.page), Some(format!("{}/{}/-/{page_of_web}/{id}", web_base(cx), p.repo)))
+                (format!("/projects/{repo}/{seg}/{id}/notes?per_page={COMMENTS_PER_PAGE}&page={}&sort=asc&order_by=created_at", p.page), Some(format!("{}/{}/-/{page_of_web}/{id}", web_base(cx.account), p.repo)))
             }
             ForgeItemKind::Commit => (format!("/projects/{repo}/repository/commits/{}/comments?per_page={COMMENTS_PER_PAGE}&page={}", sha_id(&p.id)?, p.page), None),
             ForgeItemKind::Run | ForgeItemKind::Unknown => return Ok(Fetch::Fresh { value: ForgeCommentsAnswer::default(), etag: None }),
@@ -390,7 +390,7 @@ impl Backend for Gitlab {
 }
 
 #[cfg(test)]
-mod fake_server;
+pub(crate) mod fake_server;
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]

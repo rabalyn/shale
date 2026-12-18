@@ -11,17 +11,32 @@
 //! - `state`: [`state::ForgeState`], the one sub-state of the window: the accounts, the lists and details that arrived, what was asked, what is shown.
 //! - `text`: one-line fields and bodies made safe, relative times.
 //! - `sidebar`: the section "Forges" of the sidebar. `view`: the tab (the list and the detail pane); `list`, `detail`: their drawing.
+//! - `index`: the typed, immutable snapshot of the index of the add-on (FRG-212); `search`: `g:` offline and the state machine of the server search (FRG-202); `completion`: the
+//!   rows of `[[g ` and the Markdown link a pick writes (FRG-204); `chip`: the chips of forge addresses in notes (FRG-206).
 //! - `fake`: the made-up source.
 
+pub mod chip;
+#[cfg(test)]
+mod chip_tests;
+pub mod completion;
+#[cfg(test)]
+mod completion_tests;
 pub mod detail;
 #[cfg(test)]
 mod detail_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+pub mod follow;
+pub mod index;
+#[cfg(test)]
+pub(crate) mod index_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
+pub mod search;
+#[cfg(test)]
+mod search_tests;
 pub mod sidebar;
 #[cfg(test)]
 mod sidebar_tests;
@@ -36,6 +51,7 @@ mod text_tests;
 pub mod view;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// The id of the forge add-on.
 pub const ADDON: &str = "forge";
@@ -301,6 +317,14 @@ pub enum ForgeCommand {
     View {
         visible: Vec<String>,
     },
+    /// The note of an issue or a pull request (FRG-203): only after a click of Follow (`update` false), or to bring a note that is there up to date (`update` true, which
+    /// never makes a note). The helper reads the item and proposes the note; the host's layout merge writes it.
+    Follow {
+        key: ItemKey,
+        update: bool,
+        /// The folder of the vault the click was made in: the note goes there or nowhere (EXT-324). None for an update.
+        vault: Option<PathBuf>,
+    },
 }
 
 /// What a source delivers.
@@ -349,6 +373,12 @@ pub enum ForgeUpdate {
     },
     /// The helper is running, or is not (the views show "not running" with what they have).
     Running(bool),
+    /// What became of a [`ForgeCommand::Follow`]: the name the note carries in `forge-id`, or the words of why the note was not made (nothing was written to the forge).
+    Followed {
+        key: ItemKey,
+        update: bool,
+        result: Result<String, String>,
+    },
 }
 
 /// What a failed request was for.

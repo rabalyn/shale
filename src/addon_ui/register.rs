@@ -41,6 +41,12 @@ pub struct Registered {
     dialog: Option<Key>,
 }
 
+/// Whether Shale has a window of its own that is named like the add-on (`shale/<id>`, EXT-090): the app draws that window, and the families of the add-on's index get no generic
+/// view of their own (the generic list and detail of EXT-017 are for an add-on that has no window).
+pub fn has_window(addon: &str) -> bool {
+    Key::core(addon).ok().is_some_and(|key| view_sources::ViewSource::of_key(&key).is_some())
+}
+
 fn view_desc(key: Key) -> ViewSourceDesc {
     ViewSourceDesc { key, title: view::title, draw: view::draw, area: |_, _| {}, saved: |_, v| Some(SavedTab::of_source(v.source.key())), vim_normal: false, main_keys: None, own_pane_keys: false }
 }
