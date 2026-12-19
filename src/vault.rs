@@ -785,6 +785,12 @@ pub const TRASH_DIR: &str = ".trash";
 /// holds placeholders and is no content of the vault's own (TASK-008).
 pub const TEMPLATE_FOLDERS: [&str; 2] = ["templates/notes", "templates/tex"];
 
+/// Whether the vault-relative `rel` is below one of the template folders ([`TEMPLATE_FOLDERS`]), compared by path components: a
+/// folder merely named like the start of one (`templates/notes-old`) is not.
+pub fn in_template_folder(rel: &Path) -> bool {
+    TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+}
+
 /// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
 fn numbered(rel: &Path, n: u32, is_dir: bool) -> PathBuf {
     if n <= 1 {
@@ -2349,7 +2355,7 @@ impl Vault {
     /// Do the tasks of the note `rel` count (TASK-008)? Not those of a conflict copy with an original (NET-015) and not those of a
     /// note below a template folder ([`TEMPLATE_FOLDERS`]): they are placeholders, no to-dos.
     fn tasks_count(&self, rel: &Path) -> bool {
-        !self.is_shadow_copy(rel) && !TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+        !self.is_shadow_copy(rel) && !in_template_folder(rel)
     }
 
     /// Every task in every note, sorted by note path.

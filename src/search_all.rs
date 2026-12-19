@@ -1169,6 +1169,34 @@ mod tests {
         }
     }
 
+    // spec: QUERY-031, NAV-072
+    #[test]
+    fn query_031_the_words_leave_out_the_notes_below_the_template_folders() {
+        let dir = test_dir::TestDir::new("orphan-templates");
+        for (name, text) in [
+            ("Own.md", "mine\n"),
+            ("templates/notes/Weekly.md", "template\n"),
+            ("templates/notes/Work/Deep.md", "nested\n"),
+            ("templates/tex/Paper.md", "tex\n"),
+            ("templates/notes-old/Kept.md", "named like the start of a template folder\n"),
+        ] {
+            let f = dir.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let v = Vault::open(&dir).unwrap();
+        for q in ["orphan", "no-backlinks"] {
+            let mut t: Vec<String> = note_hits(&v, &Query::sidebar(q)).into_iter().map(|h| h.title).collect();
+            t.sort();
+            assert_eq!(t, ["Kept", "Own"], "{q}");
+        }
+        std::fs::rename(dir.join("templates/notes/Weekly.md"), dir.join("Weekly.md")).unwrap();
+        let v = Vault::open(&dir).unwrap();
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t, ["Kept", "Own", "Weekly"], "moved out of the templates folder it is listed again");
+    }
+
     // spec: QUERY-031, NAV-076, IMP-076
     #[test]
     fn query_031_the_words_leave_out_the_notes_below_the_source_folders_and_the_imported_notes() {
