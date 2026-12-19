@@ -158,7 +158,11 @@ fn matches(item: &Item, f: &Filter, kind: ItemKind) -> bool {
         && (!f.mine || item.author == "ada")
         && (!f.assigned || item.assignees.iter().any(|a| a == "ada"))
         && (!f.review || (kind == ItemKind::Pull && item.author != "ada"))
-        && f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l))
+        && (f.labels.is_empty()
+            || match f.label_join {
+                LabelJoin::Or => f.labels.iter().any(|l| item.labels.iter().any(|x| x.name == *l)),
+                LabelJoin::And => f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l)),
+            })
         && (f.query.is_empty() || item.title.to_lowercase().contains(&f.query.to_lowercase()))
 }
 
@@ -234,7 +238,7 @@ impl FakeSource {
                 let from = (key.page.max(1) as usize - 1) * per;
                 let items: Vec<Item> = all.iter().skip(from).take(per).cloned().collect();
                 let next = (from + per < all.len()).then_some(key.page.max(1) + 1);
-                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), stale: false, fetched: FETCHED }]
+                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), approximate: false, stale: false, fetched: FETCHED }]
             }
             ForgeCommand::Item(key) => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
                 Some(d) => {

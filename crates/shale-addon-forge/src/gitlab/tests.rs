@@ -217,7 +217,8 @@ fn frg_172_a_list_sends_per_page_follows_x_next_page_and_reports_x_total() {
 fn frg_178_the_list_filters_go_to_gitlabs_own_parameters_and_a_merge_request_list_sends_no_review_filter() {
     let b = bench();
     let mut issues = list_params(REPO, ForgeItemKind::Issue, 1);
-    issues.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
+    issues.filter =
+        ForgeListFilter { branch: None, state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], label_join: ForgeLabelJoin::And, query: "tok\u{7}en ".into() };
     let _ = Gitlab.list(&b.cx(), &issues, None);
     let mut pulls = list_params(REPO, ForgeItemKind::Pull, 1);
     pulls.filter = ForgeListFilter { state: ForgeStateFilter::All, assigned: true, review_requested: true, ..ForgeListFilter::default() };
@@ -419,4 +420,42 @@ fn frg_245_commit_history_uses_the_selected_gitlab_ref_on_later_pages() {
     p.filter.branch = Some("release/v2".into());
     Gitlab.list(&b.cx(), &p, None).unwrap();
     assert!(b.fake.requests()[0].ends_with("/repository/commits?per_page=30&page=2&ref_name=release%2Fv2"));
+}
+
+// spec: FRG-142
+#[test]
+fn frg_142_all_of_two_labels_is_gitlabs_labels_parameter_and_any_of_two_is_one_request_for_each_label_merged_and_cut_to_the_page() {
+    let b = bench();
+    let mr = |n: u32, at: &str, labels: &[&str]| json!({"iid": n, "title": format!("Issue {n}"), "state": "opened", "labels": labels, "updated_at": at, "author": {"username": "ada"}});
+    let base = "/projects/labowner%2Fforge-lab/issues?state=opened&per_page=2&page=1&order_by=updated_at&sort=desc&with_labels_details=true";
+    // "bug" has a full page, "ui" a short one; #4 has both labels and is answered twice
+    b.fake.answer(&format!("{base}&labels=bug"), &json!([mr(4, "2026-12-12T10:00:00Z", &["bug", "ui"]), mr(5, "2026-12-10T10:00:00Z", &["bug"])]).to_string());
+    b.fake.answer(&format!("{base}&labels=ui"), &json!([mr(7, "2026-12-14T10:00:00Z", &["ui"]), mr(4, "2026-12-12T10:00:00Z", &["bug", "ui"])]).to_string());
+    let mut p = list_params(REPO, ForgeItemKind::Issue, 1);
+    p.per_page = 2;
+    p.filter.labels = vec!["bug".into(), "ui".into()];
+    let page = fresh(Gitlab.list(&b.cx(), &p, None).unwrap());
+    assert_eq!(page.answer.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["7", "4"], "merged, #4 once, the newest change first, cut to the page");
+    assert_eq!((page.answer.next_page, page.answer.total, page.answer.approximate), (Some(2), None, true), "a next page when one request had one; the count is not exact");
+    assert_eq!(b.fake.requests(), [format!("GET {base}&labels=bug"), format!("GET {base}&labels=ui")], "one request for each label, in order");
+    page.answer.validate().unwrap();
+    // when no request has a next page, there is none
+    let base30 = base.replace("per_page=2", "per_page=30");
+    b.fake.answer(&format!("{base30}&labels=bug"), &json!([mr(5, "2026-12-10T10:00:00Z", &["bug"])]).to_string());
+    b.fake.answer(&format!("{base30}&labels=ui"), &json!([mr(7, "2026-12-14T10:00:00Z", &["ui"])]).to_string());
+    p.per_page = 30;
+    let page = fresh(Gitlab.list(&b.cx(), &p, None).unwrap());
+    assert_eq!((page.answer.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), page.answer.next_page), (["7", "5"].to_vec(), None));
+    // all of two labels is one request with GitLab's own `labels`, an exact count
+    p.filter.label_join = ForgeLabelJoin::And;
+    let before = b.fake.requests().len();
+    let page = fresh(Gitlab.list(&b.cx(), &p, None).unwrap());
+    assert_eq!(b.fake.requests().len(), before + 1);
+    assert!(b.fake.requests()[before].ends_with("&labels=bug%2Cui"), "{:?}", b.fake.requests());
+    assert!(!page.answer.approximate);
+    // one label has no join, so either one is sent the same
+    p.filter.labels = vec!["bug".into()];
+    p.filter.label_join = ForgeLabelJoin::Or;
+    let page = fresh(Gitlab.list(&b.cx(), &p, None).unwrap());
+    assert!(b.fake.requests().last().unwrap().ends_with("&labels=bug") && !page.answer.approximate);
 }

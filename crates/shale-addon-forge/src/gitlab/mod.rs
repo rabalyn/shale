@@ -14,8 +14,8 @@ use crate::page::next_page;
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
+    ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::collections::HashMap;
 
@@ -79,6 +79,7 @@ fn state_word(filter: ForgeStateFilter) -> &'static str {
 }
 
 /// What narrows a list besides its state: labels, the free text, and the person's own items (`scope`; GitLab has one scope, so the own items win over the assigned).
+/// GitLab's `labels` keeps the items that have all of them (AND); the REST API documents no "any of" join, so OR is one request for each label (FRG-142).
 fn narrowing(f: &ForgeListFilter) -> String {
     let mut out = String::new();
     if !f.labels.is_empty() {
@@ -140,13 +141,38 @@ impl Gitlab {
     fn items_page(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let seg = segment(p.kind).unwrap_or("issues");
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
-        let target = format!("/projects/{}/{seg}?state={}&per_page={}&page={}&order_by=updated_at&sort=desc&with_labels_details=true{}", project(&p.repo), state_word(p.filter.state), p.per_page, p.page, narrowing(&p.filter));
-        let reply = cx.get(&target, etag)?;
+        let target = |f: &ForgeListFilter| format!("/projects/{}/{seg}?state={}&per_page={}&page={}&order_by=updated_at&sort=desc&with_labels_details=true{}", project(&p.repo), state_word(p.filter.state), p.per_page, p.page, narrowing(f));
+        if p.filter.labels.len() > 1 && p.filter.label_join == ForgeLabelJoin::Or {
+            return self.any_label(cx, p, ctx, &target);
+        }
+        let reply = cx.get(&target(&p.filter), etag)?;
         fetched(&reply, || {
             let list = array(&reply)?;
             let (items, details) = rows(ctx, p.page, &list, p.kind);
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
         })
+    }
+
+    /// Items that have any of the checked labels: GitLab has only "all of", so one request for each label (same state, sort and page), merged by number, the newest change
+    /// first and cut to the page. A next page exists when any request had one; the count is not exact (FRG-142). No ETag: there is no one answer to compare.
+    fn any_label(&self, cx: &Cx, p: &ForgeListParams, ctx: Ctx, target: &dyn Fn(&ForgeListFilter) -> String) -> Result<Fetch<Listed>, ForgeError> {
+        let mut merged: Vec<Value> = Vec::new();
+        let mut next_page = None;
+        for label in &p.filter.labels {
+            let one = ForgeListFilter { labels: vec![label.clone()], ..p.filter.clone() };
+            let reply = cx.get(&target(&one), None)?;
+            let list = array(&reply)?;
+            next_page = next_page.or(next_of(&reply, p.page, p.per_page, list.len()));
+            for v in list {
+                if !merged.iter().any(|m| m.get("iid") == v.get("iid")) {
+                    merged.push(v);
+                }
+            }
+        }
+        merged.sort_by(|a, b| crate::parse::text(b, "updated_at").cmp(crate::parse::text(a, "updated_at")));
+        merged.truncate(p.per_page as usize);
+        let (items, details) = rows(ctx, p.page, &merged, p.kind);
+        Ok(Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page, total: None, stale: false, fetched_at: String::new(), approximate: true }, details }, etag: None })
     }
 
     fn commits_page(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
@@ -155,7 +181,7 @@ impl Gitlab {
         fetched(&reply, || {
             let list = array(&reply)?;
             let items = list.iter().enumerate().map(|(i, v)| map::commit_item(ctx, v).unwrap_or_else(|_| map::unreadable(ctx, ForgeItemKind::Commit, p.page, i))).collect();
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details: vec![] })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details: vec![] })
         })
     }
 
@@ -166,7 +192,7 @@ impl Gitlab {
             Fetch::Fresh { value, etag } => {
                 let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
                 let items = value.runs.iter().map(|r| map::run_item(ctx, r)).collect();
-                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new() }, details: vec![] }, etag }
+                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new(), approximate: false }, details: vec![] }, etag }
             }
         })
     }
@@ -225,7 +251,7 @@ impl Gitlab {
                     Err(_) => items.push(map::unreadable(ctx, kind, page, index)),
                 }
             }
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, page, 30, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, page, 30, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
         })
     }
 }

@@ -52,16 +52,29 @@ fn frg_130_a_list_command_becomes_a_forge_list_request_and_the_answer_plain_rows
     source.command(ForgeCommand::List(list_key(2)));
     assert_eq!(
         link.sent(FORGE_LIST),
-        [json!({"account": "a1", "repo": "o/n", "kind": "issue", "filter": {"state": "closed", "mine": true, "assigned": false, "review_requested": false, "labels": ["bug"], "query": "q"}, "page": 2, "per_page": 30})],
+        [json!({"account": "a1", "repo": "o/n", "kind": "issue", "filter": {"state": "closed", "mine": true, "assigned": false, "review_requested": false, "labels": ["bug"], "label_join": "or", "query": "q"}, "page": 2, "per_page": 30})],
         "the filter and the page are the request's"
     );
     let got = polled(&mut source);
-    let [ForgeUpdate::List { key, items, next_page, total, stale, fetched }] = got.as_slice() else { panic!("one list: {got:?}") };
+    let [ForgeUpdate::List { key, items, next_page, total, stale, fetched, .. }] = got.as_slice() else { panic!("one list: {got:?}") };
     assert_eq!((key, *next_page, *total, *stale, *fetched), (&list_key(2), Some(3), Some(412), true, 1_796_896_800));
     let i = &items[0];
     assert_eq!((i.id.as_str(), i.title.as_str(), i.state, i.author.as_str(), i.comments, i.ci, i.updated), ("12", "A title", ItemState::Open, "ada", 3, Ci::Failed, 1_796_896_800));
     assert_eq!(i.labels, [Label { name: "bug".into(), colour: Some([0xd7, 0x3a, 0x4a]) }]);
     assert!(polled(&mut source).is_empty(), "an answer is handed out once");
+}
+
+// spec: FRG-140
+#[test]
+fn frg_140_the_label_join_of_the_filter_goes_out_with_the_list_request() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_LIST, json!({"items": [], "next_page": null, "total": 0, "stale": false, "fetched_at": "2026-12-10T10:00:00Z"}));
+    let mut key = list_key(1);
+    key.filter.labels = vec!["bug".into(), "ui".into()];
+    key.filter.label_join = LabelJoin::And;
+    source.command(ForgeCommand::List(key));
+    let sent = link.sent(FORGE_LIST);
+    assert_eq!((sent[0]["filter"]["labels"].clone(), sent[0]["filter"]["label_join"].clone()), (json!(["bug", "ui"]), json!("and")));
 }
 
 // spec: FRG-130

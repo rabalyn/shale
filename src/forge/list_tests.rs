@@ -108,7 +108,7 @@ fn frg_134_the_footer_buttons_turn_the_page_and_refresh_asks_again_and_a_stale_a
     assert_eq!(h.lists().iter().filter(|k| **k == key).count(), asked + 1, "refresh asks again, once");
     assert!(!h.has("stale, refreshing"));
     let data = h.st.lists[&key].clone();
-    h.extra.lock().unwrap().push(ForgeUpdate::List { key, items: data.items, next_page: data.next_page, total: data.total, stale: true, fetched: data.fetched });
+    h.extra.lock().unwrap().push(ForgeUpdate::List { key, items: data.items, next_page: data.next_page, total: data.total, approximate: data.approximate, stale: true, fetched: data.fetched });
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has("stale, refreshing"), "the hint says that the answer was stale: {:?}", h.text);
@@ -188,7 +188,7 @@ fn branch_test_commit(id: &str) -> Item {
 }
 
 fn branch_test_page(key: ListKey, id: &str, next_page: Option<u32>) -> ForgeUpdate {
-    ForgeUpdate::List { key, items: vec![branch_test_commit(id)], next_page, total: None, stale: false, fetched: 0 }
+    ForgeUpdate::List { key, items: vec![branch_test_commit(id)], next_page, total: None, approximate: false, stale: false, fetched: 0 }
 }
 
 // spec: FRG-245
@@ -281,4 +281,42 @@ fn frg_133_a_page_that_has_not_come_says_loading_a_failed_one_says_why_and_try_a
     assert!(h.has("The forge did not answer: The forge said: no."), "the reason is shown in words, cleaned: {:?}", h.text);
     h.click("forge:retry");
     assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::List(_))).count(), 2, "try again asks again");
+}
+
+// spec: FRG-133
+#[test]
+fn frg_133_the_label_menu_has_a_switch_between_any_and_all_of_the_checked_labels_and_the_chip_title_names_the_join() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    assert_eq!(h.ui().filter.label_join, LabelJoin::Or, "the join is OR until it is switched");
+    h.click("forge:chip:label");
+    h.settle("the label menu", |h| h.rect("forge:label-join:or").is_some());
+    assert!(h.has("Any of these") && h.has("All of these"), "the switch is in the menu: {:?}", h.text);
+    h.click("forge:label:bug");
+    // a click closes the menu: open it again for each step
+    h.click("forge:chip:label");
+    h.settle("the second check", |h| h.rect("forge:label:perf").is_some());
+    h.click("forge:label:perf");
+    assert!(h.has("Label: bug or perf ▾"), "two labels are named with the join: {:?}", h.text);
+    assert_eq!(h.lists().last().unwrap().filter.labels, ["bug", "perf"]);
+    h.click("forge:chip:label");
+    h.settle("the switch", |h| h.rect("forge:label-join:and").is_some());
+    h.click("forge:label-join:and");
+    assert!(h.has("Label: bug and perf ▾"), "{:?}", h.text);
+    let last = h.lists().last().cloned().unwrap();
+    assert_eq!((last.filter.label_join, last.page), (LabelJoin::And, 1), "the join is part of the filter and goes back to the first page");
+    assert_eq!(h.ui().filter.label_join, LabelJoin::And, "and it is kept with the list's filter");
+}
+
+// spec: FRG-141, FRG-142
+#[test]
+fn frg_141_an_approximate_list_says_the_count_is_not_exact() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    assert!(h.has_part("30 of 35") && !h.has_part("not exact"), "an exact list has its count: {:?}", h.text);
+    let key = ListKey { r: main_ref(ItemKind::Issue), filter: Filter::default(), page: 1 };
+    let data = h.st.lists[&key].clone();
+    h.extra.lock().unwrap().push(ForgeUpdate::List { key, items: data.items, next_page: data.next_page, total: None, approximate: true, stale: false, fetched: data.fetched });
+    h.settle("the note", |h| h.has_part("not exact"));
+    assert!(h.has_part("30 shown"), "{:?}", h.text);
 }

@@ -13,8 +13,8 @@ use crate::page::next_page;
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
+    ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The GitHub backend: no state, everything it needs is in the [`Cx`].
@@ -60,9 +60,10 @@ pub(crate) fn sha_id(id: &str) -> Result<&str, ForgeError> {
     }
 }
 
-/// Whether a list is asked of the search (the account's own items, a free text, labels of pull requests), which the list endpoints cannot narrow.
+/// Whether a list is asked of the search (the account's own items, a free text, labels of pull requests, two or more labels of issues), which the list endpoints cannot
+/// narrow: the issues endpoint documents `labels` as a list without saying how it joins, the search documents both joins (FRG-115).
 fn wants_search(kind: ForgeItemKind, f: &ForgeListFilter) -> bool {
-    f.mine || f.assigned || f.review_requested || !f.query.trim().is_empty() || (kind == ForgeItemKind::Pull && !f.labels.is_empty())
+    f.mine || f.assigned || f.review_requested || !f.query.trim().is_empty() || (kind == ForgeItemKind::Pull && !f.labels.is_empty()) || f.labels.len() > 1
 }
 
 /// The search text of a narrowed list of issues or pull requests of `repo`.
@@ -78,7 +79,12 @@ fn search_text(repo: &str, kind: ForgeItemKind, f: &ForgeListFilter) -> String {
             q.push(term.to_string());
         }
     }
-    q.extend(f.labels.iter().map(|l| format!("label:\"{}\"", l.replace('"', ""))));
+    let quoted: Vec<String> = f.labels.iter().map(|l| format!("\"{}\"", l.replace('"', ""))).collect();
+    match f.label_join {
+        // `label:"a","b"` is "a or b", repeated `label:` qualifiers are "a and b"
+        ForgeLabelJoin::Or | ForgeLabelJoin::Unknown if !quoted.is_empty() => q.push(format!("label:{}", quoted.join(","))),
+        _ => q.extend(quoted.iter().map(|l| format!("label:{l}"))),
+    }
     let free: String = f.query.chars().filter(|c| !c.is_control()).collect();
     if !free.trim().is_empty() {
         q.push(free.trim().to_string());
@@ -145,7 +151,7 @@ impl Github {
             }
             let total = v.get("total_count").and_then(Value::as_u64);
             let next_page = next_of(&reply, page, per_page, list.len());
-            Ok(Listed { answer: ForgeListAnswer { items, next_page, total, stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total, stale: false, fetched_at: String::new(), approximate: false }, details })
         })
     }
 
@@ -170,7 +176,7 @@ impl Github {
                 _ => (list.iter().enumerate().map(|(i, v)| map::commit_item(ctx, v).unwrap_or_else(|_| map::unreadable(ctx, ForgeItemKind::Commit, page, i))).collect(), vec![]),
             };
             let next_page = next_of(&reply, page, n, list.len());
-            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: None, stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: None, stale: false, fetched_at: String::new(), approximate: false }, details })
         })
     }
 
@@ -181,7 +187,7 @@ impl Github {
             Fetch::Fresh { value, etag } => {
                 let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
                 let items = value.runs.iter().map(|r| map::run_item(ctx, r)).collect();
-                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new() }, details: vec![] }, etag }
+                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new(), approximate: false }, details: vec![] }, etag }
             }
         })
     }
