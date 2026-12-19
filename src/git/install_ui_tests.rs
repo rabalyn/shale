@@ -211,7 +211,8 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
     let ctx = eframe::egui::Context::default();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     t.app.sync.managed.start(&ctx, TaskKind::Remove, "Removing Shale's git…", move |_, _| {
-        let _ = rx.recv_timeout(Duration::from_secs(30));
+        // until the test lets it end (or drops its end in a panic), however long a loaded machine takes in between (DEV-130)
+        let _ = rx.recv();
         Notice { text: "Shale's git was removed.".into(), ok: true }
     });
     let task = t.app.busy.info(&GIT_MANAGED).expect("the removal is a task");

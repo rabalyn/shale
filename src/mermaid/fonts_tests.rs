@@ -9,9 +9,14 @@ fn box_width(home: &Path, family: &str, font: &[u8]) -> f32 {
     label_width(home, family, font, "Mmmmmmmmmm").expect("drawn")
 }
 
+/// The cache home is an environment variable of the whole process, and the crate remembers what it found for a family for the
+/// life of the process: the measurements take turns, so that no other test's home is in place while a family is first looked up.
+static HOME_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The width of the box of a one-node diagram labelled `label`, measured with `font` (see [`box_width`]); `None` when the
 /// diagram is not drawn.
 fn label_width(home: &Path, family: &str, font: &[u8], label: &str) -> Option<f32> {
+    let _turn = HOME_TURN.lock().unwrap_or_else(|e| e.into_inner());
     seed(home, family, font).expect("the font is seeded");
     std::env::set_var(CACHE_ENV, home);
     let req = Request { text: format!("flowchart TD\n  A[\"{label}\"]\n"), colors: Colors::light() };

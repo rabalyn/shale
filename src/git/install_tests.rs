@@ -71,7 +71,10 @@ pub(super) fn serve(files: &Files) -> String {
                     Some((body, true)) => {
                         let _ = stream.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len() + 1_000_000).as_bytes());
                         let _ = stream.write_all(&body[..1000]);
-                        std::thread::sleep(Duration::from_secs(30));
+                        // it hangs until the client goes away (a cancelled download); the ten minutes only guard against a hang of the
+                        // test itself, they never decide what a test sees (DEV-130)
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(600)));
+                        let _ = stream.read(&mut buf);
                     }
                     Some((body, false)) => {
                         let _ = stream.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes());

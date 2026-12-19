@@ -1,8 +1,9 @@
 //! The automatic move of a vault from the built-in XWiki export to the add-on (EXT-141): the settings block, the keyring entries, the state and the status, and
-//! the second run that changes nothing. The pretend keyring is one per process (DEV-052), so the one test that stores a secret has a user name of its own.
+//! the second run that changes nothing. The new keyring entries have fixed names that other tests of the process write too (the sink's cookie and
+//! password), so the one test that stores a secret works on a pretend keyring of its own thread (DEV-130).
 
 use super::{run_vault, Report, ID, SINK};
-use crate::secrets::{addon_secret, raw_lookup_for_test, raw_store_for_test};
+use crate::secrets::{addon_secret, pretend_own_keyring, raw_lookup_for_test, raw_store_for_test};
 use crate::sinks::{settings, writeback};
 use crate::vault_state::VaultData;
 use serde_json::{json, Value};
@@ -37,6 +38,7 @@ fn read_json(p: &Path) -> Value {
 #[test]
 fn ext_141_the_old_xwiki_block_the_keyring_entries_and_the_state_files_are_taken_over_once_and_a_second_run_changes_nothing() {
     let (_dir, root) = vault_with("move-xwiki-all", "Office", Some(old_block("move-xwiki-user")));
+    pretend_own_keyring(true);
     assert!(raw_store_for_test("shale-xwiki", "https://wiki.example.test", "move-xwiki-user", "the-password"));
     assert!(raw_store_for_test("shale-xwiki-cookie", "https://wiki.example.test", "session", "JSESSIONID=abc"));
     let state = json!({"version": 1, "server": "https://wiki.example.test", "wiki": "w2", "pages": {"Main.Team X.A": {"version": "1.3", "hash": "h", "note": "Work/Wiki/A.md", "light": "l", "attachments": {"p.png": "x"}, "attachment_versions": {"p.png": "1.1"}}}});
@@ -56,8 +58,8 @@ fn ext_141_the_old_xwiki_block_the_keyring_entries_and_the_state_files_are_taken
     let file = read_json(&root.join(".shale").join("settings.json"));
     assert!(file.get("xwiki").is_none() && file["sinks"]["xwiki"]["push"]["url"] == "https://wiki.example.test/", "{file}");
     // the keyring: the new entries hold what the old ones held, the old ones are cleared
-    // (the pretend keyring is one per process and the new names are fixed, so another test of a thread of this process may have written them too: they are there)
-    assert!(addon_secret(ID, SINK, "password").is_some() && addon_secret(ID, SINK, "cookie").is_some());
+    assert_eq!(addon_secret(ID, SINK, "password").as_ref().map(|s| s.expose()), Some("the-password"));
+    assert_eq!(addon_secret(ID, SINK, "cookie").as_ref().map(|s| s.expose()), Some("JSESSIONID=abc"));
     assert!(raw_lookup_for_test("shale-xwiki", "https://wiki.example.test", "move-xwiki-user").is_none() && raw_lookup_for_test("shale-xwiki-cookie", "https://wiki.example.test", "session").is_none());
     // the state and the status are the sink's first, and the old files stay where they are
     assert_eq!(read_json(&writeback::state_path(&root, ID, SINK)), state);

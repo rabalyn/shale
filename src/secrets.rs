@@ -679,6 +679,13 @@ pub fn pretend_no_keyring(on: bool) {
     backend::NONE.with(|n| n.set(on));
 }
 
+/// Tests: give this thread a pretend keyring of its own, empty at first, instead of the one the whole process shares (`false` goes back to the
+/// shared one). For a test whose entries have fixed names that other tests write too, such as `shale-addon/xwiki/push/cookie` (DEV-130).
+#[cfg(test)]
+pub fn pretend_own_keyring(on: bool) {
+    backend::OWN.with(|o| *o.borrow_mut() = on.then(Default::default));
+}
+
 /// Tests: a pretend keyring in memory (never the real one).
 #[cfg(test)]
 mod backend {
@@ -697,25 +704,33 @@ mod backend {
     thread_local! {
         /// Pretend that this system has no keyring at all (only for the test thread that sets it).
         pub static NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The thread's own pretend keyring, when a test asked for one (`pretend_own_keyring`).
+        pub static OWN: std::cell::RefCell<Option<HashMap<Key, Secret>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Works on the thread's own pretend keyring when it has one, else on the shared one.
+    fn with_entries<R>(f: impl FnOnce(&mut HashMap<Key, Secret>) -> R) -> R {
+        OWN.with(|own| match own.borrow_mut().as_mut() {
+            Some(mine) => f(mine),
+            None => f(FAKE.lock().unwrap().get_or_insert_with(HashMap::new)),
+        })
     }
 
     pub fn available() -> bool {
         !NONE.with(|n| n.get())
     }
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
-        FAKE.lock().unwrap().as_ref()?.get(&key(app, server, user)).cloned()
+        with_entries(|m| m.get(&key(app, server, user)).cloned())
     }
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
         if server.contains(NO_KEYRING_ACCOUNT) || !available() {
             return false;
         }
-        FAKE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(app, server, user), Secret::new(password));
+        with_entries(|m| m.insert(key(app, server, user), Secret::new(password)));
         true
     }
     pub fn clear(app: &str, server: &str, user: &str) {
-        if let Some(m) = FAKE.lock().unwrap().as_mut() {
-            m.remove(&key(app, server, user));
-        }
+        with_entries(|m| m.remove(&key(app, server, user)));
     }
 }
 

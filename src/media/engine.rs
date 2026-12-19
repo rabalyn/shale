@@ -45,6 +45,22 @@ pub struct Shared {
     position_frames: AtomicU64,
     /// the source ran out of sound and the queue is empty
     finished: AtomicBool,
+    /// tests: the card that plays on the time of the window's frames, when the output is one ([`FrameCard`])
+    #[cfg(test)]
+    frame_card: Mutex<Option<FrameCard>>,
+}
+
+/// Tests: a sound card that is not there and keeps the time of the window's frames instead of the wall clock (DEV-130): each frame
+/// that shows the playing file renders the sound due since the card's first frame, by the time egui was given, on the frame's own
+/// thread. So the place of the sound after a number of frames is the same on an idle and a loaded machine, and a short clip does not
+/// play to its end while a loaded test is between two frames.
+#[cfg(test)]
+struct FrameCard {
+    mixer: Mixer,
+    /// the time of egui at the card's first frame
+    start: Option<f64>,
+    /// the frames rendered since then
+    rendered: u64,
 }
 
 /// What `Shared::push` did with the samples.
@@ -67,7 +83,39 @@ impl Shared {
             volume: AtomicU32::new(1.0f32.to_bits()),
             position_frames: AtomicU64::new(0),
             finished: AtomicBool::new(false),
+            #[cfg(test)]
+            frame_card: Mutex::new(None),
         })
+    }
+
+    /// Tests: play on the time of the window's frames ([`FrameCard`]) until [`Shared::detach_frame_card`]; the card holds the shared
+    /// state, so the output detaches it when it is dropped.
+    #[cfg(test)]
+    pub fn attach_frame_card(self: &Arc<Self>) {
+        let card = FrameCard { mixer: Mixer::new(self.clone()), start: None, rendered: 0 };
+        *self.frame_card.lock().unwrap_or_else(|e| e.into_inner()) = Some(card);
+    }
+
+    #[cfg(test)]
+    pub fn detach_frame_card(&self) {
+        self.frame_card.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    /// Tests: a frame at egui's time `time` shows the file: the frame card renders what is due by then (nothing without a card).
+    #[cfg(test)]
+    pub fn run_frame_card(&self, time: f64) {
+        let mut slot = self.frame_card.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(card) = slot.as_mut() else { return };
+        let start = *card.start.get_or_insert(time);
+        eprintln!("DBG card time {time} start {start} rendered {} pos {} fin {} playing {}", card.rendered, self.position_frames.load(Ordering::Relaxed), self.is_finished(), self.is_playing());
+        let due = ((time - start).max(0.0) * f64::from(self.rate)) as u64;
+        let chunk = self.rate as usize / 100;
+        let mut buf = vec![0.0f32; chunk * self.channels];
+        while card.rendered < due {
+            let n = (due - card.rendered).min(chunk as u64) as usize;
+            card.mixer.render(&mut buf[..n * self.channels]);
+            card.rendered += n as u64;
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

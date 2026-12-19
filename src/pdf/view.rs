@@ -405,18 +405,20 @@ mod tests {
             true
         });
         assert_eq!((r, pages), (Err(render_limits::DROPPED.to_string()), 0));
-        assert_eq!(render_limits::documents().running(), 0, "its slot is free again");
+        // (other tests render beside this one: the places of the process are theirs too, so the test looks at its own thread's)
+        assert_eq!(render_limits::held_here(), 0, "its slot is free again");
     }
 
     // spec: PDF-048
     #[test]
     fn pdf_048_renders_started_together_never_hold_more_than_two_places() {
-        let threads: Vec<_> = (0..6).map(|_| std::thread::spawn(|| render_pages(sample_pdf(), 3, 1.0).map(|r| r.images.len()))).collect();
+        // each render says how many places its thread still holds when it has ended: none (the process-wide count of places
+        // includes the renders of other tests that run beside this one, so it is not looked at)
+        let threads: Vec<_> = (0..6).map(|_| std::thread::spawn(|| (render_pages(sample_pdf(), 3, 1.0).map(|r| r.images.len()), render_limits::held_here()))).collect();
         for t in threads {
-            assert_eq!(t.join().unwrap(), Ok(3));
+            assert_eq!(t.join().unwrap(), (Ok(3), 0));
         }
         assert!(render_limits::documents().peak() <= render_limits::MAX_PARALLEL_DOCUMENTS, "{}", render_limits::documents().peak());
-        assert_eq!(render_limits::documents().running(), 0);
     }
 
     // spec: PDF-045
