@@ -54,19 +54,25 @@ pub fn clean_name(n: &str) -> String {
     n.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `"Müller, Hans" <h@x.de>, info@y.de, Team <t@z>` → [(name, email)].
+/// `"Müller, Hans" <h@x.de>, info@y.de, Team <t@z>` → [(name, email)]. A `;` or a comma outside quotes and `<…>` separates two entries, except
+/// a comma in an unquoted display name: when what is read of the entry holds no `@` yet and the text up to the next separator has a `<`,
+/// the comma belongs to the name (`Müller, Hans <h@x.de>`, PPL-058).
 pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = list.chars().collect();
     let mut parts = Vec::new();
     let mut cur = String::new();
     let (mut quoted, mut angle) = (false, false);
-    for c in list.chars() {
+    for (i, &c) in chars.iter().enumerate() {
         match c {
             '"' => quoted = !quoted,
             '<' => angle = true,
             '>' => angle = false,
             ',' | ';' if !quoted && !angle => {
-                parts.push(std::mem::take(&mut cur));
-                continue;
+                let in_name = c == ',' && !cur.contains('@') && !cur.trim().is_empty() && chars[i + 1..].iter().take_while(|n| !matches!(n, ',' | ';')).any(|n| *n == '<');
+                if !in_name {
+                    parts.push(std::mem::take(&mut cur));
+                    continue;
+                }
             }
             _ => {}
         }
@@ -340,6 +346,25 @@ mod tests {
         assert_eq!(clean_name("  Schmidt,  Anna "), "Anna Schmidt");
         assert_eq!(clean_name("Bauamt, Abteilung Technik, Haus 2"), "Bauamt, Abteilung Technik, Haus 2", "not a person's name");
         assert_eq!(emails_in("- **E-mail:** h.mueller@arch.example, (alt: <hm@x.de>) mailto:A@B.de."), vec!["h.mueller@arch.example", "hm@x.de", "a@b.de"]);
+    }
+
+    // spec: PPL-058
+    #[test]
+    fn ppl_058_a_comma_in_an_unquoted_display_name_does_not_separate_two_entries() {
+        let p = |n: &str, e: &str| (n.to_string(), e.to_string());
+        // the issue's example (#1558): two people, in order, with the name "Last, First" kept as one (cleaned to "First Last", PPL-002)
+        assert_eq!(parse_addresses("Mustermann, Max <max.mustermann@example.org>, Musterfrau, Marianne <m.m@example.net>"), vec![p("Max Mustermann", "max.mustermann@example.org"), p("Marianne Musterfrau", "m.m@example.net")]);
+        // bare addresses, with spaces, a trailing comma and `;`
+        assert_eq!(parse_addresses("a@x.org, b@y.org"), vec![p("A", "a@x.org"), p("B", "b@y.org")]);
+        assert_eq!(parse_addresses("a@x.org,b@y.org ,"), vec![p("A", "a@x.org"), p("B", "b@y.org")]);
+        assert_eq!(parse_addresses("a@x.org; b@y.org"), vec![p("A", "a@x.org"), p("B", "b@y.org")]);
+        // a mix of bare, unquoted "Last, First" and quoted names, in either order
+        assert_eq!(parse_addresses("a@x.org, Mustermann, Max <m@x.org>, \"Roe, Jane\" <j@x.org>"), vec![p("A", "a@x.org"), p("Max Mustermann", "m@x.org"), p("Jane Roe", "j@x.org")]);
+        assert_eq!(parse_addresses("Mustermann, Max <m@x.org>, a@x.org"), vec![p("Max Mustermann", "m@x.org"), p("A", "a@x.org")]);
+        // names with no address stay separate entries; a single entry and an empty list
+        assert_eq!(parse_addresses("Ada, Bob"), vec![p("Ada", ""), p("Bob", "")]);
+        assert_eq!(parse_addresses("Mustermann, Max <m@x.org>"), vec![p("Max Mustermann", "m@x.org")]);
+        assert!(parse_addresses("").is_empty() && parse_addresses(" , ; ").is_empty());
     }
 
     // spec: MAIL-128
