@@ -12,7 +12,7 @@ use crate::testkit::{record, START_MS};
 use serde_json::json;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{ForgeCiState, ForgeItemState, HttpRequest, HttpResponse};
+use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeReposAnswer, HttpRequest, HttpResponse};
 use std::sync::Arc;
 
 const ACCOUNT: &str = "gl";
@@ -132,12 +132,13 @@ fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_
     assert!(states.details[0].merged);
 }
 
-// spec: FRG-178
+// spec: FRG-178, FRG-020, FRG-021
 #[test]
 fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     let b = bench();
     let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
-    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, 100, None));
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, Some(100), None));
+    assert_eq!(repos.repos[0].open_pulls, None, "GitLab's project has no count of merge requests: it is asked for in the background (FRG-132)");
     assert_eq!(b.fake.requests(), ["GET /projects?membership=true&per_page=30&page=1&order_by=last_activity_at&sort=desc"]);
     // a search names the project of each result by its path, found by the project's id (once for each project)
     let search = |kind| fresh(Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "token\u{7}".into(), kind, page: 1 }, None).unwrap());
@@ -154,8 +155,9 @@ fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     assert!(checked.lines[0].contains("Lab Owner (labowner)") && checked.lines[1].contains("19.6.3") && checked.lines[1].contains("version 4") && checked.lines[2].contains("only reads"));
     b.fake.answer("/version", "{\"version\": \"15.0.1\"}");
     assert!(Gitlab.check(&b.cx()).unwrap().lines[1].contains("may differ"));
-    let act = Gitlab.act(&b.cx(), &ForgeAction::Comment { repo: REPO.into(), kind: ForgeItemKind::Issue, number: 1, body: "x".into() });
-    assert!(matches!(act, Err(ForgeError::NotBuilt(_))));
+    let before_write = b.fake.requests().len();
+    assert!(matches!(Gitlab.act(&b.cx(), &ForgeAction::Unknown), ForgeActResult::Refused { .. }));
+    assert_eq!(b.fake.requests().len(), before_write, "a refusal sends nothing");
 }
 
 #[test]
@@ -255,6 +257,7 @@ fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data
     assert!(value.answer.items.is_empty() && new.is_some_and(|n| n != etag));
 }
 
+// spec: FRG-021
 #[test]
 fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_shows_as_a_pipeline() {
     let b = bench();
@@ -277,10 +280,13 @@ fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_
     assert_eq!((rows.answer.items.len(), rows.answer.items[0].ci, rows.answer.items[0].base.as_deref()), (20, ForgeCiState::Success, Some("feature-1")));
     b.fake
         .answer("/projects/labowner%2Fforge-lab/pipelines/1/jobs", &json!([{"name": "build", "status": "success", "web_url": "https://gitlab.example/labowner/forge-lab/-/jobs/7"}, {"name": "test\u{202e}", "status": "failed"}]).to_string());
-    let pipeline = b.detail(ForgeItemKind::Run, "1");
-    pipeline.check().unwrap();
-    assert_eq!((pipeline.item.kind, pipeline.item.ci, pipeline.item.id.as_str()), (ForgeItemKind::Run, ForgeCiState::Running, "1"));
-    assert_eq!(pipeline.body_markdown, "- build (passed)\n- test (failed)");
+    let pipeline = fresh(Gitlab.run(&b.cx(), &shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1".into() }, None).unwrap());
+    pipeline.validate().unwrap();
+    let (run, jobs) = (&pipeline.run, &pipeline.run.jobs);
+    assert_eq!((run.id.as_str(), run.status, run.sha.as_str(), run.duration_s), ("1", ForgeCiState::Running, "81c708a5b8cee4a123da89ccea5a3cd50c1a0071", None));
+    assert_eq!(jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect::<Vec<_>>(), [("build", ForgeCiState::Success, "https://gitlab.example/labowner/forge-lab/-/jobs/7"), ("test", ForgeCiState::Failure, "")]);
+    // the detail of a run is asked with forge/run, no longer with forge/item
+    assert!(matches!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Run, "1"), None), Err(ForgeError::NotBuilt(_))));
     // a project without CI has no runs, not an error (FRG-021)
     b.fake.fail("/pipelines", 403);
     let none = fresh(Gitlab.runs(&b.cx(), &ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 }, None).unwrap());
@@ -410,6 +416,83 @@ fn frg_005_no_request_of_a_read_session_carries_a_login_and_the_session_holds_no
     assert!(sent.len() >= 9 && sent.iter().flatten().all(|(n, _)| !["authorization", "private-token", "cookie", "job-token", "deploy-token"].contains(&n.to_ascii_lowercase().as_str())), "the host adds the login, the add-on has none");
     let everything = format!("{:?} {:?} {:?}", b.fake.requests(), sent, b.account);
     assert!(!everything.contains("glpat-") && !everything.contains("Bearer") && !everything.contains("127.0.0.1"), "{everything:.200}");
+}
+
+/// An engine with a manual executor over the pretend GitLab, with one account `gl`.
+fn gitlab_engine(fake: &Arc<FakeGitlab>) -> (Arc<crate::engine::Engine>, Arc<dyn Net>) {
+    let engine = crate::engine::Engine::new(crate::engine::Config { clock: Arc::new(ManualClock::new(START_MS)), exec: crate::exec::Exec::manual(), limits: crate::cache::Limits::default() });
+    engine.set_account(AccountConfig::from_record(ACCOUNT, &record(HOST, "gitlab")).expect("a GitLab account"));
+    let net: Arc<dyn Net> = fake.clone();
+    (engine, net)
+}
+
+fn repos_of(engine: &Arc<crate::engine::Engine>, net: &Arc<dyn Net>) -> ForgeReposAnswer {
+    engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap()
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_gitlab_merge_requests_are_counted_in_the_background_by_a_list_of_one_a_page_and_its_last_page() {
+    for open in [0, 1, 137] {
+        let fake = Arc::new(FakeGitlab::new(""));
+        fake.open_merge_requests(open);
+        let (engine, net) = gitlab_engine(&fake);
+        let first = repos_of(&engine, &net);
+        assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (Some(100), None), "the project's own count is issues only; the merge requests come after the list");
+        assert_eq!((fake.total(), engine.exec().pending()), (1, 1));
+        engine.exec().run_pending();
+        assert_eq!(fake.requests()[1..], ["GET /projects/labowner%2Fforge-lab/merge_requests?state=opened&per_page=1"], "one request, and it is a plain GET");
+        let counted = repos_of(&engine, &net);
+        assert_eq!((counted.repos[0].open_issues, counted.repos[0].open_pulls), (Some(100), Some(u32::try_from(open).unwrap())), "{open} open merge requests");
+        assert_eq!(fake.total(), 2, "the second answer is the cache's");
+    }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_and_a_refusal_does_too() {
+    let fake = Arc::new(FakeGitlab::new(""));
+    fake.open_merge_requests(137);
+    fake.hide_last_page();
+    let (engine, net) = gitlab_engine(&fake);
+    repos_of(&engine, &net);
+    engine.exec().run_pending();
+    let counted = repos_of(&engine, &net);
+    assert_eq!((counted.repos[0].open_issues, counted.repos[0].open_pulls), (Some(100), None), "a next page and no last page: no total, so no guess");
+    let fake = Arc::new(FakeGitlab::new(""));
+    fake.fail("merge_requests", 403);
+    let (engine, net) = gitlab_engine(&fake);
+    repos_of(&engine, &net);
+    engine.exec().run_pending();
+    let refused = repos_of(&engine, &net);
+    assert_eq!((refused.repos.len(), refused.repos[0].open_pulls), (1, None), "a refused count is not an error of the list");
+}
+
+// spec: FRG-231, FRG-230
+#[test]
+fn frg_231_a_pipeline_without_readable_jobs_is_the_pipeline_alone_a_finished_one_has_a_duration_and_a_merge_request_has_its_sha() {
+    let b = bench();
+    let params = |id: &str| shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    // the jobs of a pipeline the token may not read (403): the pipeline alone
+    b.fake.fail("/pipelines/1/jobs", 403);
+    let alone = fresh(Gitlab.run(&b.cx(), &params("1"), None).unwrap());
+    assert!(alone.run.jobs.is_empty() && alone.run.status == ForgeCiState::Running);
+    // a finished pipeline: GitLab's own `duration`, else the time from its start to its last change (not recorded: built from the documented field names)
+    let done = json!({"id": 5, "sha": "94b36fa8ac4479da1a77d120a7ffad24d84077ee", "ref": "main", "status": "success", "source": "push", "created_at": "2026-12-14T10:00:00.000Z", "updated_at": "2026-12-14T10:01:40.000Z", "duration": 61, "web_url": "https://gitlab.example/labowner/forge-lab/-/pipelines/5"});
+    let derived = json!({"id": 6, "sha": "94b36fa8ac4479da1a77d120a7ffad24d84077ee", "ref": "main", "status": "failed", "source": "push", "created_at": "2026-12-14T10:00:00.000Z", "updated_at": "2026-12-14T10:01:40.000Z"});
+    for (id, body, want) in [("5", &done, Some(61)), ("6", &derived, Some(100))] {
+        b.fake.answer(&format!("/projects/labowner%2Fforge-lab/pipelines/{id}"), &body.to_string());
+        assert_eq!(fresh(Gitlab.run(&b.cx(), &params(id), None).unwrap()).run.duration_s, want, "{id}");
+    }
+    // a malformed id is refused without a request
+    let before = b.fake.total();
+    assert!(matches!(Gitlab.run(&b.cx(), &params("1/../2"), None), Err(ForgeError::Setup(_))));
+    assert_eq!(b.fake.total(), before);
+    // a merge request has the sha of its head, and a hostile one is none
+    let mrs = json!([{"iid": 1, "title": "a", "state": "opened", "sha": "ABCDEF0123456789", "source_branch": "a", "target_branch": "main"}, {"iid": 2, "title": "b", "state": "opened", "sha": "../x"}]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/merge_requests?state=opened&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true", &mrs.to_string());
+    let items = b.list(ForgeItemKind::Pull, 1).answer.items;
+    assert_eq!((items[0].head_sha.as_deref(), items[1].head_sha.as_deref()), (Some("abcdef0123456789"), None));
 }
 
 #[test]

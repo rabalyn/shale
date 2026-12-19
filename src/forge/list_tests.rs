@@ -184,7 +184,21 @@ fn frg_137_the_commits_view_shows_the_short_sha_subject_author_date_and_ci_chip_
 }
 
 fn branch_test_commit(id: &str) -> Item {
-    Item { id: id.into(), title: format!("Commit {id}"), state: ItemState::Unknown, labels: vec![], author: "tester".into(), assignees: vec![], updated: 0, comments: 0, ci: Ci::None, url: String::new(), head: String::new() }
+    Item {
+        id: id.into(),
+        title: format!("Commit {id}"),
+        state: ItemState::Unknown,
+        labels: vec![],
+        author: "tester".into(),
+        assignees: vec![],
+        updated: 0,
+        comments: 0,
+        ci: Ci::None,
+        url: String::new(),
+        head: String::new(),
+        sha: String::new(),
+        duration_s: None,
+    }
 }
 
 fn branch_test_page(key: ListKey, id: &str, next_page: Option<u32>) -> ForgeUpdate {
@@ -235,7 +249,7 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
     let topic = ListKey { r: r.clone(), filter: Filter { branch: Some("topic/fix-list".into()), ..Filter::default() }, page: 1 };
     assert_eq!(h.lists().last(), Some(&topic));
 
-    let old_detail = Detail { item: branch_test_commit("default-second"), body: String::new(), body_truncated: false, created: 0, milestone: String::new(), message: "Old commit detail".into(), checks: vec![] };
+    let old_detail = Detail { item: branch_test_commit("default-second"), body: String::new(), body_truncated: false, created: 0, milestone: String::new(), message: "Old commit detail".into(), checks: vec![], reactions: vec![] };
     h.extra.lock().unwrap().extend([
         branch_test_page(default_page, "default-late", None),
         ForgeUpdate::Item { key: ItemKey { r, id: "default-second".into() }, detail: Box::new(old_detail), comments: vec![], next_page: None, stale: false, fetched: 0 },
@@ -281,4 +295,38 @@ fn frg_133_a_page_that_has_not_come_says_loading_a_failed_one_says_why_and_try_a
     assert!(h.has("The forge did not answer: The forge said: no."), "the reason is shown in words, cleaned: {:?}", h.text);
     h.click("forge:retry");
     assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::List(_))).count(), 2, "try again asks again");
+}
+
+// spec: FRG-231
+#[test]
+fn frg_231_a_run_row_has_the_workflow_the_branch_the_event_the_state_and_how_long_it_took_and_a_running_one_has_no_duration() {
+    let mut h = H::demo(ItemKind::Run);
+    h.loaded();
+    for shown in ["build", "unused-deps", "main", "push", "pull_request", "schedule", "× failed", "● running", "✓ passed", "35s", "2m 55s", "4m 05s"] {
+        assert!(h.has(shown), "{shown}: {:?}", h.text);
+    }
+    assert!(!h.has("1m 45s"), "the run that is going on has no duration yet: {:?}", h.text);
+    // the filter box of a list of runs asks for a branch: Enter sends what was typed
+    h.click("forge:filter");
+    h.frame(vec![Event::Text("feature".into())]);
+    h.frame(vec![]);
+    h.frame(vec![key_down(Key::Enter)]);
+    h.frame(vec![]);
+    assert_eq!(h.lists().last().unwrap().filter.query, "feature", "the text is the branch asked for");
+}
+
+// spec: FRG-230
+#[test]
+fn frg_230_the_row_of_a_pull_request_takes_its_state_from_the_runs_or_its_checks_and_a_row_with_none_has_no_chip_and_says_it_is_not_loaded() {
+    let mut h = H::demo(ItemKind::Pull);
+    // a list that says nothing of CI, a head for each pull request, and the page of runs naming one of the heads
+    let key = ListKey { r: main_ref(ItemKind::Pull), filter: Filter::default(), page: 1 };
+    let row = |n: u32, ci: Ci| Item { id: (100 + n).to_string(), title: format!("Pull {n}"), state: ItemState::Open, ci, sha: format!("{n:07x}"), updated: FETCHED, ..Item::default() };
+    h.extra.lock().unwrap().push(ForgeUpdate::List { key, items: vec![row(1, Ci::None), row(2, Ci::None)], next_page: None, total: None, stale: false, fetched: FETCHED });
+    h.extra.lock().unwrap().push(ForgeUpdate::Runs { account: FORGEJO.into(), repo: MAIN_REPO.into(), items: vec![Item { id: "9".into(), sha: "0000001".into(), ci: Ci::Failed, ..Item::default() }] });
+    h.settle("the rows", |h| h.rect("forge:row:101").is_some() && h.has("× failed"));
+    assert_eq!(h.text.iter().filter(|t| *t == "× failed").count(), 1, "the row of the failed run's commit has the chip, the other none: {:?}", h.text);
+    // the other row is asked for its checks (the fake answers at once) after the runs came
+    h.settle("the checks", |h| h.commands().iter().any(|c| matches!(c, ForgeCommand::Checks { sha, .. } if sha == "0000002")));
+    assert!(!h.commands().iter().any(|c| matches!(c, ForgeCommand::Checks { sha, .. } if sha == "0000001")), "the row the runs know is not asked");
 }

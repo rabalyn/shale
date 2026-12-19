@@ -15,6 +15,7 @@ use crate::settings::rows_ui;
 use crate::settings::sink_fields::{field_anchor, rows_of, section_anchor};
 use crate::settings::SettingsTab;
 use crate::sinks::settings::{self, SinkSettings};
+use crate::sinks::shown::{shown, SHOWN_LINES};
 use crate::theme;
 use crate::vault_state::PublishSettings;
 use eframe::egui::{self, Ui};
@@ -23,9 +24,6 @@ use shale_source_protocol::{LineLevel, SinkChoose, SinkDecl, SinkLogin};
 
 /// The private note types that "all notes" can take in (SITE-056), as the page names them.
 const PRIVATE: [(&str, &str); 5] = [("email", "e-mails"), ("event", "events"), ("post", "posts"), ("chat", "chats"), ("person", "contacts")];
-
-/// The most lines of a result the page draws; the rest is counted (EXT-137 keeps up to 2000).
-const SHOWN_LINES: usize = 40;
 
 /// The fields of a `settings_schema` in the order they are drawn: the names of `order` first, then the rest by name.
 fn field_names(schema: &Value) -> Vec<String> {
@@ -276,10 +274,10 @@ impl ShaleApp {
                 self.start_sink_check(addon, &decl.id);
             }
             if ui.add_enabled(pushing.is_none() && ready, egui::Button::new("Dry run")).on_hover_text("Looks at what a push would do and changes nothing, there or here").clicked() {
-                self.start_sink_push(addon, &decl.id, true, None);
+                self.start_sink_push(addon, &decl.id, true, None, None);
             }
             if ui.add_enabled(pushing.is_none() && ready, egui::Button::new(decl.push_label.clone())).clicked() {
-                self.start_sink_push(addon, &decl.id, false, None);
+                self.sink_publish(addon, &decl.id, None);
             }
         });
         if let Some((step, dry)) = &pushing {
@@ -294,6 +292,7 @@ impl ShaleApp {
                 Err(why) => theme::problem(ui, format!("{at}: {why}")),
             };
         }
+        let mut overwrite: Option<Vec<String>> = None;
         if let Some(Finished { at, dry_run, result }) = self.addons_app.sinks.last.get(&key) {
             match result {
                 Err(why) => {
@@ -305,18 +304,32 @@ impl ShaleApp {
                     if !counts.is_empty() {
                         theme::hint(ui, counts.join(", "));
                     }
-                    for line in report.result.lines.iter().take(SHOWN_LINES) {
+                    let view = shown(&report.result.lines, SHOWN_LINES, !*dry_run);
+                    for line in view.lines {
                         let text = format!("{}{}", line.entry.as_ref().map(|e| format!("{e}: ")).unwrap_or_default(), line.text);
                         match line.level {
                             LineLevel::Error => theme::problem(ui, text),
                             _ => theme::hint(ui, text),
                         };
                     }
-                    if report.result.lines.len() > SHOWN_LINES {
-                        theme::hint(ui, format!("… and {} more lines", report.result.lines.len() - SHOWN_LINES));
+                    if let Some(rest) = view.rest {
+                        theme::hint(ui, rest);
+                    }
+                    // XWIKI-179: the pages the push could not write may be overwritten, on purpose, through the window; it looks at them again and lists only the refused
+                    let failed: Vec<String> = report.result.lines.iter().filter(|l| l.level == LineLevel::Error).filter_map(|l| l.entry.clone()).collect();
+                    if !*dry_run
+                        && !failed.is_empty()
+                        && pushing.is_none()
+                        && crate::extension::sink::review::offered(decl)
+                        && ui.button(format!("Overwrite in {}…", decl.name)).on_hover_text("Shows the pages the push refused, with what would change; nothing is ticked").clicked()
+                    {
+                        overwrite = Some(failed);
                     }
                 }
             }
+        }
+        if let Some(keys) = overwrite {
+            self.sink_overwrite_window(addon, &decl.id, keys);
         }
     }
 }

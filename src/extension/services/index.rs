@@ -395,7 +395,7 @@ mod tests {
         assert!(Index::load(&path).unwrap_err().to_string().contains("version 2"));
     }
 
-    // spec: FRG-010, EXT-314
+    // spec: EXT-314, FRG-010
     #[test]
     fn frg_010_an_account_that_is_taken_out_loses_its_items_and_its_token_and_a_late_batch_of_it_is_ignored() {
         let mut ix = Index::new();

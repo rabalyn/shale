@@ -85,7 +85,7 @@ fn chat_007_the_versions_of_a_server_come_back_and_a_dead_server_is_reported_in_
     handle.send(Command::ServerVersions { server: PretendServer::closed_address() });
     match handle.recv_timeout(WAIT) {
         Some(Event::Failed { command, message }) => {
-            assert_eq!(command, "server versions");
+            assert_eq!(command, AccountCommand::ServerVersions);
             assert!(!message.is_empty());
         }
         other => panic!("{other:?}"),

@@ -2,21 +2,30 @@
 //! into the Markdown Hugo builds. Links are resolved by the rules of the editor (`Vault::resolve`),
 //! a link to a note that is not published becomes its shown text, pictures are written with their
 //! width, the files a page names are collected for copying, and what would trip Hugo up (a lone
-//! `$`, a `{{<` that Hugo reads as a shortcode, a page-break div) is made safe.
+//! `$`, a `{{<` that Hugo reads as a shortcode, a page-break div) is made safe. Raw HTML needs two more things (SITE-103, SITE-104):
+//! a tag that is never closed is written as text (`html_raw`), and a link or picture in an HTML block, where Goldmark reads no
+//! Markdown, is written as HTML by the theme's shortcode (`html_form`).
 
 use super::anchor::{self, Anchor};
+use super::drawings;
+use super::html_addr;
+use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
 use super::slug::{encode_url, Layout};
-use super::svg;
-use crate::drawing::{self, ElementLink, Scene};
+use crate::drawing::ElementLink;
+use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
+use crate::markdown::html_raw::{self, Raw};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::{self, Outside};
 use crate::media::{media_kind, Kind};
-use crate::publish_rules::files::{active_content, file_allowed};
+use crate::publish_rules::files::{active_content, file_allowed, privacy_refusal};
 use crate::vault::{FileKind, Shown, Vault};
 use aws_lc_rs::digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+/// The edits of the links of a body (range and new text) and the ranges that are left as they are.
+type LinkEdits = (Vec<(Range<usize>, String)>, Vec<Range<usize>>);
 
 /// What a conversion reads: the vault, where the published notes live, and their page titles.
 pub struct Env<'a> {
@@ -49,6 +58,10 @@ pub struct State {
     anchors: HashMap<PathBuf, Vec<Anchor>>,
     /// the language of the page converted (the words of a callout without a title, SITE-086)
     pub lang: crate::thesis::Lang,
+    /// how many lines of the note as it is stored come before the text that is converted (its front matter), and the note as it is stored, when the
+    /// lines of that text may be those of the note (no note was written into it, no line added); `None` when they are not, so no warning names a
+    /// line. A line is named only when the stored note has the tag on it (SITE-103).
+    pub source: Option<(usize, String)>,
 }
 
 /// Where a vault file is copied to, below `static/`, and its URL (SITE-036 says `stable path`).
@@ -115,6 +128,8 @@ enum Target {
     Formula { url: String, svg: std::sync::Arc<crate::math::svg::FormulaSvg> },
     /// nothing that is written: the link becomes its text
     Plain,
+    /// a drawing that the privacy test holds back (SITE-108): the words for a file that is not available, never its name
+    Held,
     /// an off-vault file that does not resolve here (SITE-036): the name of the placeholder
     Missing { name: String },
 }
@@ -146,8 +161,8 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                     return Target::Plain;
                 }
                 // a file that a private note links counts as private, also when a published note links it too (ADDON-036)
-                if env.private_files.contains(&rel) {
-                    st.warnings.push(format!("{}: {} is not published: a private note links it", crate::vault::rel_to_string(from), l.target));
+                if let Some(why) = privacy_refusal(env.private_files, &rel) {
+                    st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
                 st.vault_media.insert(rel);
@@ -157,7 +172,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                 }
             }
             // an embedded drawing is a picture (SITE-037); a link to one is its text
-            Some(FileKind::Drawing) if l.embed && file_allowed(&rel) => drawing_target(env, st, from, &rel),
+            Some(FileKind::Drawing) if l.embed => drawing_target(env, st, from, &rel),
             _ => Target::Plain,
         },
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
@@ -188,7 +203,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
 /// its heading when it has one, or a web address; none for a note that is not published, does
 /// not exist or is ambiguous, which is then only its text. The address of a note is relative to the
 /// picture (`../../public/`), which has no way to know the path the site is served below (SITE-082).
-fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String> {
+pub(super) fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String> {
     match link {
         ElementLink::Url(u) => ["http://", "https://", "mailto:"].iter().any(|p| u.to_ascii_lowercase().starts_with(p)).then(|| u.clone()),
         ElementLink::Note { target, heading } => {
@@ -203,17 +218,19 @@ fn drawing_href(env: &Env, drawing: &Path, link: &ElementLink) -> Option<String>
 }
 
 /// The picture of the drawing `rel`, embedded by the note `from` (SITE-037): drawn once, written
-/// below `static/media/drawings/`. A drawing that cannot be read or is empty is a placeholder and a warning.
+/// below `static/media/drawings/`. A drawing that cannot be read or is empty is a placeholder and a warning. A drawing that does not pass the privacy
+/// test every file passes (`privacy_refusal`, SITE-108) is not read: the words for a file that is not available, and a warning.
 fn drawing_target(env: &Env, st: &mut State, from: &Path, rel: &Path) -> Target {
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(why) = privacy_refusal(env.private_files, rel) {
+        let w = format!("{}: the drawing {} is not published: {why}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(rel));
+        if !st.warnings.contains(&w) {
+            st.warnings.push(w);
+        }
+        return Target::Held;
+    }
     if !st.drawings.contains_key(rel) {
-        let drawn = Scene::read_file(&env.vault.abs(rel)).and_then(|scene| {
-            let size = svg::size(&scene).ok_or("it is empty")?;
-            let pictures = drawing::pictures::images(&scene, env.vault, rel);
-            let svg = svg::scene_svg(&scene, &pictures, &|link| drawing_href(env, rel, link)).ok_or("it is empty")?;
-            Ok((svg, size))
-        });
-        match drawn {
+        match drawings::draw(env, rel, &mut st.warnings) {
             Ok(d) => {
                 st.drawings.insert(rel.to_path_buf(), d);
             }
@@ -268,19 +285,38 @@ fn page_text(l: &LinkSpan, title: &str, by_alias: bool) -> String {
 
 /// An embed for the theme's render hook (SITE-034, SITE-035, SITE-037): the title tells it how the
 /// file is shown (`player=audio|video|pdf`, `drawing=WxH`) and how wide (`width=N`), separated by `;`.
-fn embed(alt: &str, url: &str, parts: &[String]) -> String {
+pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
+    // (a line break in the alt text of a diagram is a character reference, so no line of it can start a block)
+    let alt = alt.replace('\n', "&#10;");
     if parts.is_empty() {
-        format!("![{}]({url})", escape(alt))
+        format!("![{}]({url})", escape(&alt))
     } else {
-        format!("![{}]({url} \"shale:{}\")", escape(alt), parts.join(";"))
+        format!("![{}]({url} \"shale:{}\")", escape(&alt), parts.join(";"))
     }
 }
 
-/// The Markdown that stands for one link.
-fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> String {
+/// The title of a link to a published person note (PPL-019, PPL-020): `shale:person=<light>,<dark>`, and `;group=<light>,<dark>`
+/// for a person with a group colour too, for the theme's partial `shale-link.html`, which turns it into the class `shale-person` and its custom
+/// properties. Only the hex forms Shale computes (`people::colour`) are written, never a word of the note; empty for a note with
+/// no colour. A link the export writes as plain text never gets here.
+fn person_title(note: &Path) -> String {
+    use crate::people::colour::{self, Shape};
+    let c = colour::of_path(note);
+    let (Some(light), Some(dark)) = (c.site_light_hex(), c.site_dark_hex()) else { return String::new() };
+    let group = match c.shape() {
+        Shape::Split { group, .. } => format!(";group={},{}", group.paper_hex(), group.site_dark_hex()),
+        _ => String::new(),
+    };
+    format!("shale:person={light},{dark}{group}")
+}
+
+/// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
+fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
+    // (an alt text that is only the path of a note or file that is not published goes, SITE-107)
+    let alt = if html_addr::unpublished_path(env, from, &alt) { String::new() } else { alt };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
-    let label = |s: &str| if l.markdown_style { s.to_string() } else { escape(s) };
+    let markdown = l.markdown_style;
     match resolve_target(env, st, from, l) {
         Target::Page { note, url } => {
             let anchors = st.anchors.entry(note.clone()).or_insert_with(|| anchor::anchors(&crate::markdown::export_prep::note_text_quiet(env.vault, &note)));
@@ -288,11 +324,11 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             let dest = id.map_or(url.clone(), |id| format!("{url}#{}", encode_url(&id)));
             let title = env.titles.get(&note).cloned().unwrap_or_default();
             if note != from {
-                st.edges.insert((from.to_path_buf(), note));
+                st.edges.insert((from.to_path_buf(), note.clone()));
             }
             st.links += 1;
             let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
-            format!("[{}]({dest})", label(&text))
+            Piece::Link { dest, text, markdown, mark: person_title(&note) }
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
             let player = match kind {
@@ -307,17 +343,17 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             let height = ask.height.filter(|_| kind == Kind::Pdf || (kind != Kind::Audio && width.is_some())).map(|h| h as u32);
             let page = ask.page.filter(|_| kind == Kind::Pdf);
             let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).chain(height.map(|h| format!("height={h}"))).chain(page.map(|p| format!("page={p}"))).collect();
-            embed(&alt, &url, &parts)
+            Piece::Embed { alt, url, parts }
         }
         Target::Formula { url, svg } => {
             // the picture of the formula, its alt text the TeX; in a line it sits on the baseline (the descent), alone it is a block (SITE-084)
             let em = |v: f32| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
-            let parts = [format!("formula={}x{}", em(svg.descent), em(svg.height.max(svg.descent))), format!("place={}", if in_line { "inline" } else { "block" })];
-            embed(&if alt.is_empty() { svg.tex.clone() } else { alt }, &url, &parts)
+            let parts = vec![format!("formula={}x{}", em(svg.descent), em(svg.height.max(svg.descent))), format!("place={}", if in_line { "inline" } else { "block" })];
+            Piece::Embed { alt: if alt.is_empty() { svg.tex.clone() } else { alt }, url, parts }
         }
         Target::Drawing { url, size: (w, h) } => {
             let parts: Vec<String> = [format!("drawing={w}x{h}")].into_iter().chain(width.map(|w| format!("width={w}"))).collect();
-            embed(&alt, &url, &parts)
+            Piece::Embed { alt, url, parts }
         }
         Target::File { url, name, .. } => {
             st.links += 1;
@@ -330,25 +366,44 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             } else {
                 l.alias.clone().unwrap_or(name)
             };
-            format!("[{}]({url})", label(&text))
+            Piece::Link { dest: url, text, markdown, mark: String::new() }
         }
         Target::Missing { name } => {
             st.plain += 1;
-            format!("*(media not available: {})*", escape(&name))
+            Piece::Missing { name }
+        }
+        Target::Held => {
+            st.plain += 1;
+            Piece::Text { text: if alt.is_empty() { FILE_NOT_AVAILABLE.to_string() } else { alt }, markdown }
         }
         Target::Plain => {
             st.plain += 1;
-            let shown = if l.embed {
+            // an embed that is not written, with no words of the author's own, never shows its target: it could be the name and folder of a note that is not published (SITE-106)
+            let text = if l.embed {
                 if alt.is_empty() {
-                    l.target.clone()
+                    (if markdown::transclusion::names_a_note(&l.target) { NOT_AVAILABLE } else { FILE_NOT_AVAILABLE }).to_string()
                 } else {
                     alt
                 }
             } else {
                 l.display()
             };
-            label(&shown)
+            Piece::Text { text, markdown }
         }
+    }
+}
+
+/// The address on the site of the note or file that an address of a raw HTML tag names (SITE-107): the one a Markdown link to it gets, a path from the root of the
+/// site (`/media/files/a.png`, `/other/#head`). `None` for what is not published, is missing or is ambiguous. What the check says on the way is dropped, as it names
+/// the address.
+pub(super) fn site_address(env: &Env, st: &mut State, from: &Path, target: &str, heading: Option<&str>) -> Option<String> {
+    let link = LinkSpan { range: 0..0, target_range: 0..0, target: target.to_string(), heading: heading.filter(|h| !h.is_empty()).map(str::to_string), alias: None, embed: false, markdown_style: false, title: None };
+    let before = st.warnings.len();
+    let piece = render_link(env, st, from, &link, false);
+    st.warnings.truncate(before);
+    match piece {
+        Piece::Link { dest, .. } => Some(dest),
+        _ => None,
     }
 }
 
@@ -365,7 +420,8 @@ pub fn flatten_links(env: &Env, from: &Path, value: &str) -> String {
         };
         out.replace_range(l.range.clone(), &text);
     }
-    out
+    // (a tag with an address that is not a web address would be shown as characters, with the address in it: SITE-107)
+    html_addr::without_address_tags(&out)
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -373,8 +429,9 @@ fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
 }
 
 /// `$` outside code, math and links that Hugo would take for the start of math (SITE-028): only
-/// what Shale reads as math (EDIT-046) is math, so `costs $5 and $10` gets `\$`.
-fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>, String)>) {
+/// what Shale reads as math (EDIT-046) is math, so `costs $5 and $10` gets `\$`. Not in raw HTML (an HTML block, a tag, the text
+/// of a `<script>`): Goldmark reads no math there, so a backslash would show (SITE-104).
+fn dollar_edits(body: &str, keep: &[Range<usize>], raw: &Raw, edits: &mut Vec<(Range<usize>, String)>) {
     let fenced = markdown::fenced_code_lines(body);
     for (li, (off, line)) in markdown::lines_with_offsets(body).into_iter().enumerate() {
         if fenced.get(li).copied().unwrap_or(false) || !line.contains('$') {
@@ -384,7 +441,7 @@ fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>
         for (i, _) in line.match_indices('$') {
             let at = off + i;
             let escaped = i > 0 && line.as_bytes()[i - 1] == b'\\';
-            if !escaped && !code.iter().chain(keep).any(|r| r.contains(&at)) {
+            if !escaped && !code.iter().chain(keep).any(|r| r.contains(&at)) && !raw.is_raw(at) {
                 edits.push((at..at + 1, "\\$".into()));
             }
         }
@@ -393,7 +450,7 @@ fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>
 
 /// Hugo reads `{{< … >}}` and `{{% … %}}` in a page as a shortcode, and fails the build on one it does
 /// not know: written as Hugo's own escape, `{{</* … */>}}`, a note shows the text as it wrote it.
-fn neutralize_shortcodes(text: &str) -> String {
+pub(super) fn neutralize_shortcodes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = ["{{<", "{{%"].iter().filter_map(|o| rest.find(o)).min() {
@@ -420,11 +477,10 @@ fn neutralize_shortcodes(text: &str) -> String {
 
 /// The `mermaid` blocks of `body` that Shale can draw, as edits (MERM-014): the block becomes an image of its SVG file
 /// (written below `media/diagrams/`) with the code as its alt text, so the page needs no script. A block that cannot be
-/// drawn stays the code block and the summary says why. The ranges of the blocks that are drawn are given back, so no other
-/// edit touches them.
-fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>) -> Vec<Range<usize>> {
+/// drawn stays the code block and the summary says why. What stands in its place is a marker of `late`: the picture is written
+/// when it is known whether the place is an HTML block (SITE-104), and no other edit touches it.
+fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>, late: &mut Late) {
     let texts: Vec<&str> = lines.iter().map(|l| l.1).collect();
-    let mut drawn = Vec::new();
     for fence in crate::syntax::fences(&texts).into_iter().filter(|f| f.lang == "mermaid" && f.closed) {
         let code: Vec<&str> = texts[fence.open + 1..fence.end - 1].to_vec();
         let text = code.join("\n");
@@ -438,33 +494,46 @@ fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &m
         let name = crate::mermaid::export::file_name(&text);
         let size = (list.width.ceil().max(1.0) as u32, list.height.ceil().max(1.0) as u32);
         st.diagrams.entry(name.clone()).or_insert_with(|| (crate::mermaid::svg::write(&list), size));
-        // the alt text is the code, a line break written as a character reference so no line of it can start a block
-        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("&#10;");
+        // the alt text is the code (a line break is a character reference in Markdown, so no line of it can start a block)
+        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("\n");
         let range = lines[fence.open].0..lines[fence.end - 1].0 + lines[fence.end - 1].1.len();
         let url = format!("/{}", encode_url(&diagram_path(&name)));
-        edits.push((range.clone(), embed(&alt, &url, &[format!("diagram={}x{}", size.0, size.1)])));
-        drawn.push(range);
+        edits.push((range, late.embed(Piece::Embed { alt, url, parts: vec![format!("diagram={}x{}", size.0, size.1)] })));
     }
-    drawn
 }
 
-/// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
-pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
-    let expanded = super::callout::expand(body, st.lang);
-    let body = expanded.as_str();
-    let math = markdown::find_math(body);
+/// Apply `edits` to `text`: they do not overlap; two that start at the same place are applied so that the one with the longer range comes second.
+fn apply(text: &str, edits: &mut [(Range<usize>, String)]) -> String {
+    edits.sort_by_key(|e| (e.0.start, e.0.end));
+    let mut out = text.to_string();
+    for (range, with) in edits.iter().rev() {
+        out.replace_range(range.clone(), with);
+    }
+    out
+}
+
+/// Where a place of the text after `edits` (sorted, as [`apply`] leaves them) was in the text before: `None` inside what an edit wrote.
+fn before_edits(edits: &[(Range<usize>, String)], now: usize) -> Option<usize> {
+    let mut delta: isize = 0;
+    for (range, with) in edits {
+        let start = (range.start as isize + delta) as usize;
+        if now < start {
+            break;
+        }
+        if now < start + with.len() {
+            return None;
+        }
+        delta += with.len() as isize - range.len() as isize;
+    }
+    Some((now as isize - delta) as usize)
+}
+
+/// The first edits of a text, the ones that change its lines (a page break, the blank lines around an aligned block, a diagram): the
+/// text they make, which is what Goldmark reads, up to the links.
+fn structure(st: &mut State, from: &Path, body: &str, late: &mut Late) -> (String, Vec<(Range<usize>, String)>) {
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    let mut keep: Vec<Range<usize>> = math.iter().map(|m| m.range.clone()).collect();
-    keep.extend(diagram_edits(st, from, &lines, &mut edits));
-    for l in markdown::find_links(body) {
-        if math.iter().any(|m| overlaps(&m.range, &l.range)) {
-            continue;
-        }
-        let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
-        edits.push((l.range.clone(), render_link(env, st, from, &l, in_line)));
-        keep.push(l.range);
-    }
+    diagram_edits(st, from, &lines, &mut edits, late);
     // a page break leaves no trace (SITE-031)
     for i in markdown::page_break_lines(body) {
         edits.push((lines[i].0..lines[i].0 + lines[i].1.len(), String::new()));
@@ -474,11 +543,138 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
         edits.push((lines[b.open].0 + lines[b.open].1.len()..lines[b.open].0 + lines[b.open].1.len(), "\n".into()));
         edits.push((lines[b.close].0..lines[b.close].0, "\n".into()));
     }
-    dollar_edits(body, &keep, &mut edits);
-    edits.sort_by_key(|e| std::cmp::Reverse((e.0.start, e.0.end)));
-    let mut out = body.to_string();
-    for (range, text) in edits {
-        out.replace_range(range, &text);
+    let text = apply(body, &mut edits);
+    (text, edits)
+}
+
+/// The openers that were written as text (SITE-103), said in `st.warnings`: the note, the tag by its name and, when the line is known, its line. Never
+/// a word of the note. At most five are named; the rest are counted.
+fn warn_unclosed(st: &mut State, from: &Path, found: &html_raw::Fixed, line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {
+    let (comments, others): (Vec<&html_raw::Problem>, Vec<&html_raw::Problem>) = found.problems.iter().partition(|p| p.tag == "<!--");
+    say_openers(st, from, &others, line_of);
+    // (an opener `<!--` that is never closed was said already, when the comments of the note were read (EDIT-317): once is enough; one that only Goldmark takes for one is said here)
+    let who = format!("“{}”, line ", crate::vault::rel_to_string(from));
+    if !st.warnings.iter().any(|w| w.starts_with(&who) && w.contains("“<!--” is never closed")) {
+        say_openers(st, from, &comments, line_of);
     }
-    neutralize_shortcodes(&out)
+}
+
+fn say_openers(st: &mut State, from: &Path, found: &[&html_raw::Problem], line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {
+    let note = crate::vault::rel_to_string(from);
+    for p in found.iter().take(5) {
+        let at = line_of(p).map_or(String::new(), |n| format!(" in line {n}"));
+        st.warnings.push(format!("{note}: {}{at} is never closed and would hide the text below it; it is published as text, not as a tag", p.tag));
+    }
+    if found.len() > 5 {
+        st.warnings.push(format!("{note}: {} more tags that are never closed are published as text", found.len() - 5));
+    }
+}
+
+/// The links of `body` as edits: a link in a paragraph is Markdown, one in an HTML block is HTML, of one in a tag or in the text of a
+/// `<script>` only the words stay (SITE-104). The ranges of the links are given back, so no `$` of them is changed.
+fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, math: &[Range<usize>], late: &mut Late) -> LinkEdits {
+    let (mut edits, mut kept) = (Vec::new(), Vec::new());
+    for l in markdown::find_links(body) {
+        if math.iter().any(|m| overlaps(m, &l.range)) {
+            continue;
+        }
+        // a picture tag whose address `html_addr` wrote already (`<img src=pic.png>`, which is no link until its address is in quotes): it is done
+        if late.marks(&body[l.range.clone()]) {
+            kept.push(l.range);
+            continue;
+        }
+        let tag = body[l.range.clone()].starts_with('<').then(|| &body[l.range.clone()]);
+        let form = form_at(raw, l.range.start, tag.is_some());
+        if form == Form::Words {
+            edits.push((l.range.clone(), late.clean(html_text(&words_of(env, from, &l)))));
+        } else if form != Form::Leave {
+            let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
+            let piece = render_link(env, st, from, &l, in_line);
+            let written = if form == Form::Html {
+                match piece.html(tag.map(|t| own_attrs(env, from, t)).as_ref()) {
+                    Html::Text(text) => late.clean(text),
+                    Html::Short(code) => late.done(code),
+                }
+            } else {
+                late.clean(piece.markdown())
+            };
+            edits.push((l.range.clone(), written));
+        }
+        kept.push(l.range);
+    }
+    (edits, kept)
+}
+
+/// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter). Goldmark reads no Markdown in an HTML
+/// block and a browser reads the rest of a page as the content of a tag it never sees closed (SITE-103, SITE-104), so: the lines
+/// are settled first (callouts, page breaks, aligned blocks, diagrams); then every opener that is never closed is written as text; then
+/// the HTML blocks of that text are found, and a link or picture in one is written as HTML (the shortcode `shale-html` of the theme),
+/// elsewhere as Markdown.
+pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
+    let expanded = super::callout::expand(body, st.lang);
+    let mut late = Late::new(&expanded);
+    let (laid, settled) = structure(st, from, &expanded, &mut late);
+    let spans = |t: &str| -> Vec<Range<usize>> { markdown::find_math(t).iter().map(|m| m.range.clone()).collect() };
+    let fixed = html_raw::fix_unclosed(&laid, &spans(&laid));
+    // (the lines of the note are known when no callout and no note was written into the text, not inside a text that an edit wrote, and when
+    // the stored note has the tag on that line)
+    let known = (expanded == body).then(|| st.source.clone()).flatten();
+    // the line of the note of a place in the text that the edits made, when the stored note has `needle` on it
+    let note_line = |at: usize, needle: &str| {
+        let (base, stored) = known.as_ref()?;
+        let old = before_edits(&settled, at)?.min(body.len());
+        let n = base + body[..old].matches('\n').count() + 1;
+        stored.lines().nth(n - 1).filter(|line| line.to_ascii_lowercase().contains(needle)).map(|_| n)
+    };
+    let line_of = |p: &html_raw::Problem| note_line(p.at, &p.tag.trim_end_matches('>').to_ascii_lowercase());
+    warn_unclosed(st, from, &fixed, &line_of);
+    let clean = fixed.text;
+    // (every line of `clean` is a line of `laid`, so a place of the one is a place of the other by its line)
+    let held_line = |at: usize, needle: &str| note_line(line_start(&laid, clean[..at].matches('\n').count()), needle);
+    let math = spans(&clean);
+    let raw = html_raw::analyse(&clean, &math);
+    let mut addresses = html_addr::clean(env, st, from, &clean, &raw, &mut late, &held_line);
+    // an address that was rewritten or taken out is read again: the places have moved
+    let (text, math, raw) = if addresses.is_empty() {
+        (clean, math, raw)
+    } else {
+        let text = apply(&clean, &mut addresses);
+        let math = spans(&text);
+        let raw = html_raw::analyse(&text, &math);
+        (text, math, raw)
+    };
+    late.resolve(&text, &|at| raw.block_at(at).is_some());
+    let (mut edits, mut keep) = link_edits(env, st, from, &text, &raw, &math, &mut late);
+    keep.extend(math);
+    dollar_edits(&text, &keep, &raw, &mut edits);
+    late.assemble(&apply(&text, &mut edits))
+}
+
+/// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-107).
+fn own_attrs(env: &Env, from: &Path, tag: &str) -> super::html_form::ImgAttrs {
+    let mut a = img_attrs(tag);
+    for text in [&mut a.alt, &mut a.title] {
+        *text = text.take().filter(|t| !html_addr::unpublished_path(env, from, t));
+    }
+    a
+}
+
+/// The words of a link where nothing can be a link (in a tag, a script): its text as typed, and for an embed with no words of its own of a note or file that the site
+/// does not publish the neutral ones, as in a paragraph (SITE-106).
+fn words_of(env: &Env, from: &Path, l: &LinkSpan) -> String {
+    let shown = |rel: &PathBuf| env.layout.notes.contains_key(rel) || (!env.vault.notes.contains_key(rel) && privacy_refusal(env.private_files, rel).is_none());
+    if !l.embed || l.alias.is_some() || env.vault.resolve(&l.target, Some(from)).as_ref().is_some_and(shown) {
+        return l.display();
+    }
+    let neutral = if markdown::transclusion::names_a_note(&l.target) { NOT_AVAILABLE } else { FILE_NOT_AVAILABLE };
+    neutral.to_string()
+}
+
+/// Where line `k` (counted from 0) of `text` starts.
+fn line_start(text: &str, k: usize) -> usize {
+    if k == 0 {
+        0
+    } else {
+        text.match_indices('\n').nth(k - 1).map_or(text.len(), |(i, _)| i + 1)
+    }
 }

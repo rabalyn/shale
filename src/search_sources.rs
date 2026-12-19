@@ -97,17 +97,18 @@ pub trait AddonSearch: Send + Sync {
     }
 }
 
-/// The revision of the add-on results in search (FRG-202).
-static HIT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many times the hits of an add-on changed for a text that may have been searched already (its snapshot, or its server search that fills in below its local hits, FRG-202).
+static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// An add-on's results changed. Search refreshes the current query when its local snapshot changes or its server answers.
-pub fn hits_changed() {
-    HIT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// An add-on's hits changed for a text that may have been searched already (its local snapshot was made again or taken away, or its server search answered late): the lists
+/// are made again for the text they show (the state of the data they read moved, [`late_hits`]).
+pub fn late_hits_arrived() {
+    LATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The number of times [`hits_changed`] was called: part of the state a list of hits is made for.
-pub fn hit_revision() -> u64 {
-    HIT_REVISION.load(std::sync::atomic::Ordering::Relaxed)
+/// The number of times [`late_hits_arrived`] was called: part of the state a list of hits is made for.
+pub fn late_hits() -> u64 {
+    LATE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// How many drawn texts are remembered: more than the views one window draws in a frame.
@@ -1264,13 +1265,13 @@ mod tests {
         assert!(unregister_live(&key));
     }
 
-    // spec: FRG-202, EXT-318
+    // spec: EXT-318, FRG-202
     #[test]
     fn frg_202_hits_that_come_late_move_the_state_a_list_is_made_for() {
-        let before = hit_revision();
-        hits_changed();
-        hits_changed();
-        assert!(hit_revision() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
+        let before = late_hits();
+        late_hits_arrived();
+        late_hits_arrived();
+        assert!(late_hits() >= before + 2, "the picker and the sidebar search put it in the state their lists are made for (`search_all::Ctx::stamp`)");
     }
 
     // spec: FRG-202

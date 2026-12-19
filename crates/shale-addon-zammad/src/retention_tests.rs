@@ -476,3 +476,26 @@ fn zam_048_the_pairs_name_the_people_as_text_and_the_add_on_sends_no_link() {
     assert!(names.contains(&"Julia Agent") && names.contains(&"Max Mustermann"), "the names are replaced as text: {names:?}");
     assert!(r.replace_pairs.iter().all(|p| !p[0].contains('|') && !p[0].contains("addons/")), "the host turns the links it wrote into their labels before the pairs apply (EXT-117)");
 }
+
+// spec: EXT-410
+#[test]
+fn ext_410_a_cancelled_retention_stops_at_the_next_note_and_keeps_what_it_retired_and_recorded() {
+    let (mut host, dir) = synced();
+    host.add_note("Work", 9, "2026-02-01T00:00:00.000Z", &["all"]);
+    // the host leaves the vault after the first note was retired: `tasks/cancel` is there before the second
+    host.cancel_after = Some(("vault/retire".into(), 1));
+    let s = settings();
+    let done = prune(&mut host, dir.path(), &job(&s, &PruneAction::Delete)).unwrap();
+    assert_eq!(done, Pruned { retired: 1, first_error: Some(CANCELLED.to_string()) });
+    assert_eq!(host.retired.len(), 1, "the second old note was not asked for");
+    assert_eq!(host.retired[0].id, "7");
+    let state = path_of(dir.path(), "Work", VAULT);
+    assert_eq!(Retired::load(&retired_path(&state)).ids.into_iter().collect::<Vec<_>>(), [7], "what was retired stays recorded");
+    assert_eq!(PeopleStore::load(&people_path(&state)).tickets.keys().collect::<Vec<_>>(), ["8"], "and the people of that ticket are gone, as after any run");
+    // the next cleanup goes on with the note that was left
+    host.cancel_after = None;
+    host.cancelled = false;
+    let again = prune(&mut host, dir.path(), &job(&s, &PruneAction::Delete)).unwrap();
+    assert_eq!((again.retired, again.first_error), (1, None));
+    assert_eq!(host.retired.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["7", "9"]);
+}

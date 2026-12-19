@@ -160,13 +160,40 @@ impl ShaleApp {
         }
     }
 
+    /// The notice of a post that an earlier run kept (SOC-085): nothing opens by itself; "Continue writing" puts it into a box in a Feeds tab of its
+    /// account (this tab when it is one), "Discard" removes it.
+    pub(crate) fn paint_kept_post_notice(&mut self, ctx: &Context) {
+        let accounts = self.cfg.social_accounts.clone();
+        match crate::social::draft_keep_ui::notice(ctx, &mut self.social, &accounts) {
+            Some(crate::social::draft_keep_ui::Act::Continue) => self.continue_kept_post(ctx),
+            Some(crate::social::draft_keep_ui::Act::Discard) => self.social.discard_kept(),
+            None => {}
+        }
+    }
+
+    /// Put the kept post into a box in a Feeds tab of its account: the active tab when it shows that account, else a new tab.
+    fn continue_kept_post(&mut self, ctx: &Context) {
+        let Some((account, feed)) = self.social.kept.as_ref().map(|k| (k.saved.account.clone(), k.saved.feed.clone())) else { return };
+        let Some(entry) = self.cfg.social_accounts.iter().find(|e| e.account.id == account).cloned() else { return };
+        let here = self.tabbar.tabs.get(self.tabbar.active).and_then(|t| t.view.feed()).is_some_and(|f| f.account == account);
+        if !here {
+            self.open_feed(FeedRef::new(account, feed), true);
+        }
+        // only a tab that really shows a feed of the account takes the box; else the post stays, with its notice
+        let shown = self.tabbar.tabs.get(self.tabbar.active).filter(|t| t.view.feed().is_some_and(|f| f.account == entry.account.id)).map(|t| t.id);
+        match shown {
+            Some(tab) => self.social.continue_kept(ctx, &entry, tab),
+            None => self.toast("The post could not be put into a Feeds tab. It is still kept: try again"),
+        }
+    }
+
     /// The feeds of the open Feeds tabs, in tab order (for the state file).
     pub fn open_feed_refs(&self) -> Vec<FeedRef> {
         self.all_tabs().filter_map(|t| t.view.feed().map(|f| f.feed_only())).filter(|f| !f.feed.is_empty()).collect()
     }
 
     pub fn open_social_accounts(&mut self) {
-        self.modal = Some(Modal::social(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)));
+        self.open_modal(Modal::social(crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy)));
     }
 
     /// Every frame: collect finished jobs, show their messages, and open the Import dialog for
@@ -175,6 +202,11 @@ impl ShaleApp {
         if self.social.poll() {
             ctx.request_repaint();
         }
+        // a box whose account or tab is gone is parked as a kept post, before it is written (SOC-085, #1511, #1525)
+        let tabs: Vec<u64> = self.all_tabs().map(|t| t.id).collect();
+        self.social.park_lost(&self.cfg.social_accounts, &tabs, crate::scheduler::now());
+        // the post that is being written is kept on disk (SOC-085); a failure is told once
+        self.social.keep_tick(&self.cfg.social_accounts, crate::scheduler::now());
         for m in std::mem::take(&mut self.social.messages) {
             self.toast(m);
         }
@@ -193,7 +225,7 @@ impl ShaleApp {
                     None => {
                         let mut d = crate::social::accounts_ui::SocialDialog::new().with_busy(&self.busy);
                         d.start_edit(&a);
-                        self.modal = Some(Modal::social(d));
+                        self.open_modal(Modal::social(d));
                     }
                 }
             }

@@ -11,6 +11,7 @@ use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::{json, Value};
 use shale_source_protocol::{FileRequest, HttpRequest};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
@@ -495,4 +496,173 @@ fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_t
     let left = std::fs::read_dir(&*scratch).unwrap().flatten().count();
     assert_eq!(left, 0, "the folder of the write is removed");
     assert!(dir.join("addons").is_dir());
+}
+
+/// A source of files that counts how often it was asked.
+#[derive(Default)]
+struct Counting(Mutex<usize>);
+
+impl Fetch for Counting {
+    fn fetch(&self, _request: &HttpRequest, _max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        *self.0.lock().unwrap() += 1;
+        Ok(Some(b"file bytes".to_vec()))
+    }
+}
+
+/// Every file below `dir`, sorted.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let (mut all, mut stack) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            match e.file_type().unwrap().is_dir() {
+                true => stack.push(e.path()),
+                false => all.push(e.path()),
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+// spec: DATA-034, EXT-289, EXT-118
+#[test]
+fn data_034_the_writer_refuses_a_note_whose_text_failed_to_read_and_writes_it_when_it_reads_again() {
+    let (mut v, dir) = vault("read-failed");
+    let counting = Arc::new(Counting::default());
+    let propose = layout_propose(Some(counting.clone() as Arc<dyn Fetch>));
+    propose.set_grant(grant());
+    let ledger = Arc::new(super::ledger::Ledger::open(&dir.join("local").join("addon-ledger").join("zammad.jsonl")));
+    propose.set_ledger(Arc::clone(&ledger));
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    let good = std::fs::read_to_string(dir.join(path)).unwrap();
+    // the person (or another program) changes the note to a text that Shale's reading fails on
+    let bad = format!("{good}\n{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(dir.join(path), &bad).unwrap();
+    v.rescan();
+    assert!(v.read_failed(path), "the vault knows the text failed");
+    let before = files_below(&dir.join("addons"));
+    assert!(!before.is_empty());
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("error in Shale")), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(path)).unwrap(), bad, "the bytes are the same");
+    assert_eq!(files_below(&dir.join("addons")), before, "no conflict copy and no file was placed");
+    assert_eq!(*counting.0.lock().unwrap(), 0, "nothing was downloaded for it");
+    assert_eq!(ledger.entries().len(), 1, "the proposal stays in the ledger");
+    // the file changes to a text that reads: the same proposal is written
+    std::fs::write(dir.join(path), &good).unwrap();
+    v.rescan();
+    propose.propose(&params_with_file(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
+    // the note is written: its entry goes, also though the same proposal was refused earlier in the run (EXT-289 (b))
+    assert_eq!(ledger.entries().len(), 0, "the written note leaves the ledger");
+}
+
+/// A source of files during whose download another program saves a note: the file and the text it gets.
+struct SavesMeanwhile {
+    asked: Counting,
+    note: PathBuf,
+    text: String,
+}
+
+impl Fetch for SavesMeanwhile {
+    fn fetch(&self, request: &HttpRequest, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        std::fs::write(&self.note, &self.text).unwrap();
+        self.asked.fetch(request, max_bytes)
+    }
+}
+
+// spec: DATA-034, EXT-097, EXT-289
+#[test]
+fn data_034_a_note_that_gets_a_text_that_failed_to_read_during_the_download_is_refused_under_the_lock() {
+    let (mut v, dir) = vault("read-failed-meanwhile");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    let note = dir.join(path);
+    let good = std::fs::read_to_string(&note).unwrap();
+    // Shale's reading failed on this text before, so the vault knows it; now the note holds a text that reads
+    let bad = format!("{good}\n{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(&note, &bad).unwrap();
+    v.rescan();
+    assert!(v.read_failed(path));
+    std::fs::write(&note, &good).unwrap();
+    v.rescan();
+    assert!(!v.read_failed(path));
+    let before = files_below(&dir.join("addons"));
+    // the same ticket changed and has a file: while it is downloaded, the failing text comes back
+    let source = Arc::new(SavesMeanwhile { asked: Counting::default(), note: note.clone(), text: bad.clone() });
+    let propose = layout_propose(Some(source.clone() as Arc<dyn Fetch>));
+    propose.set_grant(grant());
+    let ledger = Arc::new(super::ledger::Ledger::open(&dir.join("local").join("addon-ledger").join("zammad.jsonl")));
+    propose.set_ledger(Arc::clone(&ledger));
+    let mut again = item(1, "Ticket 1");
+    again.sections[0].body.text = "Fixed.".into();
+    again.files = vec![file_request(1)];
+    propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
+    // the break: in `layout_note::write::commit` take out `refuse_failed`: the note is merged and written over, and the file is placed
+    let (out, _) = frames(&propose, &mut v);
+    assert_eq!(*source.asked.0.lock().unwrap(), 1, "the note read well before the download, so the file was fetched");
+    assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("error in Shale")), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), bad, "the bytes are the same");
+    assert_eq!(files_below(&dir.join("addons")), before, "no conflict copy and no file was placed");
+    assert_eq!(ledger.entries().len(), 1, "the proposal stays in the ledger");
+}
+
+// spec: EXT-099, EXT-098, DATA-026
+#[test]
+fn data_026_a_layout_note_that_starts_with_a_byte_order_mark_is_found_by_its_identity_updated_and_keeps_its_mark() {
+    let (mut v, dir) = vault("mark");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path: old, .. } = &out[0] else { panic!("{out:?}") };
+    let text = std::fs::read_to_string(dir.join(old)).unwrap();
+    std::fs::write(dir.join(old), format!("\u{feff}{text}")).unwrap();
+    let mut again = item(1, "Ticket 1");
+    again.sections[0].body.text = "Fixed.".into();
+    propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
+    // the break: in `layout_note::write::locate` read the note with `fsutil::read_to_string` instead of `read_note_file`: `carries` finds no identity behind the mark, the note is forgotten (the rescan finds it again, `find::read_head` strips the mark, but `locate` rejects it again) and a second note is made
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::Changed, .. }] = &out[..] else { panic!("the same note, changed: {out:?}") };
+    assert_eq!(path, old);
+    let bytes = std::fs::read(dir.join(old)).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    let now = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(now.starts_with("---\n") && now.contains("Fixed."), "{now}");
+    let notes = std::fs::read_dir(dir.join(old).parent().unwrap()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".md")).count();
+    assert_eq!(notes, 1, "not doubled");
+}
+
+// spec: SYNC-145, EXT-118
+#[test]
+fn sync_145_a_note_whose_folder_was_renamed_while_the_writer_waited_for_the_lock_is_written_at_the_new_place_and_nothing_at_the_old_one() {
+    let (mut v, dir) = vault("moved-while-waiting");
+    let gate = Arc::new(Gate::default());
+    let (tree, folders) = (TreeLock::default(), AccountFolders::new("Zammad"));
+    let propose = Propose::with_tree("zammad", Arc::clone(&folders), vec![zammad_layout()], Some(gate.clone() as Arc<dyn Fetch>), 1_000_000, tree.clone()).unwrap();
+    propose.set_grant(grant());
+    let held = tree.hold();
+    propose.propose(&params_with_file(1)).unwrap();
+    propose.pump(&mut v, "addons");
+    assert!(gate.entered(1, LIMIT), "the download runs without the lock, with the folder as it was worked out");
+    // two answers: the note is worked out again after the move, and its file is asked for again
+    gate.release(2);
+    assert!(propose.wait_for_the_lock_or_a_note(LIMIT), "the writer waits for the lock that is held elsewhere");
+    // the person (or a move of the source folders) renames the folder of the account while the writer waits, and says so
+    folders.set(std::collections::HashMap::from([("Work".to_string(), "Tickets".to_string())]));
+    // the break: in `write_once` leave out the comparison `guard.moves() != tries.noted` (the note is then written into the folder that was worked out before)
+    held.moved();
+    drop(held);
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::New, .. }] = &out[..] else { panic!("{out:?}") };
+    assert!(path.starts_with("addons/Tickets"), "the note is at the new place: {path:?}");
+    assert!(dir.join(path).is_file());
+    assert!(!dir.join("addons/Zammad").exists(), "nothing was made at the old place");
 }

@@ -14,7 +14,9 @@ use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
 use shale_addon_sdk::retry::RetryPolicy;
 use shale_source_protocol::framing::{Id, Message, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
-use shale_source_protocol::{negotiate, ForgeCommentsAnswer, ForgeItemAnswer, ForgeListAnswer, ForgeReposAnswer, ForgeRunsAnswer, ForgeStatusesAnswer, ForgeSupport, HttpRequest, Manifest};
+use shale_source_protocol::{
+    negotiate, ForgeActAnswer, ForgeActLookupAnswer, ForgeActResult, ForgeCommentsAnswer, ForgeItemAnswer, ForgeListAnswer, ForgeReposAnswer, ForgeRunsAnswer, ForgeStatusesAnswer, ForgeSupport, HttpRequest, Manifest,
+};
 use std::sync::Arc;
 
 /// The helper on a thread with a manual executor (its prefetch waits for the tests), the host's end of its pipes, and the pretend forge that answers for the host.
@@ -137,15 +139,48 @@ fn frg_100_a_request_the_helper_cannot_serve_is_an_error_in_words_with_the_right
     // a forge that does not have the thing: the forge's words
     let gone = w.call("forge/item", json!({"account": "gh", "repo": REPO, "kind": "issue", "id": "9999"})).unwrap_err();
     assert!(gone.message.contains("does not have this") && gone.message.contains("Not Found"), "{gone:?}");
-    // a write of an account that may not write is refused in words and sends nothing
+    // a lookup for a bad time is refused as bad params, with no request
     let before = w.fake.count();
-    let refused = w.call("forge/act", json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"}})).unwrap_err();
-    assert!(refused.message.contains("May write"), "{refused:?}");
+    let bad = json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"}, "since": ""});
+    assert_eq!(w.call("forge/act_lookup", bad).unwrap_err().code, INVALID_PARAMS);
     assert_eq!(w.fake.count(), before);
     w.finish();
 }
 
-// spec: FRG-114, FRG-010
+// spec: FRG-188
+#[test]
+fn frg_188_forge_act_answers_every_certain_refusal_as_a_typed_result_and_never_as_an_error() {
+    let mut w = wire();
+    w.open();
+    let before = w.fake.count();
+    let comment = json!({"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "hi"});
+    // the write gate: an account that may not write is refused in words and nothing is sent
+    let gate: ForgeActAnswer = serde_json::from_value(w.call("forge/act", json!({"account": "gh", "action": comment})).unwrap()).unwrap();
+    assert!(matches!(&gate.result, ForgeActResult::Refused { message } if message.contains("May write")), "{gate:?}");
+    // so is everything else that is certain to have sent nothing: params that do not read, an action the protocol refuses or does not know, an account that is not described
+    let bad = [
+        json!({"account": "gh"}),
+        json!("text"),
+        json!({"account": "gh", "action": {"type": "comment", "repo": REPO, "kind": "issue", "number": 1, "body": "  "}}),
+        json!({"account": "gh", "action": {"type": "merge_pull", "repo": REPO}}),
+        json!({"account": "nobody", "action": comment}),
+    ];
+    for params in bad {
+        let answer: ForgeActAnswer = serde_json::from_value(w.call("forge/act", params.clone()).unwrap_or_else(|e| panic!("{params}: an error of the request is read as unsure: {e:?}"))).unwrap();
+        assert!(matches!(&answer.result, ForgeActResult::Refused { message } if message.contains("Nothing was written") || message.contains("May write")), "{params}: {answer:?}");
+        answer.validate().unwrap();
+    }
+    assert_eq!(w.fake.count(), before, "no request for any of them");
+    // the lookup answers with the time it looked (the pretend GitHub of the fixtures is asked for the issue only)
+    let looked: ForgeActLookupAnswer =
+        serde_json::from_value(w.call("forge/act_lookup", json!({"account": "gh", "action": {"type": "set_state", "repo": REPO, "kind": "issue", "number": 3, "state": "open"}, "since": "2027-01-15T07:50:00Z"})).unwrap()).unwrap();
+    looked.validate().unwrap();
+    assert_eq!(looked.checked_at, "2027-01-15T08:00:00Z");
+    assert!(w.fake.requests().iter().skip(before).all(|r| r.starts_with("GET ")), "the lookup reads only");
+    w.finish();
+}
+
+// spec: FRG-010, FRG-114
 #[test]
 fn frg_006_the_invoke_actions_set_the_account_check_it_and_forget_it() {
     let mut w = wire();
@@ -202,4 +237,26 @@ fn ext_252_the_forge_helper_conforms_to_the_protocol() {
         retry: RetryPolicy::DEFAULT,
     };
     assert_conforms(&subject);
+}
+
+// spec: EXT-320, FRG-231
+#[test]
+fn ext_320_forge_run_answers_one_run_with_its_jobs_and_a_bad_id_is_an_error_in_words() {
+    let mut w = wire();
+    w.open();
+    // not recorded: a single run and its jobs are built from the documented field names
+    let run = json!({"id": 77, "name": "ci", "head_branch": "main", "head_sha": "abcdef0123456789", "event": "push", "status": "in_progress", "run_started_at": "2026-12-14T10:00:00Z"});
+    let jobs = json!({"jobs": [{"name": "build", "status": "in_progress", "html_url": "https://github.com/labowner/forge-lab/actions/runs/77/job/1"}]});
+    w.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/77"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/77/jobs"), jobs.to_string());
+    });
+    let answer: shale_source_protocol::ForgeRunAnswer = serde_json::from_value(w.call("forge/run", json!({"account": "gh", "repo": REPO, "id": "77"})).unwrap()).unwrap();
+    answer.validate().unwrap();
+    assert_eq!((answer.run.sha.as_str(), answer.run.jobs.len(), answer.stale), ("abcdef0123456789", 1, false));
+    let bad = w.call("forge/run", json!({"account": "gh", "repo": REPO, "id": "7/../x"})).unwrap_err();
+    assert!(!bad.message.is_empty(), "{bad:?}");
+    let missing = w.call("forge/run", json!({"account": "gh", "repo": REPO})).unwrap_err();
+    assert_eq!(missing.code, INVALID_PARAMS);
+    w.finish();
 }

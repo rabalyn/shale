@@ -52,3 +52,10 @@ src/sandbox/windows.rs | let unique = format!("shale-test-{}", std::process::id(
 src/sandbox/windows.rs | let name = format!("Shale.Test.{}", std::process::id()) | test data: the name of an AppContainer profile that one test makes and deletes, not a path
 src/fuzz_tests.rs | shale-fuzz-{name}-{}-{} | test data: a failing input kept in a file of the temporary folder after the run (so it cannot be a TestDir, which is removed on drop), unique by process ID and a counter
 src/http_curl.rs | let path = dir.join(format!("{}-{}.body", std::process::id() | production: the name of a request body's file in a private folder of the user (`BodyFile`, #1097), unique by process ID and a counter, removed when dropped; not a test folder
+src/app/crash_process_tests.rs | say(&format!("first\t{}", std::process::id())) | test data: the process ID the first life of the exec child reports, compared with that of the second life (CRASH-007), not a path
+src/app/crash_process_tests.rs | say(&format!("second\t{}\t{}\t{free}\t{}", std::process::id() | test data: the process ID the second life of the exec child reports, compared with that of the first (CRASH-007), not a path
+src/app/forge.rs | shale-forge-demo-{}", std::process::id() | production: the drafts folder of the forge demo of a screenshot run, one folder per run, like the demo vault in app.rs
+src/instance.rs | "pid": std::process::id(), "started": run_started() | production: the process ID in the answer to `shale/hello` (CLI-016), not a path
+src/instance/start_tests.rs | Who::Old(std::process::id()) | test data: the process ID of this program as the holder of the lock, not a path
+src/instance/start_tests.rs | assert_eq!(step, Step::StillRunning(Old::Crashed(Some(crashed_run)), Some(std::process::id()))) | test data: the process ID the lock's holder answers with, not a path
+src/instance/start_tests.rs | assert_eq!(step, Step::StillRunning(Old::Updated(Some(old_run)), Some(std::process::id()))) | test data: the process ID the lock's holder answers with, not a path

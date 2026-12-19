@@ -9,14 +9,21 @@
 //! * **No add-on, no chip.** With no decorator registered [`chip`] and [`card`] answer at once with none, so the links of a person who does not use such an
 //!   add-on look and behave exactly as before.
 //! * **Looked up when the line is laid out**, not in a frame of its own: the reading view asks once per link it lays out (the answer is kept by the decorator for as long as its
-//!   data is the same), the editor only on the hover and the click. A changed index changes what is asked about, and so the jobs of the texts that name something it knows and
-//!   no others.
+//!   data is the same), the editor when it plans the chips of its rendered lines (FRG-217) and on the hover and the click. A changed index changes what is asked about, and so the
+//!   jobs of the texts that name something it knows and no others.
+//! * **What the editor does with them** (FRG-217): in a rendered line (not the raw lines of the cursor and the selection) a bare address that is known is drawn as a chip in room
+//!   the layout leaves for it (the written text stays in the galley, hidden, as the link text of a picture inside a line does), and a link with the person's words gets the glyph of
+//!   the state before its words. [`active`] tells whether anything can be asked at all, [`generation`] moves whenever what [`chip`] answers may have changed (a decorator comes or
+//!   goes, an index is published), so that what was kept about the height of lines is looked at again.
 
 use crate::theme;
 use eframe::egui::{RichText, Ui};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+/// The decorators by name, in the order they were registered.
+type Decorators = Vec<(String, Arc<dyn Decorator>)>;
 
 /// The colour family of a chip: what the state of the thing is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,8 +59,6 @@ pub trait Decorator: Send + Sync {
     fn card(&self, url: &str) -> Vec<String>;
 }
 
-type Decorators = Vec<(String, Arc<dyn Decorator>)>;
-
 fn registry() -> MutexGuard<'static, Decorators> {
     static REGISTRY: OnceLock<Mutex<Decorators>> = OnceLock::new();
     REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -61,6 +66,9 @@ fn registry() -> MutexGuard<'static, Decorators> {
 
 /// Whether anything is registered: read without the lock by every link of every layout.
 static ANY: AtomicBool = AtomicBool::new(false);
+
+/// How often what [`chip`] answers may have changed (see [`generation`]).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// This thread draws the window.
@@ -77,6 +85,27 @@ fn wanted() -> bool {
     ANY.load(Ordering::Acquire) && WINDOW.with(Cell::get)
 }
 
+/// Whether the calling thread can be given chips at all: something is registered and it draws the window. With none, nobody looks a link up (FRG-207).
+pub fn active() -> bool {
+    wanted()
+}
+
+/// A number that moves whenever what [`chip`] answers may have changed: a decorator is registered or taken back, or an add-on says its data is another (the forge index
+/// publishes a snapshot). What was worked out of the answers (the height of a line with a chip) is looked at again when it moved. A thread that is given no chips (nothing is
+/// registered, or it does not draw the window) always sees 0, so that what is worked out for it is never worked out again for another thread's add-on.
+pub fn generation() -> u64 {
+    if wanted() {
+        GENERATION.load(Ordering::Acquire)
+    } else {
+        0
+    }
+}
+
+/// Says that what [`chip`] answers may be another now (see [`generation`]).
+pub fn changed() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Registers the decorator of add-on `owner`; one that is registered again takes the place of the old one.
 pub fn register(owner: &str, decorator: Arc<dyn Decorator>) {
     let mut reg = registry();
@@ -85,6 +114,7 @@ pub fn register(owner: &str, decorator: Arc<dyn Decorator>) {
         None => reg.push((owner.to_string(), decorator)),
     }
     ANY.store(true, Ordering::Release);
+    changed();
 }
 
 /// Takes the decorator of `owner` back (the add-on is switched off or removed).
@@ -92,6 +122,7 @@ pub fn unregister(owner: &str) {
     let mut reg = registry();
     reg.retain(|(o, _)| o != owner);
     ANY.store(!reg.is_empty(), Ordering::Release);
+    changed();
 }
 
 /// The chip of a web address, or none (the plain link of today).

@@ -3,7 +3,7 @@
 //! each scheme, and a request of an add-on that gets its token from the host. Every add-on id here is the test's own, because the
 //! pretend keyring is shared by the tests of a run.
 
-use super::form::Form;
+use super::form::{CallSecret, Form};
 use super::testkit::{self, wait_for, Script};
 use super::*;
 use crate::config::text::to_toml_with;
@@ -16,6 +16,7 @@ use crate::secret::Secret;
 use serde_json::json;
 use shale_source_protocol::{AccountSchema, CredentialDecl};
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
 fn manifest(scheme: &str) -> Manifest {
     let credential = if scheme == "basic" { json!({"field": "password", "scheme": "basic", "user_field": "user"}) } else { json!({"field": "token", "scheme": scheme, "hosts": ["cdn.example.org"]}) };
@@ -395,7 +396,7 @@ fn ext_094_a_run_reads_the_secret_once_and_the_next_run_reads_the_changed_one() 
         other => panic!("{other:?}"),
     };
     // a run that makes five requests: one lookup, and the secret retyped during the run is not used before the next one
-    let run = credential::run_builder(addon, &decl, &a, None);
+    let run = credential::run_builder(addon, &decl, &a, None, None);
     assert_eq!(token_of(&run), "first");
     assert!(crate::secrets::set_addon_secret(addon, "acct-run", "token", "second"));
     for _ in 0..4 {
@@ -403,7 +404,7 @@ fn ext_094_a_run_reads_the_secret_once_and_the_next_run_reads_the_changed_one() 
     }
     assert_eq!(lookups(), 1, "the keyring is asked once for the run");
     // the next run asks again and gets the changed secret; the run before it is not asked again
-    let next = credential::run_builder(addon, &decl, &a, None);
+    let next = credential::run_builder(addon, &decl, &a, None, None);
     assert_eq!(token_of(&next), "second");
     assert_eq!(token_of(&next), "second");
     assert_eq!(lookups(), 2, "two runs, two lookups");
@@ -414,7 +415,7 @@ fn ext_094_a_run_reads_the_secret_once_and_the_next_run_reads_the_changed_one() 
     assert_eq!(lookups(), 4);
     // a secret that is not there is an error in words, and is not kept as one
     crate::secrets::clear_addon_secret(addon, "acct-run", "token");
-    let missing = credential::run_builder(addon, &decl, &a, None);
+    let missing = credential::run_builder(addon, &decl, &a, None, None);
     match missing().unwrap().connect.credentials {
         Credentials::Token(secret) => assert!(secret().unwrap_err().contains("no credential is stored")),
         other => panic!("{other:?}"),
@@ -438,7 +439,7 @@ fn ext_094_a_sync_run_of_many_http_requests_looks_the_token_up_once() {
     let decl = manifest("token").credential.unwrap();
     assert!(crate::secrets::set_addon_secret(addon, "acct-runhttp", "token", "tok-run"));
     let net = Arc::new(NetService::new());
-    net.set_built(std::collections::HashMap::from([("acct-runhttp".to_string(), credential::run_builder(addon, &decl, &a, None))]));
+    net.set_built(std::collections::HashMap::from([("acct-runhttp".to_string(), credential::run_builder(addon, &decl, &a, None, None))]));
     let script = Script::new(&FEATURES);
     let host = testkit::host("ext094runhttp", &script, Some(net));
     host.set_accounts(HashSet::from(["acct-runhttp".to_string()]));
@@ -596,4 +597,101 @@ fn ext_194_the_form_of_an_account_with_a_login_needs_the_login_and_neither_an_ad
     assert_eq!(form.check(&manifest, &[]), None);
     form.account.values.insert("login".into(), json!(5));
     assert!(form.check(&manifest, &[]).unwrap().contains("login of the list"));
+}
+
+// ---------------------------------------------------------------- the calls of the account form (EXT-390)
+
+// spec: EXT-390, EXT-042
+#[test]
+fn ext_390_a_call_of_the_form_uses_the_typed_secret_or_the_stored_one_of_an_unchanged_address_and_otherwise_starts_nothing() {
+    let (m, addon) = (manifest("token"), "ext390secret");
+    // a new account with nothing typed: the missing field is named
+    let mut new = Form::new_account(addon, &schema());
+    new.account.url = "https://x.example".into();
+    assert_eq!(new.call_secret(&m, &[]), Err("Token or password is required.".to_string()));
+    new.secrets.insert("token".into(), Secret::new(""));
+    assert!(new.call_secret(&m, &[]).is_err(), "a blank field is not typed");
+    // the typed secret, for a new account too
+    new.secrets.insert("token".into(), Secret::new("tok-typed"));
+    assert_eq!(new.call_secret(&m, &[]), Ok(CallSecret::Typed(Secret::new("tok-typed"))));
+    // a saved account whose address is as it was saved (a slash at the end is no change): the stored one
+    let mut saved = Form::edit(addon, &account("acct-390", "https://x.example/"));
+    assert_eq!(saved.call_secret(&m, &[]), Ok(CallSecret::Stored));
+    saved.account.url = "https://x.example".into();
+    assert_eq!(saved.call_secret(&m, &[]), Ok(CallSecret::Stored));
+    // the address changed and nothing typed: nothing is started, the stored secret is never for another server (EXT-042)
+    saved.account.url = "https://other.example".into();
+    assert_eq!(saved.call_secret(&m, &[]), Err("The address changed: type the token or password again.".to_string()));
+    // (a secret typed for another field of the form is not the credential's)
+    saved.secrets.insert("api_key".into(), Secret::new("not-the-token"));
+    assert!(saved.call_secret(&m, &[]).is_err());
+    // typed for the changed address: the typed one
+    saved.secrets.insert("token".into(), Secret::new("tok-new"));
+    assert_eq!(saved.call_secret(&m, &[]), Ok(CallSecret::Typed(Secret::new("tok-new"))));
+    // an add-on with no credential has nothing to connect with
+    let mut plain = manifest("token");
+    plain.credential = None;
+    assert!(saved.call_secret(&plain, &[]).unwrap_err().contains("no credential"));
+    // the scheme `basic` takes the typed password too (the user name is the account's)
+    let basic = manifest("basic");
+    let mut with_password = Form::new_account(addon, &basic.account_schema.clone().unwrap());
+    with_password.secrets.insert("password".into(), Secret::new("pw-typed"));
+    assert_eq!(with_password.call_secret(&basic, &[]), Ok(CallSecret::Typed(Secret::new("pw-typed"))));
+}
+
+// spec: EXT-390, EXT-194
+#[test]
+fn ext_390_a_call_of_an_account_with_a_login_needs_the_login_chosen_in_the_form_and_no_secret() {
+    let manifest = login_manifest("ext390login");
+    let schema = manifest.account_schema.clone().unwrap();
+    let login = work_login("https://dav.example.com");
+    let mut form = Form::new_account("ext390login", &schema);
+    assert_eq!(form.call_secret(&manifest, std::slice::from_ref(&login)), Err("Login is required.".to_string()), "none chosen is said");
+    form.account.values.insert("login".into(), json!("gone"));
+    assert_eq!(form.call_secret(&manifest, std::slice::from_ref(&login)), Err("Login is required.".to_string()), "a login the registry lacks is none");
+    form.account.values.insert("login".into(), json!(login.id));
+    assert_eq!(form.call_secret(&manifest, std::slice::from_ref(&login)), Ok(CallSecret::Login), "the login the form has chosen, no secret to type");
+}
+
+// spec: EXT-390
+#[test]
+fn ext_390_the_address_of_a_call_is_checked_the_way_saving_checks_it_but_a_missing_name_or_folder_does_not_block() {
+    let m = manifest("token");
+    let mut f = Form::new_account("ext390url", &schema());
+    assert!(f.call_problem(&m).unwrap().starts_with("The address"), "an add-on with a credential needs the address of its server");
+    f.account.url = "not an address".into();
+    assert!(f.call_problem(&m).unwrap().starts_with("The address"));
+    f.account.url = "https://x.example".into();
+    assert_eq!(f.account.name, "", "no name yet");
+    f.account.folder = "../out".into();
+    assert_eq!(f.call_problem(&m), None, "a call needs neither a name nor a folder");
+    assert!(f.check(&m, &[]).is_some(), "saving still checks them");
+    // an account that names a login has the login's address: none of its own to check
+    let by_login = login_manifest("ext390url");
+    assert_eq!(Form::new_account("ext390url", &by_login.account_schema.clone().unwrap()).call_problem(&by_login), None);
+}
+
+// spec: EXT-390, EXT-094
+#[test]
+fn ext_390_a_run_made_with_a_typed_secret_uses_it_for_every_scheme_and_never_asks_the_keyring() {
+    let addon = "ext390run";
+    let mut a = account("acct-390run", "https://helpdesk.example.com/");
+    a.values.insert("user".into(), json!("ann"));
+    let typed = || Some(Zeroizing::new("typed-390".to_string()));
+    for scheme in ["token", "bearer"] {
+        let decl = manifest(scheme).credential.unwrap();
+        let built = credential::run_builder(addon, &decl, &a, None, typed())().unwrap();
+        match built.connect.credentials {
+            Credentials::Token(secret) | Credentials::Bearer(secret) => assert_eq!(secret().unwrap().as_str(), "typed-390", "{scheme}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let decl = manifest("basic").credential.unwrap();
+    match credential::run_builder(addon, &decl, &a, None, typed())().unwrap().connect.credentials {
+        Credentials::Basic { user, password } => assert_eq!((user.as_str(), password.expose()), ("ann", "typed-390")),
+        other => panic!("{other:?}"),
+    }
+    for field in ["token", "password"] {
+        assert_eq!(crate::secrets::addon_secret_lookups(addon, "acct-390run", field), 0, "{field}: the keyring was not asked");
+    }
 }

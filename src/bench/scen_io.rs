@@ -222,7 +222,7 @@ fn pdf_export_note_latex(fx: &mut Fixtures) -> Prep {
     let text = fx.long_text(Size::Large);
     let dir = fx.scratch("latex-note");
     std::fs::write(dir.join("Long.md"), &text).map_err(|e| e.to_string())?;
-    let request = import::Request { vault: dir.clone(), what: import::What::Thesis, helpers: Vec::new(), tree: TreeLock::default(), tree_wait: import::TREE_WAIT };
+    let request = import::Request { vault: dir.clone(), what: import::What::Thesis, helpers: Vec::new(), tree: TreeLock::for_vault(&dir), tree_wait: import::TREE_WAIT };
     import::import(request, &crate::pdf::tex::install::Handle::default(), &|| {}).map_err(|e| format!("the thesis set could not be made: {e}"))?;
     let vault = Vault::open(&dir).map_err(|e| format!("the vault of the benchmark could not be opened: {e}"))?;
     Ok(Box::new(move || {
@@ -294,7 +294,7 @@ fn sync_options() -> Options {
 }
 
 fn sync(git: &Git, vault: &Path) -> gitsync::Report {
-    gitsync::sync(git, vault, &sync_options(), &TreeLock::default()).expect("the sync works")
+    gitsync::sync(git, vault, &sync_options(), &TreeLock::for_vault(vault)).expect("the sync works")
 }
 
 /// A copy of the large vault, connected to a new bare remote (`sync` of it commits everything).

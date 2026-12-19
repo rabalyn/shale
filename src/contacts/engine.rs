@@ -19,6 +19,9 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
+/// The bytes of a note, its text and its form, or nothing when the note is gone.
+type ReadNote = Option<(Vec<u8>, String, Option<crate::vault::NoteForm>)>;
+
 /// The most of an own note that is read: addresses are looked for in its text (as for a mail, `import::people`).
 const READ_BYTES: u64 = 256 * 1024;
 /// How deep below a folder of an address book its notes are read.
@@ -254,7 +257,7 @@ pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
             }
             let Ok(rel) = p.strip_prefix(root) else { continue };
             let path = crate::vault::rel_to_string(&rel.with_extension(""));
-            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), &book.id_property));
+            notes.extend(OwnNote::from_text(&path, crate::vault::without_mark(&String::from_utf8_lossy(&buf)), &book.id_property));
         }
     }
     Own::new(notes)
@@ -286,7 +289,7 @@ pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String])
             if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
                 return false;
             }
-            let values = markdown::front_matter_values(&String::from_utf8_lossy(&buf));
+            let values = markdown::front_matter_values(crate::vault::without_mark(&String::from_utf8_lossy(&buf)));
             identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
         })
         .collect()
@@ -300,19 +303,22 @@ fn is_copy_of_a_note(p: &Path) -> bool {
     })
 }
 
-/// A contact note as it was read: its path, the bytes (what a checked write compares with the file) and the text they are.
+/// A contact note as it was read: its path, the bytes (what a checked write compares with the file), the text they are and the form of the file (a byte order mark or
+/// an encoding, #1479: the text has no mark, and a write puts the form back).
 struct Read<'a> {
     path: &'a PathBuf,
     bytes: Vec<u8>,
     text: String,
+    form: Option<crate::vault::NoteForm>,
 }
 
-/// The note at `path` as it is now: None when it is gone. A text that is not UTF-8 is an error that names the file.
-fn read_note(path: &PathBuf) -> Result<Option<(Vec<u8>, String)>, String> {
+/// The note at `path` as it is now: None when it is gone. A text that cannot be read as a note is an error that names the file. The form is taken from these bytes, at every
+/// read.
+fn read_note(path: &PathBuf) -> Result<ReadNote, String> {
     match crate::fsutil::read(path) {
-        Ok(bytes) => match String::from_utf8(bytes.clone()) {
-            Ok(text) => Ok(Some((bytes, text))),
-            Err(_) => Err(format!("could not read {}: not valid UTF-8 text", path.display())),
+        Ok(bytes) => match crate::vault::decode_note(bytes.clone()) {
+            Ok((text, form)) => Ok(Some((bytes, text, form))),
+            Err(why) => Err(format!("could not read {}: {why}", path.display())),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("could not read {}: {e}", path.display())),
@@ -331,7 +337,7 @@ enum Settled {
 /// saved it in between, its text stays, the note is read again and the matching is made from the **new** text (a name that changed counts as one more of
 /// that name in `same`), at most `NOTE_TRIES` times in all. A note that was deleted meanwhile is skipped, not made again.
 fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>) -> Result<Settled, String> {
-    let Read { path, mut bytes, mut text } = note;
+    let Read { path, mut bytes, mut text, mut form } = note;
     let rel = path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", path.display()))?;
     for _ in 0..crate::vault::NOTE_TRIES {
         let w = Wanted::from_text(&text);
@@ -339,15 +345,16 @@ fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, us
         if new == text {
             return Ok(Settled::Same);
         }
-        match crate::vault::replace_file_bytes(root, rel, &bytes, new.as_bytes()) {
+        let out = crate::vault::encode_note(&new, form).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        match crate::vault::replace_file_bytes(root, rel, &bytes, &out) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(Settled::Changed),
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
             // deleted meanwhile: skipped
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settled::Same),
             Err(e) => return Err(format!("could not write {}: {e}", path.display())),
         }
-        let Some((b, t)) = read_note(path)? else { return Ok(Settled::Same) };
-        (bytes, text) = (b, t);
+        let Some((b, t, f)) = read_note(path)? else { return Ok(Settled::Same) };
+        (bytes, text, form) = (b, t, f);
         let key = name_key(&Wanted::from_text(&text).name);
         if key != name_key(&w.name) {
             *same.entry(key).or_default() += 1;
@@ -365,8 +372,8 @@ pub(crate) fn run(root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Re
     let mut read: Vec<Read> = Vec::new();
     for p in contacts {
         // (a note that was deleted after it was listed is skipped, like one that is deleted later: `settle_note`)
-        if let Some((bytes, text)) = read_note(p)? {
-            read.push(Read { path: p, bytes, text });
+        if let Some((bytes, text, form)) = read_note(p)? {
+            read.push(Read { path: p, bytes, text, form });
         }
     }
     let mut same: HashMap<String, usize> = HashMap::new();

@@ -5,8 +5,9 @@
 //!
 //! * One file per vault and add-on on this computer, below the vault's **device-local** folder (`device_local::local_dir`), a line of
 //!   JSON per change: the account, the family and the id of a proposal, **never its text**. A line `add` is on disk (synced) before
-//!   `vault/propose` is answered; a line `drop` follows when the note was written, found unchanged or frozen. A refused proposal (also one
-//!   refused because the vault was closed or the file kept changing) is not dropped.
+//!   `vault/propose` is answered; a line `drop` follows when the note was written, found unchanged or frozen, also when an earlier proposal of
+//!   the same key was refused. A refused proposal (also one refused because the vault was closed or the file kept changing) is not dropped
+//!   until a later proposal of its key is written.
 //! * Lines are appended, never a rewrite per proposal: a batch of a thousand proposals costs a thousand short appends. The file is
 //!   rewritten from what is held (compacted) when the writer is idle and the file holds mostly dead lines, and at the start when its last
 //!   line was torn by a stop in the middle of an append (that proposal was never answered: the add-on does not know it as accepted).
@@ -86,8 +87,6 @@ struct Inner {
     entries: BTreeSet<Key>,
     /// How many proposals of a key wait in the queue or are being written in this session (the parts of one note are several proposals).
     inflight: HashMap<Key, u32>,
-    /// A proposal of the key was refused since the last run of its account began: the entry stays whatever else is written.
-    failed: HashSet<Key>,
     /// The keys proposed in this session since the last run of their account began.
     seen: HashSet<Key>,
     /// What each account's run was told to propose again.
@@ -100,6 +99,8 @@ struct Inner {
     rewrite: bool,
     /// What the person is told, once.
     notices: Vec<String>,
+    /// The ledger was given up (EXT-410): another vault or another addons folder was bound, and a new ledger of the same file may exist.
+    closed: bool,
 }
 
 /// The ledger of one add-on in one vault.
@@ -156,7 +157,7 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
 impl Ledger {
     fn make(path: &Path, health: Health, parsed: Option<Parsed>, notices: Vec<String>) -> Ledger {
         let (entries, lines, rewrite) = parsed.map_or((BTreeSet::new(), 0, false), |p| (p.entries, p.lines, p.torn));
-        Ledger { inner: Mutex::new(Inner { path: path.to_path_buf(), health, entries, inflight: HashMap::new(), failed: HashSet::new(), seen: HashSet::new(), named: HashMap::new(), file: None, lines, rewrite, notices }) }
+        Ledger { inner: Mutex::new(Inner { path: path.to_path_buf(), health, entries, inflight: HashMap::new(), seen: HashSet::new(), named: HashMap::new(), file: None, lines, rewrite, notices, closed: false }) }
     }
 
     /// The ledger at `path` (a file of the device-local folder of the vault, which the caller has checked for links). It never fails: a file that
@@ -196,6 +197,14 @@ impl Ledger {
         Ledger::make(path, Health::Unusable(why.clone()), None, vec![why])
     }
 
+    /// The ledger is given up for good (EXT-410): the services of its vault were bound to another vault or addons folder, which opens a ledger of the same file
+    /// again, so this one never writes the file again: it accepts nothing more, a rewrite from here would lose what the new one added, and a line that drops an
+    /// entry could drop the one a newer proposal of the same item counts on (the new ledger holds the entry already and appends nothing for it). So the entry of
+    /// the note that the old writer is still writing stays, and the item is proposed once more.
+    pub fn close(&self) {
+        lock(&self.inner).closed = true;
+    }
+
     /// What the person is to be told about the ledger (a damaged one that was set aside, one that cannot be read), once.
     pub fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.inner).notices)
@@ -220,6 +229,9 @@ impl Ledger {
         if let Health::Unusable(why) = &g.health {
             return Err(why.clone());
         }
+        if g.closed {
+            return Err(words(&g.path, "was given up because another vault was opened: the note was not taken, the add-on proposes it again at its next run"));
+        }
         if !g.entries.contains(key) {
             if let Err(e) = append(&mut g, key, true) {
                 return Err(words(&g.path, &format!("could not be written ({e}): the note was not taken, the add-on proposes it again at its next run")));
@@ -232,7 +244,8 @@ impl Ledger {
     }
 
     /// One proposal of `key` is over: `written` when its note was written, found unchanged or frozen; not written when it was refused. The entry
-    /// goes when no proposal of the key waits any more and none of them was refused.
+    /// goes when no proposal of the key waits any more and the last of them was written: a proposal of an id replaces its note, so a refusal
+    /// earlier in the run is over once a later proposal of the same key is written; a refusal after the last write keeps the entry.
     pub fn settle(&self, key: &Key, written: bool) {
         let mut g = lock(&self.inner);
         if let Some(n) = g.inflight.get_mut(key) {
@@ -241,10 +254,7 @@ impl Ledger {
                 g.inflight.remove(key);
             }
         }
-        if !written {
-            g.failed.insert(key.clone());
-        }
-        if g.inflight.contains_key(key) || g.failed.contains(key) {
+        if !written || g.inflight.contains_key(key) {
             return;
         }
         drop_entry(&mut g, key);
@@ -259,10 +269,6 @@ impl Ledger {
         if matches!(g.health, Health::Unusable(_)) {
             return Vec::new();
         }
-        // a refusal of an earlier time is over for the entries this run is told to propose again (never cleared by a proposal itself: the writer may
-        // settle a refused part 1 before part 2 comes, and part 2 must not wipe that)
-        let inflight = g.inflight.clone();
-        g.failed.retain(|k| k.account != account || inflight.contains_key(k));
         let named: Vec<Key> = g.entries.iter().filter(|k| k.account == account && !g.inflight.contains_key(*k)).take(MAX_ENTRIES).cloned().collect();
         let out = named.iter().map(Key::named).collect();
         g.named.insert(account.to_string(), named);
@@ -289,7 +295,7 @@ impl Ledger {
     /// The writer is idle: the file is rewritten from what it holds when it is mostly dead lines. A failure keeps the file as it is (it stays valid).
     pub fn compact(&self) {
         let mut g = lock(&self.inner);
-        if matches!(g.health, Health::Ready) && g.lines > g.entries.len() * 2 + SLACK_LINES {
+        if matches!(g.health, Health::Ready) && !g.closed && g.lines > g.entries.len() * 2 + SLACK_LINES {
             if let Err(e) = rewrite(&mut g) {
                 tracing::warn!("{}", words(&g.path, &format!("could not be compacted ({e}): it is kept as it is")));
             }
@@ -297,13 +303,13 @@ impl Ledger {
     }
 }
 
-/// Takes `key` out of the entries and the file; whether it was there. A line that cannot be written leaves the entry in the file, which only
+/// Takes `key` out of the entries and the file; whether it was there and was taken. A line that cannot be written leaves the entry in the file, which only
 /// makes the add-on propose it once more.
 fn drop_entry(g: &mut Inner, key: &Key) -> bool {
-    if !g.entries.remove(key) {
+    // (a ledger that was given up never writes the file again, see `Ledger::close`)
+    if g.closed || !g.entries.remove(key) {
         return false;
     }
-    g.failed.remove(key);
     if let Err(e) = append(g, key, false) {
         tracing::warn!("{}", words(&g.path, &format!("could not be written ({e}): the note stays in it and is proposed once more")));
     }

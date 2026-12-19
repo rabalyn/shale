@@ -16,6 +16,8 @@ mod builtin_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod forge_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ui_tests;
@@ -141,6 +143,8 @@ pub struct Palette {
     queued: Option<Action>,
     /// the flow whose handler runs or whose step is asked
     pub(crate) flow: Option<Flow>,
+    /// text given before the flow that is asked now and still only in this box: the answers of a flow this one goes on from, and a text handed in (#1509)
+    carried: Vec<String>,
     /// the step the handler asked for while it ran
     asked: Option<Step>,
     /// the vault the folders of a `Step::Folder` are read from, and the folders left out of it
@@ -235,6 +239,7 @@ impl Palette {
         self.recent = root.map(recent::Recent::load).unwrap_or_default();
         self.back_to = ctx.memory(|m| m.focused());
         self.flow = None;
+        self.carried.clear();
     }
 
     /// Open the box on the list of commands for `context` (after [`Palette::start`]; nothing when it is open).
@@ -249,6 +254,7 @@ impl Palette {
     pub fn close(&mut self, ctx: &eframe::egui::Context) {
         self.open = None;
         self.flow = None;
+        self.carried.clear();
         self.asked = None;
         if let Some(id) = self.back_to.take() {
             ctx.memory_mut(|m| m.request_focus(id));

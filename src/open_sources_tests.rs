@@ -5,7 +5,7 @@ use crate::open_sources::*;
 use crate::registry::{Key, Payload};
 use crate::social::FeedRef;
 
-// spec: EXT-066, EXT-319
+// spec: EXT-319, EXT-066
 #[test]
 fn ext_066_the_open_actions_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = sources().iter().map(|(k, _)| k.to_string()).collect();
@@ -74,10 +74,9 @@ fn ext_066_running_an_open_action_does_what_the_variant_did() {
     assert_eq!(app.tabbar.tabs.len(), tabs, "a payload of the wrong type does nothing");
 }
 
-// spec: FRG-202, FRG-206, EXT-319, FRG-215
+// spec: EXT-319, FRG-215, FRG-202, FRG-206
 #[test]
 fn frg_202_the_open_action_of_a_forge_item_shows_its_list_with_the_item_selected_and_a_click_on_a_chip_does_the_same() {
-    use crate::app::View;
     use crate::forge::index::{self, Snapshot, Thing};
     use crate::forge::index_tests::{account, global, raw};
     use crate::forge::{ForgeRef, ItemKind, Kind};
@@ -92,12 +91,11 @@ fn frg_202_the_open_action_of_a_forge_item_shows_its_list_with_the_item_selected
     assert!(action.as_open_forge_item().is_some_and(|f| f.r == pull && f.id == "7") && action.is_open_source(OpenOp::FORGE_ITEM));
     run(&mut app, action);
     assert_eq!(app.forge.ui_of(&pull).sel.as_deref(), Some("7"));
-    assert!(app.tabbar.tabs[app.tabbar.active].view == View::forge(Some(pull)), "the item opens in Forges");
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view.forge_list(), Some(&pull), "the window of the forges shows it, not a generic view");
     // a repository alone: its list, with nothing selected
     let docs = ForgeRef::new("home", "ada/docs", ItemKind::Issue);
     run(&mut app, Action::open_forge_item(docs.clone(), String::new()));
-    assert!(app.forge.ui_of(&docs).sel.is_none());
-    assert!(app.tabbar.tabs[app.tabbar.active].view == View::forge(Some(docs)));
+    assert_eq!((app.forge.ui_of(&docs).sel.clone(), app.tabbar.tabs[app.tabbar.active].view.forge_list()), (None, Some(&docs)));
     // a payload of another type does nothing
     let tabs = app.tabbar.tabs.len();
     run(&mut app, Action::open_source(OpenOp::FORGE_ITEM, Payload::opaque(7_u8)));
@@ -109,6 +107,6 @@ fn frg_202_the_open_action_of_a_forge_item_shows_its_list_with_the_item_selected
     app.open_chip(url);
     let issue = ForgeRef::new("home", "ada/shale", ItemKind::Issue);
     assert_eq!(app.forge.ui_of(&issue).sel.as_deref(), Some("12"));
-    assert!(app.tabbar.tabs[app.tabbar.active].view == View::forge(Some(issue)));
+    assert_eq!(app.tabbar.tabs[app.tabbar.active].view.forge_list(), Some(&issue));
     index::install(None);
 }

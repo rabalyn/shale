@@ -65,6 +65,8 @@ impl ShaleApp {
         }
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
+        // the retentions that are on in this frame's settings, before the line starts anything: a retention that waited begins with them, or not at all (EXT-412)
+        self.addons_app.set_retentions(Self::addon_retentions(&self.cfg.caches));
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         // a forge view that is on screen asks for a run of the index when the last one is a minute old (FRG-201)
         if self.forge.showing() {
@@ -105,6 +107,10 @@ impl ShaleApp {
         if let Some(after) = tick.repaint_after {
             ctx.request_repaint_after(after);
         }
+        // a sync or a retention that waited for its add-on and did not start has an answer that the next frame takes in, also when nobody moves the mouse (EXT-412)
+        if self.addons_app.answers_waiting() {
+            ctx.request_repaint();
+        }
     }
 
     /// What the started add-ons are served every frame (EXT-057, EXT-102, EXT-103): their services are bound to the open vault, the notes
@@ -124,7 +130,7 @@ impl ShaleApp {
             for (addon, outcome) in &outcomes {
                 if let crate::extension::services::propose::Outcome::Refused { account, id, update_only, why } = outcome {
                     if addon.as_str() == crate::forge::ADDON {
-                        // Updating a followed note can be refused if the person deleted it (FRG-203).
+                        // the refusal of an update (the person deleted the note: an update makes none) is told to nobody; the button of a click's note asks again (FRG-203)
                         if *update_only {
                             continue;
                         }
@@ -144,7 +150,7 @@ impl ShaleApp {
             if self.modal.is_none() {
                 let asks = self.addons_app.consent_asks(&self.vdata.settings.addon_grants, &self.cfg.addons);
                 if let Some(ask) = asks.into_iter().next() {
-                    self.modal = Some(crate::app::Modal::AddonConsent(ask));
+                    self.open_modal(crate::app::Modal::AddonConsent(ask));
                 }
             }
         }
@@ -335,29 +341,19 @@ impl ShaleApp {
         }
     }
 
-    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015): the add-on is asked in the background, the answer is taken
-    /// in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
+    /// The button of a row of a list in the account form was pressed (EXT-104, ZAM-015, EXT-390): a call of its own is made from the account as the form holds
+    /// it and runs in the background, the answer is taken in by [`ShaleApp::addons_tick`] and shown under the row; the window is never held up.
     fn addon_row_action(&mut self, ctx: &Context, list: &str, row: usize) {
-        let Some((addon, invoke, asked)) = self.addons_app.row_request(list, row) else { return };
-        let sent = self.addon_invoke(ctx, &addon, &invoke);
-        let Some(form) = self.addons_app.form_mut() else { return };
-        match sent {
-            Ok(pending) => form.start_call(list, row, asked, pending),
-            Err(why) => form.fail_call(list, row, asked, why),
-        }
+        let c = ctx.clone();
+        self.addons_app.press_row(list, row, move || c.request_repaint());
         ctx.request_repaint();
     }
 
-    /// The button of an account action of the form was pressed (EXT-104, #1101): the add-on is asked in the background and the answer is taken in
-    /// by [`ShaleApp::addons_tick`] and shown under the button.
+    /// The button of an account action of the form was pressed (EXT-104, #1101, EXT-390): like [`ShaleApp::addon_row_action`]; the answer is shown under the
+    /// button.
     fn addon_account_action(&mut self, ctx: &Context, action: &str) {
-        let Some((addon, invoke)) = self.addons_app.action_request(action) else { return };
-        let sent = self.addon_invoke(ctx, &addon, &invoke);
-        let Some(form) = self.addons_app.form_mut() else { return };
-        match sent {
-            Ok(pending) => form.start_action(action, pending),
-            Err(why) => form.fail_action(action, why),
-        }
+        let c = ctx.clone();
+        self.addons_app.press_action(action, move || c.request_repaint());
         ctx.request_repaint();
     }
 
@@ -410,9 +406,21 @@ impl ShaleApp {
                 false
             }
             AccountAction::Remove(id, account) => {
+                // the unsent texts of a forge account go with it: the person is told first, and the next press removes it (FRG-010)
+                if id == crate::forge::ADDON {
+                    if let Some(words) = self.forge.warn_removal(&account) {
+                        self.toast(words);
+                        return false;
+                    }
+                }
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                if removed && id == crate::forge::ADDON {
+                    self.forge.account_removed(&account);
+                }
                 if removed {
                     self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
+                    // (what waited for the account was answered: the next frame takes it in, EXT-412)
+                    ctx.request_repaint();
                 }
                 removed
             }
@@ -428,7 +436,7 @@ impl ShaleApp {
                 false
             }
             AccountAction::CancelSync(id, account) => {
-                self.addons_app.cancel_sync(&id, &account);
+                self.addons_app.cancel_sync(&self.cfg.addons, &id, &account);
                 false
             }
             AccountAction::Answer(id, account, yes) => {

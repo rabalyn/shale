@@ -39,6 +39,11 @@ pub(super) fn make_set(vault: &Path, id: &str, meta: &str, kinds: &[(&str, &str)
 
 const MINIMAL_KIND: &str = "name = \"Article\"\nmapping = \"article\"\nclass = \"my\"\n";
 
+/// `settings.toml` of the set folder `dir` as the person's own file (written over what is there), for the tests that need a file to read.
+fn write_settings(dir: &Path, s: &SetSettings) {
+    crate::fsutil::write_atomic(&dir.join("settings.toml"), settings_text(s).unwrap().as_bytes()).unwrap();
+}
+
 // spec: TEX-005
 #[test]
 fn a_set_is_read_from_its_layout_in_the_vault() {
@@ -129,7 +134,7 @@ fn the_settings_have_defaults_are_checked_and_survive_a_save() {
         department_logo: Some("department_logo.png".into()),
         ..SetSettings::default()
     };
-    save_settings(&d, &s).unwrap();
+    write_settings(&d, &s);
     assert_eq!(load_settings(&d).unwrap(), s);
     let text = std::fs::read_to_string(d.join("settings.toml")).unwrap();
     assert!(text.contains("department_logo = \"department_logo.png\""), "{text}");
@@ -536,13 +541,13 @@ fn tex_059_the_font_keys_are_read_left_out_while_empty_and_kept_by_the_details_o
     let values = s.fonts();
     assert_eq!((values.text.as_deref(), values.sans.as_deref(), values.mono), (Some("Libertinus Serif"), Some("fonts/Heros-Regular.otf"), None), "an empty key is a missing one");
     // a file the person saved without fonts has no font lines, so a vault without them is not changed
-    save_settings(&d, &SetSettings { accent: "9c".into(), ..SetSettings::default() }).unwrap();
+    write_settings(&d, &SetSettings { accent: "9c".into(), ..SetSettings::default() });
     let text = std::fs::read_to_string(d.join("settings.toml")).unwrap();
     assert!(!text.lines().any(|l| l.starts_with("font")), "{text}");
     assert!(text.contains("font_sans and font_mono"), "the comment names the keys: {text}");
     // the keys come back from the file they were saved to
     let with = SetSettings { accent: "9c".into(), font: "A".into(), font_sans: "B".into(), font_mono: "C".into(), ..SetSettings::default() };
-    save_settings(&d, &with).unwrap();
+    write_settings(&d, &with);
     assert_eq!(load_settings(&d).unwrap(), with);
 }
 
@@ -558,7 +563,7 @@ fn tex_109_every_language_has_its_babel_name_code_and_label_and_a_set_can_say_it
         std::fs::write(d.join("settings.toml"), format!("language = \"{code}\"\ndate = \"Winter 2026\"\n")).unwrap();
         let s = load_settings(&d).unwrap();
         assert_eq!((s.language, s.date.as_str()), (l, "Winter 2026"));
-        save_settings(&d, &s).unwrap();
+        write_settings(&d, &s);
         assert_eq!(load_settings(&d).unwrap(), s);
     }
 }
@@ -578,12 +583,106 @@ fn sec_056_a_linked_logo_folder_or_set_folder_gets_no_logo_and_no_settings() {
     }
     assert!(choose_logo(&v, &set, &from).is_err());
     assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
-    assert!(save_settings_in(&v, &dir, &SetSettings::default()).is_ok(), "the settings file itself is not behind a link");
+    assert!(change_settings_in(&v, &dir, |_| {}).is_ok(), "the settings file itself is not behind a link");
     let other = vault("logo-link-set");
     let linked_set = other.join(SETS_DIR).join("linked");
     std::fs::create_dir_all(linked_set.parent().unwrap()).unwrap();
     if crate::test_links::link_dir(&behind, &linked_set) {
-        assert!(save_settings_in(&other, &linked_set, &SetSettings::default()).is_err());
+        assert!(change_settings_in(&other, &linked_set, |_| {}).is_err());
         assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0);
     }
+}
+
+// ----- settings.toml and the logo of a set, changed while another program saves (DATA-032, TEX-017, TEX-035, #1433) -----
+
+/// A set `mine` in a vault with a PDF to choose as its logo.
+fn set_with_logo_file(tag: &str) -> (TestDir, PathBuf, PathBuf) {
+    let v = vault(tag);
+    let dir = make_set(&v, "mine", META, &[("article", MINIMAL_KIND)]);
+    let from = v.join("Downloads").join("any name.pdf");
+    std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+    std::fs::write(&from, a_pdf()).unwrap();
+    (v, dir, from)
+}
+
+// spec: DATA-032, TEX-017, TEX-035
+#[test]
+fn data_032_a_logo_is_recorded_in_what_settings_toml_holds_now_and_not_in_the_copy_the_window_read() {
+    let (v, dir, from) = set_with_logo_file("settings-fresh");
+    write_settings(&dir, &SetSettings { author: "Ada".into(), ..SetSettings::default() });
+    let set = read_set("mine", &dir).unwrap();
+    // another program changes the file after the window read the set (a plain edit, no fault needed)
+    write_settings(&dir, &SetSettings { author: "Grace".into(), department: "Navy".into(), ..SetSettings::default() });
+    // the break: in `choose_logo` write `SetSettings { logo: Some(name.clone()), ..set.settings.clone() }` (the copy of the window): author "Ada" comes back and the department is gone
+    choose_logo(&v, &set, &from).unwrap();
+    let s = load_settings(&dir).unwrap();
+    assert_eq!((s.author.as_str(), s.department.as_str(), s.logo.as_deref()), ("Grace", "Navy", Some("mylogo.pdf")));
+    // a file that cannot be parsed is an error and stays
+    std::fs::write(dir.join("settings.toml"), "accent = [").unwrap();
+    // the break: in `change_settings_in` answer a parse error with `SetSettings::default()`: the file is replaced
+    let e = change_settings_in(&v, &dir, |s| s.author = "x".into()).unwrap_err();
+    assert!(e.contains("settings.toml"), "{e}");
+    assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = [");
+}
+
+// spec: DATA-032, TEX-017
+#[test]
+fn data_032_a_settings_toml_that_another_program_saves_between_the_read_and_the_replace_keeps_its_keys() {
+    use crate::vault::race_tests::{hidden_in, saves, their_moments, Theirs};
+    for plain in [false, true] {
+        let (v, dir, from) = set_with_logo_file(&format!("settings-race-{plain}"));
+        if !plain && !shale_fsio::exchange_supported(&dir) {
+            continue;
+        }
+        write_settings(&dir, &SetSettings { author: "Ada".into(), ..SetSettings::default() });
+        let set = read_set("mine", &dir).unwrap();
+        let theirs = settings_text(&SetSettings { author: "Ada".into(), department: "Navy".into(), ..SetSettings::default() }).unwrap();
+        // the break: in `change_settings_in` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(vault, &path, new.as_bytes())?` (the unchecked write): "Navy" is gone
+        // (the logo is written first, which reads back once in the plain way)
+        let armed = their_moments(&dir.join("settings.toml"), &[saves(&theirs)], plain, 1);
+        choose_logo(&v, &set, &from).unwrap();
+        drop(armed);
+        let s = load_settings(&dir).unwrap();
+        assert_eq!((s.department.as_str(), s.logo.as_deref()), ("Navy", Some("mylogo.pdf")), "plain {plain}");
+        assert!(hidden_in(&dir).is_empty() && hidden_in(&dir.join("logo")).is_empty());
+    }
+    // saved at every try: an error that says nothing was written, their last version stays
+    let (v, dir, _) = set_with_logo_file("settings-race-tries");
+    if !shale_fsio::exchange_supported(&dir) {
+        return;
+    }
+    write_settings(&dir, &SetSettings::default());
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&settings_text(&SetSettings { author: format!("A{i}"), ..SetSettings::default() }).unwrap())).collect();
+    // the break: in `change_settings_in` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
+    let armed = their_moments(&dir.join("settings.toml"), &theirs, false, 0);
+    let e = change_settings_in(&v, &dir, |s| s.department = "x".into()).unwrap_err();
+    drop(armed);
+    assert!(e.contains("nothing was written"), "{e}");
+    assert_eq!(load_settings(&dir).unwrap().author, format!("A{}", crate::vault::NOTE_TRIES - 1));
+}
+
+// spec: TEX-035, DATA-032, TEX-007
+#[test]
+fn data_032_a_logo_file_that_appears_while_the_logo_is_written_goes_to_the_trash_and_the_logo_is_written() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let (v, dir, from) = set_with_logo_file("logo-race");
+    if !shale_fsio::exchange_supported(&dir) {
+        return;
+    }
+    let set = read_set("mine", &dir).unwrap();
+    let theirs = dir.join("logo").join("mylogo.pdf");
+    // the break: in `put_logo` replace the `write_file_bytes(vault, rel, None, ..)` call by `crate::fsutil::write_atomic_in(vault, &target, &bytes)?`: their logo is overwritten and is in no trash
+    let armed = fault::arm(
+        Step::ReadBack,
+        0,
+        Fault::Run(Box::new(move || {
+            std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+            std::fs::write(&theirs, b"%PDF-their logo").unwrap();
+        })),
+    );
+    assert_eq!(choose_logo(&v, &set, &from).unwrap(), "mylogo.pdf");
+    drop(armed);
+    assert_eq!(std::fs::read(dir.join("logo/mylogo.pdf")).unwrap(), a_pdf());
+    let day = std::fs::read_dir(v.join(".trash")).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(day.join("templates/tex/mine/logo/mylogo.pdf")).unwrap(), b"%PDF-their logo", "their file is kept in the trash");
 }

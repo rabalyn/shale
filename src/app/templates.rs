@@ -142,7 +142,9 @@ pub(crate) fn newer_banner(ui: &mut Ui, n: &Newer) -> Option<Action> {
 
 /// The text on the clipboard, empty when it holds none (TPL-005).
 fn clipboard_text() -> String {
-    arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+    // a NUL on the clipboard becomes U+FFFD: the text goes into a note (#1487)
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+    crate::remote_text::replace_nul(&text).into_owned()
 }
 
 /// The source and the key of the palette flow that asks the questions of a template (PAL-010, TPL-004); it is no line of the list.
@@ -261,6 +263,8 @@ impl ShaleApp {
     /// Ask what is left to ask in the palette's box, or go on at once when the template asks nothing (TPL-004).
     pub(super) fn start_template(&mut self, flow: Flow) {
         let Some(ctx) = self.ctx.clone().filter(|_| !flow.done()) else { return self.template_done(flow) };
+        // a text handed in from outside is only in the flow until the questions are answered (#1509)
+        let handed = flow.handed_text().map(str::to_string);
         // the template and its answers live in the handler, which goes when the box closes (`palette_dialog`)
         let slot = Arc::new(Mutex::new(Some(flow)));
         let held = slot.clone();
@@ -272,6 +276,9 @@ impl ShaleApp {
             self.template_questions(&slot, &asking);
         } else {
             self.run_palette_command(&ctx, asking);
+        }
+        if let Some(text) = handed {
+            self.palette.carry(text);
         }
     }
 
@@ -326,7 +333,7 @@ impl ShaleApp {
 
     /// The note of a template (TPL-008): in the folder it was chosen in, else the template's own `folder`, else the top of the vault;
     /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
-    fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
+    pub(in crate::app) fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
         // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
         let Some(rel) = self.create_note_as(&folder, &made.file_name, false, Some(&made.text), !t.own_filename) else { return };
@@ -391,7 +398,7 @@ impl ShaleApp {
     /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
     pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
         tpl::id_of(rel)?;
-        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
+        let (text, _) = crate::vault::read_note_file(&self.vault.as_ref()?.abs(rel)).ok()?;
         tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
     }
 
@@ -408,7 +415,7 @@ impl ShaleApp {
             self.toast("This template has no newer original");
             return;
         };
-        self.modal = Some(Modal::TemplateChanges(Box::new(Changes { key: n.key, rows: diff::compare(&n.mine, &n.original) })));
+        self.open_modal(Modal::TemplateChanges(Box::new(Changes { key: n.key, rows: diff::compare(&n.mine, &n.original) })));
     }
 
     /// "Keep my copy": its `template-base` becomes the newer original's, so the line goes (TPL-024).

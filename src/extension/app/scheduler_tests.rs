@@ -50,7 +50,7 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new(), index_cursor: None };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new(), index_token: None };
     s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
@@ -213,6 +213,57 @@ fn ext_115_a_run_or_a_retention_of_an_add_on_makes_the_add_on_busy_for_the_match
     assert!(!s.busy_for("ext115busy"));
 }
 
+// spec: EXT-410, EXT-105
+#[test]
+fn ext_410_a_run_that_left_its_vault_is_asked_once_to_stop_ends_cancelled_whatever_it_answers_keeps_its_counts_puts_no_question_and_is_due_again_there() {
+    let vault = Path::new("vault-a");
+    // the add-on answers a result when the cancel comes, and then a question of a big first sync
+    for (id, answer) in [("ext410done", json!({"counts": {"new": 3}})), ("ext410ask", big())] {
+        let script = Script::with_sync(&FEATURES, vec![answer], true);
+        let host = testkit::host(id, &script, None);
+        let mut s = Scheduler::default();
+        let a1 = account("a1", true, 0);
+        s.start(host.requester(), id, "a1", vault, &Target::default(), || {}).unwrap();
+        assert!(!s.due(id, &a1, vault, Instant::now()), "a run that goes on is not due");
+        wait_for("the sync request", || !script.seen(methods::SYNC).is_empty());
+        // the window says it at every frame until the run has ended
+        s.leave(id, "a1");
+        s.leave(id, "a1");
+        let done = finished(&mut s);
+        assert_eq!(done.outcome, Outcome::Cancelled, "{id}: whatever the add-on answered");
+        assert_eq!(done.counts.map(|c| c.new), if id == "ext410done" { Some(3) } else { None }, "{id}: the counts it had are kept");
+        assert!(s.ask(id, "a1").is_none(), "{id}: no question is put to the person in another vault");
+        assert_eq!(script.seen(methods::TASKS_CANCEL), vec![json!({"key": "sync:a1"})], "{id}: one cancel with the key of the run");
+        assert_eq!(s.last(id, "a1"), Some(&Outcome::Cancelled));
+        assert!(s.due(id, &a1, vault, Instant::now()), "{id}: due again in that vault with sync_on_start, as if none had run there");
+    }
+    // a work that is not there is left alone, and a run that did not leave ends as it came
+    let script = Script::with_sync(&FEATURES, vec![big()], false);
+    let host = testkit::host("ext410stay", &script, None);
+    let mut s = Scheduler::default();
+    s.leave("ext410stay", "nobody");
+    s.start(host.requester(), "ext410stay", "a1", vault, &Target::default(), || {}).unwrap();
+    assert!(matches!(finished(&mut s).outcome, Outcome::NeedsConfirm(_)));
+    assert!(s.ask("ext410stay", "a1").is_some());
+}
+
+// spec: EXT-410
+#[test]
+fn ext_410_the_questions_of_a_vault_that_was_left_go_with_it_and_the_account_is_due_there_again() {
+    let (mut s, now) = (Scheduler::default(), Instant::now());
+    let (a, b) = (Path::new("vault-a"), Path::new("vault-b"));
+    let one = account("a1", true, 0);
+    for vault in [a, b] {
+        s.started.insert((vault.to_path_buf(), ("x".into(), "a1".into())), now);
+    }
+    s.asks.insert(("x".into(), "a1".into()), NeedsConfirm { count: 9, what: None });
+    assert!(!s.due("x", &one, a, now), "it ran in the vault, and a question waits");
+    s.leave_asks(a);
+    assert!(s.ask("x", "a1").is_none(), "the question is withdrawn");
+    assert!(s.due("x", &one, a, now), "as if none had run in that vault");
+    assert!(!s.due("x", &one, b, now), "the other vault keeps its time");
+}
+
 // spec: ZAM-059, EXT-105
 #[test]
 fn zam_059_a_run_the_person_started_says_so_and_a_scheduled_one_does_not() {
@@ -310,14 +361,14 @@ fn ext_310_a_run_that_starts_is_counted_from_the_time_the_scheduler_was_given_an
     assert!(!s.stale("ext310now", "p1", vault, t0 + minute * 10, minute), "a run that waits for a yes is not asked again");
 }
 
-// spec: EXT-310, FRG-201, FRG-208
+// spec: FRG-208, EXT-310, FRG-201
 #[test]
 fn ext_310_the_token_of_the_index_goes_with_the_first_sync_of_a_run_and_a_run_without_one_sends_none() {
     let script = Script::with_sync(&FEATURES, vec![json!({"more": true}), json!({})], false);
     let host = testkit::host("ext310token", &script, None);
     let mut s = Scheduler::default();
     let vault = Path::new("vault-token");
-    s.start(host.requester(), "ext310token", "a1", vault, &Target { index_cursor: Some("cursors".into()), ..Target::default() }, || {}).unwrap();
+    s.start(host.requester(), "ext310token", "a1", vault, &Target { index_token: Some("cursors".into()), ..Target::default() }, || {}).unwrap();
     finished(&mut s);
     // the second call of a run that says `more` carries no token, as before
     assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "token": "cursors"}), json!({"account": "a1", "collection": "*"})]);

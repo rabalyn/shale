@@ -19,7 +19,7 @@ fn titles(s: &Snapshot, found: &[Found]) -> Vec<String> {
     found.iter().map(|f| format!("{}:{}", s.entries()[f.at].tag(), s.entries()[f.at].title)).collect()
 }
 
-// spec: FRG-202
+// spec: FRG-214, FRG-202
 #[test]
 fn frg_202_the_text_finds_by_title_label_author_and_repository_and_a_number_typed_exactly_comes_first() {
     let mut labelled = entry("ada/shale", Thing::Issue, "30", "Unrelated words");
@@ -53,7 +53,7 @@ fn frg_202_the_text_finds_by_title_label_author_and_repository_and_a_number_type
     assert!(local(&s, "zzzzqq", 10).is_empty(), "a text that is nowhere finds nothing");
 }
 
-// spec: FRG-202
+// spec: FRG-202, FRG-214
 #[test]
 fn frg_202_an_equal_match_is_ranked_by_followed_repository_then_open_then_newest() {
     let mut closed = entry("ada/shale", Thing::Issue, "1", "same words");
@@ -71,7 +71,7 @@ fn frg_202_an_equal_match_is_ranked_by_followed_repository_then_open_then_newest
     assert_eq!(local(&s, "same words", 2).len(), 2, "the limit holds");
 }
 
-// spec: FRG-202, FRG-207
+// spec: FRG-207, FRG-202
 #[test]
 fn frg_202_the_work_of_a_search_is_one_pass_of_the_matcher_over_the_entries_and_grows_with_them() {
     let work = |n: usize| {
@@ -92,7 +92,21 @@ fn t0() -> Instant {
 }
 
 fn remote_row(id: &str) -> RemoteRow {
-    let item = Item { id: id.into(), title: format!("From the server {id}"), state: ItemState::Open, labels: vec![], author: "ada".into(), assignees: vec![], updated: 1, comments: 0, ci: Ci::None, url: String::new(), head: String::new() };
+    let item = Item {
+        id: id.into(),
+        title: format!("From the server {id}"),
+        state: ItemState::Open,
+        labels: vec![],
+        author: "ada".into(),
+        assignees: vec![],
+        updated: 1,
+        comments: 0,
+        ci: Ci::None,
+        url: String::new(),
+        head: String::new(),
+        sha: String::new(),
+        duration_s: None,
+    };
     RemoteRow::of("home", "ada/shale", ItemKind::Issue, item).expect("an issue row")
 }
 
@@ -119,7 +133,7 @@ fn frg_202_the_server_is_asked_only_after_a_pause_in_typing_one_request_at_a_tim
     assert_eq!(r.rows_for("  sear ").len(), 1, "blanks around the text do not matter");
 }
 
-// spec: FRG-202
+// spec: FRG-202, FRG-214
 #[test]
 fn frg_202_an_answer_to_older_text_is_dropped_a_short_text_or_a_number_is_not_asked_and_a_failure_is_not_retried() {
     let mut r = Remote::default();
@@ -147,7 +161,7 @@ fn frg_202_an_answer_to_older_text_is_dropped_a_short_text_or_a_number_is_not_as
     assert!(r.rows_for("a long text").is_empty() && !r.in_flight() && r.wake_in(now).is_none());
 }
 
-// spec: FRG-202
+// spec: FRG-202, FRG-214
 #[test]
 fn frg_202_the_rows_of_the_server_are_capped_and_a_run_or_a_row_without_a_repository_is_no_row() {
     let mut r = Remote::default();
@@ -164,7 +178,7 @@ fn frg_202_the_rows_of_the_server_are_capped_and_a_run_or_a_row_without_a_reposi
     assert_eq!((row.item.title.as_str(), row.item.author.as_str(), row.thing), ("evil", "ada", Thing::Pull), "what the server says is cleaned like the index");
 }
 
-// spec: FRG-202
+// spec: FRG-202, FRG-214
 #[test]
 fn frg_202_a_number_typed_never_wakes_the_window_and_a_cancel_drops_what_waits() {
     let t = Instant::now();

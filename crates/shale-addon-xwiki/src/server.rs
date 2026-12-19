@@ -3,7 +3,7 @@
 //! `sink/describe` and `sink/push`. While a push runs, the add-on's requests to the host (`sink/entries`, `sink/open`, `http/request`) go over the same
 //! endpoint through the SDK's session, which answers a `tasks/cancel` or a ping that arrives meanwhile at once, so a cancelled run stops at its next page (EXT-015).
 
-use crate::sink;
+use crate::{review, sink};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::error::{params, result};
@@ -12,13 +12,13 @@ use shale_addon_sdk::serve::{Addon, Conn};
 use shale_source_protocol::framing::{FrameError, RpcError};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{check_task_key, feature, push_task_key, Hello, SinkCheck, SinkDescribe, SinkPush, SINK_CHECK, SINK_DESCRIBE, SINK_PUSH};
+use shale_source_protocol::{check_task_key, feature, push_task_key, Hello, SinkCheck, SinkDescribe, SinkPush, SinkReview, SINK_CHECK, SINK_DESCRIBE, SINK_PUSH, SINK_REVIEW};
 use std::io::{Read, Write};
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the features `sinks` and `http-read` (EXT-004, EXT-139).
 pub fn hello() -> Hello {
     let hash: String = Sha256::digest(crate::MANIFEST.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &hash, &V1_1, &[feature::SINKS, feature::HTTP_READ])
+    hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &hash, &V1_1, &[feature::SINKS, feature::SINK_HELD_BACK, feature::SINK_REVIEW, feature::HTTP_READ])
 }
 
 /// The XWiki add-on as the SDK's loop sees it: the three methods of a sink.
@@ -35,6 +35,15 @@ fn push(conn: &mut Conn<'_>, p: Value) -> Result<Value, RpcError> {
     p.validate().map_err(shale_addon_sdk::error::invalid)?;
     let mut host = conn.session(Some(push_task_key(crate::ID, &p.sink)));
     result(&sink::push(&mut host, &p))
+}
+
+/// `sink/review` (EXT-328): read-only, the same session and the same sandbox as a push; the answer carries texts of the XWiki, which the host checks (EXT-330).
+fn review(conn: &mut Conn<'_>, p: Value) -> Result<Value, RpcError> {
+    conn.require(&[feature::SINKS, feature::SINK_REVIEW], "this version of Shale does not ask for a review: update the add-on and Shale together")?;
+    let p: SinkReview = params(p)?;
+    p.validate().map_err(shale_addon_sdk::error::invalid)?;
+    let mut host = conn.session(Some(push_task_key(crate::ID, &p.sink)));
+    result(&review::review(&mut host, &p))
 }
 
 fn check(conn: &mut Conn<'_>, p: Value) -> Result<Value, RpcError> {
@@ -59,6 +68,7 @@ impl Addon for Xwiki {
     fn handle(&mut self, conn: &mut Conn<'_>, method: &str, p: Value) -> Option<Result<Value, RpcError>> {
         Some(match method {
             SINK_PUSH => push(conn, p),
+            SINK_REVIEW => review(conn, p),
             SINK_CHECK => check(conn, p),
             SINK_DESCRIBE => describe(conn, p),
             _ => return None,

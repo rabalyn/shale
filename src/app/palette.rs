@@ -63,11 +63,15 @@ impl ShaleApp {
 
     /// Open the box on the list of commands (Ctrl+Shift+P, PAL-001).
     pub fn open_palette(&mut self, ctx: &egui::Context) {
+        // another dialog that holds something stays: the palette is not opened over it (#1519); the box that is open is not opened again
+        if !matches!(self.modal, Some(Modal::Palette)) && self.refuse_for_dialog() {
+            return;
+        }
         self.register_palette_builtins();
         let context = self.palette_context(ctx);
         let (root, skip) = self.palette_vault();
         self.palette.open_box(ctx, context, root.as_deref(), skip);
-        self.modal = Some(Modal::Palette);
+        self.show_palette_box();
     }
 
     /// Run the handler of the source of `flow` (PAL-006): a command was chosen (no answers) or a step was answered. A
@@ -76,6 +80,16 @@ impl ShaleApp {
     /// not open, it starts that flow: a key of the app that is a flow (Ctrl+N, PAL-020) does it with
     /// `Flow::new(source, key, self.palette_context(ctx))`.
     pub(crate) fn run_palette_command(&mut self, ctx: &egui::Context, flow: Flow) {
+        // a flow that starts by itself (a capture handed in, a template by a rule, a link question) does not replace a dialog that holds something, nor the question
+        // the box asks now (#1519). The answers of the box come by `palette_dialog`, which runs the flow itself.
+        if self.refuse_for_dialog() {
+            return;
+        }
+        self.run_palette_flow(ctx, flow);
+    }
+
+    /// The handler of `flow` runs: [`Self::run_palette_command`] without the question of a dialog that is open, for the answers of the box itself.
+    fn run_palette_flow(&mut self, ctx: &egui::Context, flow: Flow) {
         if self.palette.flow.is_none() {
             let (root, skip) = self.palette_vault();
             self.palette.start(ctx, root.as_deref(), skip);
@@ -89,7 +103,7 @@ impl ShaleApp {
         handler(self, &flow);
         self.palette.finish_call(ctx);
         if self.palette.is_open() {
-            self.modal = Some(Modal::Palette);
+            self.show_palette_box();
         }
     }
 
@@ -101,7 +115,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         self.refresh_event_step();
         if let Some(flow) = crate::palette::ui::show(&ctx, &mut self.palette, &self.keymap, crate::link_assist::Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
-            self.run_palette_command(&ctx, flow);
+            self.run_palette_flow(&ctx, flow);
         }
         if !self.palette.is_open() {
             // the flow is over, answered or cancelled: the template's questions go with it (TPL-004)

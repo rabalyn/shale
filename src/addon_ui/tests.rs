@@ -661,7 +661,7 @@ fn ext_090_switching_the_add_on_off_removes_the_view_and_keeps_a_saved_tab() {
     assert!(w.shows("Printer broken"));
 }
 
-// spec: EXT-017, EXT-090, FRG-213
+// spec: FRG-213, EXT-017, EXT-090
 #[test]
 fn ext_090_an_add_on_has_a_window_of_its_own_when_shale_has_a_built_in_view_named_like_it() {
     use crate::addon_ui::register::has_window;

@@ -636,7 +636,7 @@ fn halign(c: Col) -> Align {
 
 /// One cell as a layout job (the inline formatting of the reading view); the header is bold.
 fn cell_job(text: &str, links: &[(LinkSpan, bool)], base: f32, header: bool) -> (LayoutJob, Spans, Vec<crate::reader::MathAt>) {
-    let (mut job, spans, _, mut maths) = crate::reader::cell_painted(text, links, base, theme::palette().text);
+    let (mut job, spans, _, mut maths) = crate::reader::cell_painted_people(text, links, base, theme::palette().text);
     if header {
         for s in &mut job.sections {
             if s.format.color == theme::palette().text {
@@ -781,6 +781,7 @@ pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
                 }
             }
             crate::reader::paint_pictures(&cell_painter, &cell.galley, anchor, &cell.spans);
+            crate::reader::paint_people_underlines(&cell_painter, &cell.galley, anchor, &cell.spans);
             x += laid.widths[c];
             if c + 1 < row.len() {
                 painter.line_segment([Pos2::new(x, origin.y), Pos2::new(x, origin.y + size.y)], line);

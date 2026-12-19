@@ -1,6 +1,6 @@
-//! One request to a forge (FRG-008, FRG-011, FRG-018, FRG-020, FRG-023): built here, sent by the host as `http/request` (the host adds `Authorization: Bearer` for the
-//! account's server and the add-on never sees the token), the answer decoded and sorted into done, final or "try again". Only `GET` can be built: the one constructor
-//! below makes a read (FRG-008); the writes of a later lane get their own constructor behind the account's write permission.
+//! One request to a forge (FRG-008, FRG-011, FRG-018, FRG-020, FRG-023, FRG-183): built here, sent by the host as `http/request` (the host adds `Authorization: Bearer` for the
+//! account's server and the add-on never sees the token), the answer decoded and sorted into done, final or "try again". A read is a `GET` ([`Client::get`], with the
+//! retries below); a write is [`Client::send`], which makes one `http/request` and never tries again (FRG-183; the host may repeat a `DELETE` whose connection was lost, which is why a 404 of one is looked at, `send_delete`), after the account's write permission was checked (`act`).
 //!
 //! Retries: 429, 5xx, a secondary rate limit (403 with `Retry-After`) and a network error are tried again up to 3 times after the wait the forge names in `Retry-After`
 //! (at most 300 s) or a back-off of 1 s, 2 s, 4 s, through [`Net::wait`], so a test records the waits and never waits. A used-up quota (`x-ratelimit-remaining: 0`, which the
@@ -12,11 +12,13 @@ use crate::clock::{rfc3339, Clock};
 use crate::error::ForgeError;
 use crate::net::Net;
 use crate::parse;
+use crate::write::{refused, unsure, Fail, Wrote};
 use base64::Engine as _;
 use serde_json::Value;
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
+use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
 use shale_source_protocol::{ForgeKind, Header, HttpRequest, HttpResponse};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The tries after the first one (FRG-011).
@@ -74,9 +76,10 @@ impl Reply {
     }
 }
 
-/// The request for `target` (a path and a query, starting with `/`) of the account's API: a `GET` with the headers of the kind of forge, and `If-None-Match` when the
-/// add-on has an `ETag` of the answer. The only constructor of a request (FRG-008); no `Authorization` is set, the host adds it (FRG-005, FRG-023).
-fn request(account: &AccountConfig, target: &str, etag: Option<&str>) -> HttpRequest {
+/// The request for `target` (a path and a query, starting with `/`) of the account's API: the headers of the kind of forge, and `If-None-Match` when the add-on has an
+/// `ETag` of the answer. A `GET` follows a redirect (the host checks each address against the account's list); any other method does not, so a redirect can neither send a
+/// write twice nor turn it into a read (FRG-183). No `Authorization` is set, the host adds it (FRG-005, FRG-023). The only constructor of a request (FRG-008, FRG-180).
+fn build(account: &AccountConfig, method: &str, target: &str, etag: Option<&str>, body: Option<String>) -> HttpRequest {
     let accept = if account.kind == ForgeKind::Github { "application/vnd.github+json" } else { "application/json" };
     let mut headers = vec![Header { name: "Accept".into(), value: accept.into() }, Header { name: "User-Agent".into(), value: "Shale".into() }];
     if account.kind == ForgeKind::Github {
@@ -85,8 +88,19 @@ fn request(account: &AccountConfig, target: &str, etag: Option<&str>) -> HttpReq
     if let Some(e) = etag {
         headers.push(Header { name: "If-None-Match".into(), value: e.into() });
     }
-    HttpRequest { account: account.id.clone(), method: "GET".into(), url: format!("{}{target}", account.api), headers, body: None, follow: true, to_blob: false, from_input: None, from_output: None }
+    if body.is_some() {
+        headers.push(Header { name: "Content-Type".into(), value: "application/json".into() });
+    }
+    HttpRequest { account: account.id.clone(), method: method.into(), url: format!("{}{target}", account.api), headers, body, follow: method == "GET", to_blob: false, from_input: None, from_output: None }
 }
+
+/// The read of `target`.
+fn request(account: &AccountConfig, target: &str, etag: Option<&str>) -> HttpRequest {
+    build(account, "GET", target, etag, None)
+}
+
+/// The methods of a write. Nothing else is ever sent (FRG-180).
+const WRITE_METHODS: [&str; 4] = ["POST", "PATCH", "PUT", "DELETE"];
 
 /// The answer of the host as a [`Reply`]: the body decoded, a body the protocol did not carry whole refused (EXT-062).
 fn decode(response: HttpResponse) -> Result<Reply, ForgeError> {
@@ -103,6 +117,49 @@ fn transient(e: &str) -> bool {
     !refused
 }
 
+/// What the host's words say a request that went wrong did before it failed: the phrases of the failures that are decided **before** the request leaves for the forge.
+const BEFORE_SENDING: [&str; 16] = [
+    "may not connect",
+    "list of servers",
+    "could not be found",
+    "could not connect to the server",
+    "certificate",
+    "could not be set up",
+    "was not let through",
+    "refusing to send",
+    "line break",
+    "bad server name",
+    "bad port",
+    "bad request method",
+    "could not prepare the request",
+    "a request with a body goes only",
+    "the address must",
+    // the SDK's words for a request that does not fit in one line (EXT-202); "the host's answer was not sent" is something else: that request may have been made
+    "the request http/request was not sent",
+];
+
+/// Whether the error of the host's `http/request` is certain to have come before anything went to the forge (FRG-183).
+///
+/// **The phrases of [`BEFORE_SENDING`] are the words of the host's own errors** (`src/http_curl.rs` `curl_failure`, `src/http_redirect.rs`, `src/grant.rs`,
+/// `src/connect/http.rs`), the last one those of the SDK (`crates/shale-addon-sdk/src/long.rs`), copied here; the helper cannot see that code. When the host changes such a word, the phrase stops matching and a refusal becomes "not sure": that is
+/// the only thing a stale phrase can do, never the other way round. (A comment at `curl_failure` names this list.)
+///
+/// The host's errors are of two kinds. A request it refuses to make: its params are wrong (`INVALID_PARAMS`: an unknown account, a header or an address that is not allowed),
+/// the account may not connect to the address (the grant), the name of the server cannot be found, the connection cannot be made (nothing is listening, a firewall, the
+/// connection broker says no), the secure connection cannot be set up (a certificate that is not trusted, no TLS): in all of these the request body was never written to
+/// the network. And a request that was made and went wrong afterwards: a timeout, a connection that broke while the request went out or the answer came in, an answer that
+/// ends too early, one that is bigger than the protocol carries, the byte budget (which is counted after the answer came), an answer the helper's pipe cannot read, the host
+/// that ended or was cancelled. For these the forge may well have made the write. The words of the host are the only thing that tells the two apart (all but the first
+/// have the same code), so only the phrases of [`BEFORE_SENDING`] count as "before", and **every error that is not known is "not sure"**: a wrong answer here can never
+/// lead to a second post of a comment, a wrong "before" could.
+fn left_before_sending(e: &RpcError) -> bool {
+    if e.code == INVALID_PARAMS {
+        return true;
+    }
+    let words = e.message.to_lowercase();
+    BEFORE_SENDING.iter().any(|phrase| words.contains(phrase))
+}
+
 enum Verdict {
     Done(Reply),
     Final(ForgeError),
@@ -114,13 +171,13 @@ enum Verdict {
 pub struct Client {
     clock: Arc<dyn Clock>,
     blocked: Mutex<HashMap<String, u64>>,
-    /// When background sync can try again for accounts with less than [`QUOTA_FLOOR`] requests left.
-    low_until: Mutex<HashMap<String, u64>>,
+    /// The accounts whose last answer said that less than [`QUOTA_FLOOR`] requests are left.
+    low: Mutex<HashSet<String>>,
 }
 
 impl Client {
     pub fn new(clock: Arc<dyn Clock>) -> Client {
-        Client { clock, blocked: Mutex::new(HashMap::new()), low_until: Mutex::new(HashMap::new()) }
+        Client { clock, blocked: Mutex::new(HashMap::new()), low: Mutex::new(HashSet::new()) }
     }
 
     /// Whether the quota of the account is used up and the time (RFC 3339) Shale asks again, from the last answer.
@@ -141,19 +198,19 @@ impl Client {
     fn note_quota(&self, account: &str, reply: &Reply) {
         let Some(remaining) = reply.header("x-ratelimit-remaining").and_then(|v| v.trim().parse::<u64>().ok()) else { return };
         let now = self.clock.now_ms();
-        let cap = now.saturating_add(MAX_WAIT_SECS * 1000);
-        let reset = reply.header("x-ratelimit-reset").and_then(|v| v.trim().parse::<u64>().ok()).map(|s| s.saturating_mul(1000));
         {
-            let mut low_until = lock(&self.low_until);
+            let mut low = lock(&self.low);
             if remaining < QUOTA_FLOOR {
-                low_until.insert(account.to_string(), reset.filter(|t| *t > now).unwrap_or(cap));
+                low.insert(account.to_string());
             } else {
-                low_until.remove(account);
+                low.remove(account);
             }
         }
         let mut blocked = lock(&self.blocked);
         if remaining == 0 {
-            blocked.insert(account.to_string(), reset.unwrap_or(cap).clamp(now, cap));
+            let cap = now + MAX_WAIT_SECS * 1000;
+            let reset = reply.header("x-ratelimit-reset").and_then(|v| v.trim().parse::<u64>().ok()).map_or(cap, |s| s.saturating_mul(1000).min(cap));
+            blocked.insert(account.to_string(), reset.max(now));
         } else {
             blocked.remove(account);
         }
@@ -161,7 +218,7 @@ impl Client {
 
     /// Whether the quota of the account is nearly used up (the last answer that told it, FRG-201): the index sync stops, the views do not.
     pub fn quota_low(&self, account: &str) -> bool {
-        lock(&self.low_until).get(account).is_some_and(|until| *until > self.clock.now_ms())
+        lock(&self.low).contains(account)
     }
 
     fn rate_limited(&self, account: &str, message: String) -> ForgeError {
@@ -217,6 +274,67 @@ impl Client {
                 None => return Err(why),
             }
         }
+    }
+
+    /// The words and the verdict of the answer to a write: done on 2xx; refused (the forge changed nothing) on a redirect and on any 4xx, a used-up quota included; not sure
+    /// on 5xx and on any other status (FRG-183, FRG-188).
+    fn write_verdict(&self, account: &AccountConfig, reply: Reply) -> Wrote<Reply> {
+        let words = parse::words(&reply.body);
+        let used_up = reply.header("x-ratelimit-remaining").is_some_and(|v| v.trim() == "0");
+        let said = |e: ForgeError| format!("{e}");
+        match reply.status {
+            200..=299 => Ok(reply),
+            code @ 300..=399 => Err(refused(format!("The forge sent the request on to another address (status {code}), which Shale does not follow for a write. Nothing was written."))),
+            401 => Err(refused(format!("{} Nothing was written.", said(ForgeError::Unauthorized(words))))),
+            404 => Err(refused(format!("{} Nothing was written.", said(ForgeError::NotFound(words))))),
+            403 | 429 if used_up => Err(refused(format!("{} Nothing was written.", said(self.rate_limited(&account.id, words))))),
+            403 => Err(refused(format!("{} Nothing was written.", said(ForgeError::Forbidden(words))))),
+            code @ 400..=499 => Err(refused(format!("{} Nothing was written.", said(ForgeError::Status { code, message: words })))),
+            code => Err(unsure(format!("{} The write may have been made.", said(ForgeError::Status { code, message: words })))),
+        }
+    }
+
+    /// One write to the account's API: `method` is `POST`, `PATCH`, `PUT` or `DELETE`, the body (when there is one) JSON. **The helper makes exactly one `http/request`, never a
+    /// second one:** no [`Retry`], not after a 429, a 5xx or a network error (FRG-183; a write is not idempotent), and a redirect is not followed. (The host may send a `DELETE`
+    /// whose connection was lost without an answer once more, EXT-084: that is harmless for the helper only because the second finds the thing gone, so a `DELETE` is sent
+    /// with [`Client::send_delete`], which hands a 404 to the caller to check.) The result is typed (FRG-188): the reply of a 2xx; [`crate::write::Fail::Refused`] when the
+    /// forge certainly changed nothing (a quota that is used up, an error of the host that came before the request left, see [`left_before_sending`], a redirect, a 4xx);
+    /// [`crate::write::Fail::Unsure`] for every other network error, a 5xx and an answer that cannot be read.
+    pub fn send(&self, net: &dyn Net, account: &AccountConfig, method: &str, target: &str, body: Option<&Value>) -> Wrote<Reply> {
+        self.send_once(net, account, method, target, body, false).and_then(|answer| answer)
+    }
+
+    /// A `DELETE` (taking something back). The host may have sent it twice (EXT-084), the first having worked and its answer lost, so a **404 is not "nothing was written"**:
+    /// it comes back as the inner `Err` (the refusal with the forge's words) for the caller to look at what is there now. Every other failure is the outer `Err`.
+    pub fn send_delete(&self, net: &dyn Net, account: &AccountConfig, target: &str, body: Option<&Value>) -> Wrote<Result<Reply, Fail>> {
+        self.send_once(net, account, "DELETE", target, body, true)
+    }
+
+    fn send_once(&self, net: &dyn Net, account: &AccountConfig, method: &str, target: &str, body: Option<&Value>, gone_ok: bool) -> Wrote<Result<Reply, Fail>> {
+        if !WRITE_METHODS.contains(&method) {
+            return Err(refused("This kind of request is not one Shale sends to a forge."));
+        }
+        if self.blocked_until(&account.id).is_some() {
+            return Err(refused(format!("{} Nothing was written.", self.rate_limited(&account.id, String::new()))));
+        }
+        let body = body.map(Value::to_string);
+        let response = match net.http(&build(account, method, target, None, body)) {
+            Ok(response) => response,
+            Err(e) => {
+                let words = crate::sanitize::line(&e.message, 300);
+                return Err(if left_before_sending(&e) {
+                    refused(format!("The request was not sent: {words} Nothing was written."))
+                } else {
+                    unsure(format!("The request may have reached the forge: {words}. It is not known whether the write was made."))
+                });
+            }
+        };
+        let reply = decode(response).map_err(|e| unsure(format!("The forge answered, but the answer cannot be read ({e}). The write may have been made.")))?;
+        self.note_quota(&account.id, &reply);
+        if gone_ok && reply.status == 404 {
+            return Ok(self.write_verdict(account, reply));
+        }
+        self.write_verdict(account, reply).map(Ok)
     }
 }
 

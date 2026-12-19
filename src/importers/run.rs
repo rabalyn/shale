@@ -229,9 +229,14 @@ pub fn run(job: &Job, launcher: &mut dyn Launcher, control: &mut dyn Control) ->
     Ok(collected)
 }
 
+/// The `ssp/hello` the host sends an importer's helper (a test that plays the host sends this one, #1467).
+pub(crate) fn hello() -> Hello {
+    Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::IMPORTERS])
+}
+
 /// `ssp/hello` both ways: the helper must be the add-on it should be and list the feature `importers`.
 fn handshake(wire: &mut Wire, addon: &str, control: &mut dyn Control) -> Result<(), Stop> {
-    let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1)], &[feature::IMPORTERS]);
+    let ours = hello();
     let answer = wire.call(methods::HELLO, json!(ours), control)?;
     let theirs: Hello = serde_json::from_value(answer).map_err(|e| failed(format!("the importer's hello is not what the protocol says ({e})")))?;
     crate::extension::check::check_hello(&theirs, addon).map_err(|e| failed(format!("the importer is refused: {e}")))?;
@@ -267,13 +272,15 @@ impl Limits {
                 if into.notes.len() >= MAX_NOTES {
                     return Err(failed(format!("the importer proposed more than {MAX_NOTES} notes: refused")));
                 }
-                let text = match text_blob {
+                let mut text = match text_blob {
                     Some(blob) => {
                         let file = checked_file(output, &blob.path, blob.size, &blob.sha256, MAX_NOTE_BYTES)?;
                         String::from_utf8(crate::fsutil::read(&file).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?).map_err(|_| failed("a note of the importer is not text"))?
                     }
                     None => text.clone(),
                 };
+                // a new note starts with its front matter, not with a byte order mark that its properties would be put above (#1479)
+                crate::vault::strip_mark(&mut text);
                 if text.len() as u64 > MAX_NOTE_BYTES {
                     return Err(failed(format!("the note {path} is longer than {} MB: refused", MAX_NOTE_BYTES >> 20)));
                 }

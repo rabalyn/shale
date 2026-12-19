@@ -249,7 +249,8 @@ fn source_tree(root: &Path) -> Vec<(String, String)> {
     files(&root.join("examples"), "rs", &mut paths);
     // the crates of the workspace (the protocol crate, EXT-003): their tests are named by rows too
     files(&root.join("crates"), "rs", &mut paths);
-    for dir in ["scripts", ".forgejo", ".github", "docs"] {
+    // (and the scripts of the test environments below `tests/`, `tests/ui-env/*.sh`, which rows name as the real order with a real window)
+    for dir in ["scripts", ".forgejo", ".github", "docs", "tests"] {
         files(&root.join(dir), "sh", &mut paths);
     }
     paths.sort();

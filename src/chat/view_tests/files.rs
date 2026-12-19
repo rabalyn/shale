@@ -363,6 +363,24 @@ fn chat_528_the_file_goes_through_the_send_queue_after_the_text_and_one_failing_
     assert!(h.st.messages.iter().any(|m| m.contains("A.txt was not sent: The file is 60 MB, and the server takes 50 MB at most.")), "{:?}", h.st.messages);
 }
 
+// spec: CHAT-509, CHAT-528
+#[test]
+fn chat_509_a_file_that_was_handed_over_is_waited_for_with_its_account_only() {
+    let (mut h, s) = attaching("chat-509-file-count", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file", |_| sent_files(&s).len() == 1);
+    // everything that was handed over (the text, when there is one, and the file) is waited for, at this account
+    assert_eq!(h.st.in_flight(), writes(&s).len());
+    assert!(h.st.in_flight() >= 1);
+    let id = h.entries[0].id.clone();
+    assert_eq!(h.st.account(&id).map(|a| a.in_flight), Some(h.st.in_flight()));
+    // (count the file in no account, or in the state again: the account is gone and its confirmation can never come)
+    h.st.sync_accounts(&[]);
+    assert_eq!(h.st.in_flight(), 0, "an account that is gone takes its part away");
+}
+
 /// The local echo of a file that is uploading, as the source delivers it.
 fn echo_of_file(name: &str, percent: u8) -> TimelineItem {
     let TimelineItem::Event(base) = super::super::timeline::text_event("txn-1", 70, name) else { unreachable!("an event") };
@@ -451,6 +469,45 @@ fn chat_529_cancel_before_the_file_left_sends_nothing() {
     assert!(h.st.messages.iter().any(|m| m.contains("A.txt was cancelled")), "{:?}", h.st.messages);
 }
 
+// spec: CHAT-528, CHAT-509, #1532
+#[test]
+fn chat_528_a_late_file_notice_of_an_earlier_connection_neither_ends_the_upload_of_the_same_name_nor_lowers_the_count() {
+    let (mut h, s) = attaching("chat-528-late-file", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file given", |_| sent_files(&s).len() == 1);
+    let (uploads, counted) = (h.st.files.uploads.len(), h.st.in_flight());
+    assert!(uploads == 1 && counted >= 1, "{uploads} uploads, {counted} counted");
+    s.push(ChatUpdate::Earlier(Box::new(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "The file is 60 MB.".into() })));
+    s.push(ChatUpdate::Earlier(Box::new(ChatUpdate::FileQueued { room: "!a".into(), name: "A.txt".into() })));
+    h.frame(vec![]);
+    // (call `self.files.not_sent` for an earlier connection's refusal, or lower the count for its confirmation: the new upload is ended, or the count is short)
+    assert_eq!((h.st.files.uploads.len(), h.st.in_flight()), (uploads, counted));
+    assert!(h.st.messages.iter().any(|m| m.contains("A.txt was not sent: The file is 60 MB.")), "the person hears of it: {:?}", h.st.messages);
+    // its own refusal ends it
+    s.push(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "The store is full.".into() });
+    h.frame(vec![]);
+    assert!(h.st.files.uploads.is_empty());
+    assert_eq!(h.st.in_flight(), counted - 1);
+}
+
+// spec: CHAT-528, EXT-325, #1541
+#[test]
+fn chat_528_a_file_the_add_on_did_not_answer_for_ends_its_row_counts_down_and_says_it_may_have_been_sent() {
+    let (mut h, s) = attaching("chat-528-unanswered", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file given", |_| sent_files(&s).len() == 1);
+    let counted = h.st.in_flight();
+    s.push(ChatUpdate::Unanswered(Box::new(ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "the add-on stopped before it answered".into() })));
+    h.frame(vec![]);
+    // To fail: drop the `Fate::Unanswered` arm of `file_failed` (it says "was not sent"), or unwrap `Unanswered` without lowering the count.
+    assert!(h.st.files.uploads.is_empty() && h.st.in_flight() == counted - 1);
+    assert!(h.st.messages.iter().any(|m| m.contains("A.txt") && m.contains("may have been sent") && !m.contains("was not sent")), "{:?}", h.st.messages);
+}
+
 // spec: CHAT-529
 #[test]
 fn chat_529_an_error_has_words_and_names_no_text_or_content() {
@@ -467,4 +524,125 @@ fn chat_529_an_error_has_words_and_names_no_text_or_content() {
     // a command never prints a file's bytes
     let shown = format!("{:?}", ChatCommand::SendFile { room: "!a".into(), file: FileOut { name: "Salary.txt".into(), mime: "text/plain".into(), bytes: std::sync::Arc::new(b"my password is hunter2".to_vec()) } });
     assert!(!shown.contains("hunter2") && shown.contains("22 bytes"), "{shown}");
+}
+
+/// A contact (`type: person`) and a note that names her, for the tests of the contacts in the check (CHAT-526, SITE-100).
+const ANNA: &[u8] = b"---\ntype: person\nname: Anna Schmidt\n---\n";
+
+// spec: CHAT-526, SITE-100
+#[test]
+fn chat_526_a_note_that_names_a_contact_shows_the_finding_and_needs_open_the_note_first() {
+    let (mut h, s) = attaching("chat-526-contact", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Notes/Plan.md", b"lunch with Anna Schmidt tomorrow\n")], "[[Plan]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    assert!(h.has_part("name or address of a known contact") && h.has_part("Anna Schmidt"), "the finding: {:?}", h.text);
+    assert!(!h.has_part("nothing found") && h.has("Send anyway (I checked)") && h.rect("file-open").is_some(), "{:?}", h.text);
+    h.click("file-confirm");
+    assert!(h.st.files.front().is_some() && sent_files(&s).is_empty(), "the button is off until the note was opened");
+    h.click("file-open");
+    assert_eq!(h.opened, ["Notes/Plan.md"]);
+    h.settle("the question again", |h| h.has_part("You opened it") && h.rect("file-confirm").is_some() && !h.has_part("Checking "));
+    still(&mut h);
+    h.click("file-confirm");
+    h.settle("the note", |_| sent_files(&s).len() == 1);
+    assert_eq!(sent_files(&s).remove(0).2, b"lunch with Anna Schmidt tomorrow\n", "the bytes are the note as it is on disk");
+}
+
+// spec: CHAT-526, SITE-100
+#[test]
+fn chat_526_a_list_of_contacts_that_was_cut_is_said_in_words_and_the_note_is_not_checked() {
+    let (mut h, _s) = attaching("chat-526-cut", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Team/Bernd.md", b"---\ntype: person\nname: Bernd Vogel\n---\n"), ("Notes/Clean.md", b"nothing about anybody\n")], "[[Clean]]");
+    h.contact_limit = Some(1);
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Clean.md");
+    assert!(h.has_part("The list of your contacts is too long to be checked to the end"), "{:?}", h.text);
+    assert!(!h.has_part("nothing found") && !h.has_part("(address books)"), "{:?}", h.text);
+    assert!(h.has("Send anyway (I checked)") && h.rect("file-open").is_some());
+}
+
+// spec: CHAT-526
+#[test]
+fn chat_526_the_notes_of_the_vault_are_taken_once_per_check_and_on_no_other_frame() {
+    let (mut h, _s) = attaching("chat-526-snapshots", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Notes/Plan.md", b"nothing\n")], "[[Plan]]");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 0, "no file waits for its check");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 1, "one for the check, none while the dialog is shown");
+    h.click("file-cancel");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 1, "and none after it");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    assert_eq!(h.snapshots, 2, "the next check takes its own");
+}
+
+/// A note whose comments and own version hold SECRET.
+const PRIVATE_NOTE: &[u8] = b"# Plan\nhello %%SECRET%% and <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_the_dialog_of_a_note_says_how_many_comments_and_versions_go_along_and_the_bytes_are_the_disk() {
+    let (mut h, s) = attaching("chat-525-private", Encryption::Encrypted, &[("Plan.md", PRIVATE_NOTE)], "[[Plan]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Plan.md");
+    assert!(h.has("This note holds 2 comments and 1 version of your own. They are sent with the file."), "{:?}", h.text);
+    assert!(h.rect("file-private").is_some());
+    // the text of the note is never painted
+    assert!(!h.has_part("SECRET"), "{:?}", h.text);
+    // it is a warning only: Send file is there and answers
+    assert!(h.has("Send file") && h.rect("file-confirm").is_some() && h.st.files.front().is_some_and(|p| p.blocked(None).is_none()));
+    h.click("file-confirm");
+    h.settle("the note", |_| sent_files(&s).len() == 1);
+    let (name, _, bytes) = sent_files(&s).remove(0);
+    assert_eq!(name, "Plan.md");
+    assert_eq!(bytes, PRIVATE_NOTE, "the bytes of the disk, nothing taken out");
+    assert!(String::from_utf8(bytes).unwrap().contains("SECRET"));
+}
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_each_note_has_its_own_count_and_a_note_without_comments_shows_no_line() {
+    let (mut h, s) = attaching(
+        "chat-525-private-each",
+        Encryption::Encrypted,
+        &[("A.md", b"one %%SECRET%%\n"), ("B.md", b"%%SECRET%% two <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n"), ("C.md", b"nothing private here\n")],
+        "[[A]] [[B]] [[C]]",
+    );
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.md");
+    assert!(h.has("This note holds 1 comment. It is sent with the file.") && !h.has_part("of your own"), "{:?}", h.text);
+    h.click("file-confirm");
+    dialog_ready(&mut h, "B.md");
+    assert!(h.has("This note holds 2 comments and 1 version of your own. They are sent with the file."), "{:?}", h.text);
+    assert!(!h.has("This note holds 1 comment. It is sent with the file."));
+    h.click("file-confirm");
+    dialog_ready(&mut h, "C.md");
+    assert!(h.rect("file-private").is_none() && !h.has_part("This note holds"), "{:?}", h.text);
+    assert!(h.has("Send file") && !h.has_part("SECRET"));
+    h.click("file-confirm");
+    h.settle("the notes", |_| sent_files(&s).len() == 3);
+    assert_eq!(sent_files(&s)[0].2, b"one %%SECRET%%\n");
+}
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_a_note_that_changed_on_disk_is_counted_again_when_the_dialog_asks_again() {
+    let (mut h, s) = attaching("chat-525-private-changed", Encryption::Encrypted, &[("A.md", b"one %%SECRET%%\n")], "[[A]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.md");
+    assert!(h.has("This note holds 1 comment. It is sent with the file."), "{:?}", h.text);
+    std::fs::write(h.dir.path().join("vault/A.md"), b"%%SECRET%% %%SECRET%% and more\n").unwrap();
+    h.click("file-confirm");
+    h.settle("the question again", |h| h.has_part("changed after you confirmed it") && h.rect("file-confirm").is_some() && !h.has_part("Checking "));
+    still(&mut h);
+    assert!(sent_files(&s).is_empty());
+    assert!(h.has("This note holds 2 comments. They are sent with the file."), "{:?}", h.text);
 }

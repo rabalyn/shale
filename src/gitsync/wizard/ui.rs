@@ -55,10 +55,14 @@ impl ShaleApp {
     /// Open the wizard on the open vault (SYNC-047).
     pub(crate) fn open_sync_wizard(&mut self) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // another dialog that holds something stays, and the wizard that is there keeps its state (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         let ctx = self.ctx.clone().unwrap_or_default();
         self.sync.setup.detect_for(&root, &ctx, &self.busy);
         self.sync.setup.wizard = Some(Wizard::default());
-        self.modal = Some(Modal::SyncWizard);
+        self.open_modal(Modal::SyncWizard);
     }
 
     /// Draw the dialog and do what was clicked; false: close it.
@@ -116,7 +120,11 @@ impl ShaleApp {
                     w.say(format!("Could not open the page: {e}"), false);
                 }
             }
-            Ask::Help(heading) => self.open_user_guide_at(test_sync::GUIDE_NOTE, heading),
+            Ask::Help(heading) => {
+                // the guide is a vault of its own: the wizard of this vault closes, so it does not hold the guide back (DATA-036)
+                self.open_user_guide_at(test_sync::GUIDE_NOTE, heading);
+                keep = false;
+            }
             Ask::Copy(text) => ctx.copy_text(text),
             Ask::MoveOut => self.start_moveout(),
             Ask::TrustHost => {

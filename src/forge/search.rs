@@ -210,8 +210,7 @@ impl Remote {
         }
     }
 
-    /// Resets the remote search between tests.
-    #[cfg(test)]
+    /// Forgets everything: the add-on is off or has no account.
     pub fn clear(&mut self) {
         *self = Remote::default();
     }

@@ -279,20 +279,42 @@ fn sync_007_a_sync_merge_with_and_without_a_conflict_is_pushed_with_its_message_
     }
 }
 
+// spec: SYNC-140, SYNC-120
+#[cfg(target_os = "linux")]
+#[test]
+fn sync_140_an_old_bad_merge_that_deleted_a_file_with_such_a_name_is_repaired_under_its_bytes() {
+    use std::ffi::OsStr;
+    let (env, remote, a, b) = two_devices_with("fo-bad-name", &[]);
+    let name = crate::git::names::path_of(b"caf\xe9.md").unwrap();
+    fs::write(a.join(&name), "written by another device\n").unwrap();
+    env.sync(&a);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    // what an older Shale left: the merge without the file of the other device
+    git_as_t(&env, &b, &["merge", "--no-ff", "--no-commit", "--quiet", "origin/main"]);
+    env.git.ok(&b, &[OsStr::new("rm"), OsStr::new("-f"), OsStr::new("-q"), OsStr::new("--"), crate::git::names::literal(&name).as_os_str()]).unwrap();
+    git_as_t(&env, &b, &["commit", "-q", "-m", MERGE_MESSAGE]);
+    // the break: in `foreign::left_over` read the names of `foreign_deletions` / `tree_entries` as lossy text again (the file is not found at the remote's tip and is never brought back, so the push deletes it)
+    let r = env.sync(&b);
+    assert!(r.pushed && r.brought_back.len() == 1, "{r:?}");
+    assert_eq!(fs::read_to_string(b.join(&name)).unwrap(), "written by another device\n", "it is back under its bytes");
+    let listed = env.git.ok(&remote, &[OsStr::new("ls-tree"), OsStr::new("-r"), OsStr::new("--name-only"), OsStr::new("-z"), OsStr::new("main")]).unwrap().stdout;
+    assert!(listed.split(|c| *c == 0).any(|n| n == b"caf\xe9.md"), "the remote still has it");
+}
+
 // spec: SYNC-120
 #[test]
 fn a_name_from_the_remote_is_written_only_when_it_is_safe() {
     use super::foreign::safe_name;
     // the break: in `safe_name` take the `.git` / `git~1` comparison out, or drop the `cfg!(windows)` condition ("Meeting 10:30.md" is refused on Linux and macOS), or drop the colon and backslash check (refused nowhere)
     for bad in ["", ".git/config", "a/.GIT/x", "a/.git./x", "a/.git /x", "GIT~1/x", "a/../b", "./a", "a//b", "/a", "a/b/", "..", "sub/.Git..."] {
-        assert!(!safe_name(bad), "{bad:?} is refused");
+        assert!(!safe_name(Path::new(bad)), "{bad:?} is refused");
     }
     for good in ["Note.md", "a/b/Note (conflict 2026-11-14 1200).md", ".shale/settings.json", "Adressbuch/Max.md", ".gitignore", "x/.github/y.md"] {
-        assert!(safe_name(good), "{good:?} is written");
+        assert!(safe_name(Path::new(good)), "{good:?} is written");
     }
     // a backslash and a colon are refused exactly on Windows
     for name in ["a\\b", "C:/x", "Meeting 10:30.md"] {
-        assert_eq!(safe_name(name), !cfg!(windows), "{name:?}");
+        assert_eq!(safe_name(Path::new(name)), !cfg!(windows), "{name:?}");
     }
 }
 
@@ -484,4 +506,40 @@ mod scripted {
         assert!(r.pushed, "{r:?}");
         assert_eq!(read(&b, "Adressbuch/Max.md"), "a's Max\n");
     }
+}
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_a_private_note_that_the_remotes_tip_holds_is_not_asked_about_when_a_bad_merge_is_repaired() {
+    let env = Env::new("fo-tip-private");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // the other device has the private note on the remote (put there by hand: its own check is not what this test is about)
+    let secret = "---\ntype: email\n---\nprivate offer\n";
+    write(&a, "Secret.md", secret);
+    git_as_t(&env, &a, &["add", "-A"]);
+    git_as_t(&env, &a, &["commit", "-q", "-m", "the private note"]);
+    env.git(&a, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let blob = env.git(&a, &["rev-parse", "HEAD:Secret.md"]);
+    // b has a commit of its own and a bad merge of an older Shale that deleted the note b never had
+    write(&b, "Mine.md", "mine\n");
+    git_as_t(&env, &b, &["add", "-A"]);
+    git_as_t(&env, &b, &["commit", "-q", "-m", "b's change"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    bad_merge_of(&env, &b, MERGE_MESSAGE, &["Secret.md"]);
+    // b has not checked it at the tip's version: the list of checked files is empty (the person's check is not what lets the push through)
+    assert!(!crate::git::guard::Checked::load(&b).has("Secret.md", &blob), "b has no approval of the note");
+    // the break: in `guard::unpushed` take the `retain` out: the note that the repair writes again is held as a note of a private type, and nothing is pushed
+    let r = env.sync(&b);
+    assert!(r.blocked.is_empty(), "{:?}", r.blocked);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(r.brought_back, vec!["Secret.md".to_string()], "{r:?}");
+    assert_eq!(read(&b, "Secret.md"), secret);
+    assert!(files_on(&env, &remote).contains(&"Secret.md".to_string()), "the remote still has it");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), env.git(&b, &["rev-parse", "HEAD"]));
+    assert!(!crate::git::guard::Checked::load(&b).has("Secret.md", &blob), "it went through without an approval");
 }

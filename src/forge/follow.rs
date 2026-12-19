@@ -321,7 +321,3 @@ impl FollowState {
         self.queue.len()
     }
 }
-
-#[cfg(test)]
-#[path = "follow_tests.rs"]
-mod tests;

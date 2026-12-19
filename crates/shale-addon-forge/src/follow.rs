@@ -20,7 +20,6 @@ use crate::error::ForgeError;
 use crate::net::Net;
 use crate::sanitize::{is_hidden, line};
 use serde::Deserialize;
-use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{BodyKind, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeItemState, ForgeKind, KeyValue, LayoutKey, LayoutProposal, LayoutSection, ProposeStatus, SectionBody, VaultPropose};
 
 /// The most bytes of the description in a note.
@@ -308,7 +307,6 @@ pub fn run(engine: &Engine, net: &dyn Net, account: &str, request: &FollowReques
     let backend = backend_for(config.kind)?;
     let cx = Cx { net, client: engine.client(), account: &config };
     let params = ForgeItemParams { account: account.to_string(), repo: request.repo.clone(), kind: request.kind, id: request.id.clone() };
-    params.validate().map_err(|e| ForgeError::Setup(e.to_string()))?;
     let detail = match backend.detail(&cx, &params, None)? {
         Fetch::Fresh { value, .. } => value,
         Fetch::NotModified => return Err(ForgeError::Parse("the forge answered 304 to a request without an ETag".into())),
@@ -316,7 +314,6 @@ pub fn run(engine: &Engine, net: &dyn Net, account: &str, request: &FollowReques
     let note = layout(&config, &detail, request.update, engine.now_ms());
     let id = forge_id(config.kind, detail.item.kind, &detail.item.repo, &detail.item.id);
     let proposal = VaultPropose { account: account.to_string(), id: id.clone(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(note), family: None };
-    proposal.validate().map_err(|e| ForgeError::Parse(format!("The note does not fit the host's protocol: {e}")))?;
     let proposed = net.propose(&proposal).map_err(|e| ForgeError::Network(format!("The host did not take the note: {}", crate::sanitize::line(&e.message, 300))))?;
     Ok(Followed { forge_id: id, status: proposed.status })
 }

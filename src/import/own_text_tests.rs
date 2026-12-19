@@ -415,3 +415,47 @@ fn walk_named(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     }
     None
 }
+
+// spec: ADDON-012, OWN-027, DATA-026
+#[test]
+fn data_026_a_mail_note_with_a_byte_order_mark_is_found_and_updated_by_the_next_import_and_keeps_its_mark() {
+    let (mut v, _d) = vault("mark");
+    let rel = run(&mut v, &mail("1", "first"));
+    let abs = v.abs(&rel);
+    let text = std::fs::read_to_string(&abs).unwrap();
+    std::fs::write(&abs, format!("\u{feff}{text}")).unwrap();
+    v.rescan();
+    // the break: in `vault::decode_note` leave the mark in the text: the line of the note is not found behind it, and a second note is made
+    let rel2 = run_again(&mut v, &mail("1", "second"));
+    assert_eq!(rel2, rel);
+    let bytes = std::fs::read(&abs).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
+    let now = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(now.starts_with("---\n") && now.contains("second") && !now.contains("first"), "{now}");
+    assert_eq!((notes_of_item(&v), copies(&v)), (1, 0));
+}
+
+// spec: ADDON-012, OWN-028, DATA-026
+#[test]
+fn data_026_a_shorter_thread_does_not_replace_a_longer_one_when_the_note_starts_with_a_byte_order_mark() {
+    use crate::social::demo;
+    let (mut v, _d) = vault("shorter-mark");
+    let posts = demo::posts();
+    let full = social_item(demo::saved(&posts[4]), "Mastodon", false);
+    let done = import(&mut v, std::slice::from_ref(&full), &options());
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    let rel = done.notes[0].clone();
+    let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    let marked = format!("\u{feff}{text}");
+    std::fs::write(v.abs(&rel), &marked).unwrap();
+    v.rescan();
+    let mut short = demo::saved(&posts[4]);
+    short.thread.truncate(2);
+    let mut item = social_item(short, "Mastodon", false);
+    mark_duplicates(&v, std::slice::from_mut(&mut item));
+    item.include = true;
+    // the break: in `own_text::refuse` read the note with `fsutil::read_to_string`: the post ids are not seen behind the mark and the thread is replaced
+    let done = import(&mut v, &[item], &options());
+    assert!(done.errors.iter().any(|e| e.contains("does not have")), "{:?}", done.errors);
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), marked, "the note is as it was, mark included");
+}

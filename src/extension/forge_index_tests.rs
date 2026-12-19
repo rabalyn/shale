@@ -31,6 +31,7 @@ fn forge_item(id: &str, kind: ForgeItemKind, title: &str, url: &str) -> ForgeIte
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     }
 }
 
@@ -231,7 +232,7 @@ fn frg_202_the_server_is_asked_after_the_pause_one_account_at_a_time_and_its_row
         r.clear();
         r.typed("shale search", t);
     }
-    let late = crate::search_sources::hit_revision();
+    let late = crate::search_sources::late_hits();
     remote_tick(&link, &accounts(&["home", "work"]), t);
     assert!(link.sent(FORGE_SEARCH).is_empty(), "the pause is not over");
     assert!(remote_wake_in(t).is_some());
@@ -249,7 +250,7 @@ fn frg_202_the_server_is_asked_after_the_pause_one_account_at_a_time_and_its_row
     link.complete(1, Ok(answer_for(vec![])));
     remote_tick(&link, &accounts(&["home", "work"]), t + search::PAUSE * 4);
     assert_eq!(lock(remote()).rows_for("shale search").len(), 1);
-    assert!(crate::search_sources::hit_revision() > late, "the lists of the search are made again for the text");
+    assert!(crate::search_sources::late_hits() > late, "the lists of the search are made again for the text");
     remote_tick(&link, &accounts(&["home", "work"]), t + search::PAUSE * 5);
     assert_eq!(link.sent(FORGE_SEARCH).len(), 2, "the same text is not asked twice");
     lock(remote()).clear();
@@ -301,7 +302,7 @@ fn frg_202_an_answer_to_older_text_a_failure_and_no_account_cost_no_second_reque
     lock(remote()).clear();
 }
 
-// spec: FRG-204, FRG-206, FRG-216
+// spec: FRG-216, FRG-204, FRG-206
 #[test]
 fn frg_206_the_sources_are_registered_while_the_add_on_is_on_and_only_when_what_is_asked_for_changes() {
     let _g = global();

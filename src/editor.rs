@@ -10,6 +10,9 @@ mod callout_ui;
 mod callout_ui_tests;
 #[cfg(test)]
 mod carousel_ui_tests;
+mod chip_ui;
+#[cfg(test)]
+mod chip_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
@@ -96,6 +99,8 @@ struct Fmt {
     boxed: bool,
     /// 0 none, 1 existing link, 2 missing link, 3 web link
     link: u8,
+    /// the colour of the person that a link of kind 1 names, none for any other text (PPL-013)
+    person: crate::people::colour::Colour,
     dim: bool,
     tag: bool,
     strike: bool,
@@ -693,6 +698,17 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
 /// hidden link target left a visible gap before its alias (#1210); at this size a hundred characters take about half a pixel.
 const HIDDEN_FONT: f32 = 0.01;
 
+/// What the look of the links of the note `rel` depends on besides its text: the notes of the vault, and the colours of the people that
+/// links name (PPL-013). The colours change with the index, and with the setting or a colour that is set, which only move the
+/// generation of the snapshot (EDIT-194: a key typed into prose changes neither).
+fn links_key(vault: &Vault, rel: &Path) -> u64 {
+    let mut h = DefaultHasher::new();
+    vault.index_epoch().hash(&mut h);
+    rel.hash(&mut h);
+    crate::people::colour::generation().hash(&mut h);
+    h.finish()
+}
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -739,14 +755,16 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     if let Some([r, g, b, a]) = f.fg {
         color = Color32::from_rgba_unmultiplied(r, g, b, a);
     }
+    // a link to a person is drawn in the person's colour; the underline below follows `color` (PPL-013)
+    let person = if f.link == 1 { crate::people::colour::look(&f.person).map(|l| l.text) } else { None };
     match f.link {
-        1 | 3 => color = theme::palette().link,
+        1 | 3 => color = person.unwrap_or(theme::palette().link),
         2 => color = theme::palette().link_missing,
         _ => {}
     }
     if f.dim {
         color = if f.link == 1 || f.link == 3 {
-            theme::palette().link.gamma_multiply(0.45)
+            person.unwrap_or(theme::palette().link).gamma_multiply(0.45)
         } else if f.link == 2 {
             theme::palette().link_missing.gamma_multiply(0.45)
         } else {
@@ -2217,7 +2235,9 @@ impl NoteEditor {
         self.sel().follow_front_matter(ctx, &shift, (&before.0, &now.0), text);
         self.last_selection = self.last_selection.map(|(a, b)| (shift(a), shift(b)));
         if self.vim_enabled {
-            self.vim.set_cursor(text, shift(self.vim.cursor));
+            // every place vim remembers, in insert mode as well: the cursor, the start of visual mode, the jump list, and where the text box was expected to have the cursor
+            self.vim.follow(text, &shift);
+            self.vim_expected = self.vim_expected.map(|(a, b)| (shift(a), shift(b)));
         }
     }
 
@@ -2479,16 +2499,6 @@ impl NoteEditor {
         } else {
             Embeds::default()
         };
-        // a shown slide with nothing to draw (a note, a file the editor has no preview of, a PDF still rendering) is a strip that names
-        // the file, so its buttons stay (EDIT-208)
-        for (c, shown) in cars.iter().zip(&car_shown) {
-            let Some(slide) = shown.map(|n| &c.slides[n]) else { continue };
-            let found = window_links.iter().find(|(l, _)| l.embed && base.line + text[base.byte..l.range.start].matches('\n').count() == slide.line);
-            if let Some((l, _)) = found.filter(|(l, _)| car_links.iter().any(|(r, _)| *r == l.range) && !images.iter().any(|i| i.0 == l.range)) {
-                let size = crate::embed_size::not_downloaded(max_w);
-                images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
-            }
-        }
         images.sort_by_key(|i| i.0.start);
         // the image shown of a carousel has the row of its buttons below it: (the embed's number, the carousel's)
         let mut bars: Vec<(usize, usize)> = Vec::new();
@@ -2509,18 +2519,16 @@ impl NoteEditor {
         // text in the middle of a frame, the pictures are found again in the new text, so they
         // stay pictures instead of flashing back to link text for a frame.
         let image_keys: Vec<(String, f32)> = images.iter().map(|(r, h, _, _)| (text[r.clone()].to_string(), *h)).collect();
+        // the chips of the rendered lines (FRG-217): planned for the probe of the background pass too, whatever its shortcut above leaves out, because a chip changes
+        // where a line wraps
+        let chips = chip_ui::plan(&chip_ui::Cx { ui, text, base, preview: &preview, fold: &fold, fonts, column: max_w }, &mut self.win);
         let numbered_default = self.numbered_headings;
         self.assist.thesis = self.thesis.clone();
         let thesis = self.thesis.clone();
         let book_numbers = thesis.heading_numbers().cloned();
         let book_key = crate::fold_ui::hash_of(&format!("{:?}", book_numbers.as_ref().map(|m| m.iter().collect::<std::collections::BTreeMap<_, _>>())));
         self.assist.arm(text, media_handled);
-        let links_key = {
-            let mut h = DefaultHasher::new();
-            vault.index_epoch().hash(&mut h);
-            rel.hash(&mut h);
-            h.finish()
-        };
+        let links_key = links_key(vault, rel);
         let sel = Sel { id: self.id, base };
         let number_part = self.number_part(text, base);
         // the carousels of the slice, which the layout finds again in its text in order
@@ -2546,6 +2554,7 @@ impl NoteEditor {
             fonts,
             links: &links,
             links_text: &links_text,
+            chips: &chips,
             vault,
             rel,
             parse: &mut self.parse,
@@ -2554,6 +2563,7 @@ impl NoteEditor {
             cite_marks: Arc::default(),
             number_marks: Arc::default(),
             formula_marks: Arc::default(),
+            chip_marks: Arc::default(),
             base,
             number_part,
         };
@@ -2611,7 +2621,7 @@ impl NoteEditor {
         if self.base.end != usize::MAX {
             self.base.end = end_now;
         }
-        let NoteLayouter { number_marks, formula_marks, cite_marks, .. } = lay;
+        let NoteLayouter { number_marks, formula_marks, cite_marks, chip_marks, .. } = lay;
         self.sel().take(ui.ctx(), view::Press::of(ui, &output.response.response));
         let resp = &output.response.response;
         if resp.changed() {
@@ -2652,6 +2662,8 @@ impl NoteEditor {
         let shown_folds = fold.at(view.text());
         let hidden_bytes = shown_folds.view.byte_ranges(view.text());
         paint_numbers(ui, &number_marks, &view, &hidden_bytes);
+        // the chips of the addresses an add-on knows, in the room the layout left for them (FRG-217)
+        chip_ui::paint(ui, &chip_marks, &view);
         // the line at the top of the view, for the outline: two binary searches over what is laid out (LINK-028)
         self.top_line = view.top_line(ui.clip_rect());
         if let Some(slot) = find_slot {
@@ -6227,6 +6239,89 @@ mod tests {
         assert!(back.len() < text.len(), "the typed words are what the step takes away: {back:?}");
     }
 
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_between_the_preedit_and_the_commit_of_an_input_method_leaves_the_composed_text_and_the_cursor_right() {
+        let (v, _d) = vault_for_tests("props-ime");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("props-ime-ed"));
+        let mut text = String::from("one two");
+        ed.pending_cursor = Some(7);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let preedit = |s: &str| Event::Ime(egui::ImeEvent::Preedit { text: s.into(), active_range_chars: None });
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![preedit("k")]);
+        assert_eq!(text, "one twok", "the preliminary text is in the note");
+        // a save puts the properties in; the next preedit replaces the preliminary text, nothing before it
+        let props = "---\ncreated: a\nmodified: b\n---\n";
+        text.insert_str(0, props);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![preedit("ka")]);
+        assert_eq!(text, format!("{props}one twoka"));
+        // the next save makes a longer value of `modified:`; the commit puts the composed text where the preliminary text was
+        text = text.replacen("modified: b", "modified: bbbb", 1);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Ime(egui::ImeEvent::Commit("か".into()))]);
+        assert_eq!(text, "---\ncreated: a\nmodified: bbbb\n---\none twoか");
+        let cursor = egui::text_edit::TextEditState::load(&ctx, ed.id).and_then(|st| st.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0));
+        assert_eq!(cursor, Some((text.chars().count(), text.chars().count())), "the cursor is behind the composed text, with no selection left");
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_in_the_middle_of_a_vim_insert_session_moves_the_cursor_and_the_session_stays_one_step() {
+        let (v, _d) = vault_for_tests("props-vim");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("props-vim-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("one two");
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        ed.pending_cursor = Some(0);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("A"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("abc"));
+        assert_eq!((text.as_str(), ed.vim_status().as_deref()), ("one twoabc", Some("INSERT")));
+        // the save: the properties go into the note and the history follows (what `save_note` does)
+        let props = "---\ncreated: a\nmodified: b\n---\n";
+        let stamped = format!("{props}{text}");
+        undo.of(Path::new("Start here.md")).rebase(&text, &stamped);
+        text = stamped;
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("def"));
+        assert_eq!(text, format!("{props}one twoabcdef"), "the typing goes on where it was");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, format!("{props}one two"), "one undo takes the whole insert session back, from before and after the save, and leaves the properties");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, format!("{props}one two"), "the save was no step of its own");
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_save_in_visual_mode_moves_where_the_selection_began_and_keeps_the_mode() {
+        let (v, _d) = vault_for_tests("props-visual");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("props-visual-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("one two");
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        ed.pending_cursor = Some(0);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("vl"));
+        assert_eq!(ed.vim_status().as_deref(), Some("VISUAL"));
+        let props = "---\ncreated: a\n---\n";
+        text.insert_str(0, props);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(ed.vim_status().as_deref(), Some("VISUAL"), "a save does not end visual mode");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("d"));
+        assert_eq!(text, format!("{props}e two"), "the two selected characters go, and nothing else");
+    }
+
     // spec: EDIT-019
     #[test]
     fn pasting_a_picture_or_media_files_saves_them_to_the_media_folder() {
@@ -7096,7 +7191,7 @@ mod tests {
         }
     }
 
-    // spec: FRG-206, EXT-316
+    // spec: EXT-316, FRG-206
     #[test]
     fn frg_206_a_click_on_an_address_an_add_on_knows_opens_it_there_and_shift_or_the_middle_button_or_an_unknown_address_opens_the_browser() {
         crate::link_chip::this_is_the_window();

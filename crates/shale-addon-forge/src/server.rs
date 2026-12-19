@@ -1,7 +1,7 @@
 //! The helper's side of the protocol (FRG-100, EXT-300 to EXT-304): `serve` reads the host's requests from a pipe (stdio for the helper binary, an in-process pipe for tests,
 //! EXT-008) on the SDK's threaded loop, so a read that waits for a forge never holds up the next request, and answers `ssp/hello`, `ssp/ping` and `tasks/cancel` (the SDK's),
 //! `sync` (the index of the followed repositories, `sync.rs`), `invoke` (`account`, `check`, `follow`, `account_removed`) and the forge requests `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`,
-//! `forge/search`, `forge/view`, `forge/act`. Every answer is checked with the protocol's own `validate` before it goes out, so a forge's odd data is an error here, not a
+//! `forge/search`, `forge/view`, `forge/act` and `forge/act_lookup`. Every answer is checked with the protocol's own `validate` before it goes out, so a forge's odd data is an error here, not a
 //! refused message at the host.
 //!
 //! The host sends `invoke` with the action `account` and the account's record (EXT-104: the settings, never the token) when it starts and whenever the account changes,
@@ -24,8 +24,9 @@ use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActParams, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunsParams, ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello,
-    InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
+    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunParams, ForgeRunsParams,
+    ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_SEARCH,
+    FORGE_STATUSES, FORGE_VIEW,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -72,6 +73,22 @@ impl ForgeService {
         p.validate().map_err(invalid)?;
         self.engine.set_view(p.visible);
         result(&ForgeAck {})
+    }
+
+    /// `forge/act` (FRG-188): the host treats every error of the request as "not sure", so everything that is certain to have sent nothing is a typed `Refused` answer and not
+    /// an error: params that do not parse, an action the protocol's check refuses, the write gate, an account that is not described.
+    fn act(&self, net: &Arc<dyn Net>, params: Value) -> Result<Value, RpcError> {
+        let refused = |why: String| ForgeActResult::Refused { message: crate::sanitize::line(&format!("The write was not understood: {why}. Nothing was written."), shale_source_protocol::MAX_FORGE_MESSAGE) };
+        let outcome = match read_params::<ForgeActParams>(params) {
+            Err(e) => refused(e.message),
+            Ok(p) => match p.validate() {
+                Err(e) => refused(e.to_string()),
+                Ok(()) => self.engine.act(net, &p.account, &p.action),
+            },
+        };
+        let answer = ForgeActAnswer { result: outcome };
+        answer.validate().map_err(internal)?;
+        result(&answer)
     }
 
     /// `sync` of the collection `*` (FRG-201): the index of the followed repositories. `cancelled` says whether the task `sync:<account>` was cancelled (`tasks/cancel`).
@@ -128,10 +145,12 @@ impl ForgeService {
             FORGE_ITEM => typed(params, |p: ForgeItemParams| e.item(net, p)),
             FORGE_COMMENTS => typed(params, |p: ForgeCommentsParams| e.comments(net, p)),
             FORGE_RUNS => typed(params, |p: ForgeRunsParams| e.runs(net, p)),
+            FORGE_RUN => typed(params, |p: ForgeRunParams| e.run(net, p)),
             FORGE_STATUSES => typed(params, |p: ForgeStatusesParams| e.statuses(net, p)),
             FORGE_SEARCH => typed(params, |p: ForgeSearchParams| e.search(net, p)),
             FORGE_VIEW => self.view(params),
-            FORGE_ACT => typed(params, |p: ForgeActParams| e.act(net, &p.account, &p.action).map(|result| ForgeActAnswer { result })),
+            FORGE_ACT => self.act(net, params),
+            FORGE_ACT_LOOKUP => typed(params, |p: ForgeActLookupParams| e.act_lookup(net, &p.account, &p.action, &p.since)),
             methods::SYNC => self.sync(net, params, &|_| false),
             _ => return Handled::Unknown,
         })

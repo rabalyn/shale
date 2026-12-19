@@ -529,13 +529,13 @@ impl ShaleApp {
 
     /// Stores the width a sidebar was drawn at when a drag of its border ended (LAY-018).
     fn keep_width(&mut self, ui: &Ui, drawn: f32, left: bool) {
-        let (stored, default) = if left { (self.cfg.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.right_sidebar_width, RIGHT_WIDTH) };
+        let (stored, default) = if left { (self.cfg.widths.left_sidebar_width, LEFT_WIDTH) } else { (self.cfg.widths.right_sidebar_width, RIGHT_WIDTH) };
         if ui.ctx().input(|i| i.pointer.any_released()) && (drawn - stored.map_or(default, |w| w as f32)).abs() >= 1.0 {
             let width = Some(drawn.round() as u32);
             if left {
-                self.cfg.left_sidebar_width = width;
+                self.cfg.widths.left_sidebar_width = width;
             } else {
-                self.cfg.right_sidebar_width = width;
+                self.cfg.widths.right_sidebar_width = width;
             }
             self.save_config();
         }
@@ -557,7 +557,7 @@ impl ShaleApp {
             },
         );
         if self.cfg.show_left {
-            let left = sidebar_width(self.cfg.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
+            let left = sidebar_width(self.cfg.widths.left_sidebar_width, LEFT_WIDTH, LEFT_RANGE);
             let panel = egui::Panel::left("left-sidebar").default_size(left).size_range(LEFT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[0]) { panel.exact_size(LEFT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(8, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -567,7 +567,7 @@ impl ShaleApp {
             self.keep_width(ui, shown.response.rect.width(), true);
         }
         if self.cfg.show_right {
-            let right = sidebar_width(self.cfg.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
+            let right = sidebar_width(self.cfg.widths.right_sidebar_width, RIGHT_WIDTH, RIGHT_RANGE);
             let panel = egui::Panel::right("right-sidebar").default_size(right).size_range(RIGHT_RANGE);
             let panel = if std::mem::take(&mut self.side.reset_widths[1]) { panel.exact_size(RIGHT_WIDTH) } else { panel };
             let shown = panel.frame(egui::Frame::new().fill(theme::palette().bg_secondary).inner_margin(egui::Margin::symmetric(10, 8)).stroke(Stroke::new(1.0, theme::palette().border))).show(ui, |ui| {
@@ -704,7 +704,7 @@ impl ShaleApp {
                 self.cfg.show_left = true;
                 self.focus_editor_if_note();
             }
-            Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
+            Item::Switcher => self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 }),
             Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
@@ -1132,7 +1132,7 @@ impl ShaleApp {
                 self.actions.push(Action::NewNote { folder: folder.clone() });
             }
             if ui.link("Go to file (Ctrl+P)").clicked() {
-                self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 });
+                self.open_modal(Modal::QuickSwitch { query: String::new(), sel: 0 });
             }
             if ui.link("Open the to-do list").clicked() {
                 self.actions.push(Action::ShowView(View::Tasks));
@@ -1141,6 +1141,23 @@ impl ShaleApp {
                 self.actions.push(Action::NewDrawing { folder, embed_into: None });
             }
         });
+    }
+
+    /// The find bar of the note `rel` in the tab `active`, between the toolbars and the text (EDIT-135); over the reading view it
+    /// says what the reader is to search for (EDIT-138), which is returned.
+    fn note_find_bar(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) -> Option<(crate::find::Query, Option<usize>, bool)> {
+        if !self.notes.get(rel).is_some_and(|d| d.unreadable.is_none()) {
+            return None;
+        }
+        let keys = self.find_bar_keys();
+        let keys_on = !self.shortcuts_blocked();
+        if self.tabbar.tabs[active].reading {
+            return self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
+        }
+        if let Some(doc) = self.notes.get(rel) {
+            self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
+        }
+        None
     }
 
     /// The formatting toolbar and the thesis bar above the text of the note `rel` in the tab `active`; they stay when the note scrolls (EDIT-026, EDIT-130).
@@ -1207,17 +1224,7 @@ impl ShaleApp {
         let mut rename_to: Option<String> = None;
         let mut new_title: Option<String> = None;
         self.note_toolbars(ui, &rel, active);
-        // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
-        let mut reader_search = None;
-        if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
-            let keys = self.find_bar_keys();
-            let keys_on = !self.shortcuts_blocked();
-            if self.tabbar.tabs[active].reading {
-                reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
-            } else if let Some(doc) = self.notes.get(&rel) {
-                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
-            }
-        }
+        let mut reader_search = self.note_find_bar(ui, &rel, active);
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);
@@ -1285,6 +1292,12 @@ impl ShaleApp {
                     if let Some(why) = &doc.unreadable {
                         // never shown as an empty note that the next keystroke would save over the file (DATA-008)
                         ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
+                        if let Some(kept) = &doc.kept {
+                            ui.add_space(8.0);
+                            ui.label("The text this note had when it was last read:");
+                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                        }
                         return;
                     }
                     if reading {
@@ -1320,7 +1333,7 @@ impl ShaleApp {
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
-                            doc.last_edit = std::time::Instant::now();
+                            doc.last_edit = crate::scheduler::now();
                             self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
@@ -1425,26 +1438,19 @@ impl ShaleApp {
     /// it is dismissed.
     pub fn paint_recovery_notice(&mut self, ui: &mut Ui) {
         let Some(first) = self.recovery.notice.last().cloned() else { return };
-        let screen = ui.ctx().content_rect();
         let mut dismissed = false;
-        egui::Area::new(egui::Id::unique("recovery-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 120.0)).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
-                    ui.horizontal(|ui| {
-                        if ui.link("Open the folder").clicked() {
-                            if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
-                                self.toasts.push((e, std::time::Instant::now()));
-                            }
-                        }
-                        if ui.link("Dismiss").clicked() {
-                            dismissed = true;
-                        }
-                    });
-                },
-            );
+        crate::notice_stack::notice(&ui.ctx().clone(), "recovery", crate::notice_stack::Look::Error, |ui| {
+            ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
+            ui.horizontal(|ui| {
+                if ui.link("Open the folder").clicked() {
+                    if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
+                        self.toasts.push((e, std::time::Instant::now()));
+                    }
+                }
+                if ui.link("Dismiss").clicked() {
+                    dismissed = true;
+                }
+            });
         });
         if dismissed {
             crate::recovery::dismiss(&self.recovery.notice);

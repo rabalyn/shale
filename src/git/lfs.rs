@@ -158,11 +158,45 @@ pub(crate) fn prepare_new(git: &Git, vault: &Path, routes: Routes) -> Result<(),
     write_block(vault, routes)
 }
 
+/// Put Shale's block of `routes` into `.gitattributes`: one read, the block derived from exactly those bytes ([`edit_attributes`]).
 fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
-    // `.gitattributes` as a link would send the write (and the read above) out of the vault (SEC-047)
-    let path = crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))?;
-    let text = with_block(&read_attributes(vault)?, routes)?;
-    crate::fsutil::write_atomic_in(vault, &path, text.as_bytes()).map_err(|e| format!("{ATTRIBUTES} could not be written: {e}"))
+    edit_attributes(vault, |current| with_block(current, routes).map(Some))
+}
+
+/// Change `.gitattributes` (#1433): it is read once, `change` makes the new text from exactly that text (`None`: nothing to change), and the file is replaced
+/// only if it still holds the bytes that were read (`vault::write_file_bytes`; a file that was not there is made only if it is still not there). When another
+/// program saved it meanwhile its version stays, the file is read again and `change` is applied to the **new** text (so `change` may run more than once), at most
+/// `NOTE_TRIES` times in all; then the answer is an error that says nothing was written. A file that was deleted meanwhile is not made again.
+fn edit_attributes(vault: &Path, mut change: impl FnMut(&str) -> Result<Option<String>, String>) -> Result<(), String> {
+    let words = |e: &dyn std::fmt::Display| format!("{ATTRIBUTES} could not be written: {e}");
+    for _ in 0..crate::vault::NOTE_TRIES {
+        // `.gitattributes` as a link would send the read, and the write, out of the vault: refused before the read (SEC-047)
+        crate::vault::write_path(vault, &vault.join(ATTRIBUTES)).map_err(|e| words(&e))?;
+        let read = match crate::fsutil::read(vault.join(ATTRIBUTES)) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("{ATTRIBUTES} could not be read: {e}")),
+        };
+        let text = match &read {
+            Some(bytes) => String::from_utf8(bytes.clone()).map_err(|_| format!("{ATTRIBUTES} could not be read: it is not valid UTF-8 text"))?,
+            None => String::new(),
+        };
+        let Some(new) = change(&text)? else { return Ok(()) };
+        if new == text {
+            return Ok(());
+        }
+        match crate::vault::write_file_bytes(vault, Path::new(ATTRIBUTES), read.as_deref(), new.as_bytes()) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { copy }) => {
+                if let Some(copy) = copy {
+                    tracing::warn!("{ATTRIBUTES} was changed by two programs at once; a version of one is kept as {}", vault.join(copy).display());
+                }
+            }
+            Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{ATTRIBUTES} was deleted meanwhile; nothing was written")),
+            Err(e) => return Err(words(&e)),
+        }
+    }
+    Err(format!("{ATTRIBUTES} was changed by another program again and again; nothing was written"))
 }
 
 /// Store media with Git LFS in this repository (SYNC-017, SYNC-018): filter, block, existing
@@ -195,27 +229,35 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
 }
 
 /// The tracked files whose names match `patterns` (`git ls-files`).
-fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<String>, String> {
+fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut ls: Vec<&OsStr> = vec![OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--")];
     ls.extend(patterns.iter().map(OsStr::new));
     let listing = git.ok(vault, &ls)?;
-    Ok(listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    super::names::paths(&listing.stdout)
 }
 
 /// `git add --renormalize` of tracked files, so the clean filter turns them into pointers (staged, not committed).
-fn renormalize(git: &Git, vault: &Path, tracked: &[String]) -> Result<(), String> {
+/// SYNC-143: the names of a pair that the disk of the vault takes as one are left out (the one file would be converted and committed under both names), and what was staged for them is
+/// taken out of the index first, because the commit that follows takes the whole index.
+fn renormalize(git: &Git, vault: &Path, tracked: &[PathBuf]) -> Result<(), String> {
+    if tracked.is_empty() {
+        return Ok(());
+    }
+    let pair_names = super::same_name::head_pair_names(git, vault)?;
+    super::same_name::unstage(git, vault, &pair_names)?;
+    let tracked: Vec<&PathBuf> = tracked.iter().filter(|p| !pair_names.contains(p)).collect();
     for chunk in tracked.chunks(100) {
-        let specs: Vec<String> = chunk.iter().map(|p| format!(":(literal){p}")).collect();
+        let specs: Vec<OsString> = chunk.iter().map(|p| super::names::literal(p)).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];
-        a.extend(specs.iter().map(OsStr::new));
+        a.extend(specs.iter().map(OsString::as_os_str));
         tracing::info_span!("flow.git_lfs_setup.convert", peer = "git").in_scope(|| git.ok(vault, &a))?;
     }
     Ok(())
 }
 
 /// The files staged for the next commit, with their names.
-fn staged_names(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
-    Ok(git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+fn staged_names(git: &Git, vault: &Path) -> Result<Vec<PathBuf>, String> {
+    super::names::paths(&git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?.stdout)
 }
 
 fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
@@ -225,7 +267,10 @@ fn staged_count(git: &Git, vault: &Path) -> Result<usize, String> {
 /// The pictures and PDFs that a repository holds as plain files (SYNC-100), with their size in the work tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plain {
+    /// The names for a person to read (a name that is not UTF-8 shows U+FFFD).
     pub files: Vec<String>,
+    /// The same files as paths, as git has them: what is renormalized (#1475).
+    pub paths: Vec<PathBuf>,
     pub bytes: u64,
 }
 
@@ -246,11 +291,12 @@ fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
     if tracked.is_empty() {
         return Ok(Plain::default());
     }
-    // what LFS already holds (HEAD and the index) is not plain; the names are the repository's own, so they compare as they are
+    // what LFS already holds (HEAD and the index) is not plain; the names are the repository's own, so they compare as the bytes they are: two names that
+    // look alike when shown (U+FFFD) are two files, and a plain one is never taken for stored because of the other (#1484)
     let stored = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?;
-    let stored: std::collections::HashSet<String> = String::from_utf8_lossy(&stored.stdout).lines().map(str::to_string).collect();
+    let stored: std::collections::HashSet<Vec<u8>> = stored.stdout.split(|b| *b == b'\n').filter(|n| !n.is_empty()).map(<[u8]>::to_vec).collect();
     let mut plain = Plain::default();
-    for file in tracked.into_iter().filter(|f| !stored.contains(f)) {
+    for file in tracked.into_iter().filter(|f| !stored.contains(&super::names::bytes_of(f))) {
         // gone from the work tree, or a pointer already (not downloaded): nothing to convert
         let abs = vault.join(&file);
         let Ok(meta) = std::fs::metadata(&abs) else { continue };
@@ -258,7 +304,8 @@ fn plain_documents_in(git: &Git, vault: &Path) -> Result<Plain, String> {
             continue;
         }
         plain.bytes += meta.len();
-        plain.files.push(file);
+        plain.files.push(super::names::show(&file));
+        plain.paths.push(file);
     }
     Ok(plain)
 }
@@ -270,7 +317,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     if !uses_repo(vault) {
         return Err("The vault is not a git repository".into());
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
@@ -282,16 +329,16 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     let ident = identity(git, vault)?;
     install_local(git, vault)?;
     // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
-    refresh_block(vault)?;
+    refresh_block(&held, vault)?;
     let current = read_attributes(vault)?;
     if let Some(p) = both_cases(document_extensions()).into_iter().find(|p| !current.lines().any(|l| l.split_whitespace().next() == Some(p.as_str()) && l.contains("filter=lfs"))) {
         return Err(format!("{ATTRIBUTES} does not send “{p}” to Git LFS (a line `{p} filter=lfs diff=lfs merge=lfs -text`), so the pictures and PDFs cannot be moved"));
     }
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     let found = plain_documents_in(git, vault)?;
-    renormalize(git, vault, &found.files)?;
+    renormalize(git, vault, &found.paths)?;
     let staged = staged_names(git, vault)?;
-    let moved = staged.iter().filter(|n| *n != ATTRIBUTES).count();
+    let moved = staged.iter().filter(|n| n.as_path() != Path::new(ATTRIBUTES)).count();
     if !staged.is_empty() {
         let msg = opts.message("Move pictures and PDFs to Git LFS", super::history::Reason::Sync);
         commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
@@ -320,13 +367,16 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// Brings Shale's block of a vault up to date before a sync commits (SYNC-098): a vault set up by an
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
-/// block that is already current, is left alone. Needs the filter (the guard sets it up first).
-pub(crate) fn refresh_block(vault: &Path) -> Result<(), String> {
-    let current = read_attributes(vault)?;
-    if !has_block(&current) || with_block(&current, Routes::Vault)? == current {
-        return Ok(());
-    }
-    write_block(vault, Routes::Vault)
+/// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
+pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
+    edit_attributes(vault, |current| {
+        if !has_block(current) {
+            return Ok(None);
+        }
+        let new = with_block(current, Routes::Vault)?;
+        Ok((new != current).then_some(new))
+    })
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
@@ -433,15 +483,17 @@ pub fn not_downloaded_words(path: &Path) -> Option<String> {
 
 /// The glob that `git lfs fetch --include=` and `git lfs checkout` take for one file of the vault (SYNC-020): the path is checked to stay in
 /// the vault (VAULT-018); the characters that make a pattern a glob become `?`, which matches themselves, so the pattern meets this file (and
-/// at most files named alike).
-pub(super) fn include_pattern(rel: &Path) -> Result<String, String> {
+/// at most files named alike). It is made of the bytes of the name: a byte that is not UTF-8 stays what it is (git-lfs takes it as it is), and is
+/// never the text U+FFFD, which would meet a file that is really called so, and not this one (#1484, SYNC-144).
+pub(super) fn include_pattern(rel: &Path) -> Result<OsString, String> {
     let checked = crate::vault_path::VaultPath::new(rel).map_err(|e| format!("“{}” is not a file in the vault: {e}", rel.display()))?;
     let path = checked.as_path();
     if path.as_os_str().is_empty() {
         return Err("The vault itself is no file to download".into());
     }
-    let text = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-    Ok(text.chars().map(|c| if matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '{' | '}') { '?' } else { c }).collect())
+    // the characters that are replaced are ASCII: no byte of another character is touched
+    let bytes = super::names::bytes_of(path).into_iter().map(|b| if matches!(b, b'*' | b'?' | b'[' | b']' | b'\\' | b'!' | b'{' | b'}') { b'?' } else { b }).collect();
+    Ok(super::names::os_string(bytes))
 }
 
 /// A download in two steps (#1374, DATA-019): `transfer` brings the objects into the repository's LFS store, which writes nothing in the
@@ -482,12 +534,14 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
     transfer_then_replace(
         tree,
         || {
-            let args = [OsString::from("lfs"), OsString::from("fetch"), OsString::from(format!("--include={pattern}")), OsString::from("--exclude=")];
+            let mut include = OsString::from("--include=");
+            include.push(&pattern);
+            let args = [OsString::from("lfs"), OsString::from("fetch"), include, OsString::from("--exclude=")];
             let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
             tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map(|_| ()).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))
         },
         |()| {
-            if replace_pointer(&abs, || git.ok(vault, args!["lfs", "checkout", "--", pattern.as_str()]).and_then(|o| checked(&o)))? {
+            if replace_pointer(&abs, || git.ok(vault, args!["lfs", "checkout", "--", pattern]).and_then(|o| checked(&o)))? {
                 return match crate::fsutil::read(&abs) {
                     Ok(b) if parse_pointer(&b).is_some() => Err(format!("Git LFS did not bring the file “{}”: it is still a pointer. Has the other computer synced it, so it is uploaded to the remote?", rel.display())),
                     _ => Ok(()),
@@ -514,8 +568,8 @@ pub(super) fn checked(o: &super::Out) -> Result<(), String> {
 /// How long the paths of one `git lfs checkout` may be together, so that the command line stays short enough everywhere.
 const CHECKOUT_ARGS_BYTES: usize = 16 * 1024;
 
-/// `items` in runs whose texts together are at most `max` bytes (a single longer one is a run of its own); none for no items.
-pub(super) fn chunked(items: &[String], max: usize) -> Vec<&[String]> {
+/// `items` in runs whose lengths in bytes together are at most `max` (a single longer one is a run of its own); none for no items.
+pub(super) fn chunked(items: &[OsString], max: usize) -> Vec<&[OsString]> {
     let mut runs = vec![];
     let (mut start, mut size) = (0, 0);
     for (i, item) in items.iter().enumerate() {
@@ -531,10 +585,12 @@ pub(super) fn chunked(items: &[String], max: usize) -> Vec<&[String]> {
     runs
 }
 
-/// The patterns of the files among `names` (the LFS files of the repository) that are still pointers on disk: a file that the person
-/// deleted or changed meanwhile is not among them, so `git lfs checkout` never brings it back or replaces it (#1374).
-pub(super) fn pointer_patterns<'a>(vault: &Path, names: impl Iterator<Item = &'a str>) -> Vec<String> {
-    names.filter(|n| !n.is_empty() && pointer_of(&vault.join(n)).is_some()).filter_map(|n| include_pattern(Path::new(n)).ok()).collect()
+/// The patterns of the files among `listed` (the output of `git lfs ls-files --name-only`: the names of the LFS files of the repository as bytes, one per line)
+/// that are still pointers on disk: a file that the person deleted or changed meanwhile is not among them, so `git lfs checkout` never brings it back or
+/// replaces it (#1374). A name that is not UTF-8 gives the pattern of its own bytes (#1484).
+pub(super) fn pointer_patterns(vault: &Path, listed: &[u8]) -> Vec<OsString> {
+    let names = listed.split(|b| *b == b'\n').filter(|n| !n.is_empty());
+    names.filter_map(|n| super::names::path_of(n).ok()).filter(|rel| pointer_of(&vault.join(rel)).is_some()).filter_map(|rel| include_pattern(&rel).ok()).collect()
 }
 
 /// `git lfs fetch` and `git lfs checkout` for the whole repository, the setting `always` after a sync (SYNC-020): the fetch without the
@@ -550,11 +606,11 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
         tree,
         || tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "fetch"])).map(|_| ()),
         |()| {
-            let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.text();
-            let patterns = pointer_patterns(vault, listed.lines());
+            let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.stdout;
+            let patterns = pointer_patterns(vault, &listed);
             for run in chunked(&patterns, CHECKOUT_ARGS_BYTES) {
                 let mut call: Vec<OsString> = vec![OsString::from("lfs"), OsString::from("checkout"), OsString::from("--")];
-                call.extend(run.iter().map(OsString::from));
+                call.extend(run.iter().cloned());
                 let list: Vec<&OsStr> = call.iter().map(OsString::as_os_str).collect();
                 checked(&git.ok(vault, &list)?)?;
             }
@@ -595,5 +651,19 @@ mod link_tests {
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
         assert!(super::write_block(&vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_the_attributes_file_that_is_a_link_is_refused_also_when_nothing_is_to_change() {
+        let vault = test_dir::TestDir::new("lfs-attributes-link-idle");
+        let outside = test_dir::TestDir::new("lfs-attributes-link-idle-outside");
+        // a file behind the link with no block of Shale: `refresh_block` has nothing to change there
+        std::fs::write(outside.join("target"), "keep\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
+        // the break: in `edit_attributes` delete the `write_path(...)` line before the read: the file is read through the link and the answer is `Ok(())`
+        assert!(super::refresh_block(&crate::git::TreeLock::default().hold(), &vault).is_err(), "a link is refused before the read");
+        assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n");
     }
 }

@@ -224,6 +224,23 @@ fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text()
     assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
 }
 
+// spec: PPL-008, CHAT-449
+#[test]
+fn ppl_008_taking_in_a_rewritten_history_commits_no_cache_of_the_person_colours_and_keeps_the_file() {
+    use crate::people::colour::auto::{load, save_choice, Assigned};
+    let d = devices("purge-adopt-colours");
+    let repo = a_repo(&d);
+    let of_b = Assigned { people: [("Adressbuch/Anna Berg.md".to_string(), 3)].into() };
+    save_choice(&d.b, &of_b);
+    write(&d.b, "Own.md", "b's own note\n");
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    d.env.sync(&d.b);
+    assert!(files(&d.env, &d.remote, "main").contains(&"Own.md".to_string()), "b's work arrived");
+    assert!(!objects(&d.env, &d.b).contains("Anna Berg") && !objects(&d.env, &d.remote).contains("Anna Berg"), "no object holds the name");
+    assert_eq!(load(&d.b), of_b);
+}
+
 // spec: CHAT-449, SYNC-120
 #[test]
 fn a_new_device_with_its_own_commit_joins_a_purged_remote_without_deleting_the_notes_of_the_others_or_bringing_the_text_back() {
@@ -984,4 +1001,31 @@ fn a_commit_made_after_the_push_and_before_the_note_does_not_make_a_forged_marke
     assert_eq!(read(&a, "z_media/plan.pdf"), "plan bytes", "the file is still there");
     assert!(!env.git.run(&a, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
     assert!(r.pushed, "{r:?}");
+}
+
+// spec: CHAT-444, DATA-026
+#[test]
+fn data_026_the_text_of_a_deleted_message_is_taken_out_of_a_note_that_starts_with_a_byte_order_mark_and_the_mark_and_the_rest_stay() {
+    let env = Env::new("purge-mark");
+    let vault = env.folder("vault");
+    let other = |name: &str| format!("addons/Chat/ada-x/Dev/2026/11/{name}.md");
+    let legacy = format!("\u{feff}---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\n{SECRET}\n", anchor(EVENT));
+    let untouched = format!("\u{feff}{}", head());
+    let bare = format!("\u{feff}**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\n{SECRET}\n", anchor(EVENT));
+    write(&vault, &other("Bare"), &bare);
+    write(&vault, NOTE, &format!("\u{feff}{}", secret_note()));
+    write(&vault, &other("Legacy"), &legacy);
+    write(&vault, &other("Untouched"), &untouched);
+    let reds: Vec<Redaction> = [NOTE.to_string(), other("Legacy"), other("Bare"), other("Untouched")].into_iter().map(|note| Redaction { note, ..red() }).collect();
+    // the break: in `chat::archive::follow::redacted` call `redacted_bare` at once (no `behind_mark`): only the note saved by hand (`Bare`, first line a message head at byte 0) fails, its message is not found behind the mark and its text stays; the current and the legacy note keep their mark and lose their text without `behind_mark` too
+    scrub_tree(&vault, &reds).unwrap();
+    let bytes = |rel: &str| fs::read(vault.join(rel)).unwrap();
+    for rel in [NOTE.to_string(), other("Legacy"), other("Bare")] {
+        let b = bytes(&rel);
+        let text = String::from_utf8(b.clone()).unwrap();
+        assert!(b.starts_with("\u{feff}".as_bytes()) && !b[3..].starts_with("\u{feff}".as_bytes()), "{rel}: one mark");
+        assert!(!text.contains("hunter2"), "{rel}: {text}");
+    }
+    assert!(read(&vault, NOTE).contains("Message deleted") && read(&vault, NOTE).contains("hello"));
+    assert_eq!(bytes(&other("Untouched")), untouched.as_bytes(), "a note the deletion does not touch is not written");
 }

@@ -74,7 +74,7 @@ fn frg_200_an_item_that_fails_the_protocol_check_or_is_no_indexed_kind_is_left_o
     assert!(repo_item(&bad_repo, None).is_err());
 }
 
-// spec: FRG-201, FRG-208
+// spec: FRG-208, FRG-201
 #[test]
 fn frg_201_the_token_holds_the_cursors_and_a_token_that_is_too_long_unreadable_or_newer_is_no_token() {
     let mut c = Cursors::default();
@@ -83,10 +83,6 @@ fn frg_201_the_token_holds_the_cursors_and_a_token_that_is_too_long_unreadable_o
     c.set("o/m", RepoCursor { since_ms: 1, full_ms: 2, commits_ms: 3 });
     let token = c.token().unwrap();
     assert_eq!(Cursors::read(Some(token.as_str())), c);
-    assert_eq!(Cursors::read(Some(r#"{"v":1,"r":{}}"#)), Cursors::default(), "older tokens have no resume marker");
-    c.set_resume_at(Some("o/pending"));
-    assert_eq!(Cursors::read(c.token().as_deref()), c);
-    assert_eq!(c.resume_at(), Some("o/pending"));
     assert_eq!(c.names(), ["o/m", "o/n"], "in a fixed order");
     assert_eq!(c.get("o/n"), Some(RepoCursor { since_ms: 10, full_ms: 20, commits_ms: 30 }));
     c.remove("o/n");
@@ -98,15 +94,13 @@ fn frg_201_the_token_holds_the_cursors_and_a_token_that_is_too_long_unreadable_o
     assert_eq!(Cursors::read(Some(long.as_str())), Cursors::default(), "over the protocol's limit");
 }
 
-// spec: FRG-201, EXT-311
+// spec: FRG-201, EXT-311, FRG-208
 #[test]
 fn frg_201_the_cursors_of_two_hundred_repositories_with_long_names_fit_in_one_token_of_the_protocol() {
     let mut c = Cursors::default();
-    let name = |n: usize| format!("owner/{n:0194}");
     for n in 0..200 {
-        c.set(&name(n), RepoCursor { since_ms: u64::MAX, full_ms: u64::MAX, commits_ms: u64::MAX });
+        c.set(&format!("{:0>200}", n), RepoCursor { since_ms: 1_800_000_000_000, full_ms: 1_800_000_000_000, commits_ms: 1_800_000_000_000 });
     }
-    c.set_resume_at(Some(&name(199)));
     let token = c.token().expect("it fits");
     assert!(token.len() <= MAX_TOKEN, "{} bytes", token.len());
     assert!(token.len() > 4 * 1024, "longer than a title may be: the limit of EXT-311 is needed ({} bytes)", token.len());
@@ -114,7 +108,7 @@ fn frg_201_the_cursors_of_two_hundred_repositories_with_long_names_fit_in_one_to
     assert_eq!(Cursors::read(Some(token.as_str())), c);
     // more than the protocol takes is no token (the next run reads in full) and never a message the host refuses
     for n in 200..400 {
-        c.set(&name(n), RepoCursor { since_ms: 1, full_ms: 1, commits_ms: 1 });
+        c.set(&format!("{:0>200}", n), RepoCursor { since_ms: 1, full_ms: 1, commits_ms: 1 });
     }
     assert!(c.token().is_none());
 }

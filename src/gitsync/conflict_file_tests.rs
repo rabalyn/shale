@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// git's merge of `theirs` into `ours` in `b`, stopped with a conflict in `Note.md`, with the note of the sync's merge: the state in which `resolve` runs.
 /// Returns what git left in the conflicted files, as `merge_fingerprints` takes it.
-pub(super) fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<String, Option<u64>> {
-    super::interrupted::begin(&env.git, b, ours, theirs, &[]).unwrap();
+pub(super) fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<PathBuf, Option<u64>> {
+    super::interrupted::begin(&env.git, b, ours, theirs, &[], &[]).unwrap();
     let words = ["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", theirs];
     let args: Vec<&OsStr> = words.iter().map(|w| OsStr::new(*w)).collect();
     assert!(!env.git.run(b, &args).unwrap().ok, "the merge stops with a conflict");
@@ -87,7 +87,7 @@ fn sync_126_a_conflicted_file_that_another_program_keeps_changing_is_reported_af
     let e = resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
     drop(armed);
     assert!(e.message.contains("again and again"), "{}", e.message);
-    assert_eq!(e.unkept.as_deref(), Some("Note.md"), "the newest text is only in the file");
+    assert_eq!(e.unkept.as_deref(), Some(Path::new("Note.md")), "the newest text is only in the file");
     assert_eq!(read(&b, "Note.md"), format!("saved {}\n", NOTE_TRIES - 1), "their newest text stays whole");
     let want: Vec<String> = (0..NOTE_TRIES - 1).map(|i| format!("saved {i}\n")).collect();
     assert_eq!(copies(&b), want, "every text that was read is a copy");
@@ -150,7 +150,7 @@ fn sync_126_an_edit_that_cannot_be_copied_stays_in_its_file_and_the_error_says_t
     drop(armed);
     // the break: in `conflict_file::first_unkept` return `None` (or let `overwritable` answer `true` for a plain file of another text): `integrate` would undo the merge and
     // the typed text would go
-    assert_eq!(e.unkept.as_deref(), Some("Note.md"), "{}", e.message);
+    assert_eq!(e.unkept.as_deref(), Some(Path::new("Note.md")), "{}", e.message);
     assert_eq!(read(&b, "Note.md"), "typed by another program\n");
     assert!(report.conflicts.is_empty());
 }

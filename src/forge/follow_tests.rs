@@ -1,5 +1,6 @@
 //! Follow in the window (FRG-203): what the button shows and asks, and the notes of the vault that make the item "followed" (the note is the state).
 
+use super::follow::*;
 use super::*;
 use crate::vault::NoteIndex;
 use std::collections::HashMap;
@@ -65,7 +66,8 @@ fn frg_203_the_note_is_the_state_and_a_note_is_found_by_its_account_and_name_in_
     assert_eq!(found[&("a2".to_string(), "o/n#1".to_string())].path, PathBuf::from("Forges/other.md"), "another account is another note");
     assert!(found.contains_key(&("a1".to_string(), "o/n!7".to_string())));
     // the button of an item that has a note opens it, and a vault with none leaves it as it was
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     f.set_notes(found.clone());
     assert_eq!(found[&("a1".to_string(), "o/n#1".to_string())].updated.as_deref(), Some("2026-12-14T15:40:17Z"), "the time of the note is kept for the comparison");
     assert_eq!(f.look(&key(ItemKind::Issue, "1"), false, true), Look::Open(PathBuf::from("Forges/a.md")));
@@ -94,7 +96,8 @@ fn index_of(times: &[(&str, ItemKind, &str)]) -> impl Fn(&Followed) -> Option<(I
 }
 
 fn open_with(list: &[(&str, &str, Option<&str>)]) -> FollowState {
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     f.set_notes(notes_of(list));
     f
 }
@@ -176,7 +179,8 @@ fn frg_203_another_vault_drops_what_belonged_to_the_old_one_and_a_late_answer_is
     let (d1, d2) = (test_dir::TestDir::new("follow-vault-one"), test_dir::TestDir::new("follow-vault-two"));
     let (v1, v2) = (Vault::open(&d1).unwrap(), Vault::open(&d2).unwrap());
     let issue = key(ItemKind::Issue, "1");
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     f.vault_seen(Some(&v1));
     f.vault_seen(Some(&v1));
     f.set_notes(notes_of(&[("a1", "o/n#1", Some(OLD)), ("a1", "o/n#2", Some(OLD))]));
@@ -219,7 +223,8 @@ fn frg_203_the_mark_note_on_its_way_ends_when_the_note_is_seen_and_when_the_host
     let d = test_dir::TestDir::new("follow-handed");
     let mut v = Vault::open(&d).unwrap();
     let issue = key(ItemKind::Issue, "1");
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     f.vault_seen(Some(&v));
     f.click(&issue, false);
     f.finished(&issue, false, &Ok("o/n#1".into()));
@@ -243,7 +248,8 @@ fn frg_203_the_mark_note_on_its_way_ends_when_the_note_is_seen_and_when_the_host
 // spec: FRG-203
 #[test]
 fn frg_203_a_refusal_before_the_helper_replies_clears_the_click_for_its_account() {
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     let pull = key(ItemKind::Pull, "1");
     let other = ItemKey { r: ForgeRef::new("other", "o/n", ItemKind::Pull), id: "1".into() };
     assert!(f.click(&pull, true).is_some());
@@ -268,7 +274,8 @@ fn frg_203_the_notes_are_read_from_their_front_matter_only_and_only_when_a_forge
     v.notes.insert(PathBuf::from("a.md"), note(followed));
     // the identity keys below the front matter are text of the person, not a note of the family
     v.notes.insert(PathBuf::from("b.md"), note(&format!("---\ntitle: x\n---\n{}", followed.replace("---\n", ""))));
-    let mut f = FollowState { vault_open: true, ..FollowState::default() };
+    let mut f = FollowState::default();
+    f.vault_open = true;
     f.vault_seen(Some(&v));
     // a vault that just opened is looked at once; with no forge view and no due comparison, nothing else is read
     f.refresh(Some(&v), false);

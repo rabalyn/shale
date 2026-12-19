@@ -130,7 +130,7 @@ fn caldav_name<'a>(server: &'a str, user: &'a str) -> Option<(addon::Name, OldNa
 }
 
 /// A map of per-run secret state. In the app one process-wide map; in tests one per test thread, so
-/// that a test's `for_file` (which removes the keyring entries of accounts it was not given) cannot
+/// that a test's `forget_unused` (which removes the keyring entries of accounts it was not given) cannot
 /// remove an account another test, running at the same time in the same process, has set up
 /// (raba/shale#659).
 type Accounts = Option<HashMap<(String, String), Secret>>;
@@ -238,8 +238,9 @@ pub fn load_passwords<T: PasswordAccount>(sources: &mut [T]) {
     }
 }
 
-/// The calendars as they go into the settings file. Keyring entries of accounts that are no
-/// longer used are removed.
+/// The calendars as they go into the settings file. A password goes into the keyring (it is added or replaced there); **nothing is removed** from the keyring here: the entries
+/// of accounts that no entry uses any more go when the file is known to hold these settings, with [`forget_unused`] (CFG-095, #1534), so a save that fails or is refused
+/// loses no password.
 ///
 /// What happens to a password in memory (SEC-011):
 ///
@@ -254,13 +255,11 @@ pub fn load_passwords<T: PasswordAccount>(sources: &mut [T]) {
 /// in the file stays there; one that was never saved stays in memory for this run.
 pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
     let mut out = sources.to_vec();
-    let mut used = std::collections::HashSet::new();
     let mut k = known();
     let map = k.get_or_insert_with(HashMap::new);
     for s in out.iter_mut() {
         let Some((url, user, password)) = s.login() else { continue };
         let Some(acct) = account_of(url, user) else { continue };
-        used.insert(acct.clone());
         if password.is_empty() {
             continue;
         }
@@ -290,6 +289,51 @@ pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
             password.clear();
         }
     }
+    out
+}
+
+/// The passwords of the entries of a list by account (server, user name), the first of an account; entries without a login or a password are left out.
+pub type Passwords = HashMap<(String, String), Secret>;
+
+/// See [`Passwords`]. Reads only; never touches the keyring.
+pub fn passwords_of<T: PasswordAccount>(list: &[T]) -> Passwords {
+    let mut map = Passwords::new();
+    for s in list {
+        let mut s = s.clone();
+        if let Some((url, user, password)) = s.login() {
+            if let (false, Some(acct)) = (password.is_empty(), account_of(url, user)) {
+                map.entry(acct).or_insert_with(|| password.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Give the entries of `list` the password of their account from `from`, except the accounts that `skip` has (#1534): after a merge of the settings, the file's password
+/// wins where the file has one, else the one that only memory holds survives. Never touches the keyring (that is `for_file`, at the text that is written).
+pub fn put_passwords<T: PasswordAccount>(list: &mut [T], from: &Passwords, skip: &Passwords) {
+    for s in list.iter_mut() {
+        let Some((url, user, password)) = s.login() else { continue };
+        let Some(acct) = account_of(url, user) else { continue };
+        if let (Some(found), false) = (from.get(&acct), skip.contains_key(&acct)) {
+            *password = found.clone();
+        }
+    }
+}
+
+/// Remove the keyring entries of the accounts this run knows (read from or written to the keyring) that no entry of `sources` uses (an account is its server and user name;
+/// several entries share one). Called when the settings file is known to hold `sources` (after a replace that went through, or when the file already held them), never while
+/// the text is built (CFG-095, #1534): a save that fails, a file with an error and settings that are read-only leave the keyring as it is.
+pub fn forget_unused<T: PasswordAccount>(sources: &[T]) {
+    let used: std::collections::HashSet<(String, String)> = sources
+        .iter()
+        .filter_map(|s| {
+            let mut s = s.clone();
+            s.login().and_then(|(url, user, _)| account_of(url, user))
+        })
+        .collect();
+    let mut k = known();
+    let map = k.get_or_insert_with(HashMap::new);
     let unused: Vec<(String, String)> = map.keys().filter(|a| !used.contains(*a)).cloned().collect();
     for a in unused {
         if let Some((name, old)) = caldav_name(&a.0, &a.1) {
@@ -297,7 +341,6 @@ pub fn for_file<T: PasswordAccount>(sources: &[T]) -> Vec<T> {
         }
         map.remove(&a);
     }
-    out
 }
 
 /// Is there a keyring to keep mail passwords in? (Without one they are asked for per session.)
@@ -731,7 +774,7 @@ mod tests {
         assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 1);
     }
 
-    /// The calendar passwords the settings file knows (`for_file` drops the keyring entries of
+    /// The calendar passwords the settings file knows (`forget_unused` drops the keyring entries of
     /// accounts that are not in the list it gets) and the pretend keyring are shared by the whole
     /// process, so the tests of this module take turns.
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -850,6 +893,8 @@ mod tests {
         assert_eq!(loaded, sources);
         // the account is removed: its keyring entry goes too
         let _ = for_file(&sources[2..]);
+        assert!(caldav_entry("https://sec003.example.com:443", "ada").is_some(), "the text is built and nothing is removed");
+        forget_unused(&sources[2..]);
         assert_eq!(caldav_entry("https://sec003.example.com:443", "ada"), None);
     }
 
@@ -869,9 +914,10 @@ mod tests {
         // a new user name: a new entry, the old one is cleared
         let user = vec![dav("e1", "https://cal032.example.com/cal/a/", "ada-edit2", "new-pw"), dav("e2", "https://cal032.example.com/cal/b/", "ada-edit2", "new-pw")];
         let _ = for_file(&user);
+        forget_unused(&user);
         assert_eq!(caldav_entry(acct, "ada-edit2").as_ref().map(|s| s.expose()), Some("new-pw"));
         assert_eq!(caldav_entry(acct, "ada-edit"), None);
-        let _ = for_file::<Dav>(&[]);
+        forget_unused::<Dav>(&[]);
     }
 
     // spec: MAIL-021, SEC-016
@@ -918,7 +964,7 @@ mod tests {
         assert_eq!(loaded[0].pw, "old-dav");
         assert_eq!(backend::lookup(CALDAV, "https://c049.example.com:443", "ada"), None);
         assert_eq!(caldav_entry("https://c049.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("old-dav"));
-        let _ = for_file::<Dav>(&[]);
+        forget_unused::<Dav>(&[]);
         assert_eq!(caldav_entry("https://c049.example.com:443", "ada"), None, "an account that is gone leaves no entry");
     }
 

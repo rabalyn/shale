@@ -17,7 +17,7 @@ impl Source for Nothing {
     }
 }
 
-// spec: EXT-024, FRG-216
+// spec: FRG-216, EXT-024
 #[test]
 fn ext_024_a_prefix_that_is_another_add_ons_is_told_once_and_again_after_it_was_free() {
     let (mut app, _d) = test_app("forge-clash");

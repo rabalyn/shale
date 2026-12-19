@@ -312,8 +312,8 @@ fn ext_170_what_a_chat_add_on_sends_for_the_chat_goes_to_its_inbox_and_only_the_
     let mut f = plain("wire-chat");
     let mut b = TimelineBuilder::new("a", &ChatTimeline::room("!r:x"));
     b.reset(&[wire_event(&text_event("$1", 1_700_000_000, "the secret plan"))]);
-    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })] };
-    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() } };
+    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })], part: None };
+    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None };
     let sends = vec![Message::notification(methods::CHANGES, b.finish()), Message::notification(CHAT_ROOMS, &rooms), Message::notification(CHAT_UPDATE, &note)];
     let enabled = started(&mut f, "wirechat", sends);
     invoke(&mut f, "wirechat", &enabled);
@@ -510,14 +510,13 @@ fn frg_010_an_account_removed_while_detached_stays_removed_when_the_index_is_rea
     }
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     index.save(&file).unwrap();
-
+    // the add-on is wired once (its index is held in memory), then switched off, and the account is removed while it is not wired
     f.app.pump(&enabled);
     assert_eq!(f.app.index(id).unwrap().with(Index::len), 2);
     f.app.pump(&[]);
     let mut addons = serde_json::Map::new();
     model::upsert(&mut addons, id, Account { id: "a".into(), name: "A".into(), url: "https://x.example".into(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() });
     assert!(f.app.remove_account(&mut addons, id, "a", &[], &waker()));
-
     let check = |index: &Index| {
         assert!(index.get("a", "queue", "t1").is_none());
         assert_eq!(index.token("a", "queue"), None);
@@ -525,12 +524,13 @@ fn frg_010_an_account_removed_while_detached_stays_removed_when_the_index_is_rea
         assert_eq!(index.token("b", "queue"), Some("b"));
     };
     check(&Index::load(&file).unwrap());
+    // the next wiring takes up the index in memory: the account is not in it either
     f.app.pump(&enabled);
     f.app.index(id).unwrap().with(check);
     f.app.pump(&[]);
 }
 
-// spec: EXT-017, EXT-090, FRG-202, EXT-317, FRG-213
+// spec: EXT-317, FRG-213, EXT-017, EXT-090, FRG-202
 #[test]
 fn ext_090_an_add_on_with_a_window_of_its_own_gets_no_generic_view_for_the_families_of_its_index_and_searches_its_own_snapshot() {
     use crate::view_sources::ViewSource;

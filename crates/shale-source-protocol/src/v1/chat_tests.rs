@@ -1,5 +1,6 @@
 use crate::v1::*;
 use crate::validate::{Validate, MAX_SMALL_LIST};
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -143,7 +144,7 @@ fn ext_163_a_room_is_a_collection_of_kind_room_with_a_summary() {
     assert_eq!((room.collection.counts.unread, room.collection.parent.as_deref()), (5, Some("!space:x")));
     room.validate().unwrap();
     round_trip(&room);
-    let rooms = ChatRooms { account: "acct".into(), reset: true, rooms: vec![room.clone()] };
+    let rooms = ChatRooms { account: "acct".into(), reset: true, rooms: vec![room.clone()], part: None };
     rooms.validate().unwrap();
     round_trip(&rooms);
     let minimal: ChatRoom = serde_json::from_value(json!({"collection": {"id": "!r:x", "account": "a", "kind": "room", "name": "N"}})).unwrap();
@@ -174,7 +175,7 @@ fn ext_163_limits_refuse_what_is_too_long_or_has_no_id() {
     let mut crowd = full_event();
     crowd.reactions = vec![ChatReaction { key: "+1".into(), senders: vec!["x".into(); MAX_REACTION_SENDERS + 1], own: false }];
     assert!(crowd.validate().is_err());
-    assert!(ChatRooms { account: String::new(), reset: false, rooms: vec![] }.validate().is_err());
+    assert!(ChatRooms { account: String::new(), reset: false, rooms: vec![], part: None }.validate().is_err());
 }
 
 // spec: EXT-164
@@ -399,4 +400,68 @@ fn ext_167_the_media_key_of_an_encrypted_file_is_longer_than_an_id_and_has_its_o
         m.attachment.as_mut().unwrap().source = "x".repeat(300) + "\n";
     }
     assert!(control.validate().is_err());
+}
+
+fn listed(i: usize) -> ChatRoom {
+    ChatRoom::new("acct", &format!("!r{i}:x"), &format!("Room {i}"), None, 0, ChatRoomSummary::default())
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_part_round_trips_is_checked_and_a_list_without_one_is_byte_for_byte_what_it_was() {
+    // take out the `if self.reset != (part.index == 0)` check of `ChatRooms::validate` and the second and fifth breakers are taken; take out `skip_serializing_if` of `part` and the whole list has a `part: null`
+    let first = ChatRooms { account: "acct".into(), reset: true, rooms: vec![listed(1)], part: Some(ChatRoomsPart { index: 0, of: 2 }) };
+    let last = ChatRooms { account: "acct".into(), reset: false, rooms: vec![listed(2)], part: Some(ChatRoomsPart { index: 1, of: 2 }) };
+    for p in [&first, &last] {
+        p.validate().unwrap();
+        round_trip(p);
+    }
+    let breakers: [fn(&mut ChatRooms); 5] = [
+        |r| r.part = Some(ChatRoomsPart { index: 0, of: 1 }),
+        |r| r.reset = false,
+        |r| r.part = Some(ChatRoomsPart { index: 2, of: 2 }),
+        |r| r.part = Some(ChatRoomsPart { index: 0, of: MAX_ROOM_PARTS + 1 }),
+        |r| r.part = Some(ChatRoomsPart { index: 1, of: 2 }),
+    ];
+    for bad in breakers {
+        let mut r = first.clone();
+        bad(&mut r);
+        assert!(r.validate().is_err(), "{r:?}");
+    }
+    let whole = ChatRooms { account: "acct".into(), reset: true, rooms: vec![listed(1)], part: None };
+    let json = serde_json::to_value(&whole).unwrap();
+    assert!(json.get("part").is_none(), "{json}");
+    assert_eq!(json.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), ["account", "reset", "rooms"]);
+    let parsed: ChatRooms = serde_json::from_value(json).unwrap();
+    assert_eq!(parsed, whole, "what an add-on that knows no parts sends is read as a whole list");
+    assert_eq!(serde_json::to_value(&first).unwrap()["part"], json!({"index": 0, "of": 2}));
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_shale_that_does_not_know_parts_ends_with_the_whole_list_from_the_first_reset_and_the_upserts_after_it() {
+    // take out `reset: index == 0` in the add-on's parts (`wire::rooms_reset_to_proto`) or give the others `reset: true`: the old reader keeps only the last part
+    #[derive(Deserialize)]
+    struct Old {
+        #[serde(default)]
+        reset: bool,
+        #[serde(default)]
+        rooms: Vec<ChatRoom>,
+    }
+    let parts = [
+        ChatRooms { account: "acct".into(), reset: true, rooms: (0..3).map(listed).collect(), part: Some(ChatRoomsPart { index: 0, of: 3 }) },
+        ChatRooms { account: "acct".into(), reset: false, rooms: (3..5).map(listed).collect(), part: Some(ChatRoomsPart { index: 1, of: 3 }) },
+        ChatRooms { account: "acct".into(), reset: false, rooms: (5..6).map(listed).collect(), part: Some(ChatRoomsPart { index: 2, of: 3 }) },
+    ];
+    let mut shown: Vec<String> = vec!["!gone:x".into()];
+    for p in &parts {
+        let old: Old = serde_json::from_value(serde_json::to_value(p).unwrap()).unwrap();
+        let ids = old.rooms.iter().map(|r| r.collection.id.clone());
+        if old.reset {
+            shown = ids.collect();
+        } else {
+            shown.extend(ids);
+        }
+    }
+    assert_eq!(shown, (0..6).map(|i| format!("!r{i}:x")).collect::<Vec<_>>());
 }

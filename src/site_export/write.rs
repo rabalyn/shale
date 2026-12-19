@@ -149,7 +149,16 @@ mod tests {
     use crate::site_export::plan::OutFile;
 
     fn export_of(files: &[(&str, &str)]) -> Export {
-        Export { files: files.iter().map(|(p, t)| OutFile { path: (*p).to_string(), content: Content::Text((*t).to_string()) }).collect(), notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: None }
+        Export {
+            files: files.iter().map(|(p, t)| OutFile { path: (*p).to_string(), content: Content::Text((*t).to_string()) }).collect(),
+            notes: vec![],
+            media: vec![],
+            text_files: vec![],
+            links: 0,
+            plain: 0,
+            warnings: vec![],
+            empty_because: None,
+        }
     }
 
     // spec: DATA-020

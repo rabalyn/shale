@@ -195,14 +195,15 @@ fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_lin
     assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
 }
 
-// spec: XWIKI-104, EXT-151
+// spec: XWIKI-104, EXT-151, XWIKI-179
 #[test]
 fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_as_a_full_push() {
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and /rest/wikis, then a GET and a PUT of the one note (a full push of the two notes of the vault is six requests)
-    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    // the review before the push (XWIKI-179: GET /rest/, /rest/wikis, the page and the page of the note it links, XWIKI-180), then GET /rest/ and /rest/wikis, a GET and a
+    // PUT of the one note
+    let (base, xwiki, server) = serve(8, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-publish-one", &base, true));
     // the marks of the file list say which notes the sink takes, and the note bar needs them; the clock of the marks is the test's own (DEV-130)
     t.app.sink_marks.clock = Some(0.0);
@@ -216,6 +217,9 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
     // the strip draws the button (above); what it does is the action `Publish` of the strip, which the test starts as the button does (a headless click on the
     // button started nothing in this window, cause not found; the click on the button is tested in `sink_note_bar_ui_tests`)
     t.app.sink_note_act(crate::app::sink_note_bar::Act::Publish, std::path::Path::new("Guide.md"));
+    // the window before publishing comes first (XWIKI-179): its button starts the push
+    poll_until("the window before publishing", || t.shows("Publish 1 page"));
+    t.click("Publish 1 page");
     t.hl.frames(&mut t.app, 4);
     t.wait();
     let toasts: Vec<&String> = t.app.toasts.iter().map(|(m, _)| m).collect();
@@ -227,5 +231,5 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
         let x = xwiki.lock().unwrap();
         assert_eq!(x.pages.keys().collect::<Vec<_>>(), ["Docs.Guide"], "the other note of the vault was not sent");
     }
-    assert_eq!(server.join().unwrap().len(), 4);
+    assert_eq!(server.join().unwrap().len(), 8);
 }

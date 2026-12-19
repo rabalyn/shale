@@ -98,18 +98,43 @@ pub fn backoff(failures: u32) -> Duration {
     Duration::from_secs(1u64 << failures.saturating_sub(1).min(5)).min(Duration::from_secs(30))
 }
 
-/// The wait of work that failed and stays due, such as a note that cannot be saved: without it the
-/// work is due in the past and the window would try it at every pause of the scheduler for good. A new
-/// edit (a later `edit` stamp) is not held back by it.
+/// What the autosave of one buffer (a note, a drawing or a text file) remembers between two frames: since when something is
+/// unsaved, and what failed (PERF-021, PERF-025). Two rules make the buffer due, the earlier of them wins:
+///
+/// - the rest: `wait` after the last edit, or later while a failure of this very edit waits. A new edit (a later `edit` stamp) is not held back by it.
+/// - the limit: `limit` after the first edit that is not saved (`since`), so that typing without a pause is saved too. A failure holds it back
+///   longer than the rest: it counts the failures since the last save that worked, over all edits, and waits [`backoff`] for them, so
+///   that steady typing on a failing disk brings a try after 1, 2, 4 ... 30 s and not one at every limit or every frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Retry {
+    /// the edit the last failure was for
     edit: Option<Instant>,
+    /// the rest rule waits until here after a failure of `edit`
     at: Option<Instant>,
+    /// the failures of `edit`; a new edit counts again from one
     failures: u32,
+    /// the first edit that is not saved: set by [`Retry::look`], cleared by a save that worked
+    since: Option<Instant>,
+    /// the limit rule waits until here after a failure
+    limit_at: Option<Instant>,
+    /// the failures since the last save that worked, over all edits
+    limit_failures: u32,
 }
 
 impl Retry {
-    /// The work for the edit stamped `edit` failed at `now`; the failures count again from one for a new edit.
+    /// The frame looks at the buffer, before anything else: a buffer with unsaved edits and no `since` yet has been edited for the first time since
+    /// the last save, at `last_edit` (the edit places set `dirty` and `last_edit` and know nothing of this); a buffer without unsaved edits has nothing
+    /// that waits, whatever a place that made it clean forgot to clear.
+    pub fn look(&mut self, dirty: bool, last_edit: Instant) {
+        if !dirty {
+            self.clear();
+        } else if self.since.is_none() {
+            self.since = Some(last_edit);
+        }
+    }
+
+    /// The work for the edit stamped `edit` failed at `now`; the failures of one edit count again from one for a new edit, the failures
+    /// for the limit only start again with a save that worked.
     pub fn failed(&mut self, edit: Instant, now: Instant) {
         if self.edit != Some(edit) {
             self.failures = 0;
@@ -117,19 +142,30 @@ impl Retry {
         self.failures += 1;
         self.edit = Some(edit);
         self.at = Some(now + backoff(self.failures));
+        self.limit_failures += 1;
+        self.limit_at = Some(now + backoff(self.limit_failures));
     }
 
-    /// The work is done: nothing waits.
+    /// The work is done: nothing waits, and the next edit is the first one that is not saved.
     pub fn clear(&mut self) {
         *self = Retry::default();
     }
 
-    /// When the work for the edit stamped `edit` is due: `base`, or later while a failure of this very edit waits.
-    pub fn due(&self, edit: Instant, base: Instant) -> Instant {
+    /// The rest rule alone: `edit + wait`, or later while a failure of this very edit waits (for work that must not be cut by the limit).
+    pub fn due_rest(&self, edit: Instant, wait: Duration) -> Instant {
         match (self.edit, self.at) {
-            (Some(e), Some(at)) if e == edit => base.max(at),
-            _ => base,
+            (Some(e), Some(at)) if e == edit => (edit + wait).max(at),
+            _ => edit + wait,
         }
+    }
+
+    /// When the work for the edit stamped `edit` is due: the earlier of the rest (`edit + wait`, or later while a failure of this very edit
+    /// waits) and the limit (`limit` after the first edit that is not saved, or later while a failure waits). A buffer that was not looked at
+    /// yet has `edit` for its first edit.
+    pub fn due(&self, edit: Instant, wait: Duration, limit: Duration) -> Instant {
+        let rest = self.due_rest(edit, wait);
+        let first = self.since.unwrap_or(edit) + limit;
+        rest.min(self.limit_at.map_or(first, |at| first.max(at)))
     }
 }
 
@@ -288,6 +324,9 @@ mod tests {
         assert_eq!(ask(&mut s), SAFETY_EVERY, "a later due time does not delay the safety frame");
     }
 
+    const WAIT: Duration = Duration::from_millis(800);
+    const LIMIT: Duration = Duration::from_secs(5);
+
     // spec: PERF-025
     #[test]
     fn perf_025_a_failure_waits_a_second_then_longer_up_to_half_a_minute_and_a_new_edit_is_not_held_back() {
@@ -295,18 +334,67 @@ mod tests {
         let secs: Vec<u64> = (1..=9).map(|n| backoff(n).as_secs()).collect();
         assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30, 30]);
         let mut r = Retry::default();
-        let base = t0 + Duration::from_millis(800);
-        assert_eq!(r.due(t0, base), base, "nothing failed");
+        let base = t0 + WAIT;
+        assert_eq!(r.due(t0, WAIT, LIMIT), base, "nothing failed");
         r.failed(t0, t0 + Duration::from_secs(1));
-        assert_eq!(r.due(t0, base), t0 + Duration::from_secs(2));
+        assert_eq!(r.due(t0, WAIT, LIMIT), t0 + Duration::from_secs(2));
         r.failed(t0, t0 + Duration::from_secs(2));
-        assert_eq!(r.due(t0, base), t0 + Duration::from_secs(4), "twice as long");
+        assert_eq!(r.due(t0, WAIT, LIMIT), t0 + Duration::from_secs(4), "twice as long");
         let edited = t0 + Duration::from_secs(3);
-        assert_eq!(r.due(edited, edited + Duration::from_millis(800)), edited + Duration::from_millis(800), "a new edit is tried at once");
+        assert_eq!(r.due(edited, WAIT, LIMIT), edited + WAIT, "a new edit is tried at once");
         r.failed(edited, edited + Duration::from_secs(1));
-        assert_eq!(r.due(edited, edited), edited + Duration::from_secs(2), "and counts from one again");
+        assert_eq!(r.due(edited, WAIT, LIMIT), edited + Duration::from_secs(2), "and counts from one again");
         r.clear();
-        assert_eq!(r.due(edited, base), base);
+        assert_eq!(r.due(edited, WAIT, LIMIT), edited + WAIT);
+    }
+
+    // spec: PERF-021
+    #[test]
+    fn perf_021_the_limit_counts_from_the_first_edit_that_is_not_saved_and_a_save_that_worked_starts_it_again() {
+        let t0 = Instant::now();
+        let mut r = Retry::default();
+        let s = |n: u64| Duration::from_secs(n);
+        // not looked at yet: the last edit is the first
+        assert_eq!(r.due(t0 + s(4), WAIT, LIMIT), t0 + s(4) + WAIT);
+        r.look(true, t0);
+        // typing: the rest is always ahead, the limit is the first edit plus 5 s
+        assert_eq!(r.due(t0 + s(3), WAIT, LIMIT), t0 + s(3) + WAIT, "the rest comes first while it is shorter");
+        assert_eq!(r.due(t0 + s(10), WAIT, LIMIT), t0 + s(5), "the limit comes first when the rest is later");
+        r.look(true, t0 + s(4));
+        assert_eq!(r.due(t0 + s(10), WAIT, LIMIT), t0 + s(5), "a later look does not move the first edit");
+        r.look(false, t0 + s(4));
+        r.look(true, t0 + s(20));
+        assert_eq!(r.due(t0 + s(24), WAIT, LIMIT), t0 + s(24) + WAIT, "a clean buffer forgot it: the next edit is the first");
+        assert_eq!(r.due(t0 + s(30), WAIT, LIMIT), t0 + s(25));
+        r.clear();
+        r.look(true, t0 + s(40));
+        assert_eq!(r.due(t0 + s(50), WAIT, LIMIT), t0 + s(45), "a save that worked starts the limit again");
+    }
+
+    // spec: PERF-025
+    #[test]
+    fn perf_025_the_limit_after_failures_waits_a_second_then_longer_over_all_edits_and_starts_again_with_a_save_that_worked() {
+        let t0 = Instant::now();
+        let s = |n: u64| Duration::from_secs(n);
+        let mut r = Retry::default();
+        r.look(true, t0);
+        // typing without a pause, an edit every half second and every frame asks: the first try is at 5 s, the next ones 1, 2, 4, 8, 16, 30, 30 s later
+        let (mut tried, mut typed) = (vec![], t0);
+        while typed < t0 + s(100) {
+            if r.due(typed, WAIT, LIMIT) <= typed {
+                tried.push(typed.duration_since(t0).as_secs());
+                r.failed(typed, typed);
+            }
+            typed += Duration::from_millis(500);
+        }
+        assert_eq!(tried, [5, 6, 8, 12, 20, 36, 66, 96]);
+        // a pause: the rest tries again 0.8 s after the last edit, as for any new edit
+        let last = typed;
+        assert_eq!(r.due(last, WAIT, LIMIT), last + WAIT);
+        r.clear();
+        r.look(true, last);
+        assert_eq!(r.due(last + s(1), WAIT, LIMIT), last + s(1) + WAIT);
+        assert_eq!(r.due(last + s(9), WAIT, LIMIT), last + s(5), "the count of failures starts again");
     }
 
     // spec: PERF-020

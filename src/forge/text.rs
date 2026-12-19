@@ -1,5 +1,7 @@
 //! Text from a forge made safe to show (FRG-012, FRG-013, FRG-014): the one-line fields lose their control and direction-changing characters and are cut, a body
-//! is made inert with `remote_text::neutralise` and drawn with Shale's own Markdown pieces, and a picture of a body is a link and is never loaded here.
+//! is made inert with `remote_text::neutralise` and drawn with Shale's own Markdown pieces. A picture alone on a line of a body is drawn as the setting "pictures from the
+//! web" allows (`web_images`: a box to click while the setting is off, the picture when it is on); any other picture is a link. A link says where it really goes when the
+//! pointer is on it.
 //! Relative times ("12 s ago") are words of the language file.
 
 use crate::theme;
@@ -33,6 +35,11 @@ pub enum Block {
     Bullet(String),
     Code(String),
     Rule,
+    /// A picture alone on its line: its text and its address (http or https), drawn as `web_images` allows.
+    Image {
+        alt: String,
+        url: String,
+    },
 }
 
 /// A body without what must not reach the screen: control characters but the line break and the tab, zero-width and direction-changing characters.
@@ -111,6 +118,11 @@ pub fn blocks(body: &str) -> (Vec<Block>, bool) {
             lines.push(crate::remote_text::neutralise(raw).replace("\\<", "<"));
             continue;
         }
+        if let Some(found) = crate::web_images::alone(raw) {
+            flush(&mut para, &mut out);
+            out.push(Block::Image { alt: line(&found.alt), url: found.url });
+            continue;
+        }
         let l = inert(raw);
         let t = l.trim();
         if t.is_empty() {
@@ -149,20 +161,24 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
                 ui.add(egui::Label::new(RichText::new(strip_marks(t)).strong().size(15.0).color(pal.heading)).wrap());
                 None
             }
-            Block::Para(t) => crate::ui_text::rich_text(ui, t, 14.0, pal.text),
+            Block::Para(t) => crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover),
             Block::Quote(t) => {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("▎").color(pal.quote));
-                    crate::ui_text::rich_text(ui, t, 14.0, pal.quote)
+                    crate::ui_text::rich_text_hover(ui, t, 14.0, pal.quote, &link_hover)
                 })
                 .inner
             }
             Block::Bullet(t) => {
                 ui.horizontal_top(|ui| {
                     ui.label("•");
-                    crate::ui_text::rich_text(ui, t, 14.0, pal.text)
+                    crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover)
                 })
                 .inner
+            }
+            Block::Image { alt, url } => {
+                draw_picture(ui, alt, url);
+                None
             }
             Block::Code(t) => {
                 egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).monospace().size(13.0).color(pal.code)).wrap()));
@@ -180,6 +196,48 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
         ui.label(RichText::new(crate::i18n::tr("forge-shortened")).italics().color(pal.warn));
     }
     clicked
+}
+
+/// What the pointer on a link of a forge text says: the real host it goes to, so that a label cannot pass for another address; an address that `check_url` refuses (and
+/// that is therefore never opened) says so.
+pub fn link_hover(url: &str) -> String {
+    match crate::opener::check_url(url) {
+        Ok(checked) => crate::i18n::tr_args("forge-link-host", &[("host", crate::http_curl::host_of(&checked).as_str())]),
+        Err(_) => crate::i18n::tr_args("forge-link-refused", &[("address", line(url).chars().take(80).collect::<String>().as_str())]),
+    }
+}
+
+/// A picture alone on a line of a body, as the setting "pictures from the web" allows (CFG-089, `web_images`): with the setting off it is a box that says where the picture
+/// would come from and a click loads that one; with it on the picture loads when it is shown. The window never waits for it.
+fn draw_picture(ui: &mut Ui, alt: &str, url: &str) {
+    let pal = theme::palette();
+    let host = crate::web_images::host_of(url);
+    match crate::web_images::look(ui.ctx(), url) {
+        crate::web_images::Web::Click => {
+            let words = if alt.is_empty() { crate::i18n::tr_args("forge-picture-click", &[("host", host.as_str())]) } else { crate::i18n::tr_args("forge-picture-click-alt", &[("host", host.as_str()), ("alt", alt)]) };
+            if crate::clickable::pointer(ui.button(words).on_hover_text(link_hover(url))).clicked() {
+                crate::web_images::allow(ui.ctx(), url);
+            }
+        }
+        crate::web_images::Web::Loading => {
+            ui.label(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted));
+        }
+        crate::web_images::Web::Failed(why) => {
+            ui.label(RichText::new(why).color(pal.warn));
+        }
+        crate::web_images::Web::Ready(file) => match crate::media::picture(ui.ctx(), &file) {
+            crate::media::look::Pic::Ready(tex) => {
+                let size = crate::embed_size::picture_asked(tex.size_vec2(), None, None, ui.available_width());
+                ui.add(egui::Image::new((tex.id(), size)));
+            }
+            crate::media::look::Pic::Loading(_) => {
+                ui.label(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted));
+            }
+            crate::media::look::Pic::Broken => {
+                ui.label(RichText::new(crate::i18n::tr("forge-picture-broken")).color(pal.warn));
+            }
+        },
+    }
 }
 
 /// A heading's text without the emphasis marks of its own (the heading is drawn strong already).

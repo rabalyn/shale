@@ -17,6 +17,10 @@
 //! A release build on Windows has no console window of its own (BUILD-042): it attaches to the one of the terminal it was started from, if any.
 //!
 //! An unknown option or a missing value is an error (exit code 2), never a vault folder.
+//!
+//! When the window crashes (a panic of the program), Shale writes a report and starts itself once more as `shale --crash-window <report>`, a small window that shows it (CRASH-005). That start, and `--without-tabs` of its button "Start without the open tabs", are internal: nothing starts them by hand.
+//!
+//! When the window cannot open (no display, a missing library, no graphics driver) or has to close because of an error, Shale says why, what is missing and what to try, on stderr and on the desktop, and ends with exit code 1 (BUILD-079, BUILD-080).
 
 // no console window next to the app on Windows (BUILD-042); a debug build keeps its console
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -39,6 +43,7 @@ mod addon_zammad;
 // prefix `.forgejo/scripts/addon-envs.map` selects
 #[cfg(test)]
 mod addon_caldav;
+// the forge add-on run in process behind the window's own host (#1467): the hello, the features and the routing are the app's
 #[cfg(test)]
 mod addon_forge;
 // the typed settings of extensions (EXT-048), registered from the manifests of the installed add-ons
@@ -88,6 +93,9 @@ mod console;
 mod contacts;
 #[cfg(test)]
 mod core_services_tests;
+// a crash of the window: the report and the window that shows it (CRASH-001 to CRASH-008, CRASH-011); the files of the reports (`crash_report`) are base code
+mod crash;
+mod crash_report;
 mod cursor_style;
 #[cfg(test)]
 mod cursor_ui_tests;
@@ -179,7 +187,9 @@ mod importers;
 mod inline_picture_ui_tests;
 mod insert_assist;
 mod instance;
+mod job_failure;
 mod jobs;
+mod kept_file;
 mod key_badges;
 mod key_overlay;
 #[cfg(test)]
@@ -242,6 +252,7 @@ mod note_rules;
 mod note_types;
 #[cfg(test)]
 mod notes_vault_tests;
+mod notice_stack;
 mod notify;
 mod oauth_loopback;
 mod open_sources;
@@ -297,6 +308,8 @@ mod recovery;
 mod registry;
 mod release_notes;
 mod remote_text;
+// the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
+mod run_mark;
 mod sandbox;
 #[cfg(test)]
 mod sandbox_profile_tests;
@@ -315,6 +328,7 @@ mod search_render;
 mod search_sources;
 mod secret;
 mod secrets;
+mod session_end;
 mod settings;
 mod settings_file;
 #[cfg(test)]
@@ -414,6 +428,8 @@ mod view_sources_tests;
 mod vim;
 mod virtual_list;
 mod web_images;
+// what Shale says when its window cannot open or has to close (BUILD-079, BUILD-080)
+mod window_error;
 mod work_dir;
 mod xml_limits;
 #[cfg(test)]
@@ -480,6 +496,12 @@ struct Cli {
     dev_content: bool,
     /// `--restarted`: started by an update's "Restart now"; waits for the old Shale to end (UPD-019)
     restarted: bool,
+    /// `--without-tabs`: started by the crash window's "Start without the open tabs"; the first vault opens no tab (CRASH-008)
+    without_tabs: bool,
+    /// `--after-crash <start of the crashed run>`: started by the crash window's "Start again"; waits for the old Shale like `--restarted`, but hands nothing to a Shale that crashed (CRASH-007)
+    after_crash: Option<Option<u64>>,
+    /// `--after-update <start of the run that updated>`: given by an update's "Restart now" after `--restarted`, so the new Shale can tell the old one from another Shale (UPD-019, #1494)
+    after_update: Option<u64>,
 }
 
 /// The result of reading the command line.
@@ -516,6 +538,9 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         dev: false,
         dev_content: false,
         restarted: false,
+        without_tabs: false,
+        after_crash: None,
+        after_update: None,
     };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
@@ -535,6 +560,15 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                 cli.record_limit = Some(secs.ok_or_else(|| format!("--record-limit needs a number of seconds from 1 to {}, not {v}", recorder::MAX_LIMIT_SECS))?);
             }
             "--restarted" => cli.restarted = true,
+            "--without-tabs" => cli.without_tabs = true,
+            "--after-crash" => {
+                let v = value()?;
+                cli.after_crash = Some(if v == "unknown" { None } else { Some(v.parse::<u64>().map_err(|_| format!("--after-crash needs the start of the crashed run in seconds since 1970, or unknown, not {v}"))?) });
+            }
+            "--after-update" => {
+                let v = value()?;
+                cli.after_update = Some(v.parse::<u64>().map_err(|_| format!("--after-update needs the start of the run that updated in seconds since 1970, not {v}"))?);
+            }
             "--vault" => cli.vault = Some(PathBuf::from(value()?)),
             "--view" => cli.view = Some(value()?),
             "--keys" => cli.keys = Some(value()?),
@@ -564,6 +598,13 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             },
         }
     }
+    check_together(&cli)?;
+    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
+    Ok(Parsed::Run(Box::new(cli)))
+}
+
+/// The options that do not go together, or go only with another one.
+fn check_together(cli: &Cli) -> Result<(), String> {
     if cli.screenshot.is_some() && cli.record.is_some() {
         return Err("--screenshot and --record are two modes; use one of them".into());
     }
@@ -588,8 +629,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
-    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
-    Ok(Parsed::Run(Box::new(cli)))
+    Ok(())
 }
 
 /// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.
@@ -677,6 +717,108 @@ fn main() -> eframe::Result {
     // first of all: nothing below prints before the streams point at the terminal (BUILD-042)
     #[cfg(windows)]
     console::attach_parent();
+    // the programs the app starts as helpers, and the benchmark harness: modes of their own, no window
+    helper_modes();
+    // started from Finder or the Dock, macOS gives no Homebrew folders on the PATH (BUILD-018); first, before any thread
+    #[cfg(target_os = "macos")]
+    finder_path::apply();
+    // release builds: no core dumps, no memory reads by other processes (SEC-019)
+    if let Err(e) = secret::harden_process(cfg!(not(debug_assertions))) {
+        eprintln!("shale: could not make the process undumpable: {e}");
+    }
+    // the commands and helpers that never open a window (askpass, Matrix, the crash window, the command line)
+    windowless_modes();
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
+        match parse_args(std::env::args().skip(1)) {
+            Parsed::Run(cli) => *cli,
+            Parsed::Help => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            Parsed::Bad(message) => {
+                eprintln!("shale: {message}\n{USAGE}");
+                std::process::exit(2);
+            }
+        };
+
+    // a log to replay is read first: another format or version ends the run before a window opens (DEV-147)
+    let (replay, keys) = read_replay(replay.as_deref(), keys);
+
+    // the code grammars compile in the background, so the first block of TypeScript does not stall a frame (EDIT-118)
+    syntax::prewarm_in_background();
+
+    // a recording is a screenshot run that ends in a clip; ffmpeg must be there before a window opens (BUILD-018)
+    probe_ffmpeg(record.is_some());
+    let screenshot = screenshot.or(record);
+    // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
+    script_live::init_job_delay(screenshot.is_some(), keys.is_some());
+
+    // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
+    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
+    let start = start_of(after_crash, restarted, after_update);
+    let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice());
+
+    // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-038)
+    let windowed = screenshot.is_none();
+    if windowed {
+        session_end::install();
+    }
+    // a panic of the normal window ends in a report and the crash window, never in a run of the testing aids (CRASH-011)
+    let report_crashes = crash::takes_part(screenshot.is_some(), keys.is_some());
+    if report_crashes {
+        crash::install(crash::launch::start_window);
+        if without_tabs {
+            crash::tabs::ask_without_tabs();
+        }
+    }
+    // the mark of the run: only the normal window that holds the lock of the single instance writes and reads it (CRASH-009)
+    if run_mark::writes(report_crashes, instance::is_owner()) {
+        run_mark::start();
+    }
+    let mut viewport = window(size);
+    if screenshot.is_some() {
+        // Don't steal focus from whatever the person is doing.
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        {
+            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    if screenshot.is_some() {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        options.event_loop_builder = Some(Box::new(|b| {
+            b.with_activate_ignoring_other_apps(false);
+        }));
+    }
+    // the testing aids (screenshots, recordings, scripts) never show a dialog on the desktop when the window fails (BUILD-080)
+    let script_run = screenshot.is_some() || keys.is_some();
+    let opts = app::Options { screenshot, vault, view, keys };
+    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
+    let ran = crash::guard(report_crashes, || open_window(options, opts, handover, extras));
+    // a run that ended without a crash: in good order, or with a window that could not open and said why; a crash keeps its mark, and its report explains it (CRASH-010)
+    if matches!(ran, crash::Guarded::Done(_)) {
+        run_mark::end();
+    }
+    // the instance lock goes before the program ends with a message; the hand-over socket went with the app
+    drop(_instance_lock);
+    let failure = match ran {
+        crash::Guarded::Done(failure) => failure,
+        // the report is written; the crash window shows it, and "Start again" finds the lock free (CRASH-005, CRASH-007)
+        crash::Guarded::Crashed(crashed) => crashed.end(&crash::launch::start_window),
+    };
+    if let Some(failure) = failure {
+        failure.end(script_run);
+    }
+    Ok(())
+}
+
+/// The helpers that the app starts itself and the benchmark harness: each is a mode of its own that ends the program, started before the process is hardened.
+fn helper_modes() {
     // the web clipper's native host, started by a browser (CLIP-001): before anything else of the app, so no
     // window, vault or instance lock is ever touched; the browser's pipes have handles, so the attach left them alone
     {
@@ -722,12 +864,17 @@ fn main() -> eframe::Result {
             }
         }
     }
-    // started from Finder or the Dock, macOS gives no Homebrew folders on the PATH (BUILD-018); first, before any thread
-    #[cfg(target_os = "macos")]
-    finder_path::apply();
-    // release builds: no core dumps, no memory reads by other processes (SEC-019)
-    if let Err(e) = secret::harden_process(cfg!(not(debug_assertions))) {
-        eprintln!("shale: could not make the process undumpable: {e}");
+}
+
+/// The modes that need the process hardened and never open a window: git's askpass helper, the Matrix commands, the crash window and the commands of `shale`.
+fn windowless_modes() {
+    // the crash window (CRASH-005): started by a program that crashed, it only shows the report the argument names; after the hardening of the process and before the rest of the app, so no
+    // window of the app, vault, setting or instance lock is touched, and it never starts another crash window (CRASH-006)
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(report) = crash::launch::requested(&args) {
+            std::process::exit(crash::window::run(&report));
+        }
     }
     // git's askpass helper (SYNC-054): answers one prompt from the keyring, opens nothing
     {
@@ -750,99 +897,123 @@ fn main() -> eframe::Result {
             std::process::exit(code);
         }
     }
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted } = match parse_args(std::env::args().skip(1)) {
-        Parsed::Run(cli) => *cli,
-        Parsed::Help => {
-            println!("{USAGE}");
-            return Ok(());
-        }
-        Parsed::Bad(message) => {
-            eprintln!("shale: {message}\n{USAGE}");
-            std::process::exit(2);
-        }
-    };
+}
 
-    // a log to replay is read first: another format or version ends the run before a window opens (DEV-147)
-    let (replay, keys) = read_replay(replay.as_deref(), keys);
+/// How this start came about, from its options: `--after-crash` wins over `--restarted` and `--after-update`; a bare `--restarted` is a start after an update whose old run
+/// is not known (an older Shale started it).
+fn start_of(after_crash: Option<Option<u64>>, restarted: bool, after_update: Option<u64>) -> instance::Start {
+    match (after_crash, restarted || after_update.is_some()) {
+        (Some(started), _) => instance::Start::AfterCrash { started },
+        (None, true) => instance::Start::AfterUpdate { started: after_update },
+        (None, false) => instance::Start::Normal,
+    }
+}
 
-    // the code grammars compile in the background, so the first block of TypeScript does not stall a frame (EDIT-118)
-    syntax::prewarm_in_background();
-
-    // a recording is a screenshot run that ends in a clip; ffmpeg must be there before a window opens (BUILD-018)
-    probe_ffmpeg(record.is_some());
-    let screenshot = screenshot.or(record);
-    // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
-    script_live::init_job_delay(screenshot.is_some(), keys.is_some());
-
-    // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
-    // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
+/// Takes the lock of the single instance when `wanted` and starts the hand-over socket; a second start hands its folders `vault` to the running Shale and ends
+/// (DATA-015). A start after an update waits for the old Shale to let go of the lock (UPD-019) and, when it does not, hands nothing to it either (#1494). A start from the crash window waits too, but hands nothing to the
+/// Shale that crashed, and when it does not let go says so in a window with "Try again" (CRASH-007). What each kind does is `instance::decide`.
+fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
+    // (before anything else of the start: the run's start time is the one a crash report and `shale/hello` tell)
+    instance::run_started();
     let mut handover = None;
-    let _instance_lock = if screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()) {
-        let dir = instance::default_dir();
-        match instance::claim(&dir, if restarted { instance::RESTART_WAIT } else { instance::GRACE }) {
-            instance::Claim::Owner(lock) => {
-                match instance::listen(&dir) {
-                    Ok(h) => handover = Some(h),
-                    Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),
-                }
-                Some(lock)
-            }
-            instance::Claim::AlreadyRunning => {
-                // DATA-015: the running Shale takes the folder or file and comes forward
-                if instance::hand_over(&dir, vault.as_slice()) {
-                    std::process::exit(0);
-                }
-                instance::show_already_running();
-                std::process::exit(1);
-            }
-            instance::Claim::Unchecked(e) => {
-                // a broken data folder must not lock the person out of their notes
-                eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
-                None
-            }
+    if !wanted {
+        return (None, handover);
+    }
+    let dir = instance::default_dir();
+    let claim = instance::claim(&dir, start.wait());
+    let step = instance::decide(instance::Found::from(&claim), start, || start.old().map_or(instance::Who::Other, |old| instance::who_holds(&dir, old)));
+    // DATA-015: the running Shale takes the folder or file and comes forward
+    let hand_over_and_end = || -> Option<fsutil::FileLock> {
+        if instance::hand_over(&dir, vault) {
+            std::process::exit(0);
         }
-    } else {
-        None
+        instance::show_already_running();
+        std::process::exit(1)
     };
-
-    let mut viewport = window(size);
-    if screenshot.is_some() {
-        // Don't steal focus from whatever the person is doing.
-        viewport = viewport.with_active(false);
-        #[cfg(target_os = "windows")]
-        {
-            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+    let owned = |lock, handover: &mut Option<instance::Handover>| {
+        instance::mark_owner();
+        match instance::listen(&dir) {
+            Ok(h) => *handover = Some(h),
+            Err(e) => eprintln!("Shale could not open its hand-over socket ({e}); a second start cannot pass its files on."),
         }
+        Some(lock)
+    };
+    let lock = match (claim, step) {
+        (instance::Claim::Owner(lock), _) => owned(lock, &mut handover),
+        (instance::Claim::Unchecked(e), _) => {
+            // a broken data folder must not lock the person out of their notes
+            eprintln!("Shale could not check whether it is already running ({e}); starting anyway.");
+            None
+        }
+        (_, instance::Step::StillRunning(old, pid)) => match instance::wait_for_old(&dir, old, pid) {
+            // Linux: winit allows one event loop per process and the wait made it, so Shale starts itself again (`instance::go_on_after_wait`); elsewhere it goes on here
+            #[cfg(target_os = "linux")]
+            instance::Waited::Got(lock) => instance::go_on_after_wait(lock),
+            #[cfg(not(target_os = "linux"))]
+            instance::Waited::Got(lock) => owned(lock, &mut handover),
+            // the old Shale ended and another one runs now: it is not blamed, it gets the folders as a normal start gives them
+            instance::Waited::HandOver => hand_over_and_end(),
+            instance::Waited::Quit => std::process::exit(1),
+        },
+        (_, instance::Step::HandOver) => hand_over_and_end(),
+        (_, _) => {
+            instance::show_already_running();
+            std::process::exit(1);
+        }
+    };
+    (lock, handover)
+}
+
+/// Makes the window and runs the app in it until it ends. `None` when the window ended the way the person asked; else why it did not
+/// open or had to close (BUILD-079). The failure happens before `new_app`, so it never touches the vault or the settings.
+#[cfg(target_os = "linux")]
+fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Option<instance::Handover>, extras: Extras) -> Option<window_error::Failure> {
+    // no display and no keyboard library are found here, before winit panics or fails on them
+    if let Some(failure) = window_error::session::preflight() {
+        return Some(failure);
     }
-    #[cfg(not(target_os = "macos"))]
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    if screenshot.is_some() {
-        use winit::platform::macos::EventLoopBuilderExtMacOS;
-        options.event_loop_builder = Some(Box::new(|b| {
-            b.with_activate_ignoring_other_apps(false);
-        }));
-    }
-    let opts = app::Options { screenshot, vault, view, keys };
-    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
-    #[cfg(target_os = "linux")]
-    {
-        // Our own event loop, so drops from other programs can be listened for on Wayland
-        // before the clipboard helper starts (see wl_drop).
-        let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
-        import::wl_drop::attach(&event_loop);
-        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))), &event_loop);
-        event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
-    }
-    #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))))
+    // eframe only logs the error that ends its window and then returns success: keep that one record
+    window_error::capture::install();
+    // Our own event loop, so drops from other programs can be listened for on Wayland
+    // before the clipboard helper starts (see wl_drop).
+    let event_loop = match winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build() {
+        Ok(event_loop) => event_loop,
+        Err(e) => return Some(window_error::Failure::connection(&e.to_string())),
+    };
+    import::wl_drop::attach(&event_loop);
+    let windowed = opts.screenshot.is_none();
+    let app = eframe::create_native(
+        "Shale",
+        options,
+        Box::new(move |cc| {
+            window_error::window_is_open();
+            Ok(Box::new(crash::Reported::new(crash::border(|| new_app(cc, opts, handover, extras)))))
+        }),
+        &event_loop,
+    );
+    // a lost X server is a request to end the session too, and saves (DATA-029): every callback of the application passes the watch of the display
+    let mut app = session_end::x11::watch(app, &event_loop, windowed);
+    let ran = event_loop.run_app(&mut app).map_err(|e| e.to_string());
+    window_error::outcome(ran, window_error::capture::recorded())
+}
+
+/// Makes the window and runs the app in it (see the Linux one): `eframe::run_native` returns the error itself here.
+#[cfg(not(target_os = "linux"))]
+fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Option<instance::Handover>, extras: Extras) -> Option<window_error::Failure> {
+    let ran = eframe::run_native(
+        "Shale",
+        options,
+        Box::new(move |cc| {
+            window_error::window_is_open();
+            Ok(Box::new(crash::Reported::new(crash::border(|| new_app(cc, opts, handover, extras)))))
+        }),
+    );
+    window_error::outcome(ran.map_err(|e| e.to_string()), None)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{icon, parse_args, parse_size, window, Cli, Parsed, MIN_WINDOW};
+    use super::{icon, instance, parse_args, parse_size, start_of, window, Cli, Parsed, MIN_WINDOW};
     use eframe::egui;
     use std::path::PathBuf;
 
@@ -905,6 +1076,40 @@ mod tests {
         assert!(hardened < main.find("cli::run(").expect("main dispatches the commands"), "a command (mail fetch, MCP) reads secrets: the hardening comes first");
     }
 
+    // spec: CRASH-008
+    #[test]
+    fn crash_008_without_tabs_is_an_option_that_changes_nothing_else() {
+        assert!(cli(parse(&["--without-tabs"])).without_tabs);
+        assert!(!cli(parse(&["--restarted"])).without_tabs && !cli(parse(&[])).without_tabs);
+        let c = cli(parse(&["--restarted", "--without-tabs", "--vault", "/v"]));
+        assert!(c.restarted && c.without_tabs && c.vault == Some(PathBuf::from("/v")));
+    }
+
+    // spec: CRASH-007
+    #[test]
+    fn crash_007_after_crash_is_an_option_with_the_start_of_the_crashed_run() {
+        assert_eq!(cli(parse(&[])).after_crash, None);
+        let c = cli(parse(&["--restarted", "--after-crash", "1765900000", "--without-tabs"]));
+        assert_eq!((c.after_crash, c.restarted, c.without_tabs), (Some(Some(1_765_900_000)), true, true));
+        // a report that could not be read: the run is not known, and the option still says that it is a start from the crash window
+        assert_eq!(cli(parse(&["--restarted", "--after-crash", "unknown"])).after_crash, Some(None));
+        for bad in [&["--after-crash"][..], &["--after-crash", "soon"], &["--after-crash", "-1"]] {
+            assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
+        }
+    }
+
+    // spec: CRASH-007
+    #[test]
+    fn crash_007_the_arguments_after_the_wait_parse_as_a_normal_start_with_the_rest_unchanged() {
+        let original = ["--restarted", "--after-crash", "unknown", "--without-tabs", "--view", "--restarted", "--vault", "/v"];
+        let before = cli(parse(&original));
+        assert!(before.restarted && before.after_crash == Some(None), "the start of the crash window");
+        let after: Vec<String> = instance::args_after_wait(original.iter().map(std::ffi::OsString::from)).into_iter().map(|a| a.into_string().unwrap()).collect();
+        let c = cli(parse_args(after));
+        assert_eq!((c.restarted, c.after_crash), (false, None), "a normal start: it never waits in a window");
+        assert_eq!((c.without_tabs, c.view, c.vault), (before.without_tabs, before.view, before.vault), "everything else is as it was: the value `--restarted` of `--view` too");
+    }
+
     // spec: UPD-019
     #[test]
     fn upd_019_restarted_is_a_flag_that_changes_nothing_else() {
@@ -912,6 +1117,40 @@ mod tests {
         assert!(cli(parse(&["--restarted"])).restarted);
         let c = cli(parse(&["--restarted", "--vault", "/v"]));
         assert!(c.restarted && c.vault == Some(PathBuf::from("/v")), "the vault folder is not eaten by the flag");
+    }
+
+    // spec: UPD-019
+    #[test]
+    fn upd_019_after_update_is_an_option_with_the_start_of_the_run_that_updated() {
+        assert_eq!(cli(parse(&[])).after_update, None);
+        let c = cli(parse(&["--restarted", "--after-update", "1765900000", "--without-tabs", "--vault", "/v"]));
+        assert_eq!((c.after_update, c.restarted, c.without_tabs, c.vault), (Some(1_765_900_000), true, true, Some(PathBuf::from("/v"))));
+        // the strictness of `--after-crash`: a number of seconds, nothing else (there is no "unknown": the old Shale always knows its start)
+        for bad in [&["--after-update"][..], &["--after-update", "soon"], &["--after-update", "-1"], &["--after-update", "unknown"]] {
+            assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
+        }
+        // the kind of start: a bare `--restarted` does not know the old run, `--after-crash` wins when both are given
+        let start = |args: &[&str]| {
+            let c = cli(parse(args));
+            start_of(c.after_crash, c.restarted, c.after_update)
+        };
+        assert_eq!(start(&[]), instance::Start::Normal);
+        assert_eq!(start(&["--restarted"]), instance::Start::AfterUpdate { started: None });
+        assert_eq!(start(&["--restarted", "--after-update", "77"]), instance::Start::AfterUpdate { started: Some(77) });
+        assert_eq!(start(&["--restarted", "--after-update", "77", "--after-crash", "88"]), instance::Start::AfterCrash { started: Some(88) });
+        assert_eq!(start(&["--restarted", "--after-update", "77", "--after-crash", "unknown"]), instance::Start::AfterCrash { started: None });
+    }
+
+    // spec: UPD-019
+    #[test]
+    fn upd_019_the_arguments_after_the_wait_of_an_update_parse_as_a_normal_start() {
+        let original = ["--restarted", "--after-update", "1765900000", "--without-tabs", "--view", "--after-update", "--vault", "/v"];
+        let before = cli(parse(&original));
+        assert!(before.restarted && before.after_update == Some(1_765_900_000), "the start after an update");
+        let after: Vec<String> = instance::args_after_wait(original.iter().map(std::ffi::OsString::from)).into_iter().map(|a| a.into_string().unwrap()).collect();
+        let c = cli(parse_args(after));
+        assert_eq!((c.restarted, c.after_update, c.after_crash), (false, None, None), "a normal start: it never waits in a window");
+        assert_eq!((c.without_tabs, c.view, c.vault), (before.without_tabs, before.view, before.vault), "everything else is as it was: the value `--after-update` of `--view` too");
     }
 
     // spec: BUILD-019 (#85: an old build skipped --size and opened "1360x840" as a new vault)
@@ -1038,7 +1277,10 @@ mod tests {
                 record_limit: None,
                 dev: false,
                 dev_content: false,
-                restarted: false
+                restarted: false,
+                without_tabs: false,
+                after_crash: None,
+                after_update: None
             }
         );
     }
@@ -1064,7 +1306,10 @@ mod tests {
                 record_limit: None,
                 dev: false,
                 dev_content: false,
-                restarted: false
+                restarted: false,
+                without_tabs: false,
+                after_crash: None,
+                after_update: None
             }
         );
     }

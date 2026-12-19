@@ -170,32 +170,67 @@ pub fn scan(git: &Git, host: &Host) -> Result<Vec<HostKey>, String> {
 }
 
 /// Remember these keys (the ones that were shown and confirmed): appended to `known_hosts`, a line
-/// that is already there is not repeated. Nothing else in the file changes.
+/// that is already there is not repeated. Nothing else in the file changes, not a byte of what is there (it is worked on as bytes, so a file that is no
+/// UTF-8 is kept as it is). The file is replaced only if it still holds what was read (`vault::write_file_bytes`, #1433): another program that saved it
+/// meanwhile keeps its lines, the file is read again and the keys are added to the new version, at most `NOTE_TRIES` times in all. A file that cannot be
+/// read (other than: not there) is an error and nothing is written. A `known_hosts` that is a link is followed, and its permissions stay.
 pub fn trust(known_hosts: &Path, keys: &[HostKey]) -> Result<(), String> {
-    let existing = crate::fsutil::read_to_string(known_hosts).unwrap_or_default();
-    let mut text = existing.clone();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    let mut added = false;
-    for k in keys.iter().filter(|k| !existing.lines().any(|l| l.trim() == k.line)) {
-        text.push_str(&k.line);
-        text.push('\n');
-        added = true;
-    }
-    if !added {
-        return Ok(());
-    }
-    if let Some(dir) = known_hosts.parent() {
-        #[cfg(unix)]
-        let fresh = !dir.exists();
-        std::fs::create_dir_all(dir).map_err(|e| format!("Shale could not make {}: {e}", dir.display()))?;
-        #[cfg(unix)]
-        if fresh {
-            use std::os::unix::fs::PermissionsExt;
-            // a folder Shale makes for this is private, as ssh makes ~/.ssh
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let target = match std::fs::symlink_metadata(known_hosts) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(known_hosts).map_err(|e| format!("Shale could not write {}: {e}", known_hosts.display()))?,
+        _ => known_hosts.to_path_buf(),
+    };
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name().map(PathBuf::from)) else {
+        return Err(format!("Shale could not write {}: it is no file name", known_hosts.display()));
+    };
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let read = match crate::fsutil::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Shale could not read {}: {e}. Nothing was written.", known_hosts.display())),
+        };
+        let Some(text) = with_keys(read.as_deref().unwrap_or_default(), keys) else { return Ok(()) };
+        make_private_folder(dir)?;
+        match crate::vault::write_file_bytes(dir, &name, read.as_deref(), &text) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(()),
+            Ok(crate::vault::BytesWrite::Changed { copy }) => {
+                if let Some(copy) = copy {
+                    tracing::warn!("known_hosts was changed by two programs at once; a version of one is kept as {}", dir.join(copy).display());
+                }
+            }
+            // deleted meanwhile: a missing file is made, with the keys the person confirmed
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Shale could not write {}: {e}", known_hosts.display())),
         }
     }
-    crate::fsutil::write_atomic_follow(known_hosts, text.as_bytes()).map_err(|e| format!("Shale could not write {}: {e}", known_hosts.display()))
+    Err(format!("Shale could not write {}: another program changed it again and again. Nothing was written; try again.", known_hosts.display()))
+}
+
+/// The bytes of `existing` with the lines of the `keys` that are not in it added (each on a line of its own); `None` when there is nothing to add.
+fn with_keys(existing: &[u8], keys: &[HostKey]) -> Option<Vec<u8>> {
+    let mut out = existing.to_vec();
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    // only for the comparison of lines: the bytes that are kept are the file's own
+    let seen = String::from_utf8_lossy(existing);
+    let mut added = false;
+    for k in keys.iter().filter(|k| !seen.lines().any(|l| l.trim() == k.line)) {
+        out.extend_from_slice(k.line.as_bytes());
+        out.push(b'\n');
+        added = true;
+    }
+    added.then_some(out)
+}
+
+/// Make the folder of `known_hosts` when it is not there; one that Shale makes is private, as ssh makes `~/.ssh`.
+fn make_private_folder(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    let fresh = !dir.exists();
+    std::fs::create_dir_all(dir).map_err(|e| format!("Shale could not make {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    if fresh {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
 }

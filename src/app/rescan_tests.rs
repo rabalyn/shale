@@ -378,15 +378,16 @@ fn net_013_a_scan_is_a_task_that_is_listed_only_when_it_takes_two_seconds() {
     assert!(app.rescan.in_flight());
     let info = app.busy.info(&VAULT_RESCAN).expect("the scan is a task from its start");
     assert_eq!((info.label.as_str(), info.cancellable), ("Reading the vault folder…", false));
-    // the clock is given: the scan is held by the gate, nothing waits for two seconds
-    assert!(app.busy.list_at(info.started).is_empty(), "a scan that has just begun is nothing to show");
-    assert!(app.busy.list_at(info.started + Duration::from_millis(1999)).is_empty());
-    let after = app.busy.list_at(info.started + Duration::from_secs(2));
-    assert_eq!(after.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Reading the vault folder…"], "listed once it takes two seconds");
+    // the clock is given: the scan is held by the gate, nothing waits for two seconds. Only the scan is looked at: other tasks of the window that began at the
+    // opening of the vault (counting who is linked most, PPL) have their own two seconds
+    let scans = |at: std::time::Instant| app.busy.list_at(at).into_iter().filter(|t| t.label == info.label).count();
+    assert_eq!(scans(info.started), 0, "a scan that has just begun is nothing to show");
+    assert_eq!(scans(info.started + Duration::from_millis(1999)), 0);
+    assert_eq!(scans(info.started + Duration::from_secs(2)), 1, "listed once it takes two seconds");
     gates.scan_now();
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
-    assert!(app.busy.info(&VAULT_RESCAN).is_none() && app.busy.list_at(info.started + Duration::from_secs(60)).is_empty(), "gone with the scan");
+    assert!(app.busy.info(&VAULT_RESCAN).is_none() && !app.busy.list_at(info.started + Duration::from_secs(60)).iter().any(|t| t.label == info.label), "gone with the scan");
 }
 
 // spec: NET-013, JOB-022, VAULT-037

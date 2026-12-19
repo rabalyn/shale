@@ -25,7 +25,14 @@ fn repos_of(value: Option<&serde_json::Value>) -> Vec<String> {
 pub(crate) fn forge_accounts(addons: &serde_json::Map<String, serde_json::Value>) -> Vec<AccountEntry> {
     crate::extension::accounts::model::read(addons, ADDON)
         .into_iter()
-        .map(|a| AccountEntry { kind: Kind::parse(a.values.get("kind").and_then(|v| v.as_str()).unwrap_or_default()), repos: repos_of(a.values.get("repos")), name: crate::forge::text::line(&a.name), url: a.url.clone(), id: a.id })
+        .map(|a| AccountEntry {
+            write: a.values.get("write").and_then(|v| v.as_bool()).unwrap_or(false),
+            kind: Kind::parse(a.values.get("kind").and_then(|v| v.as_str()).unwrap_or_default()),
+            repos: repos_of(a.values.get("repos")),
+            name: crate::forge::text::line(&a.name),
+            url: a.url.clone(),
+            id: a.id,
+        })
         .collect()
 }
 
@@ -105,7 +112,7 @@ impl ShaleApp {
             self.forge.sync_accounts(&entries);
             let declared = manifest.as_ref().and_then(|m| m.link_assist.clone());
             self.forge_links(ctx, &entries, declared);
-            self.forge_follow();
+            self.forge_drafts();
             if !entries.is_empty() {
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                 crate::extension::forge::allow_accounts(&ids);
@@ -124,6 +131,10 @@ impl ShaleApp {
         }
         if self.forge.waiting() {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        // a run or a list of checks that is going on is asked for again when it is due (FRG-232): the window wakes then, for the time that is left and not every frame
+        if let Some(wait) = self.forge.wake_in {
+            ctx.request_repaint_after(wait);
         }
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
@@ -192,12 +203,20 @@ impl ShaleApp {
         let target = crate::forge::index::current().and_then(|s| s.find_address(url).map(crate::forge::index::target_of));
         match target {
             Some((r, id)) => self.show_forge_item(r, id),
-            None => self.open_external_url(url),
+            None => {
+                if let Err(e) = crate::opener::open_url(url) {
+                    self.toast(e);
+                }
+            }
         }
     }
 
-    /// Tracks Follow notes for the current vault (FRG-203).
-    fn forge_follow(&mut self) {
+    /// The file of unsent texts: in the data folder of Shale, and never where the open vault is (FRG-187). Made once, and told which vault is open.
+    fn forge_drafts(&mut self) {
+        if self.forge.composer.store.path().is_none() {
+            self.forge.composer.store = crate::forge::drafts::default_path().map(crate::forge::drafts::Store::at).unwrap_or_default();
+        }
+        self.forge.composer.store.set_vault(self.vault.as_ref().map(|v| v.root.as_path()));
         // Follow makes a note in the open vault (FRG-203): without one the button is off, with the reason. Another vault drops what belonged to the old one; the notes are looked at
         // only when a forge view is on screen or a comparison with the index is due, never on every save
         self.forge.follow.vault_open = self.vault.is_some();
@@ -218,7 +237,7 @@ impl ShaleApp {
             self.forge.follow.compare(|f| handle.and_then(|h| h.with(|index| indexed(index, f))));
         }
         if let Some(cmd) = self.forge.follow.next_update() {
-            self.forge.send_follow(cmd);
+            self.forge.send_cmd(cmd);
         }
     }
 
@@ -229,6 +248,8 @@ impl ShaleApp {
         self.forge.demo = true;
         self.forge.now = fake::NOW;
         self.forge.sync_accounts(&fake::accounts());
+        // (the drafts of the demo are kept in a folder of its own, never in the real one)
+        self.forge.composer.store = crate::forge::drafts::Store::at(crate::userdirs::temp_dir().join(format!("shale-forge-demo-{}", std::process::id())).join("drafts.json"));
         self.forge.set_source(Box::new(fake::FakeSource::new(self.forge.waker())));
         self.side.layout.restore(crate::sidebar::Item::FORGE);
         let (kind, sel) = match view {

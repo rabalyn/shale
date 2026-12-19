@@ -94,6 +94,8 @@ fn sections(vault: &Vault, plan: &Plan, book: bool, web_images: bool) -> (Vec<Se
         s.push(Role::Intro, s.chapter_at(0), plan.title.clone(), Some(rel.clone()));
     }
     s.walk(&plan.items, 0);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    s.warnings.extend(plan.unreadable_warnings(vault));
     (s.out, s.books, s.warnings)
 }
 
@@ -136,7 +138,7 @@ impl Sections<'_> {
             // (the comments and the ID markers are not text, EDIT-154, LINK-009)
             None => match rel.as_deref().and_then(|r| self.vault.notes.get(r)) {
                 Some(n) => {
-                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text);
+                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All);
                     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
                     let web = crate::web_images::for_export(&embedded, self.web_images, None);
                     for w in web.warnings {
@@ -144,8 +146,12 @@ impl Sections<'_> {
                             self.warnings.push(w);
                         }
                     }
-                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                    let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                    let rel_name = rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &rel_name, &n.text)).0;
                     self.warnings.extend(markdown::export_prep::notices(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
+                    self.warnings.extend(markdown::export_prep::take_footnote_notices());
                     text
                 }
                 None => String::new(),
@@ -153,7 +159,9 @@ impl Sections<'_> {
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
-            (None, Some(n)) => super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text)), &anchor),
+            (None, Some(n)) => {
+                super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All)), &anchor)
+            }
             _ => Vec::new(),
         };
         let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();
@@ -302,6 +310,14 @@ pub(super) fn write_with_board(req: &BookRequest, board: Option<&Resolved>) -> R
     })
 }
 
+/// One font for the book: the top folder note's, else the set's and the vault's; a chapter's own is ignored (BOOK-022).
+fn book_fonts(req: &BookRequest, secs: &[Section]) -> fonts::Overrides {
+    let top = req.plan.note.as_deref().map(|n| Values::of_note(&markdown::export_prep::note_text_quiet(req.vault, n))).unwrap_or_default();
+    let top = req.opts.font_note.clone().unwrap_or(top);
+    let chapters = secs.iter().filter(|s| s.role != Role::Intro && s.rel.is_some()).map(|s| (s.title.clone(), Values::of_note(&s.text))).collect();
+    fonts::overrides(req.fonts, fonts::Source { vault: req.vault, set: req.set, note: top, book: true, chapters })
+}
+
 fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
     let (vault, plan, kind) = (req.vault, req.plan, req.kind);
     if !holds_a_folder(kind) {
@@ -400,6 +416,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             }
         }
         let Some(rel) = &s.rel else { continue };
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        files.borrow_mut().warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(rel), &nested.left));
         let look = Look {
             vault,
             rel,
@@ -408,7 +427,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             block_anchors: &no_blocks,
             embeds: req.opts.embeds,
             files: &files,
-            notes: blocks::footnote_texts(&s.text),
+            notes: nested.texts,
             deferred: RefCell::new(None),
             targets: Some(&targets),
             thesis: (!citations::is_foreign(&s.text)).then_some(th),
@@ -445,11 +464,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
         // the board is on landscape pages of its own (BOARD-031)
         head.push_str(super::board::PREAMBLE);
     }
-    // one font for the book: the top folder note's, else the set's and the vault's; a chapter's own is ignored (BOOK-022)
-    let top = plan.note.as_deref().map(|n| Values::of_note(&markdown::export_prep::note_text_quiet(vault, n))).unwrap_or_default();
-    let top = req.opts.font_note.clone().unwrap_or(top);
-    let chapters = secs.iter().filter(|s| s.role != Role::Intro && s.rel.is_some()).map(|s| (s.title.clone(), Values::of_note(&s.text))).collect();
-    let font_lines = fonts::overrides(req.fonts, fonts::Source { vault, set: req.set, note: top, book: true, chapters });
+    let font_lines = book_fonts(req, &secs);
     let setup = Setup { fonts: &font_lines.fonts, thesis: thesis.preamble() };
     let tex = document(head, true, false, toc.then(|| toc_depth(book)), &values, &setup, &main);
     let mut files = files.into_inner();

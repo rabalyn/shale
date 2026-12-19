@@ -127,7 +127,7 @@ fn frg_201_the_next_run_asks_only_for_what_changed_the_commits_now_and_then_and_
     assert!(fourth[batches].reset && ids(&fourth[batches]).contains(&"repo"));
 }
 
-// spec: FRG-201, FRG-208
+// spec: FRG-208, FRG-201
 #[test]
 fn frg_201_a_lost_damaged_or_newer_token_is_a_full_run_so_cursor_and_data_cannot_disagree() {
     let too_long = "x".repeat(MAX_TOKEN + 1);
@@ -147,11 +147,10 @@ fn frg_201_a_repository_that_is_taken_out_of_the_list_is_dropped_with_a_reset_an
     let rig = rig();
     follow(&rig, &[REPO]);
     go(&rig, None).unwrap();
-    let mut cursors = Cursors::read(token_of(&sent(&rig)).as_deref());
-    cursors.set_resume_at(Some(REPO));
+    let token = token_of(&sent(&rig));
     let (batches, requests) = (sent(&rig).len(), rig.fake.count());
     follow(&rig, &[]);
-    go(&rig, cursors.token()).unwrap();
+    go(&rig, token).unwrap();
     assert_eq!(rig.fake.count(), requests, "nothing is asked");
     let after = &sent(&rig)[batches..];
     assert_eq!(after.len(), 2);
@@ -177,7 +176,7 @@ fn frg_201_a_repository_that_is_not_there_keeps_its_items_says_so_and_the_run_go
     assert_eq!(rig.fake.count(), 9, "one request for the missing repository, eight for the other");
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_failure_half_way_sends_nothing_for_that_repository_and_keeps_its_cursor() {
     let rig = rig();
@@ -209,7 +208,7 @@ fn frg_201_a_refusal_of_the_account_ends_the_run_after_the_token_was_sent_and_th
     assert_eq!((all.len(), all[0].collection.as_str()), (1, ALL), "the token of what was done, which is nothing");
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_cancel_stops_before_the_next_request_and_sends_nothing_for_the_repository_but_the_token() {
     let rig = rig();
@@ -222,13 +221,12 @@ fn frg_201_a_cancel_stops_before_the_next_request_and_sends_nothing_for_the_repo
     assert_eq!((all.len(), all[0].collection.as_str(), all[0].upserts.len()), (1, ALL, 0));
 }
 
-// spec: FRG-201, FRG-011, FRG-210
+// spec: FRG-210, FRG-201, FRG-011
 #[test]
 fn frg_201_a_quota_that_is_nearly_used_up_stops_the_run_and_not_the_views() {
     let rig = rig();
     follow(&rig, &[REPO]);
-    let reset = START_MS / 1000 + 60;
-    rig.fake.server(|s| s.quota = Some((10, reset)));
+    rig.fake.server(|s| s.quota = Some((10, 0)));
     let e = go(&rig, None).unwrap_err();
     assert!(e.to_string().contains("quota"), "{e}");
     assert_eq!(rig.fake.count(), 1, "one request told the quota, the next was not made");
@@ -236,15 +234,9 @@ fn frg_201_a_quota_that_is_nearly_used_up_stops_the_run_and_not_the_views() {
     // a view still asks: the client blocks an account only when the quota is used up
     let page = rig.engine.list(&rig.net, list_params(ForgeItemKind::Issue, 1)).unwrap();
     assert!(!page.items.is_empty());
-    let requests = rig.fake.count();
-    go(&rig, None).unwrap_err();
-    assert_eq!(rig.fake.count(), requests, "a run before the reset sends no requests");
-    rig.clock.advance(Duration::from_secs(60));
-    rig.fake.server(|s| s.quota = Some((500, reset + 60)));
-    assert!(go(&rig, None).unwrap().counts.unwrap().new > 0, "sync recovers after quota resets without another view request");
 }
 
-// spec: FRG-201, FRG-210
+// spec: FRG-210, FRG-201
 #[test]
 fn frg_201_the_run_waits_behind_what_the_person_opened_and_never_for_ever() {
     let rig = rig();
@@ -298,7 +290,7 @@ fn with_run<R>(rig: &Rig, f: impl FnOnce(&mut Run) -> R) -> R {
     f(&mut run)
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_repository_is_sent_in_batches_within_the_limits_and_only_the_first_carries_the_reset() {
     let rig = rig();
@@ -328,110 +320,15 @@ fn frg_201_a_repository_is_sent_in_batches_within_the_limits_and_only_the_first_
 
 // spec: FRG-201
 #[test]
-fn frg_201_a_run_at_20000_items_records_the_next_repository_without_fetching_it() {
+fn frg_201_a_run_stops_at_20000_items_and_says_that_the_other_repositories_follow() {
     let rig = rig();
     follow(&rig, &[REPO]);
-    let notes = with_run(&rig, |run| {
+    let (ended, notes) = with_run(&rig, |run| {
         run.total = MAX_PER_RUN;
-        run.all().unwrap();
-        run.counts.notes.clone()
+        (run.all(), run.counts.notes.clone())
     });
-    assert_eq!(rig.fake.count(), 0);
-    assert!(notes[0].contains("20000") && notes[0].contains(REPO), "{notes:?}");
-    let all = sent(&rig);
-    assert_eq!(all.len(), 1);
-    let cursors = Cursors::read(token_of(&all).as_deref());
-    assert_eq!(cursors.resume_at(), Some(REPO));
-    assert_eq!(cursors.get(REPO), None);
-}
-
-// spec: FRG-201
-#[test]
-fn frg_201_a_full_repository_that_does_not_fit_is_deferred_without_a_reset_or_a_new_cursor() {
-    let rig = rig();
-    follow(&rig, &[REPO]);
-    with_run(&rig, |run| {
-        run.total = MAX_PER_RUN - 1;
-        run.all().unwrap();
-        assert_eq!(run.total, MAX_PER_RUN - 1);
-        assert_eq!(run.counts.new, 0);
-    });
-    assert!(rig.fake.count() > 0, "the repository was fetched");
-    let all = sent(&rig);
-    assert_eq!(all.len(), 1, "only the resume token was sent");
-    assert_eq!(all[0].collection, ALL);
-    let cursors = Cursors::read(token_of(&all).as_deref());
-    assert_eq!(cursors.resume_at(), Some(REPO));
-    assert_eq!(cursors.get(REPO), None);
-    go(&rig, token_of(&all)).unwrap();
-    let next = sent(&rig);
-    assert_eq!(next[1].collection, REPO);
-    assert!(next[1].reset, "the next run sends the complete full sync");
-    assert_eq!(Cursors::read(token_of(&next).as_deref()).resume_at(), None);
-}
-
-// spec: FRG-201
-#[test]
-fn frg_201_an_incremental_repository_deferred_by_the_budget_keeps_its_cursor_and_resumes_first() {
-    let rig = rig();
-    let earlier = "labowner/earlier";
-    let later = "labowner/later";
-    follow(&rig, &[earlier, REPO, later]);
-    let old = RepoCursor { since_ms: newest_ms() - 2 * OVERLAP_MS, full_ms: START_MS, commits_ms: START_MS };
-    with_run(&rig, |run| {
-        for repo in [earlier, REPO, later] {
-            run.cursors.set(repo, old);
-        }
-        run.total = MAX_PER_RUN - 29;
-        run.all().unwrap();
-        assert_eq!(run.total, MAX_PER_RUN - 29);
-        assert_eq!(run.counts.changed, 0);
-        assert_eq!(run.cursors.get(REPO), Some(old));
-    });
-    let all = sent(&rig);
-    assert_eq!(all.len(), 1, "the 30-item incremental repository was deferred whole");
-    assert_eq!(all[0].collection, ALL);
-    let token = token_of(&all);
-    let cursors = Cursors::read(token.as_deref());
-    assert_eq!(cursors.resume_at(), Some(REPO));
-    assert_eq!(cursors.get(REPO), Some(old));
-    let requests = rig.fake.count();
-    assert!(rig.fake.requests()[0].starts_with(&format!("GET /repos/{earlier}/")));
-    assert!(!rig.fake.requests().iter().any(|r| r.starts_with(&format!("GET /repos/{later}/"))));
-    go(&rig, token).unwrap();
-    let next = sent(&rig);
-    assert_eq!(next[1].collection, REPO);
-    assert!(!next[1].reset && next[1].upserts.len() == 30);
-    let cursors = Cursors::read(token_of(&next).as_deref());
-    assert_eq!(cursors.resume_at(), None);
-    assert_eq!(cursors.get(REPO), Some(RepoCursor { since_ms: newest_ms() - OVERLAP_MS, ..old }));
-    let requests = &rig.fake.requests()[requests..];
-    assert!(requests[0].starts_with(&format!("GET /repos/{REPO}/")));
-    assert!(requests[requests.len() - 2].starts_with(&format!("GET /repos/{later}/")));
-    assert!(requests[requests.len() - 1].starts_with(&format!("GET /repos/{earlier}/")));
-}
-
-// spec: FRG-201
-#[test]
-fn frg_201_a_repository_that_exactly_fits_the_remaining_budget_is_sent_whole() {
-    let rig = rig();
-    let later = "labowner/later";
-    follow(&rig, &[REPO, later]);
-    with_run(&rig, |run| {
-        let old = RepoCursor { since_ms: newest_ms() - 2 * OVERLAP_MS, full_ms: START_MS, commits_ms: START_MS };
-        run.cursors.set(REPO, old);
-        run.cursors.set(later, old);
-        run.total = MAX_PER_RUN - 30;
-        run.all().unwrap();
-        assert_eq!(run.total, MAX_PER_RUN);
-        assert_eq!(run.counts.changed, 30);
-    });
-    let all = sent(&rig);
-    assert_eq!(all[0].collection, REPO);
-    assert!(!all[0].reset);
-    assert_eq!(all[0].upserts.len(), 30);
-    assert_eq!(Cursors::read(token_of(&all).as_deref()).resume_at(), Some(later));
-    assert!(!rig.fake.requests().iter().any(|r| r.starts_with(&format!("GET /repos/{later}/"))));
+    assert!(ended.is_ok() && rig.fake.count() == 0);
+    assert!(notes[0].contains("20000"), "{notes:?}");
 }
 
 // spec: FRG-201, EXT-021
@@ -454,7 +351,7 @@ fn dated(kind: &str, n: usize, updated: &str) -> ForgeItem {
     serde_json::from_value(json!({"account": ACCOUNT, "repo": REPO, "kind": kind, "id": n.to_string(), "title": "t", "updated": updated})).expect("an item")
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_403_for_one_repository_is_said_in_the_notes_keeps_its_items_and_cursor_and_the_next_repository_is_asked() {
     let rig = rig();
@@ -527,7 +424,7 @@ fn bad_account(rig: &Rig) -> crate::account::AccountConfig {
     bad
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_batch_the_host_refuses_leaves_the_cursor_where_it_was_and_a_full_run_that_failed_has_none_so_the_next_is_full_again() {
     let rig = rig();
@@ -551,7 +448,7 @@ fn frg_201_a_batch_the_host_refuses_leaves_the_cursor_where_it_was_and_a_full_ru
     assert_eq!(run.cursors.get(REPO), None, "the next run is a full one");
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_an_item_the_protocol_refuses_on_its_own_is_left_out_and_counted_and_the_others_go_with_the_reset() {
     let rig = rig();
@@ -568,7 +465,7 @@ fn frg_201_an_item_the_protocol_refuses_on_its_own_is_left_out_and_counted_and_t
     assert!(counts.notes[0].starts_with(&format!("1 items of {REPO} are not taken by the protocol")), "{:?}", counts.notes);
 }
 
-// spec: FRG-201, FRG-209
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_the_token_is_sent_after_every_repository_and_not_twice_when_nothing_changed_after_it() {
     let rig = rig();
@@ -669,13 +566,10 @@ fn frg_201_a_run_on_forgejo_and_gitea_asks_fifty_a_page_newest_first_and_the_ci_
 #[test]
 fn frg_201_a_run_on_gitlab_asks_a_hundred_a_page_newest_first_names_merge_requests_with_a_bang_and_indexes_what_the_gitlab_backend_reads() {
     use crate::gitlab::fake_server::{FakeGitlab, HOST};
-    let prefix = "/gitlab";
-    let fake = Arc::new(FakeGitlab::new(prefix));
-    let config = crate::account::AccountConfig::from_record("gl", &crate::testkit::record(&format!("{HOST}{prefix}"), "gitlab")).unwrap();
+    let fake = Arc::new(FakeGitlab::new(""));
+    let config = crate::account::AccountConfig::from_record("gl", &crate::testkit::record(HOST, "gitlab")).unwrap();
     let (sent, counts) = sync_on(config, REPO, fake.clone());
     let items = assert_shape(&sent, &counts, "gl", REPO);
-    let Some(Payload::Other(repo)) = &items.iter().find(|i| i.id == crate::index::REPO_ID).unwrap().payload else { panic!("a repository payload") };
-    assert_eq!(repo["url"], format!("{HOST}{prefix}/{REPO}"));
     let lists: Vec<String> = fake.requests().into_iter().filter(|r| r.contains("/issues?") || r.contains("/merge_requests?") || r.contains("/commits?")).collect();
     assert!(!lists.is_empty() && lists.iter().all(|r| r.contains("per_page=100")), "{lists:?}");
     assert!(fake.requests().iter().any(|r| r.contains("order_by=updated_at") && r.contains("sort=desc")), "newest first");

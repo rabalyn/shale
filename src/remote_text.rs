@@ -88,6 +88,16 @@ pub(crate) fn neutralise(text: &str) -> String {
     inert_lines(text, true)
 }
 
+/// `text` with every U+0000 replaced by U+FFFD (CommonMark 2.3: it is shown, nothing is lost); the text itself, not copied, when it has none. The one
+/// helper of every entry point that makes the text of a note from outside (paste, import, mail, add-on text, #1487).
+pub fn replace_nul(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.as_bytes().contains(&0) {
+        std::borrow::Cow::Owned(text.replace('\0', "\u{fffd}"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 /// Like [`neutralise`] but raw HTML stays: for the Markdown that pandoc wrote from a Word file, where
 /// every `<` of the file's own text is already escaped and the tags are the ones of the import filter.
 pub(crate) fn neutralise_markdown(text: &str) -> String {
@@ -95,6 +105,9 @@ pub(crate) fn neutralise_markdown(text: &str) -> String {
 }
 
 fn inert_lines(text: &str, html: bool) -> String {
+    // every text from outside that goes into a note passes here: a NUL becomes U+FFFD (#1487)
+    let cleaned = replace_nul(text);
+    let text: &str = &cleaned;
     let mut lines: Vec<String> = text
         .lines()
         .map(|l| {

@@ -21,6 +21,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+/// The server an account's address names: whether it is `https`, and the host ([`origin_of`]).
+type Origin = (bool, String);
+
 /// The most entries a snapshot holds, whatever the index file says.
 pub const MAX_ENTRIES: usize = 100_000;
 /// The longest address that is taken, in bytes (as the one of `source_link::address`).
@@ -134,9 +137,7 @@ impl Entry {
     }
 }
 
-/// An account's server: whether it is HTTPS, and the lowercase host with the default port omitted.
-type Origin = (bool, String);
-
+/// The server an account's address names: whether it is `https`, and the host in lower case with the default port left off.
 fn origin_of(url: &str) -> Option<Origin> {
     let (https, rest) = split_scheme(url.trim())?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -254,7 +255,7 @@ fn sha_of(id: &str) -> Option<String> {
 }
 
 /// The address `raw` is written under: the forge's own address when it is on the origin of the account and names this very item.
-fn address_of(raw: &Raw, origin: &Option<Origin>) -> Option<(String, Addr)> {
+fn address_of(raw: &Raw, origin: &Option<(bool, String)>) -> Option<(String, Addr)> {
     let url = raw.item.url.trim();
     let (https, host) = origin.as_ref()?;
     crate::opener::check_url(url).ok()?;
@@ -280,6 +281,8 @@ pub struct Snapshot {
     keys: BTreeMap<String, usize>,
     /// the hosts that have an address in the snapshot, in lower case: an address of another host is refused before anything else is done
     hosts: Vec<String>,
+    /// the time and the CI state of the newest commit of a repository (in lower case), by account: the sidebar looks at it in every frame (FRG-233)
+    heads: HashMap<String, HashMap<String, (i64, Ci)>>,
 }
 
 impl Snapshot {
@@ -300,6 +303,14 @@ impl Snapshot {
                     snap.hosts.push(addr.host.clone());
                 }
             }
+            if raw.thing == Thing::Commit {
+                let (when, ci) = (raw.item.updated, raw.item.ci);
+                let kept = snap.heads.entry(raw.account.clone()).or_default().entry(raw.repo.to_ascii_lowercase()).or_insert((when, ci));
+                // (of commits of the same second the one with a state is the newest: the sync asks for the state of that one only)
+                if (when, ci != Ci::None) > (kept.0, kept.1 != Ci::None) {
+                    *kept = (when, ci);
+                }
+            }
             snap.entries.push(entry_of(raw, account, found.map(|(url, _)| url)));
         }
         snap.hosts.sort();
@@ -317,6 +328,12 @@ impl Snapshot {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// The CI state of the newest commit of a repository of an account (FRG-233): the commit the sync saw last on its default branch. None when the index holds no commit of it
+    /// or no state of that commit (the sync could not read it, or there is none): then the sidebar asks the runs.
+    pub fn head_ci(&self, account: &str, repo: &str) -> Option<Ci> {
+        self.heads.get(account)?.get(&repo.to_ascii_lowercase()).map(|(_, ci)| *ci).filter(|ci| *ci != Ci::None)
     }
 
     /// The entry an address of a note names (FRG-206): the normalised address is looked up in the map; an address of another host is refused before anything
@@ -396,6 +413,8 @@ pub fn current() -> Option<Arc<Snapshot>> {
 /// Makes `snapshot` the one of the window (none: the add-on is off or has no account).
 pub fn install(snapshot: Option<Arc<Snapshot>>) {
     *lock(current_cell()) = snapshot;
+    // the chips of the editor's lines are another thing now (FRG-217)
+    crate::link_chip::changed();
 }
 
 /// The next number for a snapshot: they only go up.

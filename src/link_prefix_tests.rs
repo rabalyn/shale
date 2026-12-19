@@ -28,7 +28,7 @@ fn source() -> Arc<Counting> {
     Arc::default()
 }
 
-// spec: EXT-024, EXT-315
+// spec: EXT-315, EXT-024
 #[test]
 fn ext_024_a_query_belongs_to_the_prefix_and_a_blank_and_nothing_else() {
     register("lp-a", "tqa", None, source());
@@ -106,7 +106,7 @@ fn frg_207_the_rows_are_made_when_the_text_the_registry_or_the_source_changes_an
     unregister("lp-other");
 }
 
-// spec: FRG-205, EXT-315
+// spec: EXT-315, FRG-205
 #[test]
 fn frg_205_a_label_and_an_address_from_outside_can_neither_end_the_link_nor_begin_another_construct() {
     let url = "https://git.example.test/ada/shale/issues/1";

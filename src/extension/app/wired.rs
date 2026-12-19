@@ -28,6 +28,7 @@ use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
 use crate::data_usage::{CacheStats, Freed};
 use crate::extension::chat::inbox::{inbox_for, ChatInbox, Inbound};
+use crate::extension::chat::rooms_parts::RoomsParts;
 use crate::extension::check::Incoming;
 use crate::extension::host::{Host, Pending, Requester, Status};
 use crate::extension::services::index::Index;
@@ -313,6 +314,8 @@ pub(super) struct Wired {
     last_save: Option<Instant>,
     /// Where the chat notifications of this add-on wait for the source of their account (EXT-170).
     chat: Arc<ChatInbox>,
+    /// The parts of a room list wait here until the last one is there, before the inbox and the index see the list (EXT-309).
+    room_parts: RoomsParts,
 }
 
 impl Wired {
@@ -322,7 +325,7 @@ impl Wired {
         let handle = handle_for(id);
         {
             let mut index = lock(&handle.index);
-            // A rowless index can still hold sync tokens or exclude an account removed this run.
+            // (a rowless index can still hold sync tokens or keep out an account removed in this session)
             if *index == Index::default() {
                 *index = load_index(&index_path);
             }
@@ -368,6 +371,7 @@ impl Wired {
             dirty: false,
             last_save: None,
             chat: inbox_for(id),
+            room_parts: RoomsParts::default(),
         };
         wired.sync_views();
         wired
@@ -448,7 +452,7 @@ impl Wired {
         self.sync_views();
     }
 
-    /// Removes an account from the saved index while detached, and from any handle a later attachment reuses.
+    /// Removes an account from the saved index while the add-on is not wired, and from the index in memory that a later wiring of it takes up again (FRG-010).
     pub(super) fn forget_detached_account(id: &str, path: &std::path::Path, account: &str) {
         if let Some(handle) = lock(index_handles()).get(id).copied() {
             lock(&handle.index).forget(account);
@@ -488,7 +492,11 @@ impl Wired {
         match host {
             Some(host) => {
                 let status = host.status();
-                let incoming = host.drain();
+                // (a room list that came in parts is one message here, at its last part, for the chat and for the index alike, EXT-309)
+                let incoming = {
+                    let drained = host.drain();
+                    self.room_parts.feed(host.starts(), drained, host.take_dropped_rooms())
+                };
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
                     let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));
@@ -504,11 +512,11 @@ impl Wired {
                         }
                     }
                     self.dirty |= changed;
-                    // the index takes each batch in the order it came, so a notification finds the item of the batch before it
-                    let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));
                     if changed && crate::addon_ui::register::has_window(&self.id) {
                         crate::extension::forge_index::index_changed(&self.id, self.handle);
                     }
+                    // the index takes each batch in the order it came, so a notification finds the item of the batch before it
+                    let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));
                     posts.extend(found.into_iter().filter_map(|n| self.post_of(n)));
                     // a family the index has now gets its view (EXT-090)
                     if changed {
@@ -530,6 +538,7 @@ impl Wired {
                 self.usage(host, status == Status::Running);
             }
             None => {
+                self.room_parts.clear();
                 if self.tasks.len() > 0 {
                     self.tasks.finish_all();
                 }

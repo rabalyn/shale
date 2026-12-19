@@ -365,7 +365,7 @@ fn sync_058_a_failing_test_sync_goes_back_with_the_reason_and_try_again_works() 
     assert!(matches!(t.wizard().test, Test::Worked(_)), "{:?}", t.wizard().test);
 }
 
-// spec: SYNC-080, SYNC-082
+// spec: SYNC-080, SYNC-082, DATA-036
 #[test]
 fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() {
     use super::diagnose::{Agent, Facts};
@@ -401,6 +401,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
         std::thread::sleep(Duration::from_millis(10));
         assert!(start.elapsed() < Duration::from_secs(60), "the guide did not open");
     }
+    assert!(t.app.sync.setup.wizard.is_none(), "the wizard of the vault that was left is closed");
     let open: Vec<_> = t.app.tabbar.tabs.iter().filter_map(|x| x.view.path().map(Path::to_path_buf)).collect();
     assert_eq!(open, [PathBuf::from("Git sync sign-in problems.md")]);
 }

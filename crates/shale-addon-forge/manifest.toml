@@ -25,10 +25,12 @@ field = "token"
 scheme = "bearer"
 own_hosts = { "github.com" = "api.github.com" }
 
-# The check of the account (FRG-006): who the token is and what it reaches. An `invoke` of the add-on with the account's settings.
+# The check of the account (FRG-006): who the token is and what it reaches. An `invoke` of the add-on with the account's settings. `account`: it is a
+# button of the form (EXT-104), which asks in a helper of its own with the token typed in the form or the stored one (EXT-390).
 [[actions]]
 id = "check"
 label = "Check the account"
+account = true
 
 # The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, `sync_on_start`, `sync_hours`, EXT-104). The address is the host's
 # `url`: `https://github.com`, `https://codeberg.org` or the address of a Gitea, Forgejo or GitLab of your own.
@@ -39,7 +41,7 @@ id = "token"
 label = "Access token"
 kind = "secret"
 required = true
-help = "A personal access token of the forge. A token that may only read is enough (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository). It is kept in the system's keyring and never written to a file."
+help = "A personal access token of the forge. A token that may only read is enough to read (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository). It is kept in the system's keyring and never written to a file."
 
 [[account_schema.fields]]
 id = "kind"
@@ -69,6 +71,15 @@ label = "Look for changes every (minutes)"
 kind = "number"
 default = 5
 help = "How often the index of the repositories above is brought up to date while Shale runs (2 to 1440). 0: only when Shale starts and when you press Sync now. A view of the forge also asks when its last run is older than a minute."
+
+# The write permission (`write`, FRG-007, #1335) is off by default and the only way to turn writes on: with it off the helper answers every write with a refusal that sends no
+# request.
+[[account_schema.fields]]
+id = "write"
+label = "May write"
+kind = "checkbox"
+default = false
+help = "Off: Shale only reads. On: Shale may comment, react, open issues and pull requests, close and reopen them and set their labels, each time after you confirmed it. A token that may only read cannot write whatever this says (GitHub fine-grained: Issues and Pull requests read and write; GitLab api; Gitea and Forgejo write:issue and write:repository, and read:organization to set a label of an organisation)."
 
 # The settings of the add-on that are not of an account (EXT-089): the host draws them in Settings, Add-ons, Forges, and stores them as [addons.forge].
 # The window reads both (FRG-204): the prefix after [[ and the text of the link that a pick writes.

@@ -7,8 +7,9 @@
 //! `owner/name#1062 Title` (`owner/name!7 Title` for a GitLab merge request, `owner/name@abc1234 Subject` for a commit, `owner/name` for the repository), `authors` the
 //! author, `participants` the assignees, `tags` the label names and `times.updated` the item's time; `snippet` is empty. The collection `*` holds no item, only the token.
 //!
-//! **The token** holds the repository cursors and where to resume after a run hits its limit. The host gives the token for `*` back with the next `sync`. An index that was
-//! lost, damaged or cleared has no token and the next run is a full one (FRG-201). The run is also a full one if the token is too long, unreadable or from a newer version.
+//! **The token** is the cursor of every repository, and it lives with the index: the host sends the token it holds for `*` with the next `sync`, so an index that was lost,
+//! damaged or cleared has no token and the next run is a full one: cursor and data cannot disagree (FRG-201). A token that is too long, unreadable or from a newer version is no
+//! token: the run is a full one again.
 
 use crate::error::ForgeError;
 use serde::{Deserialize, Serialize};
@@ -42,57 +43,43 @@ pub struct RepoCursor {
 struct Stored {
     v: u64,
     r: BTreeMap<String, RepoCursor>,
-    /// The first repository deferred by the run limit. Earlier v1 tokens omit this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    p: Option<String>,
 }
 
 /// The cursors of the repositories of an account, by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Cursors {
-    repos: BTreeMap<String, RepoCursor>,
-    resume_at: Option<String>,
-}
+pub struct Cursors(BTreeMap<String, RepoCursor>);
 
 impl Cursors {
     /// The cursors of a token the host gave back; none (a full sync of every repository) for no token, one that is too long, unreadable or of another version.
     pub fn read(token: Option<&str>) -> Cursors {
         let Some(text) = token.filter(|t| t.len() <= MAX_TOKEN) else { return Cursors::default() };
         match serde_json::from_str::<Stored>(text) {
-            Ok(stored) if stored.v == TOKEN_VERSION => Cursors { repos: stored.r, resume_at: stored.p },
+            Ok(stored) if stored.v == TOKEN_VERSION => Cursors(stored.r),
             _ => Cursors::default(),
         }
     }
 
     /// The token for these cursors; none when it would be too long for the protocol (the names are what is long: 200 repositories of 200 bytes are about 50 KB).
     pub fn token(&self) -> Option<String> {
-        let text = serde_json::to_string(&Stored { v: TOKEN_VERSION, r: self.repos.clone(), p: self.resume_at.clone() }).ok()?;
+        let text = serde_json::to_string(&Stored { v: TOKEN_VERSION, r: self.0.clone() }).ok()?;
         (text.len() <= MAX_TOKEN).then_some(text)
     }
 
     pub fn get(&self, repo: &str) -> Option<RepoCursor> {
-        self.repos.get(repo).copied()
+        self.0.get(repo).copied()
     }
 
     pub fn set(&mut self, repo: &str, cursor: RepoCursor) {
-        self.repos.insert(repo.to_string(), cursor);
-    }
-
-    pub fn resume_at(&self) -> Option<&str> {
-        self.resume_at.as_deref()
-    }
-
-    pub fn set_resume_at(&mut self, repo: Option<&str>) {
-        self.resume_at = repo.map(str::to_owned);
+        self.0.insert(repo.to_string(), cursor);
     }
 
     /// The repositories the token knows.
     pub fn names(&self) -> Vec<String> {
-        self.repos.keys().cloned().collect()
+        self.0.keys().cloned().collect()
     }
 
     pub fn remove(&mut self, repo: &str) {
-        self.repos.remove(repo);
+        self.0.remove(repo);
     }
 }
 

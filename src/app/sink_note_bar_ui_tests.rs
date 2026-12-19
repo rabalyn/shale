@@ -186,13 +186,19 @@ fn xwiki_162_with_one_home_the_note_moves_at_once_with_several_the_person_picks_
     assert!(std::fs::read_to_string(vault.join("Team").join("Keyed.md")).unwrap().contains("xwiki: true"), "it keeps its key");
 }
 
-// spec: XWIKI-104
+// spec: XWIKI-104, XWIKI-179
 #[test]
 fn xwiki_104_the_publish_this_note_button_of_the_strip_starts_a_push_of_the_sink() {
     let (_d, mut app, mut hl) = window("sink-bar-104", SETTINGS);
     open(&mut app, &mut hl, "Wiki/Edited.md");
     assert!(painted(&hl, "Publish this note"), "{:?}", hl.text);
     click(&mut app, &mut hl, "Publish this note");
+    // the window before publishing comes first (XWIKI-179): its button starts the push
+    poll_until("the window before publishing", || {
+        hl.frame(&mut app, vec![]);
+        painted(&hl, "Publish 1 page")
+    });
+    click(&mut app, &mut hl, "Publish 1 page");
     let key = crate::extension::sink::state::key_of(ADDON, SINK);
     // the server of the test is not there: the push ends with its failure, which is the proof that the job was started (what it sends: `addon_xwiki::start_tests`)
     poll_until("the push of the sink", || {

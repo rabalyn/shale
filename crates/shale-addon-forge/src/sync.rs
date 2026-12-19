@@ -12,8 +12,8 @@
 //!   first, so an item that moves while the pages are read is seen twice and not never (an upsert twice is harmless). A full run again after seven days takes the deletes of the
 //!   forge and the 12 months back into account.
 //! * **The limits**: at most [`MAX_PER_REPO`] items of issues and pull requests together (the newest of both stay; open items that are older than those are left out too, and the
-//!   run says so) and [`MAX_PER_RUN`] items in one run, including commits and repository items. A repository that would exceed the remaining budget waits whole for the next run.
-//!   The next run starts there and wraps around. Without a resume marker, the oldest full read goes first (repositories without a cursor before those with one).
+//!   run says so) and [`MAX_PER_RUN`] items in one run. A run that reaches the second stops, and the next one starts with the repositories that waited longest (the oldest full read,
+//!   none first), so none waits for ever.
 //! * **The token** (the cursors) is sent after every repository that was done, still after its last batch, so a helper that ends in the middle of a run loses only the repository
 //!   it was on.
 //! * **After the person**: the run waits while a request of the person is being served, and asks one request at a time.
@@ -115,11 +115,6 @@ struct Run<'a> {
     total: usize,
     /// The token the last `changes` for `*` of this run carried: it is sent again only when the cursors changed since.
     told: Option<String>,
-}
-
-enum RepoProgress {
-    Handled,
-    Deferred,
 }
 
 /// What ends the whole run: the account is refused (401) or its quota is used up. A 403 that is no quota is one repository the token may not read (FRG-201): the next is asked.
@@ -247,7 +242,6 @@ impl Run<'_> {
             changes.upserts = good;
         }
         if emit(self.net, &changes) {
-            self.total += changes.upserts.len();
             true
         } else {
             self.counts.failed += 1;
@@ -258,7 +252,7 @@ impl Run<'_> {
     /// Sends the items of a repository in batches within the protocol's limits: the first one carries `reset` for a full run. False when a batch could not be sent: nothing more is
     /// sent for the repository and the caller leaves its cursor where it was.
     fn send(&mut self, repo: &str, reset: bool, items: Vec<Item>) -> bool {
-        // Check the batch envelope even when all rows were filtered out before an incremental send.
+        // (the envelope is checked also when there is nothing to send: an incremental run with no change would move the cursor past a batch the host cannot take)
         let envelope = Changes { account: self.config.id.clone(), collection: repo.to_owned(), ..Changes::default() };
         if envelope.validate().is_err() {
             self.counts.failed += 1;
@@ -281,8 +275,8 @@ impl Run<'_> {
         (batch.is_empty() && !(first && reset)) || self.flush(repo, reset, &mut first, batch)
     }
 
-    /// One repository: fetched whole, then sent if it fits, then its cursor moves.
-    fn repo(&mut self, repo: &str) -> Result<RepoProgress, ForgeError> {
+    /// One repository: fetched whole, then sent, then its cursor moves.
+    fn repo(&mut self, repo: &str) -> Result<(), ForgeError> {
         let cursor = self.cursors.get(repo);
         let full = cursor.is_none_or(|c| self.now.saturating_sub(c.full_ms) >= FULL_AGAIN_MS);
         let window = self.now.saturating_sub(WINDOW_MS);
@@ -300,49 +294,40 @@ impl Run<'_> {
         }
         let kind = self.config.kind;
         let mut items: Vec<Item> = Vec::new();
-        let mut failed = 0;
         for row in fetched.rows.iter().chain(&fetched.commits) {
             // a row that stands for an item the helper could not read (FRG-015) is no item of the index
             if row.id.starts_with("unreadable-") {
-                failed += 1;
+                self.counts.failed += 1;
                 continue;
             }
             match item_of(kind, row) {
                 Ok(item) => items.push(item),
-                Err(_) => failed += 1,
+                Err(_) => self.counts.failed += 1,
             }
         }
         if full {
-            let web_base = match kind {
-                ForgeKind::Gitlab => crate::gitlab::web_base(self.config),
-                _ => self.config.url.as_str(),
-            };
-            let web = ForgeRepo { account: self.config.id.clone(), full_name: repo.to_string(), url: format!("{web_base}/{repo}"), ..ForgeRepo::default() };
+            let web = ForgeRepo { account: self.config.id.clone(), full_name: repo.to_string(), url: format!("{}/{repo}", self.config.url), updated: String::new(), ..ForgeRepo::default() };
             match repo_item(&web, fetched.newest_ms) {
                 Ok(item) => items.insert(0, item),
-                Err(_) => failed += 1,
+                Err(_) => self.counts.failed += 1,
             }
         }
-        if items.len() > MAX_PER_RUN.saturating_sub(self.total) {
-            return Ok(RepoProgress::Deferred);
-        }
-        self.counts.failed += failed;
         if fetched.cut {
             self.counts.notes.push(format!("{repo} has more than {MAX_PER_REPO} issues and pull requests: the newest are in the index, older ones (open ones too) are left out."));
         }
         if fetched.commits_failed {
             self.counts.notes.push(format!("The commits of {repo} could not be read: they are left out."));
         }
-        let before = self.total;
+        let n = items.len();
         if !self.send(repo, full, items) {
             // the cursor stays: a refused incremental batch is asked for again; after a full run that was sent in part the index holds a part, so the next run is a full one again
             if full {
                 self.cursors.remove(repo);
             }
             self.counts.notes.push(format!("The host did not take the items of {repo}: the next run asks for them again."));
-            return Ok(RepoProgress::Handled);
+            return Ok(());
         }
-        let n = self.total - before;
+        self.total += n;
         if full {
             self.counts.new += u32::try_from(n).unwrap_or(u32::MAX);
         } else {
@@ -358,14 +343,11 @@ impl Run<'_> {
         let full_ms = if full { self.now } else { cursor.map_or(self.now, |c| c.full_ms) };
         let commits_ms = if want_commits && !fetched.commits_failed { self.now } else { cursor.map_or(0, |c| c.commits_ms) };
         self.cursors.set(repo, RepoCursor { since_ms, full_ms, commits_ms });
-        Ok(RepoProgress::Handled)
+        Ok(())
     }
 
     /// The repositories the token knows and the list does not: their items go from the index (`reset`, no upserts).
     fn drop_removed(&mut self) {
-        if self.cursors.resume_at().is_some_and(|repo| !self.config.repos.iter().any(|name| name == repo)) {
-            self.cursors.set_resume_at(None);
-        }
         for name in self.cursors.names() {
             if self.config.repos.contains(&name) {
                 continue;
@@ -398,47 +380,34 @@ impl Run<'_> {
         }
     }
 
-    /// The oldest full read first (no cursor before the others); ties keep the list order. Resume at the deferred repository and wrap around after reaching the end.
+    /// The repositories of the list in the order they are read: the ones that waited longest first (the oldest full read, none first), so a run that stops at its limit does not
+    /// leave the later repositories of the list waiting for ever. The sort is stable: repositories that are equal keep the order of the list.
     fn in_order(&self) -> Vec<String> {
         let mut repos = self.config.repos.clone();
         repos.sort_by_key(|r| self.cursors.get(r).map_or(0, |c| c.full_ms));
-        if let Some(resume_at) = self.cursors.resume_at().and_then(|pending| repos.iter().position(|repo| repo == pending)) {
-            repos.rotate_left(resume_at);
-        }
         repos
     }
 
-    /// Every repository of the list, until the budget is reached or the account cannot continue.
+    /// Every repository of the list, one after the other; what ends the run is the error that is returned.
     fn all(&mut self) -> Result<(), ForgeError> {
         for repo in &self.in_order() {
-            let progress = if self.total >= MAX_PER_RUN { Ok(RepoProgress::Deferred) } else { self.repo(repo) };
-            let send_token = match progress {
-                Ok(RepoProgress::Handled) => true,
-                Ok(RepoProgress::Deferred) => {
-                    self.cursors.set_resume_at(Some(repo));
-                    self.counts.notes.push(format!("The run stops to stay within its {MAX_PER_RUN}-item limit. The next run starts with {repo}."));
-                    self.send_token();
-                    break;
-                }
+            if self.total >= MAX_PER_RUN {
+                self.counts.notes.push(format!("The run took in {MAX_PER_RUN} items and stops: the other repositories follow at the next run."));
+                break;
+            }
+            match self.repo(repo) {
+                // (the cursors are told after every repository, so a helper that ends in the middle of a run starts again at the one it was on)
+                Ok(()) => self.send_token(),
                 Err(e) if is_ending(&e) || (self.cancelled)() || self.engine.client().quota_low(&self.config.id) => return Err(e),
                 Err(ForgeError::Forbidden(_)) => {
                     self.counts.failed += 1;
                     self.counts.notes.push(format!("The token may not read {repo}: its items stay as they are, and the next repository is asked."));
-                    false
                 }
-                Err(ForgeError::NotFound(_)) => {
-                    self.counts.notes.push(format!("{repo} was not found on the forge, or the token cannot see it: its items stay as they are."));
-                    false
-                }
+                Err(ForgeError::NotFound(_)) => self.counts.notes.push(format!("{repo} was not found on the forge, or the token cannot see it: its items stay as they are.")),
                 Err(e) => {
                     self.counts.failed += 1;
                     self.counts.notes.push(format!("{repo} could not be read ({}): its items stay as they are.", crate::sanitize::line(&e.to_string(), 160)));
-                    false
                 }
-            };
-            self.cursors.set_resume_at(None);
-            if send_token {
-                self.send_token();
             }
         }
         Ok(())

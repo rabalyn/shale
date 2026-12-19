@@ -740,6 +740,9 @@ fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_say
     assert!(e.media.is_empty(), "nothing from outside the vault is copied: {:?}", e.media);
     let b = body(&page(&e, "n.md"));
     assert_eq!(b.matches("*(media not available: ").count(), 2, "{b}");
+    // turned off, an outside file keeps the placeholder that names it, not the words of an embed that is not written (SITE-106, SITE-096)
+    assert!(b.contains("media not available: pic.png") && b.contains("media not available: Own.png"), "{b}");
+    assert!(!b.contains("Embedded file not available"), "{b}");
     assert_eq!(e.warnings.len(), 2, "{:?}", e.warnings);
     assert!(e.warnings.iter().all(|w| w.contains("not published") && w.contains("outside the vault")), "{:?}", e.warnings);
     // with the setting on they are copied (SITE-036)
@@ -922,6 +925,28 @@ fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() 
     }
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_site_says_the_doubtful_comments_of_a_note() {
+    // the `<!--` of line 3 is never closed: it is text, so the comment below it is a comment, and the site says so (once, with no text of the note)
+    let f = Fixture::with("e317", "\"all_notes\": true", &[("N.md", "# N\n\nTail <!-- never closed\n\n%%SITESECRET%% shown?\n")]);
+    let e = f.export();
+    assert!(!everything(&e).contains("SITESECRET"), "the comment under an opener that is text is a comment");
+    let said: Vec<&String> = e.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", e.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("never closed") && !said[0].contains("SITESECRET"), "{said:?}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_site() {
+    use crate::block_cuts_tests::cross_note::*;
+    let f = Fixture::with("e316", "\"all_notes\": true", &[("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)]);
+    let e = f.export();
+    let (one, two) = (body(&page(&e, "h1.md")), body(&page(&e, "h2.md")));
+    check("the site", &|w| one.contains(w), &|w| two.contains(w));
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {
@@ -1078,4 +1103,47 @@ fn own_020_no_file_of_the_site_holds_a_version_of_the_person_not_even_in_an_embe
     assert!(e.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", e.warnings);
     assert!(e.warnings.iter().any(|w| w.contains("“C.md” is left out") && w.contains("line 3")), "the note is named: {:?}", e.warnings);
     assert!(!e.notes.iter().any(|(n, _)| n == "C.md"), "and it is not in the site");
+}
+
+// spec: DATA-034, SITE-003
+#[test]
+fn data_034_a_note_that_could_not_be_read_is_not_a_page_and_the_result_says_so() {
+    let f = Fixture::with("data034", "\"all_notes\": true", &[("Good.md", "# Good\n"), ("Bad.md", &format!("{}\n", crate::vault::PANIC_MARKER))]);
+    let e = f.export();
+    assert_eq!(written_notes(&e), ["Good.md"]);
+    let said: Vec<&String> = e.warnings.iter().filter(|w| w.contains("Bad.md")).collect();
+    assert_eq!(said.len(), 1, "named once: {:?}", e.warnings);
+    assert!(said[0].contains("is not published") && said[0].contains(crate::vault::READ_FAILED_WHY), "{said:?}");
+}
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_notes_that_cannot_be_read_are_not_published_and_the_result_says_so_in_one_line() {
+    let f = Fixture::with("s1488", "\"all_notes\": true", &[("Plan.md", "# Plan\n\nwords\n")]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let one = super::plan::build(&f.vault()).unwrap();
+    assert_eq!(written_notes(&one), ["Plan.md"]);
+    // (removing `chosen.unreadable_words` in `plan::build_with` leaves the note out without a word)
+    let said: Vec<&String> = one.warnings.iter().filter(|w| w.contains("“Bad.md”")).collect();
+    assert_eq!(said.len(), 1, "{:?}", one.warnings);
+    assert!(said[0].contains(&f.vault().notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
+    // many: one line, and not all of them by name
+    for n in ["B2", "B3", "B4", "B5"] {
+        f.bytes(&format!("{n}.md"), crate::markdown::export_unreadable_tests::DAMAGED);
+    }
+    let many = super::plan::build(&f.vault()).unwrap();
+    let lines: Vec<&String> = many.warnings.iter().filter(|w| w.contains("could not be read")).collect();
+    assert_eq!(lines.len(), 1, "{:?}", many.warnings);
+    assert!(lines[0].starts_with("5 notes") && lines[0].contains("and 2 more"), "{lines:?}");
+}
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_a_vault_whose_chosen_notes_are_all_unreadable_gives_an_empty_site_that_still_says_why() {
+    let f = Fixture::with("s1488-all", "\"all_notes\": true", &[]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let e = super::plan::build(&f.vault()).unwrap();
+    assert!(e.notes.is_empty() && e.empty_because.is_some());
+    // (removing `refused` from the `empty_site` call in `plan::build_with` drops the words)
+    assert_eq!(e.warnings.iter().filter(|w| w.contains("“Bad.md”")).count(), 1, "{:?}", e.warnings);
 }

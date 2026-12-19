@@ -119,6 +119,7 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
         }
         None => list::show(ui, st, r),
     }
+    super::composer::new_dialog(ui, st);
 }
 
 fn branch_picker(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
@@ -163,8 +164,13 @@ fn branch_pages(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let Some(page) = st.branches.get(r).map_or(Some(1), |data| data.next_page) else { return };
     let cmd = ForgeCommand::Branches { account: r.account.clone(), repo: r.repo.clone(), page };
     if let Some(why) = st.failure(&cmd) {
-        ui.label(RichText::new(tr_args("forge-failed", &[("why", why)])).color(theme::palette().link_missing));
-        let retry = ui.button(tr("forge-retry"));
+        // (one row, as high as the button it takes the place of: the open list keeps the size it was opened with, and a second row would be cut off)
+        let retry = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new(tr_args("forge-failed", &[("why", why)])).color(theme::palette().link_missing));
+                ui.button(tr("forge-retry"))
+            })
+            .inner;
         st.rects.push(("forge:branch:retry".into(), retry.rect));
         if retry.clicked() {
             st.retry(cmd);

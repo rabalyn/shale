@@ -1,5 +1,5 @@
-//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, ADR-0081): the method names, the params and answers of the reads, the typed
-//! `forge/act` for the writes, and the notification `forge/changed`. The model is in `forge`. [`ForgeSupport`] says whether two sides agreed on the feature.
+//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, EXT-326, EXT-327, ADR-0081): the method names, the params and answers of the reads, the typed
+//! `forge/act` for the writes, `forge/act_lookup` for looking on the forge whether a write that was not answered arrived, and the notification `forge/changed`. The model is in `forge`. [`ForgeSupport`] says whether two sides agreed on the feature.
 //!
 //! A read is answered at once from the add-on's cache when it is warm; `stale` says the data is older than its time to live and a refresh is on its way
 //! (the host hears of the result by `forge/changed`), and `fetched_at` says when the data came from the forge. `invoke` is not used for the forge.
@@ -19,6 +19,8 @@ pub const FORGE_ITEM: &str = "forge/item";
 pub const FORGE_COMMENTS: &str = "forge/comments";
 /// Host to add-on: CI runs ([`ForgeRunsParams`], answered with [`ForgeRunsAnswer`]).
 pub const FORGE_RUNS: &str = "forge/runs";
+/// Host to add-on: one CI run with its jobs ([`ForgeRunParams`], answered with [`ForgeRunAnswer`]; #1337).
+pub const FORGE_RUN: &str = "forge/run";
 /// Host to add-on: the CI statuses of a commit ([`ForgeStatusesParams`], answered with [`ForgeStatusesAnswer`]).
 pub const FORGE_STATUSES: &str = "forge/statuses";
 /// Host to add-on: a search on the forge's server ([`ForgeSearchParams`], answered with [`ForgeListAnswer`]).
@@ -27,12 +29,15 @@ pub const FORGE_SEARCH: &str = "forge/search";
 pub const FORGE_VIEW: &str = "forge/view";
 /// Host to add-on: a write ([`ForgeActParams`], answered with [`ForgeActAnswer`]).
 pub const FORGE_ACT: &str = "forge/act";
+/// Host to add-on: has this write arrived on the forge? ([`ForgeActLookupParams`], answered with [`ForgeActLookupAnswer`]). It sends `GET` requests only, past the cache,
+/// and needs no write permission; the host asks it after a write answered [`ForgeActResult::Unsure`] or got no answer, before the person decides to send again.
+pub const FORGE_ACT_LOOKUP: &str = "forge/act_lookup";
 /// Add-on to host, notification: a background refresh changed data the host shows ([`ForgeChanged`]).
 pub const FORGE_CHANGED: &str = "forge/changed";
 
 /// The requests of the forge, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen. `forge/changed` is a notification and is not in it.
 pub const FORGE_BRANCHES: &str = "forge/branches";
-pub const FORGE_METHODS: [&str; 10] = [FORGE_BRANCHES, FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT];
+pub const FORGE_METHODS: [&str; 12] = [FORGE_BRANCHES, FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_RUN, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT, FORGE_ACT_LOOKUP];
 
 /// The most keys of one `forge/view` or one `forge/changed`.
 pub const MAX_FORGE_KEYS: usize = 1000;
@@ -284,6 +289,24 @@ pub struct ForgeRunsAnswer {
     pub fetched_at: String,
 }
 
+/// The params of `forge/run`: one run of a repository by its id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRunParams {
+    pub account: String,
+    pub repo: String,
+    pub id: String,
+}
+
+/// The answer of `forge/run`: the run with its jobs (the latest attempt of each).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRunAnswer {
+    pub run: ForgeRun,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
+    pub fetched_at: String,
+}
+
 /// The params of `forge/statuses`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeStatusesParams {
@@ -411,19 +434,30 @@ pub struct ForgeActParams {
     pub action: ForgeAction,
 }
 
-/// What a write gave back: the new or changed item or comment, or the reactions that are there now.
+/// What a write gave back. Exactly one of three things happened, and the host never has to guess which:
+///
+/// - **done** (`Item`, `Comment`, `Reactions`): the forge took the write and this is what it says is there now;
+/// - **`Refused`**: it is certain that the forge changed nothing (the account may not write, the action is not well formed, the forge answered with a 4xx or a
+///   redirect, the host refused the request before it left, or a read the write needed first failed). Sending the same write again is safe;
+/// - **`Unsure`**: the request may have reached the forge and the add-on does not know whether it changed anything (a network error after the request left, a
+///   5xx, an answer of 2xx that cannot be read). The write is never repeated by the add-on; the person decides after `forge/act_lookup`.
+///
+/// A reader that cannot tell which of these it got (`Unknown`, an answer that does not parse, an error of the request, a timeout, a helper that ended) must treat it as
+/// `Unsure`, never as `Refused`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ForgeActResult {
-    Item {
-        item: ForgeItem,
-    },
-    Comment {
-        comment: ForgeComment,
-    },
-    Reactions {
-        reactions: Vec<ForgeReaction>,
-    },
+    /// The new or changed issue or pull request (`create_issue`, `create_pull`, `set_state`, `set_labels`), as the forge returned it.
+    Item { item: ForgeItem },
+    /// The new comment (`comment`), as the forge returned it.
+    Comment { comment: ForgeComment },
+    /// The reactions that are on the target now (`react`), `mine` set for those of the account's own user.
+    Reactions { reactions: Vec<ForgeReaction> },
+    /// Nothing was changed on the forge. `message` is the reason in words for the person: one line, at most [`MAX_FORGE_MESSAGE`] characters, with the forge's own
+    /// words cleaned.
+    Refused { message: String },
+    /// The write may have been made. `message` says what is not known, in one line of at most [`MAX_FORGE_MESSAGE`] characters.
+    Unsure { message: String },
     #[serde(other)]
     Unknown,
 }
@@ -432,6 +466,32 @@ pub enum ForgeActResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeActAnswer {
     pub result: ForgeActResult,
+}
+
+/// The params of `forge/act_lookup` (EXT-327): look on the forge for what `action` would have made, by the account's own login.
+///
+/// What counts as found, per action: `comment`: a comment of the account's user on that item with the same text; `create_issue`: an issue of the user with the same title
+/// and body; `create_pull`: an open pull request of the user with the same head, base and title; `set_state`, `set_labels` and `react`: the item already is in the wanted
+/// state (closed or open, exactly these labels, the reaction there or gone). Texts are compared as the forge has them, after both sides had their line ends made `\n` and the
+/// white space at the end of a line and of the text taken off. Only what was made at or after `since` counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeActLookupParams {
+    pub account: String,
+    /// The write that was not answered, exactly as it was sent to `forge/act`.
+    pub action: ForgeAction,
+    /// RFC 3339, not empty: the earliest time the write can have been made. The host sends the time of the first press of Send minus 10 minutes (clocks differ).
+    pub since: String,
+}
+
+/// The answer of `forge/act_lookup`: an answer at all means the add-on looked through everything it was meant to. A search that could not be finished (a failed
+/// request, more pages than the add-on follows) is an ordinary error of the request, which means "still not known", never `found: null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeActLookupAnswer {
+    /// What was found, as `forge/act` would have answered it (`Item`, `Comment` or `Reactions`); `None`: it is not there.
+    #[serde(default)]
+    pub found: Option<ForgeActResult>,
+    /// RFC 3339, not empty: when the add-on looked.
+    pub checked_at: String,
 }
 
 fn check_issue_or_pull(field: &str, kind: ForgeItemKind) -> Result<(), ValidationError> {
@@ -514,6 +574,7 @@ fn check_nonempty_body(field: &str, body: &str) -> Result<(), ValidationError> {
 impl ForgeActResult {
     pub fn check(&self) -> Result<(), ValidationError> {
         match self {
+            ForgeActResult::Refused { message } | ForgeActResult::Unsure { message } => check_forge_line("forge.act.message", message, MAX_FORGE_MESSAGE, false),
             ForgeActResult::Item { item } => item.check(),
             ForgeActResult::Comment { comment } => comment.check(),
             ForgeActResult::Reactions { reactions } => {
@@ -605,6 +666,21 @@ impl Validate for ForgeRunsAnswer {
     }
 }
 
+impl Validate for ForgeRunParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("forge.run.account", &self.account)?;
+        check_forge_repo("forge.run.repo", &self.repo)?;
+        check_id("forge.run.id", &self.id)
+    }
+}
+
+impl Validate for ForgeRunAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.run.check()?;
+        check_forge_time("forge.run.fetched_at", &self.fetched_at)
+    }
+}
+
 impl Validate for ForgeStatusesParams {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("forge.statuses.account", &self.account)?;
@@ -655,6 +731,32 @@ impl Validate for ForgeActParams {
 impl Validate for ForgeActAnswer {
     fn validate(&self) -> Result<(), ValidationError> {
         self.result.check()
+    }
+}
+
+impl Validate for ForgeActLookupParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("forge.act_lookup.account", &self.account)?;
+        self.action.check()?;
+        if self.since.is_empty() {
+            return Err(fail("forge.act_lookup.since", "is empty"));
+        }
+        check_forge_time("forge.act_lookup.since", &self.since)
+    }
+}
+
+impl Validate for ForgeActLookupAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if let Some(found) = &self.found {
+            if matches!(found, ForgeActResult::Refused { .. } | ForgeActResult::Unsure { .. }) {
+                return Err(fail("forge.act_lookup.found", "is a refusal or an unsure write, not something that was found"));
+            }
+            found.check()?;
+        }
+        if self.checked_at.is_empty() {
+            return Err(fail("forge.act_lookup.checked_at", "is empty"));
+        }
+        check_forge_time("forge.act_lookup.checked_at", &self.checked_at)
     }
 }
 

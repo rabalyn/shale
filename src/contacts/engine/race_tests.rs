@@ -125,3 +125,26 @@ fn zam_065_a_note_that_is_gone_at_the_first_read_is_skipped_and_the_others_are_m
     assert!(!notes[0].exists(), "stays deleted");
     assert!(read(&notes[1]).contains("own-contact:"));
 }
+
+// spec: ZAM-065, DATA-003, DATA-026
+#[test]
+fn data_026_a_contact_note_with_a_byte_order_mark_that_another_program_saved_after_the_run_read_it_keeps_that_text_and_has_the_mark_once() {
+    for plain in [false, true] {
+        let (d, own, notes) = rig(&format!("match-race-mark-{plain}"), &["Anna X"], &[("Anna X", "Anna")]);
+        if !exchanges(&d, plain) {
+            continue;
+        }
+        let marked = |extra: &str| format!("\u{feff}{}", contact("Anna X", extra)).into_bytes();
+        std::fs::write(&notes[0], marked("")).unwrap();
+        // the break: in `settle_note` write `new.as_bytes()` instead of `&out` (`encode_note(&new, form)`): their marked text is merged, but the mark is gone from the result
+        let armed = their_moments(&notes[0], &[Some(marked("custom: 1\n"))], plain, 0);
+        let n = run(&d, &own, &notes).unwrap();
+        drop(armed);
+        let bytes = std::fs::read(&notes[0]).unwrap();
+        assert_eq!(n, 1, "plain {plain}");
+        assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark, plain {plain}");
+        let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
+        assert!(text.starts_with("---\n") && text.contains("custom: 1\n") && text.contains("own-contact: \"[[Adressbuch/Anna X|Anna X]]\""), "their text and the match, plain {plain}: {text}");
+        assert!(hidden_in(&d.join("addons/Kontakte")).is_empty());
+    }
+}

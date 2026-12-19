@@ -14,6 +14,7 @@ use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
 use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
+use crate::extension::services::binding::{Asked, Binding, Works};
 use crate::extension::services::clicks::Clicks;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::ledger::Ledger;
@@ -48,13 +49,26 @@ struct Bound {
     dispatch: Arc<Dispatch>,
     propose: Option<Arc<Propose>>,
     vault: Option<Arc<VaultService>>,
+    /// The number of this binding of the services to the vault (EXT-410): the requests that reach this dispatch are answered only while it is the bound one.
+    binding: Arc<Binding>,
 }
 
 impl Bound {
-    /// The writer of the vault's layout notes stops after the note it is writing (EXT-118).
+    /// The vault is closed or another one opened: the writer of the vault's layout notes stops after the note it is writing (EXT-118), and the binding
+    /// is closed, so nothing that reaches these services is answered any more, whatever its run (EXT-410).
     fn stop(&self) {
+        self.binding.close();
         if let Some(p) = &self.propose {
             p.close();
+        }
+    }
+
+    /// The services are given up for good (not kept for the same vault to come back): the ledger accepts nothing more and never rewrites its file, so it
+    /// cannot replace what the ledger of the next binding of the same file holds (EXT-410).
+    fn give_up(&self) {
+        self.stop();
+        if let Some(ledger) = self.propose.as_ref().and_then(|p| p.ledger()) {
+            ledger.close();
         }
     }
 }
@@ -74,6 +88,8 @@ pub struct Services {
     /// The services of the vault that was closed: when the same vault is opened again they are taken back, with what was not written yet
     /// (EXT-118); another vault drops them.
     parked: Mutex<Option<Bound>>,
+    /// The runs and retentions that go on and the binding they were started with (EXT-410); the gate of every dispatch asks it.
+    works: Arc<Works>,
     /// The requests only a chat add-on sends (`account/session`, `net/allow`, EXT-171, EXT-172): they need no vault, so they are answered before one is asked for.
     chat: Mutex<Option<Arc<ChatServices>>>,
     /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
@@ -90,6 +106,11 @@ impl Services {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
         // what a write that ended badly left of its downloads goes with the start of the add-on
         let _ = std::fs::remove_dir_all(spool.dir().with_file_name("addon-scratch"));
+        // the core splits a layout note into parts only with the layout of the add-on that wrote it, so a rewrite by the host (a rename that points a link at another file) is no
+        // edit of it (OWN-013, #1409); stopping the add-on does not take the layout away, it is still the right one for the notes it wrote
+        if let Some(m) = manifest {
+            crate::addons::layout_note::rewrite::register(id, &m.layouts());
+        }
         Arc::new(Services {
             id: id.to_string(),
             layout: manifest.and_then(Families::of),
@@ -99,8 +120,9 @@ impl Services {
             changed: Arc::new(AtomicBool::new(false)),
             bound: Mutex::new(None),
             parked: Mutex::new(None),
+            works: Arc::new(Works::default()),
             chat: Mutex::new(None),
-            tree: Mutex::new(TreeLock::default()),
+            tree: Mutex::new(TreeLock::unbound()),
             clicks: Mutex::new(None),
             paused: AtomicBool::new(false),
         })
@@ -186,18 +208,31 @@ impl Services {
             // the vault is closed: the writer stops after the note it is writing, what is unwritten waits for the same vault (EXT-118)
             if let Some(b) = bound.take() {
                 b.stop();
-                *parked = Some(b);
+                if let Some(other) = parked.replace(b) {
+                    other.give_up();
+                }
             }
             return;
         };
         if bound.as_ref().is_some_and(|b| b.root == root && b.addons_folder == addons_folder) {
             return;
         }
+        // what is given up closes its ledger before `make` opens one for the same file again (a changed addons folder is the same vault, EXT-410)
         if let Some(old) = bound.take() {
-            old.stop();
+            old.give_up();
         }
-        let back = parked.take().filter(|b| b.root == root && b.addons_folder == addons_folder);
-        *bound = Some(back.unwrap_or_else(|| self.make(root, addons_folder)));
+        let back = match parked.take() {
+            Some(b) if b.root == root && b.addons_folder == addons_folder => Some(b),
+            Some(other) => {
+                other.give_up();
+                None
+            }
+            None => None,
+        };
+        let now = back.unwrap_or_else(|| self.make(root, addons_folder));
+        // (a binding that is taken back is a new one: a run of the earlier time is not served by it)
+        self.works.open(&now.binding);
+        *bound = Some(now);
     }
 
     /// The ledger of this add-on's accepted and not yet written proposals in the vault at `root` (EXT-289): a file of the vault's device-local folder,
@@ -211,25 +246,73 @@ impl Services {
         }
     }
 
-    /// The proposals of `account` that the host accepted and has not written yet, to name to the add-on at the run that begins now (feature `sync-pending`, EXT-289).
-    /// None while no vault is open. Call it once, when the run starts, and never while another run of the account is going.
+    /// The run of `account` begins (EXT-410): the services remember the binding it was started with, with the ledger of that vault, from before its
+    /// request leaves until [`Services::run_ended`]. Returns the proposals of `account` that the host accepted and has not written yet, to name to the
+    /// add-on at this run (feature `sync-pending`, EXT-289). Nothing is remembered and nothing named while no vault is open. Call it once, when the run
+    /// starts, after the caller has seen that no run and no retention of the account is going, and start the run then.
     pub fn pending(&self, account: &str) -> Vec<PendingProposal> {
-        lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).and_then(|p| p.ledger()).map(|l| l.begin_run(account)).unwrap_or_default()
+        let bound = lock(&self.bound);
+        let Some(b) = bound.as_ref() else { return Vec::new() };
+        let ledger = b.propose.as_ref().and_then(|p| p.ledger());
+        self.works.begin(account, &b.binding, ledger.clone());
+        ledger.map(|l| l.begin_run(account)).unwrap_or_default()
+    }
+
+    /// The retention of `account` is about to be asked of the add-on (`usage/prune`, EXT-410): the binding it is started with is remembered until
+    /// [`Services::retention_ended`]. Call it before the request leaves, and only when no run and no retention of the account is going.
+    pub fn begin_retention(&self, account: &str) {
+        if let Some(b) = lock(&self.bound).as_ref() {
+            self.works.begin(account, &b.binding, None);
+        }
+    }
+
+    /// The retention of `account` is over, or it could not be started (EXT-410).
+    pub fn retention_ended(&self, account: &str) {
+        self.works.end(account);
+    }
+
+    /// The accounts whose run or retention was started for an earlier binding than the bound one (all of them when no vault is bound): the scheduler asks
+    /// each to stop (EXT-410). They are named again at every call until they have ended.
+    pub fn left(&self) -> Vec<String> {
+        let now = lock(&self.bound).as_ref().map(|b| b.binding.number());
+        self.works.left(now)
+    }
+
+    /// A request of the host that was sent under an earlier binding than the bound one is still open (EXT-411): the vault requests of the add-on are refused
+    /// with `STALE_ACTION` meanwhile, so a sync or a retention in the vault that is bound now waits until it has ended (EXT-412). A request of the bound binding is no reason.
+    pub fn earlier_open(&self) -> bool {
+        let now = lock(&self.bound).as_ref().map(|b| b.binding.number());
+        self.works.other_open(now)
     }
 
     /// The run of `account` is over, `clean` when it ended well, had no more pages, was not cancelled and had no error (EXT-289): the entries it was told to
     /// propose again and did not are dropped then, and stay after any other run. Only an add-on that negotiated `sync-pending` is told them, so the caller
-    /// passes `clean` false for one that did not.
+    /// passes `clean` false for one that did not. The end is told to the ledger of the vault the run was started for, and `clean` counts only while that
+    /// vault is still the bound one (EXT-410): a run that was left ended on the other vault's items. A run that was never begun changes nothing.
     pub fn run_ended(&self, account: &str, clean: bool) {
-        let propose = [&self.bound, &self.parked].into_iter().find_map(|b| lock(b).as_ref().and_then(|b| b.propose.clone()));
-        if let Some(ledger) = propose.and_then(|p| p.ledger()) {
-            ledger.end_run(account, clean);
+        let Some(work) = self.works.end(account) else { return };
+        let bound = lock(&self.bound).as_ref().is_some_and(|b| b.binding.number() == work.binding);
+        if let Some(ledger) = work.ledger {
+            ledger.end_run(account, clean && bound);
         }
     }
 
     /// What the person is to be told about the ledgers of this add-on (a damaged one that was set aside, one that cannot be read), once.
     pub fn take_notices(&self) -> Vec<String> {
         lock(&self.bound).as_ref().and_then(|b| b.propose.as_ref()).and_then(|p| p.ledger()).map(|l| l.take_notices()).unwrap_or_default()
+    }
+
+    /// The gate of the dispatch of one binding (EXT-410): a request for `vault/propose`, `vault/list`, `vault/retire` or `vault/state` is answered only
+    /// while `binding` is the bound one and the run or retention of the account it names was started with it. It is the dispatch's own, so the vault the
+    /// route then serves is the one that was checked.
+    fn gate(&self, binding: &Arc<Binding>) -> impl Fn(&Request) -> Result<(), RpcError> + Send + Sync + 'static {
+        let (works, binding) = (Arc::clone(&self.works), Arc::clone(binding));
+        move |request: &Request| {
+            if !matches!(request.method.as_str(), methods::VAULT_PROPOSE | methods::VAULT_LIST | methods::VAULT_RETIRE | methods::VAULT_STATE) {
+                return Ok(());
+            }
+            works.admits(request.params.get("account").and_then(Value::as_str), &binding)
+        }
     }
 
     fn make(&self, root: &Path, addons_folder: &str) -> Bound {
@@ -247,7 +330,8 @@ impl Services {
                 None
             }
         };
-        let mut dispatch = Dispatch::new().route_feature(methods::VAULT_STATE, feature::VAULT_STATE, StateService::with_flag(root, &self.id, Arc::clone(&self.changed)).route());
+        let binding = Arc::new(Binding::default());
+        let mut dispatch = Dispatch::new().only_when(self.gate(&binding)).route_feature(methods::VAULT_STATE, feature::VAULT_STATE, StateService::with_flag(root, &self.id, Arc::clone(&self.changed)).route());
         if let Some(p) = &propose {
             dispatch = dispatch.route(methods::VAULT_PROPOSE, p.route()).gate_param(methods::VAULT_PROPOSE, "layout", feature::VAULT_LAYOUT).gate_param(methods::VAULT_PROPOSE, "family", feature::VAULT_FAMILIES).gate_when(
                 methods::VAULT_PROPOSE,
@@ -261,6 +345,7 @@ impl Services {
             let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), families.clone());
             vault.set_tree(lock(&self.tree).clone());
             vault.set_paused(self.paused.load(Ordering::SeqCst));
+            vault.set_binding(Arc::clone(&binding));
             vault_service = Some(Arc::clone(&vault));
             dispatch = dispatch
                 .route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list())
@@ -268,7 +353,7 @@ impl Services {
                 .gate_param(methods::VAULT_LIST, "family", feature::VAULT_FAMILIES)
                 .gate_param(methods::VAULT_RETIRE, "family", feature::VAULT_FAMILIES);
         }
-        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose, vault: vault_service }
+        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose, vault: vault_service, binding }
     }
 
     /// The call of every frame, on the thread that owns `vault` (EXT-057, EXT-118): hands what `grant` allows to the background writer, writes the
@@ -354,6 +439,18 @@ impl ServiceHandler for Services {
             }
             None => Err(RpcError::new(INTERNAL_ERROR, "no vault is open: the notes of an add-on have nowhere to go")),
         }
+    }
+
+    /// Every request of the host but `ssp/ping` and `tasks/cancel` (which belong to no action) is remembered with the account its params name and the number of
+    /// the binding that is bound now, taken while `bound` is held, so a bind is before or after it (EXT-411). `sync` and `usage/prune` are remembered too: their
+    /// run is, but the second entry keeps a late request refused when the window stopped waiting.
+    fn asked(&self, method: &str, params: &Value) -> Option<Asked> {
+        if matches!(method, methods::PING | methods::TASKS_CANCEL) {
+            return None;
+        }
+        let bound = lock(&self.bound);
+        let number = bound.as_ref().map_or(0, |b| b.binding.number());
+        Some(self.works.ask(params.get("account").and_then(Value::as_str), number))
     }
 }
 
@@ -617,3 +714,11 @@ mod tests {
         assert!(s.all_written());
     }
 }
+
+#[cfg(test)]
+#[path = "services_run_tests.rs"]
+mod run_tests;
+
+#[cfg(test)]
+#[path = "action_vault_tests.rs"]
+mod action_vault_tests;

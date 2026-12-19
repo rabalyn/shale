@@ -1454,13 +1454,13 @@ impl<'a> Writer<'a> {
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition where it stands: its label raised, its text a little smaller
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink, false), base);
                 self.need(base * 1.45);
                 footnote_places.entry(def.label.clone()).or_insert(Dest { page: self.page, y: self.y });
                 self.paragraph(&ps, x0, cw);
             } else if notes.is_continuation(i) {
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink, false), base);
                 self.paragraph(&ps, x0 + base * 1.2, cw - base * 1.2);
             } else if let Some(level) = markdown::heading_level(line) {
                 // a heading of the level the note or the dialog asks for starts a page (PDF-021)
@@ -1804,6 +1804,12 @@ impl<'a> Writer<'a> {
                 let target = vault.resolve(&l.target, Some(rel))?;
                 self.members.as_ref()?.contains(&target).then(|| Link::Book(target, l.heading.clone()))
             });
+            // a link to a person has the person's colour in its paper form, worked out from the vault here, not the reading view's (PPL-019, PPL-020)
+            let person = spans
+                .iter()
+                .find(|(sr, l, ok)| *ok && !l.embed && sr.start <= r.start && r.end <= sr.end && !crate::lists::is_web_url(&l.target))
+                .and_then(|(_, l, _)| crate::people::colour::export::paper_of_resolved(vault, &l.target, Some(rel)))
+                .map(|[r, g, b]| Rgba(r, g, b, 255));
             // inline code keeps its screen colours on the code background (PDF-007)
             let on_code = f.background == theme::Palette::shale().code_bg;
             // a bold or italic face of a chosen font has no imitation that says so (CFG-039)
@@ -1816,6 +1822,8 @@ impl<'a> Writer<'a> {
                     PAPER_INK
                 } else if paint.is_some() || on_code {
                     rgba(f.color)
+                } else if let Some(c) = person {
+                    c
                 } else {
                     print_color(f.color)
                 },
@@ -2141,11 +2149,13 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let embedded = web.text;
     let flat = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
@@ -2875,6 +2885,79 @@ pub(crate) mod tests {
         }
     }
 
+    // spec: PDF-051
+    #[test]
+    fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_pdf_but_its_words_are_and_the_warning_names_the_line() {
+        use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+        let (v, _d) = vault();
+        // (taking `markdown::export_prep::raw_html_out` out of `export_note_in_shale` prints every address)
+        let made = export_note_until(&v, Path::new("Start here.md"), NOTE, &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        for bit in PRIVATE_BITS {
+            assert!(!c.contains(&hex(bit)), "{bit} is in the PDF");
+        }
+        for word in KEPT {
+            assert!(c.contains(&hex(word)), "{word} is not in the PDF");
+        }
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+        assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9"), "{:?}", made.warnings);
+        assert!(made.warnings.iter().all(|w| !w.contains("Private") && !w.contains("anna")), "{:?}", made.warnings);
+        // other tags print as they did
+        let (_, c) = export_text(&v, "A <mark>markedword</mark> and <span title=\"Private/Plan.md\">spanword</span>\n");
+        assert!(c.contains(&hex("markedword")) && c.contains(&hex("mark")), "an unknown tag is still shown");
+        // a word in angle brackets is no tag: it is printed, and nothing is said
+        let made = export_note_until(&v, Path::new("Start here.md"), "Type cp <source> <dest> here\n", &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("source")) && c.contains(&hex("dest")), "the words in angle brackets are not in the PDF");
+        assert!(made.warnings.iter().all(|w| !w.contains("HTML tag")), "{:?}", made.warnings);
+    }
+
+    // spec: EDIT-317
+    #[test]
+    fn edit_317_the_built_in_pdf_says_the_doubtful_comments_of_a_note_and_of_an_embedded_note_once() {
+        let d = test_dir::TestDir::new("export317");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Emb.md"), "---\ntitle: Emb\n---\nEmbedded 50 %% PRIVATEEMB\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        // line 5 opens a comment that the `-->` of line 9 closes (it holds the other `<!--`); the embedded note is read twice
+        let note = "# Doc\n\nLine %%PRIVATEONE%% ok\n\na <!-- LOSTWORDS\n\nmore text\n\n<!-- other -->\n\n![[Emb]]\n\n![[Emb]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains(", line ")).collect();
+        assert_eq!(said.len(), 2, "{:?}", made.warnings);
+        assert!(said.iter().any(|w| w.starts_with("“Start here.md”, line 5") && w.contains("holds another")), "{said:?}");
+        assert!(said.iter().any(|w| w.starts_with("“Emb.md”, line 4") && w.contains("never closed")), "{said:?}");
+        assert!(made.warnings.iter().all(|w| !w.contains("PRIVATE") && !w.contains("LOSTWORDS")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("PRIVATEONE")), "the comment is out");
+    }
+
+    // spec: EDIT-172
+    #[test]
+    fn edit_172_a_persons_comment_with_a_marker_word_is_in_no_pdf_and_the_markers_still_work() {
+        let (v, _d) = vault();
+        let note = "Intro\n\n<!-- shale is too slow here, ask TOMWORDS -->\n\n<!-- shale-table TOMTABLE is slow -->\n\n<!-- shale-table cols=100,300 -->\n| A | B |\n|---|---|\n| 1 | 2 |\n\nEnd\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["TOMWORDS", "TOMTABLE", "shale-table"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["Intro", "End"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+    }
+
+    // spec: EDIT-316
+    #[test]
+    fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_pdf() {
+        use crate::block_cuts_tests::cross_note::*;
+        let d = test_dir::TestDir::new("export316");
+        for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let v = Vault::open(&d).unwrap();
+        let text_of = |rel: &str, text: &str| contents(&export_note_until(&v, Path::new(rel), text, &ExportOptions::for_note(), None).unwrap().bytes);
+        let (one, two) = (text_of("H1.md", HOST_ONE), text_of("H2.md", HOST_TWO));
+        check("the built-in PDF", &|w| one.contains(&hex(w)), &|w| two.contains(&hex(w)));
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);
@@ -3423,6 +3506,22 @@ pub(crate) mod tests {
         let end = head.rfind(" rg").expect("a fill colour before the text");
         let rgb: Vec<&str> = head[..end].rsplit(' ').take(3).collect();
         format!("{} {} {} rg", rgb[2], rgb[1], rgb[0])
+    }
+
+    // spec: PPL-019, PPL-020
+    #[test]
+    fn ppl_020_a_link_to_a_person_is_printed_in_the_paper_colour_and_any_other_link_in_the_link_colour() {
+        use crate::people::colour::{Hue, Mode, State};
+        let (_, d) = vault();
+        std::fs::write(d.join("Zorbaxx.md"), "---\ntype: person\ncolour: blue\n---\nZ\n").unwrap();
+        std::fs::write(d.join("Quuxling.md"), "---\ntype: person\n---\nQ\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        State::new().refresh(Some(&v), Mode::Auto, &[]);
+        let (_b, c) = export_text(&v, "Meet [[Zorbaxx]] and [[Quuxling]] and [[Nowhereland]].\n");
+        let [r, g, b] = Hue::parse("blue").unwrap().paper();
+        assert_eq!(colour_of(&c, "Zorbaxx"), rg(Color32::from_rgb(r, g, b)), "the paper colour of the person");
+        assert_eq!(colour_of(&c, "Quuxling"), rg(Color32::from_rgb(26, 95, 180)), "a person with no colour has the link colour");
+        assert_eq!(colour_of(&c, "Nowhereland"), rg(Color32::from_rgb(192, 28, 40)), "a missing note keeps the missing colour");
     }
 
     // spec: PDF-007, EDIT-032

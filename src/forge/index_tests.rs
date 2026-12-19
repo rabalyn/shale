@@ -13,12 +13,26 @@ pub(crate) fn global() -> MutexGuard<'static, ()> {
 }
 
 pub(crate) fn account(id: &str, url: &str, kind: Kind, repos: &[&str]) -> AccountEntry {
-    AccountEntry { id: id.into(), name: id.into(), url: url.into(), kind, repos: repos.iter().map(|r| r.to_string()).collect() }
+    AccountEntry { id: id.into(), name: id.into(), url: url.into(), kind, repos: repos.iter().map(|r| r.to_string()).collect(), write: false }
 }
 
 /// An open issue or pull request (or a commit) of `repo` with the address `url`.
 pub(crate) fn raw(account: &str, repo: &str, thing: Thing, id: &str, title: &str, url: &str) -> Raw {
-    let item = Item { id: id.into(), title: title.into(), state: ItemState::Open, labels: vec![], author: "ada".into(), assignees: vec![], updated: 100, comments: 0, ci: Ci::None, url: url.into(), head: String::new() };
+    let item = Item {
+        id: id.into(),
+        title: title.into(),
+        state: ItemState::Open,
+        labels: vec![],
+        author: "ada".into(),
+        assignees: vec![],
+        updated: 100,
+        comments: 0,
+        ci: Ci::None,
+        url: url.into(),
+        head: String::new(),
+        sha: String::new(),
+        duration_s: None,
+    };
     Raw { account: account.into(), repo: repo.into(), thing, item }
 }
 

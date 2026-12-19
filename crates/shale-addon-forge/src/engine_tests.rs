@@ -70,7 +70,7 @@ fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_da
     assert_eq!((names, statuses.state), (vec!["lab/build", "lab/lint", "check"], ForgeCiState::Pending), "a pending status keeps the commit pending");
     let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
     repos.validate().unwrap();
-    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, 105, true));
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, None, true), "GitHub's list has no honest count of issues: it is asked for in the background (FRG-132)");
     let found = r.engine.search(&r.net, shale_source_protocol::ForgeSearchParams { account: ACCOUNT.into(), query: "hostile".into(), kind: None, page: 1 }).unwrap();
     found.validate().unwrap();
     assert_eq!((found.items.len(), found.total, found.items[0].repo.as_str()), (4, Some(4), REPO));
@@ -142,6 +142,145 @@ fn frg_104_a_confirmed_write_drops_the_item_with_its_comments_and_the_list_of_it
     r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
     r.engine.after_write(ACCOUNT, &ForgeAction::React { repo: REPO.into(), target: shale_source_protocol::ForgeTarget::Item { kind: ForgeItemKind::Issue, number: 30 }, content: "+1".into(), remove: false });
     assert!(key(Req::List(list_params(ForgeItemKind::Issue, 2))) && !key(Req::Detail(item_params(ForgeItemKind::Issue, "30"))));
+}
+
+fn repos_page() -> shale_source_protocol::ForgeReposParams {
+    shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_github_counts_come_after_the_list_by_two_requests_and_the_issues_are_the_repos_count_less_the_pull_requests() {
+    let r = rig();
+    let first = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (None, None), "the list is answered without waiting for the counts, and a count that is not there is not 0");
+    assert_eq!(r.fake.requests(), ["GET /user/repos?per_page=30&page=1&sort=updated"], "nothing is asked before the job runs");
+    assert_eq!(r.engine.exec().pending(), 1, "one job for the one repository the sidebar shows");
+    // what the host is looking at changes meanwhile: the counts are for the sidebar, not for a list, so the job stays
+    r.engine.set_view(vec![format!("gh/{REPO}/issue/")]);
+    assert_eq!(r.engine.exec().pending(), 1);
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    assert_eq!(r.fake.requests()[1..], ["GET /repos/labowner/forge-lab/pulls?state=open&per_page=1", "GET /repos/labowner/forge-lab"]);
+    assert_eq!(r.fake.notices(), [(FORGE_CHANGED.to_string(), json!({"account": ACCOUNT, "keys": [format!("{ACCOUNT}//repos")]}))], "the host is told once, for the list of repositories");
+    let then = r.engine.repos(&r.net, repos_page()).unwrap();
+    then.validate().unwrap();
+    assert_eq!((then.repos[0].open_issues, then.repos[0].open_pulls), (Some(100), Some(5)), "the fixtures' repository says 105 and has 5 open pull requests");
+    assert_eq!((r.fake.count(), r.engine.exec().pending()), (3, 0), "the second answer is the cache's: no request and no new job while the counts are fresh");
+    // after their time to live the counts are asked for again, at the next request of the list
+    r.clock.advance(std::time::Duration::from_secs(301));
+    r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(r.engine.exec().pending(), 2, "the stale list is served as it is with its refresh queued, and the stale counts are asked for again");
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_a_repository_with_none_one_or_many_pull_requests_has_that_count_and_the_subtraction_never_goes_below_0() {
+    for (open, issues) in [(0, 105), (1, 104), (137, 0)] {
+        let r = rig();
+        r.fake.server(|s| s.open_pulls = Some(open));
+        r.engine.repos(&r.net, repos_page()).unwrap();
+        r.engine.exec().run_pending();
+        let counted = r.engine.repos(&r.net, repos_page()).unwrap();
+        assert_eq!((counted.repos[0].open_pulls, counted.repos[0].open_issues), (Some(open as u32), Some(issues)), "{open} open pull requests");
+        assert_eq!(r.fake.count(), 3, "the list, the pull requests asked one a page and the repository: the second answer is the cache's");
+        assert_eq!(r.fake.requests()[1], "GET /repos/labowner/forge-lab/pulls?state=open&per_page=1");
+    }
+}
+
+// spec: FRG-132
+#[test]
+fn frg_132_only_the_followed_repositories_are_counted_and_a_count_that_fails_is_not_known_and_never_an_error_of_the_list() {
+    let r = rig();
+    let mut followed = config(ACCOUNT);
+    followed.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
+    r.engine.set_account(followed);
+    let list = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(list.repos.len(), 1);
+    assert_eq!(r.engine.exec().pending(), 1, "one job for the one followed repository the forge still has");
+    r.engine.exec().run_pending();
+    assert_eq!(r.fake.requests()[2..], ["GET /repos/labowner/forge-lab/pulls?state=open&per_page=1", "GET /repos/labowner/forge-lab"]);
+    // no repository is followed by name: the first 6 of the first page are what the sidebar shows, so only those are counted; their counts fail here (the pretend forge
+    // knows one repository only), and that leaves them unknown
+    let r = rig();
+    let many: Vec<_> = (1..=8).map(|n| json!({"full_name": format!("labowner/r{n}"), "open_issues_count": 7})).collect();
+    r.fake.server(|s| s.overrides.insert("/user/repos".into(), serde_json::Value::Array(many).to_string()));
+    let list = r.engine.repos(&r.net, repos_page()).unwrap();
+    list.validate().unwrap();
+    assert_eq!((list.repos.len(), r.engine.exec().pending()), (8, 6), "the picker's repositories are not counted");
+    assert_eq!(r.engine.exec().run_pending(), 6);
+    assert_eq!(r.fake.count(), 7, "the list and one request for each of the 6, which the forge answered 404");
+    assert!(r.fake.notices().is_empty(), "unknown stays unknown: nothing changed for the host");
+    let after = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert!(after.repos.iter().all(|x| (x.open_issues, x.open_pulls) == (None, None)), "{after:?}");
+    assert_eq!(r.engine.exec().pending(), 0, "a failed count is not asked again at once");
+    r.clock.advance(std::time::Duration::from_secs(16));
+    r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(r.engine.exec().pending(), 6, "after a while it is");
+}
+
+fn run_body(status: &str, conclusion: Option<&str>) -> String {
+    serde_json::json!({"id": 77, "name": "ci", "head_branch": "main", "event": "push", "status": status, "conclusion": conclusion, "run_started_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:01:00Z"}).to_string()
+}
+
+// spec: FRG-232, FRG-231
+#[test]
+fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_ended_after_a_minute() {
+    let r = rig();
+    let run_path = format!("/repos/{REPO}/actions/runs/77");
+    // not recorded: a single run is built from the documented field names
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "77".into() };
+    let first = r.engine.run(&r.net, p.clone()).unwrap();
+    first.validate().unwrap();
+    assert_eq!((first.run.status, first.stale), (ForgeCiState::Running, false));
+    let asked = r.fake.count();
+    // 7 s later it is still fresh: no request; 2 s more and it is stale, served at once with a refresh queued
+    r.clock.advance(std::time::Duration::from_secs(7));
+    assert!(!r.engine.run(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.fake.count(), asked, "fresh: nothing was asked");
+    r.clock.advance(std::time::Duration::from_secs(2));
+    assert!(r.engine.run(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.engine.exec().pending(), 1);
+    // the run ended meanwhile: the refresh stores it for a minute
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("completed", Some("success"))));
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    let after_refresh = r.fake.count();
+    assert!(after_refresh > asked);
+    r.clock.advance(std::time::Duration::from_secs(59));
+    let kept = r.engine.run(&r.net, p.clone()).unwrap();
+    assert_eq!((kept.run.status, kept.stale), (ForgeCiState::Success, false));
+    assert_eq!(r.fake.count(), after_refresh, "an ended run is not asked again within the minute");
+    // started again on the forge: after the minute it is served stale, and the refresh finds it running
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
+    r.clock.advance(std::time::Duration::from_secs(2));
+    assert!(r.engine.run(&r.net, p.clone()).unwrap().stale, "after the minute it is stale");
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    assert_eq!(r.engine.run(&r.net, p).unwrap().run.status, ForgeCiState::Running);
+}
+
+// spec: FRG-232
+#[test]
+fn frg_232_the_runs_of_a_repository_are_fresh_for_8_seconds_while_one_is_going_on_and_for_a_minute_when_none_is() {
+    let r = rig();
+    let p = shale_source_protocol::ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 };
+    let target = format!("/repos/{REPO}/actions/runs?per_page=30&page=1");
+    let list = |status: &str| serde_json::json!({"workflow_runs": [{"id": 1, "name": "ci", "head_branch": "main", "event": "push", "status": status, "conclusion": null}]}).to_string();
+    r.fake.server(|s| s.overrides.insert(target.clone(), list("in_progress")));
+    assert!(!r.engine.runs(&r.net, p.clone()).unwrap().stale);
+    let asked = r.fake.count();
+    r.clock.advance(std::time::Duration::from_secs(9));
+    assert!(r.engine.runs(&r.net, p.clone()).unwrap().stale, "going on: 8 s");
+    assert_eq!(r.engine.exec().pending(), 1);
+    // the refresh finds every run ended (here: queued runs gone, a completed one): a minute
+    r.fake.server(|s| s.overrides.insert(target.clone(), list("completed")));
+    r.engine.exec().run_pending();
+    assert!(r.fake.count() > asked);
+    let now = r.fake.count();
+    r.clock.advance(std::time::Duration::from_secs(50));
+    assert!(!r.engine.runs(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.fake.count(), now);
+    r.clock.advance(std::time::Duration::from_secs(11));
+    assert!(r.engine.runs(&r.net, p).unwrap().stale, "ended: 60 s");
 }
 
 #[test]

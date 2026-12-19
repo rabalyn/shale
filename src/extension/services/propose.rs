@@ -90,7 +90,7 @@ pub enum Outcome {
     /// (EXT-111: its name, `default` for a main family that names none), so the window can add the book of an address-book family
     /// (EXT-114).
     Layout { account: String, family: String, id: String, path: PathBuf, change: Change, conflicts: u32, files_skipped: u32 },
-    /// Not written, with the proposal's account, identity and reason in words.
+    /// Not written, with the proposal's account and identity, whether it was an update (EXT-312) and the reason in words.
     Refused { account: String, id: String, update_only: bool, why: String },
 }
 
@@ -208,7 +208,7 @@ impl Propose {
             folders,
             layout,
             state: Mutex::new(State::default()),
-            tree: Mutex::new(TreeLock::default()),
+            tree: Mutex::new(TreeLock::unbound()),
             scratch: Mutex::new(crate::userdirs::temp_dir().join("shale-addon-scratch")),
             shared: Arc::new(Shared::default()),
             ledger: Mutex::new(None),
@@ -449,7 +449,7 @@ impl Propose {
                 } else if self.shared.paused() {
                     // the source folders are being moved (ADDON-028): the note waits, it is not refused (#1389)
                     rest.push_back(p);
-                } else if let Some(tree) = self.tree().try_hold() {
+                } else if let Some(tree) = self.tree().try_hold_for(&vault.root) {
                     outcomes.push(self.write_whole(vault, addons_folder, &grant, &p, &tree));
                     whole += 1;
                 } else {
@@ -470,7 +470,8 @@ impl Propose {
         {
             // the writer starts with the first proposal handed over, and again after the vault was closed and opened (EXT-118)
             let mut s = lock(&self.state);
-            if s.writer.is_none() && self.shared.has_work() {
+            // (before the window has told the lock of this vault, what was handed over waits: it is not refused)
+            if s.writer.is_none() && self.shared.has_work() && self.tree().is_for(&vault.root) {
                 let snapshot = Snapshot {
                     root: vault.root.clone(),
                     addons_folder: addons_folder.to_string(),
@@ -479,6 +480,7 @@ impl Propose {
                     tree: self.tree(),
                     scratch: lock(&self.scratch).clone(),
                     ledger: self.ledger(),
+                    failed: vault.failed_texts(),
                 };
                 s.writer = Some(Writer::start(&self.shared, snapshot));
             }
@@ -577,7 +579,8 @@ impl Propose {
         outcome
     }
 
-    fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<(PathBuf, String)>, _tree: &TreeGuard) -> Result<(PathBuf, bool, String), String> {
+    fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<(PathBuf, String)>, tree: &TreeGuard) -> Result<(PathBuf, bool, String), String> {
+        tree.covers(&vault.root).map_err(|e| e.to_string())?;
         let free = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         let setting = "Add-on folder";
         let root = vault.root.clone();

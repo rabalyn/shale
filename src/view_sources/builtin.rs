@@ -170,6 +170,14 @@ impl View {
         }
     }
 
+    /// The list of a forge view that names one.
+    pub fn forge_list(&self) -> Option<&ForgeRef> {
+        match self {
+            View::Source(s) if s.source == ViewSource::FORGE => s.state.get::<ForgeRef>(),
+            _ => None,
+        }
+    }
+
     /// The room of a chat view that names one.
     pub fn chat_ref(&self) -> Option<&ChatRef> {
         match self {

@@ -6,7 +6,7 @@ use super::*;
 use crate::extension::check::{check, Checked, Incoming};
 use serde_json::json;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::{FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUNS, FORGE_VIEW};
+use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
 use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
@@ -114,11 +114,16 @@ fn runs_answer() -> Value {
     }], "next_page": null, "fetched_at": "2026-12-10T10:00:00Z"})
 }
 
-// spec: FRG-137
+// spec: FRG-137, FRG-231
 #[test]
-fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with_its_jobs() {
+fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_asked_with_forge_run_and_its_jobs_are_the_checks() {
     let (link, mut source) = rig();
     link.answer(FORGE_RUNS, runs_answer());
+    link.answer(
+        FORGE_RUN,
+        json!({"run": {"id": "9001", "name": "build", "branch": "main", "event": "push", "status": "failure", "started": "2026-12-10T09:00:00Z", "duration_s": 95, "sha": "abcdef0123",
+            "url": "https://x.test/runs/1", "jobs": [{"name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]}, "stale": true, "fetched_at": "2026-12-10T10:00:00Z"}),
+    );
     source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter: forge::Filter::default(), page: 1 }));
     source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
     assert_eq!(link.sent(FORGE_RUNS).len(), 2);
@@ -127,14 +132,60 @@ fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with
     let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!((items[0].id.as_str(), items[0].title.as_str(), items[0].ci, items[0].author.as_str(), items[0].head.as_str()), ("9001", "build", Ci::Failed, "push", "main"), "the event stands where the author does");
     assert!(matches!(&got[1], ForgeUpdate::Runs { items, .. } if items.len() == 1));
-    // the detail of a run needs no request: the run came in the list
+    // the detail of a run is asked for with its own request: the run, then its jobs
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "9001".into() }));
-    assert!(link.sent(FORGE_ITEM).is_empty());
+    assert_eq!(link.sent(FORGE_RUN), [json!({"account": "a1", "repo": "o/n", "id": "9001"})]);
+    assert!(link.sent(FORGE_ITEM).is_empty(), "a run is not an item of forge/item");
     let got = polled(&mut source);
-    let ForgeUpdate::Item { detail, .. } = &got[0] else { panic!("{got:?}") };
+    let ForgeUpdate::Item { detail, stale, comments, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!(detail.checks.iter().map(|c| (c.name.as_str(), c.ci)).collect::<Vec<_>>(), [("compile", Ci::Passed), ("test", Ci::Failed)]);
+    assert_eq!((detail.item.id.as_str(), detail.item.ci, detail.item.duration_s, detail.item.sha.as_str(), *stale, comments.len()), ("9001", Ci::Failed, Some(95), "abcdef0123", true, 0));
+    // a run the forge does not have is a failure in words, and an unreadable answer a generic one
+    link.fail_with(FORGE_RUN, "The forge does not have this.");
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "1".into() }));
-    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), .. }), "a run that is not held is a failure in words");
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), why } if why.contains("does not have")));
+}
+
+// spec: FRG-231
+#[test]
+fn frg_231_the_branch_typed_in_the_filter_box_of_a_list_of_runs_is_the_branch_asked_for() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_RUNS, runs_answer());
+    let filter = forge::Filter { query: "  feature/x ".into(), ..Default::default() };
+    source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter, page: 2 }));
+    assert_eq!(link.sent(FORGE_RUNS), [json!({"account": "a1", "repo": "o/n", "branch": "feature/x", "page": 2})]);
+}
+
+// spec: FRG-230
+#[test]
+fn frg_230_checks_are_asked_with_forge_statuses_and_come_back_as_a_state_with_a_check_each_and_a_pull_request_has_the_sha_of_its_head() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_STATUSES, json!({"state": "failure", "statuses": [{"context": "lint", "ci": "failure", "url": "https://x.test/1"}, {"context": "build", "ci": "success"}], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef0".into() });
+    assert_eq!(link.sent(FORGE_STATUSES), [json!({"account": "a1", "repo": "o/n", "sha": "abcdef0"})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::Checks { account, repo, sha, state, checks }] = got.as_slice() else { panic!("{got:?}") };
+    assert_eq!((account.as_str(), repo.as_str(), sha.as_str(), *state), ("a1", "o/n", "abcdef0", Ci::Failed));
+    assert_eq!(checks.iter().map(|c| (c.name.as_str(), c.ci, c.url.as_str())).collect::<Vec<_>>(), [("lint", Ci::Failed, "https://x.test/1"), ("build", Ci::Passed, "")]);
+    // a failure is a failure of these checks, in words
+    link.fail_with(FORGE_STATUSES, "The forge does not have this.");
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef1".into() });
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Checks { sha, .. }, .. } if sha == "abcdef1"));
+    // a pull request carries the sha of its head, a run the sha of its commit
+    let mut pull = item_json("7");
+    pull["kind"] = json!("pull");
+    pull["head_sha"] = json!("0123456789abcdef");
+    link.answer(FORGE_LIST, json!({"items": [pull], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::List(list_key(1)));
+    let got = polled(&mut source);
+    let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!(items[0].sha, "0123456789abcdef");
+    assert_eq!(items[0].duration_s, None);
+    link.answer(FORGE_RUNS, json!({"runs": [{"id": "1", "name": "ci", "sha": "fedcba9876", "duration_s": 12}]}));
+    source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
+    let got = polled(&mut source);
+    let ForgeUpdate::Runs { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!((items[0].sha.as_str(), items[0].duration_s), ("fedcba9876", Some(12)));
 }
 
 // spec: FRG-130
@@ -275,6 +326,238 @@ fn frg_114_the_helper_is_told_the_account_before_its_first_request_again_after_a
     assert_eq!((all.len(), all[3]["action"].as_str(), all[3]["account"].as_str()), (4, Some("account_removed"), Some("a1")));
     source.poll();
     assert_eq!(link.sent(methods::INVOKE).len(), 4, "removed once");
+}
+
+// ---------------------------------------------------------------- the writes (FRG-183, FRG-184)
+
+/// A source whose account `a1` may write (or may not).
+fn writer(write: bool) -> (Arc<RecordingLink>, ProtocolForgeSource) {
+    let link = Arc::new(RecordingLink::default());
+    let records: Records = Arc::default();
+    let mut r = record("https://git.example.test", "forgejo");
+    r.values.insert("write".into(), json!(write));
+    records.lock().unwrap().insert("a1".into(), r);
+    let source = ProtocolForgeSource::new(link.clone(), Arc::default(), records);
+    (link, source)
+}
+
+fn comment_act(body: &str) -> forge::Act {
+    forge::Act::Comment { repo: "o/n".into(), kind: ItemKind::Issue, number: 12, body: body.into() }
+}
+
+fn act_cmd(send: u64, act: forge::Act) -> ForgeCommand {
+    ForgeCommand::Act { send, account: "a1".into(), act }
+}
+
+/// The outcomes of the writes in the next poll.
+fn outcomes(source: &mut ProtocolForgeSource) -> Vec<(u64, ActOutcome)> {
+    polled(source).into_iter().filter_map(|u| if let ForgeUpdate::Acted { send, outcome } = u { Some((send, outcome)) } else { None }).collect()
+}
+
+fn comment_json() -> Value {
+    json!({"id": "c9", "author": {"login": "ada"}, "body_markdown": "posted", "created": "2026-12-10T10:00:00Z"})
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_write_is_one_request_with_the_typed_action_and_nothing_else_leaves() {
+    let (link, mut source) = writer(true);
+    link.answer(FORGE_ACT, json!({"result": {"type": "comment", "comment": comment_json()}}));
+    source.command(act_cmd(7, comment_act("hi <b>there</b>")));
+    assert_eq!(link.sent(FORGE_ACT), [json!({"account": "a1", "action": {"type": "comment", "repo": "o/n", "kind": "issue", "number": 12, "body": "hi <b>there</b>"}})], "the text goes as it is");
+    let got = outcomes(&mut source);
+    assert!(matches!(got.as_slice(), [(7, ActOutcome::Done(Done::Comment(c)))] if c.id == "c9" && c.body == "posted"), "{got:?}");
+    assert!(outcomes(&mut source).is_empty(), "an outcome is handed out once");
+}
+
+// spec: FRG-183, FRG-184
+#[test]
+fn frg_184_a_write_for_an_account_that_may_not_write_or_is_unknown_or_not_well_formed_is_refused_here_and_sends_nothing() {
+    let (link, mut source) = writer(false);
+    source.command(act_cmd(1, comment_act("text")));
+    let (link2, mut source2) = writer(true);
+    source2.command(ForgeCommand::Act { send: 2, account: "stranger".into(), act: comment_act("text") });
+    source2.command(act_cmd(3, comment_act("")));
+    source2.command(act_cmd(4, forge::Act::CreateIssue { repo: "no spaces allowed".into(), title: "t".into(), body: String::new(), labels: vec![] }));
+    let first = outcomes(&mut source);
+    let rest = outcomes(&mut source2);
+    assert!(matches!(first.as_slice(), [(1, ActOutcome::Refused(why))] if why.contains("may not write")), "{first:?}");
+    assert_eq!(rest.len(), 3);
+    assert!(rest.iter().all(|(_, o)| matches!(o, ActOutcome::Refused(_))), "{rest:?}");
+    assert!(link.sent(FORGE_ACT).is_empty() && link2.sent(FORGE_ACT).is_empty(), "no request left for any of them");
+}
+
+/// An answer of the add-on to a write and what the host must make of it.
+type ActCase = (Value, fn(&ActOutcome) -> bool);
+
+/// An answer to a look (or the error of the call) and what the host must make of it.
+type LookCase = (Result<Value, &'static str>, fn(&Lookup) -> bool);
+
+// spec: FRG-183
+#[test]
+fn frg_183_every_answer_that_is_not_a_done_write_or_a_typed_refusal_is_not_known() {
+    let cases: [ActCase; 8] = [
+        (json!({"result": {"type": "item", "item": item_json("13")}}), |o| matches!(o, ActOutcome::Done(Done::Item(i)) if i.id == "13")),
+        (json!({"result": {"type": "reactions", "reactions": [{"content": "+1", "count": 2, "mine": true}]}}), |o| matches!(o, ActOutcome::Done(Done::Reactions(r)) if r[0].mine && r[0].count == 2)),
+        (json!({"result": {"type": "refused", "message": "no permission"}}), |o| matches!(o, ActOutcome::Refused(m) if m == "no permission")),
+        (json!({"result": {"type": "unsure", "message": "timed out"}}), |o| matches!(o, ActOutcome::Unsure(m) if m == "timed out")),
+        (json!({"result": {"type": "a_result_of_the_future"}}), |o| matches!(o, ActOutcome::Unsure(_))),
+        (json!({"nonsense": 1}), |o| matches!(o, ActOutcome::Unsure(m) if !m.contains("nonsense"))),
+        (json!({"result": {"type": "refused", "message": ""}}), |o| matches!(o, ActOutcome::Unsure(_))),
+        (json!(null), |o| matches!(o, ActOutcome::Unsure(_))),
+    ];
+    for (answer, expected) in cases {
+        let (link, mut source) = writer(true);
+        link.answer(FORGE_ACT, answer.clone());
+        source.command(act_cmd(1, comment_act("text")));
+        let got = outcomes(&mut source);
+        assert!(got.len() == 1 && expected(&got[0].1), "{answer}: {got:?}");
+    }
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_an_error_a_hung_request_and_a_helper_that_ended_are_not_known_and_are_never_lost() {
+    let (link, mut source) = writer(true);
+    link.fail_with(FORGE_ACT, "the add-on said no");
+    source.command(act_cmd(1, comment_act("a")));
+    let got = outcomes(&mut source);
+    assert!(matches!(got.as_slice(), [(1, ActOutcome::Unsure(m))] if m == "the add-on said no"), "an error of the request is not known: {got:?}");
+    // no answer yet: nothing is dropped and nothing is made up; the request waits (the host has no timeout of its own for it)
+    let (link, mut source) = writer(true);
+    source.command(act_cmd(2, comment_act("b")));
+    for _ in 0..5 {
+        assert!(outcomes(&mut source).is_empty());
+    }
+    link.hang_up();
+    let got = outcomes(&mut source);
+    assert!(matches!(got.as_slice(), [(2, ActOutcome::Unsure(_))]), "a helper that ended: {got:?}");
+    // an error with no words of its own still says that it is not known
+    let (link, mut source) = writer(true);
+    source.command(act_cmd(3, comment_act("c")));
+    let n = link.requests.lock().unwrap().iter().position(|(m, _)| m == FORGE_ACT).expect("the write was requested");
+    link.complete(n, Err(RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "")));
+    let got = outcomes(&mut source);
+    assert!(matches!(got.as_slice(), [(3, ActOutcome::Unsure(m))] if !m.is_empty()), "{got:?}");
+}
+
+// spec: FRG-183, EXT-201
+#[test]
+fn frg_183_a_write_that_is_too_long_to_send_is_refused_and_so_its_text_can_be_sent_again() {
+    let (link, mut source) = writer(true);
+    source.command(act_cmd(1, comment_act("long")));
+    let n = link.requests.lock().unwrap().iter().position(|(m, _)| m == FORGE_ACT).expect("the write was requested");
+    link.complete(n, Err(RpcError::new(MESSAGE_TOO_LONG, "the request was not sent: it is too long")));
+    let got = outcomes(&mut source);
+    // the break: take the `MESSAGE_TOO_LONG` arm out of `act_done` and the person is sent to look for a write that never left
+    assert!(matches!(got.as_slice(), [(1, ActOutcome::Refused(m))] if m.contains("too long")), "{got:?}");
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_write_is_never_sent_again_not_after_an_error_and_not_after_the_helper_started_again() {
+    let (link, mut source) = writer(true);
+    link.fail_with(FORGE_ACT, "broke");
+    source.command(act_cmd(1, comment_act("only once")));
+    assert_eq!(outcomes(&mut source).len(), 1);
+    for generation in 1..4 {
+        *link.generation.lock().unwrap() = generation;
+        source.poll();
+        source.command(ForgeCommand::List(list_key(1)));
+        source.poll();
+    }
+    assert_eq!(link.sent(FORGE_ACT).len(), 1, "a restarted helper gets no replay");
+    // two presses are two writes, each once
+    source.command(act_cmd(2, comment_act("second press")));
+    assert_eq!(link.sent(FORGE_ACT).len(), 2);
+}
+
+// spec: FRG-183
+#[test]
+fn frg_183_a_refusal_after_the_helper_started_again_is_not_known_but_one_of_a_request_that_waited_for_the_start_is_kept() {
+    let refused = json!({"result": {"type": "refused", "message": "no"}});
+    let (link, mut source) = writer(true);
+    link.answer(FORGE_ACT, refused.clone());
+    source.command(act_cmd(1, comment_act("a")));
+    *link.generation.lock().unwrap() = 5;
+    let got = outcomes(&mut source);
+    assert!(matches!(got.as_slice(), [(1, ActOutcome::Unsure(_))]), "the helper restarted between the request and the answer: {got:?}");
+    let (link, mut source) = writer(true);
+    link.answer(FORGE_ACT, refused.clone());
+    source.command(act_cmd(1, comment_act("a")));
+    assert!(matches!(outcomes(&mut source).as_slice(), [(1, ActOutcome::Refused(_))]), "no restart: a typed refusal is a refusal");
+    let (link, mut source) = writer(true);
+    *link.status.lock().unwrap() = Some(Status::Stopped);
+    link.answer(FORGE_ACT, refused);
+    source.command(act_cmd(1, comment_act("a")));
+    *link.generation.lock().unwrap() = 1;
+    assert!(matches!(outcomes(&mut source).as_slice(), [(1, ActOutcome::Refused(_))]), "it waited for the helper to start, and the answer is from that helper");
+}
+
+// spec: FRG-189, FRG-183
+#[test]
+fn frg_183_a_look_sends_reads_only_needs_no_write_permission_and_says_found_not_found_or_still_unknown() {
+    let cases: [LookCase; 5] = [
+        (Ok(json!({"found": {"type": "comment", "comment": comment_json()}, "checked_at": "2026-12-10T10:00:00Z"})), |l| matches!(l, Lookup::Found(Done::Comment(c)) if c.id == "c9")),
+        (Ok(json!({"found": null, "checked_at": "2026-12-10T10:00:00Z"})), |l| matches!(l, Lookup::NotFound)),
+        (Err("looked at too many pages"), |l| matches!(l, Lookup::Failed(m) if m.contains("too many pages"))),
+        (Ok(json!({"nonsense": 1})), |l| matches!(l, Lookup::Failed(_))),
+        (Ok(json!({"found": {"type": "refused", "message": "no"}, "checked_at": "2026-12-10T10:00:00Z"})), |l| matches!(l, Lookup::Failed(_))),
+    ];
+    for (answer, expected) in cases {
+        let (link, mut source) = writer(false);
+        match &answer {
+            Ok(v) => link.answer(FORGE_ACT_LOOKUP, v.clone()),
+            Err(why) => link.fail_with(FORGE_ACT_LOOKUP, why),
+        }
+        source.command(ForgeCommand::ActLookup { send: 4, account: "a1".into(), act: comment_act("text"), since: 1_796_896_800 - 600 });
+        assert_eq!(link.sent(FORGE_ACT_LOOKUP)[0]["since"], "2026-12-10T09:50:00Z", "ten minutes before the first press, as RFC 3339");
+        assert!(link.sent(FORGE_ACT).is_empty());
+        let got = polled(&mut source);
+        assert!(matches!(got.as_slice(), [ForgeUpdate::Looked { send: 4, found }] if expected(found)), "{answer:?}: {got:?}");
+    }
+}
+
+// spec: FRG-192
+#[test]
+fn frg_192_an_older_answer_of_the_same_list_never_covers_a_newer_one_in_either_order_of_arrival() {
+    for older_first in [true, false] {
+        let (link, mut source) = rig();
+        source.command(ForgeCommand::List(list_key(1)));
+        source.command(ForgeCommand::List(list_key(1)));
+        let old = json!({"items": [item_json("1")], "fetched_at": "2026-12-10T10:00:00Z"});
+        let new = json!({"items": [item_json("1"), item_json("2")], "fetched_at": "2026-12-10T10:00:01Z"});
+        if older_first {
+            link.complete(0, Ok(old));
+            link.complete(1, Ok(new));
+        } else {
+            link.complete(1, Ok(new));
+            link.complete(0, Ok(old));
+        }
+        let got = polled(&mut source);
+        let lists: Vec<usize> = got.iter().filter_map(|u| if let ForgeUpdate::List { items, .. } = u { Some(items.len()) } else { None }).collect();
+        assert_eq!(lists, [2], "older_first {older_first}: only the answer to the newest request is used: {got:?}");
+    }
+}
+
+// spec: FRG-192
+#[test]
+fn frg_192_the_failure_of_an_older_request_and_an_older_item_do_not_replace_what_a_newer_one_gave() {
+    let (link, mut source) = rig();
+    let key = ItemKey { r: repo(ItemKind::Issue), id: "12".into() };
+    source.command(ForgeCommand::Item(key.clone()));
+    source.command(ForgeCommand::Item(key.clone()));
+    let detail = |comments: Vec<Value>| json!({"detail": {"item": item_json("12"), "body_markdown": "b", "created": "2026-12-09T10:00:00Z"}, "comments": comments, "fetched_at": "2026-12-10T10:00:00Z"});
+    link.complete(1, Ok(detail(vec![json!({"id": "new", "body_markdown": "the comment that was just written"})])));
+    link.complete(0, Err(RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "slow and failed")));
+    let got = polled(&mut source);
+    assert!(matches!(got.as_slice(), [ForgeUpdate::Item { comments, .. }] if comments.len() == 1 && comments[0].id == "new"), "{got:?}");
+    // a later request for the same thing is used again, and different things do not hold each other back
+    source.command(ForgeCommand::Item(key));
+    source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Issue), id: "13".into() }));
+    link.complete(3, Ok(detail(vec![])));
+    link.complete(2, Ok(detail(vec![])));
+    assert_eq!(polled(&mut source).len(), 2, "two different items, two answers");
 }
 
 // spec: EXT-324, FRG-203

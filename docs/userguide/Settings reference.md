@@ -66,8 +66,11 @@ and the file is saved a moment after you stop typing (or press **Ctrl+S** or **S
 setting is used at once. You can edit the file with any other program as well; Shale notices the
 change within a second.
 
-- Shale writes the whole file again whenever a setting changes, with the descriptions, so
-  comments you add yourself do not stay. Settings Shale does not know are kept as they are.
+- Shale writes the whole file again when a setting changes, with the descriptions, so
+  comments you add yourself do not stay. It never writes over a change that another program made
+  to the file: it takes that change in first. A setting you changed in the window and another
+  program changed in the file at the same time takes the file's value, and Shale tells you which
+  one. A file that nothing was changed for stays as it is, comments included. Lists of entries, such as the calendars, accounts and known vaults, are merged entry by entry: a calendar you added in the window stays when another program changed another calendar. An entry changed in both places takes the file's version, and Shale tells you which one. While the file has an error, changes made in the settings window are not saved until the file is fixed; Shale says so. Settings Shale does not know are kept as they are.
 - A line you delete takes its default. The cache settings take `"none"` for "forever" or "no
   limit".
 - Text that is not valid settings is not saved: the file stays as it was, the settings in use stay,
@@ -75,7 +78,12 @@ change within a second.
   the tab, it goes to the recovery folder as `settings/config.toml` and the next start tells you
   (as for notes that could not be saved). If another program leaves an error in the
   file, Shale keeps using the settings it has, tells you, and does not write over the file until
-  it is valid again.
+  it is valid again; a change you make meanwhile is written with the next save after it is valid.
+  Changes that still cannot be saved when you quit go to the recovery folder as
+  `settings/unsaved-settings.toml`, without passwords, and the next start tells you.
+  If the file changed since you opened the tab, saving the tab does not write: it tells you, and
+  **Save** then replaces that version, which Shale first keeps next to the file as
+  `config.toml.conflict-<date>`.
 - Passwords and tokens are not in the file: they are in the system keyring.
 - An old `config.json` is turned into `config.toml` the first time this version starts; the old
   file is renamed `config.json.migrated`.
@@ -452,15 +460,6 @@ Add-ons page has a link **Open the page of …** for each add-on. The search fin
 | `addons.<id>.accounts` | the accounts of an add-on, one `[[addons.<id>.accounts]]` table each: `id` (made by Shale), `name`, `url`, `folder`, `sync_on_start` (default true), `sync_hours` (default 1; 0: not regularly) and the fields the add-on's manifest asks for (a list of entries is `[[addons.<id>.accounts.<name>]]`); a secret is never in the file, it is in the system keyring; the table of an add-on that is not installed is kept as it is | Settings → Add-ons → the add-on, "Accounts of …" |
 | `addons.<id>.folders` | empty (not in the file while empty); a table of the folder below the addons folder for each kind of note of an add-on that has a folder of its own, by the name of the kind (`addons.zammad.folders.contact`); a kind that is not in it uses the folder the add-on gives it | Settings → Add-ons, "Folders of …" (a name that is not a plain folder below the addons folder, or that another kind of the add-on uses, is refused and the old one stays) |
 | `addon_grants` | empty (not in the file while empty); for each add-on id what it may write into this vault: its `folders`, the vault-relative folders the question named (an entry with none lets the add-on write nothing) | Settings → Add-ons, "In this vault" and Revoke |
-### Forges ([[Forges]])
-
-Under **Settings → Add-ons → Forges**, add the repositories to index in **Repositories to follow**. Use `owner/repo` for Forgejo or `group/project` for GitLab. **Sync now** requests an update.
-
-| Key | Default | Where |
-|---|---|---|
-| `poll_minutes` | 5 minutes. Choose 2–1440 for periodic updates or 0 to turn off the timer. | Forges → account → Look for changes every (minutes) |
-| `link_prefix` | Empty uses `g`. Type `[[g ` to complete a link from the index. | Forges → Prefix after [[ |
-| `link_label` | `short` uses the repository and item number. `title` adds the title. | Forges → Label of links |
 
 ## Updates ([[Updates]])
 
@@ -552,6 +551,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `print_font`, `print_font_sans`, `print_font_mono` | empty (not in the file while empty; a font family name or a vault path such as `fonts/Garamond.otf`: the font of the text, of headings and of code for a note without its own `print-font`, `print-font-sans`, `print-font-mono`) | the settings file only for now; the built-in PDF export uses them (the LaTeX export follows); the note's export dialog shows, in its Fonts row, which font such a value gives and why one is not used |
 | `media` | `{ "folder": "z_media", "dated": true }` (not in the file while it is the default): the folder of the vault where pasted, dropped and imported files, mail attachments, formula pictures, the files of saved chats and the pictures of clips are saved, and whether it has year and month folders (`folder/2026/11/`; off: the files go into `folder/` itself). A folder that is not a path inside the vault (no `..`, nothing hidden such as `.shale`, no name that Windows forbids) is read as `z_media`. A change moves no existing file and breaks no link | Settings → Vault → Media folder, "Folder" and "Year and month folders"; for an Obsidian vault, the button "Use this folder" takes its attachment folder ([[Notes and links#The media folder]]) |
 | `callout_types` | empty (not in the file while empty; a list of entries, each `{ "name": "idea", "colour": "#e0a030", "icon": "tip", "aliases": ["lightbulb"] }`: your own callout types, a built-in word is never taken) | Settings → Vault → Callout types ([[Callouts#Your own types]]) |
+| `person_colours` | `auto` (not in the file while it is the default; `set` uses own and group colours only, `off` gives no person a colour; a word this version does not know is `auto`) | Settings → Vault → Person colours ([[Tags and people#Colours of people]]) |
 | `property_types` | empty (not in the file while empty; a table from a property name in lower case to a type word of Obsidian's `types.json`: `text`, `multitext`, `number`, `checkbox`, `date` or `datetime`, for example `{ "due": "date" }`: the types you chose for property names; a name that `.obsidian/types.json` types is never changed here) | The type button of a row in the edited properties card, and Add property ([[Editor#Editing properties in the card]]) |
 | `graph_left_out` | empty (not in the file while empty; a list of the notes, drawings and missing notes that the graphs leave out, as the graph names them: the path in the vault such as `People/Pat.md`, or `missing:` and the lower-cased name; kept sorted) | right-click a dot in the graph, **Leave out of the graph**; the button **N left out** above the graph brings them back ([[Graph and backlinks]]); renaming or moving the note or its folder in Shale changes the entry |
 | `graph_layout` | old key, only read: a vault from before graph views had the layout here (empty, or `rings`); on the first start it moves into the first graph view and is not written again | now a view's own: **Layout** above the graph, saved in `.shale/graphs/<id>.json` ([[Graph and backlinks]]) |

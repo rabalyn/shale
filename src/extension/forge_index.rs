@@ -64,6 +64,8 @@ fn repo_item(r: &ForgeRepo) -> Item {
         ci: Ci::None,
         url: r.url.clone(),
         head: String::new(),
+        sha: String::new(),
+        duration_s: None,
     }
 }
 
@@ -176,7 +178,7 @@ fn work() {
         if sh.on {
             sh.raws = raws;
             index::install(Some(Arc::new(snapshot)));
-            crate::search_sources::hits_changed();
+            crate::search_sources::late_hits_arrived();
         }
     }
 }
@@ -226,7 +228,7 @@ pub fn sync_state(on: bool, accounts: &[AccountEntry]) {
             }
             sh.raws = Arc::default();
             index::install(None);
-            crate::search_sources::hits_changed();
+            crate::search_sources::late_hits_arrived();
             return;
         }
         // a snapshot is made again for new accounts, and when the add-on comes on the index is always read again: batches that came while it was off were not decoded
@@ -276,6 +278,9 @@ pub fn sync_sources(wanted: &Wanted) {
         None => {
             crate::link_prefix::unregister(ADDON);
         }
+    }
+    if !wanted.on {
+        lock(remote()).clear();
     }
     *last = Some(wanted.clone());
 }
@@ -416,7 +421,7 @@ fn ask_next(link: &dyn ForgeLink, job: &mut Option<Job>, text: &str) {
             if failed && rows.is_empty() {
                 lock(remote()).failed(generation);
             } else if lock(remote()).answered(generation, rows) {
-                crate::search_sources::hits_changed();
+                crate::search_sources::late_hits_arrived();
                 crate::jobs::wake_window();
             }
         }

@@ -8,6 +8,7 @@ notes/
 /tests/caldav-env/certs/
 /tests/forgejo-env/certs/
 /tests/zammad-env/.work/
+/tests/forge-env/.work/
 /tests/xwiki-env/.work/
 lcov.info
 

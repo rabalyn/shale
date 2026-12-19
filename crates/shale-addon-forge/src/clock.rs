@@ -80,7 +80,7 @@ fn digits(bytes: &[u8]) -> Option<i64> {
     bytes.iter().try_fold(0i64, |n, b| n.checked_mul(10)?.checked_add(i64::from(b - b'0')))
 }
 
-/// Milliseconds since 1970 of an RFC 3339 time with `Z` or an offset (`2026-12-14T11:00:00+01:00`), or none when the text is
+/// Milliseconds since 1970 of an RFC 3339 time with `Z` or an offset (`2026-12-14T11:00:00+01:00`; a fraction of a second is read and dropped), or none when the text is
 /// no such time or lies before 1970. Gitea and Forgejo answer with offsets, so two times of the forges can only be compared through this.
 pub fn parse_rfc3339(text: &str) -> Option<u64> {
     let b = text.trim().as_bytes();
@@ -94,14 +94,10 @@ pub fn parse_rfc3339(text: &str) -> Option<u64> {
         return None;
     }
     let mut rest = &b[19..];
-    let mut millis = 0;
     if rest.first() == Some(&b'.') {
         let fraction = rest[1..].iter().take_while(|c| c.is_ascii_digit()).count();
         if fraction == 0 {
             return None;
-        }
-        for (i, digit) in rest[1..=fraction].iter().take(3).enumerate() {
-            millis += i64::from(digit - b'0') * [100, 10, 1][i];
         }
         rest = &rest[1 + fraction..];
     }
@@ -118,7 +114,13 @@ pub fn parse_rfc3339(text: &str) -> Option<u64> {
         _ => return None,
     };
     let secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset * 60;
-    u64::try_from(secs * 1000 + millis).ok()
+    u64::try_from(secs).ok().map(|s| s * 1000)
+}
+
+/// The whole seconds from `from` to `to` (RFC 3339 both), or none when either is no time or `to` lies before `from`: how long a run took when its forge gives only the two times.
+pub fn seconds_between(from: &str, to: &str) -> Option<u64> {
+    let (a, b) = (parse_rfc3339(from)?, parse_rfc3339(to)?);
+    b.checked_sub(a).map(|ms| ms / 1000)
 }
 
 #[cfg(test)]
@@ -138,17 +140,27 @@ mod tests {
         assert!(SystemClock.now_ms() > 1_700_000_000_000);
     }
 
-    // spec: FRG-201
+    // spec: FRG-189
     #[test]
-    fn frg_201_a_time_of_a_forge_is_read_with_its_offset_and_a_bad_one_is_none() {
+    fn frg_189_a_time_of_a_forge_is_read_with_its_offset_and_a_bad_one_is_none() {
         assert_eq!(parse_rfc3339("2023-11-14T22:13:20Z"), Some(1_700_000_000_000));
         assert_eq!(parse_rfc3339("2023-11-14T23:13:20+01:00"), Some(1_700_000_000_000), "an offset is taken into account");
         assert_eq!(parse_rfc3339("2023-11-14T17:13:20-05:00"), Some(1_700_000_000_000));
-        assert_eq!(parse_rfc3339("2023-11-14T22:13:20.987654Z"), Some(1_700_000_000_987), "fractions are kept at millisecond precision");
+        assert_eq!(parse_rfc3339("2023-11-14T22:13:20.987654Z"), Some(1_700_000_000_000), "the fraction of a second is dropped");
         assert_eq!(parse_rfc3339("2000-02-29T00:00:00Z"), Some(951_782_400_000));
         assert_eq!(parse_rfc3339(&rfc3339(1_800_000_123_000)), Some(1_800_000_123_000), "what rfc3339 writes is read back");
         for bad in ["", "yesterday", "2023-11-14", "2023-13-14T22:13:20Z", "2023-11-14T25:13:20Z", "2023-11-14T22:13:20", "2023-11-14T22:13:20+0100", "2023-11-14T22:13:20.Z", "1969-12-31T23:59:59Z", "20x3-11-14T22:13:20Z"] {
             assert_eq!(parse_rfc3339(bad), None, "{bad:?}");
         }
+    }
+
+    // spec: FRG-231
+    #[test]
+    fn frg_231_the_seconds_between_two_times_are_whole_and_none_for_a_bad_or_reversed_pair() {
+        assert_eq!(seconds_between("2026-12-14T15:40:22Z", "2026-12-14T15:40:31Z"), Some(9));
+        assert_eq!(seconds_between("2026-12-14T15:40:22.900Z", "2026-12-14T16:40:22Z"), Some(3600));
+        assert_eq!(seconds_between("2026-12-14T15:40:31Z", "2026-12-14T15:40:22Z"), None);
+        assert_eq!(seconds_between("", "2026-12-14T15:40:22Z"), None);
+        assert_eq!(seconds_between("2026-12-14T15:40:22Z", "later"), None);
     }
 }

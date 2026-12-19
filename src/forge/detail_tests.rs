@@ -99,7 +99,7 @@ fn frg_013_a_hostile_body_is_shown_as_text_and_nothing_in_it_reorders_the_pane_o
     let h = open(ItemKind::Issue, HOSTILE);
     assert!(h.has_part("<script>alert(1)</script>"), "raw HTML is text: {:?}", h.text);
     assert!(h.has_part("<b>code stays text</b>"));
-    assert!(h.has_part("Private note") && h.has_part("picture: tracking"), "a vault link is text and a picture is a link");
+    assert!(h.has_part("Private note") && h.has_part("the image “tracking” from tracker.example.test"), "a vault link is text and a picture alone on its line is a box to click, as the setting for pictures from the web is off");
     assert!(h.has_part("Evilgnp.exe second line"), "the title lost its control and direction characters");
     let bad = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}');
     assert!(h.text.iter().all(|t| !t.chars().any(bad)), "no painted text can reorder the pane: {:?}", h.text);
@@ -139,4 +139,28 @@ fn frg_135_the_close_button_of_the_split_closes_the_detail_and_a_missing_item_sa
     assert_eq!(items(&h), sent, "a request that failed is not repeated by every frame");
     h.click("forge:retry");
     assert_eq!(items(&h), sent + 1, "Try again asks once more");
+}
+
+// spec: FRG-231, FRG-232
+#[test]
+fn frg_231_the_detail_of_a_run_says_what_started_it_the_branch_and_how_long_and_lists_its_jobs_and_one_that_is_going_on_is_asked_again_every_10_seconds() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let h = open(ItemKind::Run, "9002");
+    assert!(h.has_part("schedule on main · 2m 55s"), "{:?}", h.text);
+    for job in ["compile · ✓ passed", "test · ✓ passed"] {
+        assert!(h.has(job), "{job}: {:?}", h.text);
+    }
+    let mut h = open(ItemKind::Run, "9001");
+    assert!(h.has("test · ● running") && h.has_part("pull_request on main"), "{:?}", h.text);
+    // (the line ends with the age after a ` · `: a duration would stand between the branch and the age)
+    assert!(h.has("pull_request on main · 1 day ago"), "a run that is going on has no duration: {:?}", h.text);
+    let items = |h: &H| h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(k) if k.id == "9001")).count();
+    assert_eq!((items(&h), h.st.wake_in), (1, Some(crate::forge::ci::POLL_EVERY)), "asked once, and the window wakes when the next is due");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 1, "frames in between ask nothing");
+    crate::scheduler::advance(crate::forge::ci::POLL_EVERY);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 2, "10 seconds after its answer it is asked again");
 }

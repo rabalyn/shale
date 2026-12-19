@@ -83,7 +83,7 @@ impl Walk<'_> {
             (Some(r), _) => format!("![[{}]]", r.to_string_lossy()),
             // the embedded notes, the images from the web and the comments are read as every export reads them (LINK-019, EDIT-186, EDIT-154)
             (None, Some((r, text))) => {
-                let embedded = markdown::export_embeds::expand(self.vault, r, text);
+                let embedded = markdown::export_embeds::expand(self.vault, r, text, crate::markdown::export_scope::Scope::All);
                 let web = crate::web_images::for_export(&embedded, self.web_images, None);
                 self.web_files.extend(web.files);
                 for w in web.warnings {
@@ -91,8 +91,11 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                let text = labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                let text = labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &r.to_string_lossy(), text)).0;
                 self.warnings.extend(markdown::export_prep::notices(&r.to_string_lossy()));
+                self.warnings.extend(markdown::export_prep::take_footnote_notices());
                 text
             }
             (None, None) => String::new(),
@@ -212,6 +215,26 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
     Ok(Made { bytes: pdf, warnings })
 }
 
+/// One bibliography: the first marker of the book is where it is printed, a later one has no counterpart and is left out with a
+/// warning (the LaTeX book has a `refsection` for every book of its own). Whether the book has a marker.
+fn one_bibliography_marker(secs: &mut [Section], warnings: &mut Vec<String>) -> bool {
+    let mut marked = false;
+    for s in secs {
+        s.blocks.retain(|b| {
+            if !matches!(b, Block::Marker(Marker::Bibliography)) {
+                return true;
+            }
+            let keep = !marked;
+            if !keep {
+                warnings.push("A second marker of the bibliography is left out: a Typst book has one bibliography".into());
+            }
+            marked = true;
+            keep
+        });
+    }
+    marked
+}
+
 /// The book written as Typst, not yet compiled.
 pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Written, String> {
     let id = opts.typst.unwrap_or("thesis");
@@ -227,26 +250,13 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     walk.walk(&plan.items, 0);
     let (mut secs, tops, mut warnings, web_files) = (walk.out, walk.books, walk.warnings, walk.web_files);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    warnings.extend(plan.unreadable_warnings(vault));
     if let Some(p) = progress {
         p.total.store(secs.len(), Ordering::SeqCst);
     }
     let bib = bibliography(vault, &plan, &secs, &tops, opts, &mut warnings)?;
-    // one bibliography: the first marker of the book is where it is printed, a later one has no counterpart (the LaTeX book has a
-    // `refsection` for every book of its own)
-    let mut marked = false;
-    for s in &mut secs {
-        s.blocks.retain(|b| {
-            if !matches!(b, Block::Marker(Marker::Bibliography)) {
-                return true;
-            }
-            let keep = !marked;
-            if !keep {
-                warnings.push("A second marker of the bibliography is left out: a Typst book has one bibliography".into());
-            }
-            marked = true;
-            keep
-        });
-    }
+    let marked = one_bibliography_marker(&mut secs, &mut warnings);
     // the front matter of the exported book before the first chapter has roman page numbers, its appendix is lettered
     let has_front = secs.iter().any(|s| s.seg == 0 && s.part == Part::Front);
     let top_text = plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n)).unwrap_or_default();
@@ -293,7 +303,12 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         let level = level_of(s.rank);
         w.ns = if s.seg > 0 { format!("b{}-", s.seg) } else { String::new() };
         w.image_prefix = format!("s{n}/");
-        w.notes = blocks::footnote_texts(&s.text);
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        for m in markdown::footnote_nest::warnings(&s.rel.as_deref().map(crate::vault::rel_to_string).unwrap_or_default(), &nested.left) {
+            w.warn(m);
+        }
+        w.notes = nested.texts;
         w.base = level;
         if let Some(b) = &mut w.book_links {
             b.from = s.rel.clone();

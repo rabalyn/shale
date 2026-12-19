@@ -99,4 +99,53 @@ shows a **Groups** line with a link to each group the person is in.
 
 ![[people-import.webp]]
 
+# Colours of people
+
+A person can have a colour, so that the same person looks the same wherever Shale shows them. A **person note** is a note in one of the
+address books or a note with `type: person`. There are three kinds of colour, and the first that applies is used:
+
+- **Your own colour**: the property `colour` of the person's note (`color` is read too). Its value is one of the 12 names `red`, `orange`,
+  `amber`, `lime`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `magenta` or `pink`, or `#rrggbb` (six hex digits; write it in quotes
+  in the note). Any other value is ignored, and the card says so. Shale never writes the property on its own. The card of a person note has a
+  **colour row** under its properties: click one of the 12 swatches to set the colour, **Automatic** takes the property away, the field takes a
+  name or `#rrggbb`, and the row shows the colour as it comes out and where it comes from (own colour, automatic colour or none). Only the
+  property `colour` is written, like any change in the edited card.
+- **An automatic colour**: the 12 people that are linked from the most distinct notes dated in the last 90 days (the property `date` of the note,
+  else its file's modification time; links in the text, through an alias and in properties all count) each get one of the 12 colours. People
+  with an own colour take no place. Shale counts in the background after a change of the vault, at most every 10 minutes, and keeps the choice
+  in `.shale/person-colours.json` (a cache, see [[Data usage and caches]]; it is never written into a note). The cache stays on this computer: the git sync leaves it out, because
+  it holds the names of people, so two computers may choose different automatic colours. A person keeps their colour while
+  they stay among the 12, a newcomer takes the lowest free colour, so colours change only when someone enters or leaves the 12. Renaming a
+  person's note in Shale keeps the colour; deleting the cache only loses that. A rename outside Shale makes the person a new one.
+- **The colour of a group** comes with the groups of the address books and is not here yet.
+- **In the graph**: a person's node, in the vault graph and the local graph and in both layouts (force and year rings), is filled with their
+  colour. The open note and the node you point at keep their accent as a ring around the person's colour.
+
+**Links to people are coloured by themselves.** A link to a person's note, written with the note's name, an alias or its path, is drawn in
+that person's colour in the editor and in the reading view: the link text in the colour, the underline paler. Nothing is added to the note.
+A person with no colour, a note that is no person and a link to a note that does not exist (it keeps the colour of missing links) look
+like any other link. With *No colours* in the settings no link is coloured. The colour follows the person: change it in the card and every
+link to them changes. (The underline of a person with a group colour and a personal one is split, left the group, right the personal colour;
+the reading view draws it, the editor draws one underline in the personal colour.)
+
+Every colour is adjusted to the theme until it reads: text in the colour has a contrast of at least 4.5 to 1 and a dot or a bar of at least
+3 to 1, in every built-in and every theme of your own, and the 12 stay clearly apart from each other in every theme. A colour of your own as
+`#rrggbb` is adjusted the same way.
+
+Where Shale shows a person, it uses their colour: the names in the properties card of a note (the sender and recipients of a mail, the
+organizer and attendees of an event, `customer`, `owner` and `people` of a ticket) are drawn in it with a small dot before the name; in the
+mail list the sender of a row, and in an open mail the From, To and Cc lines, take the colour of the person with that e-mail address, with a
+dot before the name (the row of the cursor keeps the usual text colour, so it reads on its fill); and in a chat the name and avatar circle of a
+sender known as a person, by Matrix id or by name. A person with no colour and anybody unknown are shown as before.
+**In exports** a link to a person note has the person's colour as it is at the moment of the export, an automatic colour too, and
+Shale always works the colour out itself from the palette or from a valid `#rrggbb`, never from other text of the note. On a **site** the
+link text is in the colour and underlined in it, with a lighter colour for the dark scheme of the site; in **TeX**, **Typst** and **Word**
+the link text has the colour (in Word as a character style `Shale colour RRGGBB`). A link that the export turns into plain text, such as a
+link to a person note that is not published on a site, gets no colour, so a site never shows who is a frequent contact without showing the
+contact. The person's colour is the personal one; a group colour is used only when there is no personal one.
+
+**Settings → Vault → Person colours** chooses what the vault uses: *Own, group and automatic colours* (the default), *Only own and group
+colours* or *No colours*. It is stored in the vault's `.shale/settings.json` as `person_colours` (`auto`, `set` or `off`), so it travels with
+the vault ([[Settings reference]]).
+
 #userguide #tags #people

@@ -602,8 +602,7 @@ impl Client {
     /// its length and SHA-256 must be what was sent (`size`, `sha256`). Anything else (the server stored the metadata without the content, as an 18.10
     /// did) is an error of this page alone, so the caller stores no hash and the next push sends the file again. One `GET` per sent attachment.
     pub fn verify_attachment(&mut self, host: &mut dyn Host, page: &PageRef, name: &str, size: u64, sha256: &str) -> Result<(), Error> {
-        let spaces: Vec<String> = page.0.iter().map(|s| encode(s)).collect();
-        let url = format!("{}/bin/download/{}/WebHome/{}", self.server, spaces.join("/"), encode(name));
+        let url = format!("{}{}", self.server, page.download_path(name));
         self.max_answer = MAX_ATTACHMENT + 1;
         let got = self.send(host, "GET", &url, &[], &Body::None);
         self.max_answer = MAX_ANSWER;

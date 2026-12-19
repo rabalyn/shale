@@ -5,6 +5,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--link); }
+/* a link to a person (PPL-020): the text in the personal colour, the underline split into the group colour (left) and the personal one (right) */
+a.shale-person { --p: var(--person-light); --g: var(--person-group-light, var(--p)); color: var(--p); text-decoration: none; background: linear-gradient(to right, var(--g) 35%, var(--p) 65%) no-repeat 0 100% / 100% 2px; }
+@media (prefers-color-scheme: dark) {
+  a.shale-person { --p: var(--person-dark); --g: var(--person-group-dark, var(--p)); }
+}
 .site-header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .site-title { font-weight: 600; font-size: 1.1em; color: var(--fg); text-decoration: none; }
 .search { flex: 1 1 280px; max-width: 460px; }

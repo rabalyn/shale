@@ -3,7 +3,8 @@
 //! the note is never changed, and an address the index does not know, of another instance, or with the add-on off is the plain link of today (the decorator answers none).
 //!
 //! The lookups read the snapshot ([`super::index`]) and nothing else: no request, no disk, no scan of the entries (a map by the normalised address, FRG-207). A click opens the item in
-//! the window of the forges (`app::open_chip`), Ctrl+click (Cmd on a Mac) the browser.
+//! the window of the forges (`app::open_chip`), Ctrl+click (Cmd on a Mac) the browser. The reading view and the rendered lines of the editor (FRG-217, #1490) ask once per link they lay out
+//! or plan in a frame; a new snapshot ([`super::index::install`]) says so to `link_chip` (`generation`), so that the editor asks the chips of its note again and measures its lines anew when one of them says another thing.
 
 use super::index::{self, Entry, Thing};
 use super::{Ci, ItemState};
@@ -25,9 +26,9 @@ fn kept() -> &'static Mutex<Kept> {
     KEPT.get_or_init(Default::default)
 }
 
-// How many chips were made (found in the snapshot and worded) on this thread so far (tests count work, never time).
 #[cfg(test)]
 thread_local! {
+    /// How many chips were made (found in the snapshot and worded) on this thread so far (tests count work, never time).
     pub static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

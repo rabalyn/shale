@@ -38,7 +38,7 @@ fn frg_001_the_crate_depends_on_the_protocol_crate_the_sdk_and_external_crates_o
     assert!(fs::read_to_string(root().join("build.rs")).unwrap().contains("shale-source-forge.toml"));
 }
 
-// spec: FRG-002, FRG-003, FRG-005, EXT-094, EXT-104, FRG-201
+// spec: FRG-007, FRG-201, FRG-002, FRG-003, FRG-005, EXT-094, EXT-104
 #[test]
 fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_credential_and_the_fields_of_an_account() {
     let m = manifest();
@@ -69,12 +69,13 @@ fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_cre
     // EXT-104: the form
     let s = m.account_schema.as_ref().expect("an account schema");
     let field = |id: &str| s.fields.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("no field {id}"));
-    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos", "poll_minutes"], "the poll interval is reserved for the scheduler (EXT-310) and the account has no remote write setting");
+    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos", "poll_minutes", "write"], "the poll interval is the reserved field of the host's scheduler (EXT-310)");
     assert_eq!((field("poll_minutes").kind.clone(), field("poll_minutes").default.clone()), (FieldKind::Number, Some(serde_json::json!(5))), "five minutes unless the person says otherwise (FRG-201)");
     assert_eq!((field("token").kind.clone(), field("token").required), (FieldKind::Secret, true));
     assert_eq!(field("kind").kind, FieldKind::Text);
     assert_eq!(field("repos").kind, FieldKind::List);
     assert_eq!(field("repos").fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["name"]);
+    assert_eq!((field("write").kind.clone(), field("write").default.clone(), field("write").label.as_str()), (FieldKind::Checkbox, Some(serde_json::json!(false)), "May write"), "the write permission is off by default (FRG-007)");
     assert_eq!(m.actions.iter().map(|a| (a.id.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("check", "Check the account")]);
     // what the helper is built with is the file
     assert_eq!(shale_addon_forge::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());

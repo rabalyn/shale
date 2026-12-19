@@ -155,6 +155,13 @@ impl Headless {
         self.size = size;
     }
 
+    /// The time of egui for the next frame, 0.05 s after the last one. A test that runs a frame of its own through the context
+    /// takes it from here, so that the time of egui never goes back (egui asserts that in a debug build).
+    pub fn next_time(&mut self) -> f64 {
+        self.t += 0.05;
+        self.t
+    }
+
     /// Run one frame of the window (1500 x 900 unless `set_size` says otherwise) with these events.
     pub fn frame(&mut self, app: &mut ShaleApp, events: Vec<Event>) -> egui::FullOutput {
         self.frame_with(app, events, |_, _| {})
@@ -163,8 +170,7 @@ impl Headless {
     /// Like `frame`, with a last look at the input of the frame (files dropped through the
     /// window system, a scripted step) before it runs.
     pub fn frame_with(&mut self, app: &mut ShaleApp, events: Vec<Event>, adjust: impl FnOnce(&mut ShaleApp, &mut RawInput)) -> egui::FullOutput {
-        self.t += 0.05;
-        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
+        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.next_time()), events, ..Default::default() };
         adjust(app, &mut raw);
         self.in_frame.store(true, std::sync::atomic::Ordering::SeqCst);
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
@@ -209,16 +215,17 @@ impl Headless {
     }
 
     /// The places of all the widgets with this accessibility label (or, for a plain text, value), the highest on the screen first (a window above a page may have the same
-    /// label as a button of the page behind it).
+    /// label as a button of the page behind it). Each widget once: the runs of text inside a widget (which carry its text as their value) are not widgets of their own,
+    /// and a node that the update of a frame of two passes names twice counts once, with its place from the last pass.
     pub fn labels(&mut self, app: &mut ShaleApp, label: &str) -> Vec<Rect> {
         self.ctx.enable_accesskit();
         let mut out = self.frame(app, vec![]);
         let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
-        let mut found: Vec<Rect> = tree
-            .nodes
-            .iter()
-            .filter(|(_, n)| n.label() == Some(label) || n.value() == Some(label))
-            .filter_map(|(_, n)| n.bounds())
+        let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+        let mut found: Vec<Rect> = nodes
+            .values()
+            .filter(|n| n.role() != egui::accesskit::Role::TextRun && (n.label() == Some(label) || n.value() == Some(label)))
+            .filter_map(|n| n.bounds())
             .map(|b| Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))
             .collect();
         found.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));

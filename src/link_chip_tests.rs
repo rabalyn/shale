@@ -33,7 +33,7 @@ impl Decorator for Stub {
     }
 }
 
-// spec: FRG-206, EXT-316
+// spec: EXT-316, FRG-206
 #[test]
 fn frg_206_a_registered_decorator_gives_the_chip_and_the_card_of_the_addresses_it_knows_and_no_other_address_has_one() {
     this_is_the_window();

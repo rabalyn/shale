@@ -52,6 +52,39 @@ const DETAIL_MIN_W: f32 = 280.0;
 /// Below this width of the view the panes scroll sideways.
 const PANES_MIN_W: f32 = FOLDERS_MIN_W + LIST_MIN_W + DETAIL_MIN_W;
 
+/// A line of the head of the open message: the label and its text; nothing for an empty text.
+fn head_line(ui: &mut Ui, label: &str, text: &str) {
+    if !text.trim().is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(muted(format!("{label}:")));
+            ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).selectable(true));
+        });
+    }
+}
+
+/// A line of addresses of the head: each takes the colour of its person, matched by address, with a dot before the name (PPL-015).
+fn people_line(ui: &mut Ui, label: &str, text: &str) {
+    use crate::people::colour::{paint, views};
+    let list = views::addresses(text);
+    if list.iter().all(|a| a.colour.is_none()) {
+        return head_line(ui, label, text);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(muted(format!("{label}:")));
+        for (n, a) in list.iter().enumerate() {
+            if n > 0 {
+                ui.label(muted(",".to_string()));
+            }
+            if let Some(s) = views::surface(&a.colour) {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                paint::dot(ui.painter(), r.center(), 4.0, s);
+            }
+            let colour = views::text(&a.colour).unwrap_or(theme::palette().text);
+            ui.add(egui::Label::new(RichText::new(&a.shown).color(colour)).selectable(true));
+        }
+    });
+}
+
 impl MailView {
     /// Draw the view into the free space of `ui`. `modal_open`: a dialog has the keyboard.
     pub fn show(&mut self, ui: &mut Ui, cfg: &Config, keys: &mut Keymap, modal_open: bool) -> Vec<MailAction> {
@@ -100,7 +133,7 @@ impl MailView {
             body.min.y = strip.max.y;
         }
         // a mail that waits in the outbox can still be taken back (MAIL-134)
-        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
+        if let Some((_, _, text)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now(), |i| self.waits_for_person(i)) {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 30.0));
             let mut undo = false;
             let undo_tip = self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND);
@@ -142,7 +175,8 @@ impl MailView {
                     }
                 });
             }
-            StoreState::Ready(_) if cfg.mail_accounts.is_empty() => {
+            // with no account but drafts or unsent mails of one that is not in the settings, or a mail being written, the panes show them (MAIL-255)
+            StoreState::Ready(_) if cfg.mail_accounts.is_empty() && self.compose.is_none() && self.away_accounts().is_empty() => {
                 ui.scope_builder(UiBuilder::new().max_rect(body.shrink(30.0)), |ui| {
                     ui.add_space(40.0);
                     ui.label(RichText::new("No mail account yet").size(crate::fonts::px(20.0)).color(theme::palette().text));
@@ -566,7 +600,7 @@ impl MailView {
         }
         ui.scope_builder(UiBuilder::new().max_rect(left.shrink2(Vec2::new(8.0, 6.0))), |ui| {
             ui.set_clip_rect(left.intersect(ui.clip_rect()));
-            self.folder_pane(ui, cfg, rects);
+            self.folder_pane(ui, cfg, actions, rects);
         });
         ui.scope_builder(UiBuilder::new().max_rect(mid.shrink2(Vec2::new(0.0, 4.0))), |ui| {
             ui.set_clip_rect(mid.intersect(ui.clip_rect()));
@@ -586,7 +620,7 @@ impl MailView {
         }
     }
 
-    fn folder_pane(&mut self, ui: &mut Ui, cfg: &Config, rects: &mut Vec<(String, Rect)>) {
+    fn folder_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
         let mut chosen: Option<i64> = None;
         let mut chosen_local: Option<LocalView> = None;
         egui::ScrollArea::vertical().id_salt("mail-folders").auto_shrink([false, false]).show(ui, |ui| {
@@ -625,25 +659,23 @@ impl MailView {
                         });
                     }
                     // what is being written and what waits to be sent (MAIL-151)
-                    let drafts = self.local_drafts.iter().filter(|d| d.account == a.id).count();
-                    let out = self.outbox_count(&a.id);
-                    let attention = crate::mail::compose_ui::attention(&self.local_items, &a.id);
-                    for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(a.id.clone()), drafts, false), ("outbox", "Outbox", LocalView::Outbox(a.id.clone()), out, attention)] {
-                        let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
-                        let rt = if warn {
-                            RichText::new(text).color(theme::palette().link_missing).strong()
-                        } else if n > 0 {
-                            RichText::new(text).strong().color(theme::palette().text_strong)
-                        } else {
-                            RichText::new(text).color(theme::palette().muted)
-                        };
-                        let r = ui.selectable_label(self.local_view.as_ref() == Some(&view), rt);
-                        rec(rects, format!("mail:{key}:{}", a.id), &r);
-                        if r.clicked() {
-                            chosen_local = Some(view);
-                        }
-                    }
+                    self.local_entries(ui, &a.id, rects, &mut chosen_local);
                 });
+            }
+            // accounts that dropped out of the settings keep their drafts and unsent mails: shown here, nothing is sent from them (MAIL-255)
+            for a in self.away_accounts() {
+                egui::CollapsingHeader::new(RichText::new(format!("Not in the settings: {}", a.title)).color(theme::palette().text_strong)).id_salt(("mail-away", a.id.clone())).default_open(true).show_pointer(ui, |ui| {
+                    ui.label(muted("This account is not in Shale's settings. Its drafts and unsent mails stay here; nothing is sent from it.").size(crate::fonts::px(12.0)));
+                    self.local_entries(ui, &a.id, rects, &mut chosen_local);
+                });
+            }
+            if cfg.mail_accounts.is_empty() {
+                ui.add_space(8.0);
+                let r = ui.button("Add an account…");
+                rec(rects, "mail:add-account", &r);
+                if r.clicked() {
+                    actions.push(MailAction::OpenAccounts);
+                }
             }
         });
         let chosen_local_set = chosen_local.is_some();
@@ -655,6 +687,31 @@ impl MailView {
         }
         if chosen.is_some() || chosen_local_set {
             self.pane = Pane::List;
+        }
+    }
+
+    /// The entries Drafts and Outbox of one account, with their counts (MAIL-151): the same drawing for an account of the settings and for one that is not (MAIL-255).
+    fn local_entries(&self, ui: &mut Ui, id: &str, rects: &mut Vec<(String, Rect)>, chosen_local: &mut Option<LocalView>) {
+        let drafts = self.drafts_count(id);
+        let out = self.outbox_count(id);
+        // an entry that cannot be read counts in the number and colours the row (#1516)
+        let attention = crate::mail::compose_ui::attention(&self.local_items, id) || self.damage_line("outbox", id).is_some();
+        let damaged_drafts = self.damage_line("drafts", id).is_some();
+        for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(id.to_string()), drafts, damaged_drafts), ("outbox", "Outbox", LocalView::Outbox(id.to_string()), out, attention)] {
+            let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
+            let rt = if warn {
+                RichText::new(text).color(theme::palette().link_missing).strong()
+            } else if n > 0 {
+                RichText::new(text).strong().color(theme::palette().text_strong)
+            } else {
+                RichText::new(text).color(theme::palette().muted)
+            };
+            let r = ui.selectable_label(self.local_view.as_ref() == Some(&view), rt);
+            let r = if self.damage_line(key, id).is_some() { r.on_hover_text("Something here cannot be read. It is counted in the number; open the list to see where it is.") } else { r };
+            rec(rects, format!("mail:{key}:{id}"), &r);
+            if r.clicked() {
+                *chosen_local = Some(view);
+            }
         }
     }
 
@@ -890,23 +947,15 @@ impl MailView {
             }
             ui.label(RichText::new(if msg.subject.trim().is_empty() { "(no subject)" } else { msg.subject.as_str() }).size(crate::fonts::px(19.0)).color(theme::palette().text_strong));
             ui.add_space(4.0);
-            let line = |ui: &mut Ui, k: &str, v: &str| {
-                if !v.trim().is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(muted(format!("{k}:")));
-                        ui.add(egui::Label::new(RichText::new(v).color(theme::palette().text)).selectable(true));
-                    });
-                }
-            };
             let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
                 Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
                 _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
             };
-            line(ui, "From", &from);
-            line(ui, "To", &to);
-            line(ui, "Cc", &cc);
-            line(ui, "Date", &date);
-            line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
+            people_line(ui, "From", &from);
+            people_line(ui, "To", &to);
+            people_line(ui, "Cc", &cc);
+            head_line(ui, "Date", &date);
+            head_line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 let can = msg.state == STATE_FULL;
@@ -1360,12 +1409,32 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
         rects.push((format!("mail:flag-mark:{i}"), Rect::from_min_size(Pos2::new(x - 2.0, y), Vec2::new(11.0, 12.0))));
     }
     p.galley(Pos2::new(date_x, rect.min.y + 7.0), date_g, Color32::WHITE);
-    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(if unread { theme::palette().text_strong } else { theme::palette().text }));
+    // the person of the sender, matched by address (PPL-015): a dot before the name, and the name in the colour of the person; the row of
+    // the cursor keeps the text colour of every row, so that the name reads on its accent fill (CFG-082)
+    let who = crate::people::colour::views::of_first_address(&m.from);
+    let who_dot = crate::people::colour::views::surface(&who);
+    let who_text = if cursor { None } else { crate::people::colour::views::text(&who) };
+    let name_x = if who_dot.is_some() { x0 + 11.0 } else { x0 };
+    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(who_text.unwrap_or(if unread { theme::palette().text_strong } else { theme::palette().text })));
     let from_clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, rect.min.y), Pos2::new(date_x - 8.0, rect.max.y)));
-    from_clip.galley(Pos2::new(x0, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
+    if let Some(s) = who_dot {
+        let at = Pos2::new(x0 + 3.5, rect.min.y + 14.0);
+        let dim_surface = |c: Color32| c.gamma_multiply(dim);
+        crate::people::colour::paint::dot(
+            &from_clip,
+            at,
+            3.5,
+            match s {
+                crate::people::colour::Surface::One(c) => crate::people::colour::Surface::One(dim_surface(c)),
+                crate::people::colour::Surface::Split { left, right } => crate::people::colour::Surface::Split { left: dim_surface(left), right: dim_surface(right) },
+            },
+        );
+        rects.push((format!("mail:sender-dot:{i}"), Rect::from_center_size(at, Vec2::splat(8.0))));
+    }
+    from_clip.galley(Pos2::new(name_x, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
     if unread {
         // bold: the same text once more, a little to the right (the fonts have no bold face)
-        from_clip.galley(Pos2::new(x0 + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
+        from_clip.galley(Pos2::new(name_x + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
     }
     let mut subject = if m.subject.trim().is_empty() { "(no subject)".to_string() } else { m.subject.clone() };
     if folder_prefix {

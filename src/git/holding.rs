@@ -169,6 +169,16 @@ mod tests {
         assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), note()], "the note's own link first; the note of a person and the other file stay");
     }
 
+    // spec: CHAT-443, DATA-026
+    #[test]
+    fn data_026_a_young_archive_note_that_starts_with_a_byte_order_mark_and_its_media_file_are_held() {
+        let (v, _d) = vault("hold-mark");
+        fs::write(v.join(note()), format!("\u{feff}{ARCHIVE}")).unwrap();
+        // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `chat::archive::notes::kind_of` then finds no type behind the mark, `is_note` is false and the marked note is committed and synced (the only guard on this path)
+        let held = held(&v, &holding(24, Duration::ZERO));
+        assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), note()]);
+    }
+
     // spec: CHAT-443
     #[test]
     fn after_the_window_nothing_is_held_and_zero_hours_switch_it_off() {

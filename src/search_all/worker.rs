@@ -412,8 +412,9 @@ impl Drop for SearchWorker {
 }
 
 /// Start the thread: it works through the jobs in order and ends when the worker is dropped. A
-/// job that was given up before its turn is not started; a search that panics answers with
-/// nothing found and the thread goes on (`jobs::catch`).
+/// job that was given up before its turn is not started; a search that panics answers that it
+/// failed (never "nothing found", #1463), is told once as a job of Shale that failed
+/// (`jobs::catch_job`, CRASH-012) and the thread goes on with the next request.
 fn spawn(run: Runner) -> Thread {
     let (jobs, job_rx) = channel::<Job>();
     let (reply_tx, replies) = channel::<Reply>();
@@ -422,14 +423,7 @@ fn spawn(run: Runner) -> Thread {
         .spawn(move || {
             let mut conns = Conns::default();
             while let Ok(job) = job_rx.recv() {
-                let found = if job.cancel.load(Ordering::Relaxed) {
-                    None
-                } else {
-                    crate::jobs::catch(|| run(&mut conns, &job.request, &job.cancel)).unwrap_or_else(|e| {
-                        tracing::warn!("search: {e}");
-                        Some(Found::default())
-                    })
-                };
+                let found = if job.cancel.load(Ordering::Relaxed) { None } else { crate::jobs::catch_job(crate::job_failure::Job::Search, || run(&mut conns, &job.request, &job.cancel)).unwrap_or_else(|_| Some(Found::failure())) };
                 let _ = reply_tx.send(Reply { slot: job.slot, id: job.id, found });
                 job.repaint.request_repaint();
             }
@@ -526,9 +520,9 @@ mod tests {
         assert!(w.take(Slot::PICKER, 99).is_none() && !w.busy());
     }
 
-    // spec: QUERY-014
+    // spec: QUERY-014, CRASH-012
     #[test]
-    fn a_search_that_panics_answers_with_nothing_and_the_thread_goes_on() {
+    fn a_search_that_panics_answers_that_it_failed_and_the_thread_goes_on() {
         fn boom(c: &mut Conns, req: &Request, cancel: &AtomicBool) -> Option<Found> {
             assert!(req.text != "boom", "the search crashed");
             echo(c, req, cancel)
@@ -536,10 +530,13 @@ mod tests {
         let mut w = SearchWorker::with_runner(boom);
         let bad = w.submit(Slot::PICKER, bare("boom"));
         drain(&mut w);
-        assert!(w.take(Slot::PICKER, bad).expect("an answer").hits.is_empty());
+        let failed = w.take(Slot::PICKER, bad).expect("an answer");
+        assert!(failed.hits.is_empty() && failed.failed, "no hits, and it says that the search failed: that is no result");
         let good = w.submit(Slot::PICKER, bare("fine"));
         drain(&mut w);
-        assert_eq!(titles(&w.take(Slot::PICKER, good).unwrap()).len(), 1, "the thread is still there");
+        let next = w.take(Slot::PICKER, good).unwrap();
+        assert!(!next.failed, "the next search works");
+        assert_eq!(titles(&next).len(), 1, "the thread is still there");
     }
 
     // spec: QUERY-017

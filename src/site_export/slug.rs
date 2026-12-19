@@ -63,15 +63,7 @@ fn short_hash(name: &str) -> String {
 
 /// `s` as a part of a URL: bytes that are not unreserved are `%XX` (SITE-019).
 pub fn encode_url(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    crate::encoding::percent_path(s)
 }
 
 fn name_of(p: &Path) -> String {
