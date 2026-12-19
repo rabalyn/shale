@@ -17,6 +17,8 @@ pub const ISSUES: u32 = 43;
 pub const TALKY: &str = "7";
 /// The issue with hostile text: control and direction-changing characters, raw HTML, vault links, a picture, a `file:` address and a `javascript:` link.
 pub const HOSTILE: &str = "43";
+/// The issue whose body has a long bullet, a long quote, a long heading, a long code line and a long unbroken path (FRG-135).
+pub const WIDE: &str = "42";
 /// The account of the self-hosted Forgejo.
 pub const FORGEJO: &str = "fk-forgejo";
 /// The account of GitHub.
@@ -166,6 +168,12 @@ fn hostile_body() -> String {
     "Plain start.\n<script>alert(1)</script> and <details><summary>x</summary></details>\n\n[[Private note]] and ![[@Library/secret.png]]\n\n![tracking](https://tracker.example.test/pixel.png)\n\n[a file](file:///etc/passwd) and [run](javascript:alert(1)) and https://example.test/ok\n\ntext with \u{202E}reversed\u{202C} and \u{200B}zero width\u{7}bell\n\n```\n<b>code stays text</b>\n```".into()
 }
 
+fn wide_body() -> String {
+    let words = "one long line of words that has to wrap inside the pane and never push it wider than the person made it ".repeat(4);
+    let path = "/home/ada/workspace/projects/shale/crates/shale-addon-forge/src/github/very_long_module_name/another_long_directory_name/file_with_a_long_name.rs".repeat(2);
+    format!("## Problem {words}\n\n- {words}\n- {path}\n\n> {words}\n\nA path {path} in a paragraph.\n\n```\n{path} {words}\n```")
+}
+
 fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Detail> {
     let item = all_items(account, repo, kind).into_iter().find(|i| i.id == id)?;
     let checks = match kind {
@@ -179,7 +187,13 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     };
     let hostile = kind == ItemKind::Issue && id == HOSTILE;
     Some(Detail {
-        body: if hostile { hostile_body() } else { format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**") },
+        body: if hostile {
+            hostile_body()
+        } else if kind == ItemKind::Issue && id == WIDE {
+            wide_body()
+        } else {
+            format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**")
+        },
         body_truncated: false,
         created: item.updated - 86_400,
         milestone: if id == "1" { "0.9.0".into() } else { String::new() },

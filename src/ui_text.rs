@@ -108,6 +108,8 @@ pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Opt
     let pal = theme::palette();
     let mut job = LayoutJob::default();
     job.wrap.max_width = ui.available_width();
+    // a word longer than the line (a path, an address) breaks inside instead of widening what holds the text
+    job.wrap.break_anywhere = true;
     let mut ranges: Vec<(usize, usize, String)> = vec![];
     let mut at = 0;
     for (text, link) in &parts {

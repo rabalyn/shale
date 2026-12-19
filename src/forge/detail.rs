@@ -61,18 +61,19 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
         buttons(ui, st, key, &data, asks);
         ui.separator();
         if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
-            ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
+            ui.add(text::wrapped(ui, &text::multiline(&data.detail.message), egui::FontId::monospace(13.0), pal.text));
         } else if let Some(url) = text::draw_body(ui, &data.detail.body, data.detail.body_truncated) {
             open_checked(st, asks, &url);
         }
         comments(ui, st, key, &data, asks);
+        st.rects.push(("forge:detail-content".into(), ui.min_rect()));
     });
 }
 
 fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
     let pal = theme::palette();
     let d = &data.detail;
-    ui.add(egui::Label::new(RichText::new(&d.item.title).strong().size(18.0).color(pal.text_strong)).wrap());
+    ui.add(text::wrapped(ui, &d.item.title, crate::fonts::font(18.0), pal.text_strong));
     ui.horizontal_wrapped(|ui| {
         if matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull) {
             ui.label(RichText::new(state_text(d.item.state)).strong());

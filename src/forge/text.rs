@@ -146,26 +146,14 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
     for block in &parts {
         let hit = match block {
             Block::Heading(t) => {
-                ui.add(egui::Label::new(RichText::new(strip_marks(t)).strong().size(15.0).color(pal.heading)).wrap());
+                ui.add(wrapped(ui, &strip_marks(t), crate::fonts::font(15.0), pal.heading));
                 None
             }
             Block::Para(t) => crate::ui_text::rich_text(ui, t, 14.0, pal.text),
-            Block::Quote(t) => {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("▎").color(pal.quote));
-                    crate::ui_text::rich_text(ui, t, 14.0, pal.quote)
-                })
-                .inner
-            }
-            Block::Bullet(t) => {
-                ui.horizontal_top(|ui| {
-                    ui.label("•");
-                    crate::ui_text::rich_text(ui, t, 14.0, pal.text)
-                })
-                .inner
-            }
+            Block::Quote(t) => hanging(ui, RichText::new("▎").color(pal.quote), t, pal.quote),
+            Block::Bullet(t) => hanging(ui, RichText::new("•"), t, pal.text),
             Block::Code(t) => {
-                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).monospace().size(13.0).color(pal.code)).wrap()));
+                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| ui.add(wrapped(ui, t, egui::FontId::monospace(13.0), pal.code)));
                 None
             }
             Block::Rule => {
@@ -180,6 +168,24 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
         ui.label(RichText::new(crate::i18n::tr("forge-shortened")).italics().color(pal.warn));
     }
     clicked
+}
+
+/// A label that wraps at the width of the space it is in, and inside a word when one is longer than that (a path, an address): it never makes its container
+/// wider (FRG-013, FRG-135).
+pub fn wrapped(ui: &Ui, text: &str, font: egui::FontId, colour: egui::Color32) -> egui::Label {
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, colour, ui.available_width());
+    job.wrap.break_anywhere = true;
+    egui::Label::new(job).wrap()
+}
+
+/// A marker (a bullet, a quote bar) with its text beside it, wrapped in the width that is left of the line: in a plain horizontal layout the text would get no
+/// wrap width and one long line would set the width of everything around it.
+fn hanging(ui: &mut Ui, marker: RichText, text: &str, colour: egui::Color32) -> Option<String> {
+    ui.horizontal_top(|ui| {
+        ui.label(marker);
+        ui.vertical(|ui| crate::ui_text::rich_text(ui, text, 14.0, colour)).inner
+    })
+    .inner
 }
 
 /// A heading's text without the emphasis marks of its own (the heading is drawn strong already).

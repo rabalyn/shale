@@ -107,14 +107,20 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             detail::show(ui, st, &key, asks);
         }
         Some(key) => {
-            egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
-                let close = ui.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
+            let pane = egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
+                // the pane keeps the width it has: what the content would need more is clipped, it never widens the pane (FRG-135)
+                let area = ui.available_rect_before_wrap();
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                inner.shrink_clip_rect(area);
+                let close = inner.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
                 st.rects.push(("forge:close".into(), close.rect));
                 if close.clicked() {
                     st.ui_of(r).sel = None;
                 }
-                detail::show(ui, st, &key, asks);
+                detail::show(&mut inner, st, &key, asks);
+                ui.allocate_rect(area, egui::Sense::hover());
             });
+            st.rects.push(("forge:detail-pane".into(), pane.response.rect));
             list::show(ui, st, r);
         }
         None => list::show(ui, st, r),

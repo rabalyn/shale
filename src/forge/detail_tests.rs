@@ -4,6 +4,7 @@ use super::fake::*;
 use super::testkit::H;
 use super::view::Ask;
 use super::*;
+use eframe::egui;
 
 /// The tab with the detail of `id` open, in a window tall enough to paint what is far down the pane.
 fn open(kind: ItemKind, id: &str) -> H {
@@ -139,4 +140,67 @@ fn frg_135_the_close_button_of_the_split_closes_the_detail_and_a_missing_item_sa
     assert_eq!(items(&h), sent, "a request that failed is not repeated by every frame");
     h.click("forge:retry");
     assert_eq!(items(&h), sent + 1, "Try again asks once more");
+}
+
+/// The tab with the detail of `id` open at the default width of the pane.
+fn split(id: &str) -> H {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    let r = h.r.clone().unwrap();
+    h.st.ui_of(&r).sel = Some(id.into());
+    h.settle("the detail", |h| h.rect("forge:open-browser").is_some());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h
+}
+
+/// How far inside the pane's edge the handle is grabbed: the pane edge then follows the pointer, so the width changes by the drag less this when the pane widens and plus this when it narrows.when widened and more when narrowed.
+const GRAB: f32 = 2.0;
+
+/// Drags the handle on the left edge of the pane by `dx`, in single frames as a hand does.
+fn drag_handle(h: &mut H, dx: f32) {
+    let pane = h.rect("forge:detail-pane").unwrap();
+    let from = egui::pos2(pane.min.x + GRAB, pane.center().y);
+    let b = |pressed| egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.frame(vec![egui::Event::PointerMoved(from)]);
+    h.frame(vec![b(true)]);
+    for step in 1..=4 {
+        h.frame(vec![egui::Event::PointerMoved(from + egui::vec2(dx * step as f32 / 4.0, 0.0))]);
+    }
+    let end = egui::Event::PointerButton { pos: from + egui::vec2(dx, 0.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE };
+    h.frame(vec![end]);
+    h.frame(vec![]);
+}
+
+// spec: FRG-135, FRG-013
+#[test]
+fn frg_135_a_body_with_long_bullets_quotes_paths_and_code_wraps_inside_the_pane_that_keeps_its_width_and_leaves_the_rest_to_the_list() {
+    let plain = split("1");
+    let plain_width = plain.rect("forge:detail-pane").unwrap().width();
+    let h = split(WIDE);
+    let (pane, content) = (h.rect("forge:detail-pane").unwrap(), h.rect("forge:detail-content").unwrap());
+    assert!((pane.width() - plain_width).abs() < 1.0, "the pane keeps the width of every item: {} against {plain_width}", pane.width());
+    assert!(pane.width() < h.width * 0.5, "not the range maximum: {}", pane.width());
+    assert!(content.min.x >= pane.min.x - 0.5 && content.max.x <= pane.max.x + 0.5, "the content {content:?} stays inside the pane {pane:?}");
+    for (name, rect) in h.st.rects.iter().filter(|r| r.0.starts_with("forge:row:")) {
+        assert!(rect.max.x <= pane.min.x + 0.5, "{name} {rect:?} does not reach into the pane {pane:?}");
+    }
+    assert!(h.has_part("one long line of words"), "the body is drawn: {:?}", h.text);
+}
+
+// spec: FRG-135
+#[test]
+fn frg_135_the_handle_of_the_pane_moves_it_for_an_item_with_a_wide_body_like_for_one_with_a_plain_body() {
+    for id in ["1", WIDE] {
+        let mut h = split(id);
+        let before = h.rect("forge:detail-pane").unwrap().width();
+        drag_handle(&mut h, -120.0);
+        let after = h.rect("forge:detail-pane").unwrap().width();
+        assert!((after - (before + 120.0 - GRAB)).abs() < 1.0, "item {id}: dragging 120 px left widens the pane from {before} to {after}");
+        let (pane, content) = (h.rect("forge:detail-pane").unwrap(), h.rect("forge:detail-content").unwrap());
+        assert!(content.max.x <= pane.max.x + 0.5 && content.min.x >= pane.min.x - 0.5, "item {id}: {content:?} in {pane:?}");
+        drag_handle(&mut h, 200.0);
+        let narrower = h.rect("forge:detail-pane").unwrap().width();
+        assert!((narrower - (after - 200.0 - GRAB)).abs() < 1.0, "item {id}: dragging right narrows it from {after} to {narrower}");
+    }
 }
