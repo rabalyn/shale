@@ -1400,7 +1400,12 @@ impl ShaleApp {
         let mail_root = if persist { crate::mail::store::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { "shale-mail-screenshot".to_string() } else { format!("shale-mail-{tag}-{n}") }) };
         let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
-        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
+        // a test window has a recovery folder of its own (as the calendar folder): what another window of the process rescued is no notice of this one
+        let recovery_root = if persist {
+            crate::recovery::default_root()
+        } else {
+            crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-recovery-{tag}") } else { format!("shale-recovery-{tag}-{n}") })
+        };
         if screenshot.is_some() {
             for d in [&mail_root, &social_dir, &calendar_dir, &recovery_root] {
                 let _ = std::fs::remove_dir_all(d);

@@ -145,6 +145,11 @@ impl Headless {
         Headless { _clock: Some(HeldClock::new()), ..Headless::new() }
     }
 
+    /// Hold the wall-clock timers of the window from now on, as `new_held` does, for a fixture that is built with `new` (DEV-058, DEV-130).
+    pub fn hold_clock(&mut self) {
+        self._clock.get_or_insert_with(HeldClock::new);
+    }
+
     /// The egui context the frames run in (to set a drag-and-drop payload or a text selection the way a view does).
     pub fn ctx(&self) -> &egui::Context {
         &self.ctx
