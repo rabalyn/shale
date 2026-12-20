@@ -378,7 +378,7 @@ fn close_setup(tag: &str) -> (Headless, Setup, crate::git::TreeGuard, Request) {
     let mut s = setup(tag);
     (s.app.tree_wait, s.app.sync.tree_wait) = (Duration::ZERO, Some(Duration::ZERO));
     let (held, req) = click_while_held(&mut s, "Back from lunch");
-    (Headless::new(), s, held, req)
+    (Headless::new_held(), s, held, req)
 }
 
 // spec: CHAT-581, DATA-037

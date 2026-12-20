@@ -1446,7 +1446,7 @@ mod tests {
         app.sync.git = git;
         // the jobs of the opening (rescan, tag learner) take a while on a loaded machine, and one that has run for
         // JOB-022's time is listed and may hold the tree lock: they are waited for, so that the lists and the lock below are the download's alone (#1167)
-        crate::ui_test_support::Headless::new().settle(&mut app);
+        crate::ui_test_support::Headless::new_held().settle(&mut app);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants
         let guard = app.sync.tree.try_hold().expect("the lock is free");

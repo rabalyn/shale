@@ -599,7 +599,7 @@ fn has_circle(out: &eframe::egui::FullOutput, radius: f32, fill: eframe::egui::C
 fn data_009_a_note_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_saved_in_the_status_bar() {
     let (mut app, _d) = app_in("red-dot", &[("N.md", b"base\n")]);
     app.open(Path::new("N.md"), false);
-    let mut hl = crate::ui_test_support::Headless::new();
+    let mut hl = crate::ui_test_support::Headless::new_held();
     hl.settle(&mut app);
     let (red, grey) = (crate::theme::palette().link_missing, crate::theme::palette().muted);
     // edited, not saved yet and nothing wrong: a grey dot and "Saving…" (the edit is "in the future", so no frame saves it)

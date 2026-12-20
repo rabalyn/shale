@@ -71,7 +71,7 @@ fn window_with_unsaved_text(dir: &Path) -> (ShaleApp, Headless, TestConfig, Path
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
     app.cfg.cursor_blink = false;
     app.recovery.root = dir.join("recovery");
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.settle(&mut app);
     let rel = PathBuf::from("Start here.md");
     app.open(&rel, false);

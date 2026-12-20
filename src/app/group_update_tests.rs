@@ -48,7 +48,7 @@ impl W {
             std::fs::write(path, text).unwrap();
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), dir, day: crate::today::today_string(), _clock: clock };
+        let mut w = W { app, hl: Headless::new_held(), dir, day: crate::today::today_string(), _clock: clock };
         w.hl.settle(&mut w.app);
         w.hl.frames(&mut w.app, 3);
         w
