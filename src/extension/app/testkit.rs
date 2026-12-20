@@ -30,7 +30,8 @@ pub(crate) fn linux() -> Target {
 pub(crate) fn quick() -> Timing {
     Timing {
         heartbeat: Duration::from_millis(40),
-        heartbeat_timeout: Duration::from_millis(250),
+        // an answer to a ping is not late for any load of the machine; the test of a hung extension makes its own timing (DEV-130)
+        heartbeat_timeout: Duration::from_secs(60),
         handshake_timeout: Duration::from_secs(30),
         backoff_base: Duration::from_millis(20),
         backoff_max: Duration::from_millis(200),
