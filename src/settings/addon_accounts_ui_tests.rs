@@ -28,7 +28,7 @@ impl W {
         app.addons_app = addons;
         // (the page of an add-on that is switched off is read-only, EXT-233: these tests change accounts)
         app.cfg.enabled_addons = vec!["paper".to_string()];
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
         hl.frames(&mut app, 4);
         app.open_settings(SettingsTab::addon("paper"));

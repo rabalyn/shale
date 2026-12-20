@@ -37,7 +37,7 @@ impl T {
             app.cfg.enabled_addons.push(ADDON.to_string());
         }
         app.open_settings(SettingsTab::addon(ADDON));
-        let mut t = T { app, hl: Headless::new(), kit_dir: kit.dir };
+        let mut t = T { app, hl: Headless::new_held(), kit_dir: kit.dir };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
         t.hl.settle(&mut t.app);
         t.hl.frames(&mut t.app, 3);

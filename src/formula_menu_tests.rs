@@ -133,7 +133,7 @@ impl W {
         app.open(Path::new("A.md"), false);
         let images = Recorder::default();
         app.formula_clipboard = Box::new(images.clone());
-        let mut w = W { app, hl: Headless::new(), _dir: dir, images };
+        let mut w = W { app, hl: Headless::new_held(), _dir: dir, images };
         w.hl.frames(&mut w.app, 4);
         if reading {
             let active = w.app.tabbar.active;

@@ -32,7 +32,7 @@ impl Fx {
         app.cfg.cursor_blink = false;
         app.cfg.live_preview = true;
         app.open(Path::new(NOTE), false);
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.frames(&mut app, 4);
         app.notes.get_mut(Path::new(NOTE)).unwrap().text = (text.to_string()).into();
         hl.frames(&mut app, 3);

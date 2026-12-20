@@ -34,7 +34,7 @@ impl T {
         app.sync.managed.busy = app.busy.clone();
         app.sync.managed.set_detection(detection, GitChoice::Auto);
         app.open_settings(SettingsTab::Sync);
-        let mut t = T { app, hl: Headless::new(), w, path };
+        let mut t = T { app, hl: Headless::new_held(), w, path };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
         t.hl.frames(&mut t.app, 4);
         t

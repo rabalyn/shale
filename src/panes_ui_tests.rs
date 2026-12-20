@@ -38,7 +38,7 @@ impl W {
         app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
         app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.open(Path::new("Notes and links.md"), true);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.frames(4);
         w.app.tabbar.active = 0;
         w.frames(2);
@@ -394,7 +394,7 @@ fn the_selection_and_scroll_of_notes_in_both_panes_and_the_reading_view_come_bac
     assert!(saved[1].tabs[0].reading && !saved[0].tabs[0].reading);
 
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert!(again.pane_bar(1).tabs[0].reading && !again.pane_bar(0).tabs[0].reading, "the reading view comes back for that tab only");
     assert_eq!(again.pane_bar(0).tabs[0].place.cursor.map(ordered), Some((10, 25)));
@@ -454,7 +454,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(saved[0].tabs[0].view.as_deref(), Some("mail"), "the pinned tab is first");
 
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let notes = |v: Vec<View>| v.into_iter().filter(|v| *v != View::Empty).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), notes(left.clone()), "the first pane: the tabs in their order");
@@ -479,7 +479,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     let mut again = reopen(&w2);
     assert_eq!(kinds(&again, 0), vec![View::mail(), View::calendar()]);
     assert!(again.mail.restore.is_some());
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert_eq!(again.cal.main.mode, Mode::Month, "a calendar tab without a place shows the default");
     assert_eq!(again.pane_bar(0).active, 1);
@@ -499,7 +499,7 @@ fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() 
     w.app.vdata.state.panes = panes.clone();
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let kinds = |a: &ShaleApp, p: usize| a.pane_bar(p).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), vec![View::calendar(), View::Tasks], "nothing is shown for them");
@@ -541,7 +541,7 @@ fn ext_052_a_parked_tab_of_a_closed_pane_goes_to_the_pane_that_took_its_width_an
     w.app.vdata.state.panes = panes.clone();
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert_eq!(again.panes.len(), 3);
     assert_eq!(again.saved_panes().iter().map(folders).collect::<Vec<_>>(), [["calendar", "zero"], ["tasks", "one"], ["graph", "two"]]);
@@ -566,7 +566,7 @@ fn ext_052_a_pane_that_opens_before_a_parked_tab_does_not_move_it_to_another_pan
     w.app.vdata.state.panes = panes;
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     again.focus_pane(0);
     again.add_pane_right();
@@ -585,7 +585,7 @@ fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() 
     w.app.vdata.save().unwrap();
     crate::fsutil::write_atomic(&w.dir.join("Start here.md"), "short \u{e4}\u{f6}\u{fc}\n".as_bytes()).unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let n = "short \u{e4}\u{f6}\u{fc}\n".chars().count();
     assert_eq!(again.pane_bar(0).tabs[0].editor.selection_chars(hl.ctx()).map(ordered), Some((n, n)), "clamped to the end of the text, on a character");

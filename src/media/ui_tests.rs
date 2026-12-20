@@ -53,7 +53,7 @@ impl Fx {
         std::fs::write(dir.join("Player.md"), note).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.media.use_silent_output();
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         setup(&mut app, hl.ctx());
         app.open(Path::new("Player.md"), false);
         hl.frames(&mut app, 4);
