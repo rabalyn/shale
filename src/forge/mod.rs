@@ -42,6 +42,9 @@ mod fake_tests;
 pub mod follow;
 #[cfg(test)]
 mod follow_tests;
+pub mod job_log;
+#[cfg(test)]
+mod job_log_tests;
 pub mod index;
 #[cfg(test)]
 pub(crate) mod index_tests;
@@ -220,6 +223,25 @@ pub struct Check {
     pub name: String,
     pub ci: Ci,
     pub url: String,
+    /// The forge's number of the job, in digits, when the check is a job of a run whose log can be asked for (FRG-234); empty for any other check.
+    pub job: String,
+}
+
+/// The end of the log of one job as the source delivers it (FRG-234): plain lines, at most 200 of at most 500 characters, and whether anything was left out. **A log is
+/// untrusted text and can hold a secret:** it is held in memory only, drawn as plain text only, and its `Debug` output names no line, only how many there are.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct JobLog {
+    pub lines: Vec<String>,
+    /// Anything before the lines, or in them, was left out: the window says that this is only the end.
+    pub cut: bool,
+    /// The length of the whole log in bytes.
+    pub bytes: u64,
+}
+
+impl std::fmt::Debug for JobLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobLog").field("lines", &self.lines.len()).field("cut", &self.cut).field("bytes", &self.bytes).finish()
+    }
 }
 
 /// How many reacted with one emoji (one of the eight of the forge feature, or one a forge sent), and whether the account's own user did.
@@ -353,6 +375,11 @@ pub enum ForgeCommand {
         repo: String,
         sha: String,
     },
+    /// The end of the log of one job of a run (FRG-234): only after a click on the job's button, and one request for each click.
+    JobLog {
+        key: ItemKey,
+        job: String,
+    },
     /// The keys on screen (EXT-304): what the helper prefetches and keeps fresh. Empty: nothing is shown.
     View {
         visible: Vec<String>,
@@ -422,6 +449,12 @@ pub enum ForgeUpdate {
         sha: String,
         state: Ci,
         checks: Vec<Check>,
+    },
+    /// The end of the log of job `job` of the run `key` (FRG-234).
+    JobLog {
+        key: ItemKey,
+        job: String,
+        log: JobLog,
     },
     /// The helper refreshed what it holds under these keys: what is shown of them is asked for again.
     Changed {
@@ -573,6 +606,8 @@ pub enum Failed {
     Comments(ItemKey),
     Runs { account: String, repo: String },
     Checks { account: String, repo: String, sha: String },
+    /// The log of job `job` of the run `key` could not be had.
+    JobLog { key: ItemKey, job: String },
 }
 
 /// A connection to the forge accounts. Both methods return at once (FRG-130): the window calls them on its drawing thread. The real source hands the command to

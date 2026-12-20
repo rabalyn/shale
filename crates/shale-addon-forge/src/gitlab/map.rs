@@ -291,7 +291,7 @@ pub fn run(v: &Value) -> Result<ForgeRun, String> {
 /// A job of a pipeline.
 pub fn job(v: &Value) -> Option<ForgeJob> {
     let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
-    (!name.is_empty()).then(|| ForgeJob { name, ci: ci_of_status(text(v, "status")), url: sanitize::url(text(v, "web_url")) })
+    (!name.is_empty()).then(|| ForgeJob { id: crate::parse::job_id(v, "id"), name, ci: ci_of_status(text(v, "status")), url: sanitize::url(text(v, "web_url")) })
 }
 
 /// A pipeline as a row of a list.

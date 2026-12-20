@@ -140,7 +140,7 @@ impl FakeGithub {
             headers.push(Header { name: "X-RateLimit-Remaining".into(), value: remaining.to_string() });
             headers.push(Header { name: "X-RateLimit-Reset".into(), value: reset.to_string() });
         }
-        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
     }
 
     /// The answer to one request, as GitHub gives it.
@@ -175,6 +175,9 @@ impl FakeGithub {
             return Ok(self.reply(403, vec![], &json!({"message": "API rate limit exceeded for user."}).to_string()));
         }
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if let Some(job) = crate::fake_logs::job_of(path).filter(|_| path.starts_with(&format!("/repos/{REPO}/actions/jobs/"))) {
+            return crate::fake_logs::reply(req, job);
+        }
         if self.forbid_repo.as_ref().is_some_and(|r| path.starts_with(&format!("/repos/{r}"))) {
             return Ok(self.reply(403, vec![], &json!({"message": "Resource not accessible by personal access token"}).to_string()));
         }

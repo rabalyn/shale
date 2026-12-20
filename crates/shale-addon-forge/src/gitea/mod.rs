@@ -15,7 +15,7 @@ use crate::github::{array, fetched, lookup, number_id, rows, sha_id, state_word,
 use crate::page::{next_page, INDEX_PAGE_GITEA, VIEW_PAGE};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
     ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
@@ -308,7 +308,7 @@ impl Backend for Gitea {
             Err(ForgeError::NotFound(_)) if !run.sha.is_empty() => {
                 let asked = ForgeStatusesParams { account: p.account.clone(), repo: p.repo.clone(), sha: run.sha.clone() };
                 if let Ok(Fetch::Fresh { value, .. }) = self.statuses(cx, &asked, None) {
-                    run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { name: s.context, ci: s.ci, url: s.url }).collect();
+                    run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { id: String::new(), name: s.context, ci: s.ci, url: s.url }).collect();
                 }
             }
             Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
@@ -349,6 +349,11 @@ impl Backend for Gitea {
 
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
         lookup::lookup(cx, write::Dialect::Gitea, action, since_ms)
+    }
+
+    fn job_log(&self, cx: &Cx, p: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError> {
+        let job = crate::job_log::job_number(&p.job)?;
+        crate::job_log::fetch(cx, &format!("/repos/{}/actions/jobs/{job}/logs", cx.account.repo_path(&p.repo)))
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

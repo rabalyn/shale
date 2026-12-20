@@ -14,7 +14,7 @@ use crate::net::Net;
 use crate::write::{Fail, Wrote};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeJobLogAnswer, ForgeJobLogParams, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
     ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::sync::Arc;
@@ -35,6 +35,11 @@ impl Cx<'_> {
     /// One write to the account's API, sent once and never again (see [`Client::send`]).
     pub fn send(&self, method: &str, target: &str, body: Option<&Value>) -> Wrote<Reply> {
         self.client.send(self.net, self.account, method, target, body)
+    }
+
+    /// The end of a log (see [`Client::get_tail`]).
+    pub fn get_tail(&self, target: &str, tail: u32) -> Result<crate::client::Tail, ForgeError> {
+        self.client.get_tail(self.net, self.account, target, tail)
     }
 
     /// A `DELETE` whose 404 is handed back to look at (see [`Client::send_delete`]).
@@ -80,6 +85,9 @@ pub trait Backend: Send + Sync {
     /// Looks for what `action` would have made on the forge, by the account's own login, among what was made at or after `since_ms` (FRG-189). Only `GET` requests. `Some` is
     /// a done result; `None` is "it is not there", and only after everything was looked through; a search that cannot be finished is an error.
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError>;
+    /// The end of the log of one job (EXT-329, FRG-234): asked once, never repeated, and kept nowhere. A job the forge has no log of (a 404 or 410) is
+    /// [`ForgeError::NoLog`].
+    fn job_log(&self, cx: &Cx, params: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError>;
     /// "Check the account" (FRG-006).
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError>;
 }

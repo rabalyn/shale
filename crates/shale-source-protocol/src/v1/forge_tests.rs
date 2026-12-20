@@ -84,7 +84,7 @@ fn run() -> ForgeRun {
         started: "2026-12-14T10:00:00Z".into(),
         duration_s: Some(95),
         url: "https://github.com/rabalyn/shale/actions/runs/77".into(),
-        jobs: vec![ForgeJob { name: "build".into(), ci: ForgeCiState::Success, url: String::new() }],
+        jobs: vec![ForgeJob { id: "901".into(), name: "build".into(), ci: ForgeCiState::Success, url: String::new() }],
         sha: "0123456789abcdef0123456789abcdef01234567".into(),
     }
 }
@@ -101,7 +101,7 @@ fn refused<T: Validate>(v: &T, field: &str) {
 // spec: EXT-300
 #[test]
 fn ext_300_the_forge_feature_is_a_1_3_feature_and_a_1_3_pair_agrees_on_it() {
-    assert_eq!(feature::V1_3, ["forge"]);
+    assert_eq!(feature::V1_3, ["forge", "http-tail"]);
     assert!(!is_experimental(feature::FORGE));
     assert_eq!(ProtocolVersion::V1_3, ProtocolVersion::new(1, 3));
     let ours = host_hello();
@@ -135,7 +135,7 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
 // spec: EXT-300, EXT-327
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
-    assert_eq!(FORGE_METHODS.len(), 11);
+    assert_eq!(FORGE_METHODS.len(), 12);
     assert!(FORGE_METHODS.contains(&FORGE_RUN) && FORGE_RUN == "forge/run");
     assert!(FORGE_METHODS.contains(&FORGE_ACT_LOOKUP) && FORGE_ACT_LOOKUP == "forge/act_lookup");
     for m in FORGE_METHODS {

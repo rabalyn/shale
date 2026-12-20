@@ -17,7 +17,7 @@ use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJobLogAnswer, ForgeJobLogParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
     ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::collections::HashMap;
@@ -374,6 +374,11 @@ impl Backend for Gitlab {
 
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
         lookup::lookup(cx, action, since_ms)
+    }
+
+    fn job_log(&self, cx: &Cx, p: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError> {
+        let job = crate::job_log::job_number(&p.job)?;
+        crate::job_log::fetch(cx, &format!("/projects/{}/jobs/{job}/trace", project(&p.repo)))
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

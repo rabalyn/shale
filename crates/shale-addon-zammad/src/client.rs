@@ -305,6 +305,7 @@ impl Client {
             to_blob,
             from_input: None,
             from_output: None,
+            tail_bytes: None,
         }
     }
 

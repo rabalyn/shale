@@ -33,6 +33,9 @@ pub struct HttpRequest {
     /// The cookies of the run's session (the jar of a sink, EXT-135): sent to the account's own server only, in the one `Cookie` header with the
     /// account's own cookie login.
     pub session_cookies: Option<Zeroizing<String>>,
+    /// Keep only this many bytes of the end of the body (EXT-328): the answer's `tail_of` is the length of the whole body and `max_bytes` still ends a longer one.
+    /// Only for a `GET` without a body.
+    pub tail: Option<usize>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -43,7 +46,7 @@ impl std::fmt::Debug for HttpRequest {
 
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
-        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None }
+        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None, tail: None }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> HttpRequest {
@@ -58,6 +61,12 @@ impl HttpRequest {
 
     pub fn max_bytes(mut self, max: u64) -> HttpRequest {
         self.max_bytes = max;
+        self
+    }
+
+    /// Keep only the last `tail` bytes of the body (EXT-328).
+    pub fn tail(mut self, tail: usize) -> HttpRequest {
+        self.tail = Some(tail);
         self
     }
 }
@@ -75,6 +84,8 @@ pub struct HttpReply {
     pub set_cookies: Vec<String>,
     /// the headers of the answer whose name starts with `X` and its `Link` (EXT-305): a sink's helper gets those its manifest names, and no other (EXT-135)
     pub x_headers: Vec<(String, String)>,
+    /// The length of the whole body when the request kept only its end ([`HttpRequest::tail`], EXT-328); `body` is then the end.
+    pub tail_of: Option<u64>,
 }
 
 /// The name of a header the caller may not send, when `name` is one: a login, or a name that is not a header name.
@@ -110,7 +121,7 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
             }
         }
         let lines: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-        Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes)?)
+        Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes, req.tail)?)
     };
     let (r, location) = http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send)?;
     let url = r.url.clone();
@@ -146,5 +157,5 @@ fn reply(r: http_curl::BytesResponse, url: &str, location: Option<String>) -> Ht
     for (name, value) in [("ETag", r.etag), ("Content-Type", r.content_type), ("Date", r.date), ("Retry-After", r.retry_after), ("Location", location)] {
         headers.extend(value.map(|v| (name.to_string(), v)));
     }
-    HttpReply { status: r.status, headers, body: r.body, url: url.to_string(), set_cookies: r.set_cookies, x_headers: r.x_headers }
+    HttpReply { status: r.status, headers, body: r.body, url: url.to_string(), set_cookies: r.set_cookies, x_headers: r.x_headers, tail_of: r.tail_of }
 }

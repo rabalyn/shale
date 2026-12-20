@@ -28,7 +28,7 @@ fn rows(n: usize) -> Vec<Row> {
 }
 
 fn check(name: &str, ci: Ci) -> Check {
-    Check { name: name.into(), ci, url: String::new() }
+    Check { name: name.into(), ci, url: String::new(), job: String::new() }
 }
 
 /// An item of a list with a state and a sha.

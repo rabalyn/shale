@@ -82,7 +82,7 @@ impl Drop for Token {
 fn answer(github: &Mutex<FakeGithub>, method: &str, path: &str, headers: &str) -> (u16, String, String) {
     let headers: Vec<Header> = headers.lines().filter_map(|l| l.split_once(':')).map(|(n, v)| Header { name: n.trim().to_string(), value: v.trim().to_string() }).collect();
     let target = path.strip_prefix("/api/v3").unwrap_or(path);
-    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("https://api.github.com{target}"), headers, body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+    let request = HttpRequest { account: ACCOUNT.into(), method: method.into(), url: format!("https://api.github.com{target}"), headers, body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
     let reply = lock(github).respond(&request);
     match reply {
         Ok(r) => {

@@ -76,6 +76,12 @@ impl Reply {
     }
 }
 
+/// The end of an answer, as the host kept it ([`Client::get_tail`], EXT-328): the last bytes of the body and the length of the whole body.
+pub struct Tail {
+    pub bytes: Vec<u8>,
+    pub whole: u64,
+}
+
 /// The request for `target` (a path and a query, starting with `/`) of the account's API: the headers of the kind of forge, and `If-None-Match` when the add-on has an
 /// `ETag` of the answer. A `GET` follows a redirect (the host checks each address against the account's list); any other method does not, so a redirect can neither send a
 /// write twice nor turn it into a read (FRG-183). No `Authorization` is set, the host adds it (FRG-005, FRG-023). The only constructor of a request (FRG-008, FRG-180).
@@ -91,7 +97,7 @@ fn build(account: &AccountConfig, method: &str, target: &str, etag: Option<&str>
     if body.is_some() {
         headers.push(Header { name: "Content-Type".into(), value: "application/json".into() });
     }
-    HttpRequest { account: account.id.clone(), method: method.into(), url: format!("{}{target}", account.api), headers, body, follow: method == "GET", to_blob: false, from_input: None, from_output: None }
+    HttpRequest { account: account.id.clone(), method: method.into(), url: format!("{}{target}", account.api), headers, body, follow: method == "GET", to_blob: false, from_input: None, from_output: None, tail_bytes: None }
 }
 
 /// The read of `target`.
@@ -158,6 +164,19 @@ fn left_before_sending(e: &RpcError) -> bool {
     }
     let words = e.message.to_lowercase();
     BEFORE_SENDING.iter().any(|phrase| words.contains(phrase))
+}
+
+/// The request for the end of `target` (EXT-328): a `GET` that asks the host for the last `tail` bytes of the body. The `Accept` is `*/*` (a log is no JSON), but for GitHub's
+/// own, which keeps its media type.
+fn tail_request(account: &AccountConfig, target: &str, tail: u32) -> HttpRequest {
+    let mut request = request(account, target, None);
+    if account.kind != ForgeKind::Github {
+        for h in request.headers.iter_mut().filter(|h| h.name == "Accept") {
+            h.value = "*/*".into();
+        }
+    }
+    request.tail_bytes = Some(tail);
+    request
 }
 
 enum Verdict {
@@ -274,6 +293,33 @@ impl Client {
                 None => return Err(why),
             }
         }
+    }
+
+    /// The end of the body of `target` of the account's API (EXT-328, EXT-329): **one** request, no retry and no cache, and the end of the answer is kept only in what is
+    /// returned. A 404 or 410 is [`ForgeError::NoLog`]; the other refusals have the usual words, without anything of the body (it may be a log). A host that did not honour the
+    /// request (an answer longer than `tail`) is [`ForgeError::TooLarge`].
+    pub fn get_tail(&self, net: &dyn Net, account: &AccountConfig, target: &str, tail: u32) -> Result<Tail, ForgeError> {
+        if self.blocked_until(&account.id).is_some() {
+            return Err(self.rate_limited(&account.id, String::new()));
+        }
+        let response = net.http(&tail_request(account, target, tail)).map_err(|e| ForgeError::Network(crate::sanitize::line(&e.message, 300)))?;
+        let tail_of = response.tail_of;
+        let reply = decode(response)?;
+        self.note_quota(&account.id, &reply);
+        let used_up = reply.header("x-ratelimit-remaining").is_some_and(|v| v.trim() == "0");
+        match reply.status {
+            200..=299 => {}
+            404 | 410 => return Err(ForgeError::NoLog),
+            401 => return Err(ForgeError::Unauthorized(String::new())),
+            403 | 429 if used_up => return Err(self.rate_limited(&account.id, String::new())),
+            403 => return Err(ForgeError::Forbidden(String::new())),
+            code => return Err(ForgeError::Status { code, message: String::new() }),
+        }
+        if reply.body.len() > tail as usize {
+            return Err(ForgeError::TooLarge);
+        }
+        let whole = tail_of.unwrap_or(reply.body.len() as u64).max(reply.body.len() as u64);
+        Ok(Tail { bytes: reply.body, whole })
     }
 
     /// The words and the verdict of the answer to a write: done on 2xx; refused (the forge changed nothing) on a redirect and on any 4xx, a used-up quota included; not sure

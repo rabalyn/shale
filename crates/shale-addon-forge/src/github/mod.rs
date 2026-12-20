@@ -16,7 +16,7 @@ use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeJobLogAnswer, ForgeJobLogParams, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
     ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
@@ -346,6 +346,11 @@ impl Backend for Github {
 
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
         lookup::lookup(cx, write::Dialect::Github, action, since_ms)
+    }
+
+    fn job_log(&self, cx: &Cx, p: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError> {
+        let job = crate::job_log::job_number(&p.job)?;
+        crate::job_log::fetch(cx, &format!("/repos/{}/actions/jobs/{job}/logs", cx.account.repo_path(&p.repo)))
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

@@ -184,11 +184,15 @@ pub mod feature {
     pub const SYNC_PENDING: &str = "sync-pending";
 
     /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
-    /// `forge/act` and `forge/act_lookup`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, #1329, #1335). Used only when both sides list it.
+    /// `forge/act`, `forge/act_lookup` and `forge/job_log`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, EXT-329, #1329, #1335, #1501). Used only when both sides list it.
     pub const FORGE: &str = "forge";
 
+    /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-328, #1501). Offered to the forge
+    /// add-on only. Used only when both sides list it.
+    pub const HTTP_TAIL: &str = "http-tail";
+
     /// Every feature of 1.3, in the order of the rows. Each is used only when both sides list it (EXT-300).
-    pub const V1_3: [&str; 1] = [FORGE];
+    pub const V1_3: [&str; 2] = [FORGE, HTTP_TAIL];
 
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.

@@ -26,6 +26,8 @@ pub enum ForgeError {
     TooLarge,
     /// A kind of forge or a call that is not built yet (FRG-027).
     NotBuilt(String),
+    /// 404 or 410 of a job's log: the forge has no log of this job (any more) (EXT-329).
+    NoLog,
     /// A search of `forge/act_lookup` that could not be finished: a request of it failed, or the forge holds more pages than the add-on follows. It says "still not known",
     /// never "not found" (FRG-189).
     Lookup(String),
@@ -51,6 +53,7 @@ impl fmt::Display for ForgeError {
             ForgeError::RateLimited { until, message } => with(f, &format!("The rate limit of this account is used up; Shale asks again after {until}."), message),
             ForgeError::Status { code, message } => with(f, &format!("The forge answered with status {code}."), message),
             ForgeError::Parse(m) => write!(f, "The answer does not look like the forge's ({m}). Check the address and the kind of forge."),
+            ForgeError::NoLog => f.write_str("The forge has no log of this job (any more)."),
             ForgeError::TooLarge => f.write_str("The forge's answer is bigger than Shale takes in one request."),
         }
     }

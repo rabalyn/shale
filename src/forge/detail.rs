@@ -143,10 +143,10 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
         st.checks_row(k)
     });
     let shown: Vec<Check> = match &row {
-        Some(DetailRow::Checks { state, checks }) if checks.is_empty() && *state != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: *state, url: d.item.url.clone() }],
+        Some(DetailRow::Checks { state, checks }) if checks.is_empty() && *state != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: *state, url: d.item.url.clone(), job: String::new() }],
         Some(DetailRow::Checks { checks, .. }) => checks.clone(),
         Some(DetailRow::Loading | DetailRow::NotKnown) => Vec::new(),
-        None if d.checks.is_empty() && d.item.ci != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }],
+        None if d.checks.is_empty() && d.item.ci != Ci::None => vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone(), job: String::new() }],
         None => d.checks.clone(),
     };
     let pal = theme::palette();
@@ -182,8 +182,11 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
             } else if crate::clickable::pointer(ui.add(egui::Button::new(text).small())).on_hover_text(c.url.as_str()).clicked() {
                 open_checked(st, asks, &c.url);
             }
+            // (a failed job whose id is known: the button that asks for the end of its log, FRG-234; the chip above still opens the job in the browser)
+            super::job_log::button(ui, st, key, c);
         }
     });
+    super::job_log::show(ui, st, key);
 }
 
 fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {

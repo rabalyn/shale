@@ -277,7 +277,7 @@ fn frg_130_forge_changed_passes_the_host_check_for_an_account_it_knows_only() {
 // spec: FRG-026, FRG-130
 #[test]
 fn frg_026_only_the_forge_add_on_is_offered_the_feature_and_the_link_starts_it_for_its_accounts() {
-    assert_eq!(features("forge"), [feature::FORGE]);
+    assert_eq!(features("forge"), [feature::FORGE, feature::HTTP_TAIL]);
     assert!(features("matrix").is_empty() && features("zammad").is_empty());
     let link = AddonLink::new("forge-seam-link");
     let pending = ForgeLink::request(&link, FORGE_LIST, json!({}));
