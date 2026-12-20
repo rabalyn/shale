@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the seeding of the memory measurement (#1448, spec DEV-190 to DEV-200): the sizes, the same data for the same seed, resuming after a stop, the
+# Tests the seeding of the memory measurement (#1448, spec DEV-190, DEV-191, DEV-192, DEV-193, DEV-194, DEV-195, DEV-196, DEV-197, DEV-198, DEV-199, DEV-200, DEV-214): the sizes, the same data for the same seed, resuming after a stop, the
 # counts, the refusals of foreign folders, projects and servers, the limits of waiting, and the kinds that use an API against stand-in servers on 127.0.0.1.
 # Needs python3 (3.11 or newer) and /var/tmp; starts no program of Shale and no container.
 #   bash scripts/test-perf-memory-seed.sh

@@ -73,7 +73,7 @@ fn dev_201_test_perf_memory_script_passes() {
     run("scripts/test-perf-memory.sh");
 }
 
-// spec: DEV-190, DEV-191, DEV-192, DEV-193, DEV-194, DEV-195, DEV-197, DEV-198, DEV-199, DEV-200
+// spec: DEV-190, DEV-191, DEV-192, DEV-193, DEV-194, DEV-195, DEV-196, DEV-197, DEV-198, DEV-199, DEV-200, DEV-214
 #[test]
 fn dev_190_test_perf_memory_seed_script_passes() {
     run("scripts/test-perf-memory-seed.sh");

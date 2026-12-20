@@ -115,6 +115,7 @@ def sampler(tmp, **kw):
 # ---------------------------------------------------------------- the sampler: pure parts
 
 
+# spec: DEV-201
 @test
 def kinds_and_roles():
     """kinds: shale, one per helper, one per program; the role of a helper comes from the table"""
@@ -126,6 +127,7 @@ def kinds_and_roles():
     assert set(table.values()) <= {"Chat", "Source", "Importer", "Sink", "Engine"} and table["matrix"] == "Chat" and table["xwiki"] == "Sink" and table["dokuwiki"] == "Importer"
 
 
+# spec: DEV-201
 @test
 def window_maximum_of_processor_time():
     """the most processor time in a window: interpolated, ended processes keep their time, a short run gives the total and window_filled false"""
@@ -142,6 +144,7 @@ def window_maximum_of_processor_time():
     assert ms.interp([(10, 1.0), (20, 3.0)], 15) == 2.0 and ms.interp([(10, 1.0)], 5) == 0.0 and ms.interp([(10, 1.0), (20, 3.0)], 99) == 3.0
 
 
+# spec: DEV-201
 @test
 def processor_time_per_kind_keeps_ended_processes():
     """the processor time of a kind: total with the processes that ended, the 15 and 30 minute windows, the flag"""
@@ -161,6 +164,7 @@ def rows(totals, cpu_per_s=0, kinds=None):
     return [{"t": float(i), "total": t, "kinds": kinds or {"shale": t}, "n": 1, "unreadable": [], "cpu": i * cpu_per_s * ms.CLK} for i, t in enumerate(totals)]
 
 
+# spec: DEV-201
 @test
 def settled_is_quiet_for_30_seconds_then_the_median_of_60():
     """settled: processor use low and PSS within 1 % for 30 s, then 60 s of samples, the median; a late rise is not the value"""
@@ -172,6 +176,7 @@ def settled_is_quiet_for_30_seconds_then_the_median_of_60():
     assert ms.find_settled(series[:100], P, final=False)["state"] == "waiting"
 
 
+# spec: DEV-201
 @test
 def settled_needs_low_processor_use_and_says_when_it_does_not_settle():
     """a busy processor, or a memory that keeps changing, is `did-not-settle` with the values of the last window; unreadable PSS is said"""
@@ -184,6 +189,7 @@ def settled_needs_low_processor_use_and_says_when_it_does_not_settle():
     assert ms.find_settled(blind, P)["reason"] == "PSS could not be read"
 
 
+# spec: DEV-201
 @test
 def peak_is_the_sample_with_the_highest_total_and_its_parts():
     """peak: the highest total PSS with the parts at that moment"""
@@ -197,6 +203,7 @@ def peak_is_the_sample_with_the_highest_total_and_its_parts():
 # ---------------------------------------------------------------- the sampler on a fake /proc
 
 
+# spec: DEV-201
 @test
 def the_tree_is_found_with_kinds_reparented_children_and_kernel_peaks():
     """root, helper, program and a child handed to the harness are sampled; the harness's own Xvfb is not; ended processes keep their values"""
@@ -219,6 +226,7 @@ def the_tree_is_found_with_kinds_reparented_children_and_kernel_peaks():
         assert res["pss_ok"] and res["peak"]["total_kb"] == 397000 and res["skipped"]
 
 
+# spec: DEV-201
 @test
 def a_foreign_process_or_a_wrong_home_is_refused():
     """a root that the harness did not start, or whose HOME is not in the run folder, is refused; nothing of it is read"""
@@ -245,6 +253,7 @@ def a_foreign_process_or_a_wrong_home_is_refused():
         assert r.returncode == 3 and "refused" in r.stderr, (r.returncode, r.stderr)
 
 
+# spec: DEV-201
 @test
 def an_unreadable_pss_is_null_with_the_reason_and_the_run_is_not_ok():
     """no smaps_rollup: the sample's total is null, the reason is recorded, pss_ok is false, never a 0"""
@@ -257,6 +266,7 @@ def an_unreadable_pss_is_null_with_the_reason_and_the_run_is_not_ok():
         assert res["pss_ok"] is False and any("smaps_rollup" in k for k in res["problems"]) and res["peak"] is None
 
 
+# spec: DEV-201
 @test
 def the_real_pss_of_an_undumpable_process_is_read_inside_a_user_namespace():
     """a python child with PR_SET_DUMPABLE 0 is refused from outside and read from inside `unshare -rn` (skipped where unshare does not work)"""
@@ -292,6 +302,7 @@ def sample_record(point="A2", part="A", run=1, outcome="ok", kinds=None, reason=
             "profile_disk": {"parts_bytes": {"vault": 1}}, "durations": {"run_s": 100.0}, "disturbances": []}
 
 
+# spec: DEV-203
 @test
 def the_validator_accepts_a_good_record_and_refuses_paths_host_and_user_names():
     """validate: schema, outcome words, an absolute path, a host name, a user name, an ok run without PSS"""
@@ -319,6 +330,7 @@ def the_validator_accepts_a_good_record_and_refuses_paths_host_and_user_names():
     assert memdata.forbidden_words() is not None
 
 
+# spec: DEV-203
 @test
 def append_writes_at_once_and_a_half_last_line_is_dropped_on_the_next_start():
     """append validates and fsyncs; repair cuts a half line after a crash and never touches the earlier ones; a refused record leaves the file as it was"""
@@ -339,6 +351,7 @@ def append_writes_at_once_and_a_half_last_line_is_dropped_on_the_next_start():
         assert open(path, "rb").read() == before
 
 
+# spec: DEV-203
 @test
 def the_resume_key_has_the_build_so_two_builds_are_never_mixed():
     """done_keys: point, run, parameters, version and commit; --retry-failed makes the failed ones due again"""
@@ -357,6 +370,7 @@ def the_resume_key_has_the_build_so_two_builds_are_never_mixed():
 # ---------------------------------------------------------------- the table, the plan, the dry run
 
 
+# spec: DEV-207, DEV-212
 @test
 def the_table_is_valid_and_a_stage_is_planned_and_resumed():
     """points.toml loads; the plan lists the runs still missing for this build; a recorded skipped point drops all its runs; a failed run returns with --retry-failed"""
@@ -396,6 +410,7 @@ def runone_params(p, cfg):
     return runone.point_params(p, cfg["run"])
 
 
+# spec: DEV-207
 @test
 def the_dry_run_uses_small_sizes_one_run_and_short_waits():
     """apply_dry: every point once at the small sizes where it has the parameter, the shortened sampler and stop time; the table itself is unchanged"""
@@ -407,6 +422,7 @@ def the_dry_run_uses_small_sizes_one_run_and_short_waits():
     assert cfg["sampler"]["settle_quiet_s"] == 30 and cfg["point"][3]["notes"] == 50000
 
 
+# spec: DEV-204
 @test
 def every_point_has_a_known_driver_and_the_sizes_the_plan_names():
     """the points of the plan: A1-A6, B1-B5, D1-D13 (not D14), the stages of the plan, B and A5/A6 as asked"""
@@ -425,6 +441,7 @@ def facts(**kw):
     return {"builders": [], "lock": "no", "slots": "0", "free_gb": 400.0, "mem_mb": 60000, "other_shales": 0, "psi": 0.5, **kw}
 
 
+# spec: DEV-202
 @test
 def each_guard_refuses_with_a_reason():
     """before a run: a build or test program, the test lock, build slots, less than 50 GB, too little memory (naming another Shale)"""
@@ -440,6 +457,7 @@ def each_guard_refuses_with_a_reason():
     assert c["disk"] and c["busy"] and c["memory"]
 
 
+# spec: DEV-202
 @test
 def the_guards_during_a_run_end_it_for_memory_and_stop_the_stage_for_disk():
     """during: less than 50 GB is `disk`; MemAvailable below the floor or memory pressure above the limit is `memory`"""
@@ -451,6 +469,7 @@ def the_guards_during_a_run_end_it_for_memory_and_stop_the_stage_for_disk():
     assert guards.during(facts(free_gb=1.0, mem_mb=1), lim)[0] == "disk"
 
 
+# spec: DEV-202
 @test
 def the_facts_are_read_from_proc_files_by_name_only():
     """builders and other shales come from comm files; MemAvailable and the pressure from their files; the test lock from the script"""
@@ -472,6 +491,7 @@ def the_facts_are_read_from_proc_files_by_name_only():
 # ---------------------------------------------------------------- folders, state
 
 
+# spec: DEV-202
 @test
 def cleanup_removes_only_its_own_folder_and_follows_no_symlink():
     """RunFolders removes what it made; a folder replaced by a link is left alone; a link inside is unlinked, its target kept; a dot folder of HOME is refused"""
@@ -499,6 +519,7 @@ def cleanup_removes_only_its_own_folder_and_follows_no_symlink():
             assert "dot folder" in str(e)
 
 
+# spec: DEV-202
 @test
 def a_stale_run_folder_is_removed_only_when_it_is_the_harness_own_and_its_process_is_gone():
     """remove_stale: marker, this user, directly in the parent, no link, recorded process gone (pid and start time)"""
@@ -528,6 +549,7 @@ def a_stale_run_folder_is_removed_only_when_it_is_the_harness_own_and_its_proces
         assert os.path.isdir(alive) and os.path.isdir(nomark) and os.path.isdir(foreign) and os.path.islink(link)
 
 
+# spec: DEV-207
 @test
 def status_stop_and_the_instance_lock():
     """one instance (flock), a status file replaced atomically, the status line, stop only for the recorded pid and start time, the time left"""
@@ -554,6 +576,7 @@ def status_stop_and_the_instance_lock():
 # ---------------------------------------------------------------- what a run needs
 
 
+# spec: DEV-204
 @test
 def the_profile_the_helpers_and_the_commands_are_built_as_shale_stores_and_finds_them():
     """config: enabled_addons (and the system TeX for LaTeX); the helper and its files beside a copy of shale; the export commands; missing tools are skipped, never downloaded"""
@@ -607,6 +630,7 @@ def make_vault(dest, *args):
     subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "perf-window", "make-vault.py"), dest, *args], check=True, stdout=subprocess.DEVNULL)
 
 
+# spec: DEV-204
 @test
 def the_vault_additions_are_reproducible_and_the_old_output_is_unchanged():
     """--pictures/--pdfs/--book-pages: the same bytes twice, the files asked for, real PNG and PDF headers, a book with headings, tables, formulas and footnotes; no option: the old bytes"""
@@ -638,6 +662,7 @@ def the_vault_additions_are_reproducible_and_the_old_output_is_unchanged():
 # ---------------------------------------------------------------- charts
 
 
+# spec: DEV-205
 @test
 def charts_are_deterministic_by_role_and_show_failed_points_as_text():
     """same data, same bytes; one colour per role in a fixed order whatever is present; a failed or skipped point is text, not a zero bar; whisker; light colours first"""
@@ -679,6 +704,7 @@ def args_for(tmp, **kw):
     return argparse.Namespace(**base)
 
 
+# spec: DEV-202
 @test
 def a_run_that_hangs_is_stopped_by_its_process_group_at_the_limit():
     """child_run: a run that does not end is stopped by the harness's own process group after the limit and the reason says so"""
@@ -696,6 +722,7 @@ def a_run_that_hangs_is_stopped_by_its_process_group_at_the_limit():
         assert runenv.start_ticks(pid) is None or open(f"/proc/{pid}/stat").read().split(")")[1].split()[0] == "Z", "the process still runs"
 
 
+# spec: DEV-202
 @test
 def before_a_run_a_disk_shortage_stops_the_stage_and_a_busy_machine_is_waited_for_with_a_limit():
     """wait_ready: less than 50 GB stops the stage; a build is waited for up to busy_wait_s, then the point fails and the stage goes on; memory the same with clear_wait_s"""
@@ -722,6 +749,7 @@ def before_a_run_a_disk_shortage_stops_the_stage_and_a_busy_machine_is_waited_fo
         guards.gather = real
 
 
+# spec: DEV-207, DEV-212
 @test
 def a_stage_appends_each_run_at_once_continues_where_it_stopped_and_stops_on_a_disk_shortage():
     """Stage: records appended as they finish, a second start does only what is missing, a failed point does not end the stage, disk stops it with a status, the run folders are gone"""
@@ -764,6 +792,7 @@ def a_stage_appends_each_run_at_once_continues_where_it_stopped_and_stops_on_a_d
             memory.Stage.one = real
 
 
+# spec: DEV-207
 @test
 def start_refuses_when_the_sleep_lock_is_refused_and_when_a_stage_runs():
     """start: no sleep lock, no start, said so; --without-sleep-lock overrides; a held instance lock is reported"""
@@ -783,6 +812,7 @@ def start_refuses_when_the_sleep_lock_is_refused_and_when_a_stage_runs():
             os.environ["PATH"] = old
 
 
+# spec: DEV-207
 @test
 def the_command_line_lists_estimates_and_checks_the_guards_without_starting_anything():
     """memory.py list, estimate and run --check-only (which says why it would not start, or that it would)"""
@@ -812,6 +842,7 @@ def a_point_whose_program_is_missing_is_recorded_as_skipped_with_the_reason_and_
 # ---------------------------------------------------------------- review round: ended processes, fork and exec, the harness's own processes, subreaper, cleaning up
 
 
+# spec: DEV-201
 @test
 def a_process_that_ends_during_the_read_or_is_a_zombie_is_no_problem_for_the_run():
     """a rollup that is refused because the process has ended (gone, a zombie) counts 0 and the run stays ok; a living process that stays unreadable is still a problem"""
@@ -843,6 +874,7 @@ def a_process_that_ends_during_the_read_or_is_a_zombie_is_no_problem_for_the_run
             assert s3.series[-1]["total"] is None and s3.results()["pss_ok"] is False  # alive and unreadable twice
 
 
+# spec: DEV-201
 @test
 def a_child_between_fork_and_exec_is_not_counted_and_an_exec_resets_the_memory_maxima():
     """a child with its parent's program and command line has not executed yet: not a second Shale; after the exec its VmPeak/VmHWM are its own, the processor time stays"""
@@ -865,6 +897,7 @@ def a_child_between_fork_and_exec_is_not_counted_and_an_exec_resets_the_memory_m
         assert m.cpu[-1][1] == 70 / ms.CLK  # the processor time stays
 
 
+# spec: DEV-201
 @test
 def the_harness_own_programs_are_never_taken_for_part_of_shale():
     """a program the harness starts (xrig) goes through Registry.run_infra and is registered before the sampler can see it; it is no member, whatever its environment"""
@@ -899,6 +932,7 @@ def the_harness_own_programs_are_never_taken_for_part_of_shale():
             root.wait()
 
 
+# spec: DEV-201
 @test
 def the_subreaper_flag_is_set_in_every_process_that_needs_it_and_a_double_fork_is_found():
     """a grandchild whose parent ended is a child of the subreaper and is found by the sampler (a real double fork); the flag is set by setup_process, which `_one` calls"""
@@ -919,6 +953,7 @@ def the_subreaper_flag_is_set_in_every_process_that_needs_it_and_a_double_fork_i
         assert int(alive) >= 1, out.stdout  # the grandchild lost its parent and the sampler still has it, through orphans_of
 
 
+# spec: DEV-202
 @test
 def a_process_that_gets_sigterm_ends_through_its_finally_and_reap_stops_what_is_left():
     """setup_process: SIGTERM runs the `finally`; reap stops processes that ignore SIGTERM or double fork, by pid and start time, and leaves others alone"""
@@ -952,6 +987,7 @@ def a_process_that_gets_sigterm_ends_through_its_finally_and_reap_stops_what_is_
 # ---------------------------------------------------------------- review round: what a point writes before the start and checks after the work
 
 
+# spec: DEV-204
 @test
 def tabs_graph_and_git_are_prepared_as_shale_stores_them():
     """state.json with the tabs (NAV-026) and the graph tab with show_all (NAV-044, LINK-029); the git trust record (SYNC-076); Shale's thesis set in the place of the sets (TEX-005)"""
@@ -989,6 +1025,7 @@ def tabs_graph_and_git_are_prepared_as_shale_stores_them():
     assert by["D12-all"]["graph_show_all"] and drivers.export_command("/s", "/v", by["D6"], "/o")[-4:] == ["--engine", "latex", "--template", "thesis/thesis-book"]
 
 
+# spec: DEV-204
 @test
 def the_work_is_checked_after_it_was_done_and_a_point_never_says_ok_for_nothing():
     """check_state: Shale's own state file must hold the tabs and the open one, else the run fails naming it; the export must have written a non-empty file"""
@@ -1034,6 +1071,7 @@ def the_work_is_checked_after_it_was_done_and_a_point_never_says_ok_for_nothing(
             assert "wrote no file" in str(e), str(e)
 
 
+# spec: DEV-204
 @test
 def the_pictures_have_the_sizes_of_photos_and_the_total_is_documented():
     """pictures: files of about 0.1 to 1.2 MB (0.5 MB on average, so A6 is about 3 GB), all different, 1600 x 1200"""

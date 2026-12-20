@@ -74,6 +74,7 @@ def pool(tmp, engine, kind="mail", **kw):
     return stacks.Stacks(root, runenv.RunFolders(os.path.join(tmp, "runs"), home="/nonexistent-home"), runner=engine, **kw), root
 
 
+# spec: DEV-209
 @test
 def an_image_that_is_not_here_skips_the_kind_by_name_and_starts_nothing():
     """a missing image: the kind is skipped with the image's name, nothing is pulled, no stack is started, no folder is made"""
@@ -90,6 +91,7 @@ def an_image_that_is_not_here_skips_the_kind_by_name_and_starts_nothing():
         assert stacks.images_of(os.path.join(tmp, "checkout", "tests", "mail-env", "compose.yaml")) == ["docker.io/test/dovecot:1", "docker.io/test/b:2"]
 
 
+# spec: DEV-209
 @test
 def a_copy_is_made_in_the_order_of_its_kind_with_its_own_project_port_and_folder():
     """mail and calendar: seed, then up; matrix: up, e2ee, seed; the project is shale-<stack>-mem-<size>, the data are in the copy's folder"""
@@ -111,6 +113,7 @@ def a_copy_is_made_in_the_order_of_its_kind_with_its_own_project_port_and_folder
         assert order2 == ["up", "e2ee", "seed"] and copy2["env"]["SHALE_MATRIX_ENV_DIR"] == copy2["dir"] and copy2["port"] == 19448
 
 
+# spec: DEV-209
 @test
 def a_copy_is_taken_away_by_its_own_project_only_and_a_failed_seeding_is_not_tried_again():
     """release: `reset` of a project of ours (shale-<stack>-mem-) with our marker, the folder is gone; the normal project is never reset; a failed seeding records the reason"""
@@ -137,6 +140,7 @@ def a_copy_is_taken_away_by_its_own_project_only_and_a_failed_seeding_is_not_tri
         assert os.listdir(os.path.join(tmp, "b", "runs")) == []
 
 
+# spec: DEV-209, DEV-213
 @test
 def the_kinds_that_cannot_be_measured_here_are_skipped_with_the_reason():
     """xwiki has no copy, zammad needs the upstream folder (no download), matrix needs the matrix-seed tool; each is `skipped` with what is missing"""
@@ -156,6 +160,7 @@ def the_kinds_that_cannot_be_measured_here_are_skipped_with_the_reason():
         del os.environ["SHALE_XWIKI_ENV_CACHE"]
 
 
+# spec: DEV-209
 @test
 def a_stack_copy_that_a_crash_left_is_taken_away_at_the_next_start_by_its_marker():
     """stale: a folder of the harness with the stack marker and a dead process is reset and removed; one whose process lives, and one without a marker, stay"""
@@ -197,6 +202,7 @@ def info_of(pid=60, name="shale-ui-run-mem-rabc", token="rabc", source="/run/x/p
     return {"Name": "/" + name, "State": {"Running": True, "Pid": pid}, "Config": {"Labels": {fence.LABEL: token}}, "Mounts": [{"Destination": "/profile", "Source": source}, {"Destination": "/vault", "Source": "/other"}]}
 
 
+# spec: DEV-210
 @test
 def the_container_must_be_ours_by_name_label_and_mount():
     """prove_container: the name, the label of this run and /profile mounted from this run's folder; each wrong one is refused with its reason"""
@@ -213,6 +219,7 @@ def the_container_must_be_ours_by_name_label_and_mount():
                 assert word in str(e), str(e)
 
 
+# spec: DEV-210
 @test
 def only_the_shale_below_our_containers_first_process_is_read_and_nothing_else_of_it():
     """root_of finds the topmost shale below the first pid; the root check accepts it and refuses another container's shale, a reused first pid, a helper and Xvfb; only the shale subtree is sampled"""
@@ -242,6 +249,7 @@ def only_the_shale_below_our_containers_first_process_is_read_and_nothing_else_o
         assert s.series[-1]["total"] == 400000 + 80000 + 3000 and fence.inner_pid(fs, 62) is None
 
 
+# spec: DEV-210
 @test
 def the_inner_pid_comes_from_nspid_and_a_stale_container_is_removed_by_name_and_label():
     """inner_pid reads the last number of NSpid; remove_stale removes only containers with our label AND our name prefix"""
@@ -261,6 +269,7 @@ def the_inner_pid_comes_from_nspid_and_a_stale_container_is_removed_by_name_and_
         assert [c for c in seen if c[1] == "rm"] == [["podman", "rm", "-f", "-t", "0", "shale-ui-run-mem-rold"]] and f"label={fence.LABEL}" in seen[0]
 
 
+# spec: DEV-210
 @test
 def the_command_of_the_container_has_our_name_label_and_profile():
     """Fence.command: ui-env.sh run with the name, the label, the profile folder, the options and the program's arguments after --"""
@@ -286,6 +295,7 @@ def parse(plan):
     return tomllib.loads(plan["config"])
 
 
+# spec: DEV-210
 @test
 def mail_and_calendar_accounts_are_in_the_settings_and_the_keyring_not_clicked():
     """mail: [[mail_accounts]] and the keyring line of mail:<id>; calendar: a login, the add-on's account and one calendar of type addon per collection; the CA over the system's bundle for the helper"""
@@ -304,6 +314,7 @@ def mail_and_calendar_accounts_are_in_the_settings_and_the_keyring_not_clicked()
         assert pc["secrets"] == ["shale/login|mem-radicale|password|shale-test-pw"] and pc["mounts"][0][1] == "/etc/ssl/certs/ca-certificates.crt" and pc["mounts"][0][2] == "ro"
 
 
+# spec: DEV-210
 @test
 def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_never_print_them():
     """zammad: the agent token of tokens.env, never asked before a big first sync; forgejo: the repositories of the seeding and a token made through the API; mastodon: anna's entry of accounts.toml only"""
@@ -331,6 +342,7 @@ def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_neve
         assert pm["mounts"][0][1] == "/fake-secrets" and "FAKE_SECRET_DIR=/fake-secrets" in pm["env"] and pm["stack_args"][2:] == ["--stack-dir", f"feeds={m['dir']}"]
 
 
+# spec: DEV-210
 @test
 def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
     """matrix: only the add-on is on (the sign-in is driven); dokuwiki: the import command on the mounted folder; xwiki: the push command; the secrets file is mode 0600"""
@@ -345,6 +357,7 @@ def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
         assert os.stat(f).st_mode & 0o777 == 0o600
 
 
+# spec: DEV-211
 @test
 def the_archive_of_d14_is_switched_on_in_the_settings_as_shale_stores_it():
     """switch_archive_on: the consent and the room with since 0 are added to the first chat account and everything else of the file stays; no chat account is an error"""
@@ -375,6 +388,7 @@ def make_mail_index(path, n):
     conn.close()
 
 
+# spec: DEV-211
 @test
 def a_first_sync_is_over_when_the_store_has_what_the_seeding_made_or_when_it_is_quiet():
     """syncwatch: the count of the store reaches the number (mail rows, notes), a count that stops short is stuck, and without a count the fall-back needs a quiet processor, a still store and growth since the start"""
@@ -443,6 +457,7 @@ def acct_env(tmp, stop_s=7200, poll=0):
     return acctrun, env
 
 
+# spec: DEV-211
 @test
 def the_sync_loop_ends_on_the_count_stops_at_the_stop_time_with_the_fraction_and_fails_when_stuck():
     """sync_loop: done at the expected count; `longer-than` at the stop time with the fraction reached in the record; a count that does not grow is a failure with its numbers"""
@@ -480,6 +495,7 @@ def the_sync_loop_ends_on_the_count_stops_at_the_stop_time_with_the_fraction_and
             assert "stopped at 5 of 20" in str(e)
 
 
+# spec: DEV-211
 @test
 def a_restart_needs_the_account_to_be_there_and_says_when_the_first_sync_was_cut_off():
     """restart: the store of the kept profile must still hold what the first sync fetched, else failed with the numbers; a cut-off first sync is noted in the record"""
@@ -504,6 +520,7 @@ def a_restart_needs_the_account_to_be_there_and_says_when_the_first_sync_was_cut
 # ---------------------------------------------------------------- the table, the estimate, the charts
 
 
+# spec: DEV-211
 @test
 def part_c_has_the_runs_sizes_and_stages_of_the_plan_and_every_account_driver_has_its_place():
     """C1-C8 and D14 in points.toml: first + restart runs 3+3, 3+3, 2+3, 1+3, C6 3+3, C7 and C8 3, 3, 2; the minutes of the plan; account drivers run under `podman unshare`, the others under `unshare -rn`"""
@@ -526,6 +543,7 @@ def part_c_has_the_runs_sizes_and_stages_of_the_plan_and_every_account_driver_ha
     assert cfg["accounts"]["seed_timeout_s"]["matrix"] >= 3 * 3600 * 1.5 and by["C2-very-large"]["seed_minutes"] >= 180
 
 
+# spec: DEV-211
 @test
 def the_estimate_and_the_time_left_include_the_seeding():
     """memory.py estimate / list and state.seconds_left count the minutes of making and seeding the stacks, once per point"""
@@ -539,6 +557,7 @@ def the_estimate_and_the_time_left_include_the_seeding():
     assert with_seed > sum(p["minutes"] for p in pts)
 
 
+# spec: DEV-209
 @test
 def the_reference_date_of_the_seeding_is_the_stage_day_kept_for_the_resume_and_never_too_new():
     """stage_now: the day of the start, written once (a resume reads it), the day before in the first 11 minutes after midnight UTC"""
@@ -551,6 +570,7 @@ def the_reference_date_of_the_seeding_is_the_stage_day_kept_for_the_resume_and_n
         assert memory.stage_now(d2, clock=lambda: 1798761600.0 + 300) == "2026-12-31"  # 00:05 UTC: the day before
 
 
+# spec: DEV-211
 @test
 def part_c_charts_show_the_peak_of_first_syncs_and_the_settled_value_of_restarts_in_the_order_of_the_sizes():
     """charts: acct-sync points use their first syncs for the peak and their restarts for the settled bars; sizes sort small to very large; every label fits"""
@@ -580,6 +600,7 @@ def part_c_charts_show_the_peak_of_first_syncs_and_the_settled_value_of_restarts
 # ---------------------------------------------------------------- the stage: where a run is made, what it starts, what it skips
 
 
+# spec: DEV-210
 @test
 def a_run_is_made_in_the_place_of_its_driver_under_the_test_lock():
     """child_run: `unshare -rn` for the old drivers, `podman unshare` for the account drivers, both behind scripts/test-lock.sh run --"""
@@ -601,6 +622,7 @@ def a_run_is_made_in_the_place_of_its_driver_under_the_test_lock():
         assert selftests  # the module is the one that registers these tests
 
 
+# spec: DEV-210
 @test
 def the_options_of_the_container_carry_the_account_only_on_a_first_start():
     """options(): the stacks and the copy's project, the vault, the helpers beside the program, xrig and the account's files (mode 0600) on a first start; none of them on a restart"""
@@ -639,6 +661,7 @@ def stage_with(tmp, engine, points_ids, kind_tools=None):
     return st, cfg, folders, pts
 
 
+# spec: DEV-211
 @test
 def an_account_point_is_skipped_for_a_missing_image_failed_for_a_failed_seeding_and_starts_nothing_either_way():
     """Stage.one_account: the missing image is named in a `skipped` record, a failed seeding is a `failed` record with the reason; no run was made, no stack was left"""
@@ -659,6 +682,7 @@ def an_account_point_is_skipped_for_a_missing_image_failed_for_a_failed_seeding_
         assert not [c for c, _ in eng.cmds + eng2.cmds if c[0] != "podman" and c[1:2] == ["up"]]
 
 
+# spec: DEV-211
 @test
 def a_restart_needs_the_kept_profile_of_its_own_attempt_and_the_row_end_takes_it_away():
     """keep_for: run 1 saves; a restart with no kept profile (the first sync failed) is failed with that reason and nothing is made again; a cut-off first sync is known"""
@@ -678,6 +702,7 @@ def a_restart_needs_the_kept_profile_of_its_own_attempt_and_the_row_end_takes_it
         assert not os.path.exists(keep_dir) and p["id"] not in st.keeps
 
 
+# spec: DEV-209
 @test
 def the_disk_guard_counts_podmans_own_storage_and_the_stage_names_the_images_it_misses():
     """least_free_gb takes the least of the run folder and podman's storage; the stage start says which images are missing and records them in the status"""
@@ -692,6 +717,7 @@ def the_disk_guard_counts_podmans_own_storage_and_the_stage_names_the_images_it_
         assert st.status["missing_images"] == {"mail": ["docker.io/test/b:2"]}
 
 
+# spec: DEV-209
 @test
 def containers_that_are_not_ours_on_the_fence_network_are_found_by_name_and_project():
     """foreign_on_net: our run containers and the projects shale-<stack>-mem-* are not foreign; a normal stack and a UI test's container are"""
@@ -735,6 +761,7 @@ def attempt_records(point, attempt, runs, n_present, value, harness="h1", params
     return out
 
 
+# spec: DEV-212
 @test
 def the_point_is_the_unit_an_interrupted_attempt_is_named_and_the_newest_complete_one_counts():
     """usable/charts: a crash after run 2 of 3 and a resume under a new attempt; two attempts with different values (only the newest complete counts); an interrupted point is named, never a number"""
@@ -754,6 +781,7 @@ def the_point_is_the_unit_an_interrupted_attempt_is_named_and_the_newest_complet
     assert "195 MB" in c9 and "976 MB" not in out["memory-settled.md"] and "293 MB" not in c9
 
 
+# spec: DEV-212
 @test
 def a_torn_last_line_is_dropped_and_the_file_is_never_rewritten_by_the_stage_or_the_publish():
     """repair drops a half last line; publish writes only the complete attempts into the repository file after the private-data check and leaves the data file as it was"""
@@ -772,6 +800,7 @@ def a_torn_last_line_is_dropped_and_the_file_is_never_rewritten_by_the_stage_or_
         assert {r["point"] for r in published} == {"A2"} and len(published) == 2 and len(memdata.load(data)) == 3
 
 
+# spec: DEV-212
 @test
 def results_and_state_must_be_on_disk_and_the_binary_must_not_change():
     """refuse_volatile: /tmp, /dev/shm and a tmpfs mount are refused, a disk is not; check_inputs hashes the binary; begin_point stops the stage when it changed"""
@@ -989,6 +1018,7 @@ def the_xwiki_proof_asks_for_every_note_as_a_nested_page_without_a_cap():
         assert not any("number=" in u for u in asked)
 
 
+# spec: DEV-214
 @test
 def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_without_it():
     """server-log: proof + quiet processors without growth = done; no proof = `nothing` after proof_wait_s (data), never two hours; the log is read from our copy's container only"""
