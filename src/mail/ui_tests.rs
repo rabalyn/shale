@@ -2016,30 +2016,32 @@ fn opening_a_message_marks_it_read_after_the_delay_only_if_the_setting_is_on_and
     }
     assert!(w.server_flags("INBOX", 1).is_empty());
     drop(w);
-    // on, with a delay: not at once, then yes
+    // on, with a delay: not at once, then yes (the delay is a long one and the test moves the clock of the delay, DEV-130)
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     let mut w = W::new("markread-on", true);
     w.app.cfg.mail_mark_read = true;
-    w.app.cfg.mail_mark_read_secs = 1;
+    w.app.cfg.mail_mark_read_secs = 60;
     w.sync_and_wait();
     w.until("the Inbox is open", |a| a.mail.total == 3);
     w.open_mail("Invoice 2026");
-    let opened = Instant::now();
     for _ in 0..8 {
         w.frame(vec![]);
-        std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(opened.elapsed() < Duration::from_millis(900) && w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    assert!(w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(60)));
     w.until("it is marked read", |a| a.mail.pending_total == 0 && a.mail.open.as_ref().is_some_and(|o| o.msg.is_seen()));
     w.settle_ops();
     assert_eq!(w.server_flags("INBOX", 1), vec!["\\Seen"]);
     assert!(w.server.state().verbs().iter().all(|v| !v.contains("BODY[") || v.contains("BODY.PEEK[")), "bodies are always fetched with PEEK");
-    // closing the message before the delay: it stays unread
+    // closing the message before the delay: it stays unread, however far the clock moves afterwards
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     w.open_mail("Lunch plans");
     w.press(Key::Escape, Modifiers::NONE);
-    std::thread::sleep(Duration::from_millis(1100));
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(3600)));
     for _ in 0..5 {
         w.frame(vec![]);
     }
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     assert!(w.server_flags("INBOX", 2).is_empty(), "a message closed before the delay was not read");
 }
 
