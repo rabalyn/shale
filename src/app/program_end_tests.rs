@@ -15,7 +15,7 @@ pub(super) const EDIT: &str = "typed when the session ended";
 
 /// A window with the system's request (a state of its own) and a folder for the recovery.
 pub(super) fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
-    let mut w = W::new(tag);
+    let mut w = W::with_held_timers(tag);
     let state: &'static State = Box::leak(Box::new(State::new()));
     w.app.program_end.source = state;
     let recovery = test_dir::TestDir::new(&format!("program-end-recovery-{tag}"));

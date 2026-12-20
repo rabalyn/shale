@@ -129,7 +129,7 @@ impl ShaleApp {
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();
-        self.state_tick = (std::time::Instant::now(), None, false);
+        self.state_tick = (crate::scheduler::now(), None, false);
         self.trashed.clear();
         self.trash_auto.leave();
         self.outside_copy = None;

@@ -591,7 +591,6 @@ impl ShaleApp {
         self.panes.borders.clear();
         if n == 1 {
             let full = ui.max_rect();
-            let top = ui.available_rect_before_wrap().min.y;
             self.tab_bar(ui);
             self.view_header(ui);
             let area = body_rect(ui, full);
@@ -609,10 +608,10 @@ impl ShaleApp {
                 side.set_clip_rect(column.intersect(ui.clip_rect()));
                 self.history_margin(&mut side);
                 ui.allocate_rect(area, Sense::hover());
-                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, top));
+                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, area.min.y));
             } else {
                 in_rect(ui, area, |ui| self.content(ui));
-                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(area.max.x, top));
+                crate::busy::ui::indicator(ui.ctx(), &self.busy, area.right_top());
             }
             return;
         }
@@ -636,7 +635,7 @@ impl ShaleApp {
             let body = body_rect(&child, rect);
             in_rect(&mut child, body, |ui| self.content(ui));
             if i + 1 == n {
-                indicator_at = rect.right_top();
+                indicator_at = body.right_top();
             }
             if pressed.is_some_and(|p| rect.contains(p)) {
                 clicked = Some(i);

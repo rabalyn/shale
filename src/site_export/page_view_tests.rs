@@ -96,7 +96,7 @@ pub(super) fn visible_text(html: &str) -> String {
             hidden.push(name);
         }
     }
-    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#34;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#34;", "\"").replace("&#39;", "'").replace("&#45;", "-").replace("&ldquo;", "“").replace("&rdquo;", "”").replace("&ndash;", "–").replace("&amp;", "&")
 }
 
 /// The part of a page from the start of its text (`<div class="content">`) to its end: what an unclosed tag in the text can swallow.

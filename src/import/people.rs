@@ -278,6 +278,16 @@ mod tests {
         assert_eq!(emails_in("- **E-mail:** h.mueller@arch.example, (alt: <hm@x.de>) mailto:A@B.de."), vec!["h.mueller@arch.example", "hm@x.de", "a@b.de"]);
     }
 
+    #[test]
+    fn ppl_058_calendar_import_keeps_the_two_attendees_and_their_addresses() {
+        let event = crate::calendar::ics::Event { attendees: vec!["Mustermann, Max <max.mustermann@example.org>, Musterfrau, Marianne <m.m@example.net>".into()], ..Default::default() };
+        let attendees = of_event(&event, &Contacts::default());
+        assert_eq!(
+            attendees.iter().map(|person| (person.name.as_str(), person.email.as_str(), &person.role)).collect::<Vec<_>>(),
+            vec![("Max Mustermann", "max.mustermann@example.org", &Role::Attendee), ("Marianne Musterfrau", "m.m@example.net", &Role::Attendee)]
+        );
+    }
+
     // spec: MAIL-128
     #[test]
     fn the_addresses_of_the_people_notes_are_offered_for_completion_with_their_names() {

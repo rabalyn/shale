@@ -53,6 +53,8 @@ pub struct ListData {
     pub items: Vec<Item>,
     pub next_page: Option<u32>,
     pub total: Option<u64>,
+    /// The list was narrowed by the add-on, not by the forge: a page may be short and the count is not exact.
+    pub approximate: bool,
     /// The data was older than its time to live when it was served, and a refresh is on its way.
     pub stale: bool,
     /// Seconds since 1970 when the helper got it from the forge; 0: not known.
@@ -648,13 +650,13 @@ impl ForgeState {
                 }
             }
             ForgeUpdate::Branches { account, repo, page, branches, next_page } => self.branches_arrived(account, repo, page, branches, next_page),
-            ForgeUpdate::List { key, mut items, next_page, total, stale, fetched } => {
+            ForgeUpdate::List { key, mut items, next_page, total, approximate, stale, fetched } => {
                 let id = req_id(&ForgeCommand::List(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
                 self.polls.answered(&id, now);
                 items.iter_mut().for_each(clean_item);
-                put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
+                put_capped(&mut self.lists, key, ListData { items, next_page, total, approximate, stale, fetched }, MAX_KEPT);
             }
             ForgeUpdate::Item { key, mut detail, mut comments, next_page, stale, fetched } => {
                 self.arrived(&key, &comments);

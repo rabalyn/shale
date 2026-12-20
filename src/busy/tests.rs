@@ -382,6 +382,78 @@ fn job_007_a_click_pins_the_list_open_and_the_indicator_follows_the_rightmost_pa
     assert!(!h.text.iter().any(|(t, _)| t.ends_with(" s")), "a second click closes it");
 }
 
+/// The rectangle of the indicator: the smallest filled box that holds the text it paints.
+fn indicator_box(h: &Headless, text: &str) -> Rect {
+    let at = painted_at(h, text).unwrap_or_else(|| panic!("{text:?} is painted: {:?}", h.text));
+    h.rects.iter().map(|(r, _)| *r).filter(|r| r.contains(at) && r.width() < 600.0).min_by(|a, b| a.area().total_cmp(&b.area())).expect("the box of the indicator")
+}
+
+// spec: JOB-042
+#[test]
+fn job_042_the_indicator_is_below_the_tab_bar_and_the_header_and_covers_no_tab_or_control_in_one_pane_and_in_split_panes() {
+    use crate::app::View;
+    for (split, size) in [(false, Vec2::new(1500.0, 900.0)), (false, Vec2::new(800.0, 600.0)), (true, Vec2::new(1500.0, 900.0)), (true, Vec2::new(900.0, 600.0))] {
+        let (mut app, mut h, _dir) = window(&format!("below-{split}-{}", size.x));
+        h.set_size(size);
+        let _t = app.busy.begin(SYNC, "Syncing with git…").unwrap();
+        // enough tabs to reach the right edge: add-on style views and notes, a note last (its header has the most controls)
+        for v in [View::calendar(), View::mail(), View::Tasks, View::Boards, View::Keymap, View::Unlinked, View::Trash] {
+            app.show_view(v, true);
+        }
+        for note in ["Notes and links.md", "Start here.md", "Notes and links.md"] {
+            app.open(std::path::Path::new(note), true);
+        }
+        if split {
+            app.open_in_split_right(View::Note("Start here.md".into()));
+            for v in [View::calendar(), View::mail(), View::Tasks, View::Boards, View::Keymap, View::Unlinked, View::Trash] {
+                app.show_view(v, true);
+            }
+            app.open(std::path::Path::new("Notes and links.md"), true);
+        }
+        h.frames(&mut app, 4);
+        // a single pane records no rectangle: it is the window
+        let pane = app.panes.rects.last().copied().unwrap_or_else(|| Rect::from_min_size(Pos2::ZERO, size));
+        let shown = indicator_box(&h, "Syncing with git…");
+        assert!(pane.contains_rect(shown) || (shown.min.y >= pane.min.y && shown.max.x <= pane.max.x), "in the rightmost pane: {shown:?} {pane:?}");
+        // every rectangle of the tab bar and the header of this pane
+        let mut controls: Vec<Rect> = app.tabbar.tab_rects.iter().flat_map(|(tab, close)| [*tab, *close]).collect();
+        assert!(app.tabbar.tab_rects.len() >= 8, "the bar is full of tabs");
+        let mut strip_bottom = app.tabbar.tab_rects.iter().map(|(tab, _)| tab.max.y).fold(pane.min.y, f32::max);
+        for label in ["New tab", "Back", "Forward", "Reading view (Ctrl+E)", "Edit (Ctrl+E)", "Markdown preview", "Raw markdown"] {
+            let found = h.labels(&mut app, label).into_iter().filter(|r| pane.contains_rect(*r)).collect::<Vec<_>>();
+            if label == "New tab" {
+                strip_bottom = found.iter().map(|r| r.max.y).fold(strip_bottom, f32::max);
+            }
+            controls.extend(found);
+        }
+        for label in ["Back (Alt+Left)", "Forward (Alt+Right)"] {
+            controls.extend(h.labels(&mut app, label).into_iter().filter(|r| pane.contains_rect(*r)));
+        }
+        assert!(controls.len() > 2 * app.tabbar.tab_rects.len(), "controls besides the tabs and their closers were found: {}", controls.len());
+        let header_bottom = controls.iter().filter(|r| r.max.y < pane.min.y + 90.0).map(|r| r.max.y).fold(strip_bottom, f32::max);
+        assert!(shown.min.y - header_bottom > 0.0, "a visible gap below the tab bar and the header: indicator {shown:?}, bottom of controls {header_bottom} (split {split}, {size:?})");
+        for c in &controls {
+            assert!(!shown.intersects(*c), "the indicator {shown:?} covers {c:?} (split {split}, {size:?})");
+        }
+        // a click on the last tab, in the corner the indicator used to cover, still selects it
+        // the indicator hangs at the right edge of the pane's body, so that is where the bar ends
+        let bar_end = shown.max.x;
+        // (in a narrow window the tabs that do not fit are past the right edge of the bar, hidden, which is not the indicator's doing)
+        let last = app
+            .tabbar
+            .tab_rects
+            .iter()
+            .rposition(|(tab, _)| tab.min.x + 8.0 < bar_end)
+            .unwrap_or_else(|| panic!("a tab fits: indicator {shown:?}, pane {pane:?}, split {split}, {size:?}, tabs {:?}", app.tabbar.tab_rects.iter().map(|t| t.0).collect::<Vec<_>>()));
+        assert!(last > 1, "several tabs are in the visible part of the bar");
+        app.tabbar.active = 0;
+        h.frames(&mut app, 2);
+        let tab = app.tabbar.tab_rects[last].0;
+        h.click(&mut app, Pos2::new(tab.min.x + 8.0, tab.center().y), PointerButton::Primary);
+        assert_eq!(app.tabbar.active, last, "the tab at the right edge is selected while a task runs (split {split}, {size:?}): tab {tab:?}, indicator {shown:?}, tabs {:?}", app.tabbar.tab_rects.iter().map(|t| t.0).collect::<Vec<_>>());
+    }
+}
+
 // spec: JOB-007
 #[test]
 fn job_007_the_summary_is_the_text_of_one_task_or_the_number_of_several_and_time_is_short() {

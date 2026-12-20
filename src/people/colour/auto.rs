@@ -86,10 +86,21 @@ enum Saved {
     Written(Vec<u8>),
     /// another program (a second window of Shale) wrote the file after it was read: its bytes stay, the choice was not written
     Theirs(Vec<u8>),
+    /// another program changed the file after it was read, and it was gone before its bytes could be looked at: there is no file now
+    Gone,
+}
+
+/// What another program left at `p`, the path of the cache, after a checked write found the file changed.
+fn left_by_others(p: &Path) -> std::io::Result<Saved> {
+    match crate::fsutil::read(p) {
+        Ok(bytes) => Ok(Saved::Theirs(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Saved::Gone),
+        Err(e) => Err(e),
+    }
 }
 
 /// Write the choice `a` for the vault at `vault_root`, under the lock `held` of that vault (SYNC-145), and only when the file still holds
-/// `seen`, the bytes that were read or written last (`None`: there was no file). The path is worked out here, so under the lock.
+/// `seen`, the bytes that were read or written last (`None`: there was no file); a file that was deleted meanwhile is written anew. The path is worked out here, so under the lock.
 /// A version that the checked write set aside under a hidden name is removed: this is a cache with the names of people, which is counted
 /// again, and the sweep would make a conflict copy of it.
 fn save(held: &TreeGuard, vault_root: &Path, a: &Assigned, seen: Option<&[u8]>) -> std::io::Result<Saved> {
@@ -110,7 +121,7 @@ fn save(held: &TreeGuard, vault_root: &Path, a: &Assigned, seen: Option<&[u8]>) 
             if let Some(k) = kept {
                 std::fs::remove_file(k)?;
             }
-            crate::fsutil::read(&p).map(Saved::Theirs)
+            left_by_others(&p)
         }
     }
 }
@@ -249,6 +260,8 @@ pub struct State {
     unsaved: bool,
     /// the bytes of the cache file as they were read or written last: what a save compares with (`None`: no file)
     on_disk: Option<Vec<u8>>,
+    /// the message of the last save that failed, told once and not again with every change; none after a save that worked
+    told: Option<String>,
     /// the key of the snapshot that was set last; `None` before the first frame
     snapshot_key: Option<SnapshotKey>,
 }
@@ -329,8 +342,22 @@ impl State {
             return;
         }
         self.unsaved = false;
-        match save(&held, root, &self.assigned, self.on_disk.as_deref()) {
-            Ok(Saved::Written(bytes)) => self.on_disk = Some(bytes),
+        let outcome = save(&held, root, &self.assigned, self.on_disk.as_deref());
+        problems.extend(self.saved(outcome));
+    }
+
+    /// Take in how a save ended. A failure is returned for the person to see, but the same one only once until a save works again.
+    fn saved(&mut self, outcome: std::io::Result<Saved>) -> Option<String> {
+        match outcome {
+            Ok(Saved::Written(bytes)) => {
+                self.on_disk = Some(bytes);
+                self.told = None;
+            }
+            // no file now: the next tick writes it
+            Ok(Saved::Gone) => {
+                self.on_disk = None;
+                self.unsaved = true;
+            }
             Ok(Saved::Theirs(bytes)) => {
                 match serde_json::from_slice::<Assigned>(&bytes) {
                     Ok(theirs) if theirs != self.assigned => {
@@ -342,8 +369,15 @@ impl State {
                 }
                 self.on_disk = Some(bytes);
             }
-            Err(e) => problems.push(format!("Could not save the person colours: {e}")),
+            Err(e) => {
+                let message = format!("Could not save the person colours: {e}");
+                if self.told.as_ref() != Some(&message) {
+                    self.told = Some(message.clone());
+                    return Some(message);
+                }
+            }
         }
+        None
     }
 
     /// One step of the counting: take in the result of a finished count, load the cache of a vault not seen yet, save, and start a count when
@@ -376,6 +410,7 @@ impl State {
             self.job = None;
             self.root = Some(v.root.clone());
             self.on_disk = read(&file_in(&v.root));
+            self.told = None;
             self.assigned = parse(self.on_disk.as_deref());
             self.assigned_gen += 1;
             self.unsaved = false;

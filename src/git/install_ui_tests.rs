@@ -11,7 +11,7 @@ use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct T {
     app: ShaleApp,
@@ -190,8 +190,9 @@ fn job_028_a_running_install_is_a_task_with_progress_and_cancel_and_the_page_sho
 #[test]
 fn job_028_cancel_in_the_registry_stops_a_real_download_and_leaves_nothing() {
     let mut t = T::new("cancel-real", "windows", "x86_64", found(None, None));
-    t.w.files.hang("/git-for-windows/git/releases/download/v2.99.0.windows.1/MinGit-2.99.0-64-bit.zip");
+    let started = t.w.files.hang("/git-for-windows/git/releases/download/v2.99.0.windows.1/MinGit-2.99.0-64-bit.zip");
     t.click("Download and install git");
+    t.wait_until("the server began the incomplete response", |_| started.try_recv().is_ok());
     let task = t.app.busy.info(&GIT_MANAGED).expect("the install is a task");
     assert_eq!((task.label.as_str(), task.cancellable), ("Installing git and git-lfs…", true));
     assert_eq!(t.app.busy.list().len(), 1, "and the indicator lists it");
@@ -211,7 +212,8 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
     let ctx = eframe::egui::Context::default();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     t.app.sync.managed.start(&ctx, TaskKind::Remove, "Removing Shale's git…", move |_, _| {
-        let _ = rx.recv_timeout(Duration::from_secs(30));
+        // until the test lets it end (or drops its end in a panic), however long a loaded machine takes in between (DEV-130)
+        let _ = rx.recv();
         Notice { text: "Shale's git was removed.".into(), ok: true }
     });
     let task = t.app.busy.info(&GIT_MANAGED).expect("the removal is a task");
@@ -223,11 +225,12 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
     assert!(t.shows("Shale's git was removed."));
     // the look for git is a task whose page shows it; the key is quiet, so the indicator waits
     t.wait_for_job();
+    let before = Instant::now();
     let held = t.app.busy.begin_listed_after(GIT_DETECT, "Looking for git…", crate::busy::LISTED_AFTER).unwrap();
     t.app.sync.managed.check_again(&ctx, GitChoice::Auto);
     assert!(!t.app.sync.managed.busy(), "not started while the task is listed");
     assert!(t.shows("Looking for git…"), "{:?}", t.painted());
-    assert!(t.app.busy.list().is_empty(), "a quiet task is not in the indicator at once");
+    assert!(t.app.busy.list_at(before).is_empty(), "a quiet task is not in the indicator at once");
     drop(held);
     t.wait_for_job();
     assert!(t.app.busy.list().is_empty());
@@ -238,8 +241,9 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
 fn job_028_the_look_for_a_new_version_is_a_task_that_can_stop() {
     let mut t = T::new("check-task", "windows", "x86_64", found(None, None));
     installed(&mut t);
-    t.w.files.hang("/repos/git-for-windows/git/releases/latest");
+    let started = t.w.files.hang("/repos/git-for-windows/git/releases/latest");
     t.click("Look for a new version");
+    t.wait_until("the server began the incomplete response", |_| started.try_recv().is_ok());
     let task = t.app.busy.info(&GIT_CHECK).expect("the check is a task");
     assert_eq!((task.label.as_str(), task.cancellable), ("Looking for a newer git…", true));
     assert!(t.shows("Looking for a newer git…") && t.shows("Cancel"), "{:?}", t.painted());

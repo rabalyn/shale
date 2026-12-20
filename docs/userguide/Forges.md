@@ -26,7 +26,7 @@ The **Forges** icon in the ribbon (a forking line) comes once the first account 
 
 # The list
 
-- Filter chips: **Open / Closed / All**, **Mine**, **Assigned**, **Review requested** (pull requests) and **Label**.
+- Filter chips: **Open / Closed / All**, **Mine**, **Assigned**, **Review requested** (pull requests) and **Label**. The **Label** menu lists the labels of the pages that are loaded as checks. When you check more than one, the switch at the bottom of the menu says how they are joined: **Any of these** (the default: an item shows when it has at least one of the labels) or **All of these** (it must have every one). The chip names the join: `Label: bug or ui`, `Label: bug and ui`. The choice is kept per list. GitLab can only filter **All of these** itself and Gitea and Forgejo only **Any of these**. For **Any of these** on GitLab, Shale combines the results of a query per checked label. Later pages can take more requests. For **All of these** on Gitea and Forgejo, Shale checks each page and hides items missing one of the selected labels, so pages can be short. In both cases the footer reports that the count is approximate.
 - The filter box narrows the page you see at once; Enter asks the forge to search for the text.
 - A row shows the state as an icon **and** a word, the number, the title, labels, the author, how long ago and the number of comments. Rows of pull requests and commits have a CI chip with the state as an icon and a word; a row whose state is not loaded yet has no chip, and its hover text says so (it never says there is no CI when it does not know). The commits list shows the short id and the subject. A row of Actions shows the state, the workflow, the branch, what started the run and how long it took; typing a branch in its filter box and pressing Enter asks for the runs of that branch.
 - `j` and `k` move, Enter opens the item, `n` and `p` turn the page, `/` goes to the filter box. **Review requested** is on the pull request lists; GitLab has no such filter, so on a GitLab account the chip has no effect. The footer says how many items are shown, when the list was updated and, when it is older than it should be, that it is refreshing.
@@ -39,7 +39,7 @@ The CI chip of a pull request or a commit comes from the newest runs of the repo
 
 # The detail
 
-Choosing an item shows it in a split on the right, or in the place of the list in a narrow window, with a **Back** button.
+Choosing an item shows it in a split on the right, or in the place of the list in a narrow window, with a **Back** button. Drag the split's divider to set the width. The body wraps within the pane, including lists, quotes, code and long paths.
 
 - The title, the state, labels, the people it is assigned to and the milestone. For a pull request its branch. The **CI** row shows one chip per check, each with its words, and a click opens the check's run in your browser. For a pull request the checks are those of the commit its branch is at, and for a commit its own; Shale asks for them once when the detail is shown, the row says so while they come, and when they could not be read it says that the state is not known and offers **Try again**. Opening a run in **Actions** lists its jobs (the latest attempt of each) with a chip and a link each, and says what started the run, the branch and how long it took.
 - The text of the item and then its **comments**, thirty at a time: **More comments** loads the next ones.

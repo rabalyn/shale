@@ -20,6 +20,8 @@ pub const ISSUES: u32 = 43;
 pub const TALKY: &str = "7";
 /// The issue with hostile text: control and direction-changing characters, raw HTML, vault links, a picture, a `file:` address and a `javascript:` link.
 pub const HOSTILE: &str = "43";
+/// The issue whose body exercises wrapping in the detail pane (FRG-135).
+pub const WIDE: &str = "42";
 /// The account of the self-hosted Forgejo.
 pub const FORGEJO: &str = "fk-forgejo";
 /// The account of GitHub.
@@ -183,12 +185,22 @@ fn matches(item: &Item, f: &Filter, kind: ItemKind) -> bool {
         && (!f.mine || item.author == "ada")
         && (!f.assigned || item.assignees.iter().any(|a| a == "ada"))
         && (!f.review || (kind == ItemKind::Pull && item.author != "ada"))
-        && f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l))
+        && (f.labels.is_empty()
+            || match f.label_join {
+                LabelJoin::Or => f.labels.iter().any(|l| item.labels.iter().any(|x| x.name == *l)),
+                LabelJoin::And => f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l)),
+            })
         && (f.query.is_empty() || item.title.to_lowercase().contains(&f.query.to_lowercase()))
 }
 
 fn hostile_body() -> String {
     "Plain start.\n<script>alert(1)</script> and <details><summary>x</summary></details>\n\n[[Private note]] and ![[@Library/secret.png]]\n\n![tracking](https://tracker.example.test/pixel.png)\n\n[a file](file:///etc/passwd) and [run](javascript:alert(1)) and https://example.test/ok\n\ntext with \u{202E}reversed\u{202C} and \u{200B}zero width\u{7}bell\n\n```\n<b>code stays text</b>\n```".into()
+}
+
+fn wide_body() -> String {
+    let words = "A long line of words that has to wrap inside the pane. ".repeat(8);
+    let path = "/home/ada/workspace/projects/shale/crates/shale-addon-forge/src/github/very-long-module-name/another-long-directory-name/file-with-a-long-name.rs".repeat(2);
+    format!("## Problem {words}\n\n- {words}\n- {path}\n\n> {words}\n\nA path {path} in a paragraph.\n\n```\n{path} {words}\n```")
 }
 
 fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Detail> {
@@ -202,9 +214,12 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     } else {
         vec![]
     };
-    let hostile = kind == ItemKind::Issue && id == HOSTILE;
     Some(Detail {
-        body: if hostile { hostile_body() } else { format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**") },
+        body: match (kind, id) {
+            (ItemKind::Issue, HOSTILE) => hostile_body(),
+            (ItemKind::Issue, WIDE) => wide_body(),
+            _ => format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**"),
+        },
         body_truncated: false,
         created: item.updated - 86_400,
         milestone: if id == "1" { "0.9.0".into() } else { String::new() },
@@ -389,7 +404,7 @@ impl FakeSource {
                 let from = (key.page.max(1) as usize - 1) * per;
                 let items: Vec<Item> = all.iter().skip(from).take(per).cloned().collect();
                 let next = (from + per < all.len()).then_some(key.page.max(1) + 1);
-                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), stale: false, fetched: FETCHED }]
+                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), approximate: false, stale: false, fetched: FETCHED }]
             }
             ForgeCommand::Item(key) => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
                 Some(mut d) => {

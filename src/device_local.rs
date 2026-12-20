@@ -9,8 +9,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Where the local state of the vaults that were placed outside is.
 static OUTSIDE: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
@@ -123,21 +123,14 @@ pub struct Swept {
     pub again: bool,
 }
 
-/// When the sweep is to look again at names that were too young (set from the thread of the sweep, taken by the window).
-static AGAIN_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-
-/// The sweep is to run again in `after` (once; a second call before it ran moves nothing later).
-pub fn sweep_again_in(after: Duration) {
-    let at = std::time::Instant::now() + after;
-    let mut slot = AGAIN_AT.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_none_or(|s| s > at) {
-        *slot = Some(at);
-    }
-}
+/// When the current vault's sweep should look again at names that were too young. Each vault load gets
+/// a fresh retry so a worker finishing after the vault switch cannot schedule a sweep of the new vault.
+#[derive(Clone, Default)]
+pub(crate) struct SweepRetry(Arc<Mutex<Option<Instant>>>);
 
 /// What the window does about a sweep that wanted to look again.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Due {
+pub(crate) enum Due {
     /// nothing is waiting
     Nothing,
     /// not yet: wake the window after this long
@@ -146,16 +139,26 @@ pub enum Due {
     Now,
 }
 
-/// Asked by the window in each frame; cheap.
-pub fn sweep_due() -> Due {
-    let mut slot = AGAIN_AT.lock().unwrap_or_else(|e| e.into_inner());
-    match *slot {
-        None => Due::Nothing,
-        Some(at) if at <= std::time::Instant::now() => {
-            *slot = None;
-            Due::Now
+impl SweepRetry {
+    /// Ask for another sweep. Follow-up requests keep the earliest deadline.
+    pub(crate) fn schedule(&self, at: Instant) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none_or(|s| s > at) {
+            *slot = Some(at);
         }
-        Some(at) => Due::Wait(at - std::time::Instant::now()),
+    }
+
+    /// Asked by the window in each frame.
+    pub(crate) fn due(&self, now: Instant) -> Due {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *slot {
+            None => Due::Nothing,
+            Some(at) if at <= now => {
+                *slot = None;
+                Due::Now
+            }
+            Some(at) => Due::Wait(at - now),
+        }
     }
 }
 
@@ -284,6 +287,24 @@ fn remove_conflicts(dir: &Path, wanted: impl Fn(&str) -> bool, out: &mut Swept) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: DATA-013, DATA-022
+    #[test]
+    fn data_013_a_sweep_retry_belongs_to_the_open_vault() {
+        let mut retry = SweepRetry::default();
+        let worker = retry.clone();
+        let now = Instant::now();
+        let later = Duration::from_secs(30);
+        worker.schedule(now + later);
+        worker.schedule(now + 2 * later);
+        assert_eq!(retry.due(now), Due::Wait(later));
+        assert_eq!(retry.due(now + later), Due::Now);
+        assert_eq!(retry.due(now + later), Due::Nothing);
+
+        retry = SweepRetry::default();
+        worker.schedule(now + later);
+        assert_eq!(retry.due(now + later), Due::Nothing);
+    }
     use crate::vault_state::VaultData;
 
     fn tmp(tag: &str) -> test_dir::TestDir {

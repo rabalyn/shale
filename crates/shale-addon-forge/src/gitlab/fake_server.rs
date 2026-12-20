@@ -45,7 +45,7 @@ struct State {
     methods: Vec<String>,
     waits: Vec<Duration>,
     /// A body that replaces the answer of a request, by its `path?query` or by its path alone.
-    overrides: HashMap<String, String>,
+    overrides: HashMap<String, (String, Vec<Header>)>,
     /// A request whose path holds the key gets this status (and `{"message": …}` as its body).
     statuses: HashMap<String, u16>,
     /// The next this many answers are `429` with `Retry-After: 2`.
@@ -153,7 +153,12 @@ impl FakeGitlab {
 
     /// Answers `path` (or `path?query`) with this body from now on.
     pub fn answer(&self, path: &str, body: &str) {
-        self.state(|s| s.overrides.insert(path.to_string(), body.to_string()));
+        self.answer_with_headers(path, body, vec![]);
+    }
+
+    /// Answers `path` with this body and extra response headers.
+    pub fn answer_with_headers(&self, path: &str, body: &str, headers: Vec<Header>) {
+        self.state(|s| s.overrides.insert(path.to_string(), (body.to_string(), headers)));
     }
 
     /// Answers every request whose path holds `part` with this status.
@@ -251,7 +256,7 @@ impl FakeGitlab {
             return Ok(self.reply(code, vec![], "{\"message\": \"nothing here\"}"));
         }
         let over = self.state(|s| s.overrides.get(target).or_else(|| s.overrides.get(path)).cloned());
-        let Some((body, mut headers)) = over.map(|b| (b, vec![])).or_else(|| self.route(path, query)) else {
+        let Some((body, mut headers)) = over.or_else(|| self.route(path, query)) else {
             return Ok(self.reply(404, vec![], "{\"message\": \"404 Not Found\"}"));
         };
         let etag = etag_of(&body);

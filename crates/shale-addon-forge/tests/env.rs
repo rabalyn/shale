@@ -463,22 +463,24 @@ fn case_pull_heads(f: &Forge) {
 }
 
 /// FRG-221, #1337: `forge/run`. A run cannot be made on a Forgejo or Gitea of this stack: Actions are off and there is no runner, so the seed has none and none is faked: their list of
-/// runs is empty and a run asked for by number is NotFound (the Forgejo 15 fall-back of the jobs to the statuses of the commit is therefore not run here). GitLab turns the
-/// statuses of the seed into pipelines with an external job each: the newest run comes with its jobs, and they are the contexts of the statuses of its commit. A run is no `forge/item`.
+/// runs is empty and a run asked for by number is NotFound (the Forgejo 15 fall-back of the jobs to the statuses of the commit is therefore not run here). The GitLab fixture's
+/// dedicated branch has a pipeline with a manual job, which can be listed without a runner. A run is no `forge/item`.
 fn case_run(f: &Forge) {
     let r = rig(f, false, false, &[], Duration::ZERO);
     let asked = |id: &str| r.engine.run(&r.dyn_net, ForgeRunParams { account: ACCOUNT.into(), repo: LAB.into(), id: id.into() });
     let as_item = r.engine.item(&r.dyn_net, item_params(LAB, ForgeItemKind::Run, "1"));
     assert!(matches!(as_item, Err(ForgeError::NotBuilt(_))), "{}: a run is opened with forge/run, not forge/item: {as_item:?}", f.name);
     if r.gitlab() {
-        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
-        let newest = runs.runs.first().unwrap_or_else(|| panic!("{}: the statuses of the seed made no pipeline", f.name));
+        let branch = "lab-ci";
+        let sha = branch_sha(&r, f, LAB, branch);
+        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: Some(branch.into()), page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
+        let newest = runs.runs.first().unwrap_or_else(|| panic!("{}: the seed made no pipeline for {branch}", f.name));
         let answer = asked(&newest.id).unwrap_or_else(|e| panic!("{}: run {}: {e}", f.name, newest.id));
         assert_eq!(answer.run.id, newest.id, "{}: the run asked for", f.name);
-        assert!(!answer.run.sha.is_empty() && !answer.run.jobs.is_empty(), "{}: a run has its commit and its jobs: {:?}", f.name, answer.run);
-        let statuses = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: answer.run.sha.clone() }).unwrap_or_else(|e| panic!("{}: statuses: {e}", f.name));
-        let contexts: BTreeSet<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
-        assert!(answer.run.jobs.iter().all(|j| contexts.contains(j.name.as_str())), "{}: the jobs {:?} are statuses of the commit {contexts:?}", f.name, answer.run.jobs);
+        assert_eq!(answer.run.branch, branch, "{}: the seeded pipeline's branch", f.name);
+        assert_eq!(answer.run.sha, sha, "{}: the seeded pipeline's commit", f.name);
+        let jobs: Vec<_> = answer.run.jobs.iter().map(|j| (j.name.as_str(), j.ci)).collect();
+        assert_eq!(jobs, [("lab-check", ForgeCiState::Pending)], "{}: the seeded pipeline's manual job", f.name);
     } else {
         let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
         assert!(runs.runs.is_empty(), "{}: no runner, so no run", f.name);

@@ -406,7 +406,8 @@ struct Ran {
     after: BTreeMap<String, Vec<u8>>,
     shown: Option<PathBuf>,
     status: ExitStatus,
-    /// the lines the child said after it was ready, and everything it wrote to stderr
+    /// the lines the child said after it was ready, used to check the Unix exit handler
+    #[cfg(unix)]
     rest: Vec<String>,
     stderr: String,
     /// the parent's folder of the run, held for as long as the result: the reports are in it (in the child's test home below its `tmp`)
@@ -429,9 +430,18 @@ fn run(tag: &str, case: &str) -> Ran {
     };
     let status = kid.wait();
     let after = if ready.vault.as_os_str().is_empty() { BTreeMap::new() } else { files_of(&ready.vault) };
-    let rest: Vec<String> = rx.iter().collect();
     let stderr = std::fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
-    Ran { ready, before, after, shown, status, rest, stderr, _dir: dir }
+    Ran {
+        ready,
+        before,
+        after,
+        shown,
+        status,
+        #[cfg(unix)]
+        rest: rx.iter().collect(),
+        stderr,
+        _dir: dir,
+    }
 }
 
 // spec: CRASH-002

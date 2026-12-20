@@ -679,16 +679,21 @@ pub fn pretend_no_keyring(on: bool) {
     backend::NONE.with(|n| n.set(on));
 }
 
+#[cfg(test)]
+pub use backend::isolated_keyring;
+
 /// Tests: a pretend keyring in memory (never the real one).
 #[cfg(test)]
 mod backend {
     use super::NO_KEYRING_ACCOUNT;
     use crate::secret::Secret;
     use std::collections::HashMap;
+    use std::marker::PhantomData;
+    use std::rc::Rc;
     use std::sync::Mutex;
 
     type Key = (String, String, String);
-    pub static FAKE: Mutex<Option<HashMap<Key, Secret>>> = Mutex::new(None);
+    static FAKE: Mutex<Option<HashMap<Key, Secret>>> = Mutex::new(None);
 
     fn key(app: &str, server: &str, user: &str) -> Key {
         (app.to_string(), server.to_string(), user.to_string())
@@ -697,25 +702,50 @@ mod backend {
     thread_local! {
         /// Pretend that this system has no keyring at all (only for the test thread that sets it).
         pub static NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The thread's own pretend keyring, when a test asked for one (`isolated_keyring`).
+        static OWN: std::cell::RefCell<Option<HashMap<Key, Secret>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub struct IsolatedKeyring {
+        previous: Option<HashMap<Key, Secret>>,
+        _thread: PhantomData<Rc<()>>,
+    }
+
+    impl Drop for IsolatedKeyring {
+        fn drop(&mut self) {
+            OWN.with(|own| own.replace(self.previous.take()));
+        }
+    }
+
+    /// Give a synchronous test an empty keyring for this scope (DEV-130). Worker threads
+    /// still use the shared keyring, so tests with worker threads need unique account keys.
+    pub fn isolated_keyring() -> IsolatedKeyring {
+        IsolatedKeyring { previous: OWN.with(|own| own.replace(Some(HashMap::new()))), _thread: PhantomData }
+    }
+
+    /// Works on the thread's own pretend keyring when it has one, else on the shared one.
+    fn with_entries<R>(f: impl FnOnce(&mut HashMap<Key, Secret>) -> R) -> R {
+        OWN.with(|own| match own.borrow_mut().as_mut() {
+            Some(mine) => f(mine),
+            None => f(FAKE.lock().unwrap().get_or_insert_with(HashMap::new)),
+        })
     }
 
     pub fn available() -> bool {
         !NONE.with(|n| n.get())
     }
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
-        FAKE.lock().unwrap().as_ref()?.get(&key(app, server, user)).cloned()
+        with_entries(|m| m.get(&key(app, server, user)).cloned())
     }
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
         if server.contains(NO_KEYRING_ACCOUNT) || !available() {
             return false;
         }
-        FAKE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(app, server, user), Secret::new(password));
+        with_entries(|m| m.insert(key(app, server, user), Secret::new(password)));
         true
     }
     pub fn clear(app: &str, server: &str, user: &str) {
-        if let Some(m) = FAKE.lock().unwrap().as_mut() {
-            m.remove(&key(app, server, user));
-        }
+        with_entries(|m| m.remove(&key(app, server, user)));
     }
 }
 

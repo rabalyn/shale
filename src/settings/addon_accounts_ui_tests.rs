@@ -385,6 +385,9 @@ fn ext_390_an_unsaved_account_with_a_typed_token_checks_adds_an_example_and_prev
     w.click("Add an example");
     crate::ui_test_support::poll_until("the example", || w.shows("Added the example") && w.rows_of_queries() == 1);
     w.click("Preview");
+    let form = w.app.addons_app.form().unwrap();
+    let (_, _, asked) = w.app.addons_app.row_request("queries", 0).unwrap();
+    assert_ne!(form.row_state("queries", 0, Some(&asked)), crate::extension::accounts::form::RowState::Idle, "the preview button received the click: {:?}", w.hl.text);
     crate::ui_test_support::poll_until("the preview", || w.shows("By tag: 3 tickets match."));
     // three calls, each in a helper of its own; the add-on that runs all the time never got one
     let seen = script.seen("invoke");

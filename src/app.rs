@@ -996,6 +996,7 @@ pub struct ShaleApp {
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
+    sweep_retry: crate::device_local::SweepRetry,
     /// The due times of the frame and those that are past and wait for their next try (PERF-020, PERF-027)
     wakes: crate::scheduler::Scheduler,
     /// When the session state was last looked at for a change to write, and what the file was
@@ -1051,7 +1052,7 @@ const STATE_EVERY: Duration = Duration::from_secs(5);
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(800)
@@ -1079,7 +1080,7 @@ fn drawing_due(d: &crate::drawing::DrawingDoc, wait: Duration, limit: Duration) 
 /// the person types (DATA-001, PERF-021). No setting.
 pub(crate) fn autosave_limit() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_secs(5)
@@ -1088,7 +1089,7 @@ pub(crate) fn autosave_limit() -> Duration {
 /// How long a toast stays on the screen.
 pub(crate) fn toast_life() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(3500)
@@ -1400,7 +1401,8 @@ impl ShaleApp {
         let mail_root = if persist { crate::mail::store::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { "shale-mail-screenshot".to_string() } else { format!("shale-mail-{tag}-{n}") }) };
         let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
-        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
+        // a test window has a recovery folder of its own (as the calendar folder): what another window of the process rescued is no notice of this one
+        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-recovery-{tag}") } else { format!("shale-recovery-{tag}-{n}") }) };
         if screenshot.is_some() {
             for d in [&mail_root, &social_dir, &calendar_dir, &recovery_root] {
                 let _ = std::fs::remove_dir_all(d);
@@ -1506,8 +1508,9 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
+            sweep_retry: Default::default(),
             wakes: crate::scheduler::Scheduler::default(),
-            state_tick: (Instant::now(), None, false),
+            state_tick: (crate::scheduler::now(), None, false),
             tree_wait: sync::TREE_WAIT,
             program_end: Default::default(),
             close_hold: Default::default(),
@@ -1836,14 +1839,12 @@ impl ShaleApp {
         for m in crate::device_local::take_notices() {
             self.toast(m);
         }
-        match crate::device_local::sweep_due() {
-            crate::device_local::Due::Now => {
-                if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
-                    self.start_sweep(&root);
-                }
+        if let Some(vault) = &self.vault {
+            match self.sweep_retry.due(Instant::now()) {
+                crate::device_local::Due::Now => self.start_sweep(&vault.root),
+                crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
+                crate::device_local::Due::Nothing => {}
             }
-            crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
-            crate::device_local::Due::Nothing => {}
         }
         if let Some(m) = self.vault.as_ref().and_then(|v| crate::device_local::durability_notice(&v.root)) {
             self.toast(m);
@@ -1851,15 +1852,16 @@ impl ShaleApp {
     }
 
     /// The sweep of what crashes left in the vault (NET-016, DATA-013, DATA-022), in the background and under the tree lock. Hidden names that are
-    /// still too young, or a busy lock, are looked at again once later (`device_local::sweep_due`, asked in each frame).
+    /// still too young, or a busy lock, are looked at again while this vault is open.
     fn start_sweep(&self, root: &Path) {
         let (sweep_root, tree) = (root.to_path_buf(), self.sync.tree.clone());
+        let retry = self.sweep_retry.clone();
         crate::jobs::run(
             move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now(), &tree),
-            |swept| {
+            move |swept| {
                 if let Ok(swept) = swept {
                     if swept.again {
-                        crate::device_local::sweep_again_in(shale_fsio::STRANDED_MIN_AGE + std::time::Duration::from_secs(5));
+                        retry.schedule(Instant::now() + shale_fsio::STRANDED_MIN_AGE + Duration::from_secs(5));
                     }
                     crate::device_local::tell(swept.told);
                 }
@@ -1873,6 +1875,7 @@ impl ShaleApp {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
         let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
+        self.sweep_retry = Default::default();
         self.start_sweep(root);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);

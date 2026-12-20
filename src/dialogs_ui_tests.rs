@@ -870,7 +870,7 @@ fn nav_028_event_dialog_shows_a_running_save_in_the_footer_and_stays_open_until_
 fn nav_028_feed_accounts_keep_sign_in_and_close_in_view_in_a_short_window() {
     let mut p = P::new("footer-social", &[]);
     p.app.open_social_accounts();
-    footer_in_a_short_window(&mut p, 300.0, "social-accounts", "Shale only asks for permission to read. The code or token is not kept; the access token goes to your system keyring.", &["Sign in", "Close"]);
+    footer_in_a_short_window(&mut p, 300.0, "social-accounts", crate::social::mastodon::SCOPE_NOTICE, &["Sign in", "Close"]);
     // a real click on the footer's Sign in checks the input and says what is missing, in the footer
     p.click(Show::Modals, "Sign in");
     let Some(d) = p.app.modal.as_ref().and_then(Modal::as_social) else { panic!("the dialog closed") };

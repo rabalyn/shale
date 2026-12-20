@@ -6,7 +6,7 @@ Format: [ADR-0001](../decisions/0001-spec-driven-development.md). Issue: #397.
 The rules are JOB-003 to JOB-040 in [engineering.md](engineering.md#background-jobs-job): every action that
 loads or runs longer than a moment is a task of the busy registry (`busy::Busy`), shows a spinner and
 what happens, cannot be started twice, offers Cancel where the work can stop (or Close for a dialog
-whose work goes on), and shows in the indicator at the top right of the editor pane while it runs.
+whose work goes on), and shows in the indicator at the top right of the editor pane, below its tab bar (JOB-042), while it runs.
 This page lists every such action as of 2026-11-22: where it runs today, whether the work can stop,
 what the window shows today, and where it stands on the registry. Rows marked *planned* are the
 work of the follow-up issues of #397 (JOB-009); JOB-010 says which dialogs show Close and which Cancel.

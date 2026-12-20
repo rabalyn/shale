@@ -14,18 +14,25 @@ pub fn clean_name(n: &str) -> String {
 }
 
 /// `"Müller, Hans" <h@x.de>, info@y.de, Team <t@z>` → [(name, email)].
+/// An unquoted name can also contain a comma before its given name and address (PPL-058).
 pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
     let mut parts = Vec::new();
     let mut cur = String::new();
     let (mut quoted, mut angle) = (false, false);
-    for c in list.chars() {
+    for (i, c) in list.char_indices() {
         match c {
             '"' => quoted = !quoted,
             '<' => angle = true,
             '>' => angle = false,
             ',' | ';' if !quoted && !angle => {
-                parts.push(std::mem::take(&mut cur));
-                continue;
+                let in_name = c == ','
+                    && !cur.trim().is_empty()
+                    && !cur.contains(['@', '<', '"'])
+                    && list[i + 1..].split([',', ';']).next().and_then(|next| next.split_once('<')).is_some_and(|(name, _)| !name.trim().is_empty() && !name.contains(['@', '"']));
+                if !in_name {
+                    parts.push(std::mem::take(&mut cur));
+                    continue;
+                }
             }
             _ => {}
         }
@@ -65,4 +72,26 @@ pub fn emails_in(text: &str) -> Vec<String> {
         })
         .map(|w| w.to_lowercase())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ppl_058_a_comma_in_an_unquoted_display_name_does_not_separate_two_entries() {
+        let person = |name: &str, email: &str| (name.to_owned(), email.to_owned());
+        assert_eq!(parse_addresses("Müller, Hans <h@x.org>"), vec![person("Hans Müller", "h@x.org")]);
+        assert_eq!(parse_addresses("a@x.org, b@y.org"), vec![person("A", "a@x.org"), person("B", "b@y.org")]);
+        assert_eq!(parse_addresses("a@x.org,b@y.org ,"), vec![person("A", "a@x.org"), person("B", "b@y.org")]);
+        assert_eq!(parse_addresses("a@x.org; b@y.org"), vec![person("A", "a@x.org"), person("B", "b@y.org")]);
+        assert_eq!(parse_addresses("a@x.org, Mustermann, Max <m@x.org>, \"Roe, Jane\" <j@x.org>"), vec![person("A", "a@x.org"), person("Max Mustermann", "m@x.org"), person("Jane Roe", "j@x.org")]);
+        assert_eq!(parse_addresses("Mustermann, Max <m@x.org>, a@x.org"), vec![person("Max Mustermann", "m@x.org"), person("A", "a@x.org")]);
+        assert_eq!(parse_addresses("Ada; Bob <b@y.org>"), vec![person("Ada", ""), person("Bob", "b@y.org")]);
+        assert_eq!(parse_addresses("Ada, \"Bob Roe\" <b@y.org>"), vec![person("Ada", ""), person("Bob Roe", "b@y.org")]);
+        assert_eq!(parse_addresses("Ada, <b@y.org>"), vec![person("Ada", ""), person("B", "b@y.org")]);
+        assert_eq!(parse_addresses("Ada, Bob"), vec![person("Ada", ""), person("Bob", "")]);
+        assert!(parse_addresses("").is_empty());
+        assert!(parse_addresses(" , ; ").is_empty());
+    }
 }

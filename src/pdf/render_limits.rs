@@ -56,7 +56,12 @@ pub struct Limiter {
 }
 
 /// A place in a [`Limiter`]; dropping it frees the place.
-pub struct Slot<'a>(&'a Limiter);
+pub struct Slot<'a> {
+    limiter: &'a Limiter,
+    // Test accounting follows the thread that acquired the slot.
+    #[cfg(test)]
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
 
 impl Limiter {
     pub const fn new(max: usize) -> Limiter {
@@ -82,7 +87,13 @@ impl Limiter {
     fn take(&self, running: &mut usize) -> Slot<'_> {
         *running += 1;
         self.peak.fetch_max(*running, Ordering::Relaxed);
-        Slot(self)
+        #[cfg(test)]
+        HELD_HERE.with(|h| h.set(h.get() + 1));
+        Slot {
+            limiter: self,
+            #[cfg(test)]
+            _thread: std::marker::PhantomData,
+        }
     }
 
     /// How many places are held now.
@@ -98,10 +109,25 @@ impl Limiter {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the places this thread holds (a slot is a local of the render that took it, so it is given back on the same thread).
+    static HELD_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: how many places of any limiter this thread holds now. Unlike [`Limiter::running`] of the process-wide
+/// [`documents`] it is not changed by the renders of other tests that run beside it (DEV-130).
+#[cfg(test)]
+pub fn held_here() -> usize {
+    HELD_HERE.with(std::cell::Cell::get)
+}
+
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        *self.0.running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.0.freed.notify_one();
+        #[cfg(test)]
+        HELD_HERE.with(|h| h.set(h.get() - 1));
+        *self.limiter.running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.limiter.freed.notify_one();
     }
 }
 

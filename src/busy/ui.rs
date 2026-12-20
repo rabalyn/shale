@@ -7,7 +7,7 @@ use crate::theme;
 use eframe::egui::{self, Align2, Area, Frame, Id, Margin, Order, Pos2, Response, Sense, Ui, Vec2, Widget};
 use std::time::Duration;
 
-/// How far the indicator sits from the right and the top edge of the pane: in the row of the tabs, clear of the content.
+/// How far the indicator sits from the right edge and below the top edge of the pane's body (the gap under the tab bar and the header, JOB-042).
 const INDENT: Vec2 = Vec2::new(-12.0, 5.0);
 
 /// The widget, off while any task of `keys` runs; hovering it then says what runs. Every button
@@ -58,7 +58,7 @@ pub fn summary(tasks: &[TaskInfo]) -> String {
 }
 
 /// The indicator of work in the background, drawn with its top right corner at `top_right` (the
-/// top right of the editor pane) plus a small indent: a spinner and the text of the task, or the
+/// top right of the editor pane's body, just below its tab bar and header) plus a small indent, which is the gap below them: a spinner and the text of the task, or the
 /// number of tasks. Hovering it, or a click that pins it open, lists the tasks with how long they
 /// run and Cancel where the work can stop. Nothing is drawn while nothing runs (JOB-007).
 pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {

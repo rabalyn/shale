@@ -723,7 +723,7 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     assert_eq!(e.media, other.media);
 }
 
-// spec: SITE-036, SEC-040
+// spec: SITE-036, SITE-096, SITE-106, SEC-040
 #[test]
 fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_says_so() {
     let f = Fixture::with("s040", "\"all_notes\": true", &[("N.md", "![[@Media/a/pic.png|200]] ![](<FILE_LINK>)\n")]);

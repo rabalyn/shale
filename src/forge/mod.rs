@@ -300,6 +300,14 @@ pub enum StateFilter {
     All,
 }
 
+/// How several checked labels are joined: an item shows when it has at least one of them (`Or`, the default) or all of them (`And`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum LabelJoin {
+    #[default]
+    Or,
+    And,
+}
+
 /// The filter chips and the server's search text of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Filter {
@@ -309,6 +317,8 @@ pub struct Filter {
     pub assigned: bool,
     pub review: bool,
     pub labels: Vec<String>,
+    /// How `labels` are joined (FRG-133).
+    pub label_join: LabelJoin,
     /// What the server searches for (asked with Enter in the filter box).
     pub query: String,
 }
@@ -406,6 +416,8 @@ pub enum ForgeUpdate {
         items: Vec<Item>,
         next_page: Option<u32>,
         total: Option<u64>,
+        /// The forge could not filter the list itself: pages may be short and the count is not exact (FRG-141, FRG-142).
+        approximate: bool,
         stale: bool,
         fetched: i64,
     },

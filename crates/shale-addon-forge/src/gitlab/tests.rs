@@ -12,7 +12,7 @@ use crate::testkit::{record, START_MS};
 use serde_json::json;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeReposAnswer, HttpRequest, HttpResponse};
+use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeReposAnswer, Header, HttpRequest, HttpResponse};
 use std::sync::Arc;
 
 const ACCOUNT: &str = "gl";
@@ -219,7 +219,8 @@ fn frg_172_a_list_sends_per_page_follows_x_next_page_and_reports_x_total() {
 fn frg_178_the_list_filters_go_to_gitlabs_own_parameters_and_a_merge_request_list_sends_no_review_filter() {
     let b = bench();
     let mut issues = list_params(REPO, ForgeItemKind::Issue, 1);
-    issues.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
+    issues.filter =
+        ForgeListFilter { branch: None, state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], label_join: ForgeLabelJoin::And, query: "tok\u{7}en ".into() };
     let _ = Gitlab.list(&b.cx(), &issues, None);
     let mut pulls = list_params(REPO, ForgeItemKind::Pull, 1);
     pulls.filter = ForgeListFilter { state: ForgeStateFilter::All, assigned: true, review_requested: true, ..ForgeListFilter::default() };
@@ -502,4 +503,80 @@ fn frg_245_commit_history_uses_the_selected_gitlab_ref_on_later_pages() {
     p.filter.branch = Some("release/v2".into());
     Gitlab.list(&b.cx(), &p, None).unwrap();
     assert!(b.fake.requests()[0].ends_with("/repository/commits?per_page=30&page=2&ref_name=release%2Fv2"));
+}
+
+// spec: FRG-142
+#[test]
+fn frg_142_any_label_merges_sorted_queries_across_pages_without_skipping_or_repeating_matches() {
+    let b = bench();
+    let item = |n: u32, labels: &[&str]| json!({"iid": n, "title": format!("Issue {n}"), "state": "opened", "labels": labels, "updated_at": format!("2026-12-01T10:00:{n:02}Z"), "author": {"username": "ada"}});
+    let target = |label: &str, page| format!("/projects/labowner%2Fforge-lab/issues?state=opened&per_page=2&page={page}&order_by=updated_at&sort=desc&with_labels_details=true&labels={label}");
+    let both = &["bug", "ui"];
+    for (label, page, rows) in [
+        ("bug", 1, json!([item(9, both), item(7, both)])),
+        ("bug", 2, json!([item(5, &["bug"]), item(4, &["bug"])])),
+        ("bug", 3, json!([])),
+        ("ui", 1, json!([item(9, both), item(8, &["ui"])])),
+        ("ui", 2, json!([item(7, both), item(6, &["ui"])])),
+        ("ui", 3, json!([])),
+    ] {
+        b.fake.answer(&target(label, page), &rows.to_string());
+    }
+    let mut p = list_params(REPO, ForgeItemKind::Issue, 1);
+    p.per_page = 2;
+    p.filter.labels = vec!["bug".into(), "ui".into()];
+    for (page, ids, next_page) in [(1, ["9", "8"], Some(2)), (2, ["7", "6"], Some(3)), (3, ["5", "4"], None)] {
+        p.page = page;
+        let answer = fresh(Gitlab.list(&b.cx(), &p, None).unwrap()).answer;
+        assert_eq!(answer.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ids);
+        assert_eq!((answer.next_page, answer.total, answer.approximate), (next_page, None, true));
+        answer.validate().unwrap();
+        if page == 1 {
+            assert_eq!(b.fake.requests(), [format!("GET {}", target("bug", 1)), format!("GET {}", target("ui", 1)), format!("GET {}", target("ui", 2))]);
+        }
+    }
+}
+
+// spec: FRG-142
+#[test]
+fn frg_142_any_label_stops_a_stream_on_a_repeated_or_empty_page() {
+    let b = bench();
+    let item = |n: u32, title: &str| json!({"iid": n, "title": title, "state": "opened", "labels": ["bug"], "updated_at": format!("2026-12-01T10:00:{n:02}Z")});
+    let target = |label: &str, page| format!("/projects/labowner%2Fforge-lab/issues?state=opened&per_page=2&page={page}&order_by=updated_at&sort=desc&with_labels_details=true&labels={label}");
+    b.fake.answer(&target("bug", 1), &json!([item(9, "First"), item(8, "Second")]).to_string());
+    b.fake.answer(&target("bug", 2), &json!([item(9, "Changed title"), item(8, "Second")]).to_string());
+    b.fake.answer_with_headers(&target("ui", 1), "[]", vec![Header { name: "X-Next-Page".into(), value: "2".into() }]);
+    // End the fake query if the client follows either misleading next page.
+    b.fake.answer(&target("bug", 3), "[]");
+    b.fake.answer(&target("ui", 2), "[]");
+
+    let mut p = list_params(REPO, ForgeItemKind::Issue, 1);
+    p.per_page = 2;
+    p.filter.labels = vec!["bug".into(), "ui".into()];
+    let answer = fresh(Gitlab.list(&b.cx(), &p, None).unwrap()).answer;
+    assert_eq!(answer.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["9", "8"]);
+    assert_eq!(answer.next_page, None);
+    assert_eq!(b.fake.requests(), [format!("GET {}", target("bug", 1)), format!("GET {}", target("ui", 1)), format!("GET {}", target("bug", 2))]);
+}
+
+// spec: FRG-142
+#[test]
+fn frg_142_all_labels_and_one_label_use_gitlabs_native_labels_parameter() {
+    let b = bench();
+    let base = "/projects/labowner%2Fforge-lab/issues?state=opened&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true";
+    let target = format!("{base}&labels=bug%2Cui");
+    let row = json!({"iid": 4, "title": "Both labels", "state": "opened", "labels": ["bug", "ui"]});
+    b.fake.answer(&target, &json!([row]).to_string());
+    let mut p = list_params(REPO, ForgeItemKind::Issue, 1);
+    p.filter.labels = vec!["bug".into(), "ui".into()];
+    p.filter.label_join = ForgeLabelJoin::And;
+    let answer = fresh(Gitlab.list(&b.cx(), &p, None).unwrap()).answer;
+    assert_eq!(answer.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["4"]);
+    assert!(!answer.approximate);
+    assert_eq!(b.fake.requests(), [format!("GET {target}")]);
+    p.filter.labels.pop();
+    p.filter.label_join = ForgeLabelJoin::Or;
+    let answer = fresh(Gitlab.list(&b.cx(), &p, None).unwrap()).answer;
+    assert!(!answer.approximate);
+    assert_eq!(b.fake.requests()[1], format!("GET {base}&labels=bug"));
 }

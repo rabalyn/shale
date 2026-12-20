@@ -148,6 +148,17 @@ pub enum ForgeStateFilter {
     Unknown,
 }
 
+/// How several checked labels are joined: an item shows when it has at least one of them (`or`, the default) or all of them (`and`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeLabelJoin {
+    #[default]
+    Or,
+    And,
+    #[serde(other)]
+    Unknown,
+}
+
 /// What narrows a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeListFilter {
@@ -166,6 +177,9 @@ pub struct ForgeListFilter {
     pub review_requested: bool,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// How `labels` are joined; `or` when left out.
+    #[serde(default)]
+    pub label_join: ForgeLabelJoin,
     /// Free text, searched on the forge.
     #[serde(default)]
     pub query: String,
@@ -178,6 +192,9 @@ impl ForgeListFilter {
         }
         if self.state == ForgeStateFilter::Unknown {
             return Err(fail("forge.filter.state", "is a state this side does not know"));
+        }
+        if self.label_join == ForgeLabelJoin::Unknown {
+            return Err(fail("forge.filter.label_join", "is a join this side does not know"));
         }
         check_len("forge.filter.labels", self.labels.len(), MAX_FORGE_LABELS)?;
         self.labels.iter().try_for_each(|l| check_forge_line("forge.filter.labels", l, MAX_FORGE_LABEL, false))?;
@@ -216,6 +233,9 @@ pub struct ForgeListAnswer {
     /// RFC 3339: when the data came from the forge.
     #[serde(default)]
     pub fetched_at: String,
+    /// The forge could not filter this list itself (a label join it lacks, FRG-141, FRG-142): the add-on did it, so a page may be short and `total` is not exact.
+    #[serde(default)]
+    pub approximate: bool,
 }
 
 /// The params of `forge/item`.
