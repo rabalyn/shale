@@ -28,9 +28,10 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The notes of the archive that a folder holds on disk (not in the index of the window): each file that says it is a chat note.
+/// The notes of the archive that a folder holds on disk (not in the index of the window): each file whose front matter says it is a chat note (a note of the guide that
+/// names the type in its text is none).
 fn on_disk(root: &Path) -> Vec<PathBuf> {
-    walk(root).into_iter().filter(|p| p.extension().is_some_and(|e| e == "md") && std::fs::read_to_string(p).is_ok_and(|t| t.contains("type: chat-"))).collect()
+    walk(root).into_iter().filter(|p| p.extension().is_some_and(|e| e == "md") && std::fs::read_to_string(p).is_ok_and(|t| crate::note_types::type_value(&t).is_some_and(|ty| ty.starts_with("chat-")))).collect()
 }
 
 fn root_of(s: &Setup) -> PathBuf {
@@ -59,7 +60,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     crate::known_vaults::canonical(a) == crate::known_vaults::canonical(b)
 }
 
-// spec: CHAT-580, PERF-027
+// spec: CHAT-580, CHAT-411, PERF-027
 #[test]
 fn chat_580_a_click_while_the_tree_is_held_does_not_wait_and_is_saved_in_the_first_frame_after_the_release() {
     let mut s = setup("chat-wait-held");
@@ -207,7 +208,7 @@ fn chat_403_a_thread_that_does_not_come_in_30_seconds_ends_the_request_with_word
     assert!(s.app.chat.archive.pending.is_empty() && s.app.toasts.iter().any(|(m, _)| m.contains("did not load in time")), "{:?}", s.app.toasts);
 }
 
-// spec: CHAT-581
+// spec: CHAT-581, VAULT-036
 #[test]
 fn chat_581_closing_the_vault_with_a_waiting_save_waits_for_it_and_the_note_is_in_the_old_vault() {
     let mut s = setup("chat-leave-close");
@@ -344,16 +345,19 @@ fn chat_581_a_save_that_failed_while_the_leave_waited_keeps_the_vault_and_30_sec
 }
 
 /// One pass of the window as eframe makes it (`logic`, then the frame), with a close request when `close`: the commands it sent.
-fn pass(hl: &Headless, s: &mut Setup, events: Vec<Event>, close: bool) -> Vec<ViewportCommand> {
-    let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 900.0))), events, ..Default::default() };
+fn pass(hl: &mut Headless, s: &mut Setup, events: Vec<Event>, close: bool) -> Vec<ViewportCommand> {
+    // (the time of egui comes from the window of the test, so that it never goes back between a pass and the frames that the test runs)
+    let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 900.0))), time: Some(hl.next_time()), events, ..Default::default() };
     if close {
         raw.viewports.entry(raw.viewport_id).or_default().events.push(egui::ViewportEvent::Close);
     }
     let app = &mut s.app;
-    let out = hl.ctx().run_ui(raw, |ui| {
+    let mut out = hl.ctx().run_ui(raw, |ui| {
         eframe::App::logic(app, ui.ctx(), &mut eframe::Frame::_new_kittest());
         app.run_frame(ui);
     });
+    // (nothing paints the frame: its texture changes are dropped, as `Headless::frame` does)
+    out.textures_delta.clear();
     out.viewport_output.into_values().flat_map(|v| v.commands).collect()
 }
 
@@ -382,7 +386,7 @@ fn close_setup(tag: &str) -> (Headless, Setup, crate::git::TreeGuard, Request) {
 fn chat_581_a_close_with_a_waiting_save_asks_the_one_question_puts_nothing_into_the_recovery_folder_and_closes_by_itself_when_it_is_written() {
     let (mut hl, mut s, held, _req) = close_setup("chat-close-wait");
     let before = rescued(&s);
-    let first = pass(&hl, &mut s, vec![], true);
+    let first = pass(&mut hl, &mut s, vec![], true);
     // the break: take the step "the chat saves that wait" out of `keep_texts` and the window closes with the save waiting
     assert!(first.contains(&ViewportCommand::CancelClose) && !first.contains(&ViewportCommand::Close), "{first:?}");
     let list = listed(&s.app.close_hold);
@@ -396,23 +400,23 @@ fn chat_581_a_close_with_a_waiting_save_asks_the_one_question_puts_nothing_into_
     assert!(hl.try_label(&mut s.app, &tr("close-hold-wait-title")).is_some(), "the question says that it waits");
     // the sync is done: the save is written and the window closes, with no answer
     drop(held);
-    let after: Vec<ViewportCommand> = (0..4).flat_map(|_| pass(&hl, &mut s, vec![], false)).collect();
+    let after: Vec<ViewportCommand> = (0..4).flat_map(|_| pass(&mut hl, &mut s, vec![], false)).collect();
     // the break: take the `archive_follow_question` call out of `close_hold_step` and the question stays with a save that is done
     assert!(after.contains(&ViewportCommand::Close) && !s.app.close_hold.asking(), "{after:?}");
     assert_eq!(on_disk(&root_of(&s)).len(), 1);
-    assert!(!pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose), "the close goes on");
+    assert!(!pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose), "the close goes on");
     assert!(new_rescued(&s, &before).is_empty());
 }
 
 // spec: CHAT-581, DATA-037, DATA-011
 #[test]
 fn chat_581_a_save_that_fails_at_a_close_is_rescued_and_one_that_cannot_be_rescued_stays_in_the_question_until_try_again_works() {
-    let (hl, mut s, held, _req) = close_setup("chat-close-failed");
+    let (mut hl, mut s, held, _req) = close_setup("chat-close-failed");
     let before = rescued(&s);
     s.app.cfg.chat_archive_folder = "../outside".into();
     drop(held);
     // the write fails for good: its messages are kept in the recovery folder, so nothing is asked, as for any text
-    assert!(!pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(!pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     // the break: end the request in `archive_write_one` for every `Run` and the messages are in no place
     assert!(new_rescued(&s, &before).iter().any(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("Back from lunch"))));
     assert!(s.app.chat.archive.pending.is_empty());
@@ -425,17 +429,17 @@ fn chat_581_a_save_that_fails_at_a_close_is_rescued_and_one_that_cannot_be_rescu
     let second = s.one("Release plan");
     s.app.archive_request(second);
     drop(held);
-    assert!(pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     let list = listed(&s.app.close_hold);
     assert!(list.len() == 1 && !list[0].waits && list[0].why.contains("not usable") && list[0].bytes.is_some(), "{list:?}");
     s.app.cfg.chat_archive_folder = "Chat".into();
     for _ in 0..3 {
-        assert!(!pass(&hl, &mut s, vec![], false).contains(&ViewportCommand::Close));
+        assert!(!pass(&mut hl, &mut s, vec![], false).contains(&ViewportCommand::Close));
     }
     // the break: take the `stuck` test out of `tries` and a save that failed is tried in every frame of the question
     assert!(s.app.chat.archive.pending.len() == 1 && on_disk(&root_of(&s)).is_empty(), "only Try again tries it");
     // Try again (Enter), now with a folder that works
-    let again: Vec<ViewportCommand> = [vec![enter()], vec![]].into_iter().flat_map(|e| pass(&hl, &mut s, e, false)).collect();
+    let again: Vec<ViewportCommand> = [vec![enter()], vec![]].into_iter().flat_map(|e| pass(&mut hl, &mut s, e, false)).collect();
     assert!(again.contains(&ViewportCommand::Close), "{again:?}");
     assert_eq!(on_disk(&root_of(&s)).len(), 1, "written into the vault");
     s.app.recovery.root = good;
@@ -446,12 +450,12 @@ fn chat_581_a_save_that_fails_at_a_close_is_rescued_and_one_that_cannot_be_rescu
 fn chat_581_close_without_them_asks_once_more_and_then_the_save_is_written_nowhere_also_when_the_lock_comes() {
     let (mut hl, mut s, held, _req) = close_setup("chat-close-without");
     let before = rescued(&s);
-    assert!(pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     assert!(!press(&mut hl, &mut s, &tr("close-hold-without")).contains(&ViewportCommand::Close));
     assert!(confirming(&s.app.close_hold), "the second question names what is lost");
     assert!(press(&mut hl, &mut s, &tr("close-hold-without")).contains(&ViewportCommand::Close));
     drop(held);
-    assert!(!pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose), "nothing asks again");
+    assert!(!pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose), "nothing asks again");
     // the break: take the `given_up` partition out of `archive_run_as` and the free lock writes what the person gave up
     assert!(on_disk(&root_of(&s)).is_empty() && !s.app.archive_needs_wait());
     s.app.end_program(super::program_end::Leave::Closed);
@@ -463,36 +467,36 @@ fn chat_581_close_without_them_asks_once_more_and_then_the_save_is_written_nowhe
 #[test]
 fn chat_581_a_save_that_was_given_up_is_made_after_all_when_the_chat_s_question_keeps_the_window() {
     let (mut hl, mut s, held, _req) = close_setup("chat-close-kept");
-    assert!(pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     press(&mut hl, &mut s, &tr("close-hold-without"));
     press(&mut hl, &mut s, &tr("close-hold-without"));
     // the chat asks next about its held messages, and the answer is Cancel: the window stays
     s.app.chat.quit = Quit::Asking;
-    pass(&hl, &mut s, vec![], false);
+    pass(&mut hl, &mut s, vec![], false);
     s.app.chat.quit = Quit::No;
-    pass(&hl, &mut s, vec![], false);
+    pass(&mut hl, &mut s, vec![], false);
     // the break: clear `pending` at the "Close without them" of `close_hold_act` and the save is gone although the window stayed
     assert_eq!(s.app.chat.archive.pending.len(), 1, "it waits on");
     drop(held);
-    pass(&hl, &mut s, vec![], false);
+    pass(&mut hl, &mut s, vec![], false);
     assert!(s.app.chat.archive.pending.is_empty() && on_disk(&root_of(&s)).len() == 1);
 }
 
 // spec: CHAT-581, DATA-037
 #[test]
 fn chat_581_a_save_whose_copy_the_person_made_holds_no_close_and_is_not_rescued_a_second_time() {
-    let (hl, mut s, held, _req) = close_setup("chat-close-copy");
+    let (mut hl, mut s, held, _req) = close_setup("chat-close-copy");
     let before = rescued(&s);
-    assert!(pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     let unkept = listed(&s.app.close_hold).remove(0);
     // "Save a copy elsewhere..." wrote it (`close_hold_copy`)
     let place = test_dir::TestDir::new("chat-close-copy-place");
     std::fs::write(place.join("copy.md"), unkept.bytes.as_deref().unwrap()).unwrap();
     s.app.close_hold.placed.remember(&unkept.id, place.join("copy.md"));
     let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
-    pass(&hl, &mut s, vec![esc], false);
+    pass(&mut hl, &mut s, vec![esc], false);
     // the break: take the `archive_is_placed` test out of `archive_keep` and the question comes back after every copy
-    assert!(!pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(!pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     assert!(!s.app.archive_needs_wait(), "the end does not wait for the lock for it");
     s.app.program_end.source = Box::leak(Box::new(crate::session_end::State::new()));
     s.app.program_end.deadline = Duration::ZERO;
@@ -648,10 +652,10 @@ fn chat_581_a_message_deleted_while_the_save_waited_is_not_in_the_recovery_folde
 // spec: CHAT-581, DATA-037, CHAT-509
 #[test]
 fn chat_581_a_save_that_waits_when_send_now_closes_the_window_holds_it_with_the_one_question() {
-    let (hl, mut s, held, _req) = close_setup("chat-leaving-wait");
+    let (mut hl, mut s, held, _req) = close_setup("chat-leaving-wait");
     // "Send now" was chosen and the messages are stored (the deadline is past): the chat sends `Close`, and it comes back as a request
     s.app.chat.quit = Quit::Leaving(0.0);
-    assert!(pass(&hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
+    assert!(pass(&mut hl, &mut s, vec![], true).contains(&ViewportCommand::CancelClose));
     // the break: take the `answer_quit` out of `close_hold_begin` and the chat sends `Close` in every frame under the question
     assert!(s.app.close_hold.asking() && s.app.chat.quit == Quit::No, "one question, and the chat is not leaving any more");
     assert_eq!(s.app.chat.archive.pending.len(), 1);
