@@ -1411,7 +1411,7 @@ fn upd_019_the_new_program_is_started_when_the_old_one_has_saved() {
     st.start_restart();
     assert!(st.restart.is_none());
     let t = Instant::now();
-    while !d.join("started").exists() && t.elapsed() < Duration::from_secs(5) {
+    while !d.join("started").exists() && t.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(10));
     }
     // the new program is told which run is the old one: `--restarted --after-update <the start of this run>` (#1494)

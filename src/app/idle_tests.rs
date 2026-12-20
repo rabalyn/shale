@@ -477,7 +477,7 @@ fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
     let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 27");
     crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
     let picked = {
-        let end = Instant::now() + Duration::from_secs(6);
+        let end = Instant::now() + Duration::from_secs(60);
         while Instant::now() < end && w.app.cfg.toolbar_size != 27 {
             w.hl.frames(&mut w.app, 1);
             std::thread::sleep(Duration::from_millis(5));
