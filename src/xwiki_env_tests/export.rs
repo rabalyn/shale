@@ -430,7 +430,9 @@ fn xwiki_191_a_picture_that_a_private_note_links_is_kept_on_the_page_said_and_no
     let o = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&o, "changed"), Rig::count(&o, "attachments deleted"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (1, 0, 0, 0), "{}", o.text);
     assert_eq!(attachment_status(&page, "a.png"), 200, "the file is not deleted");
-    assert!(o.text.contains("Pics.md: a.png is not sent: a private note links it") && o.text.contains("kept: the note still shows this file"), "{}", o.text);
+    // the host says why the file is not sent among the warnings of the run (ADDON-044), the helper says in its report that the old copy is kept (XWIKI-191)
+    assert!(o.warnings.iter().any(|w| w == "Pics.md: a.png is not sent: a private note links it"), "{:?}", o.warnings);
+    assert!(o.text.contains("kept: the note still shows this file"), "{}", o.text);
     assert!(!o.text.contains("deleted the attachment a.png"), "{}", o.text);
     // the next push sends nothing, deletes nothing and says it again
     let again = rig.publish(&[]).unwrap();
