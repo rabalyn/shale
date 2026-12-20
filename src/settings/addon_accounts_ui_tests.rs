@@ -260,16 +260,20 @@ fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example
     // the check runs in the background and says what the add-on found
     w.click("Check the account");
     crate::ui_test_support::poll_until("the check", || w.shows("Check the account: Signed in as Julia Agent (julia), roles: Agent."));
+    // the next click comes when no job of the form is left: a click on a button of a form that is still working is not taken
+    w.hl.settle(&mut w.app);
     assert!(w.shows("The token may read tickets (ticket.agent)."), "{:?}", w.hl.text);
     let seen = script.seen("invoke");
     assert_eq!((seen.len(), seen[0]["action"].as_str(), seen[0]["account"].as_str()), (1, Some("check"), Some("acct")), "{seen:?}");
     // an example goes into the list, one more each time, and no example twice
     w.click("Add an example");
     crate::ui_test_support::poll_until("the first example", || w.rows_of_queries() == 1);
+    w.hl.settle(&mut w.app);
     assert_eq!(w.app.addons_app.form().unwrap().account.values["queries"][0], json!({"name": "By tag", "text": "tags:vpn"}));
     assert!(w.shows("Add an example: Added the example “By tag” to the list."), "{:?}", w.hl.text);
     w.click("Add an example");
     crate::ui_test_support::poll_until("the second example", || w.rows_of_queries() == 2);
+    w.hl.settle(&mut w.app);
     w.click("Add an example");
     crate::ui_test_support::poll_until("all examples are in", || w.shows("All the examples are in the list already."));
     assert_eq!(w.rows_of_queries(), 2);
