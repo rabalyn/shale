@@ -254,10 +254,13 @@ fn the_extension_decides_in_any_case_and_a_link_without_the_bang_is_no_player() 
 fn without_a_cover_a_tile_shows_the_file_name() {
     let mut fx = Fx::new("tile", "![[tone.wav]]\n\n![[tone-cover.flac]]\n", &["tone.wav", "tone-cover.flac"]);
     fx.reading(true);
-    std::thread::sleep(Duration::from_millis(300));
-    fx.hl.frames(&mut fx.app, 3);
     // (the file list in the side panel names the files too: count only the note's column)
     let count = |fx: &Fx, name: &str| fx.hl.text.iter().filter(|(t, p)| t == name && p.x > 300.0).count();
+    // the cover is read on a thread: frames until it is known (the tile of its file shows no name any more), not a fixed wait
+    crate::ui_test_support::poll_until("the cover of tone-cover.flac is known", || {
+        fx.hl.frame(&mut fx.app, vec![]);
+        count(&fx, "tone-cover.flac") == 1
+    });
     assert_eq!(count(&fx, "tone.wav"), 2, "the name in the title and on the neutral tile");
     assert_eq!(count(&fx, "tone-cover.flac"), 1, "with a cover only in the title");
 }
