@@ -6,7 +6,8 @@ use crate::mail::Mail;
 use crate::own::blocks::{CLOSE, OPEN};
 
 fn options() -> Options {
-    Options { folder: PathBuf::new(), addons_folder: "addons".into(), mail_free: "Mails".into(), people_dir: "Adressbuch".into(), ..Default::default() }
+    // a test runs on no window's thread: it reads the files it may link (IMP-101)
+    Options { folder: PathBuf::new(), addons_folder: "addons".into(), mail_free: "Mails".into(), people_dir: "Adressbuch".into(), reuse: crate::media::dedup::Reuse::Read, ..Default::default() }
 }
 
 fn mail(id: &str, text: &str) -> Item {

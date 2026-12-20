@@ -93,7 +93,7 @@ fn imp_100_the_file_moved_to_shared_is_in_the_hash_index_at_once() {
     put(&d, PERSON, format!("[[{FILE}]]\n").as_bytes());
     let to = move_it(&d).unwrap();
     // an import of the same bytes finds the file in the shared folder and writes nothing
-    let stored = crate::media::dedup::store(&d, &big, || panic!("the vault holds these bytes already")).unwrap();
+    let stored = crate::media::dedup::store(&d, &big, &crate::media::dedup::Reuse::Read, || panic!("the vault holds these bytes already")).unwrap();
     assert_eq!(stored, crate::media::dedup::Stored::Reused(to));
     assert!(crate::media::dedup::file_in(&d).is_file(), "the index was flushed");
 }

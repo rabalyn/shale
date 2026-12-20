@@ -13,7 +13,8 @@ fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
 }
 
 fn options(free: &str) -> Options {
-    Options { addons_folder: "addons".into(), mail_free: free.into(), social_free: free.into(), keep_original: true, ..Default::default() }
+    // a test runs on no window's thread: it reads the files it may link (IMP-101)
+    Options { addons_folder: "addons".into(), mail_free: free.into(), social_free: free.into(), keep_original: true, reuse: crate::media::dedup::Reuse::Read, ..Default::default() }
 }
 
 /// The sample mail of 2026-11-13 with its attachments ticked.
@@ -444,6 +445,62 @@ fn imp_104_a_file_of_the_import_dialog_that_the_vault_holds_is_linked_with_its_n
     assert!(files.is_empty(), "{files:?}");
     assert_eq!(reused.len(), 1);
     assert!(reused[0].link.ends_with("|Bericht Q4.pdf]]") && reused[0].link.starts_with("[[z_media/"), "{}", reused[0].link);
+}
+
+/// A vault that holds `data` below `z_media` (listed in the index) and a file with the same bytes outside it, the one to import.
+fn vault_with_copy(tag: &str, data: &[u8]) -> (Vault, test_dir::TestDir, test_dir::TestDir, PathBuf) {
+    let (v, d) = vault(tag);
+    let src = test_dir::TestDir::new(&format!("import-held-{tag}-src"));
+    let old = PathBuf::from("z_media/2026/11/261101_old.pdf");
+    std::fs::create_dir_all(v.root.join("z_media/2026/11")).unwrap();
+    std::fs::write(v.root.join(&old), data).unwrap();
+    crate::media::dedup::record(&v.root, &old);
+    let pdf = src.join("Bericht Q4.pdf");
+    std::fs::write(&pdf, data).unwrap();
+    (v, d, src, pdf)
+}
+
+/// Import `pdf` with `reuse` as the window does, and check that this thread read no candidate (IMP-101).
+fn import_pdf_without_reading(v: &mut Vault, pdf: &Path, reuse: crate::media::dedup::Reuse) -> Imported {
+    let (items, _) = items_from_paths(&[pdf.to_path_buf()]);
+    crate::media::dedup::hooks::reset();
+    let done = import(v, &items, &Options { reuse, ..options("") });
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    assert_eq!(crate::media::dedup::hooks::read_so_far(), (0, 0), "no candidate is read on this thread");
+    done
+}
+
+// spec: IMP-101, IMP-102, IMP-104
+#[test]
+fn imp_101_an_import_with_no_proof_writes_its_own_file_and_one_with_a_proof_links_it_only_while_the_file_has_not_changed() {
+    use crate::media::dedup::{check_held, Reuse, Wanted};
+    let data = big_bytes(4);
+    // no Held: nothing of the vault is read or linked, the file is the import's own
+    let (mut v, _d, _src, pdf) = vault_with_copy("held-never", &data);
+    // the break: in `dedup::find` look the candidate up with `index::lookup` also for `Reuse::Never` (as `Reuse::Read`): the old file is read here and linked
+    let never = import_pdf_without_reading(&mut v, &pdf, Reuse::Never);
+    assert!(never.reused.is_empty() && never.files.len() == 1, "{:?} {:?}", never.reused, never.files);
+    // a proof of a worker: linked, still nothing read here
+    let (mut v, _d, _src, pdf) = vault_with_copy("held-linked", &data);
+    let held = check_held(&v.root, vec![Wanted::File(pdf.clone())], &crate::busy::Cancel::default(), &|_| {}).unwrap();
+    let linked = import_pdf_without_reading(&mut v, &pdf, Reuse::Held(held));
+    assert!(linked.files.is_empty() && linked.reused.len() == 1, "{:?} {:?}", linked.reused, linked.files);
+    assert!(linked.reused[0].link.contains("261101_old.pdf|Bericht Q4.pdf]]"), "{}", linked.reused[0].link);
+    // the file was changed since the proof (other bytes, same size, another time): the import writes its own file
+    let (mut v, _d, _src, pdf) = vault_with_copy("held-changed", &data);
+    let held = check_held(&v.root, vec![Wanted::File(pdf.clone())], &crate::busy::Cancel::default(), &|_| {}).unwrap();
+    let old = v.root.join("z_media/2026/11/261101_old.pdf");
+    std::fs::write(&old, big_bytes(5)).unwrap();
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+    // the break: in `Held::link` skip the comparison of the stamp: the changed file is linked
+    let changed = import_pdf_without_reading(&mut v, &pdf, Reuse::Held(held));
+    assert!(changed.reused.is_empty() && changed.files.len() == 1, "{:?} {:?}", changed.reused, changed.files);
+    // the source changed since the proof: its bytes are not what was proved, so its own file is written
+    let (mut v, _d, _src, pdf) = vault_with_copy("held-source", &data);
+    let held = check_held(&v.root, vec![Wanted::File(pdf.clone())], &crate::busy::Cancel::default(), &|_| {}).unwrap();
+    std::fs::write(&pdf, big_bytes(6)).unwrap();
+    let other = import_pdf_without_reading(&mut v, &pdf, Reuse::Held(held));
+    assert!(other.reused.is_empty() && other.files.len() == 1, "{:?} {:?}", other.reused, other.files);
 }
 
 // ----- a file of an item that is imported again, saved by another program meanwhile (DATA-032, ADDON-012, #1433) -----

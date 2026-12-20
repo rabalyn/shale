@@ -5,6 +5,7 @@ use crate::busy::{self, Busy, Key};
 use crate::clickable::ComboBoxPointer;
 use crate::i18n::tr;
 use crate::import::{self, docx, Item, Source};
+use crate::media::dedup::{Held, Reuse};
 use crate::media::intake::Choice;
 use crate::source_folders::Source as Addon;
 use crate::theme;
@@ -14,6 +15,9 @@ use std::sync::Arc;
 
 /// The conversion of the Word files with pandoc, as a task of the busy registry (JOB-020).
 pub const IMPORT_CONVERT: Key = Key::new("import-convert");
+
+/// The look for the files in the vault that this import may link, as a task of the busy registry (JOB-020, IMP-101).
+pub const IMPORT_PROVE: Key = Key::new("import-prove");
 
 /// The result of pandoc for the item at this place of the list.
 pub type Converted = (usize, Result<Arc<docx::Prepared>, String>);
@@ -43,6 +47,11 @@ pub struct ImportDialog {
     /// pandoc runs for the Word files that are going on in a job, a task of the registry (IMP-035,
     /// JOB-020); letting go of the dialog stops it (JOB-010)
     pub converting: Option<busy::Job<Vec<Converted>>>,
+    /// the job that reads the files of the vault this import may link (IMP-101, #1531): the import on the window's thread
+    /// reads no file of the vault, it links what this job proved; letting go of the dialog stops it (JOB-010)
+    pub proving: Option<busy::Job<Option<Held>>>,
+    /// what the job came to, until the import is done: what it proved, or no reuse at all when it failed or had nothing to look for
+    pub proved: Option<Reuse>,
     busy: Busy,
     /// a note to add links to the new notes to (where it was dropped / the open note)
     pub link_into: Option<PathBuf>,
@@ -94,6 +103,8 @@ impl ImportDialog {
             skip_signatures: true,
             leave_out_quoted: false,
             converting: None,
+            proving: None,
+            proved: None,
             busy: Busy::default(),
             link_into,
             link_on,
@@ -195,6 +206,58 @@ impl ImportDialog {
         true
     }
 
+    /// Start what the import waits for before it writes anything: pandoc for the Word files (IMP-035), then the look for the files of the vault the items
+    /// may link (IMP-101). `Ok(true)`: a job runs, and the dialog calls the import again when it is done; `Ok(false)`: nothing to wait for. An error
+    /// when a conversion of another dialog still runs (JOB-005) and nothing starts.
+    pub fn start_jobs(&mut self, root: PathBuf) -> Result<bool, String> {
+        if self.converting.is_some() || self.start_conversion(root.clone())? {
+            return Ok(true);
+        }
+        Ok(self.start_proof(root))
+    }
+
+    /// Start the look for the files of the vault that the ticked items may link, in a task of the registry with Cancel (IMP-101, JOB-020). The
+    /// import links a file only after it was read, and reading takes time (a slow mount), so it is done here and never on the window's thread. True:
+    /// the job runs and the import waits for it. False: nothing to wait for, `proved` says what the import may link (nothing, when the index lists
+    /// no candidate of a size it would write, or when the task could not start: the import then writes its own files).
+    pub fn start_proof(&mut self, root: PathBuf) -> bool {
+        if self.proved.is_some() || self.proving.is_some() {
+            return self.proving.is_some();
+        }
+        let wanted = import::reuse::wanted(&self.items, &root);
+        let Some(mut task) = (!wanted.is_empty()).then(|| self.busy.begin(IMPORT_PROVE, tr("import-prove-task"))).flatten() else {
+            self.proved = Some(Reuse::Never);
+            return false;
+        };
+        let (cancel, labels, total) = (task.cancellable(), task.labeller(), wanted.len());
+        self.proving = Some(task.run(move || crate::media::dedup::check_held(&root, wanted, &cancel, &|n| labels.step(&format!("{n} of {total}"))), || {}));
+        true
+    }
+
+    /// Take the result of the look when the job has ended. True: the import goes on, with what was proved, or without any reuse when the job
+    /// failed (it never makes the import fail). A job that was cancelled in the list of tasks ends the import: the dialog says so, nothing is imported.
+    pub fn poll_proof(&mut self) -> bool {
+        let Some(job) = &self.proving else { return false };
+        let Ok(done) = job.try_recv() else { return false };
+        self.proving = None;
+        match done {
+            Ok(Some(held)) => self.proved = Some(Reuse::Held(held)),
+            Ok(None) => {
+                self.error = Some(tr("import-prove-cancelled"));
+                return false;
+            }
+            Err(_) => self.proved = Some(Reuse::Never),
+        }
+        true
+    }
+
+    /// Take the result of a job that has ended: true when the import goes on (the Word files are converted, or the look in the vault is done).
+    pub fn poll_jobs(&mut self) -> bool {
+        let converted = self.poll_conversion();
+        let proved = self.poll_proof();
+        converted || proved
+    }
+
     /// Forget the results of pandoc, so that the next Import runs it again (after a failure).
     pub fn forget_conversions(&mut self) {
         for it in &mut self.items {
@@ -233,6 +296,9 @@ impl ImportDialog {
 impl Drop for ImportDialog {
     fn drop(&mut self) {
         if let Some(job) = &self.converting {
+            job.cancel();
+        }
+        if let Some(job) = &self.proving {
             job.cancel();
         }
     }
@@ -536,13 +602,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     if d.items.iter().any(|i| matches!(i.source, Source::Docx { pandoc: Some(_), .. })) {
         rec("keep-docx".into(), crate::clickable::pointer(ui.checkbox(&mut d.keep_docx, "Keep the original .docx"))).on_hover_text("Copies each Word file into its import folder and names it in the note's properties");
     }
-    if d.converting.is_some() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            ui.label(muted("Converting the Word files with pandoc… Cancel stops it."));
-        });
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-    }
+    working_notice(ui, d);
     let included = || d.items.iter().filter(|i| i.include);
     let media = included().filter(|i| matches!(i.source, Source::Media { .. })).count();
     if included().any(|i| i.outside_media(&d.root)) {
@@ -572,6 +632,23 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     action
 }
 
+/// What the dialog says while a job runs before the import: the Word files are converted (IMP-035), or the files of the vault the import may link are
+/// read (IMP-101); Import is off meanwhile and Cancel stops the job.
+fn working_notice(ui: &mut Ui, d: &ImportDialog) {
+    let words = if d.converting.is_some() {
+        "Converting the Word files with pandoc… Cancel stops it.".to_string()
+    } else if d.proving.is_some() {
+        tr("import-prove-running")
+    } else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(14.0));
+        ui.label(egui::RichText::new(words).size(12.0).color(theme::palette().muted));
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+}
+
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
 pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)], links: &crate::link_row::Links) -> Option<ImportAction> {
@@ -586,7 +663,7 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, O
     };
     ui.horizontal(|ui| {
         let label = if n == 1 { "Import 1 item".to_string() } else { format!("Import {n} items") };
-        if rec("import", ui.add_enabled(n > 0 && d.converting.is_none(), egui::Button::new(egui::RichText::new(label).strong()))).clicked() {
+        if rec("import", ui.add_enabled(n > 0 && d.converting.is_none() && d.proving.is_none(), egui::Button::new(egui::RichText::new(label).strong()))).clicked() {
             action = Some(ImportAction::Import);
         }
         if rec("cancel", ui.button("Cancel")).clicked() {
@@ -661,7 +738,8 @@ mod tests {
     #[test]
     fn a_file_from_outside_has_a_copy_or_link_choice_and_two_or_more_have_one_for_all() {
         use crate::import::MediaData;
-        use crate::media::intake::Choice;
+        use crate::media::dedup::{Held, Reuse};
+use crate::media::intake::Choice;
         use crate::media::Kind;
         let base = test_dir::TestDir::new("dialog-outside");
         let (vault, out) = (base.join("vault"), base.join("outside"));

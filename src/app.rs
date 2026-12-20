@@ -280,6 +280,8 @@ mod dms_upload;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
+mod drops_prove_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod engine_check;
 mod events;

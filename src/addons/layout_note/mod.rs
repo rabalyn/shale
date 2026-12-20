@@ -50,6 +50,8 @@ mod merge_tests;
 mod owned_tests;
 #[cfg(test)]
 mod rewrite_tests;
+#[cfg(test)]
+mod reuse_tests;
 #[cfg(all(test, unix))]
 mod write_race_tests;
 #[cfg(test)]

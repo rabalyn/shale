@@ -365,6 +365,7 @@ impl ShaleApp {
                     other_books: self.vdata.settings.book_folders(),
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
+                    ..Default::default()
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
@@ -387,18 +388,17 @@ impl ShaleApp {
                     self.history_before_overwrite(p);
                 }
                 let Some(v) = &mut self.vault else { return true };
-                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and
-                // the dialog calls this again when it is done
-                if d.converting.is_none() {
-                    match d.start_conversion(v.root.clone()) {
-                        Ok(true) => return false,
-                        Ok(false) => {}
-                        Err(e) => {
-                            d.error = Some(e);
-                            return false;
-                        }
+                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and the files of the vault the import may link are read in
+                // another (IMP-101), never on this thread; the dialog calls this again when they are done
+                match d.start_jobs(v.root.clone()) {
+                    Ok(true) => return false,
+                    Ok(false) => {}
+                    Err(e) => {
+                        d.error = Some(e);
+                        return false;
                     }
                 }
+                let opts = import::Options { reuse: d.proved.take().unwrap_or_default(), ..opts };
                 let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
                 // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {

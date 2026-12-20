@@ -15,6 +15,7 @@ use super::parse::Existing;
 use super::scalar::identity_text;
 use crate::addons::layout::Month;
 use crate::git::TreeGuard;
+use crate::media::dedup::Reuse;
 use shale_source_protocol::{LayoutProposal, NoteLayout};
 use std::path::{Path, PathBuf};
 
@@ -216,13 +217,16 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
         let found = locate(layout, ctx, index, &job.identity)?;
         refuse_failed(ctx, root, &found)?;
         let p = prepare(&job, found)?;
+        // what the files may link in the vault is read here too, outside the lock (IMP-101, #1531): under it a file is only linked after one `stat`
+        let mut reuse = Reuse::Never;
         if !p.plan.frozen {
             let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
             files::fetch(ctx.fetch, &target, proposal, &p.plan.fetch, &mut got)?;
+            reuse = files::prove(&target, proposal, &p.plan.fetch, &got);
         }
         // the lock: the note is read again and planned on what it holds now
         let guard = (ctx.hold)()?;
-        if let Attempt::Done(w) = commit(&guard, &job, index, &got)? {
+        if let Attempt::Done(w) = commit(&guard, &job, index, &got, &reuse)? {
             return Ok(w);
         }
     }
@@ -245,7 +249,7 @@ fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<c
 
 /// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
 /// write the note.
-fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
+fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: &Reuse) -> Result<Attempt, String> {
     let Job { root, ctx, proposal, .. } = *job;
     let layout = ctx.layout;
     let found = locate(layout, ctx, index, &job.identity)?;
@@ -258,7 +262,7 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
         return Ok(Attempt::Done(Written { path, change: if p.plan.foreign { Change::Foreign } else { Change::Frozen }, conflicts: 0, files_skipped: 0, text: None }));
     }
     let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
-    let done = match files::place(&target, proposal, &p.plan.fetch, got)? {
+    let done = match files::place(&target, proposal, &p.plan.fetch, got, reuse)? {
         Placed::Done(d) => d,
         Placed::Missing => return Ok(Attempt::Again),
     };
