@@ -220,9 +220,9 @@ pub struct KnownSource {
     max: usize,
 }
 
-/// The limit of the tests that set one for a thread ([`KnownSource::limit_on_this_thread`]).
 #[cfg(test)]
 thread_local! {
+    /// The limit of the tests that set one for a thread ([`KnownSource::limit_on_this_thread`]).
     static TEST_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 

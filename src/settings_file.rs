@@ -225,9 +225,9 @@ pub(crate) fn save_settings(cfg: &mut Config, leaving: &mut Leaving, out: &mut c
     saved
 }
 
-/// Tests: how many deletions of keyring entries this thread's saves have started (a deletion runs on a job; that none was started is told without waiting).
 #[cfg(test)]
 thread_local! {
+    /// Tests: how many deletions of keyring entries this thread's saves have started (a deletion runs on a job; that none was started is told without waiting).
     static DELETIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

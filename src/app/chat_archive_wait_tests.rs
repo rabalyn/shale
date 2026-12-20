@@ -110,7 +110,7 @@ fn change_message(s: &mut Setup, id: &str, f: impl Fn(&mut crate::chat::EventIte
     for item in &mut tl.items {
         if let TimelineItem::Event(e) = item {
             if e.event_id == id {
-                f(&mut **e);
+                f(e);
             }
         }
     }
