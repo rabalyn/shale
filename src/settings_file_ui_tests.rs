@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A window on the user guide whose settings are saved to a file of this test.
 struct W {

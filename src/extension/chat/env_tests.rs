@@ -400,6 +400,8 @@ struct Watch {
 impl Watch {
     fn take(&mut self, update: ChatUpdate) {
         match update {
+            ChatUpdate::Earlier(inner) | ChatUpdate::Unanswered(inner) => self.take(*inner),
+            ChatUpdate::Identified { update, .. } => self.take(*update),
             ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
             ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
             ChatUpdate::ArchiveEvents { events, failed, .. } => self.answers.push((events, failed)),
@@ -426,6 +428,7 @@ impl Watch {
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
+            ChatUpdate::ConnectionOver { .. } | ChatUpdate::StoredIds { .. } => {}
         }
     }
 

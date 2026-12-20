@@ -998,7 +998,9 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
 
 #[cfg(test)]
 mod tests {
+    use super::start_of;
     use super::{icon, parse_args, parse_size, window, Cli, Parsed, MIN_WINDOW};
+    use crate::instance;
     use eframe::egui;
     use std::path::PathBuf;
 

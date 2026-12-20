@@ -108,7 +108,7 @@ fn a_pause_saves_once_and_there_is_no_second_save_without_a_change() {
 fn every_kind_of_change_counts_for_the_limit_and_not_only_keys() {
     let _held = HeldClock::new();
     let (mut v, cfg, ob, _root) = view("limit-kinds");
-    let att = |n: &str| compose::Att { name: n.into(), mime: "text/plain".into(), data: Arc::new(n.as_bytes().to_vec()), file: String::new() };
+    let att = |n: &str| compose::Att { name: n.into(), mime: "text/plain".into(), data: Arc::new(n.as_bytes().to_vec()), file: String::new(), choice: None };
     let changes: Vec<Box<dyn Fn(&mut MailView)>> = vec![
         Box::new(|v| {
             let c = v.compose.as_mut().unwrap();

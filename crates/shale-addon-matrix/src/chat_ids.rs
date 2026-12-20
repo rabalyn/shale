@@ -25,7 +25,7 @@ pub(crate) trait Kv: Send + Sync {
     fn set(&self, key: &[u8], value: Vec<u8>) -> impl Future<Output = Result<(), String>> + Send;
 }
 
-impl Kv for matrix_sdk::DynStateStore {
+impl<'a> Kv for dyn matrix_sdk::StateStore<Error = matrix_sdk::StoreError> + 'a {
     async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
         matrix_sdk::StateStore::get_custom_value(self, key).await.map_err(|e| e.to_string())
     }
@@ -129,6 +129,7 @@ impl IdBook {
     }
 
     /// Which of `ask` are stored. A store that cannot be read is an **error**, not an empty list: the host then asks again (an empty list would say "not stored").
+    #[cfg(test)]
     pub(crate) async fn known<K: Kv + ?Sized>(&self, kv: &K, ask: &[String]) -> Result<Vec<String>, String> {
         let _held = self.lock.lock().await;
         let list = Self::read(kv).await?;

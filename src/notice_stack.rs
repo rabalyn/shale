@@ -81,7 +81,7 @@ mod tests {
         let mut rects = vec![];
         for t in 0..3 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(1000.0, 700.0))), time: Some(f64::from(t) * 0.1), ..Default::default() };
-            ctx.run_ui(raw, |ui| {
+            let _ = ctx.run_ui(raw, |ui| {
                 rects.clear();
                 for (i, words) in heights.iter().enumerate() {
                     rects.push(notice(ui.ctx(), &format!("n{i}"), if i == 1 { Look::Plain } else { Look::Error }, |ui| {

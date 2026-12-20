@@ -310,7 +310,7 @@ fn crash_006_a_discarded_pass_of_the_first_frame_does_not_count_as_a_frame_that_
         time += 0.05;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 700.0))), time: Some(time), ..Default::default() };
         let mut runs = 0;
-        ctx.run_ui(raw, |ui| {
+        let _ = ctx.run_ui(raw, |ui| {
             runs += 1;
             window.show(ui);
             if discard && runs == 1 {

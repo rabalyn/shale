@@ -36,7 +36,8 @@ fn type_in_box(app: &mut ShaleApp, text: &str) {
 /// The text of the live element "s5" in the file at `path`.
 fn s5_in(path: &Path) -> Option<String> {
     let scene = Scene::from_file_text(path, &crate::fsutil::read_to_string(path).unwrap()).unwrap();
-    scene.live().find(|e| e.id == "s5").and_then(|e| e.text.clone())
+    let text = scene.live().find(|e| e.id == "s5").and_then(|e| e.text.clone());
+    text
 }
 
 fn s5_on_disk(d: &Path) -> Option<String> {

@@ -4,7 +4,9 @@ use super::*;
 use crate::chat::composer::edit::EditOf;
 use crate::chat::composer::reply::ReplyOf;
 use crate::chat::composer::BoxRef;
-use crate::chat::undelivered::{Entry, Undelivered};
+use crate::chat::undelivered::Entry;
+#[cfg(test)]
+use crate::chat::undelivered::Undelivered;
 
 /// The sentence that says a message may have been sent after all and what to do (the notice of the start, and the words of a request that the add-on did not answer, #1541).
 pub(super) const MAY_HAVE_BEEN_SENT: &str = "It may have been sent after all: look in the room first, and send it only if it is not there.";

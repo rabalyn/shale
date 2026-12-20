@@ -751,6 +751,7 @@ impl Watch {
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
             ChatUpdate::Outcome { update, .. } => self.take(*update),
+            ChatUpdate::Stored { .. } => {}
         }
     }
 

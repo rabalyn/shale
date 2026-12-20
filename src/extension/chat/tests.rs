@@ -1315,7 +1315,8 @@ fn crash_012_a_command_that_panics_still_ends_with_an_answer_and_the_next_comman
     let rig = Rig::new("chat-panics");
     let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
     let said = crate::job_failure::Job::ChatAccounts.sentence();
-    let mut state = SignInState { target: "@ada:example.org".into(), ..Default::default() };
+    let mut state = SignInState::default();
+    state.target = "@ada:example.org".into();
     for command in [AccountCommand::SignIn, AccountCommand::Restore, AccountCommand::SignOut, AccountCommand::ForgetLocally] {
         match command {
             AccountCommand::SignIn => assert!(state.start().is_some() && state.running()),
