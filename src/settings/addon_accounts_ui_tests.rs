@@ -115,6 +115,9 @@ fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_
     assert!(w.app.addons_app.form().is_none());
     // remove: the account and its secret go, nothing else
     let id = account.id.clone();
+    // (the secret goes after a save that holds the accounts without this one in the settings file, CFG-096, #1547: from here on this window keeps a settings file of its own)
+    let _settings = crate::config::testing::TestConfig::new("addon-accounts-remove");
+    w.app.config_kept = true;
     w.click("Remove");
     assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
     assert!(w.shows("No Paper account yet."));

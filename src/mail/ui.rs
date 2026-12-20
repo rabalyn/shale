@@ -2079,7 +2079,8 @@ impl MailView {
         self.spawn(move || crate::secrets::set_mail_secret(&id, crate::secrets::MailSecret::Password, password.expose()), move |r| Event::Secret { account: id2, stored: r.unwrap_or(false) });
     }
 
-    /// An account was removed: its secrets go, its syncs stop; its mail files stay (MAIL-043).
+    /// An account was removed: its syncs stop and what the window holds of it goes; its mail files stay (MAIL-043). Its keyring entries do **not** go here: the window notes them
+    /// (`Leaving::note_mail`, `ShaleApp::forget_removed`) and they go once the settings file holds the list without the account (CFG-096, #1547).
     pub fn forget_account(&mut self, account: &str) {
         self.session_pw.remove(account);
         self.signins.remove(account);
@@ -2096,15 +2097,6 @@ impl MailView {
             self.cursor = None;
             self.open = None;
         }
-        let id = account.to_string();
-        crate::jobs::run(
-            move || {
-                crate::secrets::clear_mail_secret(&id, crate::secrets::MailSecret::Password);
-                crate::secrets::clear_mail_secret(&id, crate::secrets::MailSecret::RefreshToken);
-                crate::secrets::clear_mail_secret(&id, crate::secrets::MailSecret::ClientSecret);
-            },
-            |_| {},
-        );
     }
 
     /// Ask for the password of an account (once at a time).

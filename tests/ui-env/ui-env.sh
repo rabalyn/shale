@@ -12,10 +12,25 @@
 #       --mount SRC:DST[:ro]     one more mount (never the home folder, a dot folder of it, or a system folder)
 #       --env NAME=VALUE         one more environment variable; `SHALE_UI_NO_GIT=1` is no variable: it runs on a computer without git
 #                                (an empty file that cannot be run is mounted over /usr/bin/git and /usr/bin/git-lfs, DEV-108)
+#       --profile DIR            keep the profile (HOME and the XDG folders) in DIR on disk instead of the 1 GB memory disk (DEV-206): DIR
+#                                must be empty or hold the marker `.shale-ui-env-profile` of an earlier run with --profile (it is then
+#                                reused: accounts and caches stay); never the home folder, a dot folder of it or a system folder
 #       --config FILE            put FILE as the settings file (config.toml) of the fresh profile, and tell the run to keep it (DEV-101)
+#       --secrets FILE           put the entries of FILE into the pretend keyring of the fresh profile before the program starts
+#                                (`application|server|user|value` per line, tests/ui-env/seed-secrets, DEV-222)
+#       --name NAME              the container's name (default shale-ui-run-<pid>); only `shale-ui-run-mem-<letters, digits, ->` (the memory harness, DEV-208)
+#       --label KEY=VALUE        a label of the container (the memory harness finds its own containers by it); repeatable
+#       --stack-project S=PROJECT  attach the copy of stack S that has this compose project (`shale-<S>-mem-<name>`, DEV-208); default: the stack's own project
+#       --stack-dir S=DIR        matrix and feeds: the folder of that copy, whose `certs/` hold the CA (DEV-208); default: the stack's own folder
+#       --memory SIZE            cap the container's memory at SIZE (a number and m or g: 4g, 8192m) with the same amount of memory plus swap, so there is no swap; only with a
+#                                `shale-ui-run-mem-` name (the memory harness, DEV-215); the tmpfs of /tmp (512 MB) and the X server count against it
+#       --cpuset-cpus LIST       run the container on these processors only (an affinity, `0,2,4,6` or `0-3`: digits, commas and dashes), not a share of processor time; only with a
+#                                `shale-ui-run-mem-` name (the memory harness, DEV-218)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
 #   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container
+#   ui-env.sh stacks                print the names of the stacks that `--stacks` and `attach` know
+#   ui-env.sh image-tag             print the tag of the image (builds nothing: `podman image exists` says whether it is there)
 #   ui-env.sh down                  remove what this script made (the network, its containers); stacks stay up
 #
 # Environment: SHALE_UI_ENV_PODMAN (the engine, default podman), SHALE_UI_ENV_DRY_RUN=1 (`run` prints the engine command, one argument per
@@ -26,12 +41,24 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 engine=${SHALE_UI_ENV_PODMAN:-podman}
 NET="shale-ui-net"
+# TEST-NET-2 (RFC 5737): addresses nobody on the internet has. Shale loads pictures and videos of posts only from public addresses
+# (SEC-050), and a private subnet, podman's default, would refuse every picture of the feeds stack (DEV-179)
+SUBNET="198.51.100.0/24"
 PROBE="shale-ui-probe"
 PROBE_IMAGE=docker.io/library/alpine:3.24.2
 dry=${SHALE_UI_ENV_DRY_RUN:-}
+PROFILE_MARKER=".shale-ui-env-profile"
+profile_dir="" # --profile: a folder on disk for /profile (run_container)
+run_name="shale-ui-run-$$" # --name (DEV-208)
+labels=()                  # --label
+memory_cap=""              # --memory (DEV-215)
+cpuset=""                  # --cpuset-cpus (DEV-218)
+declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
+# the stacks `stack_info` knows (DEV-085, DEV-222)
+STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -44,16 +71,35 @@ base_arg() {
 # the image's tag is made from the Containerfile, the files it copies and the base, so a change of either builds a new image
 image_tag() {
     local sum
-    sum=$( (cat "$here/Containerfile" "$here/secret-tool"; base_arg) | sha256sum | cut -c1-12)
+    sum=$( (cat "$here/Containerfile" "$here/secret-tool" "$here/seed-secrets"; base_arg) | sha256sum | cut -c1-12)
     echo "localhost/shale-ui-env:$sum"
 }
 
 # stack name -> "<compose project> <service of the container that holds the network> <host names...> <ca file>"
+# with the project of --stack-project and the CA of --stack-dir instead of the defaults (DEV-208)
 stack_info() {
+    local info
+    info=$(stack_info_default "$1") || return 1
+    if [ -n "${proj_override[$1]:-}" ]; then info="${proj_override[$1]} ${info#* }"; fi
+    if [ -n "${dir_override[$1]:-}" ]; then info="${info% *} ${dir_override[$1]}/certs/ca.crt"; fi
+    echo "$info"
+}
+
+# the path of a file of the checkout (relative) or of a copy of a stack (absolute)
+abs_of() { case $1 in /*) echo "$1" ;; *) echo "$root/$1" ;; esac; }
+
+stack_info_default() {
     case $1 in
         mail) echo "shale-mail-env oauth dovecot mailpit oauth tests/mail-env/certs/ca.crt" ;;
         caldav) echo "shale-caldav-env radicale radicale tests/caldav-env/certs/ca.crt" ;;
         forgejo) echo "shale-forgejo-env forgejo forgejo tests/forgejo-env/certs/ca.crt" ;;
+        # plain http on the stack's own port, no certificate (DEV-222): the programs take http:// for localhost only, see stack_forward
+        paperless) echo "shale-paperless-env paperless paperless -" ;;
+        zammad) echo "shale-zammad-env zammad-nginx zammad -" ;;
+        xwiki) echo "shale-xwiki-env xwiki xwiki -" ;;
+        matrix) echo "shale-matrix-env synapse matrix.shale.test tests/matrix-env/certs/ca.crt" ;;
+        # plc.directory and video.bsky.app are fixed in the program's code: on this network they are the stack's stand-in (DEV-181)
+        feeds) echo "shale-feeds-env front social.shale.test bsky.shale.test plc.directory video.bsky.app tests/feeds-env/data/certs/ca.crt" ;;
         *) return 1 ;;
     esac
 }
@@ -65,10 +111,26 @@ stack_info() {
 stack_forward() {
     case $1 in
         mail) echo "18080=oauth:18080" ;;
+        # the same for the stacks that speak plain http (DEV-222): the port the host publishes (18100, 18095, 18190) is the address of the
+        # stack in its own tests and in the recipes of the guide, and the clients take plain http:// for localhost only
+        paperless) echo "18100=paperless:8000" ;;
+        zammad) echo "18095=zammad:8080" ;;
+        xwiki) echo "18190=xwiki:8080" ;;
         *) echo "" ;;
     esac
 }
 
+# stack name -> read-only files of the stack that the fence needs at a fixed place, "<path in the checkout>:<path in the container>" words
+# (DEV-177). matrix: the sign-in opens a browser and the fence has none, so the stack's pretend browser is `xdg-open`; and the helper of the
+# Matrix add-on gets no SSL_CERT_FILE (its environment is cleared), so the stack's CA takes the place of the system's bundle.
+stack_files() {
+    case $1 in
+        matrix) echo "tests/matrix-env/pretend-browser.sh:/usr/local/bin/xdg-open ${dir_override[matrix]:-tests/matrix-env}/certs/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt" ;;
+        *) echo "" ;;
+    esac
+}
+
+net_subnet() { "$engine" network inspect "$NET" --format '{{range .Subnets}}{{.Subnet}}{{end}}'; }
 net_exists() { "$engine" network exists "$NET" 2>/dev/null; }
 
 # the stacks' lock (DEV-034): the network and the attachments are shared state of the machine
@@ -83,8 +145,14 @@ unlock() { exec 7>&-; }
 
 net_up() {
     lock
+    # a network of an older version of this script has another subnet: made again when nothing is on it
+    if net_exists && [ "$(net_subnet)" != "$SUBNET" ]; then
+        [ -z "$("$engine" ps -a --filter "network=$NET" --format '{{.Names}}')" ] ||
+            die "the network $NET has an old subnet and containers on it: run '$0 net down' when no UI test or recording runs, then again"
+        "$engine" network rm "$NET" >/dev/null 7>&-
+    fi
     if ! net_exists; then
-        "$engine" network create --internal "$NET" >/dev/null 7>&-
+        "$engine" network create --internal --subnet "$SUBNET" "$NET" >/dev/null 7>&-
         echo "network $NET created (internal: no route out)" >&2
     fi
     unlock
@@ -122,7 +190,7 @@ build_image() {
 
 attach_one() {
     local stack=$1 info project service ca names=() container
-    info=$(stack_info "$stack") || die "unknown stack '$stack' (known: mail caldav forgejo)"
+    info=$(stack_info "$stack") || die "unknown stack '$stack' (known: $STACKS)"
     read -ra words <<< "$info"
     project=${words[0]}
     service=${words[1]}
@@ -187,14 +255,25 @@ run_container() {
         if [ "$a" = "--" ] && [ "$part" = e ]; then part=c; continue; fi
         case $part in m) mounts+=("$a") ;; e) envs+=("$a") ;; c) cmd+=("$a") ;; esac
     done
+    # the profile: a memory disk made for the run (default), or the folder of --profile, bind-mounted (DEV-206)
+    # shellcheck disable=SC2054 # the commas are in the mount options
+    local profile_args=(--tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U)
+    if [ -n "$profile_dir" ]; then profile_args=(-v "$profile_dir:/profile:rw"); fi
+    local label_args=() l
+    for l in "${labels[@]}"; do label_args+=(--label "$l"); done
+    # the memory cap (DEV-215): the same amount of memory + swap is no swap at all
+    local memory_args=()
+    if [ -n "$memory_cap" ]; then memory_args=(--memory "$memory_cap" --memory-swap "$memory_cap"); fi
+    # the processors (DEV-218): a cpuset is an affinity of every process of the container, whatever its own `taskset` says
+    if [ -n "$cpuset" ]; then memory_args+=(--cpuset-cpus "$cpuset"); fi
     # shellcheck disable=SC2054 # the commas are in the mount options
     local args=(run --rm --pull=never
-        --name "shale-ui-run-$$"
+        --name "$run_name"
         --network "$NET" --http-proxy=false
         --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
         --userns=keep-id
         --tmpfs /tmp:rw,mode=1777,size=512m
-        --tmpfs /profile:rw,mode=0700,size=1g,nosuid,nodev,U
+        "${profile_args[@]}" "${label_args[@]}" "${memory_args[@]}"
         --hostname shale-ui
         -v "$shale:/usr/local/bin/shale:ro"
         -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
@@ -202,7 +281,7 @@ run_container() {
         -e TMPDIR=/profile/tmp -e TZ=UTC -e USER=shale -e LOGNAME=shale
         "${mounts[@]}" "${envs[@]}")
     # shellcheck disable=SC2016 # expanded by the shell inside the container
-    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; for f in $UI_ENV_FORWARD; do command -v socat >/dev/null 2>&1 || exit 125; socat "TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr" "TCP:${f#*=}" & done; exec "$@"'
+    local setup='mkdir -p -m 0700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"; if [ -f /seed/config.toml ]; then mkdir -p -m 0700 "$XDG_CONFIG_HOME/shale" && cp /seed/config.toml "$XDG_CONFIG_HOME/shale/config.toml" && chmod 0600 "$XDG_CONFIG_HOME/shale/config.toml" || exit 125; fi; if [ -f /seed/secrets ]; then /usr/local/bin/seed-secrets /seed/secrets || exit 125; fi; for f in $UI_ENV_FORWARD; do command -v socat >/dev/null 2>&1 || exit 125; socat "TCP-LISTEN:${f%%=*},bind=127.0.0.1,fork,reuseaddr" "TCP:${f#*=}" & done; exec "$@"'
     local inner=("${cmd[@]}")
     if [ "$display" = yes ]; then
         inner=(xvfb-run -a -s "-screen 0 1920x1200x24" "${cmd[@]}")
@@ -217,8 +296,75 @@ run_container() {
 }
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
+# --profile DIR: the folder is made when it is missing (not in a dry run), must be empty or carry the marker of an earlier run, and is
+# marked; it passes the same refusals as any mount (deny_mount_source). Sets profile_dir.
+use_profile() {
+    local dir=$1 real
+    deny_mount_source "$dir"
+    real=$(realpath -m -- "$dir")
+    if [ -e "$real" ] && [ ! -d "$real" ]; then die "run: --profile $dir is not a folder"; fi
+    if [ -d "$real" ] && [ -n "$(ls -A -- "$real")" ] && [ ! -f "$real/$PROFILE_MARKER" ]; then
+        die "run: --profile $dir is not empty and has no $PROFILE_MARKER: it is not a profile of an earlier run, so it is not used"
+    fi
+    if [ -z "$dry" ]; then
+        mkdir -p -m 0700 -- "$real"
+        : > "$real/$PROFILE_MARKER"
+    fi
+    profile_dir=$real
+}
+
+# --name, --label, --stack-project and --stack-dir (DEV-208): what the memory harness needs to find and to attach its own copies; each refuses what is not ours
+use_name() {
+    case $1 in
+        shale-ui-run-mem-[a-z0-9]*) ;;
+        *) die "run: --name $1 must begin with shale-ui-run-mem-" ;;
+    esac
+    case $1 in *[!a-z0-9-]*) die "run: --name $1 may have lower case letters, digits and - only" ;; esac
+    run_name=$1
+}
+
+use_label() {
+    case $1 in
+        [a-z]*=[A-Za-z0-9]*) ;;
+        *) die "run: --label $1 is not KEY=VALUE" ;;
+    esac
+    case $1 in *[!A-Za-z0-9._=-]*) die "run: --label $1 may have letters, digits, . _ - and one = only" ;; esac
+    labels+=("$1")
+}
+
+# --memory SIZE (DEV-215): a plain size only (a number, then m or g: 4g, 8192m), and only for the memory harness's own containers
+use_memory() {
+    [[ $1 =~ ^[1-9][0-9]{0,6}[mg]$ ]] || die "run: --memory $1 is not a plain size (a number and m or g: 4g, 8192m)"
+    memory_cap=$1
+}
+
+# --cpuset-cpus LIST (DEV-218): digits, commas and dashes, and only for the memory harness's own containers
+use_cpuset() {
+    [[ $1 =~ ^[0-9]+([,-][0-9]+)*$ ]] || die "run: --cpuset-cpus $1 is not a list of processors (0,2,4,6 or 0-3)"
+    cpuset=$1
+}
+
+use_stack_project() {
+    local stack=${1%%=*} project=${1#*=}
+    stack_info_default "$stack" > /dev/null || die "run: --stack-project: unknown stack '$stack' (known: $STACKS)"
+    case $project in
+        "shale-$stack-mem-"[a-z0-9]*) ;;
+        *) die "run: --stack-project $stack=$project must begin with shale-$stack-mem- (a copy of ours; the normal stacks are never touched)" ;;
+    esac
+    case $project in *[!a-z0-9-]*) die "run: --stack-project $project may have lower case letters, digits and - only" ;; esac
+    proj_override[$stack]=$project
+}
+
+use_stack_dir() {
+    local stack=${1%%=*} dir=${1#*=}
+    case $stack in matrix | feeds) ;; *) die "run: --stack-dir is for matrix and feeds only" ;; esac
+    case $dir in /*) ;; *) die "run: --stack-dir $dir must be an absolute folder" ;; esac
+    deny_mount_source "$dir"
+    dir_override[$stack]=$(realpath -m -- "$dir")
+}
+
 do_run() {
-    local stacks="" vault="" out="" shale="" config="" display=yes no_git=no mounts=() envs=() s
+    local stacks="" vault="" out="" shale="" config="" secrets="" profile="" display=yes no_git=no mounts=() envs=() s
     while [ $# -gt 0 ]; do
         case $1 in
             --stacks) stacks=${2:?--stacks needs a value}; shift 2 ;;
@@ -233,6 +379,14 @@ do_run() {
                 shift 2
                 ;;
             --config) config=${2:?--config needs a file}; shift 2 ;;
+            --profile) profile=${2:?--profile needs a folder}; shift 2 ;;
+            --secrets) secrets=${2:?--secrets needs a file}; shift 2 ;;
+            --name) use_name "${2:?--name needs a name}"; shift 2 ;;
+            --label) use_label "${2:?--label needs KEY=VALUE}"; shift 2 ;;
+            --memory) use_memory "${2:?--memory needs a size}"; shift 2 ;;
+            --cpuset-cpus) use_cpuset "${2:?--cpuset-cpus needs a list}"; shift 2 ;;
+            --stack-project) use_stack_project "${2:?--stack-project needs STACK=PROJECT}"; shift 2 ;;
+            --stack-dir) use_stack_dir "${2:?--stack-dir needs STACK=DIR}"; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
             --no-display) display=no; shift ;;
             --) shift; break ;;
@@ -240,6 +394,7 @@ do_run() {
         esac
     done
     [ $# -gt 0 ] || die "run: nothing to run; give the arguments of shale after --"
+    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)"; [ -z "$cpuset" ] || die "run: --cpuset-cpus is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
     # a --mount source is the part before the first colon
     local m i=0
     while [ $i -lt ${#mounts[@]} ]; do
@@ -249,6 +404,7 @@ do_run() {
     done
     if [ -n "$vault" ]; then deny_mount_source "$vault"; mounts+=(-v "$(realpath -m -- "$vault"):/vault:rw"); fi
     if [ -n "$out" ]; then deny_mount_source "$out"; mounts+=(-v "$(realpath -m -- "$out"):/out:rw"); fi
+    if [ -n "$profile" ]; then use_profile "$profile"; fi
     if [ -n "$config" ]; then
         [ -f "$config" ] || die "run: --config $config is not a file"
         deny_mount_source "$config"
@@ -256,20 +412,31 @@ do_run() {
         mounts+=(-v "$(realpath -- "$config"):/seed/config.toml:ro")
         envs+=(-e SHALE_KEEP_CONFIG=1)
     fi
+    if [ -n "$secrets" ]; then
+        [ -f "$secrets" ] || die "run: --secrets $secrets is not a file"
+        deny_mount_source "$secrets"
+        # read-only at a fixed place; run_container's setup puts the entries into the pretend keyring of the profile (DEV-222)
+        mounts+=(-v "$(realpath -- "$secrets"):/seed/secrets:ro")
+    fi
     local forward=""
     if [ "$no_git" = yes ]; then
         # the file is there, so the program finds a `git` on PATH, and it cannot be run: "git: not found" (the image has git since #962)
         mounts+=(-v "$here/no-exec:/usr/bin/git:ro" -v "$here/no-exec:/usr/bin/git-lfs:ro")
     fi
     for s in $stacks; do
-        stack_info "$s" >/dev/null || die "unknown stack '$s' (known: mail caldav forgejo)"
+        stack_info "$s" >/dev/null || die "unknown stack '$s' (known: $STACKS)"
         forward="$forward $(stack_forward "$s")"
         local ca
         ca=$(stack_info "$s" | awk '{print $NF}')
         if [ "$ca" != - ]; then
-            [ -n "$dry" ] || [ -f "$root/$ca" ] || die "the $s stack has no certificates yet (start it first)"
-            mounts+=(-v "$root/$ca:/certs/$s/ca.crt:ro")
+            [ -n "$dry" ] || [ -f "$(abs_of "$ca")" ] || die "the $s stack has no certificates yet (start it first)"
+            mounts+=(-v "$(abs_of "$ca"):/certs/$s/ca.crt:ro")
         fi
+        local file
+        for file in $(stack_files "$s"); do
+            [ -n "$dry" ] || [ -f "$(abs_of "${file%%:*}")" ] || die "the $s stack has no ${file%%:*} yet (start it first)"
+            mounts+=(-v "$(abs_of "$file"):ro")
+        done
     done
     # shellcheck disable=SC2086 # the words, one space between them
     forward=$(echo $forward)
@@ -332,7 +499,7 @@ do_check() {
     fi
     # the host has no address on the network (a host service that listens everywhere cannot be reached through the gateway)
     local subnet
-    subnet=$("$engine" network inspect "$NET" --format '{{range .Subnets}}{{.Subnet}}{{end}}')
+    subnet=$(net_subnet)
     if command -v ip >/dev/null 2>&1 && [ -n "$subnet" ] && ip -4 -o addr | grep -q " ${subnet%.*}\."; then
         echo "FAIL: the host has an address on $subnet" >&2
         rc=1
@@ -370,6 +537,8 @@ case $verb in
         esac
         ;;
     image) build_image; image_tag ;;
+    stacks) echo "$STACKS" ;;
+    image-tag) image_tag ;;
     attach) [ $# -gt 0 ] || usage; attach "$@" ;;
     run) do_run "$@" ;;
     check) do_check ;;

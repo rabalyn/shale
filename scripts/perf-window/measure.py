@@ -431,6 +431,19 @@ def ppm_to_png(ppm, png):
     os.unlink(ppm)
 
 
+def xr_run(xrig, rig, pid, workdir, script_lines, tail, out, wait=60, focus=False, run=None):
+    """Run xrig on the window of `pid` in the rig's display with a script of lines (`<ms> K <keysym> <mods>`, `<ms> C <x> <y>`, ...); returns
+    (sends, damage, window). The memory harness (scripts/perf-memory, DEV-204) uses it too; it passes `run`, which starts xrig and registers
+    the process as its own (a stand-in for subprocess.run with the same arguments), so it is never taken for part of Shale."""
+    sp = os.path.join(workdir, out + ".script")
+    with open(sp, "w") as f:
+        f.write("\n".join(script_lines) + "\n")
+    lp = os.path.join(workdir, out + ".log")
+    cmd = [xrig, "-d", rig.display, "-p", str(pid), "-s", sp, "-o", lp, "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else [])
+    (run or subprocess.run)(cmd, check=True, env={**os.environ, **rig.x_env}, timeout=3600)
+    return parse_log(lp)
+
+
 class Run:
     """One start of the program and a list of phases measured in it."""
 
@@ -515,13 +528,7 @@ class Run:
 
     def xr(self, script_lines, tail, out, wait=60, focus=False):
         """Run xrig with a script; returns (sends, damage, window)."""
-        sp = os.path.join(self.workdir, out + ".script")
-        with open(sp, "w") as f:
-            f.write("\n".join(script_lines) + "\n")
-        lp = os.path.join(self.workdir, out + ".log")
-        cmd = [self.xrig, "-d", self.rig.display, "-p", str(self.pid), "-s", sp, "-o", lp, "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else [])
-        subprocess.run(cmd, check=True, env={**os.environ, **self.rig.x_env}, timeout=3600)
-        return parse_log(lp)
+        return xr_run(self.xrig, self.rig, self.pid, self.workdir, script_lines, tail, out, wait, focus)
 
     def settle(self, quiet_s=8, max_s=150, **_):
         """Wait until the start-up work is over: the CPU per second of the last `quiet_s` seconds is flat (no value above

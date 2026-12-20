@@ -119,6 +119,35 @@ pub fn show(path: &Path) -> String {
     crate::vault::rel_to_string(path)
 }
 
+/// The name for a person to read, and no two different names read alike (#1535, SYNC-091): an invalid byte is `\xE9` (its value in capitals), a backslash is `\\`,
+/// everything else as it is. So `caf\xe9.md` shows as `caf\xE9.md`, and a file really called `caf\xE9.md` shows as `caf\\xE9.md`. A system whose names are text has no
+/// invalid byte and no backslash in a name: there it is [`show`]. Never to be used to find a file again.
+pub fn show_exact(path: &Path) -> String {
+    if cfg!(unix) {
+        show_exact_bytes(&raw_bytes(path))
+    } else {
+        show(path)
+    }
+}
+
+/// [`show_exact`] of a name given as bytes (the function that is the same everywhere, so that it is tested everywhere).
+pub fn show_exact_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c == '\\' {
+                out.push_str("\\\\");
+            } else {
+                out.push(c);
+            }
+        }
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The first name of a NUL separated list that is not valid UTF-8, shown for a person.
 fn first_not_text(listing: &[u8]) -> Option<String> {
     listing.split(|b| *b == 0).filter(|s| !s.is_empty()).find(|s| std::str::from_utf8(s).is_err()).map(|s| String::from_utf8_lossy(s).into_owned())
@@ -202,6 +231,36 @@ mod tests {
         assert_eq!(meta, "100644 0123 2");
         assert_eq!(p.as_os_str().as_bytes(), b"dir/a\tb\xe9.md");
         assert!(ls_entry(b"no tab here").is_err());
+    }
+
+    // spec: SYNC-091
+    #[test]
+    fn sync_091_the_exact_words_of_a_name_are_the_same_for_the_same_bytes_only() {
+        // the break: in `show_exact_bytes` leave the backslash as it is (`caf\xE9.md` the literal and the byte `\xe9` read alike), or write an invalid byte as U+FFFD
+        let table: [&[u8]; 9] = [b"caf\xe9.md", b"caf\\xE9.md", b"caf\xc3\xa9.md", "caf\u{FFFD}.md".as_bytes(), b"a\\b.md", b"a\\\\b.md", b"dir/caf\xe9.md", b"dir\xff/\xe9", b"plain.md"];
+        let shown: Vec<String> = table.iter().map(|b| show_exact_bytes(b)).collect();
+        for (i, a) in shown.iter().enumerate() {
+            for (j, b) in shown.iter().enumerate() {
+                assert_eq!(i == j, a == b, "{:?} and {:?} read as {a:?} and {b:?}", table[i], table[j]);
+            }
+        }
+        assert_eq!(shown[0], "caf\\xE9.md");
+        assert_eq!(shown[1], "caf\\\\xE9.md");
+        assert_eq!(shown[2], "caf\u{e9}.md", "a name that is text stays as it is");
+        assert_eq!(shown[3], "caf\u{FFFD}.md");
+        assert_eq!(shown[4], "a\\\\b.md");
+        assert_eq!(shown[6], "dir/caf\\xE9.md");
+        assert_eq!(shown[8], "plain.md");
+    }
+
+    // spec: SYNC-091
+    #[cfg(unix)]
+    #[test]
+    fn sync_091_the_exact_words_of_a_path_are_those_of_its_bytes_on_a_system_that_holds_any_name() {
+        // the break: in `show_exact` call `show` on Unix (the two names that differ in an invalid byte read alike)
+        assert_eq!(show_exact(&path_of(b"A/caf\xe9.md").unwrap()), "A/caf\\xE9.md");
+        assert_ne!(show_exact(&path_of(b"A/caf\xe9.md").unwrap()), show_exact(&path_of("A/caf\u{FFFD}.md".as_bytes()).unwrap()));
+        assert_eq!(show_exact(Path::new("Notes/Ä.md")), "Notes/Ä.md");
     }
 
     // spec: SYNC-144

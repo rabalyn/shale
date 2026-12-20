@@ -350,7 +350,7 @@ that you know who can read it.
   the ticket folder, imported mail and tickets) always need this step, finding or not. The check also looks for the full names and
   street addresses of your own contacts (your address books and the notes with `type: person`), in the note and in the name of the
   file, also of a picture. If your list of contacts is too long to be checked to the end, the question says so, and the step is needed
-  for every file. A choice that publishing remembers is not used
+  for every file. The same holds when a note in one of your address books cannot be read (for example its text is damaged): the question names the note and says that its names and addresses were not looked for; open the note, convert it to UTF-8, or check the file yourself. A choice that publishing remembers is not used
   here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
@@ -384,6 +384,11 @@ already written stay. Nothing is written before the consent.
   and choose **Select up to here** (or Shift-click both). A bar above the timeline says how many messages
   are selected: **Save to vault** or **Clear**.
 - After a save, a line above the timeline names the note and **Open** shows it.
+- A save never stops the window. When the files of the vault are busy (a sync is running) or a file of a message is still on its way, the save **waits**: a line above the
+  timeline says what for ("Saving 3 messages waits for the sync to finish"), with **Cancel**. It is written as soon as it can be, with the messages as they are then.
+  Leaving the vault waits for it, and the vault stays open when the save cannot be made. When you close Shale while a save still waits, Shale asks: it lists the save and what it
+  waits for, and closes by itself when it is written. **Try again** tries it now, **Save a copy elsewhere…** writes the messages into a folder you choose, **Close without them**
+  (it asks once more) gives the save up, and **Cancel** keeps Shale open and the save waiting. A save that cannot be written when Shale closes goes into the recovery folder.
 - A message is written **once**: saving it again does nothing, and a range that overlaps a saved one
   adds only the new messages to the note that has the others. The note's front matter has `type`
   (`chat-messages`, `chat-thread`, `chat-archive`), `network: matrix`, `account`, `room`, `room-id`,

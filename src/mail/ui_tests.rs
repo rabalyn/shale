@@ -592,6 +592,9 @@ fn nav_048_the_mail_accounts_dialog_sets_its_sections_apart() {
 #[test]
 fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     let mut w = W::new("remove", true);
+    // the password goes after a save that holds the list without the account in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+    let _settings = crate::config::testing::TestConfig::new("mail-remove");
+    w.app.config_kept = true;
     w.sync_and_wait();
     let root = w.app.mail.root.clone();
     let emls = |root: &Path| -> usize {
@@ -608,6 +611,7 @@ fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     w.click("md:done");
     assert!(w.app.cfg.mail_accounts.is_empty());
     let id = w.account.id.clone();
+    // (a background job, after the save)
     w.until("the secret is cleared", move |_| secrets::mail_secret(&id, MailSecret::Password).is_none());
     assert_eq!(emls(&root), before, "the local copy stays");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("stays in")), "{:?}", w.app.toasts);

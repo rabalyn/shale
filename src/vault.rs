@@ -1066,18 +1066,23 @@ pub fn in_template_folder(rel: &Path) -> bool {
     TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
 }
 
-/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
+/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`. The name is worked on as bytes (`git::names`), never as text: a copy of
+/// `caf\xe9.md` in the trash is `caf\xe9 (2).md`, not a name with U+FFFD that the file never had (#1535, SYNC-144). For a name that is text the result is the same as it
+/// was when the name was read as text.
 fn numbered(rel: &Path, n: u32, is_dir: bool) -> PathBuf {
+    use crate::git::names::{os_string, raw_bytes};
     if n <= 1 {
         return rel.to_path_buf();
     }
-    let Some(name) = rel.file_name().map(|s| s.to_string_lossy().into_owned()) else { return rel.to_path_buf() };
-    let ext = rel.extension().map(|e| e.to_string_lossy().into_owned()).filter(|_| !is_dir);
-    let new = match ext {
-        Some(e) => format!("{} ({n}).{e}", &name[..name.len() - e.len() - 1]),
-        None => format!("{name} ({n})"),
-    };
-    rel.with_file_name(new)
+    let Some(name) = rel.file_name().map(|s| raw_bytes(Path::new(s))) else { return rel.to_path_buf() };
+    // the extension is what `Path::extension` says: after the last dot, and a dot at the start is no extension
+    let dot = name.iter().rposition(|b| *b == b'.').filter(|i| *i > 0 && !is_dir);
+    let mut new = name[..dot.unwrap_or(name.len())].to_vec();
+    new.extend(format!(" ({n})").bytes());
+    if let Some(i) = dot {
+        new.extend_from_slice(&name[i..]);
+    }
+    rel.with_file_name(os_string(new))
 }
 
 /// Where `.trash/<YYYY-MM-DD>/<path>` came from: `<path>`. None for anything else (an old
@@ -2017,7 +2022,8 @@ impl Vault {
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::git::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
+            // (the copy keeps the bytes of the name, #1535; the conflict copies of SYNC-140 keep `numbered_name`)
+            let dest = crate::git::numbered_name_exact(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -6463,3 +6469,7 @@ mod tests {
 #[cfg(test)]
 #[path = "vault_read_failed_tests.rs"]
 mod read_failed_tests;
+
+#[cfg(test)]
+#[path = "vault_exact_names_tests.rs"]
+mod exact_names_tests;

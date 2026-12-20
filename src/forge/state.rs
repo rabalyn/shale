@@ -349,14 +349,21 @@ impl ForgeState {
         Some(words)
     }
 
-    /// The account is removed: its unsent texts go with it. When they cannot be removed the person is told (naming the file); they stay and the removal is tried again.
+    /// The person removed the account from the settings in memory. Its unsent texts are only noted: they go in [`ForgeState::settings_saved`], when the settings file holds the
+    /// settings without the account (FRG-010, CFG-096, #1551).
     pub fn account_removed(&mut self, account: &str) {
-        if let Err(why) = self.composer.drop_account(account) {
+        self.composer.note_removal(account, self.now);
+        self.posted.retain(|k, _| k.r.account != account);
+        self.removal_told = None;
+    }
+
+    /// The settings file holds the settings now (`SaveOutcome::in_file`): the unsent texts of the removed accounts that the settings do not have (`has`) go. When they cannot be
+    /// removed the person is told (naming the file); they stay and the removal is tried again.
+    pub fn settings_saved(&mut self, has: impl Fn(&str) -> bool) {
+        for why in self.composer.settle_removals(has) {
             let words = crate::i18n::tr_args("forge-drafts-not-removed", &[("file", self.drafts_file().as_str()), ("why", why.as_str())]);
             self.messages.push(words);
         }
-        self.posted.retain(|k, _| k.r.account != account);
-        self.removal_told = None;
     }
 
     /// Writes the drafts that wait (the window ends, FRG-187).
@@ -777,6 +784,10 @@ impl ForgeState {
     /// A write is done (or was found on the forge): the views show what the forge returned, and what they show of the item and its list is asked for again (FRG-185).
     fn applied(&mut self, a: Applied) {
         let Applied { account, act, done } = a;
+        // (the person removed the account: its draft is settled, and nothing of it is shown or asked for)
+        if self.composer.is_leaving(&account) {
+            return;
+        }
         let kind = match &act {
             Act::CreateIssue { .. } => ItemKind::Issue,
             Act::CreatePull { .. } => ItemKind::Pull,

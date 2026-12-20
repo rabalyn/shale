@@ -7,6 +7,7 @@
 use crate::app::{ShaleApp, View};
 use crate::config::{self, Config};
 use crate::i18n::{tr, tr_args};
+use crate::secrets::leaving::{Kind, Leaving};
 use crate::theme;
 use crate::vault::FileStamp;
 use crate::vault_watch::{self, Signal, Sink};
@@ -190,6 +191,52 @@ impl SettingsFile {
     }
 }
 
+/// Does a setting of `cfg` still use the account whose secrets `kind` names (CFG-096, #1547)? An entry of an add-on's accounts that this version cannot read counts, by its id.
+fn uses_secret(cfg: &Config, kind: &Kind) -> bool {
+    match kind {
+        Kind::Mail { id } => cfg.mail_accounts.iter().any(|a| a.id == *id),
+        Kind::Social { server, handle } => cfg.social_accounts.iter().any(|e| e.account.server == *server && e.account.handle == *handle),
+        Kind::Login { id } => cfg.logins.iter().any(|l| l.id == *id),
+        Kind::Addon { addon, account, .. } => has_addon_account(cfg, addon, account),
+    }
+}
+
+/// Do the settings have account `account` of add-on `addon`? An entry that this version cannot read counts, by its id.
+pub(crate) fn has_addon_account(cfg: &Config, addon: &str, account: &str) -> bool {
+    let list = cfg.addons.get(addon).and_then(|table| table.get(crate::extension::accounts::model::KEY)).and_then(serde_json::Value::as_array);
+    list.is_some_and(|accounts| accounts.iter().any(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(account)))
+}
+
+/// Saves `cfg` (`Config::save`) and, when the settings file holds the settings afterwards (`SaveOutcome::in_file`: they were written, or the file already held them), lets go of the
+/// keyring entries of the removed accounts that the settings do not use: on one job (the keyring may ask for a password), and an account that `cfg` has again (taken in from the file,
+/// or added again) drops its note and keeps its secrets. A save that failed, a file that does not parse, read-only settings and no settings path leave the notes for the next save
+/// that goes through (CFG-096, #1547). The one function every save of the window passes (`save_settings_merged`).
+pub(crate) fn save_settings(cfg: &mut Config, leaving: &mut Leaving, out: &mut config::SaveOutcome) -> Result<(), String> {
+    let saved = cfg.save(out);
+    if out.in_file {
+        if let Some(deletion) = leaving.settle(|kind| uses_secret(cfg, kind)) {
+            #[cfg(test)]
+            {
+                DELETIONS.with(|n| n.set(n.get() + 1));
+            }
+            crate::jobs::run(move || deletion.run(), |_| {});
+        }
+    }
+    saved
+}
+
+/// Tests: how many deletions of keyring entries this thread's saves have started (a deletion runs on a job; that none was started is told without waiting).
+#[cfg(test)]
+thread_local! {
+    static DELETIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: the number of deletions of keyring entries that saves on this thread have started.
+#[cfg(test)]
+pub(crate) fn deletions_started() -> usize {
+    DELETIONS.with(std::cell::Cell::get)
+}
+
 impl ShaleApp {
     /// The first look at the file at the start (CFG-013): what the settings were loaded from is the known state, **the bytes of `Config`, not a second read**, so a change made
     /// between the load and this look is a change (CFG-095). There is no stamp yet, so the first look reads the file.
@@ -231,7 +278,10 @@ impl ShaleApp {
     pub(crate) fn save_settings_merged(&mut self) -> Result<(), String> {
         let log_was_on = self.cfg.troubleshoot.input_log;
         let mut out = config::SaveOutcome::default();
-        let saved = self.cfg.save(&mut out);
+        let saved = save_settings(&mut self.cfg, &mut self.leaving, &mut out);
+        if out.in_file {
+            self.forge_settings_saved();
+        }
         if out.took_in {
             self.config_changed(log_was_on);
         }

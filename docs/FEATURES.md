@@ -1987,7 +1987,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   saves the whole selection (and says "Save only this message" on one outside it, CHAT-161). Messages become notes (`type: chat-messages`,
   `chat-thread`) with the network, account, room, event ids and senders in the front matter, replies quoted and linked,
   reactions summarized, edits as their latest text; a message is written once, saving it again or an overlapping range
-  adds only what is new. A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
+  adds only what is new. A save never stops the window: it waits for the sync or a file with a line above the timeline (Cancel), and leaving the vault or closing Shale waits for it (a save that fails is told and nothing is closed; only when Shale ends is the text put into the recovery folder, CHAT-580, CHAT-581). A room's **⋯** menu has **Archive this room automatically**: one note per room and day, in the order sent (CHAT-432 … CHAT-434),
   `addons/Chat/<account>/<room>/YYYY/MM/<room> YYYY-MM-DD.md` (the chat folder is below the addons folder, ADDON-014; its files go to `addons/Chat/data/YYYY/MM/<note name> files/`) with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
@@ -2017,7 +2017,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   in red with the reason and goes as plain text. Pressing Send asks about **every** file in a dialog of its own, one after the
   other: the room, whether it is encrypted ("NOT encrypted: the server and its administrators can read it" in the warning
   colour), how many people receive it, the file and its size, and what the personal-data check of the publishing guard found in a
-  note or in a file name (also the names and addresses of your contacts; a list of contacts that is too long to be checked is said, #1498); **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
+  note or in a file name (also the names and addresses of your contacts; a list of contacts that is too long to be checked is said, #1498, and so is a contact note of an address book that cannot be read, which is named, #1544); **Cancel has the focus**, nothing is remembered, and Cancel leaves the text and the chips as they were. A note with a
   finding, a note of the chat archive and a note of guarded data (address books, tickets) must be opened from the dialog first
   ("Send anyway (I checked)"); a note that cannot be checked is not sent. The file is read through the vault's checked path (no
   `..`, no absolute path, no symbolic link out, nothing hidden such as `.shale/`), goes as `m.file` or `m.image` with its name
@@ -2471,7 +2471,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
   people folder. A dialog lists the findings per note and offers **Open the note**, **Exclude this note** or **Exclude the folder**, and
   **Publish anyway (I checked)**, which is remembered per finding until the note changes. `shale publish site` stops and prints the list unless
-  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102) and that the check of a file before it is sent in a chat uses with the same list of contacts (CHAT-526, #1498).
+  `--personal-data-checked` is given (exit code 7); `--dry-run` only lists the findings. It also looks for the names and addresses of the vault's own contacts (SITE-100), says when a note of an address book cannot be read, so the names and addresses in it were not looked for (#1544), reads text attachments and looks at every file name, says that it does not look into pictures or PDFs and does not find everything, runs in the background with progress and Cancel and skips unchanged clean notes (SITE-099, SITE-101, SITE-102). The scan is one function (`personal_data::scan_files_with`) that git sync reuses (SYNC-102) and that the check of a file before it is sent in a chat uses with the same list of contacts (CHAT-526, #1498).
 
   ![The check before publishing](userguide/z_media/screenshots/publish-personal-data.webp)
 - **Opt-in and private by default** (SITE-001 to SITE-010, SITE-051 to SITE-057): a vault publishes no note (only a generated hello-world page, with nothing of the vault, to show that publishing works) until
@@ -2548,7 +2548,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
   add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
   `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
-  **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`).
+  **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`). While a contact note in an address book cannot be read (or the list of contacts is too long), the sync cannot tell whether another file holds that person's name or address, so it holds the files nothing else holds, with the note named; the sync's own files (`.shale/…`, `.gitignore`, `.gitattributes`) are not held for that (SYNC-102, #1544); make the note readable (convert it to UTF-8), or check the files.
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
   they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
   says that Shale cannot tell from the address whether the repository is public.

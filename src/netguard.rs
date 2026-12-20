@@ -165,6 +165,9 @@ pub fn system_resolve(host: &str, port: u16) -> Vec<IpAddr> {
     (host, port).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default()
 }
 
+/// The ranges for documentation (RFC 5737) are not refused: the UI test network has one of them, `198.51.100.0/24`
+/// (`tests/ui-env/ui-env.sh`, DEV-084), so that the pictures of posts load in the recordings. Who refuses them here must
+/// give that network another way, or the pictures disappear from the clips.
 fn public_v4(a: Ipv4Addr) -> bool {
     let o = a.octets();
     !(a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || o[0] == 0 || (o[0] == 100 && (64..128).contains(&o[1])) || (o[0] == 192 && o[1] == 0 && o[2] == 0))
@@ -238,6 +241,15 @@ mod tests {
             "ff02::1",
         ] {
             assert!(!is_public(no.parse().unwrap()), "{no}");
+        }
+    }
+
+    // spec: DEV-084
+    #[test]
+    fn dev_084_the_range_of_the_ui_test_network_counts_as_public() {
+        assert!(include_str!("../tests/ui-env/ui-env.sh").contains("SUBNET=\"198.51.100.0/24\""), "the network has another range: change the addresses here too");
+        for a in ["198.51.100.1", "198.51.100.254"] {
+            assert!(is_public(a.parse().unwrap()), "{a}: the pictures of posts would not load in the UI test network and the recordings");
         }
     }
 

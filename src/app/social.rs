@@ -294,8 +294,12 @@ impl ShaleApp {
                         self.save_config();
                         self.toast(format!("Signed in again as @{name}"));
                     }
-                    // removed meanwhile: the secret the sign-in stored goes again
-                    None => crate::secrets::social_clear(&e.account.server, &e.account.handle),
+                    // removed meanwhile: the secret the sign-in stored goes again, when the settings file holds the list without the account (CFG-096, #1547): the save makes
+                    // it so (the file holds the list already, so the deletion is done by it)
+                    None => {
+                        self.leaving.note_social(&e.account.server, &e.account.handle);
+                        self.save_config();
+                    }
                 }
                 false
             }
@@ -305,9 +309,9 @@ impl ShaleApp {
                 false
             }
             DialogAction::Remove(id) => {
-                if let Some(e) = self.cfg.social_accounts.iter().find(|x| x.account.id == id).cloned() {
-                    // the keyring may be slow to answer
-                    crate::jobs::run(move || crate::secrets::social_clear(&e.account.server, &e.account.handle), |_| {});
+                if let Some(e) = self.cfg.social_accounts.iter().find(|x| x.account.id == id) {
+                    // its secret goes when the settings file holds the list without the account, not before: a save that fails or a file that brings the account back keeps it (CFG-096, #1547)
+                    self.leaving.note_social(&e.account.server, &e.account.handle);
                 }
                 self.cfg.social_accounts.retain(|x| x.account.id != id);
                 self.social.forget(&id);

@@ -2,7 +2,7 @@
 //! is saved first, and which files Close removes. The dropdown that starts them is in
 //! `vault_menu_tests.rs`.
 
-use super::vault_close::{remove_shale_files, Remove};
+use super::vault_close::{leave_wait_text, remove_shale_files, Remove};
 use super::{Options, ShaleApp};
 use std::path::{Path, PathBuf};
 
@@ -475,4 +475,15 @@ fn vault_035_close_removes_the_chosen_folders_after_the_state_was_saved() {
     assert!(app.vault.is_none());
     assert!(!a.join(".shale").exists() && !a.join(".trash").exists(), "the folders are gone and were not written again");
     assert!(a.join(".git/HEAD").is_file() && a.join("Welcome.md").is_file());
+}
+
+// spec: VAULT-036, PPL-057, CHAT-581
+#[test]
+fn vault_036_the_task_that_waits_names_everything_it_waits_for() {
+    for n in 1..8u8 {
+        let (sync, groups, saves) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
+        let text = leave_wait_text(sync, groups, saves);
+        // the break: let an arm of `leave_wait_text` leave out one of the things it waits for
+        assert_eq!((text.contains("sync"), text.contains("group lists"), text.contains("chat save")), (sync, groups, saves), "{text}");
+    }
 }
