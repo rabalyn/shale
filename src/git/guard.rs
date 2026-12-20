@@ -167,8 +167,8 @@ fn of_the_sync(p: &Path) -> bool {
 
 /// The last reason a file is held, when nothing else holds it (#1544, SYNC-102): the list of known contacts is not whole, so the file may hold a name or an address that
 /// was not looked for. The list was cut at its limit: `Found(Unread, 0)`; notes of an address book cannot be read: [`Why::ContactUnread`] with the first one. The sync's own files
-/// ([`of_the_sync`]) are exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (they are
-/// still looked into for names by `classify`).
+/// ([`of_the_sync`]) are exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (the
+/// `.gitignore` is still looked into for names by `classify`; the list of the checked files is left out in `findings`).
 fn list_reason(known: &LazyKnown, p: &Path) -> Option<Why> {
     let k = known.get()?;
     if of_the_sync(p) {
@@ -357,6 +357,9 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], 
     files
         .iter()
         .filter(|(p, b, _)| !checked.has(p, b))
+        // the list of the checked files is the sync's own and is rewritten by every approval, so it could never be checked itself: it holds the paths of files that were
+        // approved to go, a known contact's name in one of them is no news (the file is pushed with that name), and holding it would hold every later push for ever
+        .filter(|(p, _, _)| p.as_path() != Path::new(CHECKED))
         .filter_map(|(p, b, new)| {
             let shown = names::show(p);
             classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).or_else(|| list_reason(&known, p)).map(|why| Finding {

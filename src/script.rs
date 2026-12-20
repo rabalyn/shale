@@ -1306,7 +1306,7 @@ mod tests {
         frames
     }
 
-    // spec: DEV-145
+    // spec: DEV-145, DEV-174, DEV-222
     #[test]
     fn dev_145_every_review_recipe_parses_names_what_it_shows_and_fits_its_limit() {
         let videos = videos();

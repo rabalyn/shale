@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 /// The marker, spelled in two parts so this file's own text is not taken for a comment.
 const MARK: &str = concat!("// ", "spec:");
 
+/// The marker in a Python file (`# spec: ID`, above the `@test` of the function).
+const PY_MARK: &str = concat!("# ", "spec:");
+
 /// The IDs at the start of a `// spec:` comment: `ID` or `ID, ID, …`, read up to the first text
 /// that is not an ID. `None` when the comment starts with no ID at all.
 fn ids_in(comment: &str) -> Option<Vec<&str>> {
@@ -240,7 +243,7 @@ fn is_now_rows(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// The `.rs` files of `src/`, `tests/`, `examples/` and `crates/` and the `.sh` scripts of the repo as `(path from the
+/// The `.rs` files of `src/`, `tests/`, `examples/` and `crates/`, the `.sh` scripts of the repo and the `.py` files of `scripts/` as `(path from the
 /// repo root, text)`.
 fn source_tree(root: &Path) -> Vec<(String, String)> {
     let mut paths = Vec::new();
@@ -253,6 +256,8 @@ fn source_tree(root: &Path) -> Vec<(String, String)> {
     for dir in ["scripts", ".forgejo", ".github", "docs", "tests"] {
         files(&root.join(dir), "sh", &mut paths);
     }
+    // (the Python tests of the memory harness, `scripts/perf-memory/selftests.py`: a `def` is a test as a `fn` is)
+    files(&root.join("scripts"), "py", &mut paths);
     paths.sort();
     paths.iter().map(|p| (p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect()
 }
@@ -316,9 +321,9 @@ fn defined_by_macro(text: &str, name: &str) -> bool {
     text.contains("macro_rules!") && text.lines().any(|l| l.trim_start().strip_prefix(name).is_some_and(|rest| rest.starts_with(':')))
 }
 
-/// Whether `text` has a `fn` whose name starts with `start`.
+/// Whether `text` has a `fn` (or a Python `def`) whose name starts with `start`.
 fn has_fn_starting(text: &str, start: &str) -> bool {
-    text.match_indices("fn ").any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && text[at + 3..].starts_with(start))
+    ["fn ", "def "].iter().any(|keyword| text.match_indices(keyword).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && text[at + keyword.len()..].starts_with(start)))
 }
 
 /// `Ok` when the reference resolves, else what is wrong: `file missing`, or `no fn or mod <name>
@@ -340,7 +345,7 @@ fn resolve(tree: &[(String, String)], reference: &TestRef) -> Result<(), String>
                 return Err("file missing".to_string());
             }
             let searched: Vec<&(String, String)> = named.iter().flat_map(|f| module_files(tree, f)).collect();
-            let found = |text: &str| if *prefix { has_fn_starting(text, name) } else { defines(text, "fn", name) || defines(text, "mod", name) || defined_by_macro(text, name) };
+            let found = |text: &str| if *prefix { has_fn_starting(text, name) } else { defines(text, "fn", name) || defines(text, "def", name) || defines(text, "mod", name) || defined_by_macro(text, name) };
             if searched.iter().any(|(_, text)| found(text)) {
                 return Ok(());
             }
@@ -394,9 +399,9 @@ fn ids_above(lines: &[&str], at: usize) -> Vec<String> {
     let mut ids = Vec::new();
     for line in lines[..at].iter().rev() {
         let l = line.trim_start();
-        if let Some(comment) = l.strip_prefix(MARK) {
+        if let Some(comment) = l.strip_prefix(MARK).or_else(|| l.strip_prefix(PY_MARK)) {
             ids.extend(ids_in(comment).unwrap_or_default().into_iter().map(str::to_string));
-        } else if !(l.starts_with("#[") || l.starts_with("//")) {
+        } else if !(l.starts_with('#') || l.starts_with("//") || l.starts_with('@')) {
             break;
         }
     }
@@ -414,7 +419,7 @@ fn definition_lines(text: &str, keyword: &str, name: &str, prefix: bool) -> Vec<
 /// The name a definition line defines (`pub fn name(…)`, `mod name {`, a macro line `name: …`).
 fn defined_name(line: &str) -> &str {
     let l = line.trim_start();
-    let l = l.split_once("fn ").or_else(|| l.split_once("mod ")).map_or(l, |(_, rest)| rest);
+    let l = l.split_once("fn ").or_else(|| l.split_once("def ")).or_else(|| l.split_once("mod ")).map_or(l, |(_, rest)| rest);
     &l[..l.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(l.len())]
 }
 
@@ -429,6 +434,7 @@ fn definition_carries(text: &str, reference: &TestRef, id: &str) -> bool {
         TestRef::File(_) => return false,
     };
     let mut at: Vec<usize> = definition_lines(text, "fn", name, prefix);
+    at.extend(definition_lines(text, "def", name, prefix));
     if !prefix {
         at.extend(definition_lines(text, "mod", name, false));
         if defined_by_macro(text, name) {
@@ -591,6 +597,7 @@ fn fixture_tree() -> Vec<(String, String)> {
         ("src/pdf/extra_tests.rs", "fn pulled_in_by_path() {}\n"),
         ("crates/proto/src/framing.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn ext_999_a_crate_test() {}\n}\n"),
         ("scripts/test-y.sh", "echo\n"),
+        ("scripts/perf-y/selftests.py", "# spec: DEV-997\n@test\ndef a_python_case():\n    pass\n"),
         ("tests/spec_x.rs", "fn dev_999_first_case() {}\nfn dev_999_second_case() {}\n"),
     ]
     .iter()
@@ -651,6 +658,11 @@ fn dev_033_a_bare_name_is_a_function_or_the_start_of_one() {
     assert_eq!(resolve(&tree, &TestRef::Bare("dev_999_second".into())), Ok(()));
     assert!(resolve(&tree, &TestRef::Bare("dev_998".into())).is_err());
     assert!(resolve(&tree, &TestRef::Bare("lays_a_clip".into())).is_err(), "the start of the name, not a part of it");
+    // a Python test of the scripts is a `def`, and a `# spec:` comment above its decorator gives it its row
+    assert_eq!(resolve(&tree, &TestRef::Bare("a_python_case".into())), Ok(()));
+    let file = TestRef::InFile { file: "perf-y/selftests.py".into(), name: "a_python_case".into(), prefix: false };
+    assert_eq!(resolve(&tree, &file), Ok(()));
+    assert!(carries_id(&tree, &file, "DEV-997") && !carries_id(&tree, &file, "DEV-996"));
 }
 
 // spec: DEV-033

@@ -23,6 +23,7 @@ def png(path, w, h):
 DUMP = 'script: "Notes" at 60,40\nscript: "Issues" at 70,30\nscript: "Memory forge (Forgejo)" at 1120,100\nscript: "Issues" at 1170,150\nscript: "Pull requests" at 1180,180\nscript: "Issues" at 1170,300\n'
 
 
+# spec: DEV-214
 @test
 def the_issues_row_is_found_from_the_dump_of_a_script_start_and_refused_when_it_is_not_in_the_sidebar():
     """issues_place: the first label \"Issues\" of the dump, right of the middle of the window; none, or one on the left, is refused with the reason; png_size reads a header"""
@@ -74,6 +75,7 @@ def locate_env(tmp, rc=0, dump=DUMP, size=(1360, 840)):
     return env, launch, launched
 
 
+# spec: DEV-214
 @test
 def the_forge_click_comes_from_an_unsampled_start_of_the_same_window_size_and_not_from_a_guess():
     """locate: an unsampled script start with the window size of a normal start, `waitfor:@Issues|dump`, the settings kept; the picture must have the window's size (pixel ratio 1); a failed start or a missing row is a failure naming the reason; the container is taken away"""
@@ -104,6 +106,7 @@ class Win:
         self.sent.append(lines)
 
 
+# spec: DEV-214
 @test
 def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_does_not_apply_to_it():
     """sync_loop with the forge scroll: no count (None) is no stall; the list is clicked once at the located place, scrolled while pages come, the scrolling ends after forge_stall_rounds rounds without a new page
@@ -144,6 +147,7 @@ def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_doe
         assert s2.finished and len([x for x in env.win.sent if len(x) == 2]) == len(wheels) + 2
 
 
+# spec: DEV-214
 @test
 def the_forge_restart_opens_and_scrolls_the_list_like_the_first_sync_and_the_feed_still_must_grow():
     """restart (forge workload) runs the first-sync routine with its own phase names and notes a cut-off first sync; FeedScroll fails when the post count does not grow for feed_stall_rounds rounds"""
@@ -192,6 +196,7 @@ def fake_cpus(tmp, spec):
     return root
 
 
+# spec: DEV-218
 @test
 def four_separate_performance_cores_are_picked_by_the_topology_and_every_process_must_have_them_and_no_others():
     """pick_cores: one logical processor of each of the n fastest physical cores (SMT siblings and efficiency cores left out), a machine with fewer is refused; check_affinity: Cpus_allowed_list of every process below the roots must equal the list"""
@@ -233,6 +238,7 @@ def four_separate_performance_cores_are_picked_by_the_topology_and_every_process
             assert "unreadable" in str(e)
 
 
+# spec: DEV-219
 @test
 def the_renderer_is_the_card_only_when_a_render_node_is_open_and_no_software_driver_is_mapped_and_the_kernels_peaks_are_read_once():
     """renderer_of: hardware needs an open DRM node and no software library; lavapipe, llvmpipe or no node is software and the text has no path; kernel_peaks: per kind the largest values of the tree"""
@@ -279,6 +285,7 @@ def fake_cgroup(tmp, limit_bytes, events="low 0\nhigh 0\nmax 3\noom 1\noom_kill 
     return proc, root, scope
 
 
+# spec: DEV-217
 @test
 def the_cap_is_read_from_the_cgroup_that_has_the_limit_and_the_first_kill_is_kept_when_the_cgroup_is_gone():
     """CapWatch: the scope (the container's folder has no limit) is found by memory.max; the last good read stays when the folder is removed; oom_kill rising is the first kill; an unreadable cgroup is said"""
@@ -306,6 +313,7 @@ def shutil_rmtree(path):
     shutil.rmtree(path)
 
 
+# spec: DEV-217, DEV-219
 @test
 def a_capped_record_is_valid_with_its_cap_block_and_a_kernel_only_record_without_a_sampled_value():
     """memdata: outcome capped needs the cap block and a reason; a kernel_only ok run needs kernel peaks and no sampled value; a record with a path in the cap block is refused"""
@@ -353,6 +361,7 @@ def joint_copies(tmp, kinds):
 ALL6 = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
 
 
+# spec: DEV-216
 @test
 def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_bundle_and_one_keyring():
     """plan_joint: one enabled_addons with the helpers of the accounts and the switched-on add-ons, every block once (the forge's sidebar too), all secrets, one SSL_CERT_FILE and no CA or keyring mount of a single stack, the per-kind
@@ -389,6 +398,7 @@ def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_
             assert "needs the Matrix copy" in str(e)
 
 
+# spec: DEV-216
 @test
 def the_joint_points_of_the_table_are_consistent_and_a_point_that_does_not_fit_the_machine_is_skipped_with_the_numbers():
     """points.toml: E2 (stage 1, 4 kinds, large, idle 35 minutes, 2 runs), F1-F3 (stage 2, 1 + 3 runs), G1-G8 (the caps 4 and 8 GB, the works), H1-H5; need_mem_mb is shale_mb plus the servers; needs.fits: F3 fits 32 GB by the estimates; a smaller machine skips it with the numbers; the order of copies saves seeding"""
@@ -424,6 +434,7 @@ def the_joint_points_of_the_table_are_consistent_and_a_point_that_does_not_fit_t
     assert [p["id"] for p in cfg["point"] if p["part"] == "G"] == [f"G{i}" for i in (1, 2, 3, 4, 5, 6, 7, 8)] and [p["id"] for p in cfg["point"] if p["stage"] == 2 and p["part"] in "FG"][:4] == ["F1", "G1", "G2", "F2"]
 
 
+# spec: DEV-216
 @test
 def copies_of_the_next_point_are_kept_and_the_copies_of_a_joint_point_stand_side_by_side():
     """stacks: ensure_many makes every kind of a joint point without taking the others away; release_except keeps what is named; a copy of the same kind and another size is taken away"""
@@ -464,6 +475,7 @@ class FakeWatch:
         return 0.5
 
 
+# spec: DEV-216
 @test
 def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_forge_list_and_each_kind_is_done_by_its_own_sign():
     """sync_all: the feed is scrolled until the mastodon count is done, then the Issues row is clicked (the forge watch starts waiting for its proof then) and scrolled until no new page; every kind's done time is in the record; stuck or nothing names the kind; the stop time gives the fractions"""
@@ -536,6 +548,7 @@ def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_fo
             acctrun3.observe = real
 
 
+# spec: DEV-216
 @test
 def a_restart_waits_for_the_stores_and_the_log_and_not_for_matrix_and_the_wait_for_the_proof_counts_from_the_arming():
     """watches_for: a restart takes restart_min_fraction of every count and has no Matrix watch; a fresh run watches every kind; Watch.arm moves the start of the wait for the proof"""
@@ -574,6 +587,7 @@ class FakeCap:
         return self._record
 
 
+# spec: DEV-217
 @test
 def a_process_that_the_cap_ended_is_a_result_with_the_cgroups_words_and_a_container_that_is_gone_is_a_failure_without_a_cap():
     """on_tick: the cap's first kill ends the run after cap_after_s, a container that is gone ends a capped run as a result and an uncapped one as a failure; cap_result: outcome capped, the reason names what ended and whether Shale lived on, the cap block validates"""
@@ -624,6 +638,7 @@ def a_process_that_the_cap_ended_is_a_result_with_the_cgroups_words_and_a_contai
             assert "exit code 137" in str(e)
 
 
+# spec: DEV-217
 @test
 def the_options_of_the_sampled_start_carry_the_cap_the_git_remote_and_a_tex_tree_that_is_in_a_folder_of_its_own():
     """run_options: --memory in MB, the remote repository mounted at its own path; tex_options: a self-contained TeX Live is mounted read-only at the same path and put on PATH, a TeX in /usr or none is a skipped point with the reason"""
@@ -675,6 +690,7 @@ def bare_sampler(members, t_first=1000.0, t_last=1000.0 + 4000.0):
     return s
 
 
+# spec: DEV-216
 @test
 def the_processor_time_of_a_stretch_is_counted_from_its_start_and_who_ended_and_whether_the_root_lives_is_known():
     """cpu_since: the busy time before the stretch is taken off, a window longer than the stretch gives the total and not filled; ended_since lists the kinds that ended after a time; root_alive follows the first root"""
@@ -697,6 +713,7 @@ def the_processor_time_of_a_stretch_is_counted_from_its_start_and_who_ended_and_
     assert s.root_alive() is False and s.ended_since(2000.0) == [("helper:matrix", 2000.0)] and [k for k, _ in s.ended_since(0.0)] == ["program:git", "helper:matrix"]
 
 
+# spec: DEV-217
 @test
 def a_capped_point_is_made_again_only_when_the_first_run_was_capped_and_a_point_that_does_not_fit_is_skipped_and_the_profile_of_f_is_kept_for_g():
     """Stage.one_joint: skipped with the numbers when it does not fit; run 2 of a capped point only after a capped run 1; profile_of: the kept profile of F, or F's first sync made and not recorded, or a reason; end_row keeps F's profile and the next point's copies"""
@@ -781,6 +798,7 @@ def the_dry_run_makes_one_run_of_every_joint_point_with_tiny_accounts_and_shorte
         assert code == 0 and out.getvalue().startswith("capped ")
 
 
+# spec: DEV-218, DEV-219
 @test
 def the_cores_the_card_and_the_kernel_only_run_are_checked_by_the_run_itself():
     """acctrun.launch asks for the cpuset of 4 cores and pinned_tick fails a run whose process has another list; runone: the renderer check fails a software window and gives the text of a card, the export is wrapped in taskset, the kernel-only run has no sampled value"""
@@ -881,6 +899,7 @@ def joint_env(tmp, point_id, run_no=1, keep=None):
     return acctrun, env
 
 
+# spec: DEV-216
 @test
 def a_joint_run_folder_has_the_accounts_the_feed_tab_the_merged_keyring_the_bundle_and_a_git_remote_that_is_trusted_as_the_vault_in_the_container():
     """prepare: a first run starts from an empty profile with the merged keyring and the state file of the feed tab; the CA bundle has every CA; the git remote and its trust (path /vault); a restart copies the kept profile and vault, the book's run keeps its own vault"""
@@ -932,6 +951,7 @@ def a_joint_run_folder_has_the_accounts_the_feed_tab_the_merged_keyring_the_bund
                 assert not os.path.exists(os.path.join(env2.profile, "data", "fake-secrets"))
 
 
+# spec: DEV-216
 @test
 def the_joint_work_signs_in_first_finds_the_click_then_starts_sampled_and_ends_by_its_mode():
     """jointrun.work: a first run signs Matrix in (unsampled), finds the Issues row, starts the sampled window and syncs; a restart does neither of the first; E2 waits idle after the sync; the book is exported only by G5 and G6; a cap that was not reached is in the record"""
@@ -979,6 +999,7 @@ def the_joint_work_signs_in_first_finds_the_click_then_starts_sampled_and_ends_b
     importlib.reload(jointrun)
 
 
+# spec: DEV-216
 @test
 def the_idle_stretch_of_e2_is_waited_for_with_the_guards_and_has_its_own_processor_time():
     """idle: waits idle_minutes (guards looked at), every helper must live to the end, the phase `idle` has the processor time of the stretch only; a helper that is gone fails the run"""
@@ -1009,6 +1030,7 @@ def the_idle_stretch_of_e2_is_waited_for_with_the_guards_and_has_its_own_process
             runone.settle, runone.shot = real_settle, real_shot
 
 
+# spec: DEV-217
 @test
 def the_charts_have_the_tables_of_the_cap_the_idle_helpers_and_the_checks_and_a_joint_first_sync_shows_its_peak_and_its_restarts_their_settled_value():
     """charts: G table (what ended, whether Shale lived on, the cgroup's words), E2 table (the busiest 15 and 30 minutes of the idle stretch), H table (renderer, kernel peak, no sampled value for H5); F's first run counts for the peak and its restarts for the settled value; H5 is not a bar"""
@@ -1181,6 +1203,7 @@ def a_just_started_root_is_waited_for_until_its_environment_can_be_read_and_the_
         assert seen == ["mail", "gate calendar", "calendar"]
 
 
+# spec: DEV-220
 @test
 def the_servers_real_memory_is_read_from_the_containers_cgroups_of_our_copy_and_the_estimate_command_prints_measured_values_next_to_the_estimates():
     """server_memory: per container of the copy's compose project memory.current and memory.peak (the parent's when its own has none), summed; record_servers puts it in the record and never fails a run; estimate --measured: measured minutes, seeding minutes and the highest server peak per kind and size as [servers_mb] lines"""
@@ -1251,6 +1274,7 @@ def the_servers_real_memory_is_read_from_the_containers_cgroups_of_our_copy_and_
         assert "C6-large" in text and "servers_mb.forgejo.large = 800   # estimate 500" in text
 
 
+# spec: DEV-220
 @test
 def the_seconds_of_making_a_copy_go_into_the_record_of_the_point_that_made_it_once():
     """with_seed_time: the first record gets the seconds the new copies took, a copy that is kept for the next point is not counted twice"""
@@ -1291,6 +1315,7 @@ class FakeTexEngine:
         return 0, "", ""
 
 
+# spec: DEV-221
 @test
 def the_tex_live_is_copied_out_of_the_local_image_once_by_a_container_of_our_name_and_checked_where_it_lands():
     """texprep.prepare: no image = a message that says what to do and no copy; create with --pull=never, our name and label, cp, rm even when cp fails; the tree is checked (programs, texmf-dist, font names database, kpsewhich names the copy, lualatex starts) and
@@ -1334,6 +1359,7 @@ def the_tex_live_is_copied_out_of_the_local_image_once_by_a_container_of_our_nam
         assert texprep.tool_dir(tmp)
 
 
+# spec: DEV-221
 @test
 def the_latex_points_say_run_memory_py_tex_first_and_use_the_prepared_tree_and_the_container_gets_a_copy_of_a_tree_in_a_dot_folder():
     """use_prepared_tex: no tool and no tree refuses the start naming the points (check-only, --skip-latex and a --tool do not); with the tree its programs become --tool lualatex=; tex_options copies a tree below a dot folder of the home folder into the run's folder and mounts the copy"""

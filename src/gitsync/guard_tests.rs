@@ -845,7 +845,8 @@ fn sync_102_a_contact_note_that_cannot_be_read_holds_the_files_that_nothing_else
             (".hidden/pic.png".to_string(), unread()),
             ("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())),
             ("Docs/list.csv".to_string(), guard::Why::Found(Kind::Email, 2)),
-            ("Docs/picture.png".to_string(), unread()),
+            // a new file that is no note, with a private note that cannot be read, may be linked by it: that reason (#1487) comes before the unread list of contacts
+            ("Docs/picture.png".to_string(), guard::Why::LinkedUnknown("Adressbuch/Anna Schmidt.md".into())),
             ("Note.md".to_string(), unread()),
         ]
     );

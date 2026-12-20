@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the memory harness of #1448 (spec DEV-201 to DEV-207, DEV-206): the sampler (window maximum, settled value, peak, ended processes, kinds, a real PSS read
+# Tests the memory harness of #1448 (spec DEV-201, DEV-202, DEV-203, DEV-204, DEV-205, DEV-206, DEV-207): the sampler (window maximum, settled value, peak, ended processes, kinds, a real PSS read
 # from inside `unshare -rn` of an undumpable child, the refusal of foreign processes), the data format and its validator, the guards, the folders and their cleanup,
 # the stage (resume, limits, status), the points table, the charts, the vault additions, and the profile on disk of tests/ui-env/ui-env.sh (dry run). It starts no Shale, no
 # display, no container and runs no cargo; no test looks at the clock (DEV-130).

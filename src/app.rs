@@ -1383,23 +1383,7 @@ impl ShaleApp {
         }
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         screenshot_overrides(&opts, &mut cfg);
-        // Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
-        let vault_path = match (&opts.vault, &screenshot) {
-            (Some(v), _) => Some(v.clone()),
-            // screenshots: the start screen with some known vaults, the one opened last gone
-            (None, Some(_)) if opts.view.as_deref() == Some("start") => {
-                seed_start_screen(&mut cfg);
-                None
-            }
-            (None, Some(_)) => {
-                // one folder per run: pictures made at the same time must not wipe each other's vault
-                let d = crate::userdirs::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
-                let _ = std::fs::remove_dir_all(&d);
-                let _ = crate::userguide::write_demo_vault(&d);
-                Some(d)
-            }
-            (None, None) => last_vault(&cfg),
-        };
+        let vault_path = start_vault_path(&opts, &mut cfg);
         let default_welcome = crate::userdirs::document_dir().or_else(crate::userdirs::home_dir).unwrap_or_default().join("Notes");
         // where the data lives: the user's folders, or temporary ones for tests and screenshots
         let n = NEXT_MAIL_ROOT.fetch_add(1, Ordering::SeqCst);
@@ -1886,8 +1870,6 @@ impl ShaleApp {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
         let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
-        self.sweep_retry = Default::default();
-        self.start_sweep(root);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
@@ -1939,6 +1921,10 @@ impl ShaleApp {
         }
         self.addons_needs_notice();
         self.undo.open_vault(root, unix_now());
+        // the sweep of what crashes left comes last: it takes the lock of the vault, and the steps above that try it once (the graph views, SYNC-146) must not lose it to the
+        // window's own job
+        self.sweep_retry = Default::default();
+        self.start_sweep(root);
     }
 
     /// Save what is open before another vault takes its place; false (with a toast) when an edit
@@ -4979,6 +4965,26 @@ fn screenshot_overrides(opts: &Options, cfg: &mut Config) {
     // SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
     if let Ok(name) = std::env::var("SHALE_THEME") {
         cfg.theme.name = name.replace('_', " ");
+    }
+}
+
+/// Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
+fn start_vault_path(opts: &Options, cfg: &mut Config) -> Option<PathBuf> {
+    match (&opts.vault, &opts.screenshot) {
+        (Some(v), _) => Some(v.clone()),
+        // screenshots: the start screen with some known vaults, the one opened last gone
+        (None, Some(_)) if opts.view.as_deref() == Some("start") => {
+            seed_start_screen(cfg);
+            None
+        }
+        (None, Some(_)) => {
+            // one folder per run: pictures made at the same time must not wipe each other's vault
+            let d = crate::userdirs::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
+            let _ = std::fs::remove_dir_all(&d);
+            let _ = crate::userguide::write_demo_vault(&d);
+            Some(d)
+        }
+        (None, None) => last_vault(cfg),
     }
 }
 
