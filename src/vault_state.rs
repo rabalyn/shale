@@ -1291,6 +1291,15 @@ impl VaultData {
         self.settings_writable && !self.root.as_os_str().is_empty() && serde_json::to_value(&self.settings).ok().as_ref() != Some(&self.settings_base)
     }
 
+    /// Does the settings file hold the settings as they are in memory (#1549)? A vault is open, its settings may be written, and none was changed here that is not in the file:
+    /// `settings_base` moves only when the file was written or read (`write_settings`, a take-over of the file's version, a load), so a save that failed, one that waited for the
+    /// tree lock and settings of a newer Shale all leave this false or the settings dirty. Settings that are all the defaults and a file that was never made are the same thing:
+    /// removing the only setting writes the defaults (the file is then there), and what was never saved needs no file. What waits for the settings to be in the file (the token
+    /// of a removed Paperless server) goes only when this says yes.
+    pub fn settings_in_file(&self) -> bool {
+        self.settings_writable && !self.root.as_os_str().is_empty() && !self.settings_dirty()
+    }
+
     /// Both files may be written.
     pub fn writable(&self) -> bool {
         self.settings_writable && self.state_writable
@@ -1645,6 +1654,42 @@ impl VaultData {
     }
 }
 
+/// What the settings file of another vault says about a Paperless server (#1549): read only, nothing is written, no file is set aside and no tree lock or gate is taken. A link at `.shale`
+/// or at the file is not followed, a file of `PEEK_LIMIT` bytes or more is not read whole, and a folder that is not there, a file that cannot be read or parsed and settings
+/// that wait in `pending_dir` (`rescue_file`) cannot be judged: each is its own answer, and none lets a token go.
+pub fn peek_paperless(root: &Path, pending_dir: &Path, server: &str) -> crate::secrets::leaving::Verdict {
+    use crate::secrets::leaving::Verdict;
+    if !root.is_dir() {
+        return Verdict::Missing;
+    }
+    let rescue = rescue_file(pending_dir, root);
+    if std::fs::symlink_metadata(&rescue).is_ok() || !newer_files(&rescue).is_empty() {
+        return Verdict::Pending;
+    }
+    let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| crate::fsutil::is_link(&m));
+    let file = VaultData::settings_path(root);
+    if linked(&root.join(".shale")) || linked(&file) {
+        return Verdict::Unreadable;
+    }
+    match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Verdict::Unused,
+        Err(_) => return Verdict::Unreadable,
+        Ok(_) => {}
+    }
+    let Some(bytes) = crate::fsutil::read_small(&file, PEEK_LIMIT) else { return Verdict::Unreadable };
+    let Ok((settings, _newer)) = parse::<VaultSettings>(&bytes) else { return Verdict::Unreadable };
+    // the same server as the keyring entry names it: the address as it is cleaned, whatever was typed by hand ("…/" at the end, a capital in the host)
+    let url = settings.paperless.url.trim();
+    if url == server || crate::dms::settings::clean_address(url).is_ok_and(|clean| clean == server) {
+        Verdict::Uses
+    } else {
+        Verdict::Unused
+    }
+}
+
+/// The most bytes of another vault's settings file that [`peek_paperless`] reads.
+const PEEK_LIMIT: usize = 8 * 1024 * 1024;
+
 /// The files kept beside `file` under another name by a rescue that found `file` there (`<name>.newer-<date>`).
 fn newer_files(file: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (file.parent(), file.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
@@ -1664,7 +1709,7 @@ fn set_aside_rescue(file: &Path, why: &str) -> String {
 }
 
 /// The file that keeps the changed settings of the vault at `root` (a hash of its path in the name; the file names the vault too).
-fn rescue_file(dir: &Path, root: &Path) -> PathBuf {
+pub(crate) fn rescue_file(dir: &Path, root: &Path) -> PathBuf {
     let hash = root.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     dir.join(format!("{hash:016x}.json"))
 }
