@@ -321,10 +321,12 @@ impl State {
         self.job.is_none() && vault_generation != self.generation && self.at.is_none_or(|t| now.duration_since(t) > RECOUNT_AFTER)
     }
 
-    /// Whether a count runs or the next frame starts one (a vault not seen yet): the cache file may still be written (DEV-041).
+    /// Whether a count runs or the next frame starts one (a vault not seen yet), or a choice waits for the lock to be written into the vault's `.shale/` folder: the cache
+    /// file may still be written (DEV-041).
     #[cfg(test)]
     pub(crate) fn pending(&self, vault: Option<&Vault>, mode: Mode) -> bool {
-        mode == Mode::Auto && (self.job.is_some() || vault.is_some_and(|v| self.root.as_deref() != Some(v.root.as_path()) || self.due_at(v.generation, Instant::now())))
+        let waits_to_be_written = || self.unsaved && vault.is_some_and(|v| self.root.as_deref() == Some(v.root.as_path()) && v.root.join(".shale").is_dir());
+        mode == Mode::Auto && (self.job.is_some() || vault.is_some_and(|v| self.root.as_deref() != Some(v.root.as_path()) || self.due_at(v.generation, Instant::now())) || waits_to_be_written())
     }
 
     /// Keep the choice in the vault: only when the vault has a `.shale/` of its own, so that opening a folder as a vault writes nothing into it
