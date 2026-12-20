@@ -199,9 +199,13 @@ fn dev_215_the_memory_of_the_container_can_be_capped_without_swap_for_the_memory
         assert!(!out.status.success() && stderr(&out).contains("not a plain size"), "{bad:?}: {}", stderr(&out));
     }
     // only the harness's own names, whatever the order of the options
-    for args in [vec!["--memory", "4g"], vec!["--memory", "4g", "--name", "shale-ui-run-1"], vec!["--name", "shale-ui-run-1", "--memory", "4g"]] {
+    let out = run(&["--memory", "4g"]);
+    assert!(!out.status.success() && stderr(&out).contains("--memory is for the memory harness"), "{}", stderr(&out));
+    // (a name of another kind is refused by the name itself, whatever the order of the options, DEV-208: the cap is never given to it)
+    for args in [vec!["--memory", "4g", "--name", "shale-ui-run-1"], vec!["--name", "shale-ui-run-1", "--memory", "4g"]] {
         let out = run(&args);
-        assert!(!out.status.success() && stderr(&out).contains("--memory is for the memory harness"), "{args:?}: {}", stderr(&out));
+        assert!(!out.status.success() && stderr(&out).contains("must begin with shale-ui-run-mem-"), "{args:?}: {}", stderr(&out));
+        assert!(!lines(&out).iter().any(|l| l == "--memory"), "{args:?}");
     }
     let l = lines(&run(&["--memory", "8g", "--name", "shale-ui-run-mem-zz"]));
     assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == "8g"), "{l:?}");
@@ -778,7 +782,8 @@ fn dev_222_secrets_are_mounted_read_only_put_into_the_profile_by_the_image_and_a
     assert!(!String::from_utf8_lossy(&out.stdout).contains("the-test-password"), "the value is not in the engine command");
     // without --secrets nothing is mounted, and the profile has no entries
     let plain = lines(&dry(&home, &shale, &["run", "--", "x"]));
-    assert!(!plain.iter().any(|x| x.contains("/seed/secrets")), "{plain:?}");
+    // (the setup script of the container names the place whatever is mounted: the mount is what is looked for)
+    assert!(!plain.iter().any(|x| x.ends_with(":/seed/secrets:ro")), "{plain:?}");
     // a file that is not there, and one in a dot folder of the home folder, are refused
     let missing = dry(&home, &shale, &["run", "--secrets", dir.join("nope.txt").to_str().unwrap(), "--", "x"]);
     assert_eq!(missing.status.code(), Some(1));
@@ -805,7 +810,8 @@ fn dev_222_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port
     let xwiki = text("xwiki-env/compose.yaml");
     let zammad = text("zammad-env/zammad-env.sh");
     assert!(paperless.contains("name: shale-paperless-env") && paperless.contains("\n  paperless:\n") && paperless.contains("\"127.0.0.1:18100:8000\""), "paperless");
-    assert!(xwiki.contains("name: shale-xwiki-env") && xwiki.contains("\n  xwiki:\n") && xwiki.contains("\"127.0.0.1:18190:8080\""), "xwiki");
+    // (the project and the port can be given for a copy of the stack that the memory harness attaches, DEV-196: the defaults are the stack's own)
+    assert!(xwiki.contains("name: ${SHALE_XWIKI_ENV_PROJECT:-shale-xwiki-env}") && xwiki.contains("\n  xwiki:\n") && xwiki.contains("\"127.0.0.1:${SHALE_XWIKI_ENV_PORT:-18190}:8080\""), "xwiki");
     assert!(zammad.contains("PORT=18095") && zammad.contains("PROJECT=shale-zammad-env") && text("zammad-env/podmanize_compose.py").contains("\"zammad-nginx\"") && text("zammad-env/podmanize_compose.py").contains("8095:8080"), "zammad");
     let script = std::fs::read_to_string(ui_env_sh()).unwrap();
     for (stack, line) in
@@ -873,7 +879,7 @@ fn dev_179_the_feeds_stack_has_its_names_and_its_ca_in_the_fence() {
     }
 }
 
-// spec: DEV-222
+// spec: DEV-222, DEV-086
 #[test]
 fn dev_222_the_image_has_ffmpeg_and_the_seeding_script_and_a_change_of_either_builds_it_again() {
     let text = std::fs::read_to_string(root().join("tests/ui-env/Containerfile")).unwrap();
