@@ -895,8 +895,7 @@ impl FakeSource {
                     // the edit or the deletion that the send queue gave up on is dropped: the message is as it was before (#863)
                     ChatCommand::DiscardChange { timeline, item, .. } => {
                         if let Some(before) = wedged.remove(&item) {
-                            let open: Vec<TimelineId> = counts.keys().cloned().collect();
-                            for u in restate(&data, &starts, &mut mine, &mut changed, &open, &timeline.room, before) {
+                            for u in restate(&data, &starts, &mut mine, &mut changed, &counts.keys().cloned().collect::<Vec<_>>(), &timeline.room, before) {
                                 send(u);
                             }
                         }

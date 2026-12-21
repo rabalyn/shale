@@ -232,7 +232,8 @@ that you know who can read it.
   stays in the recovery file. If the account confirms the ID, Shale removes the entry without a warning: this means it
   is queued, not delivered, and a later send failure still appears as usual. If the account
   does not know the ID, does not come back, or does not answer in time, Shale says that the message **may have been sent**,
-  and you should look in the room first. The text comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
+  and you should look in the room first. Should the account confirm the send after all, later, Shale says so: do not send it
+  again. The text comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
   the text. If the box holds other text, nothing in it is touched: the message is shown above the box with **Put in the
   box**, **Copy** and **Delete…**, and it never goes into the box by itself. **Put in the box** is greyed out while you edit or answer a message (an edited or answered message goes only into an empty box). The note beside the text goes when you send or clear it. It is also kept in the file at once.
   Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.

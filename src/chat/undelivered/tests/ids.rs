@@ -91,7 +91,7 @@ fn waits(st: &ChatState) -> bool {
 #[test]
 fn ext_414_a_message_is_given_with_a_random_id_made_by_shale_that_is_in_its_entry_and_not_in_its_text() {
     // To fail: derive the ID from the text, or give the source the command without the ID (`send_with_id`).
-    let dir = TestDir::new("ext-328-id");
+    let dir = TestDir::new("ext-414-id");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "same words");
     hand_over(&mut st, "!a", "same words");
@@ -108,7 +108,7 @@ fn ext_414_a_message_is_given_with_a_random_id_made_by_shale_that_is_in_its_entr
 #[test]
 fn ext_414_a_source_that_takes_no_ids_gets_none_is_never_asked_and_nothing_waits() {
     // To fail: give an ID to a source whose `takes_ids` is false (`new_send_id`).
-    let dir = TestDir::new("ext-328-old");
+    let dir = TestDir::new("ext-414-old");
     let (mut st, probe) = start(&dir);
     hand_over(&mut st, "!a", "x");
     probe.push(ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 });
@@ -123,7 +123,7 @@ fn ext_414_a_source_that_takes_no_ids_gets_none_is_never_asked_and_nothing_waits
 #[test]
 fn ext_414_after_a_stop_the_entry_waits_with_its_line_from_the_first_frame_and_stored_is_silent_and_gone_from_the_file() {
     // To fail: leave `unconfirmed_start` out of the `ConnectionOver` branch of `outcome`, or `take_id` out of `settled`, or let `settled` say something.
-    let dir = TestDir::new("ext-328-stored");
+    let dir = TestDir::new("ext-414-stored");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     st.keep_undelivered();
@@ -146,7 +146,7 @@ fn ext_414_after_a_stop_the_entry_waits_with_its_line_from_the_first_frame_and_s
 #[test]
 fn ext_414_not_stored_before_the_limit_is_not_final_and_at_the_limit_the_words_of_1541_come_and_the_line_goes() {
     // To fail: make `answered` expire a wait for `Stored(vec![])` before the limit, or leave out the last question at the limit.
-    let dir = TestDir::new("ext-328-limit");
+    let dir = TestDir::new("ext-414-limit");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     over(&mut st, &probe);
@@ -170,7 +170,7 @@ fn ext_414_not_stored_before_the_limit_is_not_final_and_at_the_limit_the_words_o
 #[test]
 fn ext_414_a_late_store_found_at_the_limit_is_still_silent() {
     // To fail: expire at the limit without asking the last question.
-    let dir = TestDir::new("ext-328-late-store");
+    let dir = TestDir::new("ext-414-late-store");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     over(&mut st, &probe);
@@ -185,14 +185,14 @@ fn ext_414_a_late_store_found_at_the_limit_is_still_silent() {
 #[test]
 fn ext_414_never_and_an_account_that_does_not_come_back_take_the_path_of_1541() {
     // To fail: treat `Never` like `NotNow`, or let a closed account sleep past the limit in `next`.
-    let dir = TestDir::new("ext-328-never");
+    let dir = TestDir::new("ext-414-never");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     over(&mut st, &probe);
     st.tick_unconfirmed();
     answer(&mut st, &probe, std::slice::from_ref(&probe.ids()[0]), StoredAnswer::Never);
     assert!(said(&st, "may have been sent after all") && st.checking_lines(&the_box()).is_empty(), "the connection has no `chat-stored`: today's path at once");
-    let dir = TestDir::new("ext-328-gone");
+    let dir = TestDir::new("ext-414-gone");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "y");
     over(&mut st, &probe);
@@ -208,14 +208,17 @@ fn ext_414_never_and_an_account_that_does_not_come_back_take_the_path_of_1541() 
 #[test]
 fn ext_414_two_messages_with_the_same_text_only_the_one_with_the_stored_id_leaves() {
     // To fail: match the entry by room and text in `take_id`.
-    let dir = TestDir::new("ext-328-same-text");
+    let dir = TestDir::new("ext-414-same-text");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "same");
     hand_over(&mut st, "!a", "same");
     over(&mut st, &probe);
     let ids = probe.ids();
     st.tick_unconfirmed();
-    assert_eq!(probe.asked()[0].0, ids, "both are asked about, in one question");
+    let (mut asked, mut both) = (probe.asked()[0].0.clone(), ids.clone());
+    asked.sort();
+    both.sort();
+    assert_eq!(asked, both, "both are asked about, in one question");
     answer(&mut st, &probe, &ids, StoredAnswer::Stored(vec![ids[1].clone()]));
     assert_eq!(st.undelivered.sent.iter().map(|e| e.send_id.clone()).collect::<Vec<_>>(), [Some(ids[0].clone())]);
     assert!(waits(&st), "the other one still waits");
@@ -225,7 +228,7 @@ fn ext_414_two_messages_with_the_same_text_only_the_one_with_the_stored_id_leave
 #[test]
 fn ext_414_a_late_notice_with_an_id_takes_exactly_its_entry_and_one_without_takes_none() {
     // To fail: count a late notice by room (`queued`), or ignore the ID of an `Earlier` one.
-    let dir = TestDir::new("ext-328-late");
+    let dir = TestDir::new("ext-414-late");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "same");
     hand_over(&mut st, "!a", "same");
@@ -246,7 +249,7 @@ fn ext_414_a_late_notice_with_an_id_takes_exactly_its_entry_and_one_without_take
 #[test]
 fn ext_414_a_late_refusal_with_the_id_ends_the_wait_and_gives_the_text_back_as_not_sent() {
     // To fail: leave the `remove` of the wait out of the refusal branch of `outcome_by_id`.
-    let dir = TestDir::new("ext-328-refused");
+    let dir = TestDir::new("ext-414-refused");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     over(&mut st, &probe);
@@ -261,7 +264,7 @@ fn ext_414_a_late_refusal_with_the_id_ends_the_wait_and_gives_the_text_back_as_n
 #[test]
 fn ext_414_a_write_that_fails_forgets_nothing() {
     // To fail: call `mark_forget` before the write in `settled`, or ignore the error of `try_flush`.
-    let dir = TestDir::new("ext-328-write");
+    let dir = TestDir::new("ext-414-write");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     st.keep_undelivered();
@@ -281,7 +284,7 @@ fn ext_414_a_write_that_fails_forgets_nothing() {
 #[test]
 fn ext_414_a_new_message_meanwhile_neither_removes_nor_confirms_the_waiting_entry() {
     // To fail: confirm by room when an ID comes (`queued`), or let `send_message` clear the waits of its box.
-    let dir = TestDir::new("ext-328-meanwhile");
+    let dir = TestDir::new("ext-414-meanwhile");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "first");
     over(&mut st, &probe);
@@ -297,7 +300,7 @@ fn ext_414_a_new_message_meanwhile_neither_removes_nor_confirms_the_waiting_entr
 #[test]
 fn ext_414_closing_while_waiting_keeps_the_entry_and_the_next_start_asks_and_stored_leaves_silently() {
     // To fail: let `close` wait for the answer, or drop the entry of the file when it waits.
-    let dir = TestDir::new("ext-328-close");
+    let dir = TestDir::new("ext-414-close");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "x");
     st.keep_undelivered();
@@ -321,7 +324,7 @@ fn ext_414_closing_while_waiting_keeps_the_entry_and_the_next_start_asks_and_sto
 #[test]
 fn ext_414_at_the_next_start_an_unknown_id_is_told_after_the_limit_and_an_entry_without_an_id_at_once() {
     // To fail: place an entry that has an ID before its answer (`register_restored_waits` after the placing), or wait for an entry without an ID.
-    let dir = TestDir::new("ext-328-next-unknown");
+    let dir = TestDir::new("ext-414-next-unknown");
     let (mut st, probe) = start_ids(&dir);
     hand_over(&mut st, "!a", "with id");
     st.keep_undelivered();
@@ -338,7 +341,7 @@ fn ext_414_at_the_next_start_an_unknown_id_is_told_after_the_limit_and_an_entry_
     answer(&mut again, &probe, std::slice::from_ref(&id), StoredAnswer::Stored(vec![]));
     assert!(again.composer.text(the_box()) == "with id" && again.doubt_mark(&the_box()) && said(&again, "did not leave before Shale closed"), "{:?}", again.messages);
     // an entry with no ID: at once, as today
-    let dir = TestDir::new("ext-328-next-no-id");
+    let dir = TestDir::new("ext-414-next-no-id");
     let (mut st, _probe) = start(&dir);
     hand_over(&mut st, "!a", "no id");
     end(&mut st);
@@ -351,7 +354,7 @@ fn ext_414_at_the_next_start_an_unknown_id_is_told_after_the_limit_and_an_entry_
 #[test]
 fn ext_414_a_file_that_may_have_been_sent_is_told_once_with_its_name_and_room_at_the_limit() {
     // To fail: leave `unconfirmed_files_over` out of the `ConnectionOver` branch, or `file_done` out of `doubt`.
-    let dir = TestDir::new("ext-328-file");
+    let dir = TestDir::new("ext-414-file");
     let (mut st, probe) = start_ids(&dir);
     let id = "a".repeat(32);
     st.unconfirmed.gave_file(&id, &chat_of("!a"), "photo.png");
@@ -365,4 +368,121 @@ fn ext_414_a_file_that_may_have_been_sent_is_told_once_with_its_name_and_room_at
     assert!(st.checking_lines(&the_box()).is_empty());
     over(&mut st, &probe);
     assert_eq!(st.messages.len(), 1, "a second end of a connection says nothing more");
+}
+
+/// The source of account `a` is replaced by another one that lists the same rooms.
+fn replaced(st: &mut ChatState) -> IdProbe {
+    let next = IdProbe::default();
+    st.attach(entry("a"), Ok(Box::new(next.clone())));
+    next.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted), the_room("!b", Encryption::Encrypted)]));
+    st.poll();
+    next
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_replaced_source_is_asked_again_when_the_old_one_never_answered() {
+    // To fail: leave `unconfirmed.source_replaced` out of `attach`.
+    let dir = TestDir::new("ext-414-replaced");
+    let (mut st, probe) = start_ids(&dir);
+    hand_over(&mut st, "!a", "x");
+    over(&mut st, &probe);
+    let id = probe.ids().remove(0);
+    st.tick_unconfirmed();
+    assert_eq!(probe.asked().len(), 1);
+    let next = replaced(&mut st);
+    st.tick_unconfirmed();
+    assert_eq!(next.asked(), [(vec![id], vec![])]);
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_file_given_to_a_replaced_source_waits_too() {
+    // To fail: leave `unconfirmed_files_over` out of `attach`.
+    let dir = TestDir::new("ext-414-replaced-file");
+    let (mut st, _probe) = start_ids(&dir);
+    st.unconfirmed.gave_file(&"a".repeat(32), &chat_of("!a"), "photo.png");
+    replaced(&mut st);
+    assert_eq!(st.checking_lines(&the_box()), ["Checking whether the file photo.png was sent…".to_string()]);
+}
+
+fn file_queued() -> ChatUpdate {
+    ChatUpdate::FileQueued { room: "!a".into(), name: "photo.png".into() }
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_file_confirmed_without_an_id_is_not_checked_after_a_stop() {
+    // To fail: leave `bare_file_outcome` out of `outcome`.
+    let dir = TestDir::new("ext-414-bare-file");
+    let (mut st, probe) = start_ids(&dir);
+    st.unconfirmed.gave_file(&"a".repeat(32), &chat_of("!a"), "photo.png");
+    probe.push(file_queued());
+    st.poll();
+    over(&mut st, &probe);
+    assert!(st.checking_lines(&the_box()).is_empty() && st.messages.is_empty(), "{:?}", st.messages);
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_an_earlier_refusal_without_an_id_does_not_settle_a_file_of_the_new_connection() {
+    // To fail: let an `earlier` notice take one of the files that do not wait (`bare_file_outcome`).
+    let dir = TestDir::new("ext-414-bare-earlier");
+    let (mut st, probe) = start_ids(&dir);
+    st.unconfirmed.gave_file(&"a".repeat(32), &chat_of("!a"), "photo.png");
+    probe.push(late(None, ChatUpdate::FileNotSent { room: "!a".into(), name: "photo.png".into(), why: "too big".into() }));
+    st.poll();
+    over(&mut st, &probe);
+    assert_eq!(st.checking_lines(&the_box()), ["Checking whether the file photo.png was sent…".to_string()], "the file given after is still checked");
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_late_confirmation_with_the_id_of_a_waiting_file_ends_its_wait() {
+    // To fail: leave `unconfirmed.waits(id)` out of `known` in `outcome_by_id`.
+    let dir = TestDir::new("ext-414-file-late");
+    let (mut st, probe) = start_ids(&dir);
+    let id = "a".repeat(32);
+    st.unconfirmed.gave_file(&id, &chat_of("!a"), "photo.png");
+    over(&mut st, &probe);
+    probe.push(late(Some(&id), file_queued()));
+    st.poll();
+    assert!(st.checking_lines(&the_box()).is_empty() && st.messages.is_empty(), "{:?}", st.messages);
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_late_outcome_without_an_id_that_moves_the_entry_ends_its_wait() {
+    // To fail: leave the `remove` of the entries that left out of `outcome`.
+    let dir = TestDir::new("ext-414-bare-message");
+    let (mut st, probe) = start_ids(&dir);
+    hand_over(&mut st, "!a", "x");
+    over(&mut st, &probe);
+    probe.push(late(None, ChatUpdate::NotSent { room: "!a".into(), message: Outgoing { body: "x".into(), html: None }, why: "The room is gone".into() }));
+    st.poll();
+    assert_eq!(st.composer.text(the_box()), "x");
+    assert!(st.checking_lines(&the_box()).is_empty() && !st.unconfirmed.waits(&probe.ids()[0]), "nothing waits for a text that is back");
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_store_found_after_the_text_came_back_is_said_so_it_is_not_sent_twice() {
+    // To fail: leave `stored_after_all` out of `settled`.
+    for typed in ["", "something else"] {
+        let dir = TestDir::new("ext-414-after-all");
+        let (mut st, probe) = start_ids(&dir);
+        hand_over(&mut st, "!a", "x");
+        over(&mut st, &probe);
+        if !typed.is_empty() {
+            st.composer.draft(&chat_of("!a")).text = typed.into();
+        }
+        st.tick_unconfirmed();
+        answer(&mut st, &probe, std::slice::from_ref(&probe.ids()[0]), StoredAnswer::Never);
+        let before = st.composer.text(the_box()).to_string();
+        probe.push(late(Some(&probe.ids()[0]), queued()));
+        st.poll();
+        let part = if typed.is_empty() { "do not send it again" } else { "not offered above the box any more" };
+        assert!(said(&st, "was stored after all") && said(&st, part), "{:?}", st.messages);
+        assert_eq!(st.composer.text(the_box()), before, "the box is not touched");
+    }
 }

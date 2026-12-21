@@ -128,16 +128,8 @@ impl IdBook {
         kv.set(KEY, list.to_bytes()).await
     }
 
-    /// Which of `ask` are stored. A store that cannot be read is an **error**, not an empty list: the host then asks again (an empty list would say "not stored").
-    #[cfg(test)]
-    pub(crate) async fn known<K: Kv + ?Sized>(&self, kv: &K, ask: &[String]) -> Result<Vec<String>, String> {
-        let _held = self.lock.lock().await;
-        let list = Self::read(kv).await?;
-        Ok(ask.iter().filter(|i| list.contains(i)).cloned().collect())
-    }
-
     /// The answer of `chat/stored`: under one lock, the question first, then the IDs the host has settled are dropped (an ID that is asked and forgotten in one request is still
-    /// answered). When the store cannot be read it is an error and nothing is forgotten. A failed write of the forgetting is ignored: the list is bounded anyway.
+    /// answered). When the store cannot be read it is an **error**, not an empty list (the host then asks again; an empty list would say "not stored"), and nothing is forgotten. A failed write of the forgetting is ignored: the list is bounded anyway.
     pub(crate) async fn answer<K: Kv + ?Sized>(&self, kv: &K, ask: &[String], forget: &[String]) -> Result<Vec<String>, String> {
         let _held = self.lock.lock().await;
         let mut list = Self::read(kv).await?;

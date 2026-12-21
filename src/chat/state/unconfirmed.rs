@@ -165,6 +165,18 @@ impl Unconfirmed {
         self.seen.contains(id)
     }
 
+    /// The source of `account` was replaced: a question that was with the old one is never answered, so it is not waited for, and its IDs are asked of the new one. The
+    /// limit of each wait stays.
+    pub(crate) fn source_replaced(&mut self, account: &str) {
+        self.out.remove(account);
+        self.forget_tried.remove(account);
+        for w in self.waits.values_mut().filter(|w| w.account == account) {
+            w.asking = false;
+            w.asked_at = None;
+            w.final_asked = false;
+        }
+    }
+
     /// The account is gone: nothing about it is asked or kept here.
     pub(crate) fn forget_account(&mut self, account: &str) {
         self.waits.retain(|_, w| w.account != account);
@@ -192,6 +204,19 @@ impl Unconfirmed {
             None => f.account == account && f.room == room && f.name == name,
         })?;
         Some(self.files.remove(at).id)
+    }
+
+    /// A file was confirmed or refused by a notice **without** an ID (an add-on without `chat-stored`): the oldest file of that account, room and name is settled, one
+    /// that was not waited for yet, else one that waits. An `earlier` connection's
+    /// notice settles only one that waits: the files not waited for are the newer connection's.
+    pub(crate) fn bare_file_outcome(&mut self, account: &str, room: &str, name: &str, earlier: bool) {
+        if !earlier && self.file_done(None, account, room, name).is_some() {
+            return;
+        }
+        let waiting = self.waits.iter().find(|(_, w)| w.account == account && w.room == room && matches!(&w.kind, Kind::File(n) if n == name)).map(|(id, _)| id.clone());
+        if let Some(id) = waiting {
+            self.waits.remove(&id);
+        }
     }
 
     /// The connection of `account` is over: the files that were given and not settled, except the newest `held`, which the source still holds, are in doubt.
@@ -237,6 +262,8 @@ impl Unconfirmed {
                     w.final_asked |= now >= w.started + LIMIT;
                     due.ask.push(id.clone());
                 }
+                // (a question is with the source and was not answered by the end of the grace: what could not be asked does not wait for it for ever)
+                Next::Ask if busy && now >= w.started + LIMIT + GRACE => expired.push(id.clone()),
                 // (a question is with the source, or the list is full: the next frame looks again)
                 Next::Ask => wake = soonest(wake, now + PAUSE),
                 Next::Sleep(at) => wake = soonest(wake, at),
@@ -423,6 +450,11 @@ impl ChatState {
     /// The message or file with this ID is stored (the add-on said so, or a notice with its ID confirmed it): its entry leaves the file, the file is written, and **only after
     /// that write succeeded** the add-on is told to forget the ID. A write that fails forgets nothing (the entry may come back as "may have been sent", never lost).
     pub(super) fn settled(&mut self, account: &str, id: &str) {
+        // (a confirmation that comes after the person was given the text back: its mark goes with the entry, so it is said, or the text would look unsent)
+        let shown = self.undelivered.restored.iter().find(|r| r.entry.send_id.as_deref() == Some(id) && (r.placed_at.is_some() || r.offered)).map(|r| (r.entry.room.clone(), r.offered));
+        if let Some((room, offered)) = shown {
+            self.stored_after_all(account, &room, offered);
+        }
         if self.undelivered.with_id(id).is_some() {
             self.undelivered.take_id(id);
             match self.try_flush() {
@@ -431,6 +463,14 @@ impl ChatState {
             }
         }
         self.unconfirmed.mark_forget(account, id);
+    }
+
+    fn stored_after_all(&mut self, account: &str, room: &str, offered: bool) {
+        let Some(a) = self.accounts.iter().find(|a| a.entry.id == account) else { return };
+        let user = a.entry.user_id.clone();
+        let room = a.rooms.get(room).map_or_else(|| format!("a room of {user}"), |r| r.name.clone());
+        let text = if offered { "It is not offered above the box any more." } else { "Its text is still in the box: do not send it again." };
+        self.messages.push(format!("{user}: Your message to {room} was stored after all and goes out. {text}"));
     }
 
     /// A notice with the ID of an entry confirms exactly that entry, also a late one (`Earlier`): the ID is certain.

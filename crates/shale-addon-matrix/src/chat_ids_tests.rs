@@ -61,7 +61,7 @@ fn book() -> IdBook {
 }
 
 async fn stored(book: &IdBook, kv: &Mem, ids: &[String]) -> Vec<String> {
-    book.known(kv, ids).await.unwrap()
+    book.answer(kv, ids, &[]).await.unwrap()
 }
 
 // spec: EXT-414
@@ -141,7 +141,7 @@ fn ext_414_a_store_that_cannot_be_read_is_never_written_over_and_knows_nothing()
     let rt = current_thread();
     assert!(rt.block_on(book().record(&kv, &id(2))).is_err());
     assert_eq!(kv.sets.load(Ordering::SeqCst), 0);
-    assert!(rt.block_on(book().known(&kv, &[id(1)])).is_err(), "an unreadable store is an error of the question, not an empty list");
+    assert!(rt.block_on(book().answer(&kv, &[id(1)], &[])).is_err(), "an unreadable store is an error of the question, not an empty list");
 }
 
 // spec: EXT-414

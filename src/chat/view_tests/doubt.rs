@@ -279,14 +279,14 @@ fn chat_565_an_edit_that_is_sent_does_not_take_a_parked_marked_message_along_als
 #[test]
 fn ext_414_the_line_stands_at_the_box_while_the_answer_is_awaited_blocks_nothing_and_goes_when_the_wait_ends() {
     use crate::chat::state::unconfirmed::{Kind, Wait, CHECKING};
-    let (mut h, _s, b) = window("ext-328-line");
+    let (mut h, _s, b) = window("ext-414-line");
     let wait = |kind| Wait::new(&b.chat.account, &b.chat.room, None, kind, h.st.clock);
     let (message, file) = (wait(Kind::Message), wait(Kind::File("photo.png".into())));
     h.st.unconfirmed.start(&"a".repeat(32), message);
     h.st.unconfirmed.start(&"b".repeat(32), file);
     h.frame(vec![]);
     // To fail: take the loop over `checking_lines` out of `doubt::strips`, or make the line depend on the box being empty.
-    assert!(h.rect("doubt-checking").is_some() && h.has(CHECKING) && h.has("Checking whether the file photo.png was sent"), "{:?}", h.text);
+    assert!(h.rect("doubt-checking").is_some() && h.has(CHECKING) && h.has_part("Checking whether the file photo.png was sent"), "{:?}", h.text);
     // it blocks neither typing nor sending, and the waiting entry is not touched by a new message
     h.st.composer.draft(&b).text = "typed meanwhile".into();
     assert!(h.st.send_message(b.clone()));

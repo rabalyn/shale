@@ -71,9 +71,31 @@ impl ChatState {
             if self.outcome_by_id(n, &how, id, &u) {
                 return;
             }
+        } else {
+            // (a file that an add-on without `chat-stored` confirmed or refused is settled: it must not be checked and told as in doubt after a later stop; an earlier
+            // connection's confirmation confirms nothing)
+            match &u {
+                ChatUpdate::FileQueued { room, name } if !earlier => self.unconfirmed.bare_file_outcome(&account, room, name, false),
+                ChatUpdate::FileNotSent { room, name, .. } => self.unconfirmed.bare_file_outcome(&account, room, name, earlier),
+                _ => {}
+            }
         }
+        // (a message that a notice without an ID takes out of the handed over entries is not waited for any more, so its wait ends with it)
+        let before = send_id.is_none().then(|| self.undelivered.unconfirmed_ids(&account));
+        self.outcome_of(n, how, &account, u);
+        if let Some(before) = before {
+            let after = self.undelivered.unconfirmed_ids(&account);
+            for id in before.iter().filter(|id| !after.contains(id)) {
+                self.unconfirmed.remove(id);
+            }
+        }
+    }
+
+    /// The path of an outcome by its kind: see `outcome`.
+    fn outcome_of(&mut self, n: usize, how: How, account: &str, u: ChatUpdate) {
+        let earlier = how.earlier;
         match u {
-            ChatUpdate::Queued { room } if !earlier => self.undelivered.queued(&account, &room),
+            ChatUpdate::Queued { room } if !earlier => self.undelivered.queued(account, &room),
             ChatUpdate::FileNotSent { room, name, why } => self.file_failed(n, how, &room, &name, &why),
             // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
             ChatUpdate::EditNotSent { timeline, item, message, why } => self.message_failed(n, how, timeline, Kind::Edit(item), message, &why),
@@ -92,7 +114,7 @@ impl ChatState {
     /// ours confirms nothing: it is never counted by room or text.
     fn outcome_by_id(&mut self, n: usize, how: &How, id: &str, u: &ChatUpdate) -> bool {
         let account = self.accounts[n].entry.id.clone();
-        let known = self.undelivered.with_id(id).is_some() || self.unconfirmed.knows_file(id);
+        let known = self.undelivered.with_id(id).is_some() || self.unconfirmed.knows_file(id) || self.unconfirmed.waits(id);
         let confirmation = matches!(u, ChatUpdate::Queued { .. } | ChatUpdate::FileQueued { .. });
         if !known {
             // (a confirmation of nothing we hold counts for nothing; a refusal still gives its text back, as before)
@@ -109,7 +131,10 @@ impl ChatState {
                 true
             }
             ChatUpdate::FileNotSent { room, name, .. } if how.fate == Fate::Unanswered => {
-                self.files.not_sent(&account, room, name);
+                // (as `file_failed`: an earlier connection's failure could hit the upload of this one that has the same name)
+                if !how.earlier {
+                    self.files.not_sent(&account, room, name);
+                }
                 self.unconfirmed_wait_for(n, id, room, None, Some(name));
                 true
             }

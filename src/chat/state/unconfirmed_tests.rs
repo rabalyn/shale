@@ -144,3 +144,16 @@ fn ext_414_a_second_end_of_a_connection_does_not_start_the_wait_again_and_files_
     assert_eq!(over.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["one.png", "two.png"], "the newest one is still held by the source");
     assert_eq!(u.file_done(None, "a", "!r", "three.png"), Some(id(12)), "a bare confirmation settles the oldest of that name");
 }
+
+// spec: EXT-414
+#[test]
+fn ext_414_a_question_that_is_never_answered_does_not_keep_a_wait_it_did_not_carry_for_ever() {
+    // To fail: leave the `busy` arm of `Next::Ask` out of `due`.
+    let mut u = one(&id(1), wait(0.0));
+    assert_eq!(u.due("a", 0.0, true).ask, [id(1)]);
+    u.start(&id(2), wait(0.0));
+    let late = u.due("a", LIMIT + GRACE, true);
+    let mut gone: Vec<String> = late.expire.into_iter().map(|(i, _)| i).collect();
+    gone.sort();
+    assert_eq!(gone, [id(1), id(2)], "both end with the words of #1541");
+}

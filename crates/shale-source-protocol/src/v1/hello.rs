@@ -191,7 +191,7 @@ pub mod feature {
     pub const FORGE: &str = "forge";
 
     /// The add-on keeps the `send_id` of a message, edit or file command in its account's own store after the client stored the request, returns it on the outcome, and
-    /// answers `chat/stored` (EXT-328, #1545). Used only when both sides list it; it needs `chat-send`. Within a major it changes only by adding. It is not one of
+    /// answers `chat/stored` (EXT-414, #1545). Used only when both sides list it; it needs `chat-send`. Within a major it changes only by adding. It is not one of
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.
     pub const CHAT_STORED: &str = "chat-stored";
 

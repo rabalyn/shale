@@ -402,6 +402,11 @@ impl Undelivered {
         ids
     }
 
+    /// The IDs of the entries of an account that were handed over and are neither confirmed nor refused.
+    pub fn unconfirmed_ids(&self, account: &str) -> Vec<String> {
+        self.sent.iter().filter(|e| e.account == account && e.may_have_been_sent).filter_map(|e| e.send_id.clone()).collect()
+    }
+
     /// The entry with this ID, handed over (`sent`) or come back and not placed yet (`restored`), as it is (EXT-414).
     pub fn with_id(&self, id: &str) -> Option<&Entry> {
         self.sent.iter().chain(self.restored.iter().map(|r| &r.entry)).find(|e| e.send_id.as_deref() == Some(id))

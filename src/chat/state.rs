@@ -725,7 +725,9 @@ impl ChatState {
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
         // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
         let frozen = self.undelivered.source_replaced(&entry.id);
+        self.unconfirmed.source_replaced(&entry.id);
         self.unconfirmed_start(&entry.id, &frozen);
+        self.unconfirmed_files_over(&entry.id, 0);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),

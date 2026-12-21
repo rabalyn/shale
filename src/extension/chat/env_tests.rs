@@ -400,7 +400,6 @@ struct Watch {
 impl Watch {
     fn take(&mut self, update: ChatUpdate) {
         match update {
-            ChatUpdate::Earlier(inner) | ChatUpdate::Unanswered(inner) => self.take(*inner),
             ChatUpdate::Identified { update, .. } => self.take(*update),
             ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
             ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
