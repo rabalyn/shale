@@ -17,8 +17,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-shale_args=()
-if [ "${1:-}" = --shale ]; then shale_args=(--shale "${2:?--shale needs a file}"); fi
+# shellcheck source=scenario-shale.sh
+. "$here/scenario-shale.sh"
+scenario_shale "$@"
 
 vault=$(mktemp -d "${TMPDIR:-/tmp}/start-again-vault.XXXXXX")
 out=$(mktemp -d "${TMPDIR:-/tmp}/start-again-out.XXXXXX")
@@ -41,7 +42,7 @@ until [ -S /tmp/.X11-unix/X77 ]; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL
 DISPLAY=:77 SHALE_SCRIPT_INSTANCE=1 shale --screenshot /out/after.png --vault /vault --restarted --after-crash unknown --keys "waitfor:@Start here" >/out/shale.log 2>&1 &
 S=$!
 n=0
-until grep -qs "shale: waiting for the old Shale to end" /out/shale.log; do n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: Shale never said that it waits within 10 minutes"; cat /out/shale.log; kill -9 "$S" "$HOLD" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
+until grep -qs "shale: waiting for the old Shale to end" /out/shale.log; do kill -0 "$S" 2>/dev/null || { echo "FAIL: Shale ended before it said that it waits"; cat /out/shale.log; kill -9 "$HOLD" "$X" 2>/dev/null; exit 1; }; n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: Shale never said that it waits within 10 minutes"; cat /out/shale.log; kill -9 "$S" "$HOLD" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
 if ! kill -0 "$S" 2>/dev/null; then echo "FAIL: Shale ended while the old one still held the lock"; cat /out/shale.log; exit 1; fi
 if [ -e /out/after.png ]; then echo "FAIL: Shale went on while the old one still held the lock"; exit 1; fi
 # the old Shale lets go

@@ -964,3 +964,62 @@ fn ui_env_crash_007_a_start_again_that_waited_for_the_lock_goes_on_in_its_own_wi
     let out = Command::new("bash").arg(root().join("tests/ui-env/start-again-x11.sh")).output().expect("bash runs");
     assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
 }
+
+/// What `scenario_shale` of `tests/ui-env/scenario-shale.sh` makes of a checkout `root` (empty, no `target/`) and the given `SHALE` and `CARGO_TARGET_DIR`.
+fn scenario_shale(root: &Path, shale: Option<&Path>, target_dir: Option<&Path>) -> Output {
+    let mut c = Command::new("bash");
+    c.arg("-c").arg(format!(". '{}'; root='{}'; scenario_shale; echo \"${{shale_args[*]}}\"", root_helper().display(), root.display()));
+    c.env_remove("SHALE").env_remove("CARGO_TARGET_DIR");
+    if let Some(s) = shale {
+        c.env("SHALE", s);
+    }
+    if let Some(t) = target_dir {
+        c.env("CARGO_TARGET_DIR", t);
+    }
+    c.output().expect("bash runs")
+}
+
+fn root_helper() -> PathBuf {
+    root().join("tests/ui-env/scenario-shale.sh")
+}
+
+// spec: DEV-086, CRASH-007, DATA-029
+#[test]
+fn dev_086_a_scenario_that_starts_shale_never_gets_the_stand_in_of_a_run_without_a_program() {
+    let dir = TestDir::new("ui-env-scenario-shale");
+    let checkout = dir.join("checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    // no program anywhere: an error, not `--shale <ui-env.sh>` (that stand-in answered the scenario with the usage and made it wait 10 minutes, #1182)
+    let none = scenario_shale(&checkout, None, None);
+    assert!(!none.status.success(), "no program is an error");
+    assert!(stderr(&none).contains("no shale binary"), "{}", stderr(&none));
+    // the target folder of cargo is searched, release before debug
+    let target = dir.join("target");
+    std::fs::create_dir_all(target.join("debug")).unwrap();
+    std::fs::create_dir_all(target.join("release")).unwrap();
+    let debug = fake_binary(&target.join("debug"));
+    let found = scenario_shale(&checkout, None, Some(&target));
+    assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), format!("--shale {}", debug.display()), "{}", stderr(&found));
+    let release = fake_binary(&target.join("release"));
+    let found = scenario_shale(&checkout, None, Some(&target));
+    assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), format!("--shale {}", release.display()));
+    // $SHALE wins over the folders
+    let own = dir.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    let own = fake_binary(&own);
+    let found = scenario_shale(&checkout, Some(&own), Some(&target));
+    assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), format!("--shale {}", own.display()));
+    // a SHALE that is no program is an error too
+    let bad = scenario_shale(&checkout, Some(&dir.join("missing")), None);
+    assert!(!bad.status.success());
+}
+
+// spec: CRASH-007, DATA-029
+#[test]
+fn dev_086_the_fence_scenarios_look_for_the_program_and_end_when_shale_ends_before_their_condition() {
+    for (name, early) in [("start-again-x11.sh", "FAIL: Shale ended before it said that it waits"), ("session-end-x11.sh", "FAIL: Shale ended before the text was typed")] {
+        let text = std::fs::read_to_string(root().join("tests/ui-env").join(name)).unwrap();
+        assert!(text.contains("scenario_shale \"$@\""), "{name} finds the program itself");
+        assert!(text.contains(early), "{name} stops when Shale has ended");
+    }
+}
