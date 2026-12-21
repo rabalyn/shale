@@ -15,6 +15,18 @@ fn describe(it: &Item) -> String {
     format!("{} “{}”", it.kind(), it.title)
 }
 
+/// What the dialog does to its items before they are shown: Word files, what was imported before, the continued
+/// threads, the people, and the presets of the settings.
+fn prepare(vault: &Vault, items: &mut Vec<Item>, cfg: &crate::config::Config, books: &[String]) {
+    let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
+    import::word_items(items, &word);
+    import::mark_duplicates(vault, items);
+    import::find_continues(vault, items);
+    import::find_people(vault, books, items);
+    import::preset_how(items, cfg.outside_files.preset());
+    import::apply_skip_signatures(items, cfg.import_skip_signatures);
+}
+
 /// `import files <files…> --folder <folder> [--tag <tag>]…`: each mail, event, note (`.md`), picture, PDF,
 /// sound, video and Word file becomes what the dialog makes of it; other files are saved as attachments of
 /// one note. What was imported before (a message, an event) is skipped. `--dry-run` lists what would be
@@ -30,15 +42,9 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     let mut vault = Vault::open(&vault_root).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault_root.display())))?;
     let (mut items, mut problems) = import::items_from_paths(&paths);
-    let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
-    import::word_items(&mut items, &word);
-    import::mark_duplicates(&vault, &mut items);
-    import::find_continues(&vault, &mut items);
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value;
     let books = settings.book_folders();
-    import::find_people(&vault, &books, &mut items);
-    import::preset_how(&mut items, cfg.outside_files.preset());
-    import::apply_skip_signatures(&mut items, cfg.import_skip_signatures);
+    prepare(&vault, &mut items, cfg, &books);
     let mut warnings: Vec<String> = items.iter().filter_map(Item::warning).collect();
     let (skipped, todo): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| !i.include);
     let mut text = String::new();

@@ -2314,11 +2314,17 @@ impl ShaleApp {
 
     /// Make `Name.excalidraw.md` next to the canvas `rel` and open it. The canvas is not changed.
     pub fn convert_canvas(&mut self, rel: &Path, new_tab: bool) -> Option<PathBuf> {
+        // the drawing is a new file in the vault: the window only tries the lock (SYNC-152); busy, nothing is made and the canvas stays as it is
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            return None;
+        };
         let v = self.vault.as_mut()?;
         let made = fsutil::read_to_string(v.abs(rel)).map_err(|e| e.to_string()).and_then(|text| crate::drawing::canvas::converted_file(rel, &text)).and_then(|content| {
             let to = v.new_note_path_max(rel.parent().unwrap_or(Path::new("")), &crate::drawing::canvas::drawing_name_for(rel), fsutil::MADE_NAME_MAX);
             v.create_file(&to, &content).map_err(|e| e.to_string())
         });
+        drop(tree);
         match made {
             Ok(to) => {
                 self.toast(format!("Converted to “{}” (the canvas is unchanged)", rel_to_string(&to)));
@@ -5698,6 +5704,21 @@ pub(crate) mod tests {
         std::fs::write(d.join("Maps/Map.canvas"), CANVAS).unwrap();
         app.rescan();
         (app, d)
+    }
+
+    // spec: SYNC-152
+    #[test]
+    fn sync_152_a_canvas_is_not_converted_while_the_files_are_busy_and_nothing_is_made() {
+        let (mut app, d) = app_with_canvas("canvas-busy");
+        let canvas = Path::new("Maps/Map.canvas");
+        let held = app.sync.tree.try_hold().expect("a new window has the files free");
+        assert_eq!(app.convert_canvas(canvas, false), None);
+        assert!(!d.join("Maps/Map.excalidraw.md").exists(), "no drawing was made");
+        assert!(app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("templates-tree-busy")));
+        assert_eq!(app.sync.tree.waits(), 0, "the window did not wait for the lock");
+        drop(held);
+        // the break: take the `try_hold_sync_tree` out of `convert_canvas` and the drawing is made under a lock that somebody else holds
+        assert!(app.convert_canvas(canvas, false).is_some(), "once the files are free it is made");
     }
 
     // spec: DRAW-011, DRAW-012, DRAW-013, EDIT-184

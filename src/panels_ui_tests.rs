@@ -1810,6 +1810,8 @@ fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written
     p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
     p.click(Show::Modals, "Allow");
     // another holder has the files from the start of the download to the end of the test
+    let media = |root: &std::path::Path| std::fs::read_dir(root.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
+    let media_before = media(p.app.vault.as_ref().unwrap().root.as_path());
     let held = p.app.sync.tree.try_hold().expect("a new window has the lock free");
     let mut ticks = 0;
     while p.app.dms.arrived.is_empty() && ticks < 400 {
@@ -1823,7 +1825,7 @@ fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written
     assert!(p.app.dms.downloads.is_empty());
     assert!(crate::dms::origin::load(&root).is_empty(), "nothing was recorded");
     assert!(p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the note keeps its link");
-    assert!(!root.join("z_media").exists(), "no folder was made");
+    assert_eq!(media(&root), media_before, "nothing was made in the media folder");
     assert_eq!(p.app.sync.tree.waits(), 0, "the window did not wait for the lock");
     drop(held);
     p.app.dms_tick(&ctx);
