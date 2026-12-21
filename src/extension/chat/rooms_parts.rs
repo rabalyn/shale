@@ -143,7 +143,7 @@ impl RoomsParts {
     fn fail(&mut self, account: &str, out: &mut Vec<Incoming>) {
         self.gathering.remove(account);
         if self.told.insert(account.to_string()) {
-            out.push(Incoming::Chat(ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: NOT_WHOLE.to_string() }, connection: None }));
+            out.push(Incoming::Chat(ChatNotification { account: account.to_string(), notice: ChatNotice::Error { message: NOT_WHOLE.to_string() }, connection: None, send_id: None }));
         }
     }
 }

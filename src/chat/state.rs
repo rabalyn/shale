@@ -20,6 +20,7 @@ const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
 mod outcome;
+pub(crate) mod unconfirmed;
 mod undelivered;
 pub mod waiting;
 
@@ -103,6 +104,20 @@ impl AccountRt {
         }
     }
 
+    /// Gives a message, edit or file to the source with the random ID made for it (EXT-414); a source that does not take IDs gets the command as it was.
+    fn send_with_id(&mut self, cmd: ChatCommand, send_id: Option<String>) {
+        match (self.source.as_mut(), send_id) {
+            (Some(s), Some(id)) => s.command_with_id(cmd, id),
+            (Some(s), None) => s.command(cmd),
+            (None, _) => {}
+        }
+    }
+
+    /// Whether this account's source takes IDs (EXT-414).
+    fn takes_ids(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.takes_ids())
+    }
+
     /// Whether a source answers this account (a file is handed over only to one that does).
     fn has_source(&self) -> bool {
         self.source.is_some()
@@ -152,6 +167,8 @@ pub struct ChatState {
     pub hold: super::composer::hold::Hold,
     /// the window's clock in seconds (egui's `time`, set every frame): the hold, the typing notices and the receipts run on it
     pub clock: f64,
+    /// the messages and files that wait for the add-on's answer about their ID (EXT-414, #1545): its own sub-state
+    pub(crate) unconfirmed: unconfirmed::Unconfirmed,
     /// typing notices (CHAT-518), and whether a box was drawn in the last frame (else the notice ends)
     pub(crate) typing: super::composer::typing::Typing,
     pub(crate) typing_drawn: bool,
@@ -235,6 +252,7 @@ impl ChatState {
             files: Default::default(),
             hold: Default::default(),
             clock: 0.0,
+            unconfirmed: Default::default(),
             typing: Default::default(),
             typing_drawn: false,
             receipts: Default::default(),
@@ -410,10 +428,11 @@ impl ChatState {
     /// handed over is **not lost**: it goes back to the box with the reason.
     pub fn tick_hold(&mut self) {
         for held in self.hold.due(self.clock) {
-            match self.hand_over(&held) {
+            let send_id = self.new_send_id(&held.chat.account);
+            match self.hand_over(&held, send_id.clone()) {
                 Ok(()) => {
                     let who = self.who(&held.chat);
-                    self.undelivered.handed(&held, who);
+                    self.undelivered.handed(&held, who, send_id);
                 }
                 Err(why) => {
                     let who = self.who(&held.chat);
@@ -429,7 +448,7 @@ impl ChatState {
 
     /// Give a message to the account's source (CHAT-510). Refused, with the reason in words, when the account's client is
     /// gone, or the room is not encrypted any more although it was when the message was typed (CHAT-514).
-    fn hand_over(&mut self, held: &super::composer::hold::Held) -> Result<(), String> {
+    fn hand_over(&mut self, held: &super::composer::hold::Held, send_id: Option<String>) -> Result<(), String> {
         let a = self.account_mut(&held.chat.account).ok_or("This account is gone.")?;
         if a.source.is_none() || a.problem.is_some() {
             return Err("This account is not connected.".into());
@@ -443,12 +462,15 @@ impl ChatState {
         let (room, message) = (held.chat.room.clone(), held.message.clone());
         let timeline = held.boxref().timeline();
         a.in_flight += 1;
-        a.send(match (&held.edit, &held.reply, &held.thread) {
-            (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
-            (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
-            (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
-            (None, None, None) => ChatCommand::Send { room, message },
-        });
+        a.send_with_id(
+            match (&held.edit, &held.reply, &held.thread) {
+                (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
+                (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
+                (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
+                (None, None, None) => ChatCommand::Send { room, message },
+            },
+            send_id,
+        );
         Ok(())
     }
 
@@ -702,7 +724,8 @@ impl ChatState {
     /// Start an account with this source (or the reason it has none).
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
         // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
-        self.undelivered.source_replaced(&entry.id);
+        let frozen = self.undelivered.source_replaced(&entry.id);
+        self.unconfirmed_start(&entry.id, &frozen);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),
@@ -730,6 +753,7 @@ impl ChatState {
         let focused = self.window_focused;
         // what became of the messages, edits and files given to a source, by the place of its account: handled after the loop (`outcome`)
         let mut outcomes: Vec<(usize, ChatUpdate)> = Vec::new();
+        let mut answers: Vec<(usize, Vec<String>, super::StoredAnswer)> = Vec::new();
         for (n, a) in self.accounts.iter_mut().enumerate() {
             let Some(src) = a.source.as_mut() else { continue };
             for u in src.poll() {
@@ -797,7 +821,10 @@ impl ChatState {
                     | ChatUpdate::EditNotSent { .. }
                     | ChatUpdate::Earlier(_)
                     | ChatUpdate::Unanswered(_)
+                    | ChatUpdate::Identified { .. }
                     | ChatUpdate::ConnectionOver { .. }) => outcomes.push((n, u)),
+                    // the answer to a question about stored IDs (EXT-414): taken in after the loop
+                    ChatUpdate::StoredIds { ask, answer } => answers.push((n, ask, answer)),
                     ChatUpdate::UploadLimit(limit) => {
                         self.files.limits.insert(a.entry.id.clone(), limit);
                     }
@@ -811,6 +838,9 @@ impl ChatState {
         }
         for (n, u) in outcomes {
             self.outcome(n, u);
+        }
+        for (n, ask, answer) in answers {
+            self.stored_answer(n, &ask, answer);
         }
         self.after_updates();
         any

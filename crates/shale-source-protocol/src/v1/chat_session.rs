@@ -77,13 +77,23 @@ pub struct ChatSupport {
     pub media: bool,
     pub session_secret: bool,
     pub net_allow: bool,
+    /// `chat-stored` (EXT-414, #1545): the add-on keeps the IDs of sent messages and answers `chat/stored`. It is a feature of its own, not one of `V1_2`.
+    pub stored: bool,
 }
 
 impl ChatSupport {
     pub fn of(negotiated: &Negotiated) -> ChatSupport {
         let ok = negotiated.version >= ProtocolVersion::V1_2;
         let has = |name: &str| ok && negotiated.has(name);
-        ChatSupport { timeline: has(feature::CHAT_TIMELINE), send: has(feature::CHAT_SEND), trust: has(feature::CHAT_TRUST), media: has(feature::CHAT_MEDIA), session_secret: has(feature::SESSION_SECRET), net_allow: has(feature::NET_ALLOW) }
+        ChatSupport {
+            timeline: has(feature::CHAT_TIMELINE),
+            send: has(feature::CHAT_SEND),
+            trust: has(feature::CHAT_TRUST),
+            media: has(feature::CHAT_MEDIA),
+            session_secret: has(feature::SESSION_SECRET),
+            net_allow: has(feature::NET_ALLOW),
+            stored: has(feature::CHAT_STORED),
+        }
     }
 
     /// At least one chat feature is in use.

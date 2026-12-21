@@ -118,6 +118,10 @@ pub struct Entry {
     /// withheld because its account was not in the settings: the notice of its return says so (CHAT-575)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// the random ID Shale made for this message when it gave it to its source (EXT-414, #1545): the add-on's store knows it once it stored the message. Optional: a file
+    /// without it is read as before, and an older Shale ignores it (the reader has no `deny_unknown_fields`, the version stays 1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<String>,
     /// what was handed over (a refusal names its message by it): for matching only, never kept
     #[serde(skip)]
     body: String,
@@ -141,6 +145,7 @@ impl Entry {
             user: None,
             room_name: None,
             withheld: false,
+            send_id: None,
             body: held.message.body.clone(),
             frozen: false,
         }
@@ -178,6 +183,7 @@ impl Entry {
             && opt(&self.thread)
             && opt(&self.user)
             && opt(&self.room_name)
+            && opt(&self.send_id)
             && !self.text.trim().is_empty()
             && self.text.len() <= crate::limits::MAX_CHAT_UNDELIVERED_BYTES
             && self.edit.as_ref().is_none_or(|e| e.event.len() <= MAX_FIELD_BYTES)
@@ -295,8 +301,9 @@ impl Undelivered {
 
     /// A held message was handed over to the client: it may be sent from now on, until the client confirms it. A message that came back at the start and
     /// is in this box has gone out with it (the text of the box is what was sent): it leaves the file now, not only at the end.
-    pub fn handed(&mut self, held: &Held, who: Who) {
-        let sent = Entry::from_held(held, true).named(who);
+    pub fn handed(&mut self, held: &Held, who: Who, send_id: Option<String>) {
+        let mut sent = Entry::from_held(held, true).named(who);
+        sent.send_id = send_id;
         let before = self.restored.len();
         self.restored.retain(|r| !(r.placed_at.is_some() && r.entry.went_with(&sent)));
         self.dirty |= self.restored.len() < before;
@@ -376,19 +383,58 @@ impl Undelivered {
 
     /// The source of an account was replaced: a message it did not confirm will never be confirmed by the new one. It stays in the file, out of the count,
     /// so that the confirmations of later messages release those (CHAT-565).
-    pub fn source_replaced(&mut self, account: &str) {
-        self.connection_over(account, 0);
+    pub fn source_replaced(&mut self, account: &str) -> Vec<String> {
+        self.connection_over(account, 0)
     }
 
     /// The connection of an account is over (its source was replaced, or its add-on stopped, #1532): what was handed over and not confirmed was given to it, and no confirmation
     /// of the next one is about it. Those entries are frozen, except the newest `held` that may have been sent and are not frozen yet: the source still holds those commands
     /// and gives them to the next connection, whose confirmation releases them (in doubt the entry stays: with too few held it is frozen and kept).
-    pub fn connection_over(&mut self, account: &str, held: usize) {
+    /// The IDs of the entries that were frozen now (EXT-414): the window asks the add-on about them.
+    pub fn connection_over(&mut self, account: &str, held: usize) -> Vec<String> {
         let open: Vec<usize> = self.sent.iter().enumerate().filter(|(_, e)| e.account == account && e.may_have_been_sent && !e.frozen).map(|(i, _)| i).collect();
+        let mut ids = Vec::new();
         for i in &open[..open.len().saturating_sub(held)] {
             self.sent[*i].frozen = true;
+            ids.extend(self.sent[*i].send_id.clone());
         }
         self.confirmed.retain(|(a, _), _| a != account);
+        ids
+    }
+
+    /// The entry with this ID, handed over (`sent`) or come back and not placed yet (`restored`), as it is (EXT-414).
+    pub fn with_id(&self, id: &str) -> Option<&Entry> {
+        self.sent.iter().chain(self.restored.iter().map(|r| &r.entry)).find(|e| e.send_id.as_deref() == Some(id))
+    }
+
+    /// An entry that waits for the answer about its ID is out of the count (frozen) whatever it was, so that no bare confirmation counts for it (EXT-414).
+    pub fn freeze_id(&mut self, id: &str) {
+        if let Some(e) = self.sent.iter_mut().find(|e| e.send_id.as_deref() == Some(id)) {
+            e.frozen = true;
+        }
+    }
+
+    /// The add-on says the message with this ID is stored (or a notice with this ID confirms it): its entry leaves the file's list, exactly this one and no other of the same
+    /// text (EXT-414). The entry, when it was there; the caller writes the file and only then tells the add-on to forget the ID.
+    pub fn take_id(&mut self, id: &str) -> Option<Entry> {
+        let entry = if let Some(i) = self.sent.iter().position(|e| e.send_id.as_deref() == Some(id)) {
+            self.sent.remove(i)
+        } else {
+            let i = self.restored.iter().position(|r| r.entry.send_id.as_deref() == Some(id))?;
+            self.restored.remove(i).entry
+        };
+        self.dirty = true;
+        self.settle_room(&entry.account, &entry.room);
+        Some(entry)
+    }
+
+    /// The message with this ID was refused (`Fate::Refused`) or is in doubt (`Fate::Unanswered`): as `refused` treats an entry it finds by room and text, but found by its ID
+    /// and in any state (EXT-414). False when no entry of `sent` has the ID.
+    pub fn refused_id(&mut self, id: &str, fate: Fate) -> bool {
+        let Some(i) = self.sent.iter().position(|e| e.send_id.as_deref() == Some(id)) else { return false };
+        let (account, room) = (self.sent[i].account.clone(), self.sent[i].room.clone());
+        self.refuse_at(i, &account, &room, fate);
+        true
     }
 
     /// A message that is back since this start, or that waits for its account (CHAT-565, CHAT-575).
