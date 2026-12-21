@@ -440,7 +440,7 @@ fn names_below(dir: &Path) -> Vec<String> {
 // spec: SYNC-151, IMP-038
 #[cfg(unix)]
 #[test]
-fn sync_148_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_folder_out_under_the_lock() {
+fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_folder_out_under_the_lock() {
     let dir = temp_dir("fake-late");
     let root = temp_dir("fake-late-vault");
     let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
@@ -477,7 +477,7 @@ fn sync_148_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
 // spec: SYNC-151, IMP-035
 #[cfg(unix)]
 #[test]
-fn sync_148_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {
+fn sync_151_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {
     let dir = temp_dir("fake-busy");
     let root = temp_dir("fake-busy-vault");
     let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);

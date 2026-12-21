@@ -261,7 +261,7 @@ mod tests {
 
     // spec: SYNC-151, MEDIA-021
     #[test]
-    fn sync_148_a_copy_waits_for_the_lock_in_steps_and_stops_with_its_cancel_writing_nothing() {
+    fn sync_151_a_copy_waits_for_the_lock_in_steps_and_stops_with_its_cancel_writing_nothing() {
         let d = Dirs::new("busy");
         fs::write(d.videos.join("a.mp4"), b"a").unwrap();
         let tree = crate::git::TreeLock::for_vault(&d.vault);

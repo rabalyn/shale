@@ -431,7 +431,7 @@ fn vault_listing(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 
 // spec: SYNC-151, IMP-076
 #[test]
-fn sync_148_an_import_while_the_files_are_busy_keeps_the_dialog_and_its_choices_and_writes_nothing() {
+fn sync_151_an_import_while_the_files_are_busy_keeps_the_dialog_and_its_choices_and_writes_nothing() {
     let mut w = W::new("import-busy");
     let sub = w.zone("Sub", None, true).center();
     let (md, txt) = (w.file("first drop.md"), w.file("plain.txt"));

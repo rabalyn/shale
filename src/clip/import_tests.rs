@@ -206,7 +206,7 @@ fn clip_009_every_file_of_the_spool_becomes_a_note_and_the_spool_is_empty_after(
 
 // spec: SYNC-151, CLIP-009
 #[test]
-fn sync_148_a_clip_waits_in_the_spool_while_the_files_of_its_vault_are_busy_and_is_written_once_when_they_are_free() {
+fn sync_151_a_clip_waits_in_the_spool_while_the_files_of_its_vault_are_busy_and_is_written_once_when_they_are_free() {
     let dir = TestDir::new("clip-spool-busy");
     let vault = dir.path().join("vault");
     fs::create_dir(&vault).unwrap();
