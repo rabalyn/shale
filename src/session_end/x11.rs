@@ -2,6 +2,8 @@
 //!
 //! * Xlib's own default for a broken connection, `exit(1)`. From libX11 1.7 on, `XSetIOErrorExitHandler` replaces it by a handler, and Xlib returns to its
 //!   caller when the handler returns. The handler makes this a request of the system and wakes the window, and does nothing else (no Xlib call).
+//!   Xlib's default IO error handler does not reach that exit handler (it calls `exit(1)` itself, as the stack of the exit shows), so a handler of the process that
+//!   only returns is set too: Xlib then calls the exit handler of the display and returns.
 //! * A panic in winit. eframe asks the window for its size before `App::logic` runs (`take_egui_input`), and winit's X11 `inner_size` unwraps the answer of the
 //!   server: on a dead connection it panics, and `logic` is never reached. Also x11rb may see the dead connection before Xlib does, so the handler may never run.
 //!
@@ -26,12 +28,22 @@ type ExitHandler = unsafe extern "C" fn(display: *mut c_void, data: *mut c_void)
 /// `XSetIOErrorExitHandler` of Xlib.h (libX11 1.7 and later).
 type SetExitHandler = unsafe extern "C" fn(display: *mut c_void, handler: Option<ExitHandler>, data: *mut c_void);
 
+/// `XIOErrorHandler` of Xlib.h and `XSetIOErrorHandler`: the handler for every display of the process.
+type IoHandler = unsafe extern "C" fn(display: *mut c_void) -> c_int;
+type SetIoHandler = unsafe extern "C" fn(handler: Option<IoHandler>) -> Option<IoHandler>;
+
 /// `XConnectionNumber` of Xlib.h: the file descriptor of the connection.
 type ConnectionNumber = unsafe extern "C" fn(display: *mut c_void) -> c_int;
 
 /// Called by Xlib on the window's thread, inside the failing call: it must not call Xlib, and does not.
 unsafe extern "C" fn on_io_error(_display: *mut c_void, _data: *mut c_void) {
     super::PROCESS.lose_display();
+}
+
+/// The IO error handler of the process: it returns. Xlib's default handler ends the process with `exit(1)` itself, so the exit handler above is never reached (measured
+/// on libX11 1.8.14: the stack of the exit is `_XDefaultIOError`); with a handler that returns, Xlib calls the exit handler of the display and returns to its caller.
+pub(crate) unsafe extern "C" fn returning_io_handler(_display: *mut c_void) -> c_int {
+    0
 }
 
 /// The file descriptor of the X connection that [`watch`] found, or -1.
@@ -123,10 +135,15 @@ pub fn watch<H>(inner: H, handle: &impl winit::raw_window_handle::HasDisplayHand
     let x11 = if windowed { x11_display(handle) } else { None };
     let watch = match x11 {
         Some(display) => {
-            let (set, number) = lookup();
+            let (set, number, set_io) = lookup();
             if let Some(set) = set {
                 // SAFETY: `set` is XSetIOErrorExitHandler with the signature of Xlib.h; the display belongs to the event loop, which lives as long as the program
                 unsafe { set(display, Some(on_io_error), std::ptr::null_mut()) };
+                // the handler of the process only makes Xlib reach the exit handler above; it is no use (and not set) without it
+                if let Some(set_io) = set_io {
+                    // SAFETY: `set_io` is XSetIOErrorHandler with the signature of Xlib.h; the handler does not look at its argument and calls nothing
+                    unsafe { set_io(Some(returning_io_handler)) };
+                }
             } else {
                 eprintln!("shale: this libX11 is older than 1.7: a lost X server is noticed by the connection only, and Xlib's own exit may come first");
             }
@@ -150,16 +167,21 @@ fn x11_display(handle: &impl winit::raw_window_handle::HasDisplayHandle) -> Opti
 }
 
 /// The two functions of the libX11 that the window toolkit has loaded, when it has them.
-fn lookup() -> (Option<SetExitHandler>, Option<ConnectionNumber>) {
+fn lookup() -> (Option<SetExitHandler>, Option<ConnectionNumber>, Option<SetIoHandler>) {
     // SAFETY: the names are C strings; the library is never closed, so the functions stay valid; the types are those of Xlib.h
     unsafe {
         let lib = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_NOW);
         if lib.is_null() {
-            return (None, None);
+            return (None, None, None);
         }
         let set = libc::dlsym(lib, c"XSetIOErrorExitHandler".as_ptr());
         let number = libc::dlsym(lib, c"XConnectionNumber".as_ptr());
-        ((!set.is_null()).then(|| std::mem::transmute::<*mut c_void, SetExitHandler>(set)), (!number.is_null()).then(|| std::mem::transmute::<*mut c_void, ConnectionNumber>(number)))
+        let set_io = libc::dlsym(lib, c"XSetIOErrorHandler".as_ptr());
+        (
+            (!set.is_null()).then(|| std::mem::transmute::<*mut c_void, SetExitHandler>(set)),
+            (!number.is_null()).then(|| std::mem::transmute::<*mut c_void, ConnectionNumber>(number)),
+            (!set_io.is_null()).then(|| std::mem::transmute::<*mut c_void, SetIoHandler>(set_io)),
+        )
     }
 }
 
