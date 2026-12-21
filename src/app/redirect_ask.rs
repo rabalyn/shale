@@ -134,10 +134,12 @@ impl ShaleApp {
         let old = self.vdata.settings.paperless.url.clone();
         let Some(new) = connector_hosts::rehost(&old, from, to) else { return 0 };
         if let Some(token) = crate::secrets::paperless_secret(&old) {
-            crate::secrets::paperless_save(&new, &token);
-            // the token under the old address goes when the vault's settings file holds the new one and no other vault uses the old one (DMS-011, #1549), not before
-            let root = self.vdata.root.clone();
-            self.leaving.note_paperless(&root, &old);
+            // the token under the old address goes when the vault's settings file holds the new one and no other vault uses the old one (DMS-064, #1549), not before; and only
+            // when it is in the keyring under the new address (else it was kept for this run only, and the old entry is the one that stays)
+            if crate::secrets::paperless_save(&new, &token) {
+                let root = self.vdata.root.clone();
+                self.leaving.note_paperless(&root, &old);
+            }
         }
         self.vdata.settings.paperless.url = new;
         if let Err(e) = self.vdata.save() {

@@ -9,9 +9,10 @@
 //!
 //! **The Paperless token** (#1549) belongs to the settings of a vault (`.shale/settings.json`), not to `config.toml`: its note ([`Kind::Paperless`]) is settled by a different save,
 //! the vault's ([`Leaving::settle_vault`]; `settle` leaves these notes waiting and `settle_vault` leaves all the others). The entry is per server, so before it goes the other known
-//! vaults are looked at on the job ([`Deletion::run`], a vault may be on a slow drive): one that names the same server, or that cannot be judged, keeps the token and the person is told.
+//! vaults are looked at on the job ([`Deletion::run`], a vault may be on a slow drive), and the file of the vault itself again: one that names the same server, or that cannot be judged,
+//! keeps the token and the person is told. A token that is still there after its removal is told too.
 
-use super::{addon, clear_login_secret, mail_name, paperless_clear, social_name, MailSecret, LOGIN_APP, LOGIN_FIELD, PAPERLESS};
+use super::{addon, clear_login_secret, mail_name, paperless_clear, paperless_lookup, social_name, MailSecret, LOGIN_APP, LOGIN_FIELD, PAPERLESS};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -79,6 +80,8 @@ pub struct Deletion {
     /// For the Paperless notes: the other known vaults and the way to judge them.
     others: Vec<Other>,
     judge: Option<Judge>,
+    /// For the Paperless notes: what the person is told when the entry of a server is still there after it was removed.
+    not_removed: Vec<(String, String)>,
 }
 
 impl Leaving {
@@ -117,7 +120,7 @@ impl Leaving {
         let (vault_notes, mine): (Vec<Note>, Vec<Note>) = std::mem::take(&mut self.0).into_iter().partition(|n| n.kind.of_vault());
         self.0 = vault_notes;
         let going: Vec<Note> = mine.into_iter().filter(|n| !in_use(&n.kind)).collect();
-        (!going.is_empty()).then_some(Deletion { notes: going, others: Vec::new(), judge: None })
+        (!going.is_empty()).then_some(Deletion { notes: going, others: Vec::new(), judge: None, not_removed: Vec::new() })
     }
 
     /// The Paperless token of server `server` of the vault at `vault` was given up (the server was removed, its address changed or moved, DMS-011): it goes when the vault's settings
@@ -134,12 +137,19 @@ impl Leaving {
     }
 
     /// Call it when the settings file of the vault at `root` holds its settings: takes the Paperless notes of that vault (and no other note), drops those that `in_use` says the settings
-    /// use again, and returns the rest to delete. `others` is asked only when something is to be deleted: the known vaults but this one, with what is told for each reason.
-    pub fn settle_vault(&mut self, root: &Path, in_use: impl Fn(&Kind) -> bool, others: impl FnOnce() -> Vec<Other>, judge: Judge) -> Option<Deletion> {
+    /// use again, and returns the rest to delete. `others` is asked only when something is to be deleted: the vaults to look at (this one's file first, then the other known vaults),
+    /// with what is told for each reason. `not_removed` gives the words for a server whose entry stays although it was removed; it is called here, on the window's thread.
+    pub fn settle_vault(&mut self, root: &Path, in_use: impl Fn(&Kind) -> bool, others: impl FnOnce() -> Vec<Other>, not_removed: impl Fn(&str) -> String, judge: Judge) -> Option<Deletion> {
         let (mine, rest): (Vec<Note>, Vec<Note>) = std::mem::take(&mut self.0).into_iter().partition(|n| matches!(&n.kind, Kind::Paperless { vault, .. } if vault == root));
         self.0 = rest;
         let going: Vec<Note> = mine.into_iter().filter(|n| !in_use(&n.kind)).collect();
-        (!going.is_empty()).then(|| Deletion { notes: going, others: others(), judge: Some(judge) })
+        (!going.is_empty()).then(|| {
+            let words = going.iter().filter_map(|n| match &n.kind {
+                Kind::Paperless { server, .. } => Some((server.clone(), not_removed(server))),
+                _ => None,
+            });
+            Deletion { not_removed: words.collect(), notes: going, others: others(), judge: Some(judge) }
+        })
     }
 
     /// The vault at `root` is left and its settings are not in the file (they wait in `pending-settings/`): its notes are dropped, the tokens stay. An unused entry may stay,
@@ -165,7 +175,7 @@ impl Deletion {
     /// Deletes the entries. Talks to the keyring, which may ask for a password, and looks at other vaults: run it on a job, never on the window's thread.
     pub fn run(self) {
         for note in &self.notes {
-            note.delete(&self.others, self.judge.as_ref());
+            note.delete(&self);
         }
     }
 
@@ -178,7 +188,7 @@ impl Deletion {
 
 impl Note {
     /// Deletes the entries of the account, each unless it was put again after the note was made.
-    fn delete(&self, others: &[Other], judge: Option<&Judge>) {
+    fn delete(&self, deletion: &Deletion) {
         let since = self.stamp;
         match &self.kind {
             Kind::Mail { id } => {
@@ -197,11 +207,19 @@ impl Note {
                 addon::removed_unless_put_since(&addon::slot(LOGIN_APP, id, LOGIN_FIELD), since, || clear_login_secret(id));
             }
             Kind::Paperless { server, .. } => {
-                if let Some(keeps) = judge.and_then(|judge| others.iter().find_map(|o| keeping(judge, o, server))) {
+                if let Some(keeps) = deletion.judge.as_ref().and_then(|judge| deletion.others.iter().find_map(|o| keeping(judge, o, server))) {
                     super::notice(keeps);
                     return;
                 }
-                addon::removed_unless_put_since(&addon::slot(PAPERLESS, server, "token"), since, || paperless_clear(server));
+                addon::removed_unless_put_since(&addon::slot(PAPERLESS, server, "token"), since, || {
+                    paperless_clear(server);
+                    // the stores do not say whether a removal worked: an entry that can still be read stayed, and the person is told
+                    if paperless_lookup(server).is_some() {
+                        if let Some((_, words)) = deletion.not_removed.iter().find(|(s, _)| s == server) {
+                            super::notice(words.clone());
+                        }
+                    }
+                });
             }
             Kind::Addon { addon: addon_id, account, fields } => {
                 for field in fields {

@@ -235,9 +235,6 @@ mod addons;
 mod addons_move;
 #[cfg(test)]
 mod addons_move_tests;
-mod paperless_token;
-#[cfg(test)]
-mod paperless_token_tests;
 #[cfg(test)]
 mod addons_tests;
 pub(crate) mod bib;
@@ -308,6 +305,9 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod paperless_token;
+#[cfg(test)]
+mod paperless_token_tests;
 mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;

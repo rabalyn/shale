@@ -684,6 +684,10 @@ mod backend {
     }
 }
 
+/// The entry of a server with this in its address cannot be removed from the pretend keyring (a store that refuses a removal).
+#[cfg(test)]
+pub const NO_CLEAR_ACCOUNT: &str = "no-clear";
+
 /// A mail account with this id has no keyring in tests: saving its password fails.
 #[cfg(test)]
 pub const NO_KEYRING_ACCOUNT: &str = "no-keyring";
@@ -700,7 +704,7 @@ pub use backend::isolated_keyring;
 /// Tests: a pretend keyring in memory (never the real one).
 #[cfg(test)]
 mod backend {
-    use super::NO_KEYRING_ACCOUNT;
+    use super::{NO_CLEAR_ACCOUNT, NO_KEYRING_ACCOUNT};
     use crate::secret::Secret;
     use std::collections::HashMap;
     use std::marker::PhantomData;
@@ -760,7 +764,9 @@ mod backend {
         true
     }
     pub fn clear(app: &str, server: &str, user: &str) {
-        with_entries(|m| m.remove(&key(app, server, user)));
+        if !server.contains(NO_CLEAR_ACCOUNT) {
+            with_entries(|m| m.remove(&key(app, server, user)));
+        }
     }
 }
 

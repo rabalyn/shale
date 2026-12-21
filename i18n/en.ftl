@@ -1041,3 +1041,4 @@ paperless-token-kept-uses = The Paperless token stays in the system keyring: the
 paperless-token-kept-missing = The Paperless token stays in the system keyring: the vault { $vault } could not be looked at (its folder is not there), so it may use the same server.
 paperless-token-kept-unreadable = The Paperless token stays in the system keyring: the vault { $vault } could not be looked at (its settings cannot be read), so it may use the same server.
 paperless-token-kept-pending = The Paperless token stays in the system keyring: settings of the vault { $vault } are waiting to be saved, so it may use the same server.
+paperless-token-not-removed = The Paperless token of { $server } is still in the system keyring: it could not be removed. Delete the entry there by hand if you want it gone.

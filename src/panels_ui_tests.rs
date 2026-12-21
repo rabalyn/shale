@@ -1650,7 +1650,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
     assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
 }
 
-// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030, DMS-064
 #[cfg(unix)]
 #[test]
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {

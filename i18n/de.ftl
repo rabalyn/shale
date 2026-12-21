@@ -1040,3 +1040,4 @@ paperless-token-kept-uses = Das Paperless-Token bleibt im System-Schlüsselbund:
 paperless-token-kept-missing = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } konnte nicht geprüft werden (sein Ordner ist nicht da), er nutzt vielleicht denselben Server.
 paperless-token-kept-unreadable = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } konnte nicht geprüft werden (seine Einstellungen sind nicht lesbar), er nutzt vielleicht denselben Server.
 paperless-token-kept-pending = Das Paperless-Token bleibt im System-Schlüsselbund: Einstellungen des Vaults { $vault } warten darauf, gespeichert zu werden, er nutzt vielleicht denselben Server.
+paperless-token-not-removed = Das Paperless-Token von { $server } liegt noch im System-Schlüsselbund: Es konnte nicht entfernt werden. Lösche den Eintrag dort selbst, wenn er weg soll.

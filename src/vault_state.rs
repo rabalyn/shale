@@ -1659,13 +1659,17 @@ impl VaultData {
     }
 }
 
-/// What the settings file of another vault says about a Paperless server (#1549): read only, nothing is written, no file is set aside and no tree lock or gate is taken. A link at `.shale`
+/// What the settings file of a vault says about a Paperless server (DMS-064, #1549): read only, nothing is written, no file is set aside and no tree lock or gate is taken. A link at `.shale`
 /// or at the file is not followed, a file of `PEEK_LIMIT` bytes or more is not read whole, and a folder that is not there, a file that cannot be read or parsed and settings
-/// that wait in `pending_dir` (`rescue_file`) cannot be judged: each is its own answer, and none lets a token go.
+/// that wait in `pending_dir` (`rescue_file`) cannot be judged: each is its own answer, and none lets a token go. A folder with nothing in it (a drive that is not mounted leaves
+/// one) is not there, and a file of a newer Shale that does not name the server here cannot be judged (it may name it elsewhere).
 pub fn peek_paperless(root: &Path, pending_dir: &Path, server: &str) -> crate::secrets::leaving::Verdict {
     use crate::secrets::leaving::Verdict;
-    if !root.is_dir() {
-        return Verdict::Missing;
+    match std::fs::read_dir(root).map(|mut entries| entries.next().is_some()) {
+        Ok(true) => {}
+        Ok(false) => return Verdict::Missing,
+        Err(_) if !root.is_dir() => return Verdict::Missing,
+        Err(_) => return Verdict::Unreadable,
     }
     let rescue = rescue_file(pending_dir, root);
     if std::fs::symlink_metadata(&rescue).is_ok() || !newer_files(&rescue).is_empty() {
@@ -1682,11 +1686,14 @@ pub fn peek_paperless(root: &Path, pending_dir: &Path, server: &str) -> crate::s
         Ok(_) => {}
     }
     let Some(bytes) = crate::fsutil::read_small(&file, PEEK_LIMIT) else { return Verdict::Unreadable };
-    let Ok((settings, _newer)) = parse::<VaultSettings>(&bytes) else { return Verdict::Unreadable };
+    let Ok((settings, newer)) = parse::<VaultSettings>(&bytes) else { return Verdict::Unreadable };
     // the same server as the keyring entry names it: the address as it is cleaned, whatever was typed by hand ("…/" at the end, a capital in the host)
     let url = settings.paperless.url.trim();
-    if url == server || crate::dms::settings::clean_address(url).is_ok_and(|clean| clean == server) {
+    let clean = |u: &str| crate::dms::settings::clean_address(u).unwrap_or_else(|_| u.to_string());
+    if url == server || (!url.is_empty() && clean(url) == clean(server)) {
         Verdict::Uses
+    } else if newer {
+        Verdict::Unreadable
     } else {
         Verdict::Unused
     }
@@ -1755,6 +1762,36 @@ mod tests {
 
     fn tmp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("vstate-{tag}"))
+    }
+
+    // spec: DMS-064
+    #[test]
+    fn dms_064_another_vaults_settings_say_unused_only_when_they_were_read_and_do_not_name_the_server() {
+        use crate::secrets::leaving::Verdict;
+        let server = "https://peek.dms064.example";
+        let (vault, pending) = (test_dir::TestDir::new("peek-vault"), test_dir::TestDir::new("peek-pending"));
+        let peek = || peek_paperless(vault.path(), pending.path(), server);
+        assert_eq!(peek_paperless(&vault.join("gone"), pending.path(), server), Verdict::Missing);
+        assert_eq!(peek(), Verdict::Missing, "an empty folder is what a drive that is not mounted leaves");
+        std::fs::write(vault.join("Note.md"), "n").unwrap();
+        assert_eq!(peek(), Verdict::Unused, "no settings file");
+        std::fs::create_dir_all(vault.join(".shale")).unwrap();
+        let file = VaultData::settings_path(vault.path());
+        let write = |text: &str| std::fs::write(&file, text).unwrap();
+        write("{\"version\":1,\"paperless\":{\"url\":\"https://elsewhere.dms064.example\"}}");
+        assert_eq!(peek(), Verdict::Unused);
+        for url in [server.to_string(), format!("{server}/"), format!("{server}/api")] {
+            write(&format!("{{\"version\":1,\"paperless\":{{\"url\":\"{url}\"}}}}"));
+            assert_eq!(peek(), Verdict::Uses, "{url}");
+        }
+        write("{\"version\":999}");
+        assert_eq!(peek(), Verdict::Unreadable, "a newer Shale may name the server elsewhere");
+        write("broken");
+        assert_eq!(peek(), Verdict::Unreadable);
+        write("{}");
+        assert_eq!(peek(), Verdict::Unused);
+        std::fs::write(rescue_file(pending.path(), vault.path()), "{}").unwrap();
+        assert_eq!(peek(), Verdict::Pending);
     }
 
     // spec: CFG-006

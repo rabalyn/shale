@@ -137,13 +137,12 @@ impl ShaleApp {
         };
         form.problem = None;
         let old = self.vdata.settings.paperless.url.clone();
-        if !old.is_empty() && old != built.url {
-            // the old server's token goes when the vault's settings file holds the new address and no other vault uses the old one (DMS-011, #1549), not before
+        // a typed token that the keyring refuses is kept for this run only: the old entry is then left where it is
+        let stored = built.url.is_empty() || form.token.is_empty() || crate::secrets::paperless_save(&built.url, &form.token);
+        if stored && !old.is_empty() && old != built.url {
+            // the old server's token goes when the vault's settings file holds the new address and no other vault uses the old one (DMS-064, #1549), not before
             let root = self.vdata.root.clone();
             self.leaving.note_paperless(&root, &old);
-        }
-        if !built.url.is_empty() && !form.token.is_empty() {
-            crate::secrets::paperless_save(&built.url, &form.token);
         }
         form.token = crate::secret::Secret::default();
         form.url = built.url.clone();
@@ -180,7 +179,7 @@ impl ShaleApp {
     pub(crate) fn paperless_remove(&mut self, root: &std::path::Path, form: &mut Form) {
         let url = std::mem::take(&mut self.vdata.settings.paperless.url);
         if !url.is_empty() {
-            // the token goes when the vault's settings file holds the settings without the server and no other vault uses it (DMS-030, #1549), not before
+            // the token goes when the vault's settings file holds the settings without the server and no other vault uses it (DMS-030, DMS-064, #1549), not before
             self.leaving.note_paperless(&self.vdata.root.clone(), &url);
         }
         self.vdata.settings.paperless = PaperlessVault::default();

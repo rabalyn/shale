@@ -2,7 +2,8 @@
 //!
 //! The removal of the server, the change of its address and the move to a new address (`settings/paperless.rs`, `redirect_ask.rs`) only **note** the old server with the vault's root
 //! (`Leaving::note_paperless`). The vault settings are saved from many places, so none of them is hooked: the window's settings tick, and the end of a vault's time in the window,
-//! ask [`VaultData::settings_in_file`](crate::vault_state::VaultData::settings_in_file) and settle the notes of that vault here. The other known vaults are looked at on the job.
+//! ask [`VaultData::settings_in_file`](crate::vault_state::VaultData::settings_in_file) and settle the notes of that vault here. The vaults are looked at on the job: the file of this vault
+//! first (another program may have brought the server back before it was read again), then the other known vaults.
 
 use super::ShaleApp;
 use crate::i18n::tr_args;
@@ -21,7 +22,8 @@ impl ShaleApp {
         let pending = self.settings_rescue_dir();
         let judge: Judge = Arc::new(move |other: &Path, server: &str| crate::vault_state::peek_paperless(other, &pending, server));
         let cfg = &self.cfg;
-        let deletion = self.leaving.settle_vault(&root, |kind| matches!(kind, Kind::Paperless { server, .. } if *server == named), || other_vaults(cfg, &root), judge);
+        let not_removed = |server: &str| tr_args("paperless-token-not-removed", &[("server", server)]);
+        let deletion = self.leaving.settle_vault(&root, |kind| matches!(kind, Kind::Paperless { server, .. } if *server == named), || vaults_to_look_at(cfg, &root), not_removed, judge);
         if let Some(deletion) = deletion {
             crate::settings_file::start_deletion(deletion);
         }
@@ -38,15 +40,14 @@ impl ShaleApp {
     }
 }
 
-/// The known vaults but `own`, each with the words for what is told when it keeps the token: made here, on the window's thread, because the language is this thread's.
-fn other_vaults(cfg: &crate::config::Config, own: &Path) -> Vec<Other> {
-    let own = crate::known_vaults::canonical(own);
-    cfg.vaults
-        .entries()
-        .iter()
-        .filter(|e| e.path != own)
-        .map(|e| {
-            let label = cfg.vaults.label_of(&e.path);
+/// The vault `own` and then the other known vaults, each with the words for what is told when it keeps the token: made here, on the window's thread, because the language is this thread's.
+fn vaults_to_look_at(cfg: &crate::config::Config, own: &Path) -> Vec<Other> {
+    let canonical = crate::known_vaults::canonical(own);
+    let others = cfg.vaults.entries().iter().map(|e| e.path.as_path()).filter(|p| *p != canonical.as_path());
+    std::iter::once(own)
+        .chain(others)
+        .map(|path| {
+            let label = cfg.vaults.label_of(path);
             let args = [("vault", label.as_str())];
             let told = vec![
                 (Verdict::Uses, tr_args("paperless-token-kept-uses", &args)),
@@ -54,7 +55,7 @@ fn other_vaults(cfg: &crate::config::Config, own: &Path) -> Vec<Other> {
                 (Verdict::Unreadable, tr_args("paperless-token-kept-unreadable", &args)),
                 (Verdict::Pending, tr_args("paperless-token-kept-pending", &args)),
             ];
-            Other { root: e.path.clone(), told }
+            Other { root: path.to_path_buf(), told }
         })
         .collect()
 }
