@@ -95,8 +95,10 @@ def refused_folder(path):
         return "the folder must be an absolute path"
     if real == home or real == Path("/"):
         return "the home folder itself is not a place for seeded data"
+    # a drive the desktop mounted (/run/media/<user>/<drive>, and below it) is a disk
+    drive = len(parts) >= 5 and parts[1:3] == ("run", "media")
     for top in ("/tmp", "/dev/shm", "/run"):
-        if real == Path(top) or Path(top) in real.parents:
+        if not drive and (real == Path(top) or Path(top) in real.parents):
             return "%s is memory (tmpfs), the data is large: use a folder on disk, for example below /var/tmp" % top
     if home in real.parents:
         below = real.relative_to(home).parts

@@ -28,10 +28,13 @@ def refuse_dot_folder(path, home):
 
 
 def refuse_volatile(path, mounts="/proc/mounts"):
-    """Results and state must be on disk: refuse a path below /tmp, /dev/shm or /run, or on a tmpfs or ramfs (what is looked up is the longest mount point above the path)."""
+    """Results and state must be on disk: refuse a path below /tmp, /dev/shm or /run (but a drive below /run/media/<user>/<drive> is on disk), or on a tmpfs or ramfs (what is looked up is the longest mount point above the path)."""
     real = os.path.realpath(path)
+    # a drive the desktop mounted (/run/media/<user>/<drive>, and below it) is a disk: the mount table decides below
+    parts = real.split(os.sep)
+    drive = len(parts) >= 5 and parts[1:3] == ["run", "media"]
     for bad in ("/tmp", "/dev/shm", "/run"):
-        if real == bad or real.startswith(bad + "/"):
+        if not drive and (real == bad or real.startswith(bad + "/")):
             raise ValueError(f"{path} is below {bad}, which is memory: results and state belong on disk")
     best, kind = "", ""
     try:

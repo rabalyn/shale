@@ -29,7 +29,7 @@ calendar, dokuwiki and mastodon need it).
 
 ## What is refused (DEV-192)
 
-The folder (not `/tmp`, `/dev/shm`, `/run`: they are memory; not the home folder or a dot folder of it, so never `~/.config/shale-test`, the homelab stack's values; not a name with
+The folder (not `/tmp`, `/dev/shm`, `/run`: they are memory, except a drive the desktop mounted below `/run/media/<user>/<drive>`; not the home folder or a dot folder of it, so never `~/.config/shale-test`, the homelab stack's values; not a name with
 `shale-test`; not a non-empty folder that has no marker `.shale-memory-seed` of ours; not a folder whose marker has other kind, seed, `--now` or counts), the compose project
 (`shale-<stack>-mem-<name>`: never `shale-mail-env` and the like), the port (never the normal stack's: 18448, 18095, 13000, 19443, 10993, 15232) and the address (127.0.0.1, `localhost` or
 `::1` only, an explicit port, no user, path or query). Nothing is written before the refusal.
