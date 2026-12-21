@@ -165,6 +165,9 @@ matrix_lock_take() {
 }
 # removes the note of this process (never the one of another holder)
 matrix_lock_drop() {
+  # a second TERM (the cleanup of `run` and a signal of the caller) must not cut this short: the trap of the TERM runs `exit`, which
+  # would end the EXIT trap before the note is gone (#1170)
+  trap '' INT TERM HUP
   case $(head -n 1 "$matrix_lock_file.who" 2>/dev/null) in "pid $$ "*) rm -f "$matrix_lock_file.who" ;; esac
 }
 
