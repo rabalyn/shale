@@ -219,6 +219,8 @@ deny_mount_source() {
     real=$(realpath -m -- "$src")
     home=$(realpath -m -- "${HOME:-/nonexistent}")
     case $real in
+        # a drive the desktop mounted (udisks: /run/media/<user>/<drive>, and what is below it) is a data folder; /run/media and /run/media/<user> stay refused
+        /run/media/*/* | /run/media/*/*/*) ;;
         / | /run | /run/* | /var/run | /var/run/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /etc | /etc/*)
             die "refusing to mount $src: a system folder"
             ;;
