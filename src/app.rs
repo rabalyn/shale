@@ -235,6 +235,9 @@ mod addons;
 mod addons_move;
 #[cfg(test)]
 mod addons_move_tests;
+mod paperless_token;
+#[cfg(test)]
+mod paperless_token_tests;
 #[cfg(test)]
 mod addons_tests;
 pub(crate) mod bib;
@@ -1785,6 +1788,8 @@ impl ShaleApp {
         if let Err(e) = self.vdata.save_settings_final(&dir, self.tree_wait) {
             self.toast(e);
         }
+        // the token of a Paperless server that was given up goes when the file holds the settings; else it stays and the note is dropped (#1549)
+        self.settle_paperless_tokens_at_leaving();
     }
 
     pub fn save_config(&mut self) {
@@ -2408,6 +2413,8 @@ impl ShaleApp {
         for notice in std::mem::take(&mut self.vdata.notices) {
             self.toast(notice);
         }
+        // (whatever saved the settings, the file holds them now or not: asked here every look, and nothing is done while no note waits, #1549)
+        self.settle_paperless_tokens();
         self.state_tick.2 = changed || waiting || ctx.input(|i| !i.events.is_empty());
     }
 

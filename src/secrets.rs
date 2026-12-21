@@ -198,6 +198,12 @@ per_run! {
     PAPERLESS_SESSION
 }
 
+/// Tests: every notice ever given (also those an app frame of another test already took).
+#[cfg(test)]
+pub fn notices_seen() -> Vec<String> {
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Tests: every notice ever given, which app frames never take (headless app tests running at
 /// the same time empty `NOTICES` with `take_notices`, raba/shale#80).
 #[cfg(test)]
@@ -411,10 +417,11 @@ pub fn paperless_lookup(server: &str) -> Option<Secret> {
 
 /// Put the token of a Paperless server into the keyring. False when no keyring works.
 pub fn paperless_store(server: &str, secret: &str) -> bool {
-    backend::store(PAPERLESS, server, "token", secret)
+    addon::stored(&addon::slot(PAPERLESS, server, "token"), || backend::store(PAPERLESS, server, "token", secret))
 }
 
-/// Remove the token of a Paperless server from the keyring and from this run's memory.
+/// Remove the token of a Paperless server from the keyring and from this run's memory. At once: it is what the deletion of a note does (`leaving::Leaving::note_paperless`, #1549).
+/// A server that is removed, changed or moved in the settings of a vault is not cleared with this but noted, and its token goes once the vault's settings file holds the settings.
 pub fn paperless_clear(server: &str) {
     backend::clear(PAPERLESS, server, "token");
     if let Some(m) = PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -428,7 +435,11 @@ pub fn paperless_save(server: &str, secret: &Secret) -> bool {
     if paperless_store(server, secret.expose()) {
         return true;
     }
-    PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), "token".to_string()), secret.clone());
+    // a token kept for this run is a put too: a deletion that was noted before it must not take it (#1549)
+    addon::stored(&addon::slot(PAPERLESS, server, "token"), || {
+        PAPERLESS_SESSION.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert((server.to_string(), "token".to_string()), secret.clone());
+        true
+    });
     notice("The token of the Paperless server could not be saved in the system keyring, so it was not saved at all. You will have to enter it again the next time Shale starts.".to_string());
     false
 }
