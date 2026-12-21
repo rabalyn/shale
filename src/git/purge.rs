@@ -48,7 +48,7 @@ pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, 
 pub(crate) use search::utf16_views;
 #[cfg(test)]
 pub(crate) use search::HELD;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use search::{set_limit, PARSED};
 
 use super::history::Repo;
