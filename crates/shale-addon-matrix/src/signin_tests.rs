@@ -420,7 +420,7 @@ fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error()
     assert_eq!(seen.try_recv().unwrap(), Event::Chat { account: "nobody".into(), update: Box::new(crate::model::ChatUpdate::Error("This account's chat is not running.".into())) });
 }
 
-// spec: EXT-165, #1532
+// spec: EXT-308, EXT-165, #1532
 #[test]
 fn ext_165_a_command_that_waits_for_the_start_keeps_the_number_it_came_with() {
     // to fail: push only the command into `Slot::Starting` in `Hub::chat_command`

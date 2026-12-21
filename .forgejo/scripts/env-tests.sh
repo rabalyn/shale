@@ -663,6 +663,16 @@ EOF
     cleanup() {
       # an interrupt: a background job ignores SIGINT, so stop the jobs and what they started
       for _pid in $job_pids; do kill_tree "$_pid"; done
+      # and wait until they are gone (their EXIT traps free the Matrix lock and take away its note): a `run` that returned while
+      # a job was still ending left the lock held for a moment (#1170). A job that ignores TERM is killed after 10 s.
+      for _pid in $job_pids; do
+        _n=0
+        while kill -0 "$_pid" 2>/dev/null; do
+          _n=$((_n + 1))
+          if [ "$_n" -gt 100 ]; then kill -KILL "$_pid" 2>/dev/null || true; break; fi
+          sleep 0.1
+        done
+      done
       down
       rm -rf "$wd"
     }

@@ -47,7 +47,7 @@ pub fn flow_list(items: &[String]) -> String {
 
 /// A text that is always in double quotes (the ticket number): a quote inside it is dropped.
 pub fn quoted(s: &str) -> String {
-    format!("\"{}\"", crate::vault::replace_nul(&s.replace('"', "")))
+    format!("\"{}\"", crate::remote_text::replace_nul(&s.replace('"', "")))
 }
 
 /// The line text of a value, or `None` when it says nothing and the key is left out (ZAM-050: an empty text, `""`, an

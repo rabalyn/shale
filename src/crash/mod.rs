@@ -41,6 +41,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
+/// What starts the crash window for a report.
+type LaunchFn = fn(&Path) -> Result<(), String>;
+
 /// The exit code of a program that ended by a panic.
 pub const EXIT_CODE: i32 = 101;
 
@@ -49,7 +52,7 @@ static WINDOW_THREAD: OnceLock<ThreadId> = OnceLock::new();
 /// When this run started, seconds since 1970.
 static STARTED: AtomicU64 = AtomicU64::new(0);
 /// How the crash window is started (`launch::start_window`; a test gives its own).
-static LAUNCH: OnceLock<fn(&Path) -> Result<(), String>> = OnceLock::new();
+static LAUNCH: OnceLock<LaunchFn> = OnceLock::new();
 /// The place of the last panic of the window's thread, which may have been caught since.
 static PLACE: Mutex<Option<String>> = Mutex::new(None);
 /// What the window noted of itself at its last frame.

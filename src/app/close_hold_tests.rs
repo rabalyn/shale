@@ -65,15 +65,18 @@ fn type_mail(w: &mut W) {
 
 /// One pass of the window as eframe makes it: `logic`, then the frame. With a close request when `close`. The viewport commands the pass sent.
 fn pass(w: &mut W, events: Vec<egui::Event>, close: bool) -> Vec<ViewportCommand> {
-    let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), events, ..Default::default() };
+    let time = Some(w.hl.next_time());
+    let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), time, events, ..Default::default() };
     if close {
         raw.viewports.entry(raw.viewport_id).or_default().events.push(egui::ViewportEvent::Close);
     }
     let app = &mut w.app;
-    let out = w.hl.ctx().run_ui(raw, |ui| {
+    let mut out = w.hl.ctx().run_ui(raw, |ui| {
         eframe::App::logic(app, ui.ctx(), &mut eframe::Frame::_new_kittest());
         app.run_frame(ui);
     });
+    // no painter takes the textures of the pass
+    out.textures_delta.clear();
     out.viewport_output.into_values().flat_map(|v| v.commands).collect()
 }
 
@@ -481,7 +484,7 @@ fn data_037_a_clean_close_writes_nothing_shows_nothing_and_goes_on_in_the_same_p
     let commands = pass(&mut w, vec![], true);
     assert!(commands.iter().all(|c| !matches!(c, ViewportCommand::CancelClose | ViewportCommand::Minimized(_) | ViewportCommand::Focus)), "{commands:?}");
     assert!(!w.app.close_hold.asking());
-    assert_eq!(std::fs::read_dir(recovery.to_path_buf()).unwrap().count(), 0, "nothing was written");
+    assert_eq!(std::fs::read_dir(&recovery).unwrap().count(), 0, "nothing was written");
 }
 
 // spec: DATA-037, DATA-011
@@ -597,6 +600,9 @@ fn data_037_after_close_without_them_the_check_waits_for_no_lock() {
     let _place = block_recovery(&mut w);
     type_settings(&mut w);
     typed(&mut w);
+    // the typed texts stay unsaved: another job has the lock of the vault's files (one try), and the recovery folder is blocked
+    w.app.sync.tree_wait = Some(Duration::ZERO);
+    let _lock = w.app.sync.tree.try_hold().expect("the tree is free");
     assert!(held(&pass(&mut w, vec![], true)));
     assert_eq!(w.app.close_check_wait(), crate::app::sync::TREE_WAIT);
     press(&mut w, &tr("close-hold-without"));

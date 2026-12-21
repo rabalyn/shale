@@ -215,6 +215,26 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
     Ok(Made { bytes: pdf, warnings })
 }
 
+/// One bibliography: the first marker of the book is where it is printed, a later one has no counterpart and is left out with a
+/// warning (the LaTeX book has a `refsection` for every book of its own). Whether the book has a marker.
+fn one_bibliography_marker(secs: &mut [Section], warnings: &mut Vec<String>) -> bool {
+    let mut marked = false;
+    for s in secs {
+        s.blocks.retain(|b| {
+            if !matches!(b, Block::Marker(Marker::Bibliography)) {
+                return true;
+            }
+            let keep = !marked;
+            if !keep {
+                warnings.push("A second marker of the bibliography is left out: a Typst book has one bibliography".into());
+            }
+            marked = true;
+            keep
+        });
+    }
+    marked
+}
+
 /// The book written as Typst, not yet compiled.
 pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Written, String> {
     let id = opts.typst.unwrap_or("thesis");
@@ -236,22 +256,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         p.total.store(secs.len(), Ordering::SeqCst);
     }
     let bib = bibliography(vault, &plan, &secs, &tops, opts, &mut warnings)?;
-    // one bibliography: the first marker of the book is where it is printed, a later one has no counterpart (the LaTeX book has a
-    // `refsection` for every book of its own)
-    let mut marked = false;
-    for s in &mut secs {
-        s.blocks.retain(|b| {
-            if !matches!(b, Block::Marker(Marker::Bibliography)) {
-                return true;
-            }
-            let keep = !marked;
-            if !keep {
-                warnings.push("A second marker of the bibliography is left out: a Typst book has one bibliography".into());
-            }
-            marked = true;
-            keep
-        });
-    }
+    let marked = one_bibliography_marker(&mut secs, &mut warnings);
     // the front matter of the exported book before the first chapter has roman page numbers, its appendix is lettered
     let has_front = secs.iter().any(|s| s.seg == 0 && s.part == Part::Front);
     let top_text = plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n)).unwrap_or_default();

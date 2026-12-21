@@ -76,8 +76,9 @@ fn fixture(tag: &str) -> Fixture {
     for (path, text) in vault_files() {
         f.file(&path, &text);
     }
-    // a note that cannot be read (damaged UTF-8)
-    f.bytes("Kaputt.md", b"KAPUTTTEXT \xff\xfe broken\n");
+    // a note that cannot be read: damaged UTF-8, a bad byte in a UTF-8 text with umlauts (bytes with no UTF-8 in them at all are read as a
+    // single-byte set, ADR-0079)
+    f.bytes("Kaputt.md", b"KAPUTTTEXT gr\xc3\xbc\xc3\x9fe \xff broken\n");
     f
 }
 
@@ -90,7 +91,7 @@ fn body(page: &str) -> String {
     page.split_once("\n---\n").map(|(_, b)| b.to_string()).unwrap_or_default()
 }
 
-// spec: SITE-106
+// spec: LINK-019, SITE-007, SITE-106
 #[test]
 fn site_106_an_embed_of_a_note_that_is_not_published_is_one_phrase_in_every_form() {
     let f = fixture("s106a");
@@ -109,7 +110,7 @@ fn site_106_an_embed_of_a_note_that_is_not_published_is_one_phrase_in_every_form
     assert!(e.warnings.iter().any(|w| w.contains("F0.md") && w.contains("Plan für Anna") && w.contains("not published")), "{:?}", e.warnings);
 }
 
-// spec: SITE-106
+// spec: SITE-010, SITE-106
 #[test]
 fn site_106_no_file_of_the_site_holds_a_word_a_name_or_a_folder_of_a_note_that_is_not_published() {
     let f = fixture("s106b");
@@ -147,7 +148,7 @@ fn site_106_no_file_of_the_site_holds_a_word_a_name_or_a_folder_of_a_note_that_i
     }
 }
 
-// spec: SITE-106
+// spec: LINK-019, SITE-106
 #[test]
 fn site_106_a_note_that_is_not_there_is_held_back_unreadable_or_ambiguous_gives_the_same_words() {
     let f = fixture("s106c");
@@ -166,7 +167,7 @@ fn site_106_a_note_that_is_not_there_is_held_back_unreadable_or_ambiguous_gives_
     }
 }
 
-// spec: SITE-106
+// spec: LINK-019, SITE-106
 #[test]
 fn site_106_the_other_cases_say_no_name_target_or_heading() {
     let f = fixture("s106d");
@@ -215,7 +216,7 @@ fn site_106_a_query_block_lists_only_published_notes_and_counts_only_them() {
     assert!(e.warnings.iter().any(|w| w.contains("Qbad.md") && w.contains("a query block is not shown")), "{:?}", e.warnings);
 }
 
-// spec: SITE-106, QUERY-047, QUERY-049
+// spec: QUERY-037, SITE-106, QUERY-047, QUERY-049
 #[test]
 fn site_106_cells_groups_links_and_matching_lines_name_no_note_that_is_not_published() {
     let f = fixture("s106g");
@@ -230,7 +231,7 @@ fn site_106_cells_groups_links_and_matching_lines_name_no_note_that_is_not_publi
     assert!(!line.contains("[[") && !line.to_lowercase().contains("plan") && line.chars().count() <= 130, "{line}");
 }
 
-// spec: SITE-106, QUERY-049
+// spec: QUERY-037, SITE-106, QUERY-049
 #[test]
 fn site_106_a_matching_line_leaves_out_html_tags() {
     let f = Fixture::with(
@@ -294,6 +295,8 @@ fn site_106_a_raw_tag_in_an_embedded_note_keeps_its_words_and_loses_an_address_t
     let f = fixture("s106l");
     f.file("Raw.md", raw);
     f.bytes("Geheim/photo.png", &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/shale-256.png")).unwrap());
+    // the picture is not published: a private note links it (ADDON-036; the excluded folder alone leaves out its notes, not its files, SITE-055)
+    f.file("Geheim/Mail.md", "---\ntype: email\n---\n![[Geheim/photo.png]]\n");
     for (name, text) in hosts {
         f.file(name, text);
     }
@@ -308,5 +311,6 @@ fn site_106_a_raw_tag_in_an_embedded_note_keeps_its_words_and_loses_an_address_t
         assert!(page.contains("<a href=\"{{< shale-url \""), "the link to a published note stays a link in {name}: {page}");
     }
     let all = everything(&e).to_lowercase();
-    assert!(!all.contains("geheim/") && !all.contains("photo.png"), "a file of the site holds the address");
+    let found: Vec<&str> = all.lines().filter(|l| l.contains("geheim/") || l.contains("photo.png")).collect();
+    assert!(found.is_empty(), "a file of the site holds the address: {found:?}");
 }

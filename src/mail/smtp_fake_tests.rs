@@ -547,11 +547,11 @@ fn an_error_after_the_data_is_a_definite_refusal_and_a_slow_server_is_waited_for
     }
     let mut c = srv.connect().unwrap();
     c.send("ada@example.com", &["bob@x.de".into()], MAIL).unwrap();
-    // a server that is too slow: the wait ends in "unsure" (the end of the data was written)
-    let mut s = srv.settings();
-    s.limits.io_timeout = Duration::from_millis(150);
-    srv.state().data_delay = Duration::from_millis(800);
-    let mut c = Smtp::connect_test(&s, server_cert(), &mut plain_auth(&srv)).unwrap();
+    // a server that is too slow: the wait ends in "unsure" (the end of the data was written). The connection is made with the
+    // long wait of the settings; only the wait for the answer to the data is short, and the server is far slower than that (DEV-130)
+    srv.state().data_delay = Duration::from_secs(3);
+    let mut c = srv.connect().unwrap();
+    c.wait_only_for_answers(Duration::from_millis(150));
     let e = c.send("ada@example.com", &["bob@x.de".into()], MAIL).unwrap_err();
     assert!(matches!(e, SmtpError::Unsure(_)), "{e:?}");
 }

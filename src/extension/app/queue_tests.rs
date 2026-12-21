@@ -102,6 +102,8 @@ impl Rig {
     /// other request but a ping is answered `busy` meanwhile. Returns when the add-on has it.
     fn hold_action(&mut self) -> Pending {
         self.f.script.hold(&[methods::INVOKE]);
+        // (an action is started in a running add-on: the window starts it when the person opens its page)
+        self.f.app.start(ADD_ON, &self.enabled, &self.w).expect("the add-on starts");
         let pending = self.f.app.request(ADD_ON, methods::INVOKE, json!({"action": "open", "account": "a1"})).expect("the add-on is started");
         wait_for("the add-on to have the action", || !self.f.script.seen(methods::INVOKE).is_empty());
         self.f.script.hold(&[]);
@@ -237,6 +239,8 @@ fn ext_412_the_retentions_of_two_accounts_and_a_sync_of_one_of_them_run_one_afte
     r.release();
     let (_, first) = r.until(0, 1);
     assert_eq!((first[0].account.as_str(), first[0].cache.as_str(), &first[0].result), ("a1", CACHE, &Ok(0)));
+    // the frame in which the add-on is free starts what waits first
+    r.frame();
     r.started(2);
     assert_eq!(r.f.script.events(), ["start:usage/prune:a1", "end:usage/prune:a1", "start:usage/prune:a2"], "the retention of the second account left after the first had ended");
     r.release();
@@ -250,9 +254,9 @@ fn ext_412_the_retentions_of_two_accounts_and_a_sync_of_one_of_them_run_one_afte
 /// not run in the vault, and nothing of what waited was remembered by the services.
 fn left_waiting(tag: &str, switch: impl FnOnce(&mut AddonsApp, &Path, &Path)) {
     let mut r = Rig::new(tag, &["a1", "a2"]);
-    // a2 ran in this vault before: its interval is going
+    // a2 ran in this vault before: its interval is going (no frame meanwhile: one would put the due sync of a1 in the line)
     r.sync("a2").unwrap();
-    r.until(1, 0);
+    r.ended(1);
     assert!(!r.due("a2", Instant::now()));
     hold_sync(&r);
     r.sync("a1").unwrap();

@@ -158,10 +158,17 @@ fn front_matter_words(line: usize) -> String {
     format!("line {line} of its properties has %% or <!--, which Shale cannot take out of a note it sends as its file: write the comment in the text of the note, or send the note in the block form")
 }
 
-/// The text of a note that a sink may read: first the check line and the person's versions (OWN-020), then the comments (EDIT-154), all of them (see [`marked`]). `Err` with the
-/// words for the person when the note is not to be sent: it is a drawing of the Excalidraw plugin, a marker of a version has no partner (Shale cannot tell what is private) or a
-/// comment is never closed (the rest of the note may be meant as private).
+/// The text of a note that a sink may read in the tree form: [`gate_text`], and the YAML comments of its front matter (`title: x # private`) cut off as the tree reads its
+/// values (`markdown::without_yaml_comments`): the tree is made of this text, and a tree that is not valid sends it whole as one protected block, so no comment of the
+/// properties may be in it (XWIKI-190). The file form ([`gate_file`]) sends the front matter as it is.
 pub fn gate(text: &str) -> Result<Gated, String> {
+    gate_text(text).map(|g| Gated { text: crate::markdown::without_yaml_comments(&g.text), left: g.left })
+}
+
+/// The text of a note without what is private: first the check line and the person's versions (OWN-020), then the comments (EDIT-154), all of them (see [`marked`]). `Err` with
+/// the words for the person when the note is not to be sent: it is a drawing of the Excalidraw plugin, a marker of a version has no partner (Shale cannot tell what is private) or
+/// a comment is never closed (the rest of the note may be meant as private).
+fn gate_text(text: &str) -> Result<Gated, String> {
     let text = without_bom(text);
     if is_excalidraw(text) {
         return Err("it is a drawing of the Excalidraw plugin, not a note: its text is the drawing's data".to_string());
@@ -188,11 +195,11 @@ pub fn gate(text: &str) -> Result<Gated, String> {
     }
 }
 
-/// [`gate`] for a sink that is sent a note as its file (`note_form = "markdown"`): the front matter goes out as it is, so a note whose properties hold `%%` or `<!--` is refused
+/// [`gate_text`] for a sink that is sent a note as its file (`note_form = "markdown"`): the front matter goes out as it is, so a note whose properties hold `%%` or `<!--` is refused
 /// with the line (no YAML is rewritten).
 pub fn gate_file(text: &str) -> Result<Gated, String> {
     let text = without_bom(text);
-    let gated = gate(text)?;
+    let gated = gate_text(text)?;
     match front_matter_sign(text) {
         Some(line) => Err(front_matter_words(line)),
         None => Ok(gated),

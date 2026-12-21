@@ -26,9 +26,9 @@ fn kept() -> &'static Mutex<Kept> {
     KEPT.get_or_init(Default::default)
 }
 
-/// How many chips were made (found in the snapshot and worded) on this thread so far (tests count work, never time).
 #[cfg(test)]
 thread_local! {
+    /// How many chips were made (found in the snapshot and worded) on this thread so far (tests count work, never time).
     pub static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

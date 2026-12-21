@@ -3,7 +3,7 @@
 //! console window on Windows, a time limit. Shale's Lua filter (`assets/import/shale-docx.lua`)
 //! shapes its Markdown. Nothing reaches the vault before pandoc has ended with success: the
 //! pictures are extracted into a temporary folder **outside the vault**, which [`Prepared::commit`] then moves into place under
-//! the lock on the vault's files (SYNC-148): it works the month folder out there, a rename or, across disks, a copy that
+//! the lock on the vault's files (SYNC-151): it works the month folder out there, a rename or, across disks, a copy that
 //! is whole before the temporary folder goes; a run that fails or is cancelled leaves nothing behind.
 
 use super::{docx_look, front, yaml, Item, Options, Source};
@@ -319,7 +319,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
     let name = import_folder_name(&stem, |n| reserved.contains(n) || month_abs.join(n).exists());
     let folder = month.join(&name);
     // a linked `z_media` (or year or month folder) would lead the import out of the vault: it fails, nothing is made (SEC-056)
-    // nothing is made in the vault here: the temporary folder is outside it, and the month folder is made by the commit, under the lock (SYNC-148)
+    // nothing is made in the vault here: the temporary folder is outside it, and the month folder is made by the commit, under the lock (SYNC-151)
     crate::vault::write_path(c.root, &month_abs).map_err(|e| format!("could not make the folder “{}”: {e}", rel_to_string(&month)))?;
     let base = crate::fsutil::private_temp_root("shale-import-docx").map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let temp = loop {

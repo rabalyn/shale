@@ -62,7 +62,9 @@ impl Screen {
         self.t += 0.05;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 700.0))), time: Some(self.t), events, ..Default::default() };
         let mut action = None;
-        let out = self.ctx.run_ui(raw, |ui| action = window.show(ui));
+        let mut out = self.ctx.run_ui(raw, |ui| action = window.show(ui));
+        // no painter takes the textures of the frame
+        out.textures_delta.clear();
         let mut texts = vec![];
         out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
         (action, texts)
@@ -310,13 +312,15 @@ fn crash_006_a_discarded_pass_of_the_first_frame_does_not_count_as_a_frame_that_
         time += 0.05;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 700.0))), time: Some(time), ..Default::default() };
         let mut runs = 0;
-        ctx.run_ui(raw, |ui| {
+        // no painter takes the frame: the test counts the passes
+        let mut out = ctx.run_ui(raw, |ui| {
             runs += 1;
             window.show(ui);
             if discard && runs == 1 {
                 ui.ctx().request_discard("a test asks for a second pass");
             }
         });
+        out.textures_delta.clear();
         runs
     };
     assert_eq!(frame(&mut window, true), 2, "the ui of the first frame ran twice");

@@ -164,9 +164,9 @@ fn ext_104_a_started_add_on_is_told_its_accounts_and_the_connection_of_each_when
     assert_eq!(f.app.hosts["paper"].registered, seen);
 }
 
-// spec: EXT-104, EXT-094
+// spec: EXT-104, EXT-094, CFG-096
 #[test]
-fn ext_104_removing_an_account_clears_its_secrets_tells_the_add_on_and_keeps_the_rest() {
+fn ext_104_removing_an_account_tells_the_add_on_keeps_the_rest_and_leaves_its_secrets_to_the_note() {
     let mut f = with_settings("remove", PAPER_ACCOUNTS);
     let enabled = vec!["paper".to_string()];
     let mut addons = addons_with("paper", "r1");
@@ -181,9 +181,77 @@ fn ext_104_removing_an_account_clears_its_secrets_tells_the_add_on_and_keeps_the
     wait_for("the add-on to be told", || !f.script.seen(methods::INVOKE).is_empty());
     let told = &f.script.seen(methods::INVOKE)[0];
     assert_eq!((told["account"].as_str(), told["action"].as_str()), (Some("r1"), Some(ACCOUNT_REMOVED)));
-    wait_for("the keyring entries to go", || crate::secrets::addon_secret("paper", "r1", "token").is_none());
+    // the break: in `remove_account` clear the secrets again (a job, as before CFG-096): they are gone before any settings file holds the accounts without r1
+    assert!(crate::secrets::addon_secret("paper", "r1", "token").is_some(), "the removal alone deletes nothing: the secrets go when the settings are in the file (CFG-096)");
+    // what the window does after a save that holds the settings in the file: the note, settled with nothing in use, is deleted
+    let fields = f.app.account_secret_fields("paper");
+    assert_eq!(fields, ["token"], "the secret fields of the manifest");
+    let mut leaving = crate::secrets::leaving::Leaving::default();
+    leaving.note_addon_account("paper", "r1", fields);
+    leaving.settle(|_| false).expect("the note is to be deleted").run();
+    assert!(crate::secrets::addon_secret("paper", "r1", "token").is_none(), "the entry of the removed account is gone");
     assert!(crate::secrets::addon_secret("paper", "r2", "token").is_some(), "another account keeps its secret");
     assert!(!f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()), "an account that is not there changes nothing");
+}
+
+/// A save of `cfg` as the window makes it (`save_settings_merged` calls this one function); the outcome too.
+fn save_as_the_window_does(cfg: &mut crate::config::Config, leaving: &mut crate::secrets::leaving::Leaving) -> (Result<(), String>, crate::config::SaveOutcome) {
+    let mut out = crate::config::SaveOutcome::default();
+    let saved = crate::settings_file::save_settings(cfg, leaving, &mut out);
+    (saved, out)
+}
+
+// spec: CFG-096, EXT-104, SEC-011
+#[test]
+fn cfg_096_the_secrets_of_a_removed_add_on_account_go_after_the_save_that_holds_the_accounts_in_the_file_and_stay_when_it_fails_or_the_file_brings_the_account_back() {
+    use crate::secrets::leaving::Leaving;
+    use shale_fsio::fault::{self, Fault, Step};
+    let settings = crate::config::testing::TestConfig::new("addon-account-secrets");
+    let mut f = with_settings("cfg096", PAPER_ACCOUNTS);
+    let enabled = strings(&["paper"]);
+    let (mut cfg, mut leaving) = (crate::config::Config::default(), Leaving::default());
+    for id in ["c1", "c2"] {
+        model::upsert(&mut cfg.addons, "paper", account(id));
+        assert!(crate::secrets::set_addon_secret("paper", id, "token", "tok-cfg096"));
+    }
+    save_as_the_window_does(&mut cfg, &mut leaving).0.unwrap();
+    if !shale_fsio::exchange_supported(settings.file().parent().unwrap()) {
+        return;
+    }
+    let started = crate::settings_file::deletions_started();
+    // the person removes c1 (what `addon_accounts_apply` does), and the save fails
+    let fields = f.app.account_secret_fields("paper");
+    assert!(f.app.remove_account(&mut cfg.addons, "paper", "c1", &enabled, &waker()));
+    leaving.note_addon_account("paper", "c1", fields);
+    let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+    // the break: in `remove_account` clear the secrets at once (a job), or in `save_settings` start the deletion without the `in_file` test
+    let (saved, out) = save_as_the_window_does(&mut cfg, &mut leaving);
+    drop(armed);
+    assert!(saved.is_err() && !out.in_file);
+    assert!(crate::secrets::addon_secret("paper", "c1", "token").is_some(), "the secret is still in the keyring");
+    assert_eq!((leaving.waiting(), crate::settings_file::deletions_started()), (1, started), "the note waits, no deletion was started");
+    // the next save that goes through
+    let (saved, out) = save_as_the_window_does(&mut cfg, &mut leaving);
+    assert!(saved.is_ok() && out.written && out.in_file);
+    assert_eq!((leaving.waiting(), crate::settings_file::deletions_started()), (0, started + 1));
+    wait_for("the secret of c1 to be deleted", || crate::secrets::addon_secret("paper", "c1", "token").is_none());
+    assert!(crate::secrets::addon_secret("paper", "c2", "token").is_some(), "another account keeps its secret");
+    // c2 is removed, and another program changed its entry in the file: the file's accounts are back
+    let text = std::fs::read_to_string(settings.file()).unwrap();
+    assert!(text.contains("Account c2"));
+    crate::config::write_private(&settings.file(), text.replace("Account c2", "Account c2 edited").as_bytes()).unwrap();
+    let fields = f.app.account_secret_fields("paper");
+    assert!(f.app.remove_account(&mut cfg.addons, "paper", "c2", &enabled, &waker()));
+    leaving.note_addon_account("paper", "c2", fields);
+    // the break: in `uses_secret` answer false for `Kind::Addon`
+    let (saved, out) = save_as_the_window_does(&mut cfg, &mut leaving);
+    assert!(saved.is_ok() && out.in_file && out.took_in);
+    assert_eq!(model::read(&cfg.addons, "paper").iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Account c2 edited"], "the file's account is back");
+    assert_eq!((leaving.waiting(), crate::settings_file::deletions_started()), (0, started + 1), "its note is dropped and no deletion was started");
+    assert!(crate::secrets::addon_secret("paper", "c2", "token").is_some());
+    save_as_the_window_does(&mut cfg, &mut leaving).0.unwrap();
+    assert_eq!(crate::settings_file::deletions_started(), started + 1, "a later save deletes nothing either");
+    crate::secrets::clear_addon_secret("paper", "c2", "token");
 }
 
 /// The person allowed redirects of account `id` of `paper` to one host, and refused another; a question about a third waits.
@@ -209,7 +277,7 @@ fn no_answers(key: &str) -> bool {
     approved(key).is_empty() && pending().is_none_or(|q| q.key != key) && !refused().iter().any(|(k, _)| k == key)
 }
 
-// spec: SEC-066, EXT-104
+// spec: EXT-390, SEC-066, EXT-104
 #[test]
 fn sec_066_removing_an_account_forgets_what_was_allowed_for_its_redirects_and_keeps_another_accounts() {
     let mut f = with_settings("gone-removed", PAPER_ACCOUNTS);
@@ -427,7 +495,7 @@ fn ext_118_the_busy_list_says_writing_the_notes_of_name_n_of_m_and_drops_the_ent
     assert!(labels(&busy).is_empty());
 }
 
-// spec: FRG-010, EXT-021
+// spec: EXT-314, FRG-010, EXT-021
 #[test]
 fn frg_010_removing_an_account_takes_its_rows_and_its_token_out_of_the_index_file_when_the_add_on_is_not_wired_and_leaves_the_others() {
     use crate::extension::services::index::Index;

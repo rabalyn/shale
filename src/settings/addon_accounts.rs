@@ -144,7 +144,12 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, mut row_ui:
     }
     let Value::Array(rows) = value else { return false };
     ui.label(&f.label);
-    let width = text_cell_width(ui.available_width(), &f.fields);
+    let action_width = row_ui.as_ref().map_or(0.0, |row| {
+        let label = egui::WidgetText::from(&row.action.label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+        let spacing = ui.spacing();
+        label.size().x + 2.0 * spacing.button_padding.x + 2.0 * spacing.item_spacing.x + spacing.interact_size.y
+    });
+    let width = text_cell_width(ui.available_width() - action_width, &f.fields);
     let mut remove = None;
     let extra = usize::from(row_ui.is_some());
     egui::Grid::new((salt, &f.id, "list")).num_columns(f.fields.len() + 1 + extra).striped(true).show(ui, |ui| {

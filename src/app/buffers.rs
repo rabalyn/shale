@@ -9,6 +9,9 @@ use crate::drawing::DrawingDoc;
 use crate::vault::rel_to_string;
 use std::path::{Path, PathBuf};
 
+/// The open texts to rescue (as bytes, by path) and the ones that could not be (by path, with the reason).
+pub(crate) type Rescue = (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>);
+
 /// The enum of the kinds and the list of all of them, from one list of names.
 macro_rules! buffer_kinds {
     ($($kind:ident),+ $(,)?) => {
@@ -193,7 +196,7 @@ impl ShaleApp {
     /// into bytes (a drawing that cannot be written: its path and the message), which is reported, held in the list of the texts that are kept nowhere
     /// (DATA-037) and never dropped silently. A buffer of a note that could not be read holds nothing that was typed (it is not editable, and its `text` is empty), so it is
     /// left out; a text of the person that Shale's reading fails on is in a buffer like any other (`unreadable` is none there) and goes along (DATA-034).
-    pub(crate) fn buffers_to_rescue(&self) -> (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>) {
+    pub(crate) fn buffers_to_rescue(&self) -> Rescue {
         let (mut out, mut problems) = (Vec::new(), Vec::new());
         for kind in BufferKind::ALL {
             match kind {

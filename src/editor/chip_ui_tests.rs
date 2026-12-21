@@ -9,7 +9,8 @@ use crate::link_chip::{Chip, Decorator, Tone};
 use egui::Event;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Knows the addresses that hold `host`: the words of its chip are `issue ` and the last piece of the address; counts how often it is asked.
+/// Knows the addresses that hold `host`: the words of its chip are `issue ` and the last piece of the address; counts how often it is asked about one of them (the
+/// registry is the process's: the tests that run at the same time ask it about theirs too).
 struct Knows {
     host: &'static str,
     words: String,
@@ -18,8 +19,11 @@ struct Knows {
 
 impl Decorator for Knows {
     fn chip(&self, url: &str) -> Option<Chip> {
-        self.asked.fetch_add(1, Ordering::Relaxed);
-        url.contains(self.host).then(|| Chip { icon: "●", bare: format!("{}{}", self.words, url.rsplit('/').next().unwrap_or("")), tone: Tone::Good })
+        let known = url.contains(self.host);
+        if known {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+        }
+        known.then(|| Chip { icon: "●", bare: format!("{}{}", self.words, url.rsplit('/').next().unwrap_or("")), tone: Tone::Good })
     }
 
     fn card(&self, _url: &str) -> Vec<String> {
@@ -310,6 +314,8 @@ fn frg_217_no_lookup_for_a_note_without_http_and_an_idle_frame_asks_once_per_add
     let (mut solo, asked) = start("frg217-cost-a", "chip-nine.example.test", note, true);
     solo.frames(6);
     assert_eq!(asked.load(Ordering::Relaxed), 0, "a note without `http` costs no lookup");
+    // it knows the same host: taken back, so that the lookups below are the ones of the second decorator
+    crate::link_chip::unregister("frg217-cost-a");
     let note = "see https://chip-nine.example.test/ada/shale/issues/9 and\n\nthe cursor line\n".to_string();
     let (mut solo, asked) = start("frg217-cost-b", "chip-nine.example.test", &note, true);
     solo.ed.pending_cursor = Some(note.chars().count() - 3);
@@ -321,7 +327,6 @@ fn frg_217_no_lookup_for_a_note_without_http_and_an_idle_frame_asks_once_per_add
     let lookups = asked.load(Ordering::Relaxed) - before;
     assert!((3..=3 + moved).contains(&lookups), "one lookup per address and frame: {lookups}, {moved} more allowed");
     assert_eq!(solo.work(), work, "a frame where nothing changed lays out nothing");
-    crate::link_chip::unregister("frg217-cost-a");
     crate::link_chip::unregister("frg217-cost-b");
 }
 
@@ -355,6 +360,8 @@ fn frg_217_the_height_the_background_pass_measures_is_the_one_of_the_whole_note_
     assert!(rooms >= 5, "the note has chips in room of their own: {rooms}");
     assert!((a - b).abs() < 2.0, "the heights of the blocks laid out in the background add up to the height of the whole note: {a} and {b}");
     // a snapshot that says the same of this note: every height is kept
+    // (the frames that look are frames without the background pass: a note of few blocks would be measured again in the same frame)
+    part.ed.no_background = true;
     crate::link_chip::changed();
     part.frame(vec![]);
     assert!(part.ed.win.blocks().all_measured(), "a snapshot that changes no chip of the note drops no height");
@@ -362,6 +369,7 @@ fn frg_217_the_height_the_background_pass_measures_is_the_one_of_the_whole_note_
     crate::link_chip::register("frg217-ten", Arc::new(Knows { host: "chip-ten.example.test", words: "a much longer title of the issue that wraps ".to_string(), asked: Arc::default() }));
     part.frame(vec![]);
     assert!(!part.ed.win.blocks().all_measured(), "the heights of the old words are dropped");
+    part.ed.no_background = false;
     whole.frames(4);
     let (again, b) = (measure(&mut part), whole.view().galley().rect.height());
     assert!((again - b).abs() < 2.0, "the new heights are those of the whole note: {again} and {b}");

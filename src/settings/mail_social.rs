@@ -83,7 +83,10 @@ impl ShaleApp {
             purge_synced: self.cfg.chat_purge_synced,
             purge_waiting: self.sync.purge.waiting,
             purge_status: self.sync.purge.status.clone(),
+            purge_report: self.sync.purge.report.clone(),
             questions: self.chat.archive.questions_total,
+            earlier: self.sync.purge.earlier.line.clone(),
+            earlier_again: self.sync.purge.earlier.again,
         };
         let before = archive.clone();
         let actions = anchor(ui, "chat.accounts", |ui| crate::chat::accounts_ui::show(ui, &self.cfg.chat_accounts, &mut self.chat, &mut archive, &mut rects));
@@ -111,6 +114,15 @@ impl ShaleApp {
         for a in actions {
             if a == crate::chat::accounts_ui::Action::PurgeNow {
                 self.sync.purge.now = true;
+                continue;
+            }
+            if a == crate::chat::accounts_ui::Action::SearchEarlier {
+                self.sync.purge.earlier.search_now = true;
+                self.sync.purge.look_soon();
+                continue;
+            }
+            if a == crate::chat::accounts_ui::Action::DismissPurgeReport {
+                self.purge_dismiss_report();
                 continue;
             }
             if a == crate::chat::accounts_ui::Action::ShowQuestions {

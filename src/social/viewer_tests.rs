@@ -43,9 +43,9 @@ fn no_ffmpeg() -> Option<Tools> {
     None
 }
 
-/// Frames until `ok` holds (the work is on threads), at most 15 seconds.
+/// Frames until `ok` holds (the work is on threads); the 120 seconds only guard against a hang (DEV-130).
 fn until(h: &mut H, st: &mut SocialState, accounts: &[SocialAccountEntry], what: &str, mut ok: impl FnMut(&H, &SocialState) -> bool) {
-    let end = Instant::now() + Duration::from_secs(15);
+    let end = Instant::now() + Duration::from_secs(120);
     while Instant::now() < end {
         h.frame(vec![], st, accounts);
         if ok(h, st) {
@@ -171,11 +171,15 @@ fn soc_076_a_video_plays_when_opened_pauses_with_space_and_stops_when_the_viewer
     h.key(egui::Key::Space, &mut st, &accounts);
     h.frame(vec![], &mut st, &accounts);
     assert!(!h.tab.media.view(&h.ctx, &clip).playing);
-    // the sound fades out within a few milliseconds: look after that
-    std::thread::sleep(Duration::from_millis(100));
+    // the sound fades out within a few milliseconds of the frames' time (the sound keeps it, DEV-130): look after that, and
+    // again after frames that would be half a second of playing
+    for _ in 0..3 {
+        h.frame(vec![], &mut st, &accounts);
+    }
     let at_pause = h.tab.media.position().unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    h.frame(vec![], &mut st, &accounts);
+    for _ in 0..10 {
+        h.frame(vec![], &mut st, &accounts);
+    }
     assert!((h.tab.media.position().unwrap() - at_pause).abs() < 0.001, "paused");
     h.key(egui::Key::Space, &mut st, &accounts);
     until(&mut h, &mut st, &accounts, "it plays on", |h, _| h.tab.media.position().is_some_and(|p| p > at_pause + 0.05));

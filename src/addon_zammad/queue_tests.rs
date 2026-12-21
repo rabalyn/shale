@@ -98,7 +98,7 @@ fn prune(rig: &mut Rig) -> Vec<(String, Result<(), String>)> {
     rig.app.prune(&rig.addons, &job, &rig.root, &rig.enabled, &waker())
 }
 
-fn other_notes(rig: &Rig, root: &std::path::Path) -> usize {
+fn other_notes(root: &std::path::Path) -> usize {
     notes(root, &root.join("addons").join(OTHER_FOLDER)).len()
 }
 
@@ -118,7 +118,7 @@ fn ext_412_two_accounts_due_at_once_both_sync_one_after_the_other_and_both_write
     assert!(done.iter().all(|d| d.outcome == Ran::Done), "neither sync was refused as busy: {done:?}");
     rig.app.settle_proposals(&mut rig.vault, &rig.grants);
     assert_eq!(rig.all_notes().len(), 1, "the notes of the first account");
-    assert_eq!(other_notes(&rig, &rig.root), 1, "and the notes of the second one, written in the vault it was asked for");
+    assert_eq!(other_notes(&rig.root), 1, "and the notes of the second one, written in the vault it was asked for");
     assert_eq!(states(&mut rig), ["Work:idle", "Other:idle"]);
     assert!(rig.app.schedule(&rig.addons, &rig.enabled, Some(&rig.root), "me", &waker(), Instant::now()).is_empty(), "both have started in their time: neither is due again");
 }
@@ -139,7 +139,7 @@ fn ext_412_the_retention_of_two_accounts_runs_one_after_the_other_and_both_are_a
     });
     assert_eq!(got.iter().map(|p| (p.account.as_str(), p.result.clone())).collect::<Vec<_>>(), [(ACCOUNT, Ok(1)), (OTHER, Ok(1))]);
     assert_eq!(rig.all_notes().len(), 1, "the old ticket of the first account is retired");
-    assert_eq!(other_notes(&rig, &rig.root), 1, "and the one of the second account");
+    assert_eq!(other_notes(&rig.root), 1, "and the one of the second account");
 }
 
 // spec: EXT-412, EXT-410
@@ -158,14 +158,14 @@ fn ext_412_a_sync_that_waits_while_another_vault_is_opened_is_never_sent_there_a
     let done = ended(&mut rig, 1);
     assert_eq!((done[0].account.as_str(), &done[0].outcome), (ACCOUNT, &Ran::Cancelled), "the run that was going is left and cancelled, as before");
     assert!(files_below(&b, &b.join("addons")).is_empty(), "nothing was written in the vault that was opened");
-    assert!(rig.files().is_empty() && other_notes(&rig, &a) == 0, "and nothing in the first one");
+    assert!(rig.files().is_empty() && other_notes(&a) == 0, "and nothing in the first one");
     assert!(rig.app.poll_syncs().is_empty(), "nothing of the sync that waited came out as a run");
     // the first vault is open again: both accounts are due as if none had run there, one after the other
     rig.app.bind_vault(Some(&a), "addons");
     let done = until(&mut rig, 2);
     assert!(done.iter().all(|d| d.outcome == Ran::Done), "{done:?}");
     rig.app.settle_proposals(&mut rig.vault, &rig.grants);
-    assert_eq!((rig.all_notes().len(), other_notes(&rig, &a)), (1, 1));
+    assert_eq!((rig.all_notes().len(), other_notes(&a)), (1, 1));
     assert!(files_below(&b, &b.join("addons")).is_empty(), "and still nothing in the vault that was opened");
 }
 
@@ -175,7 +175,7 @@ fn ext_412_a_retention_that_waits_while_another_vault_is_opened_is_answered_with
     let Some(mut rig) = two_accounts("queue-switch-retention") else { return };
     synced_with_an_old_ticket(&mut rig);
     let (a, b) = (rig.root.clone(), rig.other_vault("vault-b"));
-    let (in_a, in_other) = (rig.all_notes(), other_notes(&rig, &a));
+    let (in_a, in_other) = (rig.all_notes(), other_notes(&a));
     let tree = TreeLock::default();
     rig.app.set_tree(&tree);
     let held = tree.hold();
@@ -194,7 +194,7 @@ fn ext_412_a_retention_that_waits_while_another_vault_is_opened_is_answered_with
     }
     assert!(!rig.app.has_waiting());
     assert_eq!(rig.all_notes(), in_a, "no note of the first vault was touched: the retirement did not run");
-    assert_eq!(other_notes(&rig, &a), in_other);
+    assert_eq!(other_notes(&a), in_other);
     assert!(files_below(&b, &b.join("addons")).is_empty() && files_below(&b, &b.join(".trash")).is_empty());
 }
 

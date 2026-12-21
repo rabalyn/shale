@@ -15,7 +15,7 @@ pub(super) const EDIT: &str = "typed when the session ended";
 
 /// A window with the system's request (a state of its own) and a folder for the recovery.
 pub(super) fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
-    let mut w = W::new(tag);
+    let mut w = W::with_held_timers(tag);
     let state: &'static State = Box::leak(Box::new(State::new()));
     w.app.program_end.source = state;
     let recovery = test_dir::TestDir::new(&format!("program-end-recovery-{tag}"));
@@ -78,7 +78,7 @@ fn data_028_the_request_saves_a_note_a_drawing_and_a_text_file_in_logic_and_says
     assert!(w.app.sync.exit_hold.is_some(), "the vault's files are held until the process ends, so no merge begins");
 }
 
-// spec: DATA-028
+// spec: DATA-033, DATA-028
 #[test]
 fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_a_session_starts_no_restart_and_no_history() {
     let (mut w, state, _recovery) = window("order");
@@ -321,9 +321,9 @@ fn data_030_a_close_that_the_systems_request_overtook_waits_for_the_lock_no_long
 fn data_030_the_work_of_the_end_takes_no_context_and_calls_no_display() {
     // the end is called by `on_exit` after the window system is gone (an error ended the loop, a compositor went away): it works from `&mut ShaleApp`
     // alone. A guard on the source: the steps after `session_end_tick` name no egui context and send no viewport command.
+    // (the file has no test module: what is only for tests in it is a field and a gate, which name nothing of the display either)
     let source = include_str!("program_end.rs");
-    let code = source.split("\n#[cfg(test)]").next().unwrap();
-    let steps = &code[code.find("pub(crate) fn end_program").expect("end_program")..];
+    let steps = &source[source.find("pub(crate) fn end_program").expect("end_program")..];
     for display in ["ctx", "egui", "viewport", "frame"] {
         let lines: Vec<&str> = steps.lines().filter(|l| !l.trim_start().starts_with("//") && l.contains(display)).collect();
         assert!(lines.is_empty(), "{display}: {lines:?}");
@@ -462,8 +462,14 @@ fn give_room(w: &mut W, script: &crate::chat::state::testing::Script) {
 
 /// A message of account `name` in the hold (it waits for "Send now").
 fn hold_for(w: &mut W, name: &str, body: &str) {
+    hold_in(w, name, body, None);
+}
+
+/// [`hold_for`] from the box of the thread `thread` of the room, or of the room itself.
+fn hold_in(w: &mut W, name: &str, body: &str, thread: Option<&str>) {
     let chat = crate::chat::ChatRef { account: crate::chat::state::testing::entry(name).id, room: "!a".into() };
-    let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: body.into(), html: None }, text: body.into(), edit: None, reply: None, thread: None, encrypted: true, due: f64::INFINITY };
+    let thread = thread.map(str::to_string);
+    let held = crate::chat::composer::hold::Held { chat, message: crate::chat::Outgoing { body: body.into(), html: None }, text: body.into(), edit: None, reply: None, thread, encrypted: true, due: f64::INFINITY };
     w.app.chat.hold.push(held);
 }
 
@@ -551,6 +557,9 @@ fn chat_509_a_replaced_source_is_not_waited_for_but_a_message_given_to_the_new_o
     assert!(is_whole_wait(rounds()), "{} rounds", rounds());
 }
 
+/// The thread of the room whose box sends the new messages after a drop-out and a return.
+const THREAD: &str = "$thread";
+
 /// Account "a" had one message that its first source never confirmed; then its source was replaced (`drop_out`: it dropped out of the settings and came back), and a new message
 /// was handed to the new source. The new source is returned.
 fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, crate::chat::state::testing::Script) {
@@ -561,7 +570,9 @@ fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, tes
     let fresh = crate::chat::state::testing::Script::default();
     w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
     give_room(&mut w, &fresh);
-    hold_for(&mut w, "a", "second");
+    // after a return the message the account had not confirmed is back in the box of the room (CHAT-575), and a message sent from that box takes it out of the
+    // file (CHAT-565): the new one is sent from the box of a thread, so that the old one stays where the late notice could touch it
+    hold_in(&mut w, "a", "second", drop_out.then_some(THREAD));
     w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
     assert_eq!(w.app.chat.in_flight(), 1, "only the new message is waited for");
     (w, recovery, clock, fresh)
@@ -589,7 +600,7 @@ fn box_of_a() -> crate::chat::ChatRef {
     crate::chat::ChatRef { account: crate::chat::state::testing::entry("a").id, room: "!a".into() }
 }
 
-// spec: CHAT-509, CHAT-565, DATA-028, #1532
+// spec: EXT-308, CHAT-509, CHAT-565, DATA-028, #1532
 #[test]
 fn chat_509_a_late_confirmation_of_a_replaced_source_before_the_own_one_confirms_nothing() {
     let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-replaced", false);
@@ -610,7 +621,7 @@ fn chat_509_a_late_confirmation_of_a_replaced_source_before_the_own_one_confirms
     assert!(kept_file(&recovery).contains("from a"), "the old one stays");
 }
 
-// spec: CHAT-509, CHAT-565, DATA-028, #1532
+// spec: CHAT-509, CHAT-565, DATA-028, EXT-308, #1532
 #[test]
 fn chat_509_a_late_confirmation_after_a_drop_out_and_a_return_confirms_nothing_of_the_new_message() {
     let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-dropout", true);
@@ -627,7 +638,7 @@ fn chat_509_a_late_confirmation_after_a_drop_out_and_a_return_confirms_nothing_o
     assert!(kept_file(&recovery).contains("from a"), "what the old connection did not confirm waits for its account's return and is not dropped");
 }
 
-// spec: CHAT-509, CHAT-565, DATA-028, #1532
+// spec: CHAT-509, CHAT-565, DATA-028, EXT-308, #1532
 #[test]
 fn chat_509_a_late_confirmation_between_two_own_ones_and_after_them_confirms_no_new_message() {
     for drop_out in [false, true] {
@@ -638,8 +649,10 @@ fn chat_509_a_late_confirmation_between_two_own_ones_and_after_them_confirms_no_
         let fresh = crate::chat::state::testing::Script::default();
         w.app.chat.attach(crate::chat::state::testing::entry("a"), Ok(Box::new(fresh.clone())));
         give_room(&mut w, &fresh);
-        hold_for(&mut w, "a", "second");
-        hold_for(&mut w, "a", "third");
+        // (from the box of a thread after a return, as in `old_source_gone_new_message_handed_over`)
+        let thread = drop_out.then_some(THREAD);
+        hold_in(&mut w, "a", "second", thread);
+        hold_in(&mut w, "a", "third", thread);
         w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
         assert_eq!(w.app.chat.in_flight(), 2);
         let file = || kept_file(&recovery);
@@ -660,7 +673,7 @@ fn chat_509_a_late_confirmation_between_two_own_ones_and_after_them_confirms_no_
         // after: a late notice and then a new message is handed over: nothing of the late one is held against it
         fresh.push(earlier(queued()));
         w.app.chat.poll();
-        hold_for(&mut w, "a", "fourth");
+        hold_in(&mut w, "a", "fourth", thread);
         w.app.chat.answer_quit(crate::chat::state::QuitAnswer::SendNow);
         w.app.chat.poll();
         assert_eq!(w.app.chat.in_flight(), 1);
@@ -668,7 +681,7 @@ fn chat_509_a_late_confirmation_between_two_own_ones_and_after_them_confirms_no_
     }
 }
 
-// spec: CHAT-509, CHAT-565, DATA-028, #1532
+// spec: CHAT-509, CHAT-565, DATA-028, EXT-308, #1532
 #[test]
 fn chat_509_a_late_refusal_of_a_frozen_message_puts_its_text_back_and_leaves_the_new_message_alone() {
     let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-refused", false);
@@ -685,7 +698,7 @@ fn chat_509_a_late_refusal_of_a_frozen_message_puts_its_text_back_and_leaves_the
     assert!(w.app.chat.may_close() && !kept_file(&recovery).contains("second"));
 }
 
-// spec: CHAT-509, CHAT-565, DATA-028, #1532
+// spec: CHAT-509, CHAT-565, DATA-028, EXT-308, #1532
 #[test]
 fn chat_509_a_late_refusal_with_the_same_text_as_the_new_message_returns_one_text_and_leaves_the_new_entry_counted() {
     let (mut w, recovery, _clock, _old) = handed_over("chat-wait-late-same-text", &["a"]);
@@ -712,7 +725,7 @@ fn chat_509_a_late_refusal_with_the_same_text_as_the_new_message_returns_one_tex
     assert_eq!(w.app.chat.composer.text(&box_of_a()), "from a");
 }
 
-// spec: CHAT-509, CHAT-565, CHAT-575, DATA-028, #1532
+// spec: CHAT-509, CHAT-565, CHAT-575, DATA-028, EXT-308, #1532
 #[test]
 fn chat_509_a_late_refusal_after_a_drop_out_and_a_return_does_not_double_the_text_already_in_the_box() {
     let (mut w, recovery, _clock, fresh) = old_source_gone_new_message_handed_over("chat-wait-late-unplaced", true);

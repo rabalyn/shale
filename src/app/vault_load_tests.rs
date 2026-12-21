@@ -3,11 +3,12 @@
 
 use super::vault_load::{After, VAULT_OPEN};
 use super::{Options, ShaleApp, View};
-use crate::ui_test_support::Headless;
+use crate::ui_test_support::{poll_until, Headless};
 use crate::vault::Vault;
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,8 @@ struct W {
     gate: Arc<AtomicBool>,
     /// how many times the opener was called
     calls: Arc<AtomicUsize>,
+    /// Whether each read succeeded, sent after its file work is over.
+    opened: Receiver<bool>,
 }
 
 impl W {
@@ -34,6 +37,7 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
         let (thread, gate, calls) = (Arc::new(std::sync::Mutex::new(None)), Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
         let (t, g, c) = (thread.clone(), gate.clone(), calls.clone());
+        let (finished, opened) = mpsc::channel();
         app.vault_load.with_opener(move |p| {
             c.fetch_add(1, Ordering::SeqCst);
             *t.lock().unwrap() = Some(std::thread::current().id());
@@ -41,9 +45,11 @@ impl W {
             while !g.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(20) {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Vault::open(p).map_err(|e| e.to_string())
+            let result = Vault::open(p).map_err(|e| e.to_string());
+            let _ = finished.send(result.is_ok());
+            result
         });
-        let mut w = W { app, hl: Headless::new(), base, thread, gate, calls };
+        let mut w = W { app, hl: Headless::new(), base, thread, gate, calls, opened };
         w.hl.frames(&mut w.app, 3);
         w
     }
@@ -59,6 +65,15 @@ impl W {
 
     fn release(&self) {
         self.gate.store(true, Ordering::SeqCst);
+    }
+
+    /// Cancel gives the window back at once. The opener can still be reading or creating the folder.
+    fn finish_cancelled_load(&mut self) {
+        self.release();
+        let opened = self.opened.recv_timeout(Duration::from_secs(60)).expect("the cancelled read finished");
+        assert!(opened, "the worker read the vault successfully after cancellation");
+        self.settle();
+        assert!(self.app.vault.is_none(), "a cancelled load does not open the vault");
     }
 
     fn painted(&self, text: &str) -> bool {
@@ -138,7 +153,7 @@ fn net_019_nothing_that_depends_on_the_vault_starts_before_it_has_arrived() {
     assert_eq!(w.app.cfg.vault, Some(w.dir("one")), "the vault is remembered when it is open");
 }
 
-// spec: NET-019
+// spec: NET-019, DEV-055
 #[test]
 fn net_019_cancel_drops_the_load_and_the_start_screen_stays_usable() {
     let mut w = W::new("cancel");
@@ -154,18 +169,18 @@ fn net_019_cancel_drops_the_load_and_the_start_screen_stays_usable() {
     assert!(w.app.busy.info(&VAULT_OPEN).is_none(), "the task is gone, so another vault can be picked");
     assert!(w.painted("Open folder") && !w.painted("Cancel"), "the start screen offers the open box again");
     // the read finishes later: its result is ignored
-    w.release();
-    std::thread::sleep(Duration::from_millis(100));
-    w.hl.frames(&mut w.app, 5);
-    assert!(w.app.vault.is_none(), "a cancelled load does not open the vault");
+    w.finish_cancelled_load();
     // another vault can be opened now
     w.app.open_vault_in_background(&w.dir("two"), After::Nothing);
     w.settle();
     assert_eq!(w.root(), Some(w.dir("two")));
     assert_eq!(w.calls.load(Ordering::SeqCst), 2);
+    let base = w.base.to_path_buf();
+    drop(w);
+    assert!(!base.try_exists().unwrap(), "both vault folders are gone after teardown");
 }
 
-// spec: NET-019
+// spec: NET-019, DEV-055
 #[test]
 fn net_019_the_indicators_cancel_stops_the_load_too() {
     let mut w = W::new("indicator-cancel");
@@ -176,9 +191,10 @@ fn net_019_the_indicators_cancel_stops_the_load_too() {
     assert!(w.app.busy.cancel(id), "the task can be stopped");
     w.hl.frames(&mut w.app, 2);
     assert!(!w.app.vault_load.is_loading());
-    w.release();
-    w.hl.frames(&mut w.app, 3);
-    assert!(w.app.vault.is_none());
+    w.finish_cancelled_load();
+    let base = w.base.to_path_buf();
+    drop(w);
+    assert!(!base.try_exists().unwrap(), "the cancelled opener cannot recreate the fixture after teardown");
 }
 
 // spec: NET-019
@@ -395,17 +411,16 @@ fn cli_013_the_window_holds_the_vault_lock_while_the_vault_is_open_and_waits_for
     // a sync from the command line holds the vault of the window to be exclusive
     let sync = VaultLock::acquire(&data, &one, false, None).unwrap().expect("the lock is free");
     w.app.open_vault_in_background(&one, After::Nothing);
-    for _ in 0..20 {
+    poll_until("the vault opener waits for command-line sync", || {
         w.hl.frames(&mut w.app, 1);
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        w.app.busy.info(&VAULT_OPEN).is_some_and(|t| t.label == "Opening one (waiting for a sync from the command line)…")
+    });
     assert!(w.app.vault.is_none(), "the vault waits for the sync");
-    let label = w.app.busy.info(&VAULT_OPEN).map(|t| t.label);
-    assert_eq!(label.as_deref(), Some("Opening one (waiting for a sync from the command line)…"));
     // Cancel ends the wait at once and the lock is not taken
     w.app.vault_load.cancel();
-    w.hl.frames(&mut w.app, 2);
-    assert!(w.app.vault.is_none() && w.app.vault_lock.is_none());
+    assert!(!w.app.vault_load.is_loading(), "the window is free to start another load");
+    w.finish_cancelled_load();
+    assert!(w.app.vault_lock.is_none());
     // the sync ends: the vault opens and the window holds the lock shared
     w.app.open_vault_in_background(&one, After::Nothing);
     w.hl.frames(&mut w.app, 2);

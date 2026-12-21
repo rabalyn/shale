@@ -161,7 +161,7 @@ pub struct Compose {
     private: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)>,
     /// The notes from disk (a chosen file or a typed path) that hold comments or versions of the person's own and wait for the answer to what is attached of
     /// them (MAIL-253, #1491). They are no attachments of the draft, so a saved draft never holds an undecided file. While there is one, the mail cannot be sent or closed.
-    pub disk_asks: Vec<Box<crate::mail::disk_note::Question>>,
+    pub disk_asks: Vec<crate::mail::disk_note::Question>,
     /// Files came while the mail was being signed or encrypted and stopped that job (MAIL-253): its error says so instead of "Cancelled.".
     pub stopped_by_files: bool,
 }
@@ -1269,7 +1269,7 @@ impl MailView {
                         ] {
                             // Retry is off for an account that is not in the settings, with the reason (MAIL-255)
                             let off = away && slot == 0;
-                            let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
+                            let r = self.key_button_on(ui, !off, label, action);
                             rec(rects, k, &r);
                             let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
                             if r.clicked() {
@@ -1310,7 +1310,7 @@ impl MailView {
                 ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
             ] {
                 let off = away && slot == 0;
-                let r = ui.add_enabled_ui(!off, |ui| self.key_button(ui, label, action)).inner;
+                let r = self.key_button_on(ui, !off, label, action);
                 rec(rects, k, &r);
                 let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
                 if r.clicked() {

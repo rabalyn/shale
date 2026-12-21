@@ -52,16 +52,29 @@ fn frg_130_a_list_command_becomes_a_forge_list_request_and_the_answer_plain_rows
     source.command(ForgeCommand::List(list_key(2)));
     assert_eq!(
         link.sent(FORGE_LIST),
-        [json!({"account": "a1", "repo": "o/n", "kind": "issue", "filter": {"state": "closed", "mine": true, "assigned": false, "review_requested": false, "labels": ["bug"], "query": "q"}, "page": 2, "per_page": 30})],
+        [json!({"account": "a1", "repo": "o/n", "kind": "issue", "filter": {"state": "closed", "mine": true, "assigned": false, "review_requested": false, "labels": ["bug"], "label_join": "or", "query": "q"}, "page": 2, "per_page": 30})],
         "the filter and the page are the request's"
     );
     let got = polled(&mut source);
-    let [ForgeUpdate::List { key, items, next_page, total, stale, fetched }] = got.as_slice() else { panic!("one list: {got:?}") };
+    let [ForgeUpdate::List { key, items, next_page, total, stale, fetched, .. }] = got.as_slice() else { panic!("one list: {got:?}") };
     assert_eq!((key, *next_page, *total, *stale, *fetched), (&list_key(2), Some(3), Some(412), true, 1_796_896_800));
     let i = &items[0];
     assert_eq!((i.id.as_str(), i.title.as_str(), i.state, i.author.as_str(), i.comments, i.ci, i.updated), ("12", "A title", ItemState::Open, "ada", 3, Ci::Failed, 1_796_896_800));
     assert_eq!(i.labels, [Label { name: "bug".into(), colour: Some([0xd7, 0x3a, 0x4a]) }]);
     assert!(polled(&mut source).is_empty(), "an answer is handed out once");
+}
+
+// spec: FRG-140
+#[test]
+fn frg_140_the_label_join_of_the_filter_goes_out_with_the_list_request() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_LIST, json!({"items": [], "next_page": null, "total": 0, "stale": false, "fetched_at": "2026-12-10T10:00:00Z"}));
+    let mut key = list_key(1);
+    key.filter.labels = vec!["bug".into(), "ui".into()];
+    key.filter.label_join = LabelJoin::And;
+    source.command(ForgeCommand::List(key));
+    let sent = link.sent(FORGE_LIST);
+    assert_eq!((sent[0]["filter"]["labels"].clone(), sent[0]["filter"]["label_join"].clone()), (json!(["bug", "ui"]), json!("and")));
 }
 
 // spec: FRG-130
@@ -387,10 +400,16 @@ fn frg_184_a_write_for_an_account_that_may_not_write_or_is_unknown_or_not_well_f
     assert!(link.sent(FORGE_ACT).is_empty() && link2.sent(FORGE_ACT).is_empty(), "no request left for any of them");
 }
 
+/// An answer of the add-on to a write and what the host must make of it.
+type ActCase = (Value, fn(&ActOutcome) -> bool);
+
+/// An answer to a look (or the error of the call) and what the host must make of it.
+type LookCase = (Result<Value, &'static str>, fn(&Lookup) -> bool);
+
 // spec: FRG-183
 #[test]
 fn frg_183_every_answer_that_is_not_a_done_write_or_a_typed_refusal_is_not_known() {
-    let cases: [(Value, fn(&ActOutcome) -> bool); 8] = [
+    let cases: [ActCase; 8] = [
         (json!({"result": {"type": "item", "item": item_json("13")}}), |o| matches!(o, ActOutcome::Done(Done::Item(i)) if i.id == "13")),
         (json!({"result": {"type": "reactions", "reactions": [{"content": "+1", "count": 2, "mine": true}]}}), |o| matches!(o, ActOutcome::Done(Done::Reactions(r)) if r[0].mine && r[0].count == 2)),
         (json!({"result": {"type": "refused", "message": "no permission"}}), |o| matches!(o, ActOutcome::Refused(m) if m == "no permission")),
@@ -488,10 +507,10 @@ fn frg_183_a_refusal_after_the_helper_started_again_is_not_known_but_one_of_a_re
     assert!(matches!(outcomes(&mut source).as_slice(), [(1, ActOutcome::Refused(_))]), "it waited for the helper to start, and the answer is from that helper");
 }
 
-// spec: FRG-183
+// spec: FRG-189, FRG-183
 #[test]
 fn frg_183_a_look_sends_reads_only_needs_no_write_permission_and_says_found_not_found_or_still_unknown() {
-    let cases: [(Result<Value, &str>, fn(&Lookup) -> bool); 5] = [
+    let cases: [LookCase; 5] = [
         (Ok(json!({"found": {"type": "comment", "comment": comment_json()}, "checked_at": "2026-12-10T10:00:00Z"})), |l| matches!(l, Lookup::Found(Done::Comment(c)) if c.id == "c9")),
         (Ok(json!({"found": null, "checked_at": "2026-12-10T10:00:00Z"})), |l| matches!(l, Lookup::NotFound)),
         (Err("looked at too many pages"), |l| matches!(l, Lookup::Failed(m) if m.contains("too many pages"))),

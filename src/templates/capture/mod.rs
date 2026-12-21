@@ -19,7 +19,9 @@ pub mod window;
 #[cfg(test)]
 mod ui_tests;
 
-pub use follow::{Follow, Move};
+pub use follow::Follow;
+#[cfg(test)]
+pub use follow::Move;
 pub use keys::Keys;
 pub use plan::{insert, Spot};
 pub use window::{Back, Dest, Menu, MenuStep, Outcome, Window};

@@ -98,7 +98,19 @@ fn chat_575_the_line_is_there_without_any_account_and_in_the_sidebar_pane_too() 
     // Take out the `waiting_ui::line` call of `ChatPane::show` and the pane says nothing.
     assert!(text.iter().any(|s| s == "1 message waits for an account that is not in the settings.") && pane.rects.iter().any(|r| r.0 == "waiting-show"), "{text:?}");
     // Settings → Matrix, under the accounts
-    let mut archive = accounts_ui::ArchiveSettings { folder: String::new(), attachments: false, max_file_mb: 10, hold_hours: 0, purge_synced: false, purge_waiting: 0, purge_status: None, questions: 0 };
+    let mut archive = accounts_ui::ArchiveSettings {
+        folder: String::new(),
+        attachments: false,
+        max_file_mb: 10,
+        hold_hours: 0,
+        purge_synced: false,
+        purge_waiting: 0,
+        purge_status: None,
+        purge_report: vec![],
+        questions: 0,
+        earlier: None,
+        earlier_again: false,
+    };
     let mut rects = vec![];
     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(1.0), ..Default::default() };
     let mut out = ctx.run_ui(raw, |ui| {
@@ -126,6 +138,8 @@ fn chat_575_the_question_before_an_act_names_the_numbers_and_cancel_esc_and_ente
     let id = h.entries[0].id.clone();
     let mut list = h.entries.clone();
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
+    // (a dialog is laid out unseen in its first frame, as every egui window is)
+    h.frame(vec![]);
     h.frame(vec![]);
     // Take out `end_dialog` from `waiting_ui::dialogs` and no question is drawn.
     assert!(h.has("Delete unsent messages?") && h.has("1 message of @ada:x was not sent. It is deleted when you sign out."), "{:?}", h.text);
@@ -138,10 +152,12 @@ fn chat_575_the_question_before_an_act_names_the_numbers_and_cancel_esc_and_ente
     // Cancel
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
     h.frame(vec![]);
+    h.frame(vec![]);
     h.click("end-cancel");
     assert!(h.st.waiting.removal.is_none() && h.ended.is_empty() && h.st.hold.len() == 1 && list.len() == 1);
     // the button confirms: the window gets the act to do
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
+    h.frame(vec![]);
     h.frame(vec![]);
     h.click("end-confirm");
     assert_eq!(h.ended, [Removal { account: id.clone(), act: Act::SignOut }]);

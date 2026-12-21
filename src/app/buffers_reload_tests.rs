@@ -80,7 +80,7 @@ fn scene(n: usize) -> String {
 #[test]
 fn data_009_a_drawing_that_could_not_be_saved_is_not_replaced_when_its_file_is_rewritten_and_the_answer_makes_a_conflict_copy() {
     let (mut app, d) = app_in("rename-drawing", &[("A.md", b"![[D.excalidraw]]\n"), ("B.md", b"![[D.excalidraw]]\n"), ("D.excalidraw", scene(3).as_bytes())]);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.settle(&mut app);
     let rel = Path::new("D.excalidraw");
     app.open(rel, false);

@@ -20,7 +20,7 @@ const READERS: [(&str, usize, &str); 15] = [
     ("src/pdf/tex/writer.rs", 1, "LaTeX of a note (thesis, letter, …)"),
     ("src/pdf/typst/book.rs", 1, "Typst book"),
     ("src/pdf/typst/export.rs", 1, "Typst of a note"),
-    ("src/sink_doc.rs", 2, "every sink in the block form, XWiki too: the tree of a note, from the text the gate passes (`build`, and `make_json` whose fallback sends that text too)"),
+    ("src/sink_doc.rs", 1, "every sink in the block form, XWiki too: the tree of a note, from the text the gate passes (`make_json`, whose fallback sends that text too; `build`, which gates as well, is only for the tests)"),
     (
         "src/sinks/choose.rs",
         4,
@@ -101,7 +101,7 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
 /// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`, and the readers of a note file of the vault, [`FILE_READS`]) is listed with
 /// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
 /// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::gate` or `sink_doc::build` (which strip), or is no note.
-const RAW_READS: [(&str, usize, &str); 23] = [
+const RAW_READS: [(&str, usize, &str); 24] = [
     ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
     ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
@@ -120,10 +120,11 @@ const RAW_READS: [(&str, usize, &str); 23] = [
     ("src/pdf/typst/packages.rs", 1, "the `typst.toml` of a Typst package that was just unpacked into the package folder, not a note"),
     ("src/query_block/export.rs", 1, "the private lines of the note, to leave them out of the lines a query block lists"),
     ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
-    ("src/sinks/choose.rs", 4, "the text goes into `sinks::stripped::gate` or into `sink_doc::build`, which strip"),
+    ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::gate` or into `sink_doc::build`, which strip"),
     ("src/sinks/held_names.rs", 5, "the text the gate passed (`choose.rs` gives it `gated.text`), read for the names of held files; only the name, the property and the place are told (ADDON-046)"),
+    ("src/sinks/links.rs", 3, "the rules and the property of a linked note, for the list of the window before a push, and the text of a note given to `choose::targets_gated`, which gates it (EXT-159): its links are those the plan reads; no text is sent or shown"),
     ("src/sinks/new_note.rs", 1, "the properties a sink gives a new note, a rewrite of the vault, not an export"),
-    ("src/sinks/outside.rs", 4, "the same as `choose.rs`, and the properties the rules read (front matter)"),
+    ("src/sinks/outside.rs", 2, "the same as `choose.rs`, and the properties the rules read (front matter)"),
     ("src/site_export/plan.rs", 1, "the text goes straight into `expand`, which strips first"),
 ];
 

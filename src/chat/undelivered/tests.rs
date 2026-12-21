@@ -1,4 +1,5 @@
 //! The tests of the file of chat messages that could not leave (CHAT-565, SEC-102, #1477). No real data folder, no clock.
+#![cfg(test)]
 
 use super::*;
 use crate::chat::composer::reply::ReplyOf;

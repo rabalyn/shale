@@ -88,7 +88,7 @@ fn sync_144_a_deleted_such_note_is_listed_restored_at_its_exact_name_and_beside_
     t.app.open_history_deleted();
     t.settle();
     let list = t.app.history.deleted.list.clone();
-    assert_eq!(list.iter().map(|d| d.path.clone()).collect::<Vec<_>>(), [odd.clone()], "listed under its bytes, though a file called with U+FFFD is there: {list:?}");
+    assert_eq!(list.iter().map(|d| d.path.clone()).collect::<Vec<_>>(), std::slice::from_ref(&odd), "listed under its bytes, though a file called with U+FFFD is there: {list:?}");
     // the break: in `history_apply_restore_deleted` write to a path made from `rel_to_string` text: the note comes back as the look-alike's name, over nothing or beside it
     t.app.history_restore_deleted(&list[0]);
     t.settle();

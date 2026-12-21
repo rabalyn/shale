@@ -35,7 +35,6 @@ const PREVIEW_HEIGHT: f32 = 220.0;
 /// person asked to send: the key that sends (CHAT-508) or the Send button, with something to send in the field.
 /// `rects` collects the controls by name for the UI tests.
 pub fn show(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
-    let chat = &b.chat;
     let Some((_, avail)) = box_gate(st, b) else { return false };
     let mut ask = false;
     egui::Panel::bottom(egui::Id::unique(("chat-composer", &b.thread))).resizable(false).show(ui, |ui| {
@@ -311,14 +310,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
-    // under the buttons, before the chips: why nothing is sent, or how many private parts stay (CHAT-570)
-    if let Some(d) = &doubt {
-        let l = ui.label(RichText::new(d.words()).size(12.0).color(pal.warn));
-        rects.push(("composer-private-doubt".into(), l.rect));
-    } else if let Some(line) = private::kept_line(kept) {
-        let l = ui.label(RichText::new(line).size(12.0).color(pal.faint));
-        rects.push(("composer-private".into(), l.rect));
-    }
+    private_line(ui, doubt.as_ref(), kept, rects);
     chips_now(ui, st, b, vault, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
     let text = st.composer.draft(b).text.clone();
@@ -328,25 +320,42 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let draft = st.composer.draft(b);
     draft.preview = Some(preview_on);
     if preview_on {
-        // (a text that is in doubt after its files came out has no preview either: nothing is sent)
-        let shown = if doubt.is_some() { Preview::Doubt } else { preview::preview(&draft.text) };
-        match shown {
-            Preview::Blank | Preview::Doubt => {}
-            Preview::TooLong => drop(ui.label(RichText::new("Preview off for long text").size(12.0).color(pal.faint))),
-            Preview::Html(html) => {
-                let frame = egui::Frame::new().fill(pal.faint_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4));
-                let r = frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    egui::ScrollArea::vertical().id_salt(("chat-composer-preview", &chat.account, &chat.room, &b.thread)).max_height(PREVIEW_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
-                        // the same drawing as a received message (CHAT-506); a link is not opened from here
-                        drop(item_ui::html_view(ui, &html, 14.0, pal.text));
-                    });
-                });
-                rects.push(("composer-preview".into(), r.response.rect));
-            }
-        }
+        preview_box(ui, &draft.text, doubt.is_some(), b, rects);
     }
     ask
+}
+
+/// Under the buttons, before the chips: why nothing is sent, or how many private parts stay (CHAT-570).
+fn private_line(ui: &mut Ui, doubt: Option<&private::Doubt>, kept: usize, rects: &mut Vec<(String, Rect)>) {
+    let pal = theme::palette();
+    if let Some(d) = doubt {
+        let l = ui.label(RichText::new(d.words()).size(12.0).color(pal.warn));
+        rects.push(("composer-private-doubt".into(), l.rect));
+    } else if let Some(line) = private::kept_line(kept) {
+        let l = ui.label(RichText::new(line).size(12.0).color(pal.faint));
+        rects.push(("composer-private".into(), l.rect));
+    }
+}
+
+/// The preview of the text as it would be sent (CHAT-506). A text that is in doubt after its files came out has none: nothing is sent (CHAT-570).
+fn preview_box(ui: &mut Ui, text: &str, doubt: bool, b: &BoxRef, rects: &mut Vec<(String, Rect)>) {
+    let pal = theme::palette();
+    let shown = if doubt { Preview::Doubt } else { preview::preview(text) };
+    match shown {
+        Preview::Blank | Preview::Doubt => {}
+        Preview::TooLong => drop(ui.label(RichText::new("Preview off for long text").size(12.0).color(pal.faint))),
+        Preview::Html(html) => {
+            let frame = egui::Frame::new().fill(pal.faint_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4));
+            let r = frame.show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                egui::ScrollArea::vertical().id_salt(("chat-composer-preview", &b.chat.account, &b.chat.room, &b.thread)).max_height(PREVIEW_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+                    // the same drawing as a received message (CHAT-506); a link is not opened from here
+                    drop(item_ui::html_view(ui, &html, 14.0, pal.text));
+                });
+            });
+            rects.push(("composer-preview".into(), r.response.rect));
+        }
+    }
 }
 
 /// The question that closing the window asks while messages are held (CHAT-509): "N messages are waiting to be sent:

@@ -660,7 +660,7 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                         continue;
                     }
                     // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
-                    let fixed = match crate::vault::replace_nul(&text) {
+                    let fixed = match crate::remote_text::replace_nul(&text) {
                         std::borrow::Cow::Owned(fixed) => Some(fixed),
                         std::borrow::Cow::Borrowed(_) => None,
                     };
@@ -774,7 +774,7 @@ pub(crate) fn front(lines: &[(&str, String)], tags: &[String]) -> String {
 
 #[derive(Default)]
 pub struct Options<'a> {
-    /// the lock on the vault's files, held by the caller for the whole import (SYNC-148): what is written under it takes no lock of its own. None:
+    /// the lock on the vault's files, held by the caller for the whole import (SYNC-151): what is written under it takes no lock of its own. None:
     /// a caller that holds none (a test); the Word import then tries the lock for itself
     pub tree: Option<&'a crate::git::TreeGuard>,
     /// vault-relative folder for the person's own notes (files, Markdown, Word, text). A mail, an

@@ -252,7 +252,9 @@ impl W {
 
     fn click(&mut self, key: &str) {
         let mut r = self.rect(key);
-        if self.app.modal.is_some() {
+        // (the questions of the compose window are dialogs of their own, also when no modal is open)
+        let asking = self.app.mail.compose.as_ref().is_some_and(|c| c.ask.is_some() || !c.disk_asks.is_empty());
+        if self.app.modal.is_some() || asking {
             // a dialog is centred and may still be changing its size: wait until the control
             // stays where it is
             let mut same = 0;
@@ -590,6 +592,9 @@ fn nav_048_the_mail_accounts_dialog_sets_its_sections_apart() {
 #[test]
 fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     let mut w = W::new("remove", true);
+    // the password goes after a save that holds the list without the account in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+    let _settings = crate::config::testing::TestConfig::new("mail-remove");
+    w.app.config_kept = true;
     w.sync_and_wait();
     let root = w.app.mail.root.clone();
     let emls = |root: &Path| -> usize {
@@ -606,6 +611,7 @@ fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     w.click("md:done");
     assert!(w.app.cfg.mail_accounts.is_empty());
     let id = w.account.id.clone();
+    // (a background job, after the save)
     w.until("the secret is cleared", move |_| secrets::mail_secret(&id, MailSecret::Password).is_none());
     assert_eq!(emls(&root), before, "the local copy stays");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("stays in")), "{:?}", w.app.toasts);
@@ -2010,30 +2016,32 @@ fn opening_a_message_marks_it_read_after_the_delay_only_if_the_setting_is_on_and
     }
     assert!(w.server_flags("INBOX", 1).is_empty());
     drop(w);
-    // on, with a delay: not at once, then yes
+    // on, with a delay: not at once, then yes (the delay is a long one and the test moves the clock of the delay, DEV-130)
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     let mut w = W::new("markread-on", true);
     w.app.cfg.mail_mark_read = true;
-    w.app.cfg.mail_mark_read_secs = 1;
+    w.app.cfg.mail_mark_read_secs = 60;
     w.sync_and_wait();
     w.until("the Inbox is open", |a| a.mail.total == 3);
     w.open_mail("Invoice 2026");
-    let opened = Instant::now();
     for _ in 0..8 {
         w.frame(vec![]);
-        std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(opened.elapsed() < Duration::from_millis(900) && w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    assert!(w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(60)));
     w.until("it is marked read", |a| a.mail.pending_total == 0 && a.mail.open.as_ref().is_some_and(|o| o.msg.is_seen()));
     w.settle_ops();
     assert_eq!(w.server_flags("INBOX", 1), vec!["\\Seen"]);
     assert!(w.server.state().verbs().iter().all(|v| !v.contains("BODY[") || v.contains("BODY.PEEK[")), "bodies are always fetched with PEEK");
-    // closing the message before the delay: it stays unread
+    // closing the message before the delay: it stays unread, however far the clock moves afterwards
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     w.open_mail("Lunch plans");
     w.press(Key::Escape, Modifiers::NONE);
-    std::thread::sleep(Duration::from_millis(1100));
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(3600)));
     for _ in 0..5 {
         w.frame(vec![]);
     }
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     assert!(w.server_flags("INBOX", 2).is_empty(), "a message closed before the delay was not read");
 }
 
@@ -3081,6 +3089,8 @@ const OTHER_NOTE: &str = "# Other\n%%OTHER%% x\n";
 fn ask_by_path(w: &mut W, name: &str, bytes: &[u8]) -> PathBuf {
     let path = w.dir.join(name);
     std::fs::write(&path, bytes).unwrap();
+    // the window as it is now: an error that a test set without a frame moves the fields
+    w.frame(vec![]);
     w.typ("mail:compose:att-path", &path.display().to_string());
     w.click("mail:compose:att-add");
     w.settle();
@@ -3554,7 +3564,8 @@ fn mail_253_a_file_that_does_not_fit_stays_in_the_window_with_the_error_said_the
     let big = crate::mail::compose::Att { name: "big.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![0u8; crate::mail::compose::MAX_ATTACHMENTS_TOTAL - rest]), ..Default::default() };
     w.app.mail.compose.as_mut().unwrap().draft.attachments.push(big);
     w.click("mail:compose:disk:0:whole");
-    w.frame(vec![]);
+    // (the window of the question grows to the line of the error)
+    w.settle();
     assert_eq!((att_names(&w), ask_names(&w)), (vec!["big.bin".to_string()], vec!["Own.md".to_string()]), "the whole note (80 bytes) does not fit");
     assert!(w.shows("The attachments together may not be bigger than 25 MB"), "said in the window: {:?}", w.texts);
     // the copy without the parts (about 19 bytes) fits
@@ -5594,6 +5605,8 @@ fn mail_255_the_drafts_and_mails_of_an_account_that_is_not_in_the_settings_are_s
     assert_eq!(state_of(&w, "Failed away"), OutState::Failed, "the key did nothing");
     assert!(w.app.mail.problems.iter().any(|p| p.starts_with("Retry: ") && p.contains("not in Shale's settings")), "{:?}", w.app.mail.problems);
     w.app.mail.problems.clear();
+    // the list without the line of the problems
+    w.frame(vec![]);
     let i = at(&w, "Unsure away");
     w.click(&format!("mail:outbox:{i}"));
     w.frame(vec![]);

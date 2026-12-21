@@ -103,7 +103,7 @@ fn sync_143_the_work_grows_with_the_number_of_names_and_the_disk_is_asked_about_
     assert_eq!(*calls.borrow(), 0, "no candidate, no question to the disk");
     let mut asked_for = vec![];
     for n in [50usize, 100, 200] {
-        distinct.truncate(0);
+        distinct.clear();
         for i in 0..n {
             distinct.push(PathBuf::from(format!("A/x{i}.md")));
             distinct.push(PathBuf::from(format!("a/x{i}.md")));

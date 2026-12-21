@@ -11,7 +11,7 @@ use super::chat::link::{link_for, AddonLink};
 use super::chat::ChatLink;
 use super::host::{Pending, Status};
 use super::services::clicks::{Clicks, Ticket};
-use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCommand, ForgeSource, ForgeUpdate, Item, ItemKey, ItemKind, ItemState, Label, ListKey, Lookup, Reaction, Repo, StateFilter, Waker, ADDON, PER_PAGE};
+use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCommand, ForgeSource, ForgeUpdate, Item, ItemKey, ItemKind, ItemState, Label, LabelJoin, ListKey, Lookup, Reaction, Repo, StateFilter, Waker, ADDON, PER_PAGE};
 use crate::i18n::{tr, tr_args};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -19,8 +19,9 @@ use shale_source_protocol::framing::{RpcError, MESSAGE_TOO_LONG};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, ForgeActAnswer, ForgeActLookupAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeAction, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind,
-    ForgeItemParams, ForgeItemState, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams,
-    ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW,
+    ForgeItemParams, ForgeItemState, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
+    ForgeRunsParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES,
+    FORGE_VIEW,
 };
 use shale_source_protocol::{methods, AccountRecord, InvokeParams};
 use std::collections::{BTreeMap, HashMap};
@@ -135,6 +136,7 @@ pub fn allow_accounts(ids: &[String]) {
 
 /// What a request in flight is for.
 enum What {
+    Branches(String, String, u32),
     Repos(String),
     List(ListKey),
     Item(ItemKey),
@@ -174,6 +176,7 @@ impl What {
     /// What a read asks for, as a text: two requests for the same thing have the same one. None for what has no order to keep (a write, a quiet request).
     fn ident(&self) -> Option<String> {
         match self {
+            What::Branches(a, r, page) => Some(format!("branches|{a}|{r}|{page}")),
             What::Repos(a) => Some(format!("repos|{a}")),
             What::List(k) => Some(format!("list|{k:?}")),
             What::Item(k) => Some(format!("item|{k:?}")),
@@ -232,10 +235,15 @@ fn filter_out(f: &forge::Filter) -> ForgeListFilter {
             StateFilter::Closed => ForgeStateFilter::Closed,
             StateFilter::All => ForgeStateFilter::All,
         },
+        branch: f.branch.clone(),
         mine: f.mine,
         assigned: f.assigned,
         review_requested: f.review,
         labels: f.labels.clone(),
+        label_join: match f.label_join {
+            LabelJoin::Or => ForgeLabelJoin::Or,
+            LabelJoin::And => ForgeLabelJoin::And,
+        },
         query: f.query.clone(),
     }
 }
@@ -456,6 +464,7 @@ impl ProtocolForgeSource {
 
     fn fail(&mut self, what: What, why: String) {
         let failed = match what {
+            What::Branches(account, repo, page) => Failed::Branches { account, repo, page },
             What::Repos(a) => Failed::Repos(a),
             What::List(k) => Failed::List(k),
             What::Item(k) => Failed::Item(k),
@@ -484,7 +493,7 @@ impl ProtocolForgeSource {
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
         let account = match &cmd {
-            ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
+            ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
             ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
@@ -495,6 +504,9 @@ impl ProtocolForgeSource {
             self.tell(&a);
         }
         match cmd {
+            ForgeCommand::Branches { account, repo, page } => {
+                self.send(shale_source_protocol::FORGE_BRANCHES, &shale_source_protocol::ForgeBranchesParams { account: account.clone(), repo: repo.clone(), page }, What::Branches(account, repo, page))
+            }
             ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page }, What::Repos(account)),
             ForgeCommand::List(key) if key.r.kind == ItemKind::Run => {
                 // (the filter box of a list of runs names a branch: Enter asks for the runs of it, FRG-231)
@@ -667,6 +679,9 @@ impl ProtocolForgeSource {
 
     fn answer(&mut self, what: What, value: Value) {
         let update = match &what {
+            What::Branches(account, repo, page) => {
+                answer_of::<shale_source_protocol::ForgeBranchesAnswer>(value).map(|a| ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: a.branches, next_page: a.next_page })
+            }
             What::Repos(account) => answer_of::<ForgeReposAnswer>(value).map(|a| ForgeUpdate::Repos { account: account.clone(), repos: a.repos.iter().map(repo_in).collect() }),
             What::List(key) if key.r.kind == ItemKind::Run => answer_of::<ForgeRunsAnswer>(value).map(|a| self.runs_list(key, a)),
             What::List(key) => answer_of::<ForgeListAnswer>(value).map(|a| ForgeUpdate::List {
@@ -674,6 +689,7 @@ impl ProtocolForgeSource {
                 items: a.items.iter().map(item_in).collect(),
                 next_page: a.next_page,
                 total: a.total,
+                approximate: a.approximate,
                 stale: a.stale,
                 fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
             }),
@@ -713,7 +729,7 @@ impl ProtocolForgeSource {
     fn runs_list(&mut self, key: &ListKey, a: ForgeRunsAnswer) -> ForgeUpdate {
         let items: Vec<Item> = a.runs.iter().map(run_item).collect();
         let total = Some(items.len() as u64);
-        ForgeUpdate::List { key: key.clone(), items, next_page: a.next_page, total, stale: a.stale, fetched: forge::parse_time(&a.fetched_at).unwrap_or(0) }
+        ForgeUpdate::List { key: key.clone(), items, next_page: a.next_page, total, approximate: false, stale: a.stale, fetched: forge::parse_time(&a.fetched_at).unwrap_or(0) }
     }
 }
 

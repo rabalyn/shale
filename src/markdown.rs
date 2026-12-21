@@ -1458,6 +1458,35 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
     front_matter_entries(text).into_iter().map(|(k, v, _)| (k, v)).collect()
 }
 
+/// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
+/// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
+fn cut_yaml_comment(line: &str) -> &str {
+    let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            // a quote opens a value only where a value can start
+            None if (c == '"' || c == '\'') && matches!(last, '\0' | ':' | '-' | '[' | ',') => quote = Some(c),
+            None if c == '#' && before => return line[..i].trim_end(),
+            None => {}
+        }
+        before = c.is_whitespace();
+        if !before {
+            last = c;
+        }
+    }
+    line
+}
+
+/// The text with the YAML comments of its front matter cut off, to read the properties from (`sink_doc`, and the text the tree form of a sink is made of, `sinks::stripped::gate`).
+pub fn without_yaml_comments(text: &str) -> String {
+    let front = front_matter_lines(text);
+    text.split('\n').enumerate().map(|(i, l)| if i < front { cut_yaml_comment(l) } else { l }).collect::<Vec<_>>().join("\n")
+}
+
 /// `front_matter_values` plus, per key, whether its value was written as one plain string
 /// (`key: a, b`), not as a list, a flow list or a block.
 pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {

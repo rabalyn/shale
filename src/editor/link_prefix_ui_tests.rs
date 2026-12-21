@@ -58,7 +58,7 @@ fn shown(h: &Harness, what: &str) -> bool {
     h.texts.iter().any(|t| t.contains(what))
 }
 
-// spec: EXT-024, FRG-204, FRG-207
+// spec: EXT-315, EXT-024, FRG-204, FRG-207
 #[test]
 fn ext_024_after_the_prefix_and_a_blank_the_list_of_the_add_on_is_drawn_once_made_and_nothing_is_written() {
     let (mut ed, mut h, v, _d, mut text, source) = setup("lpui-a", "tqu");
@@ -76,7 +76,7 @@ fn ext_024_after_the_prefix_and_a_blank_the_list_of_the_add_on_is_drawn_once_mad
     link_prefix::unregister("lpui-a");
 }
 
-// spec: EXT-024, FRG-205
+// spec: FRG-204, EXT-024, FRG-205
 #[test]
 fn frg_205_a_pick_replaces_the_query_and_the_closing_brackets_with_one_plain_link_and_the_text_around_it_stays() {
     let (mut ed, mut h, v, _d, mut text, _source) = setup("lpui-b", "tqv");

@@ -228,6 +228,8 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+#[cfg(test)]
+mod account_secrets_tests;
 mod addon_links;
 mod addons;
 mod addons_move;
@@ -316,6 +318,9 @@ pub(crate) mod sink_note_bar;
 mod sink_note_bar_ui_tests;
 #[cfg(test)]
 mod sink_plan_cache_tests;
+mod sink_review;
+#[cfg(test)]
+mod sink_review_ui_tests;
 mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
@@ -345,6 +350,7 @@ mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
 mod purge;
+mod purge_earlier;
 mod redirect_ask;
 mod redirect_ask_matrix;
 #[cfg(test)]
@@ -368,7 +374,12 @@ mod capture;
 mod chat;
 mod chat_archive;
 #[cfg(test)]
+mod chat_archive_look_tests;
+#[cfg(test)]
 mod chat_archive_tests;
+mod chat_archive_wait;
+#[cfg(test)]
+mod chat_archive_wait_tests;
 #[cfg(test)]
 mod chat_questions_tests;
 #[cfg(test)]
@@ -918,6 +929,8 @@ pub struct ShaleApp {
     pub(crate) drag: drops::DragState,
     /// the tag words learned from the vault, and the job that learns them (see tagwords)
     pub tag_learner: crate::import::tagwords::TagLearner,
+    /// the automatic colours of the people, their count and the snapshot every view asks (PPL-007, PPL-008)
+    pub person_colours: crate::people::colour::State,
     /// the names and the list of the quick switcher, kept from one frame of the dialog to the next (PERF-041)
     pub quick_switch: crate::quick_switch::State,
     /// the command palette: its commands, recent list and box (PAL-001)
@@ -991,6 +1004,7 @@ pub struct ShaleApp {
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
+    sweep_retry: crate::device_local::SweepRetry,
     /// The due times of the frame and those that are past and wait for their next try (PERF-020, PERF-027)
     wakes: crate::scheduler::Scheduler,
     /// When the session state was last looked at for a change to write, and what the file was
@@ -1016,6 +1030,9 @@ pub struct ShaleApp {
     frames: u32,
     /// the last failure to save the global settings (shown once)
     cfg_error: Option<String>,
+    /// The keyring entries of accounts that were removed and go when the settings file holds the settings without them (CFG-096, #1547). Not a global list: one window's save never
+    /// settles another's notes (tests run many windows in one process).
+    pub(crate) leaving: crate::secrets::leaving::Leaving,
     /// The settings file in its tab (CFG-011)
     pub sf: crate::settings_file::SettingsFile,
     /// The fonts of the areas of the window and the installed fonts (CFG-030).
@@ -1046,7 +1063,7 @@ const STATE_EVERY: Duration = Duration::from_secs(5);
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(800)
@@ -1074,7 +1091,7 @@ fn drawing_due(d: &crate::drawing::DrawingDoc, wait: Duration, limit: Duration) 
 /// the person types (DATA-001, PERF-021). No setting.
 pub(crate) fn autosave_limit() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_secs(5)
@@ -1083,7 +1100,7 @@ pub(crate) fn autosave_limit() -> Duration {
 /// How long a toast stays on the screen.
 pub(crate) fn toast_life() -> Duration {
     #[cfg(test)]
-    if crate::ui_test_support::clock_held() {
+    if crate::ui_test_support::timers_extended() {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(3500)
@@ -1366,29 +1383,8 @@ impl ShaleApp {
             }
         }
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
-        // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
-        cfg.vim_mode |= opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1");
-        // screenshots only: SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
-        if let (Some(_), Ok(name)) = (&opts.screenshot, std::env::var("SHALE_THEME")) {
-            cfg.theme.name = name.replace('_', " ");
-        }
-        // Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
-        let vault_path = match (&opts.vault, &screenshot) {
-            (Some(v), _) => Some(v.clone()),
-            // screenshots: the start screen with some known vaults, the one opened last gone
-            (None, Some(_)) if opts.view.as_deref() == Some("start") => {
-                seed_start_screen(&mut cfg);
-                None
-            }
-            (None, Some(_)) => {
-                // one folder per run: pictures made at the same time must not wipe each other's vault
-                let d = crate::userdirs::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
-                let _ = std::fs::remove_dir_all(&d);
-                let _ = crate::userguide::write_demo_vault(&d);
-                Some(d)
-            }
-            (None, None) => last_vault(&cfg),
-        };
+        screenshot_overrides(&opts, &mut cfg);
+        let vault_path = start_vault_path(&opts, &mut cfg);
         let default_welcome = crate::userdirs::document_dir().or_else(crate::userdirs::home_dir).unwrap_or_default().join("Notes");
         // where the data lives: the user's folders, or temporary ones for tests and screenshots
         let n = NEXT_MAIL_ROOT.fetch_add(1, Ordering::SeqCst);
@@ -1400,7 +1396,8 @@ impl ShaleApp {
         let mail_root = if persist { crate::mail::store::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { "shale-mail-screenshot".to_string() } else { format!("shale-mail-{tag}-{n}") }) };
         let social_dir = if persist { crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("social") } else { crate::userdirs::temp_dir().join(format!("shale-social-{tag}")) };
         let calendar_dir = if persist { crate::calendar::store::default_local_dir() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-calendars-{tag}") } else { format!("shale-calendars-{tag}-{n}") }) };
-        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(format!("shale-recovery-{tag}")) };
+        // a test window has a recovery folder of its own (as the calendar folder): what another window of the process rescued is no notice of this one
+        let recovery_root = if persist { crate::recovery::default_root() } else { crate::userdirs::temp_dir().join(if screenshot.is_some() { format!("shale-recovery-{tag}") } else { format!("shale-recovery-{tag}-{n}") }) };
         if screenshot.is_some() {
             for d in [&mail_root, &social_dir, &calendar_dir, &recovery_root] {
                 let _ = std::fs::remove_dir_all(d);
@@ -1489,6 +1486,7 @@ impl ShaleApp {
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
+            person_colours: crate::people::colour::State::new(),
             quick_switch: Default::default(),
             palette: Default::default(),
             palette_handlers: Default::default(),
@@ -1505,8 +1503,9 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
+            sweep_retry: Default::default(),
             wakes: crate::scheduler::Scheduler::default(),
-            state_tick: (Instant::now(), None, false),
+            state_tick: (crate::scheduler::now(), None, false),
             tree_wait: sync::TREE_WAIT,
             program_end: Default::default(),
             close_hold: Default::default(),
@@ -1519,6 +1518,7 @@ impl ShaleApp {
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
+            leaving: Default::default(),
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
@@ -1835,14 +1835,12 @@ impl ShaleApp {
         for m in crate::device_local::take_notices() {
             self.toast(m);
         }
-        match crate::device_local::sweep_due() {
-            crate::device_local::Due::Now => {
-                if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
-                    self.start_sweep(&root);
-                }
+        if let Some(vault) = &self.vault {
+            match self.sweep_retry.due(Instant::now()) {
+                crate::device_local::Due::Now => self.start_sweep(&vault.root),
+                crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
+                crate::device_local::Due::Nothing => {}
             }
-            crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
-            crate::device_local::Due::Nothing => {}
         }
         if let Some(m) = self.vault.as_ref().and_then(|v| crate::device_local::durability_notice(&v.root)) {
             self.toast(m);
@@ -1850,15 +1848,16 @@ impl ShaleApp {
     }
 
     /// The sweep of what crashes left in the vault (NET-016, DATA-013, DATA-022), in the background and under the tree lock. Hidden names that are
-    /// still too young, or a busy lock, are looked at again once later (`device_local::sweep_due`, asked in each frame).
+    /// still too young, or a busy lock, are looked at again while this vault is open.
     fn start_sweep(&self, root: &Path) {
         let (sweep_root, tree) = (root.to_path_buf(), self.sync.tree.clone());
+        let retry = self.sweep_retry.clone();
         crate::jobs::run(
             move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now(), &tree),
-            |swept| {
+            move |swept| {
                 if let Ok(swept) = swept {
                     if swept.again {
-                        crate::device_local::sweep_again_in(shale_fsio::STRANDED_MIN_AGE + std::time::Duration::from_secs(5));
+                        retry.schedule(Instant::now() + shale_fsio::STRANDED_MIN_AGE + Duration::from_secs(5));
                     }
                     crate::device_local::tell(swept.told);
                 }
@@ -1872,7 +1871,6 @@ impl ShaleApp {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
         let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
-        self.start_sweep(root);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
@@ -1924,12 +1922,23 @@ impl ShaleApp {
         }
         self.addons_needs_notice();
         self.undo.open_vault(root, unix_now());
+        // the sweep of what crashes left comes last: it takes the lock of the vault, and the steps above that try it once (the graph views, SYNC-146) must not lose it to the
+        // window's own job
+        self.sweep_retry = Default::default();
+        self.start_sweep(root);
     }
 
     /// Save what is open before another vault takes its place; false (with a toast) when an edit
     /// could not be saved, because closing the buffers would lose it (DATA-009).
     pub(crate) fn prepare_vault_switch(&mut self) -> bool {
-        self.flush_all();
+        // the chat saves that wait first: one may land in an open buffer, and none may be left behind for the next vault (CHAT-581)
+        if !self.archive_settle_for_leave() {
+            return false;
+        }
+        // with nothing unsaved the lock of the vault that is left is not asked for: a job of that vault may hold it (SYNC-146)
+        if self.first_dirty_buffer(Path::new("")).is_some() {
+            self.flush_all();
+        }
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             let bad = rel_to_string(&bad);
@@ -3104,6 +3113,8 @@ impl ShaleApp {
         folds.extend(taken);
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
+        // the automatic colours of the people follow the move (PPL-008)
+        self.person_colours.moved(remap);
         self.move_buffers(&remap);
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
@@ -4343,11 +4354,7 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
-                Action::OpenUrl(url) => {
-                    if let Err(e) = crate::opener::open_url(&url) {
-                        self.toast(e);
-                    }
-                }
+                Action::OpenUrl(url) => crate::opener::open_url(&url).unwrap_or_else(|e| self.toast(e)),
                 Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
@@ -4761,7 +4768,7 @@ fn replace_nul_in_input(events: &mut [egui::Event]) -> bool {
             egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) => (t, false),
             _ => continue,
         };
-        let fixed = match crate::vault::replace_nul(text.as_str()) {
+        let fixed = match crate::remote_text::replace_nul(text.as_str()) {
             std::borrow::Cow::Owned(new) => Some(new),
             std::borrow::Cow::Borrowed(_) => None,
         };
@@ -4785,6 +4792,11 @@ impl eframe::App for ShaleApp {
             raw.focused = true;
         }
         self.feed_script(raw);
+        // a window that is not a picture run (`--keys` with `--dev`, or in the fence with a lost display, DATA-029) asks for no frame of its own, and the script
+        // only goes on with frames: it asks for the next one as long as a step is left (DEV-080)
+        if !self.script.steps.is_empty() {
+            ctx.request_repaint();
+        }
         self.feed_replay(raw);
         // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
         // all get text without a NUL (#1487)
@@ -4821,18 +4833,25 @@ impl ShaleApp {
         }
     }
 
+    /// What the views below the window ask for in a frame without a way to the settings: set before anything is drawn.
+    fn hand_settings_to_views(&mut self, ctx: &egui::Context) {
+        // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
+        crate::callout::custom::set(&self.vdata.settings.callout_types);
+        // the colours of the people: counted in the background, and the snapshot the editor, the reader and the cards ask (PPL-008)
+        self.person_colours_tick();
+        crate::properties_ui::set_week_monday(ctx, self.cfg.calendar.week_starts_monday);
+        if let Some(v) = self.vault.as_mut() {
+            v.prop_types.set_own(&self.vdata.settings.property_types);
+        }
+    }
+
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
         if self.program_end.ended_by_system() {
             return;
         }
-        // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
-        crate::callout::custom::set(&self.vdata.settings.callout_types);
-        crate::properties_ui::set_week_monday(ui.ctx(), self.cfg.calendar.week_starts_monday);
-        if let Some(v) = self.vault.as_mut() {
-            v.prop_types.set_own(&self.vdata.settings.property_types);
-        }
+        self.hand_settings_to_views(ui.ctx());
         crate::overlay::begin_frame(ui.ctx());
         self.observers_begin(ui);
         self.drag.begin_frame();
@@ -4961,6 +4980,39 @@ impl ShaleApp {
 /// "Reopen the last vault at start" is on and its folder is still there. A folder that is gone is not made again (VAULT-038): the start dialog shows.
 fn last_vault(cfg: &Config) -> Option<PathBuf> {
     cfg.vault.clone().filter(|p| cfg.reopen_last_vault && p.is_dir())
+}
+
+/// Screenshots and scripted checks: what the environment sets in the settings.
+fn screenshot_overrides(opts: &Options, cfg: &mut Config) {
+    if opts.screenshot.is_none() {
+        return;
+    }
+    // vim-lite: SHALE_VIM=1 turns it on
+    cfg.vim_mode |= std::env::var("SHALE_VIM").as_deref() == Ok("1");
+    // SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
+    if let Ok(name) = std::env::var("SHALE_THEME") {
+        cfg.theme.name = name.replace('_', " ");
+    }
+}
+
+/// Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.
+fn start_vault_path(opts: &Options, cfg: &mut Config) -> Option<PathBuf> {
+    match (&opts.vault, &opts.screenshot) {
+        (Some(v), _) => Some(v.clone()),
+        // screenshots: the start screen with some known vaults, the one opened last gone
+        (None, Some(_)) if opts.view.as_deref() == Some("start") => {
+            seed_start_screen(cfg);
+            None
+        }
+        (None, Some(_)) => {
+            // one folder per run: pictures made at the same time must not wipe each other's vault
+            let d = crate::userdirs::temp_dir().join(format!("shale-demo-{}", std::process::id())).join("userguide");
+            let _ = std::fs::remove_dir_all(&d);
+            let _ = crate::userguide::write_demo_vault(&d);
+            Some(d)
+        }
+        (None, None) => last_vault(cfg),
+    }
 }
 
 /// Screenshots (`--view start`): known vaults for the start screen, three whose folders exist and
@@ -5608,6 +5660,9 @@ pub(crate) mod tests {
     fn signing_in_again_replaces_only_the_secret_of_the_account() {
         use crate::social::accounts_ui::DialogAction;
         let (mut app, _d) = test_app("social-resign");
+        // a secret of a removed account goes after a save that holds the list without it in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+        let _settings = crate::config::testing::TestConfig::new("social-resign");
+        app.config_kept = true;
         let other = crate::social::SocialAccountEntry { account: crate::social::Account::new(crate::social::Network::Bluesky, "https://bsky.soc043.test", "bob.test", "Bob"), secret: Default::default() };
         let mut entry = crate::social::SocialAccountEntry::new(crate::social::demo::account().account, &crate::secret::Secret::new("old-token"));
         entry.account.server = "https://demo.soc043.test".into();
@@ -5629,7 +5684,8 @@ pub(crate) mod tests {
         let late = crate::social::SocialAccountEntry::new(entry.account.clone(), &crate::secret::Secret::new("late-token"));
         app.social_dialog_action(DialogAction::Updated(late));
         assert!(app.cfg.social_accounts.iter().all(|e| e.account.id != entry.account.id), "not added again");
-        assert_eq!(crate::secrets::social_lookup(&entry.account.server, &entry.account.handle), None);
+        // (the deletion is a job: the removal's own note ran or not, and a secret stored after it is not its to delete, but the note of the late sign-in is made after the store)
+        crate::ui_test_support::poll_until("the late secret is deleted", || crate::secrets::social_lookup(&entry.account.server, &entry.account.handle).is_none());
         crate::secrets::social_clear(&other.account.server, &other.account.handle);
     }
 

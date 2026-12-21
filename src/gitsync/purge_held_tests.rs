@@ -53,6 +53,12 @@ fn vault_with(env: &Env, versions: &[String]) -> (PathBuf, history::Repo) {
     (vault, repo)
 }
 
+/// `note_rules::held_values` with the paths as text, as the tests write them.
+fn held(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<BTreeSet<String>>, String> {
+    let also: Vec<PathBuf> = also.iter().map(PathBuf::from).collect();
+    crate::note_rules::held_values(root, Path::new(rel), &also, anchor)
+}
+
 // spec: CHAT-577, OWN-016, DATA-026
 #[test]
 fn chat_577_a_latin1_block_written_again_after_the_answer_stays_in_complete_and_on_a_second_device() {
@@ -119,7 +125,7 @@ fn chat_577_a_note_that_was_moved_and_an_older_copy_in_the_trash_protect_what_th
     // a copy in the trash alone is not the real note: it is not known what the person holds, so no draft goes
     fs::rename(vault.join("Moved/Dev moved.md"), vault.join("moved.keep")).unwrap();
     fs::rename(vault.join("Elsewhere/Copy of Dev.md"), vault.join("copy.keep")).unwrap();
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), None);
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), None);
     assert_eq!(complete(&repo, &reds).unwrap()[0].blocks, vec![value(SECRET)], "only the value of the answer: D3 stays too");
     fs::rename(vault.join("moved.keep"), vault.join("Moved/Dev moved.md")).unwrap();
     fs::rename(vault.join("copy.keep"), vault.join("Elsewhere/Copy of Dev.md")).unwrap();
@@ -141,15 +147,15 @@ fn chat_577_a_copy_in_the_trash_is_not_the_real_note_and_a_named_one_is_held_and
     let in_trash = format!(".trash/2026-11-20/{NOTE}");
     write(&vault, &in_trash, &with_blocks(&[D4]));
     let named = std::slice::from_ref(&in_trash);
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, named, TWO).unwrap(), None, "a copy in the trash alone is no real note, named or not");
-    assert_eq!(crate::note_rules::held_values(&vault, &in_trash, &[], TWO).unwrap(), None);
+    assert_eq!(held(&vault, NOTE, named, TWO).unwrap(), None, "a copy in the trash alone is no real note, named or not");
+    assert_eq!(held(&vault, &in_trash, &[], TWO).unwrap(), None);
     write(&vault, "Real/Dev.md", &with_blocks(&[D1]));
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, named, TWO).unwrap(), Some(BTreeSet::from([value(D1), value(D4)])), "the copy that the deletion names is held too");
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])), "one that is not named is not read");
+    assert_eq!(held(&vault, NOTE, named, TWO).unwrap(), Some(BTreeSet::from([value(D1), value(D4)])), "the copy that the deletion names is held too");
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])), "one that is not named is not read");
     // an undecodable file in the trash that nothing names stops nothing
     let wide = vault.join(".trash/2026-11-20/Wide.md");
     fs::write(&wide, utf16(&format!("hello ^{TWO}\n"), true)).unwrap();
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])));
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::from([value(D1)])));
 }
 
 // spec: CHAT-577, DATA-026
@@ -215,22 +221,26 @@ fn chat_577_with_no_note_that_holds_the_message_no_older_draft_goes_and_it_is_sa
     let env = Env::new("held-none");
     let (vault, repo) = vault_with(&env, &[with_blocks(&[DRAFT]), with_blocks(&[SECRET])]);
     fs::remove_file(vault.join(NOTE)).unwrap();
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), None, "no note holds the message");
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), None, "no note holds the message");
     let reds = [red()];
     let done = complete(&repo, &reds).unwrap();
     assert_eq!(done[0].blocks, vec![value(SECRET)], "only the value of the answer goes");
     // the version that keeps the draft is said, the one that only had the answer is not
     assert_eq!(assess(&repo, &reds).unwrap().unclear, vec![(NOTE.to_string(), 1)]);
-    let Outcome::Purged { commits, unclear, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
-    assert_eq!((commits, unclear), (1, vec![(NOTE.to_string(), 1)]));
+    // (it is a remain of the lasting report as well, with its own reason: CHAT-571)
+    let kept = Remain { note: NOTE.to_string(), versions: 1, reason: crate::git::purge::Reason::NoNoteFound };
+    let Outcome::Left { remains, rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("left") };
+    let Outcome::Purged { commits, unclear, .. } = *rest else { panic!("purged") };
+    assert_eq!((commits, unclear, remains), (1, vec![(NOTE.to_string(), 1)], vec![kept.clone()]));
     let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
     assert!(!all.contains(SECRET), "the deleted block is gone");
     assert!(all.contains("D5TOKEN"), "the draft stays in the history");
     // nothing is left to cut, and it is still said: the next run does not call it clean
-    assert_eq!(run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap(), Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
+    let Outcome::Left { rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("left") };
+    assert_eq!(*rest, Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
     // when a note that holds the message is there again, the draft goes with the next purge
     write(&vault, NOTE, &with_blocks(&[]));
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::new()));
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::new()));
     let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
     assert!(!repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("D5TOKEN"));
 }
@@ -243,7 +253,7 @@ fn chat_577_a_note_that_holds_the_message_without_a_block_lets_every_older_draft
     let env = Env::new("held-empty");
     let (vault, repo) = vault_with(&env, &[with_blocks(&[DRAFT]), with_blocks(&[SECRET])]);
     write(&vault, NOTE, &with_blocks(&[]));
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::new()), "a note holds the message and no block");
+    assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::new()), "a note holds the message and no block");
     let reds = [red()];
     let done = complete(&repo, &reds).unwrap();
     let got: BTreeSet<String> = done[0].blocks.iter().cloned().collect();
@@ -266,11 +276,11 @@ fn chat_577_a_copy_in_shale_or_git_and_a_link_are_no_note_and_a_folder_that_cann
     write(&vault, &in_shale, &with_blocks(&[D1]));
     write(&vault, &format!(".git/{NOTE}"), &with_blocks(&[D1]));
     write(&vault, &format!("Sub/.shale/{NOTE}"), &with_blocks(&[D1]));
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, std::slice::from_ref(&in_shale), TWO).unwrap(), None, "a copy of `.shale/` or `.git/` is no note, named or found");
-    assert_eq!(crate::note_rules::held_values(&vault, &in_shale, &[], TWO).unwrap(), None, "the note of a deletion that is in `.shale/` is not read");
+    assert_eq!(held(&vault, NOTE, std::slice::from_ref(&in_shale), TWO).unwrap(), None, "a copy of `.shale/` or `.git/` is no note, named or found");
+    assert_eq!(held(&vault, &in_shale, &[], TWO).unwrap(), None, "the note of a deletion that is in `.shale/` is not read");
     // a real note is, and stays the only one that counts
     write(&vault, "Real/Dev.md", &with_blocks(&[SECRET]));
-    assert_eq!(crate::note_rules::held_values(&vault, NOTE, &[in_shale], TWO).unwrap(), Some(BTreeSet::from([value(SECRET)])));
+    assert_eq!(held(&vault, NOTE, &[in_shale], TWO).unwrap(), Some(BTreeSet::from([value(SECRET)])));
     // a link is not followed: neither a note that is a link, nor a folder that is one
     #[cfg(unix)]
     {
@@ -280,10 +290,22 @@ fn chat_577_a_copy_in_shale_or_git_and_a_link_are_no_note_and_a_folder_that_cann
         let linked = env.folder("linked");
         std::os::unix::fs::symlink(outside.join("Plain.md"), linked.join("Link.md")).unwrap();
         std::os::unix::fs::symlink(outside.join("addons"), linked.join("addons")).unwrap();
-        assert_eq!(crate::note_rules::held_values(&linked, NOTE, &["Link.md".to_string()], TWO).unwrap(), None, "a link to a note and a link to a folder are not read");
+        assert_eq!(held(&linked, NOTE, &["Link.md".to_string()], TWO).unwrap(), None, "a link to a note and a link to a folder are not read");
     }
     // a folder that cannot be listed is an error, never an empty answer
     let file = vault.join("not a folder");
     fs::write(&file, b"x").unwrap();
-    assert!(crate::note_rules::held_values(&file, NOTE, &[], TWO).is_err());
+    assert!(held(&file, NOTE, &[], TWO).is_err());
+}
+
+// spec: CHAT-577, DATA-034
+#[test]
+fn chat_577_a_panic_of_the_parsing_of_a_note_that_holds_the_message_is_an_error_that_names_it_and_nothing_is_cut() {
+    // the break: in `owned::values_in` leave out `vault::guarded` (the panic ends the run) or take the panic for "no block here" (`Ok(false)`: the drafts of the blocks it holds go)
+    let env = Env::new("held-panic");
+    let (vault, repo) = vault_with(&env, &[with_blocks(&[SECRET])]);
+    write(&vault, "Other/Marked.md", &format!("{}\n^{TWO}\n", crate::vault::PANIC_MARKER));
+    let err = held(&vault, NOTE, &[], TWO).unwrap_err();
+    assert!(err.contains("Marked.md"), "{err}");
+    assert!(complete(&repo, &[red()]).unwrap_err().contains("Marked.md"), "the run stops and names it");
 }

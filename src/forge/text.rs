@@ -162,20 +162,8 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
                 None
             }
             Block::Para(t) => crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover),
-            Block::Quote(t) => {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("▎").color(pal.quote));
-                    crate::ui_text::rich_text_hover(ui, t, 14.0, pal.quote, &link_hover)
-                })
-                .inner
-            }
-            Block::Bullet(t) => {
-                ui.horizontal_top(|ui| {
-                    ui.label("•");
-                    crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover)
-                })
-                .inner
-            }
+            Block::Quote(t) => hanging(ui, RichText::new("▎").color(pal.quote), t, pal.quote),
+            Block::Bullet(t) => hanging(ui, RichText::new("•"), t, pal.text),
             Block::Image { alt, url } => {
                 draw_picture(ui, alt, url);
                 None
@@ -196,6 +184,15 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
         ui.label(RichText::new(crate::i18n::tr("forge-shortened")).italics().color(pal.warn));
     }
     clicked
+}
+
+/// Place the marker beside a vertical layout so the text wraps within the remaining width.
+fn hanging(ui: &mut Ui, marker: RichText, text: &str, color: egui::Color32) -> Option<String> {
+    ui.horizontal_top(|ui| {
+        ui.label(marker);
+        ui.vertical(|ui| crate::ui_text::rich_text_hover(ui, text, 14.0, color, &link_hover)).inner
+    })
+    .inner
 }
 
 /// What the pointer on a link of a forge text says: the real host it goes to, so that a label cannot pass for another address; an address that `check_url` refuses (and

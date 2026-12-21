@@ -13,7 +13,8 @@
 
 use super::{ForgeCommand, ForgeRef, ItemKey, ItemKind};
 use crate::vault::{NoteIndex, Vault};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -106,6 +107,12 @@ fn split_id(id: &str) -> Option<(&str, &str, bool)> {
     (!repo.is_empty() && !number.is_empty() && number.chars().all(|c| c.is_ascii_alphanumeric())).then_some((repo, number, id[at..].starts_with('!')))
 }
 
+/// A click can reach the writer before the helper's RPC reply reaches the window.
+enum Pending {
+    Click { id: String, refused: bool },
+    Update,
+}
+
 /// What the window knows of Follow. Nothing of it is saved: a restart finds the notes in the vault again.
 #[derive(Default)]
 pub struct FollowState {
@@ -114,7 +121,7 @@ pub struct FollowState {
     /// The folder of the open vault: everything below is dropped when it changes (a late answer, a queue, a mark of a note on its way belong to the vault they were made in).
     root: Option<PathBuf>,
     /// The requests that are on their way, one for each item: a second click does nothing while it is.
-    pending: HashSet<ItemKey>,
+    pending: HashMap<ItemKey, Pending>,
     /// The items whose note the host took in this session, with the name the note carries; the note itself may not be written yet. An item leaves when its note was seen, when the
     /// host refused the proposal and when the vault changes.
     handed: HashMap<ItemKey, String>,
@@ -126,15 +133,18 @@ pub struct FollowState {
     after_open: bool,
     /// A comparison of the notes with the index is due: a run of the index ended well, or the vault opened (FRG-203). Never set by a frame.
     check: bool,
-    /// The notes that are older than the index, waiting for their update, with the name they carry: one is on its way at a time.
-    queue: VecDeque<(ItemKey, String)>,
+    /// The notes that are older than the index, waiting for their update: one is on its way at a time.
+    queue: VecDeque<ItemKey>,
     /// The update on its way, if any.
     updating: Option<ItemKey>,
-    /// The names of the notes an update was asked for: a refusal of the host for one of them is told to nobody (the person deleted the note, or an update makes none).
-    asked: HashSet<String>,
 }
 
 impl FollowState {
+    /// Whether a request is on its way.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// The notes the window found, for the tests of the button.
     #[cfg(test)]
     pub fn set_notes(&mut self, notes: HashMap<(String, String), FoundNote>) {
@@ -210,8 +220,8 @@ impl FollowState {
                 continue;
             }
             let key = ItemKey { r: ForgeRef::new(&f.account, &f.repo, kind), id: f.number.clone() };
-            if !self.pending.contains(&key) && !self.queue.iter().any(|(k, _)| *k == key) {
-                self.queue.push_back((key, f.forge_id));
+            if !self.pending.contains_key(&key) && !self.queue.contains(&key) {
+                self.queue.push_back(key);
             }
         }
     }
@@ -222,10 +232,10 @@ impl FollowState {
         if self.updating.is_some() || !self.vault_open {
             return None;
         }
-        while let Some((key, id)) = self.queue.pop_front() {
-            if self.pending.insert(key.clone()) {
+        while let Some(key) = self.queue.pop_front() {
+            if let Entry::Vacant(entry) = self.pending.entry(key.clone()) {
+                entry.insert(Pending::Update);
                 self.updating = Some(key.clone());
-                self.asked.insert(id);
                 return Some(ForgeCommand::Follow { key, update: true, vault: None });
             }
         }
@@ -237,7 +247,7 @@ impl FollowState {
         if let Some(note) = self.notes.get(&(key.r.account.clone(), forge_id(key, bang))) {
             return Look::Open(note.path.clone());
         }
-        if self.pending.contains(key) {
+        if self.pending.contains_key(key) {
             return Look::Busy;
         }
         if !self.vault_open {
@@ -251,10 +261,12 @@ impl FollowState {
 
     /// The click: the command that asks for the note, or none while a request of the item is on its way (a double click is one request, an update of the item too) or no vault is
     /// open.
-    pub fn click(&mut self, key: &ItemKey) -> Option<ForgeCommand> {
-        if !self.vault_open || !self.pending.insert(key.clone()) {
+    pub fn click(&mut self, key: &ItemKey, bang: bool) -> Option<ForgeCommand> {
+        if !self.vault_open {
             return None;
         }
+        let Entry::Vacant(entry) = self.pending.entry(key.clone()) else { return None };
+        entry.insert(Pending::Click { id: forge_id(key, bang), refused: false });
         Some(ForgeCommand::Follow { key: key.clone(), update: false, vault: self.root.clone() })
     }
 
@@ -263,8 +275,11 @@ impl FollowState {
     /// that is not on its way (the vault changed in between) sets no mark; that a click of the old vault made no note is still told (EXT-324).
     pub fn finished(&mut self, key: &ItemKey, update: bool, result: &Result<String, String>) -> Option<String> {
         let failed = |why: &String| Some(crate::i18n::tr_args("forge-follow-failed", &[("why", why.as_str())]));
-        if !self.pending.remove(key) {
+        let Some(pending) = self.pending.remove(key) else {
             return result.as_ref().err().filter(|_| !update).and_then(failed);
+        };
+        if matches!(pending, Pending::Click { refused: true, .. }) {
+            return None;
         }
         if self.updating.as_ref() == Some(key) {
             self.updating = None;
@@ -276,8 +291,6 @@ impl FollowState {
                 None
             }
             (false, Ok(id)) => {
-                // (this proposal is a click's, whatever an update of the name asked before)
-                self.asked.remove(id);
                 self.handed.insert(key.clone(), id.clone());
                 Some(crate::i18n::tr_args("forge-follow-done", &[("name", id.as_str())]))
             }
@@ -285,17 +298,21 @@ impl FollowState {
         }
     }
 
-    /// The host refused the proposal of the note `id` (it was not written): the mark "on its way" of its item goes, so the button asks again. Whether the proposal was an update, whose
-    /// refusal nobody is told of (the note is gone: the person deleted it, and an update makes none).
-    pub fn refused(&mut self, id: &str) -> bool {
-        self.handed.retain(|_, name| name.as_str() != id);
-        self.asked.remove(id)
+    /// The writer refused this click's proposal. Clear a handed-off mark or remember the refusal until the helper replies.
+    pub fn refused(&mut self, account: &str, id: &str) {
+        self.handed.retain(|key, name| key.r.account != account || name.as_str() != id);
+        for (key, pending) in &mut self.pending {
+            let Pending::Click { id: name, refused } = pending else { continue };
+            if key.r.account == account && name.as_str() == id {
+                *refused = true;
+            }
+        }
     }
 
     /// Whether a request of the item is on its way.
     #[cfg(test)]
     pub fn is_pending(&self, key: &ItemKey) -> bool {
-        self.pending.contains(key)
+        self.pending.contains_key(key)
     }
 
     /// The updates that wait.

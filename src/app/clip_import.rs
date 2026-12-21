@@ -30,7 +30,7 @@ pub struct ClipImport {
     looked: Option<Instant>,
     /// The clips that go through the Import dialog and the first-clip question (CLIP-071, CLIP-073).
     pub(super) dialog: super::clip_dialog::ClipDialog,
-    /// Set to stop the job's wait for the lock on the vault's files; the job ends with the program otherwise (SYNC-148).
+    /// Set to stop the job's wait for the lock on the vault's files; the job ends with the program otherwise (SYNC-151).
     pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
@@ -44,6 +44,13 @@ impl ClipImport {
     /// The next frame looks at the spool, not after the pause (the ping of the native host, CLIP-067).
     pub fn look_now(&mut self) {
         self.looked = None;
+    }
+
+    /// A look has just been made and the next by time is an hour away: only the ping of the native host can start an import
+    /// now (a test of CLIP-067 needs no wait for the real pause, DEV-130).
+    #[cfg(test)]
+    pub fn looked_just_now_and_the_next_is_far(&mut self) {
+        self.looked = Some(Instant::now() + Duration::from_secs(3600));
     }
 
     /// For the list of running jobs that a test waits for (DEV-041).

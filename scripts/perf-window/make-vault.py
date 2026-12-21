@@ -9,6 +9,14 @@ Everything is generated from a seed: the same arguments give the same bytes. Not
 is read or used. Python 3 standard library only.
 
     make-vault.py OUT_DIR [--seed N] [--notes N] [--repo] [--tickets-share 0.6]
+                  [--pictures N] [--pdfs N] [--book-pages N] [--book-pictures N]    (the memory harness, #1448, DEV-204)
+
+`--pictures N` and `--pdfs N` add N pictures (PNG of 1600 x 1200, made from four generated base images with other bytes in each file)
+and N PDFs of 6 pages of text below `Anhang/`, one note `Bilderwand` that shows up to 200 of the pictures and one note `Dokumente` that
+links the PDFs. `--book-pages N` adds a book of about N pages as the folder `Buch/` (a folder note, chapters of about five pages with
+headings, tables, formulas and footnotes, and `--book-pictures N` pictures) and the same text as the one note `Buch-Einzelnote`
+(for the exports that take one note). These files are made after everything else from a random generator of their own, so a vault
+made without the options is byte for byte the vault made before they existed.
 
 OUT_DIR must not exist or must be empty. With --repo the folder is a git repository with one commit (no global git
 configuration is read; the author is a fixed pretend one).
@@ -113,7 +121,135 @@ def scalar(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def make(out, seed=1104, notes=1500, tickets_share=0.6, link_target=2000, repo=False):
+# ---------------------------------------------------------------- pictures, PDFs and a book (#1448): added after everything else, own random generator
+
+
+_BASES = {}
+
+
+def _chunk(tag, data):
+    c = struct.pack(">I", len(data)) + tag + data
+    return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+
+NOISE = (0.02, 0.05, 0.10, 0.20)  # the share of rows of base image k that are random bytes: files of about 0.1, 0.3, 0.6 and 1.2 MB
+
+
+def base_png(k, w=1600, h=1200):
+    """The IDAT of generated base image k: stripes of a colour ramp, brighter bands, and bands of random bytes (seeded: the same every time)
+    that make the file as big as a photo's JPEG (the random bands do not compress); made once per process."""
+    if k not in _BASES:
+        r = random.Random(f"base-{k}")
+        ramp = bytes(((i * (3 + k)) >> 1) & 255 for i in range(w * 3 + 256))
+        flip = bytes(255 - i for i in range(256))
+        noisy = set(r.sample(range(h), int(h * NOISE[k])))
+        rows = []
+        for y in range(h):
+            row = ramp[(y * (k + 2)) % 256 :][: w * 3]
+            rows.append(b"\x00" + (r.randbytes(w * 3) if y in noisy else row.translate(flip) if (y // 150) % 2 else row))
+        _BASES[k] = zlib.compress(b"".join(rows), 6)
+    return _BASES[k]
+
+
+def photo(r, w=1600, h=1200):
+    """A PNG of w x h: one of four base images, and a text chunk of random bytes (0 to 4 KB) so that no two files are alike."""
+    k = r.randrange(4)
+    note = bytes(r.randrange(256) for _ in range(r.randrange(64, 4096))).hex().encode()
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + _chunk(b"tEXt", b"Comment\0" + note) + _chunk(b"IDAT", base_png(k, w, h)) + _chunk(b"IEND", b"")
+
+
+def pdf_bytes(g, pages=6, lines=42):
+    """A PDF of `pages` pages of German text (Helvetica, WinAnsi), with a correct cross reference table."""
+    def esc(t):
+        return t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    kids = []
+    for p in range(pages):
+        text = ["BT /F1 11 Tf 14 TL 50 790 Td"] + [f"({esc(g.sentence()[:95])}) '" for _ in range(lines)] + ["ET"]
+        stream = "\n".join(text).encode("cp1252", "replace")
+        objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {4 + 2 * p} 0 R >>")
+        kids.append(f"{5 + 2 * p} 0 R")
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {pages} >>"
+    out, offs = bytearray(b"%PDF-1.4\n"), []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n".encode() + (o if isinstance(o, bytes) else o.encode()) + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    return bytes(out) + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def add_media(root, pictures, pdfs, seed, stats):
+    """`pictures` PNGs and `pdfs` PDFs below Anhang/, the note Bilderwand with up to 200 of the pictures and the note Dokumente."""
+    r = random.Random(f"{seed}-media")
+    g = Gen(seed + 7)
+    when = datetime(2026, 11, 1, 8, 0, 0, tzinfo=timezone.utc)
+    pics = [f"Anhang/Bilder/bild-{i:05d}.png" for i in range(1, pictures + 1)]
+    docs = [f"Anhang/PDF/dokument-{i:04d}.pdf" for i in range(1, pdfs + 1)]
+    for rel in pics:
+        write(root, rel, photo(r), when)
+    for rel in docs:
+        write(root, rel, pdf_bytes(g), when)
+    if pics:
+        shown = pics[:200]
+        write(root, "Bilderwand.md", "---\ntitle: Bilderwand\n---\n\n# Bilderwand\n\n" + "\n\n".join(f"![[{p}]]" for p in shown) + "\n", when)
+    if docs:
+        write(root, "Dokumente.md", "---\ntitle: Dokumente\n---\n\n# Dokumente\n\n" + "\n".join(f"- [[{d}]]" for d in docs) + "\n", when)
+    stats["pictures"], stats["pdfs"] = pictures, pdfs
+
+
+def chapter_text(g, r, n, words, pics, foot):
+    """One chapter of the book: headings, paragraphs with inline formulas and footnote marks, tables, display formulas, pictures."""
+    body, count, notes = [f"# Kapitel {n}: {g.title()}", ""], 0, []
+    while count < words:
+        c = r.random()
+        if c < 0.12:
+            body += [f"## {g.title()}", ""]
+        elif c < 0.2:
+            body += ["| Name | Wert | Notiz |", "|---|---|---|"] + [f"| {g.word()} | {r.randint(1, 500)} | {g.word()} |" for _ in range(r.randint(3, 6))] + [""]
+        elif c < 0.27:
+            body += ["$$", f"x_{{{r.randint(1, 9)}}} = \\frac{{a + {r.randint(1, 9)}}}{{b^2}} + \\sum_{{i=1}}^{{n}} i", "$$", ""]
+        else:
+            para = g.paragraph(2, 5)
+            if r.random() < 0.3:
+                para += f" Es gilt $a_{r.randint(1, 9)}^2 + b^2 = c^2$."
+            if r.random() < 0.25:
+                notes.append(f"[^k{n}-{len(notes) + 1}]: {g.sentence()}")
+                para += f"[^k{n}-{len(notes)}]"
+            body += [para, ""]
+            count += len(para.split())
+        if pics and r.random() < 0.08:
+            body += [f"![[{pics.pop(0)}|480]]", ""]
+    body += [""] + notes
+    return "\n".join(body) + "\n"
+
+
+def add_book(root, pages, pictures, seed, stats):
+    """The folder Buch/ (folder note, chapters of about five pages, pictures in Buch/Bilder/) and the one note Buch-Einzelnote."""
+    r = random.Random(f"{seed}-book")
+    g = Gen(seed + 11)
+    when = datetime(2026, 11, 2, 8, 0, 0, tzinfo=timezone.utc)
+    chapters = max(3, pages // 5)
+    pics = [f"Buch/Bilder/bild-{i:03d}.png" for i in range(1, pictures + 1)]
+    for rel in pics:
+        write(root, rel, photo(r), when)
+    left, texts = list(pics), []
+    for n in range(1, chapters + 1):
+        # the pictures are spread: this chapter takes its share first, the rest are placed by chance
+        share = [left.pop(0) for _ in range(min(len(left), -(-len(pics) // chapters)))]
+        text = chapter_text(g, r, n, 450 * pages // chapters, share, n)
+        text += "".join(f"\n![[{p}|480]]\n" for p in share)  # the pictures that chance did not place
+        texts.append(text)
+        write(root, f"Buch/{n:02d} Kapitel.md", text, when)
+    head = "---\ntitle: Das Buch\nauthor: Anna Müller\ndate: 2026-11-02\n---\n\n"
+    write(root, "Buch/Buch.md", head + "# Das Buch\n\nEin erzeugtes Buch für die Messung.\n", when)
+    write(root, "Buch-Einzelnote.md", head + "\n".join(texts), when)
+    stats["book_pages"], stats["book_chapters"], stats["book_pictures"] = pages, chapters, pictures
+
+
+def make(out, seed=1104, notes=1500, tickets_share=0.6, link_target=2000, repo=False, pictures=0, pdfs=0, book_pages=0, book_pictures=0):
     g = Gen(seed)
     r = g.r
     root = out
@@ -304,6 +440,10 @@ def make(out, seed=1104, notes=1500, tickets_share=0.6, link_target=2000, repo=F
             stats["big_note"] = f"{(folder + '/' if folder else '')}{name}.md"
             stats["big_lines"] = txt.count("\n") + 1
     r = g.r
+    if pictures or pdfs:
+        add_media(root, pictures, pdfs, seed, stats)
+    if book_pages:
+        add_book(root, book_pages, book_pictures, seed, stats)
     if repo:
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_NAME": "Perf", "GIT_AUTHOR_EMAIL": "perf@example.invalid",
                "GIT_COMMITTER_NAME": "Perf", "GIT_COMMITTER_EMAIL": "perf@example.invalid", "GIT_AUTHOR_DATE": "2026-12-01T08:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T08:00:00Z"}
@@ -320,8 +460,12 @@ def main():
     ap.add_argument("--tickets-share", type=float, default=0.6)
     ap.add_argument("--links", type=int, default=2000, help="about this many [[links]] in all")
     ap.add_argument("--repo", action="store_true", help="make the folder a git repository with one commit")
+    ap.add_argument("--pictures", type=int, default=0, help="N pictures of 1600 x 1200 below Anhang/Bilder and the note Bilderwand")
+    ap.add_argument("--pdfs", type=int, default=0, help="N PDFs of 6 pages below Anhang/PDF and the note Dokumente")
+    ap.add_argument("--book-pages", type=int, default=0, help="a book of about N pages: the folder Buch/ and the note Buch-Einzelnote")
+    ap.add_argument("--book-pictures", type=int, default=0, help="pictures in the book (with --book-pages)")
     a = ap.parse_args()
-    st = make(a.out, a.seed, a.notes, a.tickets_share, a.links, a.repo)
+    st = make(a.out, a.seed, a.notes, a.tickets_share, a.links, a.repo, a.pictures, a.pdfs, a.book_pages, a.book_pictures)
     for k, v in st.items():
         print(f"{k}: {v}")
 

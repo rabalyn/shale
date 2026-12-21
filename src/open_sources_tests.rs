@@ -5,7 +5,7 @@ use crate::open_sources::*;
 use crate::registry::{Key, Payload};
 use crate::social::FeedRef;
 
-// spec: EXT-066
+// spec: EXT-319, EXT-066
 #[test]
 fn ext_066_the_open_actions_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = sources().iter().map(|(k, _)| k.to_string()).collect();
@@ -50,9 +50,10 @@ fn ext_066_an_open_action_carries_a_typed_payload_that_only_its_own_entry_reads(
 #[test]
 fn ext_066_an_open_action_registers_without_a_core_enum_and_a_clash_is_refused() {
     let mut reg = builtin::registry();
+    let builtins = reg.len();
     let desc = |addon: &str, name: &str| OpenDesc { key: Key::new(addon, name).unwrap(), run: |_, _| {} };
     register(&mut reg, desc("zammad-extra", "ticket")).unwrap();
-    assert_eq!(reg.len(), 10);
+    assert_eq!(reg.len(), builtins + 1);
     assert!(register(&mut reg, desc("zammad-extra", "ticket")).is_err(), "a key twice");
     assert!(register(&mut reg, desc("shale", "feed")).is_err(), "the key of a built-in open action");
 }
@@ -73,7 +74,7 @@ fn ext_066_running_an_open_action_does_what_the_variant_did() {
     assert_eq!(app.tabbar.tabs.len(), tabs, "a payload of the wrong type does nothing");
 }
 
-// spec: FRG-202, FRG-206
+// spec: EXT-319, FRG-215, FRG-202, FRG-206
 #[test]
 fn frg_202_the_open_action_of_a_forge_item_shows_its_list_with_the_item_selected_and_a_click_on_a_chip_does_the_same() {
     use crate::forge::index::{self, Snapshot, Thing};

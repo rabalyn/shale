@@ -131,11 +131,16 @@ impl MailView {
 
     /// A button whose label is followed by the key of its action, as shortcut text; none when the action is unbound (MAIL-072).
     pub(crate) fn key_button(&self, ui: &mut egui::Ui, label: &str, a: KeyAction) -> egui::Response {
+        self.key_button_on(ui, true, label, a)
+    }
+
+    /// [`Self::key_button`], off (greyed, not clickable) unless `on`. Added to `ui` itself, not in a scope of its own, so a row of them still wraps in a narrow window.
+    pub(crate) fn key_button_on(&self, ui: &mut egui::Ui, on: bool, label: &str, a: KeyAction) -> egui::Response {
         let mut b = egui::Button::new(label);
         if let Some(k) = self.kbd.hints.get(&a) {
             b = b.shortcut_text(k.as_str());
         }
-        ui.add(b)
+        ui.add_enabled(on, b)
     }
 
     fn drafts_here(&self) -> Vec<DraftInfo> {

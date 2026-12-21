@@ -262,6 +262,14 @@ impl ShaleApp {
         }
     }
 
+    /// Let the person colours work a step (PPL-008): count in the background, save, and set the snapshot the views ask; what it reports is
+    /// shown as toasts. Before the frame draws a person, so a colour that changed shows in the same frame.
+    pub fn person_colours_tick(&mut self) {
+        for m in self.person_colours.frame(self.vault.as_ref(), &self.sync.tree, &self.vdata.settings, &self.busy) {
+            self.toast(m);
+        }
+    }
+
     /// A contact note for `[[p Name` (made in the people folder).
     pub fn create_person(&mut self, name: &str) {
         let dir = self.vdata.settings.new_contact_folder();
@@ -372,7 +380,7 @@ impl ShaleApp {
                 // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
                 let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
                 let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
-                // every import writes into the vault, so every import holds the lock on its files; the window only tries (SYNC-148): busy, the dialog stays
+                // every import writes into the vault, so every import holds the lock on its files; the window only tries (SYNC-151): busy, the dialog stays
                 // open with its items and choices and says why, and nothing is made
                 let Some(tree) = self.try_hold_sync_tree() else {
                     d.error = Some(crate::i18n::tr("import-tree-busy"));

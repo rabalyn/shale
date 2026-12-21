@@ -66,7 +66,7 @@ impl Copied {
 /// is copied (`Outside::Found`); the rest is reported. Nothing outside the vault is changed.
 /// `cancel` is looked at between two files: the files copied so far are in `done` and keep their
 /// links' new targets, the rest is left alone (`stopped`). Each file is copied under the lock on the vault's files, waited for in steps
-/// that look at `cancel` (SYNC-148): a copy that cannot get it is stopped like a cancelled one, and the files done so far keep their links.
+/// that look at `cancel` (SYNC-151): a copy that cannot get it is stopped like a cancelled one, and the files done so far keep their links.
 pub fn copy_into(root: &std::path::Path, libraries: &[Library], targets: &[String], date: (i32, u32, u32), cancel: &crate::busy::Cancel) -> Copied {
     let mut out = Copied::default();
     let tree = crate::git::TreeLock::for_vault(root);
@@ -259,7 +259,7 @@ mod tests {
         assert!(!all.stopped && all.files() == 2);
     }
 
-    // spec: SYNC-148, MEDIA-021
+    // spec: SYNC-151, MEDIA-021
     #[test]
     fn sync_148_a_copy_waits_for_the_lock_in_steps_and_stops_with_its_cancel_writing_nothing() {
         let d = Dirs::new("busy");

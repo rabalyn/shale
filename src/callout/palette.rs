@@ -57,7 +57,7 @@ pub fn tokens_of_hue(p: &Palette, hue: Color32) -> Tokens {
 }
 
 /// The palette the print colours are derived from: the built-in light theme, the same whatever the theme of the window is.
-fn print_palette() -> &'static Palette {
+pub(crate) fn print_palette() -> &'static Palette {
     static P: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
     P.get_or_init(|| crate::themes::Themes::load(None).get("GitHub Light").map_or_else(Palette::shale, |t| t.palette))
 }

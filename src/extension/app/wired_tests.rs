@@ -495,7 +495,42 @@ fn frg_010_removing_an_account_of_a_wired_add_on_takes_its_rows_and_its_token_ou
     f.app.pump(&[]);
 }
 
-// spec: EXT-017, EXT-090, FRG-202
+// spec: FRG-010, EXT-021
+#[test]
+fn frg_010_an_account_removed_while_detached_stays_removed_when_the_index_is_reattached() {
+    use crate::extension::accounts::model::{self, Account};
+    let mut f = plain("wire-removed-while-detached");
+    let id = "wiredetached";
+    ship(&f, id);
+    let enabled = strings(&[id]);
+    let file = work_dir(&f.data, id).join("index.json");
+    let mut index = Index::new();
+    for account in ["a", "b"] {
+        index.apply(&Changes { account: account.into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], new_token: Some(account.into()), ..Changes::default() });
+    }
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    index.save(&file).unwrap();
+    // the add-on is wired once (its index is held in memory), then switched off, and the account is removed while it is not wired
+    f.app.pump(&enabled);
+    assert_eq!(f.app.index(id).unwrap().with(Index::len), 2);
+    f.app.pump(&[]);
+    let mut addons = serde_json::Map::new();
+    model::upsert(&mut addons, id, Account { id: "a".into(), name: "A".into(), url: "https://x.example".into(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() });
+    assert!(f.app.remove_account(&mut addons, id, "a", &[], &waker()));
+    let check = |index: &Index| {
+        assert!(index.get("a", "queue", "t1").is_none());
+        assert_eq!(index.token("a", "queue"), None);
+        assert!(index.get("b", "queue", "t1").is_some());
+        assert_eq!(index.token("b", "queue"), Some("b"));
+    };
+    check(&Index::load(&file).unwrap());
+    // the next wiring takes up the index in memory: the account is not in it either
+    f.app.pump(&enabled);
+    f.app.index(id).unwrap().with(check);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-317, FRG-213, EXT-017, EXT-090, FRG-202
 #[test]
 fn ext_090_an_add_on_with_a_window_of_its_own_gets_no_generic_view_for_the_families_of_its_index_and_searches_its_own_snapshot() {
     use crate::view_sources::ViewSource;

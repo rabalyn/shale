@@ -153,16 +153,21 @@ pub fn quiesce() -> std::time::Duration {
 
 /// Run `f` once as a warm-up (unless it is too costly to run twice: `warmup` false), then `iters` times measured.
 pub fn measure(id: &str, iters: usize, warmup: bool, min_ms: Option<u64>, f: &mut dyn FnMut()) -> ScenarioResult {
+    measure_with(id, iters, warmup, min_ms, f, &mut measured_region)
+}
+
+/// [`measure`] with the measured loop given: a test hands in one with made-up times and counts the rounds (DEV-130).
+fn measure_with(id: &str, iters: usize, warmup: bool, min_ms: Option<u64>, f: &mut dyn FnMut(), region: &mut dyn FnMut(usize, &mut dyn FnMut()) -> Vec<Sample>) -> ScenarioResult {
     quiesce();
     if warmup {
         f();
         quiesce();
     }
     let live_before = alloc::snapshot().live as i64;
-    let mut samples = measured_region(iters, f);
+    let mut samples = region(iters, f);
     // `min_ms`: go on in rounds of `iters` until this much time was measured (a flamegraph needs samples)
     while min_ms.is_some_and(|ms| samples.iter().map(|s| s.ns).sum::<u64>() < ms * 1_000_000) {
-        samples.extend(measured_region(iters, f));
+        samples.extend(region(iters, f));
     }
     let retained_bytes = alloc::snapshot().live as i64 - live_before;
     let times = sorted(samples.iter().map(|s| s.ns).collect());
@@ -303,8 +308,18 @@ mod tests {
     // spec: BUILD-028
     #[test]
     fn a_minimum_time_keeps_the_rounds_going() {
-        let r = measure("slow", 2, false, Some(30), &mut || std::thread::sleep(std::time::Duration::from_millis(5)));
-        assert!(r.iters >= 6 && r.iters.is_multiple_of(2), "{r:?}: rounds of two until 30 ms were measured");
+        let _alone = super::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // made-up samples of 5 ms each: the rounds of two go on until 30 ms were measured, and no round more (counted, not timed, DEV-130)
+        let mut rounds = 0;
+        let mut region = |iters: usize, _f: &mut dyn FnMut()| {
+            rounds += 1;
+            (0..iters).map(|_| Sample { ns: 5_000_000, allocs: 0, bytes: 0, peak: 0 }).collect::<Vec<_>>()
+        };
+        let r = measure_with("slow", 2, false, Some(30), &mut || {}, &mut region);
+        assert_eq!((r.iters, rounds), (6, 3), "{r:?}: rounds of two until 30 ms were measured");
+        // and the real loop measures whole rounds
+        let r = measure("real", 2, false, Some(1), &mut || std::thread::sleep(std::time::Duration::from_millis(2)));
+        assert!(r.iters >= 2 && r.iters.is_multiple_of(2), "{r:?}");
     }
 
     // spec: BUILD-028

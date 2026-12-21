@@ -303,7 +303,7 @@ fn data_001_a_gesture_that_changes_a_drawing_holds_the_limit_back_and_the_next_f
     let _held = HeldClock::new();
     let mut w = W::new("limit-gesture");
     let k = kinds(&mut w).swap_remove(1);
-    let (limit, step, start) = (autosave_limit(), autosave_limit() / 10, scheduler::now());
+    let (step, start) = (autosave_limit() / 10, scheduler::now());
     gesture(&mut w, &k.rel, Some(false));
     // the shape grows for one and a half limits; nothing is written, and the due time is not in the past (no loop of frames)
     for i in 0..15 {

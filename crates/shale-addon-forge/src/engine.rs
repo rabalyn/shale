@@ -324,6 +324,22 @@ impl Engine {
         Ok(answer)
     }
 
+    pub fn branches(&self, net: &Arc<dyn Net>, p: shale_source_protocol::ForgeBranchesParams) -> Result<shale_source_protocol::ForgeBranchesAnswer, ForgeError> {
+        use shale_source_protocol::ForgeKind;
+        let account = self.account(&p.account)?;
+        let target = match account.kind {
+            ForgeKind::Gitlab => format!("/projects/{}/repository/branches?per_page=30&page={}", crate::client::encode(&p.repo), p.page),
+            ForgeKind::Github => format!("/repos/{}/branches?per_page=30&page={}", account.repo_path(&p.repo), p.page),
+            ForgeKind::Gitea | ForgeKind::Forgejo => format!("/repos/{}/branches?limit=30&page={}", account.repo_path(&p.repo), p.page),
+            ForgeKind::Unknown => return Err(ForgeError::Setup("Unknown forge".into())),
+        };
+        let reply = self.client.get(net.as_ref(), &account, &target, None)?;
+        let rows = crate::github::array(&reply)?;
+        let next_page = crate::page::next_page(p.page, 30, rows.len(), reply.header("link"), reply.header("x-next-page"));
+        let branches = rows.iter().filter_map(|row| row.get("name")?.as_str().map(String::from)).collect();
+        Ok(shale_source_protocol::ForgeBranchesAnswer { branches, next_page })
+    }
+
     /// The repositories of an account, answered at once. The counts of open pull requests that GitHub and GitLab do not give in the list are asked of the forge in the
     /// background, one job for each repository the sidebar shows, and told to the host with `forge/changed` when they are there (#1417); until then (and when the forge
     /// refuses) the count of such a repository is not known.

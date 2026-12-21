@@ -194,7 +194,7 @@ pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = crate::vault::replace_nul(&title).into_owned();
+    let title = crate::remote_text::replace_nul(&title).into_owned();
     let mut lines = vec![("type", yaml("web-clip")), ("url", yaml(&clip.url)), ("title", yaml(&title)), ("date", format!("{:04}-{:02}-{:02} {}", date.0, date.1, date.2, t::hhmm(secs)))];
     if clip.scope == super::Scope::Selection {
         lines.push(("selection", "true".into()));
@@ -279,7 +279,7 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String
         _ => image_link(src, alt),
     };
     // a NUL of the page becomes U+FFFD: a note that holds one is not read (#1487)
-    let body = crate::vault::replace_nul(&to_markdown(&clip.html, &mut sink)).into_owned();
+    let body = crate::remote_text::replace_nul(&to_markdown(&clip.html, &mut sink)).into_owned();
     // the index is written once the pictures are (IMP-100)
     let _ = crate::media::dedup::flush(root);
     Ok((body, images))
@@ -353,7 +353,7 @@ fn files(spool: &Path) -> Vec<PathBuf> {
 /// Import what waits in `spool` (CLIP-009). `target` is read once per file (the clip target is read when the
 /// clip is imported, not when it was made, CLIP-012); None means Shale knows no clip vault yet and everything
 /// waits. A panic while a file is converted quarantines that file and goes on (CLIP-067). A clip is written under the lock on the files of
-/// its vault, open or not (SYNC-148): the job waits for it in steps and stops when `stop` is set; a clip that was not written stays in the spool.
+/// its vault, open or not (SYNC-151): the job waits for it in steps and stops when `stop` is set; a clip that was not written stays in the spool.
 pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64, stop: &std::sync::atomic::AtomicBool) -> Report {
     let mut report = Report::default();
     for file in files(spool) {

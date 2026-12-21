@@ -112,7 +112,7 @@ fn ext_289_a_note_that_was_written_leaves_the_ledger_and_the_file_says_so_after_
 
 // spec: EXT-289
 #[test]
-fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_written_and_a_refused_part_keeps_it() {
+fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_written_and_the_last_proposal_decides() {
     let dir = TestDir::new("ledger-parts");
     let ledger = Ledger::open(&ledger_path(&dir));
     let k = key("Work", "1");
@@ -122,27 +122,28 @@ fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_wri
     assert_eq!(ledger.entries(), std::slice::from_ref(&k), "one part is written, one waits");
     ledger.settle(&k, true);
     assert!(ledger.entries().is_empty());
-    // the first part is refused, the second written: the entry stays
+    // the first is refused, the later one written: a proposal of an id replaces its note, so the note is as the add-on said and the entry goes
     ledger.accept(&k).unwrap();
     ledger.accept(&k).unwrap();
     ledger.settle(&k, false);
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "a later proposal still waits");
     ledger.settle(&k, true);
-    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "a refused part keeps the entry whatever else is written");
-    // part 1 is accepted and refused (settled) before part 2 is even proposed: part 2 does not wipe the refusal, and its write does not drop the entry
+    assert!(ledger.entries().is_empty(), "the note was written after the refusal");
+    // the first is written, the later one refused: the note is not as the add-on said last, the entry stays
+    ledger.accept(&k).unwrap();
+    ledger.accept(&k).unwrap();
+    ledger.settle(&k, true);
+    ledger.settle(&k, false);
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "a refusal after the last write keeps the entry");
+    // refused and settled before the next proposal of the key is even made (the same run): its write drops the entry
     let ledger = Ledger::open(&ledger_path(&dir));
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "the kept entry is in the file");
     ledger.accept(&k).unwrap();
     ledger.settle(&k, false);
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k));
     ledger.accept(&k).unwrap();
     ledger.settle(&k, true);
-    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "part 1 is missing");
-    // the next run names it, proposes all again and all are written: now it goes
-    assert_eq!(names(&ledger.begin_run("Work")), ["/1"]);
-    ledger.accept(&k).unwrap();
-    ledger.accept(&k).unwrap();
-    ledger.settle(&k, true);
-    ledger.settle(&k, true);
-    assert!(ledger.entries().is_empty());
-    assert_eq!(ledger.end_run("Work", true), 0);
+    assert!(ledger.entries().is_empty(), "written after the refusal of the same run: gone");
     // a key refused outside a run is still settled by the next run: here the item is gone, and a clean run drops it
     ledger.accept(&k).unwrap();
     ledger.settle(&k, false);

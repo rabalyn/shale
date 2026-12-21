@@ -113,7 +113,8 @@ fn site_103_an_opener_that_is_never_closed_is_written_as_text_wherever_it_stands
             assert!(!fixed.problems.is_empty(), "{opener}: {text:?} has an opener that hides the text below it");
             assert!(fixed.text.contains("&lt;"), "{opener}: {:?}", fixed.text);
             assert_eq!(fixed.text.matches('\n').count(), text.matches('\n').count(), "{opener}: no line is added or taken away");
-            assert_eq!(fixed.text.replace("&lt;", "<"), *text, "{opener}: only a `<` changes");
+            let decoded = fixed.text.replace("&lt;", "<").replace("&#45;", "-").replace("&#34;", "\"").replace("&#39;", "'");
+            assert_eq!(decoded, *text, "{opener}: the escaped opener keeps its characters");
             // a fixed point: nothing more is found, and the words are in no HTML block
             let again = analyse(&fixed.text, &[]);
             assert!(again.problems.is_empty(), "{opener}: {text:?} is {:?} and still has {:?}", fixed.text, again.problems);
@@ -187,6 +188,8 @@ fn site_103_a_tag_in_an_html_block_that_never_ends_is_text() {
     // a `>` inside a quoted value does not end the tag, and a tag may take several lines
     let text = "<div title=\"a > b\"\n  class=x>\nbelow\n</div>\n";
     assert!(fix_unclosed(text, &[]).problems.is_empty());
+    let text = "<div title='before' class=\"never\n\nsay 'this' -- next\n";
+    assert_eq!(fix_unclosed(text, &[]).text, "&lt;div title=&#39;before&#39; class=&#34;never\n\nsay 'this' -- next\n");
 }
 
 // spec: SITE-103
@@ -195,13 +198,13 @@ fn site_103_the_text_below_an_opener_may_be_markdown_and_hold_more_of_them_and_t
     // the first opener hides everything: a fence with a `<style>` in it that is code once the opener is text, and an opener that is not
     let text = "<!-- a\n\n<script>\n```\n<style>\n```\nwords\n";
     let fixed = fix_unclosed(text, &[]);
-    assert_eq!(fixed.text, "&lt;!-- a\n\n&lt;script>\n```\n<style>\n```\nwords\n");
+    assert_eq!(fixed.text, "&lt;!&#45;&#45; a\n\n&lt;script>\n```\n<style>\n```\nwords\n");
     assert_eq!(fixed.problems.iter().map(|p| p.tag.as_str()).collect::<Vec<_>>(), vec!["<!--", "<script>"]);
     assert!(fixed.rounds <= 4, "{}", fixed.rounds);
     // the same in a quote, with an inline code span
     let text = "> <!-- a\n>\n> `<script>` b\n> <svg>\n";
     let fixed = fix_unclosed(text, &[]);
-    assert_eq!(fixed.text, "> &lt;!-- a\n>\n> `<script>` b\n> &lt;svg>\n");
+    assert_eq!(fixed.text, "> &lt;!&#45;&#45; a\n>\n> `<script>` b\n> &lt;svg>\n");
 }
 
 // spec: SITE-103

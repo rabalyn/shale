@@ -25,14 +25,22 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// How the tool gets a session of a test user. The mode is chosen by the env file: `SHALE_MATRIX_TEST_LOGIN=password` is the local stack of
+/// `tests/matrix-env` (DEV-178), anything else (or nothing) is the homelab stack with its MAS admin API.
+#[derive(Debug, Clone)]
+pub enum Login {
+    /// The Matrix Authentication Service's admin API makes personal sessions (the homelab stack).
+    Mas { url: String, admin_client_id: String, admin_client_secret: Secret },
+    /// The homeserver's own password login, with the password of each test user (`SHALE_MATRIX_TEST_<NAME>_PASSWORD`), by test name.
+    Password { passwords: BTreeMap<String, Secret> },
+}
+
 /// The values of the stack the seeder needs.
 #[derive(Debug, Clone)]
 pub struct Env {
     pub homeserver: String,
     pub server_name: String,
-    pub mas_url: String,
-    pub admin_client_id: String,
-    pub admin_client_secret: Secret,
+    pub login: Login,
     /// test user name (`alice`) -> localpart on the server
     pub users: BTreeMap<String, String>,
 }
@@ -68,14 +76,16 @@ impl Env {
         for name in ["alice", "bob", "carol"] {
             users.insert(name.to_string(), get(&format!("{}_USER", name.to_uppercase()))?);
         }
-        Ok(Env {
-            homeserver: get("HOMESERVER")?.trim_end_matches('/').to_string(),
-            server_name: get("SERVER_NAME")?,
-            mas_url: get("MAS_URL")?.trim_end_matches('/').to_string(),
-            admin_client_id: get("ADMIN_CLIENT_ID")?,
-            admin_client_secret: Secret::new(get("ADMIN_CLIENT_SECRET")?),
-            users,
-        })
+        let login = if map.get("SHALE_MATRIX_TEST_LOGIN").map(String::as_str) == Some("password") {
+            let mut passwords = BTreeMap::new();
+            for name in ["alice", "bob", "carol"] {
+                passwords.insert(name.to_string(), Secret::new(get(&format!("{}_PASSWORD", name.to_uppercase()))?));
+            }
+            Login::Password { passwords }
+        } else {
+            Login::Mas { url: get("MAS_URL")?.trim_end_matches('/').to_string(), admin_client_id: get("ADMIN_CLIENT_ID")?, admin_client_secret: Secret::new(get("ADMIN_CLIENT_SECRET")?) }
+        };
+        Ok(Env { homeserver: get("HOMESERVER")?.trim_end_matches('/').to_string(), server_name: get("SERVER_NAME")?, login, users })
     }
 
     pub fn load(path: &Path) -> Result<Env> {
@@ -114,8 +124,22 @@ mod tests {
         let env = Env::from_map(&parse(SAMPLE)).unwrap();
         assert_eq!(env.homeserver, "https://hs.example");
         assert_eq!(env.users["carol"], "carol");
-        assert_eq!(env.admin_client_secret.expose(), "s3cret=with=equals");
+        let Login::Mas { url, admin_client_secret, .. } = &env.login else { panic!("the homelab stack is the default mode") };
+        assert_eq!((url.as_str(), admin_client_secret.expose()), ("https://auth.example", "s3cret=with=equals"));
         assert!(!format!("{env:?}").contains("s3cret"));
+    }
+
+    // spec: DEV-178
+    #[test]
+    fn dev_178_the_password_mode_needs_a_password_for_each_user_and_no_mas() {
+        let text = "SHALE_MATRIX_TEST_HOMESERVER=https://127.0.0.1:1\nSHALE_MATRIX_TEST_SERVER_NAME=x.test\nSHALE_MATRIX_TEST_LOGIN=password\n\
+            SHALE_MATRIX_TEST_ALICE_USER=anna\nSHALE_MATRIX_TEST_BOB_USER=tom\nSHALE_MATRIX_TEST_CAROL_USER=grace\n\
+            SHALE_MATRIX_TEST_ALICE_PASSWORD=pa\nSHALE_MATRIX_TEST_BOB_PASSWORD=pb\n";
+        assert!(Env::from_map(&parse(text)).unwrap_err().to_string().contains("CAROL_PASSWORD"));
+        let env = Env::from_map(&parse(&format!("{text}SHALE_MATRIX_TEST_CAROL_PASSWORD=pc\n"))).unwrap();
+        let Login::Password { passwords } = &env.login else { panic!("password mode") };
+        assert_eq!(passwords["bob"].expose(), "pb");
+        assert!(!format!("{env:?}").contains("pb"));
     }
 
     #[test]

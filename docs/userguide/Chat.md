@@ -350,7 +350,7 @@ that you know who can read it.
   the ticket folder, imported mail and tickets) always need this step, finding or not. The check also looks for the full names and
   street addresses of your own contacts (your address books and the notes with `type: person`), in the note and in the name of the
   file, also of a picture. If your list of contacts is too long to be checked to the end, the question says so, and the step is needed
-  for every file. A choice that publishing remembers is not used
+  for every file. The same holds when a note in one of your address books cannot be read (for example its text is damaged): the question names the note and says that its names and addresses were not looked for; open the note, convert it to UTF-8, or check the file yourself. A choice that publishing remembers is not used
   here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
@@ -384,6 +384,11 @@ already written stay. Nothing is written before the consent.
   and choose **Select up to here** (or Shift-click both). A bar above the timeline says how many messages
   are selected: **Save to vault** or **Clear**.
 - After a save, a line above the timeline names the note and **Open** shows it.
+- A save never stops the window. When the files of the vault are busy (a sync is running) or a file of a message is still on its way, the save **waits**: a line above the
+  timeline says what for ("Saving 3 messages waits for the sync to finish"), with **Cancel**. It is written as soon as it can be, with the messages as they are then.
+  Leaving the vault waits for it, and the vault stays open when the save cannot be made. When you close Shale while a save still waits, Shale asks: it lists the save and what it
+  waits for, and closes by itself when it is written. **Try again** tries it now, **Save a copy elsewhere…** writes the messages into a folder you choose, **Close without them**
+  (it asks once more) gives the save up, and **Cancel** keeps Shale open and the save waiting. A save that cannot be written when Shale closes goes into the recovery folder.
 - A message is written **once**: saving it again does nothing, and a range that overlaps a saved one
   adds only the new messages to the note that has the others. The note's front matter has `type`
   (`chat-messages`, `chat-thread`, `chat-archive`), `network: matrix`, `account`, `room`, `room-id`,
@@ -475,6 +480,56 @@ back with the sync, not at your click.
   message (every version stays, only the text goes), and the old data is deleted from the repository. This
   runs in the background, at most once an hour; **Settings → Matrix → Deleted messages → Purge now** runs it at
   once (it says how many deletions wait). It never runs during a [[Git sync|sync]].
+- **Every version of the history is searched, whatever the note was called then.** A note that you moved or renamed
+  has its earlier versions under the earlier name; Shale finds the message in them by its block id (`m-` and 16
+  hex digits) and takes the text out, but only from a version that is the same chat note: the same kind, account,
+  room and day (a note of a month and the note of a day of it count as the same). A version of another room, account
+  or day with the same id, a note of yours that only links to the message, and a note whose properties are missing
+  are not changed. In the quote of a reply the preview text of the message goes (the link stays); nothing else of
+  that note changes. Whatever holds the block id and is **not** cleaned is counted and said, never passed over: a
+  version that cannot be read as text or written back in its encoding, one that starts with two byte order marks,
+  one larger than 64 MB, a chat note that is not known to be the same note, and a quoted, indented or hand-made copy
+  of the message's block (Shale does not change a copy it did not write). The history is then not said to be clean:
+  the deletion leaves the queue with a **report** in Settings → Matrix → Deleted messages (notes and counts, never
+  the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: a copy of a message
+  that has lost its block id, and attachments saved under an earlier name. A UTF-16 note that holds the message (with or without a byte order mark) is only counted, never read or changed.
+
+**What the clean-up of your files could not do is named.** When a message is deleted, Shale cleans every note that holds it: the note itself, other notes that quote or copy it, and the
+copies in the trash. A note in a single-byte encoding (Windows-1252, ISO-8859-1 and the like) is cleaned in its own encoding, with every other byte as it was; a byte order mark stays.
+A note that Shale **cannot clean** is left exactly as it is and is named in the **report** (Settings → Matrix → Deleted messages), and a toast says so once: a note in UTF-16 or another
+form that cannot be read as text and may hold the message (a note that does not hold it is not named), a note that cannot be read at all, a note that another program saved while Shale
+cleaned it, a text that the note's encoding cannot hold, and a folder that cannot be listed. For such a note nothing is rewritten in the history (a save would write the text there again),
+and the status never says that everything is clean while a line of the report is open. **Shale keeps such a deletion in a small list** on this computer (next to the queue of the purge, never a text) and tries the note again when Shale starts and then every hour: when you have saved the note as UTF-8 again (or moved it), the deletion is made, the history is queued, and the entry goes. A note that still cannot be changed keeps its entry and says nothing new; so does a note somewhere in the vault that cannot be read and may hold the message (the entry stays until it can be told that nothing holds it). If Shale was closed, or the history queue could not be written, after the note was changed, the retry makes good what is missing (the saved file of such a message is not found again: delete it yourself). Messages that you deleted and whose note is in UTF-16 are asked for by Shale all the same, so the note is named. While the list has entries the status says that the history is not clean. Until a note is clean, nothing else is written into it: a sync leaves that day's note out, and says so, and a save into it stops with a message. The lines of the report stay until you press **Dismiss report**. **A saved attachment** of the deleted message is removed only when no note names it; a note in a single-byte encoding that names it keeps it, and a file that stays
+because a note or drawing that cannot be read may use it is named in the report as well.
+
+**While the history is cleaned, you can keep working.** Searching the history and building the new one take a while for a long history or a very large chat note. Shale does that
+in the background **without holding up your saves and the autosave**: it holds your vault's files only for a moment, to check that nothing moved meanwhile (if it did, the work is
+started again, at most three times) and to move the branches to the new history. Before it moves anything it writes a small note into the git folder of the vault (or of Shale's own
+history folder) and it removes the note last. If Shale is closed or the computer stops at any moment of this, the next run (or the next sync) **finishes the job first**, before it
+searches again: it never leaves a half-moved history behind and never says "clean" while the old text is still in the repository. **Cancel** in the corner indicator stops the run
+while it searches and builds: nothing is changed and the deleted messages stay queued; once the branches are about to move, it can no longer be stopped. Old versions that git keeps
+for a stash, an annotated tag or a pack that is kept are named in the report by the note they belong to.
+**A version that only git's staging area holds** (you ran `git add` on a note and then edited it again, so the staged text is in no commit and no file) would be lost by the clean-up,
+which makes the staging area follow the branch. So when Shale finds such a version in your vault's own `.git` it **changes nothing**, names the files in the message and leaves the deleted
+messages queued: **commit those files first** (`git commit`), and the next run goes on. Do not unstage them with `git restore --staged`: that throws the staged version away, which is the one thing that exists nowhere else. The message says where the run stands: before anything moved it says that nothing was changed; a run that was cut off after the branches moved says that they have moved already and that its note stays, so the next run finishes the clean-up once you committed.
+If a run keeps failing, Shale tries again at the hourly pace, not at once, and tells you the same error once; it keeps that pace in memory too, so a folder it cannot write to does not start a run at every look (Purge now and a newly queued deletion start one at once).
+
+**Messages that were deleted earlier: one search of the history, and one question.** A message can show "Message deleted" in its note while older versions of the note in the
+history still hold what it said, and nothing in the queue names it (the note came in by a sync, was written by another program, or was copied). Once for each vault and each
+device Shale looks once more through the whole history for such messages. It does this in the background, when nothing else runs (nothing queued, no sync, no snapshot), after
+Shale has been open for a few minutes; **Cancel** in the corner indicator stops it and changes nothing. **The search changes and writes nothing**: no queue entry, no object in the
+repository. What it looks for is only what your own notes on this computer say: a message block in a saved chat note whose text is exactly "Message deleted". **A message whose
+entry is still in the note's check line was typed by you** (Shale's own deletion takes that entry out), so it is left out and counted; a note with no check line, or one that cannot
+be read, cannot tell, and its message is listed. The marker of a remote (`.shale/rewrites.json`) is never a source. It then asks **one question, always, also for history that never
+left this computer**: how many messages, notes and commits, and the list of the notes with the day and time of each message, scrolled when it is long. **It never shows a text, a
+sender's words or an event id.** Look at the list: a vault that is synced or shared can hold a note whose "Message deleted" did not come from you, and Shale cannot tell. **Clean the
+history** replaces the text of exactly those messages in every older version and removes the old objects, as a normal purge does; what you wrote below those messages, and every note
+as it is now, keep their bytes (a version whose check line cannot be read for sure is counted and left as it is). The pictures and files of these messages are not known any more, so
+none is removed. A quote of such a message in another chat note loses the quoted text too; those notes are named in the question as quotes. A deletion that waits in the queue does not hold the search back, and a message that is in the queue is not asked about twice. If the history changed since you were asked (a new version with the text, another deleted message, a version taken away), nothing is changed and you are asked again;
+an unrelated commit or an autosave does not ask again. If the vault is synced, the first yes alone rewrites and pushes nothing: its own question (the one above, with the commit
+count, the branch and the remote) comes after it, and only the setting with the typed sentence allows it. **Not now** (or closing the window) is not asked again at a start; **Settings →
+Matrix → Deleted messages** shows a line with the numbers and **Search again and ask** (also after it found nothing: a later sync can bring such messages in). What the search finds is said once, with numbers, also when there is nothing to clean. **Update
+every device first:** a device with an older Shale takes in the rewritten history, but does not know the block ids in the marker and cleans nothing of its own unsynced commits.
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for

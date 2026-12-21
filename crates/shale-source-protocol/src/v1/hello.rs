@@ -157,6 +157,9 @@ pub mod feature {
     /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
+    /// The manifest's sink key `review = true`, the method `sink/review` and the push's `overwrite` and the result's `stale` (EXT-328, EXT-329, #1414, #1179). Needs
+    /// `sinks`. Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` it has no minor of its own.
+    pub const SINK_REVIEW: &str = "sink-review";
 
     /// The helper of a sink knows the `held_back` list of `sink/push` and keeps a file on the target that the list names (EXT-200, #1515). A helper that does not
     /// list it ignores the list and deletes such a file, so the host does not push to it while a file is held back. Used only when both sides list it; it needs `sinks`.

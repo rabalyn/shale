@@ -21,7 +21,7 @@ fn item(thing: Thing, id: &str, title: &str, state: ItemState) -> Raw {
         Thing::Commit => format!("commit/{id}"),
         Thing::Repo => String::new(),
     };
-    let mut r = raw("home", "ada/shale", thing, id, title, &format!("{HOST}/ada/shale/{path}").trim_end_matches('/').to_string());
+    let mut r = raw("home", "ada/shale", thing, id, title, format!("{HOST}/ada/shale/{path}").trim_end_matches('/'));
     r.item.state = state;
     r
 }

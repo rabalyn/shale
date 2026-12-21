@@ -1,6 +1,8 @@
 //! The formula builder without a window (EDIT-147 to EDIT-150): the palettes, the structures and their placeholders, the
 //! places it opens on and the changes an insert makes. The dialog in the window is in `format_bar_ui_tests.rs`.
 
+#![cfg(test)]
+
 use super::palettes::{self, Tab};
 use super::structures::{self, insert_snippet, next_placeholder, placeholders, STRUCTURES};
 use super::*;

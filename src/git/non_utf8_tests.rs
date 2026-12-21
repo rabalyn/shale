@@ -4,6 +4,7 @@
 
 use super::tests::{media, Env};
 use super::*;
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
@@ -51,7 +52,7 @@ fn sync_144_stop_tracking_takes_exactly_the_listed_file_also_one_with_such_a_nam
     let (env, v, odd) = tracked_odd("nu-untrack");
     // the break: in `tracked_but_ignored` read the listing as lossy text again (`names::paths` replaced by `String::from_utf8_lossy`): the list holds `A/caf\u{FFFD}.md`
     let listed = ignore::tracked_but_ignored(&env.git, &v).unwrap();
-    assert_eq!(listed, [odd.clone()], "git lists the file under its bytes");
+    assert_eq!(listed, std::slice::from_ref(&odd), "git lists the file under its bytes");
     // the break: in `stop_tracking` build the specs from the lossy text again (`names::literal(f)` replaced by `:(literal)` and `names::show(f)`): `A/caf\u{FFFD}.md`, a file that is not in the list, loses
     // its tracking, and the listed one keeps it
     assert_eq!(ignore::stop_tracking(&env.git, &v, &listed).unwrap(), 1);
@@ -149,4 +150,53 @@ fn sync_144_a_plain_picture_is_not_taken_for_stored_because_another_file_is_show
     assert_eq!(found.paths, [PathBuf::from("p\u{FFFD}.png")]);
     assert_eq!(found.files, ["p\u{FFFD}.png"]);
     assert_eq!(found.bytes, media(2).len() as u64);
+}
+
+// spec: SYNC-148, SYNC-091
+#[test]
+fn sync_148_the_preview_tells_names_that_differ_in_an_invalid_byte_apart_and_counts_the_tracked_one() {
+    let env = Env::new("nu-preview");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    // `caf\xe9.md` and `caf\xe8.md` have one text (`caf\u{FFFD}.md`) as lossy text; the third is really called so; the fourth has a literal backslash and `xE9` in its name
+    let names: [&[u8]; 5] = [b"A/caf\xe9.md", b"A/caf\xe8.md", "A/caf\u{FFFD}.md".as_bytes(), b"A/caf\\xE9.md", b"A/keep.txt"];
+    for (i, name) in names.iter().enumerate() {
+        put(&v, name, i.to_string().as_bytes());
+    }
+    // the work is on the files themselves
+    // the break: in `list_files` push `rel_to_string(&rel)` text again (a `String`): the two names become one, `caf\u{FFFD}.md`
+    let (files, cut) = ignore::list_files(&v, 100);
+    assert!(!cut);
+    let mut want: Vec<PathBuf> = names.iter().map(|n| bad(n)).collect();
+    want.sort();
+    let mut got = files.clone();
+    got.sort();
+    assert_eq!(got, want);
+    // git tracks one of them only
+    env.git.ok(&v, args!["add", "--", names::literal(&bad(b"A/caf\xe9.md"))]).unwrap();
+    // the break: in `ignored_by` / `check_ignore` return `String::from_utf8_lossy` text again (a `BTreeSet<String>`): total is 3 and the two names are one line
+    let p = ignore::preview(&env.git, &v, "*.md").unwrap();
+    assert_eq!(p.total, 4, "four files are ignored by the rule, none was taken for another");
+    assert_eq!(p.tracked, 1, "of the four, one is tracked");
+    // the lines, in the order of the bytes (`\\` 0x5c, then 0xe8, 0xe9, and U+FFFD, which starts with 0xef): an invalid byte is `\xE9`, a literal backslash is `\\`, and no two lines are alike
+    assert_eq!(p.matched, vec!["A/caf\\\\xE9.md".to_string(), "A/caf\\xE8.md".to_string(), "A/caf\\xE9.md".to_string(), "A/caf\u{FFFD}.md".to_string()]);
+    let different: BTreeSet<&String> = p.matched.iter().collect();
+    assert_eq!(different.len(), 4);
+}
+
+// spec: SYNC-148, SYNC-091
+#[test]
+fn sync_148_a_file_name_that_looks_like_pathspec_magic_is_looked_at_and_the_preview_does_not_stop() {
+    let env = Env::new("nu-preview-magic");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    put(&v, b":(top)n.md", b"1");
+    put(&v, b":(x)b.md", b"2");
+    put(&v, b"plain.md", b"3");
+    // the break: in `ignored_by` / `check_ignore` send the names without `./` in front: git ends the call with "Invalid pathspec magic" and the preview is an error
+    let p = ignore::preview(&env.git, &v, "*.md").unwrap();
+    assert_eq!(p.total, 3);
+    assert_eq!(p.matched, vec![":(top)n.md".to_string(), ":(x)b.md".to_string(), "plain.md".to_string()]);
+    let p = ignore::preview(&env.git, &v, "/:(x)b.md").unwrap();
+    assert_eq!(p.matched, vec![":(x)b.md".to_string()]);
 }

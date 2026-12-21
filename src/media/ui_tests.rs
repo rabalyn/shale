@@ -53,7 +53,7 @@ impl Fx {
         std::fs::write(dir.join("Player.md"), note).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.media.use_silent_output();
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         setup(&mut app, hl.ctx());
         app.open(Path::new("Player.md"), false);
         hl.frames(&mut app, 4);
@@ -165,11 +165,10 @@ fn the_reading_view_shows_a_player_and_the_button_plays_and_pauses() {
     fx.until("the sound runs", |a| a.media.position().is_some_and(|p| p > 0.1));
     fx.click_label("Pause");
     fx.label("Play");
-    // paused: the position stands still
+    // paused: the position stands still while frames go by (the sound keeps the time of the frames, so 10 frames would be half a second of it)
     fx.hl.frames(&mut fx.app, 3);
-    std::thread::sleep(Duration::from_millis(60));
     let p = fx.app.media.position().unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    fx.hl.frames(&mut fx.app, 10);
     assert!((fx.app.media.position().unwrap() - p).abs() < 0.001, "no progress while paused");
 }
 
@@ -255,10 +254,13 @@ fn the_extension_decides_in_any_case_and_a_link_without_the_bang_is_no_player() 
 fn without_a_cover_a_tile_shows_the_file_name() {
     let mut fx = Fx::new("tile", "![[tone.wav]]\n\n![[tone-cover.flac]]\n", &["tone.wav", "tone-cover.flac"]);
     fx.reading(true);
-    std::thread::sleep(Duration::from_millis(300));
-    fx.hl.frames(&mut fx.app, 3);
     // (the file list in the side panel names the files too: count only the note's column)
     let count = |fx: &Fx, name: &str| fx.hl.text.iter().filter(|(t, p)| t == name && p.x > 300.0).count();
+    // the cover is read on a thread: frames until it is known (the tile of its file shows no name any more), not a fixed wait
+    crate::ui_test_support::poll_until("the cover of tone-cover.flac is known", || {
+        fx.hl.frame(&mut fx.app, vec![]);
+        count(&fx, "tone-cover.flac") == 1
+    });
     assert_eq!(count(&fx, "tone.wav"), 2, "the name in the title and on the neutral tile");
     assert_eq!(count(&fx, "tone-cover.flac"), 1, "with a cover only in the title");
 }
@@ -310,6 +312,8 @@ fn space_toggles_while_the_player_has_the_keyboard() {
 #[test]
 fn in_the_editor_the_player_is_worked_with_the_mouse_and_the_keyboard_stays_with_the_text() {
     let mut fx = Fx::new("editor-keeps-keys", NOTE, &["tone-cover.mp3"]);
+    // Leave room between the seek and the end of the one-second clip for the drag and typing.
+    fx.hl.set_frame_interval(Duration::from_millis(10));
     fx.reading(false);
     fx.app.cfg.live_preview = true;
     fx.hl.frames(&mut fx.app, 3);
@@ -344,8 +348,6 @@ fn in_the_editor_the_player_is_worked_with_the_mouse_and_the_keyboard_stays_with
     fx.hl.frames(&mut fx.app, 2);
     assert!(fx.hl.ctx().memory(|m| m.has_focus(id)), "a click on the seek bar leaves the keyboard with the text");
     typed(&mut fx, "Y");
-    // (the sound is a second long and its silent output runs on the clock: the drag goes back to the
-    // start and the player is paused at once, so that a slow machine does not play it to its end)
     let path = Headless::steps(Pos2::new(bar.left() + bar.width() * 0.8, bar.center().y), Pos2::new(bar.left() + bar.width() * 0.2, bar.center().y), 5);
     fx.hl.press_and_move(&mut fx.app, Pos2::new(bar.left() + bar.width() * 0.8, bar.center().y), &path);
     fx.hl.release(&mut fx.app, Pos2::new(bar.left() + bar.width() * 0.2, bar.center().y));
@@ -462,12 +464,15 @@ fn closing_the_tab_stops_the_sound_and_so_does_switching_the_vault() {
 fn the_state_stays_when_the_view_switches_and_the_window_repaints_only_while_playing() {
     let mut fx = Fx::new("state", NOTE, &["tone-cover.mp3"]);
     fx.reading(true);
-    // idle: no repaint is asked for (the cover has been read by now)
-    std::thread::sleep(Duration::from_millis(300));
+    // idle: no repaint is asked for once the cover is read and the window's background jobs are done (waited for, not slept, DEV-130)
+    let song = fx.dir.join("tone-cover.mp3");
+    fx.until("the cover is read", |a| a.media.thumbnail_size(&song).is_some());
+    fx.hl.settle(&mut fx.app);
     fx.hl.frames(&mut fx.app, 3);
     let delay = |out: &egui::FullOutput| out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap();
     let out = fx.hl.frame(&mut fx.app, vec![]);
     assert!(delay(&out) > Duration::from_secs(1), "idle: {:?}", delay(&out));
+    fx.hl.set_frame_interval(Duration::from_millis(10));
     fx.play();
     let out = fx.hl.frame(&mut fx.app, vec![]);
     assert!(delay(&out) <= Duration::from_millis(100), "playing: {:?}", delay(&out));
@@ -475,7 +480,7 @@ fn the_state_stays_when_the_view_switches_and_the_window_repaints_only_while_pla
     // editor, preview and reading view show the same state
     for (reading, preview) in [(false, false), (false, true), (true, true)] {
         fx.app.cfg.live_preview = preview;
-        fx.reading(reading);
+        fx.show(reading);
         fx.label("Pause");
         assert!(fx.app.media.position().unwrap() > 0.1, "the position goes on in every view");
     }

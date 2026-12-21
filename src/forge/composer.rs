@@ -100,7 +100,7 @@ pub enum Phase {
         since: i64,
         why: String,
         lookup: Option<u64>,
-        found: Option<Lookup>,
+        found: Option<Box<Lookup>>,
     },
 }
 
@@ -225,6 +225,8 @@ pub struct Composer {
     resumed: std::collections::HashSet<String>,
     /// When an item whose saved writes could not be read is tried again.
     resume_retry: HashMap<String, Instant>,
+    /// Accounts the person removed whose settings are not known to be in the file yet (FRG-010, #1551): their boxes and drafts are kept, but not shown, not sent and not counted.
+    leaving: Vec<String>,
     /// Accounts whose drafts could not be removed with them (told once), and when the removal is tried again.
     unremoved: Vec<String>,
     removal_retry: Option<Instant>,
@@ -236,8 +238,12 @@ impl Composer {
         Composer { store, ..Composer::default() }
     }
 
-    /// The box for `template` of `account`, made (and its draft read from the file) when it is not there; its key. None when the window holds too many boxes.
+    /// The box for `template` of `account`, made (and its draft read from the file) when it is not there; its key. None when the window holds too many boxes, and for an account
+    /// that is on its way out ([`Composer::note_removal`]).
     pub fn open(&mut self, account: &str, template: Act) -> Option<String> {
+        if self.is_leaving(account) {
+            return None;
+        }
         let key = drafts::key_of(account, &template);
         if self.entries.contains_key(&key) {
             return Some(key);
@@ -274,6 +280,9 @@ impl Composer {
 
     /// Brings back the writes of this item that the file holds (a reaction, a close or a labels change whose answer was not known when Shale ended), once.
     pub fn resume_item(&mut self, account: &str, repo: &str, kind: ItemKind, number: u64) {
+        if self.is_leaving(account) {
+            return;
+        }
         let id = format!("{account}|{repo}|{}|{number}", kind.key_word());
         let now = crate::scheduler::now();
         if self.resumed.contains(&id) || self.resume_retry.get(&id).is_some_and(|t| now < *t) {
@@ -357,6 +366,9 @@ impl Composer {
 
     /// What a click asked: the command to give the source, if the click was the one that sends or looks.
     pub fn apply(&mut self, key: &str, intent: Intent, env: &Env) -> Option<ForgeCommand> {
+        if self.entries.get(key).is_some_and(|e| self.is_leaving(&e.account)) {
+            return None;
+        }
         match intent {
             Intent::Preview => self.preview(key, env),
             Intent::Send | Intent::Confirm => return self.send(key, env),
@@ -388,7 +400,7 @@ impl Composer {
             build::act_of(&e.template, &e.fields)
         };
         if let Some(why) = build::problem(&act) {
-            e.notice = Some(tr(why));
+            e.notice = Some(why);
             return;
         }
         e.notice = None;
@@ -411,6 +423,9 @@ impl Composer {
     /// that finds no preview (a second click, a key repeat) does nothing.
     pub fn send(&mut self, key: &str, env: &Env) -> Option<ForgeCommand> {
         let ready = self.store.ready();
+        if self.entries.get(key).is_some_and(|e| self.is_leaving(&e.account)) {
+            return None;
+        }
         let e = self.entries.get_mut(key)?;
         if let Some(why) = &e.locked {
             e.notice = Some(tr_args("forge-not-sent", &[("why", why.as_str())]));
@@ -541,13 +556,13 @@ impl Composer {
             Lookup::Found(done) => Some(Applied { account, act: act.clone(), done: done.clone() }),
             _ => None,
         };
-        *found = Some(result);
+        *found = Some(Box::new(result));
         applied
     }
 
     /// "It is there, clear the draft": the person says so after a look found it.
     fn clear_found(&mut self, key: &str) {
-        let found = self.entries.get(key).is_some_and(|e| matches!(e.phase, Phase::Unsure { found: Some(Lookup::Found(_)), .. }));
+        let found = self.entries.get(key).is_some_and(|e| matches!(&e.phase, Phase::Unsure { found: Some(l), .. } if matches!(**l, Lookup::Found(_))));
         if found {
             self.discard(key);
         }
@@ -582,7 +597,7 @@ impl Composer {
     fn send_again(&mut self, key: &str, env: &Env) {
         let Some(e) = self.entries.get(key) else { return };
         let Phase::Unsure { act, since, found, lookup: None, .. } = &e.phase else { return };
-        let first = (!matches!(found, Some(Lookup::Found(_)))).then_some(*since);
+        let first = (!matches!(found.as_deref(), Some(Lookup::Found(_)))).then_some(*since);
         let (act, quick, account) = (act.clone(), e.form.is_quick(), e.account.clone());
         let result = if quick { self.store.remove(key) } else { self.store.put(Draft { key: key.to_string(), account, act: act.clone(), sending_since: None, first_press: first, updated: env.now }) };
         let Some(e) = self.entries.get_mut(key) else { return };
@@ -623,10 +638,14 @@ impl Composer {
     }
 
     /// The typed texts that are not in the file of drafts (call it after [`Composer::flush_all`]: those whose write failed), each an [`Unsaved`]: for the recovery
-    /// folder at the end, and for whoever asks whether a text would be lost (FRG-187). Never a text of a write that left: its draft was saved with its mark before.
+    /// folder at the end, and for whoever asks whether a text would be lost (FRG-187). Never a text of a write that left: its draft was saved with its mark before; nor one
+    /// of an account the person removed (they were told that its texts go).
     pub fn unsaved(&self) -> Vec<Unsaved> {
-        let mut entries: Vec<&Entry> =
-            self.entries.values().filter(|e| e.dirty.is_some() && e.locked.is_none() && e.form.has_text() && matches!(e.phase, Phase::Editing | Phase::Preview { .. }) && !build::blank(e.form, &e.fields)).collect();
+        let mut entries: Vec<&Entry> = self
+            .entries
+            .values()
+            .filter(|e| !self.is_leaving(&e.account) && e.dirty.is_some() && e.locked.is_none() && e.form.has_text() && matches!(e.phase, Phase::Editing | Phase::Preview { .. }) && !build::blank(e.form, &e.fields))
+            .collect();
         entries.sort_by(|a, b| a.key.cmp(&b.key));
         entries
             .into_iter()
@@ -639,7 +658,7 @@ impl Composer {
 
     /// Whether a draft waits for its write (the window looks again soon).
     pub fn waiting(&self) -> bool {
-        self.entries.values().any(|e| e.dirty.is_some())
+        self.entries.values().any(|e| e.dirty.is_some() && !self.is_leaving(&e.account))
     }
 
     fn save(&mut self, key: &str, unix: i64) {
@@ -673,9 +692,42 @@ impl Composer {
         self.store.of_account(account).map(|d| d.len())
     }
 
-    /// The account is removed: its drafts and boxes go. How many drafts there were, or why they could not be removed: then they stay in the file, the account's removal is
+    /// Whether the person removed `account` and the settings file is not known to hold the settings without it yet.
+    pub fn is_leaving(&self, account: &str) -> bool {
+        self.leaving.iter().any(|a| a == account)
+    }
+
+    /// The person removed `account` from the settings in memory (FRG-010, #1551): nothing is deleted. What was typed and waits for its write is written now, so that nothing is
+    /// missing when the account comes back; until then its texts are not shown, not sent and not counted as unsent.
+    pub fn note_removal(&mut self, account: &str, unix: i64) {
+        let due: Vec<String> = self.entries.values().filter(|e| e.account == account && e.dirty.is_some()).map(|e| e.key.clone()).collect();
+        for key in due {
+            self.save(&key, unix);
+        }
+        if self.new_open.as_ref().is_some_and(|(a, _, _)| a == account) {
+            self.new_open = None;
+        }
+        if !self.is_leaving(account) {
+            self.leaving.push(account.to_string());
+        }
+    }
+
+    /// Accounts that the settings have (again) (`has`) keep their texts: the note of their removal goes, and so does a deletion that failed and waits for its next try.
+    pub fn accounts_back(&mut self, has: impl Fn(&str) -> bool) {
+        self.leaving.retain(|a| !has(a));
+        self.unremoved.retain(|a| !has(a));
+    }
+
+    /// The settings file holds the settings now: the drafts and boxes of the accounts that were removed and that the settings do not have (`has`) go, the others keep theirs. Why
+    /// drafts could not be removed, for each account with that trouble.
+    pub fn settle_removals(&mut self, has: impl Fn(&str) -> bool) -> Vec<String> {
+        self.accounts_back(has);
+        std::mem::take(&mut self.leaving).iter().filter_map(|a| self.drop_account(a).err()).collect()
+    }
+
+    /// The account is gone from the settings file: its drafts and boxes go. How many drafts there were, or why they could not be removed: then they stay in the file, the account's removal is
     /// remembered and tried again after a while ([`Composer::tick`]), and the caller tells the person.
-    pub fn drop_account(&mut self, account: &str) -> Result<usize, String> {
+    fn drop_account(&mut self, account: &str) -> Result<usize, String> {
         self.entries.retain(|_, e| e.account != account);
         self.sends.retain(|_, k| self.entries.contains_key(k));
         self.resumed.retain(|k| !k.starts_with(&format!("{account}|")));
@@ -708,7 +760,7 @@ impl Composer {
             } else if let Phase::Unsure { lookup, found, .. } = &mut e.phase {
                 if *lookup == Some(send) {
                     *lookup = None;
-                    *found = Some(Lookup::Failed(why.to_string()));
+                    *found = Some(Box::new(Lookup::Failed(why.to_string())));
                 }
             }
         }

@@ -16,7 +16,7 @@ pub(super) const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
 pub(super) const SECRET: &str = "The password is hunter2";
 
-fn head() -> &'static str {
+pub(super) fn head() -> &'static str {
     "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
 }
 
@@ -30,7 +30,7 @@ pub(super) fn secret_note() -> String {
 }
 
 pub(super) fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()], blocks_of: None, blocks: vec![], answered: 0 }
+    Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }
 }
 
 /// Every object of the repository (also those no ref reaches) as text.
@@ -118,16 +118,16 @@ fn the_queue_of_deletions_is_kept_on_the_device_without_the_text_and_batched() {
     assert_eq!((pending(&dir), last_run(&dir)), (vec![other], 1_800_000_000));
 }
 
-struct Devices {
-    env: Env,
-    remote: PathBuf,
-    a: PathBuf,
-    b: PathBuf,
+pub(super) struct Devices {
+    pub(super) env: Env,
+    pub(super) remote: PathBuf,
+    pub(super) a: PathBuf,
+    pub(super) b: PathBuf,
 }
 
 /// Device a archived the secret and synced it; b has it; a deleted it (the file and the text) and synced that too:
 /// the remote's history holds the text.
-fn devices(tag: &str) -> Devices {
+pub(super) fn devices(tag: &str) -> Devices {
     let env = Env::new(tag);
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
@@ -145,7 +145,7 @@ fn devices(tag: &str) -> Devices {
     d
 }
 
-fn a_repo(d: &Devices) -> history::Repo {
+pub(super) fn a_repo(d: &Devices) -> history::Repo {
     history::locate(&d.env.git, &d.a, &d.env.folder("data/history")).unwrap()
 }
 
@@ -222,6 +222,23 @@ fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text()
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n", "b's work is not lost");
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
     assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
+}
+
+// spec: PPL-008, CHAT-449
+#[test]
+fn ppl_008_taking_in_a_rewritten_history_commits_no_cache_of_the_person_colours_and_keeps_the_file() {
+    use crate::people::colour::auto::{load, save_choice, Assigned};
+    let d = devices("purge-adopt-colours");
+    let repo = a_repo(&d);
+    let of_b = Assigned { people: [("Adressbuch/Anna Berg.md".to_string(), 3)].into() };
+    save_choice(&d.b, &of_b);
+    write(&d.b, "Own.md", "b's own note\n");
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    d.env.sync(&d.b);
+    assert!(files(&d.env, &d.remote, "main").contains(&"Own.md".to_string()), "b's work arrived");
+    assert!(!objects(&d.env, &d.b).contains("Anna Berg") && !objects(&d.env, &d.remote).contains("Anna Berg"), "no object holds the name");
+    assert_eq!(load(&d.b), of_b);
 }
 
 // spec: CHAT-449, SYNC-120
@@ -438,7 +455,7 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before);
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before);
     assert!(!d.a.join(MARKER).exists() && d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
-    assert!(!recover(&repo).unwrap(), "nothing more to roll back");
+    assert!(!recover(&repo, &TreeLock::default()).unwrap(), "nothing more to roll back");
     // the deletion is still queued: the person is asked again before any push
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
 }
@@ -486,11 +503,11 @@ fn the_roll_back_of_an_interrupted_rewrite_leaves_a_commit_made_since_on_the_bra
     d.env.git(&d.a, &["add", "-A"]);
     d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "a newer snapshot"]);
     // the line to undo: the `left_by_us` test in `purge::recover` (without it the branch goes back over the newer commit)
-    assert!(recover(&repo).unwrap());
+    assert!(recover(&repo, &TreeLock::default()).unwrap());
     let log = d.env.git(&d.a, &["log", "--format=%s", "main"]);
     assert!(log.contains("a newer snapshot"), "the commit made since is still on the branch: {log}");
     assert_eq!(read(&d.a, "Newer.md"), "written after the crash\n");
-    assert!(!recover(&repo).unwrap(), "the note of the rewrite is gone");
+    assert!(!recover(&repo, &TreeLock::default()).unwrap(), "the note of the rewrite is gone");
 }
 
 // spec: SEC-032
@@ -501,9 +518,12 @@ fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_tr
     }
     let outside = Path::new("a").join("b").join("..").join("c.md").to_string_lossy().into_owned();
     let absolute = std::env::temp_dir().join("x.md").to_string_lossy().into_owned();
-    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "a\\b.md", "x.txt", ".git/config.md", ".shale/rewrites.md", "a\nb.md"] {
+    for bad in ["", "../x.md", "a/../x.md", outside.as_str(), absolute.as_str(), "x.txt", ".git/config.md", ".shale/rewrites.md", "a\0b.md", "a//b.md", "/a.md", "./a.md"] {
         assert!(note_path(bad).is_none(), "{bad:?}");
     }
+    // the rule of CHAT-563 (the check is made on the bytes): a line break is a name like any other, a backslash is one except where it is a separator
+    assert!(note_path("a\nb.md").is_some() && note_path("a\rb.md").is_some() && note_path("q\"x.md").is_some());
+    assert_eq!(note_path("a\\b.md").is_some(), cfg!(not(windows)));
     for ok in [PIC, ".trash/2026-11-28/z_media/a.png"] {
         assert!(file_path(ok, &crate::media::MediaFolder::default(), "addons").is_some(), "{ok}");
     }
@@ -543,6 +563,7 @@ fn a_redaction_of_paths_outside_the_allowed_folders_changes_nothing_in_the_vault
         blocks_of: None,
         blocks: vec![],
         answered: 0,
+        block_ids: vec![],
     };
     scrub_tree(&vault, std::slice::from_ref(&hostile)).unwrap();
     assert_eq!(fs::read_to_string(&beside).unwrap(), secret_note());
@@ -561,7 +582,7 @@ fn a_redaction_does_not_follow_a_link_out_of_the_vault() {
     fs::write(outside.join("a.png"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside, vault.join("z_media").join("2026")).unwrap();
     std::os::unix::fs::symlink(outside.join("a.png"), vault.join("z_media").join("b.png")).unwrap();
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(outside.join("a.png").exists());
 }
@@ -601,7 +622,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     fs::write(vault.join(file), "png").unwrap();
     fs::write(vault.join("addons/Chat/data/2026/12/Day files/keep.png"), "png").unwrap();
     assert_eq!(addons_of(&vault), "addons");
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join(file).exists() && vault.join("addons/Chat/data/2026/12/Day files/keep.png").exists());
     // another addons folder from the vault's settings
@@ -610,7 +631,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     assert_eq!(addons_of(&vault), "Quellen");
     fs::create_dir_all(vault.join("Quellen/Chat/data")).unwrap();
     fs::write(vault.join("Quellen/Chat/data/b.png"), "png").unwrap();
-    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()], blocks_of: None, blocks: vec![], answered: 0 };
+    let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
     scrub_tree(&vault, &[r]).unwrap();
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }
@@ -709,12 +730,12 @@ fn before_the_purge(tag: &str) -> (Devices, history::Repo, Seen) {
 }
 
 fn after_recover(d: &Devices, repo: &history::Repo, seen: &Seen, tip_expected: &str, what: &str) {
-    assert!(recover(repo).unwrap(), "{what}: there was a note");
+    assert!(recover(repo, &TreeLock::default()).unwrap(), "{what}: there was a note");
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), tip_expected, "{what}: the branch tip");
     assert_eq!(read(&d.a, "Keep.md"), seen.keep, "{what}: the person's file");
     assert_eq!(d.env.git(&d.a, &["stash", "list"]).lines().count(), seen.stashes, "{what}: the stash");
     assert!(!d.a.join(".git").join("shale-purge-recovery.json").exists(), "{what}: the note is gone");
-    assert!(!recover(repo).unwrap(), "{what}: nothing more to do");
+    assert!(!recover(repo, &TreeLock::default()).unwrap(), "{what}: nothing more to do");
 }
 
 // spec: SYNC-128, CHAT-448

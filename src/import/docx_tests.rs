@@ -437,7 +437,7 @@ fn names_below(dir: &Path) -> Vec<String> {
     v
 }
 
-// spec: SYNC-148, IMP-038
+// spec: SYNC-151, IMP-038
 #[cfg(unix)]
 #[test]
 fn sync_148_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_folder_out_under_the_lock() {
@@ -474,7 +474,7 @@ fn sync_148_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
     assert_eq!(names_below(&root.join("Word")), vec!["import_docx_My-Report", "import_docx_My-Report-2"]);
 }
 
-// spec: SYNC-148, IMP-035
+// spec: SYNC-151, IMP-035
 #[cfg(unix)]
 #[test]
 fn sync_148_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {

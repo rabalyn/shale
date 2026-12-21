@@ -98,6 +98,7 @@ pub struct RunMark {
 /// What a mark is: where it is, what it holds and whether the file is there.
 struct Held {
     path: PathBuf,
+    #[cfg(any(windows, test))]
     bytes: Vec<u8>,
     on_disk: bool,
 }
@@ -147,6 +148,7 @@ impl RunMark {
     }
 
     /// The end of the session was cancelled and the program goes on: the mark is written again, as it was.
+    #[cfg(any(windows, test))]
     pub fn restore(&mut self) {
         if let Some(held) = self.held.as_mut().filter(|h| !h.on_disk) {
             if fsutil::write_atomic_private(&held.path, &held.bytes).is_ok() {
@@ -188,7 +190,16 @@ fn start_in(folder: &Path, boot_now: &str, started: u64, version: &str, reports:
         Ok(bytes)
     });
     match written {
-        Ok(bytes) => Ok(Held { path: mark_path, bytes, on_disk: true }),
+        Ok(bytes) => {
+            #[cfg(not(any(windows, test)))]
+            drop(bytes);
+            Ok(Held {
+                path: mark_path,
+                #[cfg(any(windows, test))]
+                bytes,
+                on_disk: true,
+            })
+        }
         Err(e) => {
             let _ = std::fs::remove_file(&mark_path);
             Err(e)
@@ -239,6 +250,7 @@ pub fn settle() {
 }
 
 /// The end of the session was cancelled ([`RunMark::restore`]).
+#[cfg(windows)]
 pub fn restore() {
     process().restore();
 }

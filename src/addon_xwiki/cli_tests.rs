@@ -117,3 +117,16 @@ fn ext_133_the_alias_is_the_manifests_and_a_word_that_is_no_alias_or_a_sink_that
     let f = run(&off, &["publish", "xwiki"]).unwrap_err();
     assert!(f.message.contains("off for this vault"), "{}", f.message);
 }
+
+// spec: XWIKI-183, XWIKI-185
+#[test]
+fn xwiki_185_the_command_line_has_no_option_that_overwrites_forces_or_marks() {
+    for flag in ["--overwrite", "--force", "--mark", "--yes", "--confirm"] {
+        for command in [&["publish", "xwiki"][..], &["push", "xwiki/push"][..]] {
+            let mut args: Vec<String> = command.iter().map(|s| s.to_string()).collect();
+            args.push(flag.to_string());
+            let Parsed::Usage(u) = parse(&args) else { panic!("{args:?} is no usage error") };
+            assert_eq!(u.message, format!("unknown option {flag}"), "{args:?}");
+        }
+    }
+}

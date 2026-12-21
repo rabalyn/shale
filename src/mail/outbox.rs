@@ -563,6 +563,7 @@ impl Outbox {
     }
 
     /// The drafts of one account, or of all (newest first). A damaged JSON is skipped; its files stay on disk.
+    #[cfg(test)]
     pub fn list_drafts(&self, account: Option<&str>) -> Vec<DraftInfo> {
         self.drafts_listing(account).found
     }
@@ -1275,7 +1276,7 @@ pub mod tests {
         assert_eq!(files(&root).len(), before * 2);
     }
 
-    // spec: MAIL-132
+    // spec: MAIL-254, MAIL-132
     #[test]
     fn queueing_writes_the_exact_bytes_and_the_state_machine_allows_only_its_transitions() {
         let root = temp("states");

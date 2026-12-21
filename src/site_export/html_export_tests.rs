@@ -147,7 +147,7 @@ fn site_103_a_comment_that_is_never_closed_is_said_once_and_a_note_with_comments
     assert_eq!(said.iter().filter(|w| w.contains("<!--") && w.contains("line 3")).count(), 1, "{said:?}");
     assert_eq!(said.iter().filter(|w| w.contains("<svg> in line 7 ")).count(), 1, "{said:?}");
     let b = body(&page(&e, "n.md"));
-    assert!(b.contains("&lt;!-- open\n\nafter") && !b.contains("private"), "{b}");
+    assert!(b.contains("&lt;!&#45;&#45; open\n\nafter") && !b.contains("private"), "{b}");
 }
 
 // spec: SITE-103
@@ -182,6 +182,8 @@ fn site_104_a_dollar_in_an_html_block_is_not_escaped_and_one_in_a_paragraph_is()
 // spec: SITE-104
 #[test]
 fn site_104_a_diagram_in_an_html_block_is_a_picture_tag_and_in_a_paragraph_a_markdown_picture() {
+    // (a test program cannot start the helper that draws a diagram: it is drawn in this process)
+    let _in_process = crate::mermaid::export::InProcess::on();
     let note = "<div>\n```mermaid\nflowchart TD\n  A --> B\n```\n</div>\n\n```mermaid\nflowchart TD\n  C --> D\n```\n";
     let e = vault("s104e", &[("N.md", note)]).export();
     let b = body(&page(&e, "n.md"));
@@ -192,15 +194,17 @@ fn site_104_a_diagram_in_an_html_block_is_a_picture_tag_and_in_a_paragraph_a_mar
     assert!(b.starts_with("<div>\n{{< shale-html \"") && b.contains("\" >}}\n</div>\n"), "{b}");
 }
 
-// spec: SITE-103
+// spec: SITE-103, EDIT-188
 #[test]
 fn site_103_html_in_a_note_that_is_closed_is_written_as_it_was() {
     let note =
         "<div align=\"center\">\nCentred **text**\n</div>\n\n<details>\n<summary>S</summary>\n\nInside *em*\n\n</details>\n\n<script>var x = 1;</script>\n\n<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video src=\"v.mp4\"></video>\n";
     let e = vault("s103f", &[("N.md", note)]).export();
     let b = body(&page(&e, "n.md"));
-    for kept in ["<div align=\"center\">\n\nCentred **text**\n\n</div>", "<details>\n<summary>S</summary>\n\nInside *em*\n\n</details>", "<script>var x = 1;</script>", "<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video></video>"] {
+    for kept in ["<div align=\"center\">\n\nCentred **text**\n\n</div>", "<script>var x = 1;</script>", "<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video></video>"] {
         assert!(b.contains(kept), "{kept} is changed: {b}");
     }
+    // a `<details>` block is printed open by every export, the site too, its title a bold line (EDIT-188)
+    assert!(b.contains("**S**") && b.contains("Inside *em*") && !b.contains("<details>") && !b.contains("<summary>"), "{b}");
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);
 }

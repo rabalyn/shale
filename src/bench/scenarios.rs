@@ -62,17 +62,68 @@ pub struct Scale {
     pub leak_frames: usize,
     /// notes in the recovery folder
     pub recovery_notes: usize,
+    /// the purge of deleted chat messages (CHAT-573): the size of the large chat note (MB) and how many versions of it the history holds, and how many commits the long history has
+    pub purge_mb: usize,
+    pub purge_versions: usize,
+    pub purge_commits: usize,
     /// at most this many iterations of any scenario
     pub max_iters: usize,
 }
 
 impl Scale {
-    pub const FULL: Scale =
-        Scale { vault: Sizes::STANDARD, mail: 20_000, events: 5_000, posts: 3_000, docx_files: 3, docx_kb: 1_500, lfs_files: 6, lfs_kb: 4_096, drawing: 2_000, leak_frames: 1_000, recovery_notes: 300, max_iters: usize::MAX };
-    pub const QUICK: Scale = Scale { vault: Sizes { small: 60, large: 600 }, mail: 1_500, events: 400, posts: 300, docx_files: 1, docx_kb: 200, lfs_files: 2, lfs_kb: 512, drawing: 300, leak_frames: 200, recovery_notes: 40, max_iters: 5 };
+    pub const FULL: Scale = Scale {
+        vault: Sizes::STANDARD,
+        mail: 20_000,
+        events: 5_000,
+        posts: 3_000,
+        docx_files: 3,
+        docx_kb: 1_500,
+        lfs_files: 6,
+        lfs_kb: 4_096,
+        drawing: 2_000,
+        leak_frames: 1_000,
+        recovery_notes: 300,
+        purge_mb: 20,
+        purge_versions: 10,
+        purge_commits: 3_000,
+        max_iters: usize::MAX,
+    };
+    pub const QUICK: Scale = Scale {
+        vault: Sizes { small: 60, large: 600 },
+        mail: 1_500,
+        events: 400,
+        posts: 300,
+        docx_files: 1,
+        docx_kb: 200,
+        lfs_files: 2,
+        lfs_kb: 512,
+        drawing: 300,
+        leak_frames: 200,
+        recovery_notes: 40,
+        purge_mb: 4,
+        purge_versions: 6,
+        purge_commits: 600,
+        max_iters: 5,
+    };
     /// for the tests of the harness itself
     #[cfg(test)]
-    pub const TINY: Scale = Scale { vault: Sizes { small: 12, large: 30 }, mail: 60, events: 30, posts: 20, docx_files: 1, docx_kb: 20, lfs_files: 1, lfs_kb: 64, drawing: 30, leak_frames: 8, recovery_notes: 5, max_iters: 2 };
+    pub const TINY: Scale = Scale {
+        vault: Sizes { small: 12, large: 30 },
+        mail: 60,
+        events: 30,
+        posts: 20,
+        docx_files: 1,
+        docx_kb: 20,
+        lfs_files: 1,
+        lfs_kb: 64,
+        drawing: 30,
+        leak_frames: 8,
+        recovery_notes: 5,
+        purge_mb: 1,
+        purge_versions: 3,
+        purge_commits: 30,
+        max_iters: 2,
+    };
 
     pub fn of(p: Profile) -> Scale {
         if p == Profile::Quick {
@@ -619,6 +670,7 @@ pub fn all() -> Vec<Scenario> {
     v.extend(super::scen_features::list());
     v.extend(super::scen_data::list());
     v.extend(super::scen_io::list());
+    v.extend(super::scen_purge::list());
     v.extend(super::worst::list());
     v
 }

@@ -8,7 +8,7 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 # Lists and lines
 
 - **Enter** continues a list (also numbered lists and to-dos `- [ ]`), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
-- **Tab / Shift+Tab** indent list items, or change heading levels.
+- **Tab / Shift+Tab** indent list items, or change heading levels. In a numbered list the items below are renumbered.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
   a wrapped line keeps one number.
@@ -128,7 +128,7 @@ list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a 
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
 the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
-is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by �, and the paste says so once.
+is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by the replacement character (U+FFFD), and the paste says so once.
 
 ### Completing properties
 

@@ -73,7 +73,14 @@ fn ext_159_an_html_comment_that_looks_like_a_marker_of_shale_is_a_comment_here_c
         let g = gate(&closed).unwrap_or_else(|e| panic!("{w}: {e}"));
         assert_eq!(g.text, "a  b\n", "{w}");
         assert_eq!(gate(&format!("a <!-- {w}\nSECRET -->\nb\n")).unwrap().text, "a \n\nb\n", "{w}");
-        assert_eq!(gate(&format!("<!--{w} SECRET-->\nb\n")).unwrap().text, "\nb\n", "{w}: no blank needed after the sign");
+        let first = format!("<!--{w} SECRET-->\nb\n");
+        if crate::own::output::is_marker_line(first.lines().next().unwrap_or_default()) {
+            // first on its line, `<!--shale: mine …-->` is an opening marker of a version in any spacing and tail (OWN-020), here without its partner: refused, nothing is sent
+            let why = gate(&first).unwrap_err();
+            assert!(why.contains("without its partner") && !why.contains("SECRET"), "{w}: {why}");
+        } else {
+            assert_eq!(gate(&first).unwrap().text, "\nb\n", "{w}: no blank needed after the sign");
+        }
         for open in [format!("a <!-- {w} SECRET\n"), format!("a <!-- {w}\nSECRET\nmore\n")] {
             let why = gate(&open).unwrap_err();
             assert!(why.contains("never closed") && !why.contains("SECRET"), "{w}: {why}");

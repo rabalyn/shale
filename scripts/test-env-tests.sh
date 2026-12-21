@@ -1055,7 +1055,7 @@ if command -v flock >/dev/null 2>&1; then
   lt_check "dev_011: a running Matrix suite holds the lock and says who" 'grep -Eq "^pid [0-9]+ since [0-9-]+ [0-9:]+ in " "$SHALE_MATRIX_ENV_LOCK_FILE.who" && ! flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true'
   kill -TERM "$RUNPID"
   wait "$RUNPID" 2>/dev/null
-  sleep 0.3
+  # no waiting for the lock here (DEV-130): `run` ends its jobs before it exits, so the lock is free the moment `run` is gone
   lt_check "dev_011: an interrupted Matrix run frees the lock and removes its note" \
     'flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
 

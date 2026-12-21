@@ -33,5 +33,5 @@ pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Canno
     let media_dir = crate::media::MediaFolder::load(root).rel_dir(date);
     let (body, _images) = render_body(root, &clip, &media_dir)?;
     // a NUL of the page becomes U+FFFD: the paste is a note's text (#1487)
-    Ok(crate::vault::replace_nul(body.trim()).into_owned())
+    Ok(crate::remote_text::replace_nul(body.trim()).into_owned())
 }

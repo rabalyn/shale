@@ -178,6 +178,7 @@ fn work() {
         if sh.on {
             sh.raws = raws;
             index::install(Some(Arc::new(snapshot)));
+            crate::search_sources::late_hits_arrived();
         }
     }
 }
@@ -213,13 +214,21 @@ pub fn sync_state(on: bool, accounts: &[AccountEntry]) {
             sh.accounts = accounts.to_vec();
         }
         let turned_on = on && !sh.on;
+        let turned_off = !on && sh.on;
         sh.on = on;
+        if changed_accounts || turned_off {
+            search_closed();
+        }
         if !on {
-            if sh.raws.is_empty() && !changed_accounts && !turned_on {
+            if !changed_accounts && !turned_off {
+                return;
+            }
+            if sh.raws.is_empty() && index::current().is_none() {
                 return;
             }
             sh.raws = Arc::default();
             index::install(None);
+            crate::search_sources::late_hits_arrived();
             return;
         }
         // a snapshot is made again for new accounts, and when the add-on comes on the index is always read again: batches that came while it was off were not decoded
@@ -322,11 +331,6 @@ impl AddonSearch for ForgeSearch {
     /// changes what is asked of the server: the views that are drawn say it ([`remote_drive`]), whoever runs a search for whatever list (FRG-202).
     fn run_chosen(&self, text: &str, limit: usize, chosen: bool) -> Vec<Hit> {
         let Some(snap) = index::current() else { return Vec::new() };
-        if chosen {
-            lock(remote()).typed(text, crate::scheduler::now());
-        } else {
-            lock(remote()).cancel();
-        }
         let mut hits: Vec<Hit> = search::local(&snap, text, limit)
             .into_iter()
             .map(|f| {
@@ -339,7 +343,7 @@ impl AddonSearch for ForgeSearch {
         let room = limit.saturating_sub(hits.len());
         let remote_rows: Vec<RemoteRow> = if chosen { lock(remote()).rows_for(text).to_vec() } else { Vec::new() };
         let known = |row: &RemoteRow| snap.entries().iter().any(|e| e.account == row.account && e.repo == row.repo && e.thing == row.thing && e.id == row.item.id);
-        hits.extend(remote_rows.iter().filter(|row| !known(*row)).take(room).map(|row| {
+        hits.extend(remote_rows.iter().filter(|row| !known(row)).take(room).map(|row| {
             let line = Line { thing: row.thing, account: &row.account, repo: &row.repo, id: &row.item.id, state: row.item.state, author: &row.item.author };
             hit_of(self.group, &line, format!("{} {}", row_tag(row), row.item.title).trim().to_string())
         }));

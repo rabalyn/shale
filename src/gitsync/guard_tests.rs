@@ -816,3 +816,73 @@ fn sync_092_two_names_that_are_shown_alike_are_told_apart_by_their_bytes() {
     let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
     assert_eq!(files, vec![(other, blob, true)]);
 }
+
+/// A contact note that the vault cannot read (damaged UTF-8), in the address book of the tests.
+const DAMAGED_CONTACT: &[u8] = b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n";
+
+// spec: SYNC-102, #1544
+#[test]
+fn sync_102_a_contact_note_that_cannot_be_read_holds_the_files_that_nothing_else_holds_but_not_the_files_of_the_sync() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-contact-unread");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write_bytes(&v, "Adressbuch/Anna Schmidt.md", DAMAGED_CONTACT);
+    write(&v, "Note.md", "a note about nothing\n");
+    write(&v, "Docs/picture.png", "not really a picture");
+    write(&v, "Docs/list.csv", "name,mail\nBob,bob@example.org\n");
+    write(&v, ".gitattributes", "*.png binary\n");
+    write(&v, ".shale/settings.json", "{}\n");
+    // a hidden folder of the person is none of the sync's own files
+    write(&v, ".hidden/pic.png", "picture");
+    // the break: in `list_reason` take out the test `of_the_sync(p)` (or use `dotted(p)`: the picture in the hidden folder is let through), or in `findings` take out the `list_reason` step: the files of the sync are held, or the ordinary ones are let through
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let unread = || guard::Why::ContactUnread("Adressbuch/Anna Schmidt.md".into());
+    assert_eq!(
+        held(&r),
+        vec![
+            (".hidden/pic.png".to_string(), unread()),
+            ("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())),
+            ("Docs/list.csv".to_string(), guard::Why::Found(Kind::Email, 2)),
+            // a new file that is no note, with a private note that cannot be read, may be linked by it: that reason (#1487) comes before the unread list of contacts
+            ("Docs/picture.png".to_string(), guard::Why::LinkedUnknown("Adressbuch/Anna Schmidt.md".into())),
+            ("Note.md".to_string(), unread()),
+        ]
+    );
+    let words = unread().words();
+    assert!(words.contains("“Adressbuch/Anna Schmidt.md”") && words.contains("cannot be read") && words.contains("name or address"), "{words}");
+    // "push anyway" for all of them: the next sync pushes, and the file that this very approval writes (`.shale/push-checked.json`) is not held for ever
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
+    assert!(remote_files(&env, &remote).iter().any(|f| f == "Note.md") && remote_files(&env, &remote).iter().any(|f| f == guard::CHECKED), "{:?}", remote_files(&env, &remote));
+    // once the contact note can be read, nothing is held for it: a new ordinary note goes
+    write(&v, "Adressbuch/Anna Schmidt.md", "---\nname: Anna Schmidt\n---\nFriend\n");
+    write(&v, "Later.md", "another note about nothing\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!held(&r).iter().any(|(_, w)| matches!(w, guard::Why::ContactUnread(_))) && !r.blocked.iter().any(|f| f.path == "Later.md"), "{:?}", held(&r));
+}
+
+// spec: SYNC-102, #1544
+#[test]
+fn sync_102_a_list_of_contacts_that_was_cut_holds_an_ordinary_file_and_not_a_file_of_the_sync() {
+    use crate::personal_data::{Kind, KnownSource};
+    let env = Env::new("guard-contact-cut");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Adressbuch/Anna Schmidt.md", "---\nname: Anna Schmidt\n---\nFriend\n");
+    write(&v, "Note.md", "a note about nothing\n");
+    write(&v, "Docs/picture.png", "not really a picture");
+    write(&v, ".gitattributes", "*.png binary\n");
+    // (the list holds one phrase: the note of the contact has two)
+    let _limit = KnownSource::limit_on_this_thread(1);
+    // the break: in `list_reason` give the cut list no reason (the old `None` of `LazyKnown::get` is gone): the ordinary files go through
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let cut = guard::Why::Found(Kind::Unread, 0);
+    assert_eq!(held(&r), vec![("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())), ("Docs/picture.png".to_string(), cut.clone()), ("Note.md".to_string(), cut)]);
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
+}

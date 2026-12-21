@@ -43,8 +43,14 @@ fn settled(runs: &[Item]) -> CiBook {
     book
 }
 
+/// The commands a source was given, as the test reads them.
+type Commands = Arc<Mutex<Vec<ForgeCommand>>>;
+
+/// The updates the test hands in.
+type Updates = Arc<Mutex<Vec<ForgeUpdate>>>;
+
 /// A state with a source that never answers, the commands it was given, and the updates the test hands in.
-fn silent_state() -> (ForgeState, Arc<Mutex<Vec<ForgeCommand>>>, Arc<Mutex<Vec<ForgeUpdate>>>) {
+fn silent_state() -> (ForgeState, Commands, Updates) {
     let mut st = ForgeState::new();
     let log: Arc<Mutex<Vec<ForgeCommand>>> = Arc::default();
     let extra: Arc<Mutex<Vec<ForgeUpdate>>> = Arc::default();
@@ -70,7 +76,7 @@ fn frg_230_several_runs_of_one_sha_combine_failed_over_running_over_pending_over
     // the page of runs puts the runs of one commit together and leaves the others alone
     let book = settled(&[item("1", "aaaaaaa", Ci::Passed), item("2", "aaaaaaa", Ci::Running), item("3", "bbbbbbb", Ci::Passed), item("4", "", Ci::Failed)]);
     assert_eq!((book.state(&key("aaaaaaa")), book.state(&key("bbbbbbb")), book.state(&key("ccccccc"))), (Some(Ci::Running), Some(Ci::Passed), None), "a run with no sha names no commit");
-    assert!(book.from_runs(&key("aaaaaaa")) && !book.from_runs(&key("ccccccc")));
+    assert!(book.is_from_runs(&key("aaaaaaa")) && !book.is_from_runs(&key("ccccccc")));
 }
 
 // spec: FRG-230
@@ -338,7 +344,7 @@ fn run_list_key() -> ListKey {
 }
 
 fn list_update(key: &ListKey, items: Vec<Item>) -> ForgeUpdate {
-    ForgeUpdate::List { key: key.clone(), items, next_page: None, total: None, stale: false, fetched: 0 }
+    ForgeUpdate::List { key: key.clone(), items, next_page: None, total: None, approximate: false, stale: false, fetched: 0 }
 }
 
 fn lists_sent(log: &Arc<Mutex<Vec<ForgeCommand>>>) -> usize {

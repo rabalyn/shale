@@ -16,10 +16,19 @@ fn message(cause: Cause) -> Message {
 
 /// Every cause there is on this system.
 fn causes() -> Vec<Cause> {
-    let mut all = vec![Cause::Graphics, Cause::Other, Cause::Closed];
-    #[cfg(target_os = "linux")]
-    all.extend([Cause::NoDisplay, Cause::Connection, Cause::Keyboard(KeyboardLib::Core), Cause::Keyboard(KeyboardLib::X11)]);
-    all
+    Vec::from([
+        Cause::Graphics,
+        Cause::Other,
+        Cause::Closed,
+        #[cfg(target_os = "linux")]
+        Cause::NoDisplay,
+        #[cfg(target_os = "linux")]
+        Cause::Connection,
+        #[cfg(target_os = "linux")]
+        Cause::Keyboard(KeyboardLib::Core),
+        #[cfg(target_os = "linux")]
+        Cause::Keyboard(KeyboardLib::X11),
+    ])
 }
 
 // spec: BUILD-079

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tests scripts/test-lock.sh, the machine-wide test lock (spec FORGE-031, #829): the lock file, the .who line, waiting
-# with the holder named, release on exit and on TERM, the nested call, `probe`, `slots`. Uses a lock and a slot folder of
+# with the holder named, release on exit and on TERM, INT passed on to the command at its default disposition, the nested call, `probe`, `slots`. Uses a lock and a slot folder of
 # its own. Linux (flock).
 #   bash scripts/test-test-lock.sh
 set -u
@@ -43,6 +43,22 @@ sleep 1
 kill -TERM "$HOLDER"
 wait "$HOLDER" 2>/dev/null
 check "forge_031: a run ended by TERM leaves neither the .who line nor the lock" '[ ! -e "$WHO" ] && [ "$(sh "$LOCKSH" probe)" = no ]'
+
+# the command gets INT at its default disposition (a background command of a shell without job control starts with it
+# ignored), and an INT sent to the run is passed on to it
+SIGIGN=$(sh "$LOCKSH" run -- grep '^SigIgn:' /proc/self/status | awk '{print $2}')
+check "forge_031: the command does not start with INT ignored (SigIgn $SIGIGN)" '[ -n "$SIGIGN" ] && [ $((0x$SIGIGN & 2)) = 0 ]'
+env --default-signal=INT sh "$LOCKSH" run -- sh -c "echo \$\$ > '$TMP/child'; exec sleep 30" &
+HOLDER=$!
+for _ in $(seq 50); do [ -s "$TMP/child" ] && break; sleep 0.2; done
+CHILD=$(cat "$TMP/child" 2>/dev/null)
+kill -INT "$HOLDER"
+# (a guard against a hang only: the INT ends the command at once, an ignored one would leave it running for 30 s)
+for _ in $(seq 50); do kill -0 "$HOLDER" 2>/dev/null || break; sleep 0.2; done
+kill -0 "$HOLDER" 2>/dev/null && ALIVE=yes || ALIVE=no
+wait "$HOLDER" 2>/dev/null; RC=$?
+check "forge_031: an INT to the run is passed on to the command, which ends; the run exits 130 (rc $RC) and frees the lock" '[ "$ALIVE" = no ] && [ "$RC" = 130 ] && [ -n "$CHILD" ] && ! kill -0 "$CHILD" 2>/dev/null && [ ! -e "$WHO" ] && [ "$(sh "$LOCKSH" probe)" = no ]'
+[ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null
 
 # a command's own children do not keep the lock (a daemon started by the tests)
 sh "$LOCKSH" run -- sh -c 'sleep 3 & echo started' >/dev/null

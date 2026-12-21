@@ -1,9 +1,10 @@
 //! Keeping the text that the person typed (DATA-011, DATA-033, DATA-037): the one function ([`ShaleApp::keep_texts`]) that saves what can be saved, puts what
 //! could not be saved into the recovery folder, and returns what is kept in no place at all.
 //!
-//! The end of the program (`program_end::end_saves`) and the check of a close (`close_hold`) both call it, so there is no second list of texts: the open notes,
+//! The end of the program (`program_end::end_saves`) and the check of a close (`close_hold`) both call it, so there is no second list of texts: the chat saves that wait, the open notes,
 //! drawings and text files, the text of the settings tab, the text of the open dialog, the mail draft, the unsent post and the unsent forge texts. It knows nothing of a close request,
-//! the window or the chat; how long it waits for the lock of the vault's files is a parameter.
+//! the window or the chat; how long it waits for the lock of the vault's files is a parameter. One step differs between the two callers: a chat save that still waits for a sync is
+//! only listed by the check, and finished or put into the recovery folder by the end (`archive_keep`, CHAT-581).
 //!
 //! **No second copy.** [`Placed`] remembers, for each text (by a stable id), the file it was put in. A text counts as kept when that file can be read now and holds
 //! exactly these bytes (the file is read and compared, never a flag or a hash). Otherwise it is put in a new file: an old one is never overwritten or removed. So a
@@ -19,7 +20,7 @@ use std::time::Duration;
 /// A text of the person that is kept in no file now.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Unkept {
-    /// Stable between two checks: the kind of the text and its path (`file:Notes/A.md`, `settings`, `dialog`, `mail-draft`, `post`, `forge:…`, `step:…`).
+    /// Stable between two checks: the kind of the text and its path (`file:Notes/A.md`, `settings`, `dialog`, `mail-draft`, `post`, `forge:…`, `chat-save:…`, `step:…`).
     pub(crate) id: String,
     /// What the person knows it as: the path in the vault, "Settings file", the name of the dialog.
     pub(crate) name: String,
@@ -29,6 +30,8 @@ pub(crate) struct Unkept {
     pub(crate) rel: PathBuf,
     /// The bytes of now. None: there is nothing to copy (a drawing that cannot be turned into bytes, a step that failed).
     pub(crate) bytes: Option<Vec<u8>>,
+    /// It is not lost yet: it waits (a chat save that waits for the sync, CHAT-581), and the window can close by itself when it is done.
+    pub(crate) waits: bool,
 }
 
 /// Never the text, and not the name either (a mail's subject is typed text): the id and the reason.
@@ -40,7 +43,7 @@ impl std::fmt::Debug for Unkept {
 
 impl Unkept {
     pub(crate) fn new(id: &str, name: String, why: String, rel: PathBuf, bytes: Option<Vec<u8>>) -> Unkept {
-        Unkept { id: id.to_string(), name, why, rel, bytes }
+        Unkept { id: id.to_string(), name, why, rel, bytes, waits: false }
     }
 
     /// A step that failed (panicked): what it was to keep is not known to be kept.
@@ -106,6 +109,8 @@ impl ShaleApp {
         self.tree_wait = self.tree_wait.min(wait);
         self.sync.tree_wait = Some(wait);
         let mut out = Vec::new();
+        // the chat saves that wait, before the open files: one may land in an open note (CHAT-581)
+        self.keep_step(&mut out, "the chat saves that wait", tr("keep-name-chat-step"), ShaleApp::archive_keep);
         self.keep_step(&mut out, "the open files", tr("keep-name-files"), |a| {
             // (with nothing unsaved there is nothing to wait for: no lock is asked for, and no message that a sync is in the way)
             if !a.dirty_buffers().is_empty() {

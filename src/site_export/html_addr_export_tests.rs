@@ -28,8 +28,9 @@ fn pic() -> Vec<u8> {
 
 const OTHER: &str = "# Other\n\n## Head\n\nx\n";
 
-/// The note that is not published, and the picture that only it links: the picture is not published either (ADDON-036).
-const PRIVATE_NOTE: &str = "---\npublish: false\n---\nSee ![[photo of Anna.png]]\n";
+/// The note that is not published, and the picture that only it links: the picture is not published either, because the note is of a private kind
+/// (ADDON-036: a file that a private note links counts as private; one that only a note with `publish: false` links is a file like any other).
+const PRIVATE_NOTE: &str = "---\ntype: email\npublish: false\n---\nSee ![[photo of Anna.png]]\n";
 
 /// A vault with the note `N.md`, a published note `Other.md` and a published picture `pic.png`, and the private note and picture.
 pub(super) fn vault(tag: &str, note: &str, more: &[(&str, &str)]) -> Fixture {
@@ -284,6 +285,8 @@ fn site_107_nothing_of_a_note_that_is_not_published_is_in_any_place_of_a_page_a_
     for word in ["fsum", "fdesc", "fcus", "ftitle", "h1", "h2", "ctitle", "cbody", "cell", "task", "fn", "dsum", "dbody", "embw"] {
         assert!(full.contains(word), "{word} is not on the page:\n{full}");
     }
+    // where a tag is shown as characters (a property, the title of a callout), its end tag goes with it
+    assert!(full.contains("\"summary\": \"fsum\"") && full.contains(">Title ctitle</div>"), "{full}");
     let site = site_text(&e);
     for never in NEVER {
         assert!(!site.contains(never), "{never} is in the site:\n{full}");

@@ -39,6 +39,7 @@ pub(super) const LISTS: &[Listed] = &[
 ];
 
 /// The lists of objects that are one value, and why: they have no identity (the order and the position are what they mean).
+#[cfg(test)]
 pub(super) const ONE_VALUE: &[(&str, &str)] = &[("sidebars.right", "the views of the right sidebar are told apart by their position (top to bottom), not by a name")];
 
 /// The place of an entry: its identity and which of the entries with that identity it is (a hand-edited file may hold two alike).

@@ -27,6 +27,22 @@ else
   exit 1
 fi
 
+# A second copy for the large seeding of the memory measurement (#1448): SHALE_MAIL_ENV_PROJECT (default shale-mail-env, must begin with shale-mail-: `reset`
+# deletes the project's volume), SHALE_MAIL_ENV_PORT_OFFSET (added to every published port, default 0) and SHALE_MAIL_ENV_DATA (an absolute folder on disk
+# for /srv/vmail instead of the volume). Without them nothing differs from before.
+PROJECT=${SHALE_MAIL_ENV_PROJECT:-shale-mail-env}
+case $PROJECT in
+  *[!a-z0-9_-]*) echo "SHALE_MAIL_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;;
+  shale-mail-?*) ;;
+  *) echo "SHALE_MAIL_ENV_PROJECT must begin with shale-mail- (reset deletes the project's volume)" >&2; exit 2 ;;
+esac
+OFFSET=${SHALE_MAIL_ENV_PORT_OFFSET:-0}
+case $OFFSET in '' | *[!0-9]*) echo "SHALE_MAIL_ENV_PORT_OFFSET must be a number" >&2; exit 2 ;; esac
+case ${SHALE_MAIL_ENV_DATA:-/} in /*) ;; *) echo "SHALE_MAIL_ENV_DATA must be an absolute path" >&2; exit 2 ;; esac
+export SHALE_MAIL_ENV_PROJECT=$PROJECT SHALE_MAIL_ENV_P_OAUTH=$((18080 + OFFSET)) SHALE_MAIL_ENV_P_IMAPS=$((10993 + OFFSET)) SHALE_MAIL_ENV_P_IMAP=$((10143 + OFFSET)) \
+  SHALE_MAIL_ENV_P_SUBMISSIONS=$((10465 + OFFSET)) SHALE_MAIL_ENV_P_SUBMISSION=$((10587 + OFFSET)) SHALE_MAIL_ENV_P_MAILPIT=$((18025 + OFFSET))
+[ -z "${SHALE_MAIL_ENV_DATA:-}" ] || export SHALE_MAIL_ENV_DATA
+
 wait_for() { # host port seconds
   i=0
   while [ "$i" -lt "$3" ]; do
@@ -44,7 +60,7 @@ wait_for() { # host port seconds
 wait_for_imap() { # seconds
   i=0
   while [ "$i" -lt "$1" ]; do
-    greeting=$(printf 'a logout\r\n' | timeout 5 openssl s_client -quiet -connect 127.0.0.1:10993 2>/dev/null | head -n 1 || true)
+    greeting=$(printf 'a logout\r\n' | timeout 5 openssl s_client -quiet -connect 127.0.0.1:$SHALE_MAIL_ENV_P_IMAPS 2>/dev/null | head -n 1 || true)
     case "$greeting" in "* OK"*) return 0 ;; esac
     i=$((i + 1))
     sleep 1
@@ -59,23 +75,23 @@ case "${1:-}" in
   up)
     ./setup-certs.sh
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
-    shale_env_limited "${COMPOSE%% *}" shale-mail-env $COMPOSE -f compose.yaml up -d 7>&-
-    wait_for 127.0.0.1 10993 90 || { echo "Dovecot did not come up on 127.0.0.1:10993 (see: $0 logs)" >&2; exit 1; }
-    wait_for 127.0.0.1 18080 90 || { echo "the OAuth2 provider did not come up on 127.0.0.1:18080 (see: $0 logs)" >&2; exit 1; }
-    wait_for 127.0.0.1 18025 90 || { echo "the mail sink (Mailpit) did not come up on 127.0.0.1:18025 (see: $0 logs)" >&2; exit 1; }
+    shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_IMAPS" 90 || { echo "Dovecot did not come up on 127.0.0.1:10993 (see: $0 logs)" >&2; exit 1; }
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_OAUTH" 90 || { echo "the OAuth2 provider did not come up on 127.0.0.1:18080 (see: $0 logs)" >&2; exit 1; }
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_MAILPIT" 90 || { echo "the mail sink (Mailpit) did not come up on 127.0.0.1:18025 (see: $0 logs)" >&2; exit 1; }
     echo "Mail test environment is up. See tests/mail-env/README.md for the accounts."
     ;;
-  down) $COMPOSE -f compose.yaml down 7>&- ;;
-  reset) $COMPOSE -f compose.yaml down -v 7>&- ;;
+  down) $COMPOSE -p "$PROJECT" -f compose.yaml down 7>&- ;;
+  reset) $COMPOSE -p "$PROJECT" -f compose.yaml down -v 7>&- ;;
   revoke)
     # Dovecot and the sink share the provider's network, so they are stopped first and started last
-    $COMPOSE -f compose.yaml stop dovecot mailpit oauth 7>&-
-    $COMPOSE -f compose.yaml start oauth 7>&-
-    wait_for 127.0.0.1 18080 60 || { echo "the OAuth2 provider did not come back" >&2; exit 1; }
-    $COMPOSE -f compose.yaml start mailpit 7>&-
-    $COMPOSE -f compose.yaml start dovecot 7>&-
-    wait_for 127.0.0.1 10993 60 || { echo "Dovecot did not come back" >&2; exit 1; }
-    wait_for 127.0.0.1 18025 60 || { echo "the mail sink did not come back" >&2; exit 1; }
+    $COMPOSE -p "$PROJECT" -f compose.yaml stop dovecot mailpit oauth 7>&-
+    $COMPOSE -p "$PROJECT" -f compose.yaml start oauth 7>&-
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_OAUTH" 60 || { echo "the OAuth2 provider did not come back" >&2; exit 1; }
+    $COMPOSE -p "$PROJECT" -f compose.yaml start mailpit 7>&-
+    $COMPOSE -p "$PROJECT" -f compose.yaml start dovecot 7>&-
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_IMAPS" 60 || { echo "Dovecot did not come back" >&2; exit 1; }
+    wait_for 127.0.0.1 "$SHALE_MAIL_ENV_P_MAILPIT" 60 || { echo "the mail sink did not come back" >&2; exit 1; }
     wait_for_imap 30 || { echo "Dovecot did not greet with IMAP within 30 s (see: $0 logs)" >&2; exit 1; }
     echo "The provider was restarted: all tokens it handed out are invalid now."
     ;;
@@ -97,8 +113,8 @@ case "${1:-}" in
       --data-urlencode "redirect_uri=http://127.0.0.1:1/" "$base/token"
     echo
     ;;
-  status) $COMPOSE -f compose.yaml ps ;;
-  logs) $COMPOSE -f compose.yaml logs -f ;;
+  status) $COMPOSE -p "$PROJECT" -f compose.yaml ps ;;
+  logs) $COMPOSE -p "$PROJECT" -f compose.yaml logs -f ;;
   *)
     echo "usage: $0 up | down | reset | revoke | oauth-token USER [CLIENT_ID] | status | logs" >&2
     exit 2

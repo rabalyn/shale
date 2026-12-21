@@ -33,7 +33,7 @@ fn chat_565_the_text_of_a_message_in_doubt_is_back_in_a_free_box_with_a_mark_tha
     h.frame(vec![]);
     // To fail: leave `Fate::Unanswered` out of `ChatState::message_failed`'s hold on the entry (it is forgotten), or take `doubt::strips` out of `composer::ui::show`.
     assert_eq!((h.st.composer.text(b.clone()), h.st.in_flight()), ("hello", 0));
-    assert!(h.rect("doubt-mark").is_some() && h.has("may have been sent already"), "{:?}", h.text);
+    assert!(h.rect("doubt-mark").is_some() && h.has_part("may have been sent already"), "{:?}", h.text);
     assert!(h.st.messages.iter().any(|m| m.contains("may have been sent after all") && !m.contains("was not sent")), "{:?}", h.st.messages);
     // clearing the text ends it, from the file's list too
     h.st.composer.draft(&b).text.clear();
@@ -102,7 +102,7 @@ fn chat_565_a_box_that_holds_other_text_is_not_touched_and_the_message_is_offere
     assert_eq!(h.copied.as_deref(), Some("hello"));
     // Put in the box is the person's own act: it goes in, marked
     h.st.composer.draft(&b).text = "again typed".into();
-    h.frame(vec![]);
+    h.settle_box();
     h.click(&format!("doubt-put:{id}"));
     assert_eq!(h.st.composer.text(b.clone()), "hello\n\nagain typed");
     h.frame(vec![]);
@@ -119,6 +119,7 @@ fn chat_565_an_edit_or_a_reply_under_way_makes_the_box_busy_and_delete_asks_once
     h.frame(vec![]);
     assert_eq!((h.st.composer.text(b.clone()), h.st.offered_in(&b).len()), ("", 1), "a reply under way: nothing is put in");
     let id = h.st.offered_in(&b)[0].0;
+    h.settle_box();
     h.click(&format!("doubt-delete:{id}"));
     assert!(h.rect(&format!("doubt-delete-yes:{id}")).is_some() && h.st.offered_in(&b).len() == 1, "asked first");
     h.click(&format!("doubt-delete-no:{id}"));
@@ -198,6 +199,7 @@ fn chat_565_an_offered_reply_or_edit_goes_only_into_a_free_box_and_keeps_what_it
     h.st.composer.draft(&b).text.clear();
     h.frame(vec![]);
     assert!(h.st.can_put_offered(id));
+    h.settle_box();
     h.click(&format!("doubt-put:{id}"));
     assert_eq!((h.st.composer.text(b.clone()), h.st.composer.replying(&b).map(|r| r.event.clone())), ("answer", Some("$e:x".to_string())));
     // an edit
@@ -213,6 +215,7 @@ fn chat_565_an_offered_reply_or_edit_goes_only_into_a_free_box_and_keeps_what_it
     assert!(!h.st.can_put_offered(id));
     h.st.composer.draft(&b).text.clear();
     h.frame(vec![]);
+    h.settle_box();
     h.click(&format!("doubt-put:{id}"));
     assert_eq!((h.st.composer.text(b.clone()), h.st.composer.editing(&b).map(|e| e.event.clone())), ("new", Some("$m:x".to_string())), "it is an edit again");
 }

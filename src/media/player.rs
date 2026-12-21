@@ -389,6 +389,8 @@ impl MediaPlayer {
             match &*c.status.lock().unwrap_or_else(|e| e.into_inner()) {
                 Status::Opening => view.busy = true,
                 Status::Ready(shared, no_sound) => {
+                    #[cfg(test)]
+                    shared.run_frame_card(ctx.input(|i| i.time));
                     if *no_sound {
                         view.message = Some(NO_SOUND_NOTE.into());
                     }
@@ -469,10 +471,11 @@ impl MediaPlayer {
         ctx.request_repaint();
     }
 
-    /// Tests: play into a thread that only keeps time, never into a sound card.
+    /// Tests: play into nothing, never into a sound card, on the time of the window's frames (`Output::on_frame_time`, DEV-130):
+    /// the sound moves on only while frames that show the file run.
     #[cfg(test)]
     pub fn use_silent_output(&self) {
-        self.lock().open_output = Some(|| Ok(Output::without_device()));
+        self.lock().open_output = Some(|| Ok(Output::on_frame_time()));
     }
 
     /// Tests: the size of the first-frame (or cover) picture that was read for `abs`.
@@ -647,10 +650,14 @@ fn play_video(path: &Path, shared: &Shared, stop: &AtomicBool, job: VideoJob) ->
 /// The output thread: opens the sound card, reports, decodes into it until stopped.
 fn run_output(path: &Path, status: &Mutex<Status>, stop: &AtomicBool, open: fn() -> Result<Output, String>, video: Option<VideoJob>) {
     let set = |s: Status| *status.lock().unwrap_or_else(|e| e.into_inner()) = s;
-    // a video without a sound card still plays its pictures, timed by the wall clock (MEDIA-013)
+    // a video without a sound card still plays its pictures, timed by the wall clock (MEDIA-013; in tests by the time of the frames, DEV-130)
+    #[cfg(not(test))]
+    let without_device = Output::without_device;
+    #[cfg(test)]
+    let without_device = Output::on_frame_time;
     let (output, no_sound) = match open() {
         Ok(o) => (o, false),
-        Err(_) if video.is_some() => (Output::without_device(), true),
+        Err(_) if video.is_some() => (without_device(), true),
         Err(_) => return set(Status::NoOutput),
     };
     set(Status::Ready(output.shared.clone(), no_sound));

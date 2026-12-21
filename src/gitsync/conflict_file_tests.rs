@@ -189,8 +189,8 @@ fn assert_recovered(env: &Env, b: &Path, r: &Report) {
 #[test]
 fn sync_124_a_failed_resolution_with_an_edit_only_in_the_file_leaves_the_merge_and_the_next_sync_keeps_the_edit_and_finishes_it() {
     let Some((env, b)) = stuck_sync("cf-stuck-same") else { return };
-    // the break: in `undo_failed_merge` delete the `if let Some(path) = e.unkept { return … }` block (always `merge --abort`: MERGE_HEAD is gone, "saved 2" is lost), or call
-    // `interrupted::end(git, vault)` in that block (the next sync finds a merge without our note and stops with "middle of a merge")
+    // To break both tests, make `conflict_file::overwritable` use `left.is_some()` in place of `left == Some(digest)`.
+    // Both checks then allow the abort, and `stuck_sync` fails because it expected the merge to stay open.
     let r = env.sync(&b);
     assert_recovered(&env, &b, &r);
 }
@@ -202,7 +202,8 @@ fn sync_124_after_a_restart_the_next_sync_finds_the_left_merge_by_what_is_on_dis
     // nothing is carried over: a new git (program and environment as the program starts them), other options (another stamp), a new tree lock, a new report
     let git = Git { program: env.git.program.clone(), env: env.git.env.clone() };
     let opts = Options { stamp: "2026-11-15 0900".into(), ..env.opts("test") };
-    // the break: as above (the abort, or `interrupted::end` on this path); and `recover` must not need anything but the note and the git folder
+    // To break recovery alone, negate the comparison between `MERGE_HEAD` and `note.theirs` in `interrupted::recover`.
+    // The first sync still leaves the merge on disk, but the new sync refuses to proceed while it is ongoing.
     let r = sync(&git, &b, &opts, &TreeLock::default()).unwrap();
     assert_eq!(read(&b, "Note.md"), THEIRS);
     let texts = copies(&b);

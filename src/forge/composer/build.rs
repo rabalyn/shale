@@ -2,6 +2,7 @@
 //! labels typed as a list, the words of why a box cannot be previewed, and the texts of a write (for the warning about secrets and the preview).
 
 use super::{Act, Form};
+use crate::i18n::tr;
 
 /// The longest body of a write, in bytes (the protocol's limit).
 pub const MAX_BODY: usize = 256 * 1024;
@@ -103,17 +104,17 @@ pub fn target(template: &Act) -> String {
     }
 }
 
-/// The key of the words that say why the write cannot be previewed yet; none when it can.
-pub fn problem(act: &Act) -> Option<&'static str> {
+/// The words that say why the write cannot be previewed yet; none when it can.
+pub fn problem(act: &Act) -> Option<String> {
     let chars = |s: &str| s.chars().count();
     match act {
-        Act::Comment { body, .. } if body.trim().is_empty() => Some("forge-compose-empty"),
-        Act::Comment { body, .. } if body.len() > MAX_BODY => Some("forge-compose-too-long"),
-        Act::CreateIssue { title, .. } if title.is_empty() => Some("forge-compose-need-title"),
-        Act::CreateIssue { labels, .. } if !fits(labels) => Some("forge-compose-too-many-labels"),
-        Act::CreateIssue { title, body, .. } if chars(title) > MAX_TITLE || body.len() > MAX_BODY => Some("forge-compose-too-long"),
-        Act::CreatePull { title, head, base, .. } if title.is_empty() || head.is_empty() || base.is_empty() => Some("forge-compose-need-pull"),
-        Act::CreatePull { title, head, base, body, .. } if chars(title) > MAX_TITLE || chars(head) > MAX_LINE || chars(base) > MAX_LINE || body.len() > MAX_BODY => Some("forge-compose-too-long"),
+        Act::Comment { body, .. } if body.trim().is_empty() => Some(tr("forge-compose-empty")),
+        Act::Comment { body, .. } if body.len() > MAX_BODY => Some(tr("forge-compose-too-long")),
+        Act::CreateIssue { title, .. } if title.is_empty() => Some(tr("forge-compose-need-title")),
+        Act::CreateIssue { labels, .. } if !fits(labels) => Some(tr("forge-compose-too-many-labels")),
+        Act::CreateIssue { title, body, .. } if chars(title) > MAX_TITLE || body.len() > MAX_BODY => Some(tr("forge-compose-too-long")),
+        Act::CreatePull { title, head, base, .. } if title.is_empty() || head.is_empty() || base.is_empty() => Some(tr("forge-compose-need-pull")),
+        Act::CreatePull { title, head, base, body, .. } if chars(title) > MAX_TITLE || chars(head) > MAX_LINE || chars(base) > MAX_LINE || body.len() > MAX_BODY => Some(tr("forge-compose-too-long")),
         _ => None,
     }
 }

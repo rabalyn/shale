@@ -26,6 +26,8 @@ fn make_board(open: bool) -> (World, Expect) {
     w.app.boards.current = Some(PathBuf::from("Board.md"));
     if open {
         w.app.open(Path::new("Board.md"), false);
+    } else {
+        close_all(&mut w);
     }
     let mut x = note_expect(if open { "edit_board of an open board" } else { "edit_board of a closed board" }, "Board.md", &old, &new);
     x.theirs = b"# Board\n\n## Written elsewhere\n".to_vec();
@@ -111,6 +113,8 @@ fn make_move(open: bool) -> (World, Expect) {
     if open {
         w.app.open(Path::new("Board.md"), false);
         w.app.open(Path::new("Card.md"), true);
+    } else {
+        close_all(&mut w);
     }
     let moved = crate::note_props::set_property(card, "status", "done");
     let mut pinned = Board::parse(&board);

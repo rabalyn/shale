@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 impl ShaleApp {
     /// Tell `sinks::new_note` which sinks of the add-ons that are switched on have a note property (cheap: it replaces the list only when it changed).
     pub(crate) fn publish_known_sinks(&self) {
+        // the list is one for the whole process: a test that sets it itself holds `TEST_TURN`, and the window of another test (or its own) leaves it alone meanwhile
+        #[cfg(test)]
+        let _turn = match new_note::TEST_TURN.try_lock() {
+            Ok(turn) => turn,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
         let known = self
             .addons_app
             .sink_list(&self.cfg.enabled_addons)

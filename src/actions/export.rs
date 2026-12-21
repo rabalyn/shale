@@ -122,6 +122,10 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
+    // no window gives the colours of the people here (PPL-019); the LaTeX export sets them where it opens the vault
+    if engine != Engine::Latex {
+        crate::people::colour::export::use_root(&root).map_err(Failure::failed)?;
+    }
     let (kind, warnings) = if from.is_dir() {
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
@@ -178,6 +182,8 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
     let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     vault.set_libraries(&ctx.env.config.media_libraries);
+    // no window gives the colours of the people here (PPL-019)
+    crate::people::colour::export::use_vault(&vault);
     let original = crate::docx_export::original_of(&vault, &rel, &text);
     let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
     let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
@@ -203,6 +209,23 @@ mod tests {
         std::fs::write(d.join("v/B.md"), "b\n").unwrap();
         std::fs::write(d.join("v/Sub/C.md"), "# C\n\nText.\n").unwrap();
         d
+    }
+
+    // spec: PPL-019, CLI-021
+    #[test]
+    fn ppl_019_export_site_on_the_command_line_colours_the_links_to_people_from_the_vault_itself() {
+        let d = vault("cli-export-person");
+        // a person note is private and is published only with its kind ticked (SITE-056); a link to an unpublished one has no colour (PPL-019)
+        std::fs::write(d.join("v/.shale/settings.json"), r#"{"version": 1, "publish": {"enabled": true, "all_notes": true, "private_types": ["person"]}}"#).unwrap();
+        std::fs::write(d.join("v/A.md"), "see [[Alice]]\n").unwrap();
+        std::fs::write(d.join("v/Alice.md"), "---\ntype: person\ncolour: blue\n---\nAlice\n").unwrap();
+        let mut world = env(&d);
+        world.cwd = d.join("v");
+        let (code, _, err) = cli(&["export", "site", "../site", "-q"], world);
+        assert_eq!(code, 0, "{err}");
+        let page = std::fs::read_to_string(d.join("site/content/a.md")).unwrap();
+        let blue = crate::people::colour::Hue::parse("blue").unwrap();
+        assert!(page.contains(&format!("[Alice](/alice/ \"shale:person={},{}\")", blue.paper_hex(), blue.site_dark_hex())), "{page}");
     }
 
     // spec: CLI-021, SITE-009, SITE-015

@@ -302,7 +302,7 @@ fn frg_202_an_answer_to_older_text_a_failure_and_no_account_cost_no_second_reque
     lock(remote()).clear();
 }
 
-// spec: FRG-204, FRG-206
+// spec: FRG-216, FRG-204, FRG-206
 #[test]
 fn frg_206_the_sources_are_registered_while_the_add_on_is_on_and_only_when_what_is_asked_for_changes() {
     let _g = global();
@@ -334,8 +334,8 @@ fn frg_206_the_sources_are_registered_while_the_add_on_is_on_and_only_when_what_
 fn registered_search() -> crate::registry::Key {
     use crate::search_sources::{Gate, SearchSource, Searches};
     static SEARCH: ForgeSearch = ForgeSearch { group: "Forges test" };
-    let key = crate::registry::Key::new("forgetest", "items").unwrap();
-    let src = SearchSource { key: key.clone(), group: "Forges test", word: "forgetest/items", prefix: 'j', prefix_setting: None, gate: Gate::Always, how: Searches::Addon(&SEARCH) };
+    let key = own_key();
+    let src = SearchSource { key: key.clone(), group: "Forges test", word: "forge/items", prefix: 'j', prefix_setting: None, gate: Gate::Always, how: Searches::Addon(&SEARCH) };
     crate::search_sources::register_live(src).expect("the test's source registers");
     key
 }

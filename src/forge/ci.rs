@@ -183,7 +183,7 @@ impl CiBook {
     }
 
     /// Whether the state of a commit comes from the page of runs (so the page is what asks again for it) and not from its own checks.
-    pub fn from_runs(&self, k: &ShaKey) -> bool {
+    pub fn is_from_runs(&self, k: &ShaKey) -> bool {
         !self.known.contains_key(k) && self.run_state(k).is_some()
     }
 

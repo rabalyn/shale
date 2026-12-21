@@ -140,7 +140,7 @@ fn sec_093_a_linked_script_or_xml_file_is_not_copied_and_a_picture_or_document_i
     assert!(!b.contains("/media/files/evil.js"), "a refused file is only its text: {b}");
 }
 
-// spec: SITE-096, SEC-093, SEC-040
+// spec: SITE-096, SEC-093, SEC-040, SITE-106
 #[test]
 fn sec_093_a_picture_from_outside_the_vault_with_script_is_not_copied() {
     let f = Fixture::with("s093o", "\"all_notes\": true, \"outside_media\": true", &[("N.md", "![[@Media/bad.svg]] ![[@Media/ok.png]]\n")]);
@@ -151,8 +151,8 @@ fn sec_093_a_picture_from_outside_the_vault_with_script_is_not_copied() {
     let e = f.export_with(&[Library { name: "Media".into(), path: lib }]);
     assert_eq!(e.media.len(), 1, "{:?}", e.media);
     assert!(e.media[0].ends_with("/ok.png"));
-    // an SVG is no kind of outside media: its embed stays its text and no file of it is written or linked
+    // an SVG is no kind of outside media: no file of it is written or linked, and its embed is the neutral words, never its typed target (SITE-007, SITE-106)
     let b = page(&e, "n.md");
-    assert!(b.contains("@Media/bad.svg") && !b.contains("/bad.svg)"), "{b}");
+    assert!(b.contains(crate::markdown::export_scope::FILE_NOT_AVAILABLE) && !b.contains("bad.svg"), "{b}");
     assert!(e.warnings.iter().all(|w| !w.contains("ok.png")), "{:?}", e.warnings);
 }

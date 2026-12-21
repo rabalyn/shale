@@ -118,6 +118,8 @@ written the same way: start, end, place, calendar, repeat rule, organizer, atten
 link are properties, the text is its title and its notes. Notes you imported earlier keep their
 list of **From:** / **Date:** lines.
 
+Shale reads `Müller, Hans <h@example.org>` as one person named Hans Müller in attendee and recipient lists.
+
 The text of a mail is tidied while it is imported: blank lines in long runs become one, a very long
 tracking link becomes a short link with the host as its text, and the pictures among the attachments
 are shown small (200 points wide: `![[photo.jpg|200]]`; change the number to make one bigger). The signature of the mail starts

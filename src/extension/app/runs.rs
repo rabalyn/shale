@@ -26,6 +26,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
+/// An installed add-on, its settings and its logins.
+type Looked = (Installed, Map<String, Value>, Vec<Login>);
+
 /// What a call is ended with when the person stopped it.
 pub const STOPPED: &str = "stopped";
 
@@ -148,7 +151,7 @@ impl Runner {
 
     /// The add-on `addon`, as the table keeps it, with the settings' table of accounts and the logins; an error says why it cannot be used: it is not installed
     /// or it is switched off.
-    fn look(&self, addon: &str) -> Result<(Installed, Map<String, Value>, Vec<Login>), String> {
+    fn look(&self, addon: &str) -> Result<Looked, String> {
         let name = name_of(addon);
         let t = lock(&self.table);
         match (t.installed.get(addon), t.enabled.contains(addon)) {

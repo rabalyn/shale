@@ -1013,7 +1013,7 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{icon, parse_args, parse_size, window, Cli, Parsed, MIN_WINDOW};
+    use super::{icon, instance, parse_args, parse_size, start_of, window, Cli, Parsed, MIN_WINDOW};
     use eframe::egui;
     use std::path::PathBuf;
 

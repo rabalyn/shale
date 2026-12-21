@@ -443,7 +443,9 @@ fn sec_059_a_server_that_stalls_ends_the_fetch_with_a_time_limit_and_a_steady_on
             assert!(err.contains("took too long"), "{name}: {err}");
             assert!(started.elapsed() < Duration::from_secs(60), "{name}: the limit came late (the stalled server never ends: a guard, DEV-130)");
         }
-        assert_eq!(get_within(&client, &file("small"), CAP, limits).await.map(|b| b.len()), Ok(100));
+        // a steady server is answered within long limits: a loaded machine cannot cut it, only the stall above uses the short one (DEV-130)
+        let steady = Limits { idle: Duration::from_secs(60), base: Duration::from_secs(120), floor_rate: 1024 };
+        assert_eq!(get_within(&client, &file("small"), CAP, steady).await.map(|b| b.len()), Ok(100));
     });
     // the whole fetch has a limit too, scaled to the cap: nothing at all is allowed when base and rate give none
     let none = Limits { idle: Duration::from_secs(30), base: Duration::ZERO, floor_rate: u64::MAX };

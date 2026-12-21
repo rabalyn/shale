@@ -120,7 +120,11 @@ impl ShaleApp {
                     w.say(format!("Could not open the page: {e}"), false);
                 }
             }
-            Ask::Help(heading) => self.open_user_guide_at(test_sync::GUIDE_NOTE, heading),
+            Ask::Help(heading) => {
+                // the guide is a vault of its own: the wizard of this vault closes, so it does not hold the guide back (DATA-036)
+                self.open_user_guide_at(test_sync::GUIDE_NOTE, heading);
+                keep = false;
+            }
             Ask::Copy(text) => ctx.copy_text(text),
             Ask::MoveOut => self.start_moveout(),
             Ask::TrustHost => {

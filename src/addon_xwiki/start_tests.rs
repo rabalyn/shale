@@ -37,7 +37,7 @@ impl T {
             app.cfg.enabled_addons.push(ADDON.to_string());
         }
         app.open_settings(SettingsTab::addon(ADDON));
-        let mut t = T { app, hl: Headless::new(), kit_dir: kit.dir };
+        let mut t = T { app, hl: Headless::new_held(), kit_dir: kit.dir };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
         t.hl.settle(&mut t.app);
         t.hl.frames(&mut t.app, 3);
@@ -53,6 +53,16 @@ impl T {
         // the note bar of the note behind the page has a "Check the connection" too: the page's own button is the lowest
         let r = self.hl.labels(&mut self.app, label).pop().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+    }
+
+    /// Frames until the push or dry run has a result (the job starts only after the add-on is up, which a loaded machine takes a while for: a
+    /// moment when no job runs yet is not the end of it), then [`T::wait`].
+    fn wait_result(&mut self) {
+        poll_until("the push has a result", || {
+            self.hl.frames(&mut self.app, 1);
+            self.app.addons_app.sinks.last.contains_key(&key())
+        });
+        self.wait();
     }
 
     /// Frames until no check and no push of a sink runs and what ended is taken.
@@ -86,7 +96,7 @@ fn ext_133_the_section_of_the_sink_is_drawn_from_the_manifest_and_the_button_sta
         assert!(t.shows(words), "{words}: {:?}", t.hl.text);
     }
     t.click("Push to the XWiki");
-    t.wait();
+    t.wait_result();
     let last = t.app.addons_app.sinks.last.get(&key()).expect("the push has a result");
     let report = last.result.as_ref().unwrap();
     assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
@@ -114,7 +124,7 @@ fn xwiki_059_the_dry_run_button_asks_the_server_and_sends_nothing() {
     let (base, xwiki, server) = serve(4, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-dry", &base, true));
     t.click("Dry run");
-    t.wait();
+    t.wait_result();
     let last = t.app.addons_app.sinks.last.get(&key()).expect("the dry run has a result");
     assert!(last.dry_run);
     assert!(last.result.as_ref().unwrap().result.summary.contains("2 would be created"), "{:?}", last.result);
@@ -132,6 +142,10 @@ fn xwiki_045_check_the_connection_is_a_task_that_says_the_version_and_the_target
     let (base, _xwiki, server) = serve(3, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-check", &base, true));
     t.click("Check the connection");
+    poll_until("the check has a result", || {
+        t.hl.frames(&mut t.app, 1);
+        t.app.addons_app.sinks.checked.contains_key(&key())
+    });
     t.wait();
     let checked = t.app.addons_app.sinks.checked.get(&key()).expect("the check has a result");
     let line = checked.result.as_ref().unwrap();
@@ -195,14 +209,15 @@ fn ext_150_a_sink_that_does_not_declare_describe_is_never_asked_and_shows_no_lin
     assert!(t.app.addons_app.sinks.describing.is_empty(), "no request was made and no state kept for it");
 }
 
-// spec: XWIKI-104, EXT-151
+// spec: XWIKI-104, EXT-151, XWIKI-179
 #[test]
 fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_as_a_full_push() {
     if !crate::http_curl::tests::has_curl() {
         return;
     }
-    // GET /rest/ and /rest/wikis, then a GET and a PUT of the one note (a full push of the two notes of the vault is six requests)
-    let (base, xwiki, server) = serve(4, FakeXwiki::default());
+    // the review before the push (XWIKI-179: GET /rest/, /rest/wikis, the page and the page of the note it links, XWIKI-180), then GET /rest/ and /rest/wikis, a GET and a
+    // PUT of the one note
+    let (base, xwiki, server) = serve(8, FakeXwiki::default());
     let mut t = T::new(Kit::new("ui-publish-one", &base, true));
     // the marks of the file list say which notes the sink takes, and the note bar needs them; the clock of the marks is the test's own (DEV-130)
     t.app.sink_marks.clock = Some(0.0);
@@ -216,8 +231,11 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
     // the strip draws the button (above); what it does is the action `Publish` of the strip, which the test starts as the button does (a headless click on the
     // button started nothing in this window, cause not found; the click on the button is tested in `sink_note_bar_ui_tests`)
     t.app.sink_note_act(crate::app::sink_note_bar::Act::Publish, std::path::Path::new("Guide.md"));
+    // the window before publishing comes first (XWIKI-179): its button starts the push
+    poll_until("the window before publishing", || t.shows("Publish 1 page"));
+    t.click("Publish 1 page");
     t.hl.frames(&mut t.app, 4);
-    t.wait();
+    t.wait_result();
     let toasts: Vec<&String> = t.app.toasts.iter().map(|(m, _)| m).collect();
     let last = t.app.addons_app.sinks.last.get(&key()).unwrap_or_else(|| panic!("the push has a result: {toasts:?}"));
     let report = last.result.as_ref().unwrap();
@@ -227,5 +245,5 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
         let x = xwiki.lock().unwrap();
         assert_eq!(x.pages.keys().collect::<Vec<_>>(), ["Docs.Guide"], "the other note of the vault was not sent");
     }
-    assert_eq!(server.join().unwrap().len(), 4);
+    assert_eq!(server.join().unwrap().len(), 8);
 }

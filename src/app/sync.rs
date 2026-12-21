@@ -204,7 +204,15 @@ impl ShaleApp {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
         let holding = git::holding::Holding::of_config(&self.vdata, &self.cfg);
-        git::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: git::host_name(), stamp: git::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
+        git::Options {
+            commit_prefix: s.commit_prefix.clone(),
+            commit_suffix: s.commit_suffix.clone(),
+            host: git::host_name(),
+            stamp: git::stamp_now(),
+            holding,
+            private_folders: self.ignore_sources().folders(),
+            failed: self.vault.as_ref().map(|v| v.failed_texts()).unwrap_or_default(),
+        }
     }
 
     /// "Store pictures, PDFs and media with Git LFS": set the repository up in the background, then sync (SYNC-017).
@@ -1436,14 +1444,17 @@ mod tests {
     // spec: JOB-026
     #[test]
     fn job_026_the_lfs_download_queue_is_a_task_that_names_the_file_cannot_stop_and_shows_in_the_settings() {
+        // the real git-lfs: without it a download ends at once with "not installed", before it ever waits for the tree lock, and the task is gone before
+        // the settings are drawn (a race the test lost on a loaded machine)
+        let Some(git) = hermetic_lfs() else { return };
         let root = test_dir::TestDir::new("app-lfs-task");
-        let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
+        app.sync.git = git;
         // the jobs of the opening (rescan, tag learner) take a while on a loaded machine, and one that has run for
         // JOB-022's time is listed and may hold the tree lock: they are waited for, so that the lists and the lock below are the download's alone (#1167)
-        crate::ui_test_support::Headless::new().settle(&mut app);
+        crate::ui_test_support::Headless::new_held().settle(&mut app);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants
         let guard = app.sync.tree.try_hold().expect("the lock is free");

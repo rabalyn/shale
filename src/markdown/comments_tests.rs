@@ -3,6 +3,7 @@
 use super::comments::{contains, find, in_message, is_marker, mask, notices, opener_left, strip, unclosed};
 use super::export_prep::{begin, check_comments, prepare_for_export, quietly, take_comment_notices};
 use crate::block_cuts_tests::{soup, Rng};
+use std::ops::Range;
 
 /// The line of the first closed HTML comment of `text` that holds another `<!--`, as the notice of the export says it (`notices`).
 fn nested(text: &str) -> Option<usize> {
@@ -172,22 +173,22 @@ fn ext_159_unclosed_looks_where_find_looks() {
 fn edit_316_an_opener_that_no_closer_follows_is_text_and_the_scan_goes_on_behind_it() {
     // an HTML opener that is never closed: a `%%` comment below it is a comment (before, it was printed)
     let text = "a <!-- b\n%%secret%%\n";
-    assert_eq!(find(text), [9..19]);
+    assert_eq!(find(text), one(9..19));
     assert_eq!(strip(text), "a <!-- b\n\n");
     assert_eq!(mask(text), format!("a <!-- b\n{}\n", " ".repeat(10)));
     // a `%%` that is never closed: an HTML comment below it is a comment
     let text = "50 %% x\n<!-- secret -->\n";
-    assert_eq!(find(text), [8..23]);
+    assert_eq!(find(text), one(8..23));
     assert_eq!(strip(text), "50 %% x\n\n");
     assert_eq!(unclosed(text), Some((1, "%%")));
     // a closed comment keeps its meaning: the first closer after the opener, over lines, and what it holds is text
     let text = "x <!-- a\n%% b\n--> c\n";
-    assert_eq!(find(text), [2..17]);
+    assert_eq!(find(text), one(2..17));
     assert_eq!(strip(text), "x \n\n c\n");
     assert_eq!(unclosed(text), None);
     // an HTML comment that closes below an opener of its own kind takes it in, as in CommonMark: what lies between is out (the warning of EDIT-317)
     let text = "a <!-- b\n\n<!-- c -->\n";
-    assert_eq!(find(text), [2..20]);
+    assert_eq!(find(text), one(2..20));
     assert_eq!(nested(text), Some(1));
     // no closer anywhere: nothing is a comment, and the text is whole
     for text in ["a <!-- b\nc %% d\n", "<!--<!--<!--", "%%", "x%%\ny <!--\n"] {
@@ -196,7 +197,7 @@ fn edit_316_an_opener_that_no_closer_follows_is_text_and_the_scan_goes_on_behind
     // a closer in fenced code or the front matter is none; one in a code span is one (the scan reads a comment's text as text)
     assert_eq!(unclosed("<!-- a\n```\n-->\n```\n"), Some((1, "<!--")));
     assert_eq!(unclosed("---\nk: -->\n---\n<!-- a\n"), Some((4, "<!--")));
-    assert_eq!(find("<!-- a\n`-->`\n"), [0..11]);
+    assert_eq!(find("<!-- a\n`-->`\n"), one(0..11));
 }
 
 // spec: EDIT-316
@@ -213,7 +214,7 @@ fn edit_316_a_closed_comment_keeps_its_meaning_in_lists_quotes_code_and_with_mul
     assert_eq!(strip("```\n%%\n```\n%%a%%\n"), "```\n%%\n```\n\n");
     // Windows line ends: the comment keeps its line ends, the text next to it is whole
     let text = "a %%x\r\ny%% b\r\n";
-    assert_eq!(find(text), [2..10]);
+    assert_eq!(find(text), one(2..10));
     assert_eq!(strip(text), "a \r\n b\r\n");
     // an opener of either kind before them: the private text of the comments below it stays out, as the pairing is written
     for opener in ["%%", "<!--"] {
@@ -228,13 +229,13 @@ fn edit_316_a_closed_comment_keeps_its_meaning_in_lists_quotes_code_and_with_mul
 fn edit_316_a_lone_percent_pair_after_a_comment_on_its_line_holds_the_text_back() {
     // `%% b` / `%%` closes it, and the second mark of the line has no partner: its text is a comment too
     let text = "a %% b\n%%secret%% tail\n";
-    assert_eq!(find(text), [2..17], "the editor and the reading view show it");
+    assert_eq!(find(text), one(2..17), "the editor and the reading view show it");
     assert_eq!(strip(text), "a \n tail\n");
     assert_eq!(mask(text), format!("a {}\n{} tail\n", " ".repeat(4), " ".repeat(10)));
     assert_eq!(unclosed(text), Some((2, "%%")));
     // the mark that closes may stand after other comments of the line: the held range takes them in
     let text = "x %% a\nb %% <!-- c --> d %% e\n";
-    assert_eq!(find(text), [2..27]);
+    assert_eq!(find(text), one(2..27));
     assert_eq!(strip(text), "x \n e\n");
     // a partner behind it: the pairing stands as written (the shape of the stray mark that is not held back: the text between two comments is text)
     let text = "a %% b\n%%secret%% tail\n%% more";
@@ -252,7 +253,7 @@ fn edit_316_a_lone_percent_pair_after_a_comment_on_its_line_holds_the_text_back(
 fn edit_316_a_lone_percent_alone_on_its_line_after_a_closer_alone_on_its_line_is_held_back_in_an_export_only() {
     let text = "a %% b\n%%\nsecret\n%%\n";
     // the editor and the reading view cannot show it (they would read backwards over blocks)
-    assert_eq!(find(text), [2..9]);
+    assert_eq!(find(text), one(2..9));
     assert!(mask(text).contains("secret"));
     // an export leaves the text between the marks out (every line stays where it was)
     assert_eq!(strip(text), "a \n\n\n\n");
@@ -460,7 +461,7 @@ fn edit_172_every_marker_that_the_code_writes_or_reads_is_no_comment_and_a_perso
     let text = "a\n<!-- shale: mine\ntext\n<!-- /shale: mine -->\nb\n";
     assert!(find(text).is_empty());
     let text = "x <!-- shale-table cols=1\ny --> z\n";
-    assert_eq!(find(text), [2..31], "without its `-->` on its line it is no marker: a comment up to the `-->` below");
+    assert_eq!(find(text), one(2..31), "without its `-->` on its line it is no marker: a comment up to the `-->` below");
     // a `<!--` in the middle of a line inside a comment is an opener, even with the words of a marker of the person's versions
     assert_eq!(nested("<!-- a <!-- shale: mine --> b -->\n"), Some(1));
     assert_eq!(nested("<!-- a <!-- shale-list --> b -->\n"), None);
@@ -702,4 +703,9 @@ fn chat_570_opener_left_is_the_offset_of_the_first_opener_no_end_follows_inside_
     assert_eq!(opener_left("<!-- plain -->"), None);
     // not a comment of either form: nothing to say
     assert_eq!(opener_left("<!-- a"), None);
+}
+
+/// The ranges of a text with one comment: what `find` says of it.
+fn one(r: Range<usize>) -> Vec<Range<usize>> {
+    vec![r]
 }

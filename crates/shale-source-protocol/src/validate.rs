@@ -367,6 +367,7 @@ mod tests {
         assert!(blob(&"a".repeat(MAX_PATH + 1), &good).validate().is_err());
     }
 
+    // spec: EXT-311
     #[test]
     fn ext_005_arrays_and_strings_are_bounded() {
         let mut c = Changes { account: "a".into(), collection: "c".into(), ..Changes::default() };

@@ -143,7 +143,7 @@ impl Index {
         self.gone.remove(account);
     }
 
-    /// Takes `account` out of the index file at `path`, when the add-on is not wired and nobody holds the index in memory: the file is read, the account's collections
+    /// Takes `account` out of the index file at `path`, when the add-on is not wired: the file is read, the account's collections
     /// leave it and it is written again atomically. A file that is not there, or holds nothing of the account, is left alone. Whether the file changed.
     pub fn forget_in_file(path: &Path, account: &str) -> io::Result<bool> {
         let mut index = match Index::load(path) {
@@ -182,6 +182,7 @@ impl Index {
     }
 
     /// How many items the index holds.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.collections.values().map(|c| c.items.len()).sum()
     }
@@ -394,7 +395,7 @@ mod tests {
         assert!(Index::load(&path).unwrap_err().to_string().contains("version 2"));
     }
 
-    // spec: FRG-010
+    // spec: EXT-314, FRG-010
     #[test]
     fn frg_010_an_account_that_is_taken_out_loses_its_items_and_its_token_and_a_late_batch_of_it_is_ignored() {
         let mut ix = Index::new();

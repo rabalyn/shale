@@ -39,7 +39,24 @@ else
   exit 1
 fi
 
-URL=${SHALE_FORGEJO_ENV_URL:-http://127.0.0.1:13000} # a test of add-key names a stand-in server
+# A second copy for the large seeding of the memory measurement (#1448): SHALE_FORGEJO_ENV_PROJECT (default shale-forgejo-env, must begin with shale-forgejo-:
+# `reset` deletes the project's volumes) and SHALE_FORGEJO_ENV_PORT (the plain port on 127.0.0.1, default 13000; SSH is that +22, TLS that +443). Without
+# them nothing differs from before. The runner (runner.yaml) is for the normal stack only.
+PROJECT=${SHALE_FORGEJO_ENV_PROJECT:-shale-forgejo-env}
+case $PROJECT in
+  *[!a-z0-9_-]*) echo "SHALE_FORGEJO_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;;
+  shale-forgejo-?*) ;;
+  *) echo "SHALE_FORGEJO_ENV_PROJECT must begin with shale-forgejo- (reset deletes the project's volumes)" >&2; exit 2 ;;
+esac
+PORT=${SHALE_FORGEJO_ENV_PORT:-13000}
+case $PORT in '' | *[!0-9]*) echo "SHALE_FORGEJO_ENV_PORT must be a port number" >&2; exit 2 ;; esac
+# SHALE_FORGEJO_ENV_LOG_LEVEL (Trace, Debug, Info, Warn or Error; default Warn, as before): Forgejo's log level. The memory measurement sets Info for its own copy,
+# because the router's `completed GET ...` lines are Info and are its proof that the forge add-on asked.
+LOG_LEVEL=${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}
+case $LOG_LEVEL in Trace | Debug | Info | Warn | Error) ;; *) echo "SHALE_FORGEJO_ENV_LOG_LEVEL must be Trace, Debug, Info, Warn or Error" >&2; exit 2 ;; esac
+export SHALE_FORGEJO_ENV_LOG_LEVEL=$LOG_LEVEL
+export SHALE_FORGEJO_ENV_PROJECT=$PROJECT SHALE_FORGEJO_ENV_P_HTTP=$PORT SHALE_FORGEJO_ENV_P_SSH=$((PORT + 22)) SHALE_FORGEJO_ENV_P_TLS=$((PORT + 443))
+URL=${SHALE_FORGEJO_ENV_URL:-http://127.0.0.1:$PORT} # a test of add-key names a stand-in server
 USER_NAME=shale
 USER_PASSWORD=shale-forgejo-test-1
 
@@ -82,30 +99,32 @@ case "${1:-}" in
   up)
     ./setup-certs.sh
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
-    shale_env_limited "${COMPOSE%% *}" shale-forgejo-env $COMPOSE -f compose.yaml up -d 7>&-
+    shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
     wait_http 120 || { echo "Forgejo did not come up on $URL (see: $0 logs)" >&2; exit 1; }
     # the TLS front answers with the stack's own CA (a front that does not is a stack that cannot serve the UI tests' HTTPS scenarios)
     i=0
-    until curl -q -sf -o /dev/null --cacert certs/ca.crt --resolve forgejo:13443:127.0.0.1 https://forgejo:13443/api/healthz 2>/dev/null; do
+    until curl -q -sf -o /dev/null --cacert certs/ca.crt --resolve "forgejo:$SHALE_FORGEJO_ENV_P_TLS:127.0.0.1" "https://forgejo:$SHALE_FORGEJO_ENV_P_TLS/api/healthz" 2>/dev/null; do
       i=$((i + 1))
-      [ "$i" -lt 60 ] || { echo "the TLS front did not answer on 127.0.0.1:13443 (see: $0 logs)" >&2; exit 1; }
+      [ "$i" -lt 60 ] || { echo "the TLS front did not answer on 127.0.0.1:$SHALE_FORGEJO_ENV_P_TLS (see: $0 logs)" >&2; exit 1; }
       sleep 1
     done
     # the administrator, once (a second run finds it and goes on)
     if ! curl -q -sf -o /dev/null -u "$USER_NAME:$USER_PASSWORD" "$URL/api/v1/user"; then
-      $COMPOSE -f compose.yaml exec -T forgejo forgejo admin user create --admin --username "$USER_NAME" --password "$USER_PASSWORD" --email shale@example.test --must-change-password=false 7>&-
+      $COMPOSE -p "$PROJECT" -f compose.yaml exec -T forgejo forgejo admin user create --admin --username "$USER_NAME" --password "$USER_PASSWORD" --email shale@example.test --must-change-password=false 7>&-
     fi
     curl -q -sf -o /dev/null -u "$USER_NAME:$USER_PASSWORD" "$URL/api/v1/user" || { echo "the administrator cannot sign in" >&2; exit 1; }
     seed_repo || { echo "the seeded repository $USER_NAME/ui-sync could not be made (see: $0 logs)" >&2; exit 1; }
     echo "Forgejo test environment is up on $URL. See tests/forgejo-env/README.md for the account."
     ;;
   down)
-    SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
-    $COMPOSE -f compose.yaml down 7>&-
+    # the runner belongs to the normal stack: a copy leaves it alone
+    [ "$PROJECT" != shale-forgejo-env ] || SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
+    $COMPOSE -p "$PROJECT" -f compose.yaml down 7>&-
     ;;
   reset)
-    SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
-    $COMPOSE -f compose.yaml down -v 7>&-
+    # the runner belongs to the normal stack: a copy leaves it alone
+    [ "$PROJECT" != shale-forgejo-env ] || SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- 2>/dev/null || true
+    $COMPOSE -p "$PROJECT" -f compose.yaml down -v 7>&-
     ;;
   runner-up)
     [ -n "${2:-}" ] || { echo "usage: $0 runner-up <folder for /srv/www>" >&2; exit 2; }
@@ -123,7 +142,7 @@ case "${1:-}" in
     # the log of the Actions jobs of a repository (owner/name), for a test that failed; needs zstd on this machine
     [ -n "${2:-}" ] || { echo "usage: $0 job-log <owner/repo>" >&2; exit 2; }
     command -v zstd >/dev/null || { echo "zstd is not installed on this machine (the job logs are zstd files)" >&2; exit 1; }
-    $COMPOSE -f compose.yaml exec -T forgejo sh -c "cat /var/lib/gitea/actions_log/$2/*/*.log.zst" | zstd -dc
+    $COMPOSE -p "$PROJECT" -f compose.yaml exec -T forgejo sh -c "cat /var/lib/gitea/actions_log/$2/*/*.log.zst" | zstd -dc
     ;;
   add-key)
     # the public key a window made (DEV-170): one regular file of a fixed place, one line of a fixed shape, nothing from the command line
@@ -149,8 +168,8 @@ case "${1:-}" in
     [ "$found" -gt 0 ] || { echo "no shale_*.pub in \$SHALE_UI_SERVER_DIR/home/.ssh" >&2; exit 1; }
     ;;
   runner-down) SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- ;;
-  status) $COMPOSE -f compose.yaml ps ;;
-  logs) $COMPOSE -f compose.yaml logs -f ;;
+  status) $COMPOSE -p "$PROJECT" -f compose.yaml ps ;;
+  logs) $COMPOSE -p "$PROJECT" -f compose.yaml logs -f ;;
   *)
     echo "usage: $0 up | down | reset | status | logs | runner-up <folder> | runner-down | job-log <owner/repo> | add-key" >&2
     exit 2

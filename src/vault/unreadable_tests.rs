@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::encoding::Charset;
+use crate::remote_text::replace_nul;
 
 /// A note of ASCII text.
 const ASCII: &str = "# Title\n\nhello there\n";

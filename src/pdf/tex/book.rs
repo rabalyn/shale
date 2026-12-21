@@ -94,6 +94,8 @@ fn sections(vault: &Vault, plan: &Plan, book: bool, web_images: bool) -> (Vec<Se
         s.push(Role::Intro, s.chapter_at(0), plan.title.clone(), Some(rel.clone()));
     }
     s.walk(&plan.items, 0);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    s.warnings.extend(plan.unreadable_warnings(vault));
     (s.out, s.books, s.warnings)
 }
 
@@ -308,6 +310,14 @@ pub(super) fn write_with_board(req: &BookRequest, board: Option<&Resolved>) -> R
     })
 }
 
+/// One font for the book: the top folder note's, else the set's and the vault's; a chapter's own is ignored (BOOK-022).
+fn book_fonts(req: &BookRequest, secs: &[Section]) -> fonts::Overrides {
+    let top = req.plan.note.as_deref().map(|n| Values::of_note(&markdown::export_prep::note_text_quiet(req.vault, n))).unwrap_or_default();
+    let top = req.opts.font_note.clone().unwrap_or(top);
+    let chapters = secs.iter().filter(|s| s.role != Role::Intro && s.rel.is_some()).map(|s| (s.title.clone(), Values::of_note(&s.text))).collect();
+    fonts::overrides(req.fonts, fonts::Source { vault: req.vault, set: req.set, note: top, book: true, chapters })
+}
+
 fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
     let (vault, plan, kind) = (req.vault, req.plan, req.kind);
     if !holds_a_folder(kind) {
@@ -330,8 +340,6 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);
-    // the notes the book left out because they cannot be read are named, once each (#1488)
-    files.borrow_mut().warnings.extend(plan.unreadable_warnings(vault));
     // the headings have the book's anchors, not those of a single note (TEX-032)
     let no_anchors = HashSet::new();
     let no_blocks = HashMap::new();
@@ -456,11 +464,7 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
         // the board is on landscape pages of its own (BOARD-031)
         head.push_str(super::board::PREAMBLE);
     }
-    // one font for the book: the top folder note's, else the set's and the vault's; a chapter's own is ignored (BOOK-022)
-    let top = plan.note.as_deref().map(|n| Values::of_note(&markdown::export_prep::note_text_quiet(vault, n))).unwrap_or_default();
-    let top = req.opts.font_note.clone().unwrap_or(top);
-    let chapters = secs.iter().filter(|s| s.role != Role::Intro && s.rel.is_some()).map(|s| (s.title.clone(), Values::of_note(&s.text))).collect();
-    let font_lines = fonts::overrides(req.fonts, fonts::Source { vault, set: req.set, note: top, book: true, chapters });
+    let font_lines = book_fonts(req, &secs);
     let setup = Setup { fonts: &font_lines.fonts, thesis: thesis.preamble() };
     let tex = document(head, true, false, toc.then(|| toc_depth(book)), &values, &setup, &main);
     let mut files = files.into_inner();

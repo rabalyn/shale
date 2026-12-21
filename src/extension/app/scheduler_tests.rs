@@ -50,7 +50,7 @@ fn ext_105_a_run_asks_for_everything_of_the_account_until_there_is_no_more_and_o
     assert_eq!(calls, vec![json!({"account": "a1", "collection": "*"}); 2]);
     // the vault, the time zone, the account's record and the horizon are sent when the caller has them (EXT-099, EXT-103, EXT-104)
     let record = AccountRecord { name: "Work".into(), url: "https://zammad.example".into(), folder: "Tickets".into(), values: serde_json::Map::from_iter([("max_file_mb".to_string(), json!(25))]) };
-    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new(), token: None };
+    let target = Target { vault: Some("v1".into()), time_zone: Some("UTC0".into()), record: Some(record), horizon_months: Some(6), confirmed: false, manual: false, pending: Vec::new(), index_token: None };
     s.start(host.requester(), "ext105run", "a2", vault, &target, || {}).unwrap();
     finished(&mut s);
     assert_eq!(
@@ -361,14 +361,14 @@ fn ext_310_a_run_that_starts_is_counted_from_the_time_the_scheduler_was_given_an
     assert!(!s.stale("ext310now", "p1", vault, t0 + minute * 10, minute), "a run that waits for a yes is not asked again");
 }
 
-// spec: EXT-310, FRG-201
+// spec: FRG-208, EXT-310, FRG-201
 #[test]
 fn ext_310_the_token_of_the_index_goes_with_the_first_sync_of_a_run_and_a_run_without_one_sends_none() {
     let script = Script::with_sync(&FEATURES, vec![json!({"more": true}), json!({})], false);
     let host = testkit::host("ext310token", &script, None);
     let mut s = Scheduler::default();
     let vault = Path::new("vault-token");
-    s.start(host.requester(), "ext310token", "a1", vault, &Target { token: Some("cursors".into()), ..Target::default() }, || {}).unwrap();
+    s.start(host.requester(), "ext310token", "a1", vault, &Target { index_token: Some("cursors".into()), ..Target::default() }, || {}).unwrap();
     finished(&mut s);
     // the second call of a run that says `more` carries no token, as before
     assert_eq!(script.seen(methods::SYNC), vec![json!({"account": "a1", "collection": "*", "token": "cursors"}), json!({"account": "a1", "collection": "*"})]);

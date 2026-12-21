@@ -222,6 +222,16 @@ impl<'a> Look<'a> {
     }
 }
 
+/// The colour of a link of the vault on paper (`ok`: the note exists); a link to a person has the colour of the person in its paper
+/// form (PPL-019, PPL-020).
+fn link_colour(look: &Look, target: &str, ok: bool) -> [u8; 3] {
+    let person = if ok { crate::people::colour::export::paper_of_resolved(look.vault, target, Some(look.rel)) } else { None };
+    person.unwrap_or_else(|| {
+        let c = print_color(if ok { theme::Palette::shale().link } else { theme::Palette::shale().link_missing });
+        [c.0, c.1, c.2]
+    })
+}
+
 /// One line of Markdown as TeX text.
 pub fn inline(look: &Look, text: &str) -> String {
     write_line(look, text, false)
@@ -329,9 +339,8 @@ fn write_line(look: &Look, text: &str, in_cell: bool) -> String {
             }
             // a link of the vault has the colour of links on paper, as in the built-in export:
             // a missing note the colour of missing links (TEX-032); else the colour the note gives
-            if let Some((_, _, ok)) = wiki {
-                let c = print_color(if *ok { theme::Palette::shale().link } else { theme::Palette::shale().link_missing });
-                t = format!("\\textcolor[RGB]{{{}}}{{{t}}}", rgb([c.0, c.1, c.2]));
+            if let Some((_, l, ok)) = wiki {
+                t = format!("\\textcolor[RGB]{{{}}}{{{t}}}", rgb(link_colour(look, &l.target, *ok)));
             } else if let Some((_, _, Some([r, g, b, _]))) = paint {
                 t = format!("\\textcolor[RGB]{{{}}}{{{t}}}", rgb([*r, *g, *b]));
             } else if f.background == theme::Palette::shale().tag_bg {

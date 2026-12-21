@@ -300,14 +300,25 @@ pub enum StateFilter {
     All,
 }
 
+/// How several checked labels are joined: an item shows when it has at least one of them (`Or`, the default) or all of them (`And`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum LabelJoin {
+    #[default]
+    Or,
+    And,
+}
+
 /// The filter chips and the server's search text of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Filter {
+    pub branch: Option<String>,
     pub state: StateFilter,
     pub mine: bool,
     pub assigned: bool,
     pub review: bool,
     pub labels: Vec<String>,
+    /// How `labels` are joined (FRG-133).
+    pub label_join: LabelJoin,
     /// What the server searches for (asked with Enter in the filter box).
     pub query: String,
 }
@@ -330,6 +341,11 @@ pub struct ItemKey {
 /// What the window asks of the source. Every command names its account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForgeCommand {
+    Branches {
+        account: String,
+        repo: String,
+        page: u32,
+    },
     /// The repositories of an account (a page).
     Repos {
         account: String,
@@ -384,6 +400,13 @@ pub enum ForgeCommand {
 /// What a source delivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForgeUpdate {
+    Branches {
+        account: String,
+        repo: String,
+        page: u32,
+        branches: Vec<String>,
+        next_page: Option<u32>,
+    },
     Repos {
         account: String,
         repos: Vec<Repo>,
@@ -393,6 +416,8 @@ pub enum ForgeUpdate {
         items: Vec<Item>,
         next_page: Option<u32>,
         total: Option<u64>,
+        /// The forge could not filter the list itself: pages may be short and the count is not exact (FRG-141, FRG-142).
+        approximate: bool,
         stale: bool,
         fetched: i64,
     },
@@ -567,6 +592,7 @@ pub enum Lookup {
 /// What a failed request was for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failed {
+    Branches { account: String, repo: String, page: u32 },
     Repos(String),
     List(ListKey),
     Item(ItemKey),

@@ -323,7 +323,7 @@ fn clean_up(staging: &Path, made: &[PathBuf]) {
 
 /// Copy the built set next to its place, carry the person's files over, and move it into place.
 fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) -> Result<(), String> {
-    // the lock on the vault's files is held from before the first folder is made until the clean-up is done (SYNC-148): a folder is made only
+    // the lock on the vault's files is held from before the first folder is made until the clean-up is done (SYNC-151): a folder is made only
     // under it, and one that was made for a set that was not placed is removed under it
     let _lock = req.tree.hold_for(req.tree_wait).ok_or("the sync is still changing files in the vault: try again in a moment")?;
     let root = sets::sets_root(&req.vault);

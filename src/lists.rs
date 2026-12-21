@@ -269,6 +269,11 @@ pub fn indent(text: &str, sel: Range<usize>, outdent: bool) -> Option<(String, R
         pos += l.len() + 1;
     }
     out.push_str(&text[last_end..]);
+    let a = text[..first].matches('\n').count();
+    let old_lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let mut new_lines: Vec<String> = out.split('\n').map(str::to_string).collect();
+    renumber_below(&old_lines, &mut new_lines, a, a + lines.len() - 1);
+    let out = new_lines.join("\n");
     let clamp = |v: isize, lo: usize| (v.max(lo as isize) as usize).min(out.len());
     let ns = clamp(new_start, first);
     let ne = clamp(new_end, first).max(ns);
@@ -473,30 +478,11 @@ fn normalize_list_around(lines: &mut [String], a: usize, b: usize) {
         prev_indent = Some(indent);
     }
     // numbering: each run of ordered items at one level counts up from the run's lowest number
-    let mut run_of: Vec<Option<usize>> = vec![None; end + 1];
-    let mut run_min: Vec<u64> = Vec::new();
-    let mut open: Vec<(usize, usize)> = Vec::new(); // (indent, run id)
+    let (run_of, runs) = ordered_runs(lines, start, end);
+    let mut run_min = vec![u64::MAX; runs];
     for i in start..=end {
-        let Some(p) = list_prefix(&lines[i]) else { continue };
-        open.retain(|(ind, _)| *ind <= p.indent);
-        match p.marker {
-            Marker::Ordered(n, _) => {
-                let id = match open.last() {
-                    Some((ind, id)) if *ind == p.indent => *id,
-                    _ => {
-                        run_min.push(u64::MAX);
-                        open.push((p.indent, run_min.len() - 1));
-                        run_min.len() - 1
-                    }
-                };
-                run_min[id] = run_min[id].min(n);
-                run_of[i] = Some(id);
-            }
-            Marker::Bullet(_) => {
-                if open.last().map(|(ind, _)| *ind == p.indent).unwrap_or(false) {
-                    open.pop();
-                }
-            }
+        if let (Some(id), Some(Marker::Ordered(n, _))) = (run_of[i], list_prefix(&lines[i]).map(|p| p.marker)) {
+            run_min[id] = run_min[id].min(n);
         }
     }
     let mut next: Vec<u64> = run_min.clone();
@@ -506,8 +492,79 @@ fn normalize_list_around(lines: &mut [String], a: usize, b: usize) {
         if let Marker::Ordered(_, d) = p.marker {
             let n = next[id];
             next[id] += 1;
-            let digits_end = p.indent + lines[i][p.indent..].find(d).unwrap_or(0);
-            lines[i] = format!("{}{n}{}", &lines[i][..p.indent], &lines[i][digits_end..]);
+            lines[i] = with_number(&lines[i], &p, n, d);
+        }
+    }
+}
+
+/// `line`, an ordered item with the prefix `p` and the delimiter `d`, numbered `n`.
+fn with_number(line: &str, p: &ListPrefix, n: u64, d: char) -> String {
+    let digits_end = p.indent + line[p.indent..].find(d).unwrap_or(0);
+    format!("{}{n}{}", &line[..p.indent], &line[digits_end..])
+}
+
+/// The run of ordered items at one level that each line of `lines[start..=end]` belongs to, by line (None: no ordered item), and
+/// the number of runs. A run goes on over deeper items and lines that are no item; a bullet at its level or an item further out ends it.
+fn ordered_runs(lines: &[String], start: usize, end: usize) -> (Vec<Option<usize>>, usize) {
+    let mut run_of: Vec<Option<usize>> = vec![None; end + 1];
+    let mut runs = 0;
+    let mut open: Vec<(usize, usize)> = Vec::new(); // (indent, run id)
+    for (i, line) in lines.iter().enumerate().take(end + 1).skip(start) {
+        let Some(p) = list_prefix(line) else { continue };
+        open.retain(|(ind, _)| *ind <= p.indent);
+        match p.marker {
+            Marker::Ordered(..) => {
+                let id = match open.last() {
+                    Some((ind, id)) if *ind == p.indent => *id,
+                    _ => {
+                        runs += 1;
+                        open.push((p.indent, runs - 1));
+                        runs - 1
+                    }
+                };
+                run_of[i] = Some(id);
+            }
+            Marker::Bullet(_) => {
+                if open.last().is_some_and(|(ind, _)| *ind == p.indent) {
+                    open.pop();
+                }
+            }
+        }
+    }
+    (run_of, runs)
+}
+
+/// After Tab or Shift+Tab changed the indentation of the lines `a..=b` (`old` is the text before, line by line, `lines` after),
+/// the ordered items below them count on from the item before them in their run (EDIT-005): the items that stayed at the old level
+/// close the gap, those that now follow a moved item at its level count on from it. An item that starts a run below the change keeps
+/// its number (a list may start at 5), unless the change took the items before it away: then it is 1. The list is the stretch of
+/// items, blank lines and indented lines around the change.
+fn renumber_below(old: &[String], lines: &mut [String], a: usize, b: usize) {
+    let in_list = |l: &str| l.trim().is_empty() || l.starts_with([' ', '\t']) || list_prefix(l).is_some();
+    let mut start = a;
+    while start > 0 && in_list(&lines[start - 1]) {
+        start -= 1;
+    }
+    let mut end = b;
+    while end + 1 < lines.len() && in_list(&lines[end + 1]) {
+        end += 1;
+    }
+    let (old_run, _) = ordered_runs(old, start, end);
+    let (run, runs) = ordered_runs(lines, start, end);
+    let mut last: Vec<Option<u64>> = vec![None; runs];
+    for i in start..=end {
+        let (Some(id), Some(p)) = (run[i], list_prefix(&lines[i])) else { continue };
+        let Marker::Ordered(n, d) = p.marker else { continue };
+        let split_off = old_run[i].is_some_and(|o| (start..i).any(|k| old_run[k] == Some(o)));
+        let want = match last[id] {
+            _ if i <= b => n,
+            Some(m) => m + 1,
+            None if split_off => 1,
+            None => n,
+        };
+        last[id] = Some(want);
+        if want != n {
+            lines[i] = with_number(&lines[i], &p, want, d);
         }
     }
 }
@@ -630,6 +687,36 @@ mod tests {
         // multi-line selection
         let (t, _) = indent("- a\n- b\n- c", 0..11, false).unwrap();
         assert_eq!(t, "    - a\n    - b\n    - c");
+    }
+
+    // spec: EDIT-005
+    #[test]
+    fn edit_005_tab_and_shift_tab_renumber_the_ordered_items_below() {
+        let tab = |t: &str, line: usize, outdent: bool| {
+            let at = t.split('\n').take(line).map(|l| l.len() + 1).sum::<usize>();
+            indent(t, at..at, outdent).unwrap().0
+        };
+        // indenting an item: the items below it at the old level close the gap
+        assert_eq!(tab("1. a\n2. b\n3. c\n4. d", 1, false), "1. a\n    1. b\n2. c\n3. d");
+        // ... and a nested list below it now counts on from it
+        assert_eq!(tab("1. a\n2. b\n    1. x\n    2. y\n3. c", 1, false), "1. a\n    1. b\n    2. x\n    3. y\n2. c");
+        // ... and it joins a nested list above it, the rest of that list counts on
+        assert_eq!(tab("1. a\n    1. x\n2. b\n3. c", 2, false), "1. a\n    1. x\n    2. b\n2. c");
+        // outdenting an item: the items below it at its new level count on from it
+        assert_eq!(tab("1. a\n    1. x\n2. b\n3. c", 1, true), "1. a\n2. x\n3. b\n4. c");
+        // ... and the nested items it leaves behind start at 1 again
+        assert_eq!(tab("1. a\n    1. x\n    2. y\n    3. z\n2. b", 1, true), "1. a\n2. x\n    1. y\n    2. z\n3. b");
+        // a loose list (blank lines and continuation lines between the items) is one list
+        assert_eq!(tab("1. a\n\n2. b\n   more\n\n3. c", 2, false), "1. a\n\n    1. b\n   more\n\n2. c");
+        // a list below a paragraph is another list; a list that starts at 5 keeps its start
+        assert_eq!(tab("5. a\n6. b\n7. c\n\ntext\n\n1. z\n2. y", 1, false), "5. a\n    1. b\n6. c\n\ntext\n\n1. z\n2. y");
+        // a bullet at the level ends the run; the selection of several items renumbers once
+        assert_eq!(tab("1. a\n2. b\n- p\n3. c", 1, false), "1. a\n    1. b\n- p\n3. c");
+        let t = "1. a\n2. b\n3. c\n4. d";
+        assert_eq!(indent(t, 5..14, false).unwrap().0, "1. a\n    1. b\n    2. c\n2. d");
+        // the cursor stays on its line
+        let (_, s) = indent("1. a\n2. b\n3. c", 8..8, false).unwrap();
+        assert_eq!(s, 12..12);
     }
 
     // spec: EDIT-005

@@ -808,7 +808,7 @@ fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
     // the read stays in `query` until a later frame takes its answer, so this holds however fast the thread is
     assert!(t.app.history.query.is_some());
     assert!(t.app.busy_jobs().contains(&"the file history read"), "{:?}", t.app.busy_jobs());
-    let mut hl = crate::ui_test_support::Headless::new();
+    let mut hl = crate::ui_test_support::Headless::new_held();
     hl.settle(&mut t.app);
     assert!(t.app.history.query.is_none());
     assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());

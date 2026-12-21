@@ -5,7 +5,9 @@
 use super::detail;
 use super::list;
 use super::state::ForgeState;
+use super::text::line;
 use super::*;
+use crate::i18n::{tr, tr_args};
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 
@@ -90,6 +92,9 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
     if st.addon_note.is_some() {
         setup_note(ui, st, asks);
     }
+    if r.kind == ItemKind::Commit {
+        branch_picker(ui, st, r);
+    }
     let sel = st.ui_of(r).sel.clone().map(|id| ItemKey { r: r.clone(), id });
     let width = ui.available_width();
     match sel {
@@ -102,17 +107,88 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             detail::show(ui, st, &key, asks);
         }
         Some(key) => {
-            egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
-                let close = ui.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
+            let pane = egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
+                // Reserve the panel's allotted space and clip overflow without propagating the child's minimum size.
+                let area = ui.available_rect_before_wrap();
+                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                content.shrink_clip_rect(area);
+                let close = content.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
                 st.rects.push(("forge:close".into(), close.rect));
                 if close.clicked() {
                     st.ui_of(r).sel = None;
                 }
-                detail::show(ui, st, &key, asks);
+                detail::show(&mut content, st, &key, asks);
+                ui.advance_cursor_after_rect(area);
             });
+            st.rects.push(("forge:detail-pane".into(), pane.response.rect));
             list::show(ui, st, r);
         }
         None => list::show(ui, st, r),
     }
     super::composer::new_dialog(ui, st);
+}
+
+fn branch_picker(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
+    let active = st.ui_of(r).filter.branch.clone();
+    let default = tr("forge-branch-default");
+    let current = active.as_deref().map_or_else(|| default.clone(), line);
+    ui.horizontal(|ui| {
+        let label = ui.label(tr("forge-branch-label"));
+        let picker = egui::ComboBox::from_id_salt(("forge-branch", r)).width(210.0).truncate().selected_text(&current).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+            let option = ui.selectable_label(active.is_none(), &default);
+            st.rects.push(("forge:branch:default".into(), option.rect));
+            if option.clicked() {
+                ui.close();
+                return Some(None);
+            }
+            if let Some(data) = st.branches.get(r) {
+                for name in &data.names {
+                    let label = line(name);
+                    let option = ui.add(egui::Button::selectable(active.as_ref() == Some(name), &label).truncate()).on_hover_text(label);
+                    st.rects.push((format!("forge:branch:name:{name}"), option.rect));
+                    if option.clicked() {
+                        ui.close();
+                        return Some(Some(name.clone()));
+                    }
+                }
+            }
+            branch_pages(ui, st, r);
+            None
+        });
+        let button = picker.response.labelled_by(label.id).on_hover_text(current);
+        st.rects.push(("forge:branch".into(), button.rect));
+        if let Some(Some(branch)) = picker.inner {
+            st.ui_of(r).select_branch(branch);
+        }
+    });
+}
+
+fn branch_pages(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
+    if !st.has_source() {
+        return;
+    }
+    let Some(page) = st.branches.get(r).map_or(Some(1), |data| data.next_page) else { return };
+    let cmd = ForgeCommand::Branches { account: r.account.clone(), repo: r.repo.clone(), page };
+    if let Some(why) = st.failure(&cmd) {
+        // (one row, as high as the button it takes the place of: the open list keeps the size it was opened with, and a second row would be cut off)
+        let retry = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new(tr_args("forge-failed", &[("why", why)])).color(theme::palette().link_missing));
+                ui.button(tr("forge-retry"))
+            })
+            .inner;
+        st.rects.push(("forge:branch:retry".into(), retry.rect));
+        if retry.clicked() {
+            st.retry(cmd);
+        }
+    } else if page == 1 || st.pending(&cmd) {
+        ui.label(RichText::new(tr("forge-loading")).color(theme::palette().muted));
+        st.ask(cmd);
+    } else {
+        let more = ui.button(tr("forge-branch-more"));
+        st.rects.push(("forge:branch:more".into(), more.rect));
+        if more.clicked() {
+            st.ask(cmd);
+        }
+    }
 }

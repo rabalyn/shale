@@ -112,7 +112,7 @@ pub struct Target {
     pub pending: Vec<PendingProposal>,
     /// The token the host's index holds for the collection `*` (EXT-310): an add-on that keeps its cursors there (the forge add-on) gets them back with the
     /// first `sync` of the run, so a lost or cleared index is a full run and the cursor and the data cannot disagree. None for an add-on that sends no such token.
-    pub token: Option<String>,
+    pub index_token: Option<String>,
 }
 
 /// A run that ended, as the window takes it in.
@@ -402,7 +402,7 @@ impl Scheduler {
         let params = SyncParams {
             account: account.to_string(),
             collection: COLLECTION.to_string(),
-            token: target.token.clone(),
+            token: target.index_token.clone(),
             vault: target.vault.clone(),
             time_zone: target.time_zone.clone(),
             confirmed: target.confirmed,

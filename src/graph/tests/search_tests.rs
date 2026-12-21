@@ -563,11 +563,26 @@ fn typing(tag: &str) -> Frames {
     f
 }
 
-// spec: LINK-083
+// spec: LINK-083, DEV-130
 #[test]
 fn link_083_typing_asks_the_worker_once_when_it_has_settled_and_the_graph_is_built_once_for_the_answer() {
     let _clock = crate::ui_test_support::HeldClock::new();
     let mut f = typing("typing");
+    // The worker publishes the result before requesting a frame. Wait for that request too, so a
+    // late notification cannot land in the idle frames. The observer sees it even if the UI has
+    // already asked for an immediate repaint.
+    let ui_thread = std::thread::current().id();
+    let (wake, wakes) = std::sync::mpsc::channel();
+    f.ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() && std::thread::current().id() != ui_thread {
+            let _ = wake.send(());
+        }
+    });
+    let answer = |f: &mut Frames| {
+        wakes.recv_timeout(Duration::from_secs(60)).expect("the search worker wakes the window (hang guard)");
+        f.frame(vec![]);
+        assert!(!f.g.search.pending(), "the next frame takes the answer");
+    };
     let rebuilds = f.g.rebuilds;
     f.frame(vec![egui::Event::Text("alp".into())]);
     f.frame(vec![egui::Event::Text("ha".into())]);
@@ -578,28 +593,36 @@ fn link_083_typing_asks_the_worker_once_when_it_has_settled_and_the_graph_is_bui
     crate::scheduler::advance(DEBOUNCE + Duration::from_millis(20));
     f.frame(vec![]);
     assert_eq!((f.g.term().text.as_str(), f.g.search.asks), ("alpha", 1), "the typing settled: the text is in the view, asked once");
-    answered(&mut f);
+    answer(&mut f);
     assert_eq!(f.g.rebuilds, rebuilds + 2, "one build for the term, one for its answer");
     assert_eq!(names(&f), ["Alone", "Plan"]);
     // a second term that settles: one question, one build
     f.frame(vec![egui::Event::Text(" plan".into())]);
     crate::scheduler::advance(DEBOUNCE + Duration::from_millis(20));
     f.frame(vec![]);
-    answered(&mut f);
+    answer(&mut f);
     assert_eq!((f.g.search.asks, f.g.rebuilds), (2, rebuilds + 3), "{:?}", f.g.term());
     assert_eq!(names(&f), ["Plan"]);
-    // at rest it asks for nothing
-    for _ in 0..300 {
+    // Keep the search field focused and give its caret the resting appearance that the app sets
+    // after inactivity (EDIT-041). The headless graph fixture has no window-level cursor timer.
+    f.ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+    let (asks, rebuilds) = (f.g.search.asks, f.g.rebuilds);
+    // Even when a loaded frame makes only one physics step, the run ends within its remaining
+    // steps. Allow egui's extra frame following the last immediate repaint.
+    let settle_frames = f.g.run.left + 2;
+    for _ in 0..settle_frames {
         f.frame(vec![]);
-        if !f.repaint {
+        if !f.ctx.has_requested_repaint() {
             break;
         }
     }
-    let (asks, rebuilds) = (f.g.search.asks, f.g.rebuilds);
-    for _ in 0..5 {
+    assert!(!f.g.moving() && !f.ctx.has_requested_repaint(), "the graph comes to rest within {settle_frames} frames");
+    // Cover two cursor blink cycles at the fixture's 50 ms per frame.
+    for _ in 0..40 {
         f.frame(vec![]);
+        assert_eq!((f.g.search.asks, f.g.rebuilds, f.repaint), (asks, rebuilds, false), "an idle graph asks the worker for nothing and asks for no repaint");
+        assert!(!f.ctx.has_requested_repaint(), "an idle graph schedules no delayed repaint");
     }
-    assert_eq!((f.g.search.asks, f.g.rebuilds, f.repaint), (asks, rebuilds, false), "an idle graph asks the worker for nothing and asks for no repaint");
 }
 
 // spec: LINK-083

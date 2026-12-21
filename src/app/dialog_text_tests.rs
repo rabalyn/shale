@@ -145,7 +145,7 @@ fn data_033_a_switch_a_close_and_the_start_screen_are_refused_with_capture_text_
     assert!(w.app.vault.is_none());
 }
 
-// spec: DATA-033, VAULT-037
+// spec: VAULT-036, DATA-033, VAULT-037
 #[test]
 fn data_033_a_leave_that_waited_for_the_update_is_refused_once_when_a_dialog_with_text_was_opened_meanwhile() {
     let mut w = W::new("waited");

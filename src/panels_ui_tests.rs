@@ -930,7 +930,7 @@ fn set_003_the_tab_list_switches_pages_and_the_last_tab_is_remembered() {
     assert_eq!(crate::settings::last_tab(&p.ctx), SettingsTab::Keybindings, "Settings comes back where it was left");
 }
 
-// spec: CFG-023
+// spec: CFG-023, DATA-036
 #[test]
 fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     let mut p = P::new("settings-domains", &[]);
@@ -940,6 +940,9 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     assert!(!p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Mail accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
+    // an account dialog is never replaced by another one (DATA-036): it is closed first
+    p.click(Show::Modals, "Done");
+    assert!(p.app.modal.is_none());
     p.app.open_settings(SettingsTab::Calendar);
     assert!(p.app.cfg.calendar.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");

@@ -429,7 +429,7 @@ fn vault_listing(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-// spec: SYNC-148, IMP-076
+// spec: SYNC-151, IMP-076
 #[test]
 fn sync_148_an_import_while_the_files_are_busy_keeps_the_dialog_and_its_choices_and_writes_nothing() {
     let mut w = W::new("import-busy");

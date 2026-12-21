@@ -148,7 +148,7 @@ impl ChatState {
 mod tests {
     use super::sentence;
 
-    // spec: CHAT-509, #1541
+    // spec: CHAT-565, CHAT-509, #1541
     #[test]
     fn chat_509_a_reason_gets_a_full_stop_before_the_next_sentence_and_one_that_has_a_stop_keeps_it() {
         // To fail: return `why` unchanged from `sentence`.

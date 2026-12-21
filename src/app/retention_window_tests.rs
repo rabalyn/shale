@@ -85,7 +85,8 @@ fn ext_412_the_window_hands_the_retention_of_its_frame_to_the_line_before_it_sta
     w.script.hold(&[methods::SYNC]);
     wait_for("the add-on to have the sync of the first account", || {
         w.hl.frames(&mut w.app, 1);
-        w.script.events() == ["start:sync:a1"]
+        // (the `usage` the window asks a running add-on for is answered `busy` while the sync is kept: no run)
+        w.script.events().iter().filter(|e| e.starts_with("start:")).collect::<Vec<_>>() == ["start:sync:a1"]
     });
     // the cleanup of the second account is asked for (the first one's is refused: its sync runs) and waits behind the sync; the person has no retention yet
     let root = w.app.vault.as_ref().expect("the vault is open").root.clone();

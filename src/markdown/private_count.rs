@@ -174,7 +174,7 @@ mod tests {
 
     const SECRET: &str = "SECRET";
 
-    // spec: CHAT-525, MAIL-127
+    // spec: EDIT-154, CHAT-525, MAIL-127
     #[test]
     fn chat_525_both_kinds_of_comment_are_counted_over_lines_too() {
         let text = format!("a %%{SECRET}%% b\n<!-- {SECRET} -->\n%%\n{SECRET}\nmore\n%%\n<!--\n{SECRET}\n-->\nend");
