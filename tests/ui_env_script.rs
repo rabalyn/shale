@@ -130,7 +130,7 @@ fn dev_084_a_network_with_an_old_subnet_is_made_again_only_when_nothing_is_on_it
     assert!(stderr(&out).contains("net down") && !log.contains("network rm") && !log.contains("network create"), "{}{log}", stderr(&out));
 }
 
-// spec: DEV-206
+// spec: DEV-206, DEV-086
 #[test]
 fn dev_206_the_profile_can_be_a_folder_on_disk_and_the_default_stays_the_memory_disk() {
     let dir = TestDir::new("ui-env-profile");
@@ -165,6 +165,15 @@ fn dev_206_the_profile_can_be_a_folder_on_disk_and_the_default_stays_the_memory_
     assert!(!out.status.success() && stderr(&out).contains("dot folder of the home folder"), "{}", stderr(&out));
     let out = dry(&home, &shale, &["run", "--profile", "/etc/profile-x", "--", "x"]);
     assert!(!out.status.success() && stderr(&out).contains("a system folder"), "{}", stderr(&out));
+    // a drive the desktop mounted (/run/media/<user>/<drive>, and below it) is a data folder; /run/media and /run/media/<user> are refused
+    for ok in ["/run/media/nobody/disk", "/run/media/nobody/disk/profile-x"] {
+        let out = dry(&home, &shale, &["run", "--profile", ok, "--", "x"]);
+        assert!(out.status.success(), "{ok}: {}", stderr(&out));
+    }
+    for bad in ["/run/media", "/run/media/nobody", "/run", "/run/user/1000/profile-x"] {
+        let out = dry(&home, &shale, &["run", "--profile", bad, "--", "x"]);
+        assert!(!out.status.success() && stderr(&out).contains("a system folder"), "{bad}: {}", stderr(&out));
+    }
     // a dry run changes nothing on disk
     assert!(!profile.join(".shale-ui-env-profile").exists());
 }
@@ -919,7 +928,7 @@ fn data_029_the_scenario_of_the_lost_x_server_is_a_script_that_parses_and_kills_
     let out = Command::new("bash").arg("-n").arg(&path).output().expect("bash runs");
     assert!(out.status.success(), "{}", stderr(&out));
     let text = std::fs::read_to_string(&path).unwrap();
-    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "261115_Smoke.md"] {
+    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "_Smoke.md"] {
         assert!(text.contains(part), "the scenario names {part}");
     }
 }

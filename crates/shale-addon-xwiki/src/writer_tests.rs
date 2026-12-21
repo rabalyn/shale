@@ -796,20 +796,25 @@ fn player(name: &str, path: &str, kind: &str, width: &str) -> String {
     format!("{{{{html}}}}<video controls preload=\"metadata\" style=\"max-width:100%\"{width}><source src=\"{path}\"{kind}><a href=\"{path}\">{name}</a></video>{{{{/html}}}}")
 }
 
+/// The player as a block of its own, in the form the editor keeps (XWIKI-165): the macro and its content on three lines.
+fn block(player: &str) -> String {
+    player.replacen("{{html}}", "{{html}}\n", 1).replacen("{{/html}}", "\n{{/html}}", 1)
+}
+
 fn embed(key: &str, alt: &str, width: Option<u32>) -> I {
     I::Embed { key: key.into(), url: None, alt: alt.into(), title: String::new(), width }
 }
 
 // spec: XWIKI-146
 #[test]
-fn xwiki_146_a_video_embed_alone_on_its_line_is_the_fixed_html_player_on_one_line() {
+fn xwiki_146_a_video_embed_alone_on_its_line_is_the_fixed_html_player_as_a_block_of_three_lines() {
     let figure = B::Figure { key: "clip.mp4".into(), url: None, alt: "clip.mp4".into(), title: String::new(), caption: vec![], width: None };
-    let expected = player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", "");
+    let expected = block(&player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", ""));
     assert_eq!(text(&doc(vec![figure.clone()])), expected);
-    assert!(!expected.contains('\n'), "one line");
+    assert_eq!(expected.lines().count(), 3, "the macro, the player and the end of the macro, each on its line");
     // a width of the embed is the width of the video element
     let wide = B::Figure { key: "clip.mp4".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: Some(480) };
-    assert_eq!(text(&doc(vec![wide])), player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", " width=\"480\""));
+    assert_eq!(text(&doc(vec![wide])), block(&player("clip.mp4", "/ctx/bin/download/Space/Note/WebHome/clip.mp4", "video/mp4", " width=\"480\"")));
     // with a caption line it is a figure group
     let captioned = B::Figure { key: "clip.mp4".into(), url: None, alt: "clip.mp4".into(), title: String::new(), caption: vec![t("A talk")], width: None };
     assert_eq!(text(&doc(vec![captioned])), page(&["(% class=\"figure\" %)\n(((", &expected, "", "//A talk//", ")))"]));
@@ -820,7 +825,7 @@ fn xwiki_146_a_video_embed_alone_on_its_line_is_the_fixed_html_player_on_one_lin
 fn xwiki_146_each_video_kind_has_its_type_by_the_extension_in_any_case_and_a_mov_has_none() {
     for (key, kind) in [("clip.mp4", "video/mp4"), ("clip.m4v", "video/mp4"), ("clip.webm", "video/webm"), ("clip.ogv", "video/ogg"), ("clip.mov", ""), ("LOUD.MP4", "video/mp4")] {
         let got = text(&doc(vec![para(vec![embed(key, key, None)])]));
-        assert_eq!(got, player(key, &format!("/ctx/bin/download/Space/Note/WebHome/{key}"), kind, ""), "{key}");
+        assert_eq!(got, block(&player(key, &format!("/ctx/bin/download/Space/Note/WebHome/{key}"), kind, "")), "{key}");
         assert_eq!(got.contains("type="), !kind.is_empty(), "{key}");
     }
 }
@@ -833,7 +838,7 @@ fn xwiki_146_a_video_in_a_line_a_list_a_callout_and_a_cell_is_the_same_player() 
     let item = |content: Vec<I>| ListItem { checked: None, blocks: vec![para(content)] };
     assert_eq!(text(&doc(vec![B::List { ordered: false, start: None, items: vec![item(vec![embed("clip.mp4", "clip.mp4", None)])] }])), format!("* {p}"));
     let o = text(&doc(vec![titled("info", "A video", vec![B::Figure { key: "clip.mp4".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }])]));
-    assert_eq!(o, format!("{{{{info}}}}\n**A video**\n\n{p}\n{{{{/info}}}}"));
+    assert_eq!(o, format!("{{{{info}}}}\n**A video**\n\n{}\n{{{{/info}}}}", block(&p)));
     let table = B::Table { align: vec![Align::None], rows: vec![Row { cells: vec![cell("A", true)] }, Row { cells: vec![Cell { content: vec![embed("clip.mp4", "clip.mp4", None)], ..cell("", false) }] }], caption: vec![] };
     assert_eq!(text(&doc(vec![table])), format!("|=A\n|{p}"));
 }
@@ -874,8 +879,8 @@ fn xwiki_146_a_hostile_file_name_cannot_end_the_macro_a_cell_or_the_element() {
     for key in ["quote", "macro", "bar", "amp", "umlaut", "space"] {
         let o = text(&doc(vec![para(vec![embed(key, "", None)])]));
         // exactly the one macro: one start, one end, at the two ends of the text, one element of each kind
-        assert!(o.starts_with("{{html}}<video ") && o.ends_with("</video>{{/html}}"), "{key}: {o}");
-        let inner = &o["{{html}}".len()..o.len() - "{{/html}}".len()];
+        assert!(o.starts_with("{{html}}\n<video ") && o.ends_with("</video>\n{{/html}}"), "{key}: {o}");
+        let inner = &o["{{html}}\n".len()..o.len() - "\n{{/html}}".len()];
         assert!(!inner.contains(['{', '}', '|', '\n']) && !inner.contains("<script"), "{key}: {inner}");
         assert_eq!(inner.matches('<').count(), 5, "{key}: video, source, a and the two end tags only: {inner}");
         assert_eq!(inner.matches("</a>").count(), 1, "{key}");
@@ -897,7 +902,7 @@ const PATH: &str = "/ctx/bin/download/Space/Note/WebHome/clip.mp4";
 
 /// A figure group of `image` and the already written `caption` (the italics of its lines included).
 fn group(image: &str, caption: &str) -> String {
-    page(&["(% class=\"figure\" %)\n(((", image, "", caption, ")))"])
+    page(&["(% class=\"figure\" %)\n(((", &block(image), "", caption, ")))"])
 }
 
 fn video_figure(alt: &str, title: &str, caption: Vec<I>, width: Option<u32>) -> B {
@@ -934,7 +939,7 @@ fn xwiki_146_a_written_caption_with_the_same_words_is_shown_once_another_follows
     assert_eq!(text(&doc(vec![video_figure("A clip", "", vec![I::Strong { content: vec![t("A CLIP")] }], None)])), group(&p, "//**A CLIP**//"));
     // another caption: the label first and the written one on the next line of the same caption, each line in its own italics
     let both = text(&doc(vec![video_figure("A clip", "", vec![t("Written")], None)]));
-    assert_eq!(both, group(&p, "//A clip//\n\\\\//Written//"));
+    assert_eq!(both, group(&p, "//A clip//\n//Written//"));
     assert_eq!(both.matches("//").count(), 4);
 }
 
@@ -945,16 +950,16 @@ fn xwiki_146_a_title_that_is_a_caption_follows_the_same_rule_as_a_written_captio
     let on = |blocks: Vec<B>| text(&with(captions(), blocks));
     // title equal to the label: once; another title: the label first
     assert_eq!(on(vec![video_figure("A clip", "a  CLIP", vec![], None)]), group(&p, "//a  CLIP//"));
-    assert_eq!(on(vec![video_figure("A clip", "The title", vec![], None)]), group(&p, "//A clip//\n\\\\//The title//"));
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![], None)]), group(&p, "//A clip//\n//The title//"));
     // a written caption wins over the title, as for a picture
-    assert_eq!(on(vec![video_figure("A clip", "The title", vec![t("Written")], None)]), group(&p, "//A clip//\n\\\\//Written//"));
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![t("Written")], None)]), group(&p, "//A clip//\n//Written//"));
     // the page does not make captions of titles: the label alone
     assert_eq!(text(&doc(vec![video_figure("A clip", "The title", vec![], None)])), group(&p, "//A clip//"));
     // no label: the title alone, as before
     assert_eq!(on(vec![video_figure("clip.mp4", "The title", vec![], None)]), group(&p, "//The title//"));
     // a paragraph that is only the video with a title
     let line = para(vec![I::Embed { key: "clip.mp4".into(), url: None, alt: "A clip".into(), title: "The title".into(), width: None }]);
-    assert_eq!(on(vec![line]), group(&p, "//A clip//\n\\\\//The title//"));
+    assert_eq!(on(vec![line]), group(&p, "//A clip//\n//The title//"));
 }
 
 // spec: XWIKI-146
@@ -979,14 +984,14 @@ fn xwiki_146_the_label_of_a_video_in_a_line_a_list_a_cell_a_heading_and_a_quote_
 fn xwiki_146_a_label_that_is_the_file_name_or_empty_is_no_caption_and_the_link_has_none() {
     let p = player("clip.mp4", PATH, "video/mp4", "");
     for alt in ["", "   ", "clip.mp4", " clip.mp4 "] {
-        assert_eq!(text(&doc(vec![video_figure(alt, "", vec![], None)])), p, "{alt:?}");
+        assert_eq!(text(&doc(vec![video_figure(alt, "", vec![], None)])), block(&p), "{alt:?}");
         assert_eq!(text(&doc(vec![para(vec![t("x "), embed("clip.mp4", alt, None)])])), format!("x {p}"), "{alt:?}");
     }
     // the vault name and the attachment name of a file that has two
     let own = player("folder_own.mp4", "/ctx/bin/download/Space/Note/WebHome/folder_own.mp4", "video/mp4", "");
     for alt in ["own.mp4", "folder_own.mp4"] {
         let figure = B::Figure { key: "folder/own.mp4".into(), url: None, alt: alt.into(), title: String::new(), caption: vec![], width: None };
-        assert_eq!(text(&doc(vec![figure])), own, "{alt}");
+        assert_eq!(text(&doc(vec![figure])), block(&own), "{alt}");
     }
     let figure = B::Figure { key: "folder/own.mp4".into(), url: None, alt: "own".into(), title: String::new(), caption: vec![], width: None };
     assert_eq!(text(&doc(vec![figure])), group(&own, "//own//"));
@@ -1016,7 +1021,7 @@ fn xwiki_146_the_label_is_escaped_and_never_in_the_html() {
     for label in ["<b>x</b> & \"q\" '{{groovy}}'", hostile, "a|b"] {
         let o = text(&doc(vec![video_figure(label, "", vec![], None)]));
         let (from, to) = (o.find("{{html}}").unwrap(), o.find("{{/html}}").unwrap() + "{{/html}}".len());
-        assert_eq!(&o[from..to], p, "{label}");
+        assert_eq!(&o[from..to], block(&p), "{label}");
         assert_eq!((o.matches("{{html}}").count(), o.matches("{{/html}}").count()), (1, 1), "{label}: {o}");
         assert!(!o[from..to].contains(label.split(' ').next().unwrap()), "{label}");
     }
@@ -1036,5 +1041,5 @@ fn xwiki_146_a_video_with_a_label_in_a_gallery_and_the_article_layout() {
     let article = text(&with(vec![prop("xwiki-layout", PropValue::Text("article".into()))], vec![ptext("Body"), video_figure("A clip", "", vec![], None)]));
     let (side, at) = (article.find("col-sm-4").unwrap(), article.find(&cap).unwrap());
     assert!(side < at, "{article}");
-    assert!(article.find("Body").unwrap() < side && article.matches(&p).count() == 1, "{article}");
+    assert!(article.find("Body").unwrap() < side && article.matches(&block(&p)).count() == 1, "{article}");
 }

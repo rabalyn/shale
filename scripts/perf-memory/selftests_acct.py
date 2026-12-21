@@ -820,6 +820,16 @@ def results_and_state_must_be_on_disk_and_the_binary_must_not_change():
         except ValueError as e:
             assert "tmpfs" in str(e)
         runenv.refuse_volatile(os.path.join(tmp, "disk"), mounts=mounts)
+        # a drive the desktop mounted below /run/media/<user>/<drive> is a disk; /run/media and /run/media/<user> are not, and a tmpfs there still is not
+        write(tmp, "drives", "tmpfs /run tmpfs rw 0 0\n/dev/sdb1 /run/media/u/d ext4 rw 0 0\ntmpfs /run/media/u/ram tmpfs rw 0 0\n")
+        drives = os.path.join(tmp, "drives")
+        runenv.refuse_volatile("/run/media/u/d/state", mounts=drives)
+        for bad in ("/run/media", "/run/media/u", "/run/media/u/ram/state"):
+            try:
+                runenv.refuse_volatile(bad, mounts=drives)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
         from selftests import args_for
 
         a = args_for(tmp)

@@ -250,6 +250,9 @@ class Refusals(Base):
         base = ["dokuwiki", "--size", "tiny", "--now", NOW, "--dir"]
         self.refuse(*base, "/tmp/shale-seed-x", why="tmpfs")
         self.refuse(*base, "/dev/shm/x", why="tmpfs")
+        self.refuse(*base, "/run/user/1000/x", why="tmpfs")
+        self.refuse(*base, "/run/media/u", why="tmpfs")
+        self.assertIsNone(common.refused_folder("/run/media/u/drive/x"))
         self.refuse(*base, str(Path.home() / ".config" / "shale-test" / "x"), why="dot folder")
         self.refuse(*base, str(Path.home() / ".local" / "share" / "x"), why="dot folder")
         self.refuse(*base, "/var/tmp/shale-test/x", why="shale-test")

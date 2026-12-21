@@ -4770,6 +4770,11 @@ impl eframe::App for ShaleApp {
             raw.focused = true;
         }
         self.feed_script(raw);
+        // a window that is not a picture run (`--keys` with `--dev`, or in the fence with a lost display, DATA-029) asks for no frame of its own, and the script
+        // only goes on with frames: it asks for the next one as long as a step is left (DEV-080)
+        if !self.script.steps.is_empty() {
+            ctx.request_repaint();
+        }
         self.feed_replay(raw);
         // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
         // all get text without a NUL (#1487)
