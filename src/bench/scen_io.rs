@@ -243,7 +243,7 @@ fn pdf_export_note_latex(fx: &mut Fixtures) -> Prep {
 
 /// A git that reads no configuration of the person's, with the branch `main`. Git-LFS is used if
 /// the computer has it (a vault without media is not touched by it).
-fn hermetic() -> Git {
+pub(super) fn hermetic() -> Git {
     let env = [
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -258,7 +258,7 @@ fn hermetic() -> Git {
     Git { program: "git".into(), env: env.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect() }
 }
 
-fn git_available() -> Result<(), String> {
+pub(super) fn git_available() -> Result<(), String> {
     Git::default().version().map(|_| ()).ok_or_else(|| "git is not installed".to_string())
 }
 
@@ -289,8 +289,8 @@ pub fn connect_repository(vault: &Path) -> Result<(), String> {
     gitsync::connect(&hermetic(), vault, remote.to_str().ok_or("a path that is no text")?)
 }
 
-fn sync_options() -> Options {
-    Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "bench".into(), stamp: "2026-11-18 1200".into(), holding: None, private_folders: vec![] }
+pub(super) fn sync_options() -> Options {
+    Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "bench".into(), stamp: "2026-11-18 1200".into(), holding: None, private_folders: vec![], failed: Default::default() }
 }
 
 fn sync(git: &Git, vault: &Path) -> gitsync::Report {

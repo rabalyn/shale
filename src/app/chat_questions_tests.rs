@@ -46,7 +46,7 @@ fn deleted_message_below_a_line(w: &mut W) -> (std::path::PathBuf, String) {
     let id = anchor(&events[0].event_id);
     let with = std::fs::read_to_string(v.root.join(&note)).unwrap().replacen(&format!(" ^{id}"), &format!("\n\nMY LINE ^{id}"), 1);
     v.edit_note(&note, |_| Some(with.clone())).unwrap();
-    assert!(follow::redact_block(v, &note, &events[0].event_id).unwrap());
+    assert_eq!(follow::redact_block(v, &note, &events[0].event_id).unwrap(), follow::Redacted::Changed);
     // the deletion came with a sync: this device queued nothing, and has no ID
     let _ = std::fs::remove_file(w.dir.join(".shale").join("history-id"));
     (note, id)

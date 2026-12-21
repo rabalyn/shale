@@ -58,7 +58,7 @@ fn redact_history_bare(text: &str, anchor: &str, blocks: &[String]) -> Option<St
 
 /// Whether the check line of a version can be trusted: there is none (and no trace of one), or it reads. A line that was cut short is taken out as if it were none, so a version
 /// with a trace of a line that is no line is not guessed at either.
-fn line_is_readable(text: &str) -> bool {
+pub(super) fn line_is_readable(text: &str) -> bool {
     let (taken, _) = crate::own::line::take_at(text, &is_part_start);
     match taken.state {
         crate::own::line::State::Entries(_) => true,
@@ -108,14 +108,15 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 /// decoded and whose bytes hold the block id (also as UTF-16, with or without a mark) is an **error that names it**: its blocks cannot be told, so nothing is rewritten. One whose bytes do not hold the id holds
 /// no block of this message and is passed over. A note or folder that cannot be read is an error, and so are more than 50,000 notes. Every run reads the bytes of every note of the vault once for
 /// each deletion that takes blocks out. **`None` when no note outside the trash holds the message** (nothing is known of what the person holds); a note that holds it and no block is `Some` of an empty set.
-pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
-    let of = |p: &str| crate::git::purge::note_path(p).and_then(|rel| crate::git::purge::confined(root, &rel));
+pub fn held_values(root: &Path, rel: &Path, also: &[PathBuf], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+    // (only a note path of the vault, SEC-032: the shape is checked as the queue and the marker check it, then no link is followed)
+    let of = |p: &Path| crate::git::purge::note_path(&crate::git::names::key(p)).and_then(|rel| crate::git::purge::confined(root, &rel));
     let in_trash = |p: &Path| p.strip_prefix(root).is_ok_and(|r| r.starts_with(crate::vault::TRASH_DIR));
     let mut held = std::collections::BTreeSet::new();
     let note = of(rel);
     let mut any = false;
     // (a named copy is read wherever it is; only one outside the trash is the real note)
-    for named in note.iter().cloned().chain(also.iter().filter_map(|c| of(c))) {
+    for named in note.iter().cloned().chain(also.iter().filter_map(|c| of(c.as_path()))) {
         any |= values_in(&named, anchor, &mut held)? && !in_trash(&named);
     }
     let mut outside = vec![];
@@ -138,10 +139,11 @@ fn values_in(path: &Path, anchor: &str, held: &mut std::collections::BTreeSet<St
         return Ok(false);
     }
     let (text, _form) = crate::vault::decode_note(bytes).map_err(|why| format!("{} cannot be read as text ({why}) and may hold the message; nothing was changed", path.display()))?;
-    if !transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
-        return Ok(false);
-    }
-    held.extend(block_values(&text, anchor));
+    // the parsing runs under the catch of #1506 (DATA-034): a panic is an error that names the note, like a note that cannot be decoded; nothing is cut then
+    let values = crate::vault::guarded(&text, || transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor).then(|| block_values(&text, anchor)))
+        .map_err(|_| format!("{} could not be read because of an error in Shale and may hold the message; nothing was changed", path.display()))?;
+    let Some(values) = values else { return Ok(false) };
+    held.extend(values);
     Ok(true)
 }
 

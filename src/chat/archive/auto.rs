@@ -47,6 +47,28 @@ pub struct Written {
     pub left: bool,
 }
 
+/// A sync of a room or a batch of answers that did what it could and could not do the rest (CHAT-578): what was written, and what failed, each named. One note that cannot be
+/// changed stops no other; the caller does with `written` what it does with a whole result, and tells `failed`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Partial {
+    pub written: Vec<Written>,
+    pub failed: Vec<String>,
+    /// the work was done as far as it could be (false: it was refused before any note was looked at, as without the consent)
+    pub ran: bool,
+}
+
+impl From<String> for Partial {
+    fn from(e: String) -> Partial {
+        Partial { written: vec![], failed: vec![e], ran: false }
+    }
+}
+
+impl std::fmt::Display for Partial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.failed.join("; "))
+    }
+}
+
 /// The local day of a moment.
 fn day_of(ts: i64) -> (i32, u32, u32) {
     t::civil_from_days(t::utc_to_local(ts).0)
@@ -68,15 +90,12 @@ struct Plan<'a> {
 
 /// Bring the daily notes of the room to match `events` (in time order). Nothing is written
 /// without the consent of the account (CHAT-400).
-pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Result<Vec<Written>, String> {
+pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Result<Vec<Written>, Partial> {
     if !consent::given(room.entry) {
-        return Err(super::save::NEEDS_CONSENT.into());
+        return Err(super::save::NEEDS_CONSENT.to_string().into());
     }
     let user = room.entry.user_id.as_str();
-    let mut by_day: BTreeMap<(i32, u32, u32), Vec<&EventItem>> = BTreeMap::new();
-    for e in events.iter().filter(|e| e.ts >= room.since && !matches!(e.content, Content::State(_))) {
-        by_day.entry(day_of(e.ts)).or_default().push(e);
-    }
+    let by_day = events_by_day(room, events);
     if by_day.is_empty() {
         return Ok(vec![]);
     }
@@ -117,7 +136,10 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
     let cx = render::Cx { link_of: &link };
     let media = crate::media::MediaFolder::load(&io.vault().root);
     let mut written = vec![];
-    for p in &plans {
+    let mut not_clean: Vec<String> = vec![];
+    let mut failed: Vec<String> = vec![];
+    // what one day's note comes to: written, nothing, or not clean (a deletion could not be made in it)
+    let day = |io: &mut dyn NoteIo, p: &Plan<'_>| -> Result<Step, String> {
         let nav = nav_of(&p.day);
         if !p.exists {
             let msgs: Vec<_> = p.mine.iter().filter_map(|e| render::message(e, None, &cx)).collect();
@@ -125,12 +147,16 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             let text = notes::new_note(&head, &notes::day_title(room.room_name, p.ymd), &p.mine, &msgs, nav);
             let text = notes::track_undecrypted(&text, &unreadable_of(&p.mine));
             let path = io.create(&p.rel, &text).map_err(|e| format!("Could not write {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
-            written.push(Written { path, created: true, added: msgs.len(), changed: 0, left: false });
-            continue;
+            return Ok(Step::Written(Written { path, created: true, added: msgs.len(), changed: 0, left: false }));
         }
         // a deletion has one way in: the message goes through the steps of `follow::redact_block`, in a write of its own and first, so that no copy of the note made for
         // another message holds the deleted text (OWN-016)
-        super::follow::delete_first(io, &p.rel, &p.mine).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        // a note that a deletion could not be made in is **not written in this pass**: "Message deleted" would be written over a block that was never cleaned, and nothing would try
+        // again; the other days go on, and the failure is told at the end (it is in the report and the list of the open deletions, which try again, CHAT-578)
+        let standing = super::follow::delete_first(io, &p.rel, &p.mine).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        if standing == super::follow::Standing::NotClean {
+            return Ok(Step::NotClean);
+        }
         let (added, changed) = (Cell::new(0), Cell::new(0));
         let did = owned::edit(io, &p.rel, &|text| {
             let doc = transcript::parse(text);
@@ -151,13 +177,51 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             (done != text).then_some((done, m.copy))
         })
         .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
-        if did == owned::Edited::Foreign {
-            written.push(Written { path: p.rel.clone(), created: false, added: 0, changed: 0, left: true });
+        Ok(if did == owned::Edited::Foreign {
+            Step::Written(Written { path: p.rel.clone(), created: false, added: 0, changed: 0, left: true })
         } else if did.changed() && added.get() + changed.get() > 0 {
-            written.push(Written { path: p.rel.clone(), created: false, added: added.get(), changed: changed.get(), left: false });
+            Step::Written(Written { path: p.rel.clone(), created: false, added: added.get(), changed: changed.get(), left: false })
+        } else {
+            Step::Nothing
+        })
+    };
+    // one day that fails stops no other (CHAT-578): what was written is returned with what failed
+    for p in &plans {
+        match day(io, p) {
+            Ok(Step::Written(w)) => written.push(w),
+            Ok(Step::Nothing) => {}
+            Ok(Step::NotClean) => not_clean.push(crate::vault::rel_to_string(&p.rel)),
+            Err(e) => failed.push(e),
         }
     }
     // the days next to a new one say so, whether or not they had news of their own
+    let next_to: Vec<&String> = days_next_to_fresh(&days, &plans).into_iter().filter(|d| !plans.iter().any(|p| &p.day == *d)).collect();
+    set_navs(io, &next_to, &all, &nav_of, &mut failed);
+    outcome(written, not_clean, failed)
+}
+
+/// The events of the room since its start, by local day, state events left out.
+fn events_by_day<'a>(room: &Room, events: &'a [EventItem]) -> BTreeMap<(i32, u32, u32), Vec<&'a EventItem>> {
+    let mut by_day: BTreeMap<(i32, u32, u32), Vec<&EventItem>> = BTreeMap::new();
+    for e in events.iter().filter(|e| e.ts >= room.since && !matches!(e.content, Content::State(_))) {
+        by_day.entry(day_of(e.ts)).or_default().push(e);
+    }
+    by_day
+}
+
+/// The days that have a new day next to them get its link; a note that cannot be changed is said in `failed` and stops no other.
+fn set_navs(io: &mut dyn NoteIo, days: &[&String], all: &BTreeMap<String, PathBuf>, nav_of: &dyn Fn(&str) -> Option<String>, failed: &mut Vec<String>) {
+    for d in days {
+        let rel = &all[*d];
+        let nav = nav_of(d);
+        if let Err(e) = io.edit(rel, &|text| notes::set_nav(text, nav.clone())) {
+            failed.push(format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)));
+        }
+    }
+}
+
+/// The days that have a new day next to them, and are not new themselves (they get the link to it).
+fn days_next_to_fresh<'a>(days: &[(&'a String, &PathBuf)], plans: &[Plan<'_>]) -> Vec<&'a String> {
     let fresh: Vec<&str> = plans.iter().filter(|p| !p.exists).map(|p| p.day.as_str()).collect();
     let mut next_to: Vec<&String> = vec![];
     for (i, d) in days.iter().enumerate() {
@@ -169,12 +233,28 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             next_to.push(d.0);
         }
     }
-    for day in next_to.into_iter().filter(|d| !plans.iter().any(|p| &p.day == *d)) {
-        let rel = &all[day];
-        let nav = nav_of(day);
-        io.edit(rel, &|text| notes::set_nav(text, nav.clone())).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)))?;
+    next_to
+}
+
+/// What a sync of a room comes to: everything written, or what was written with what failed (CHAT-578).
+fn outcome(written: Vec<Written>, not_clean: Vec<String>, mut failed: Vec<String>) -> Result<Vec<Written>, Partial> {
+    if !not_clean.is_empty() {
+        // (the caller marks nothing as written for these notes: the other days are written; this one is tried again with the next news of the room and by the list of the open deletions)
+        failed.push(format!("{} was not written: a deleted message could not be taken out of it yet (see Settings → Matrix → Deleted messages)", not_clean.join(", ")));
     }
-    Ok(written)
+    if failed.is_empty() {
+        Ok(written)
+    } else {
+        Err(Partial { written, failed, ran: true })
+    }
+}
+
+/// What the note of one day came to in [`sync_room`].
+enum Step {
+    Written(Written),
+    Nothing,
+    /// a deletion could not be made in it: it is not written
+    NotClean,
 }
 
 #[cfg(test)]

@@ -54,7 +54,7 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     // and what the personal-data check remembers (SITE-093)
     write(&v, ".shale/personal-data.json", "{}\n");
     write(&v, ".shale/personal-scan.json", "{}\n");
-    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);
     assert!(!r.remote);
@@ -76,7 +76,7 @@ fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_
     let v = env.folder("vault");
     env.git(&v, &["init", "--quiet"]);
     write(&v, "Plan.md", "my plan\n");
-    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() };
     sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     // a crash left the note under its hidden name (long ago), and a swap file next to it
     fs::rename(v.join("Plan.md"), v.join(format!("{}1-2-0-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
@@ -111,7 +111,7 @@ fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_fi
     let v = env.folder("vault");
     env.git(&v, &["init", "--quiet"]);
     write(&v, "Note.md", "hello\n");
-    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() };
     sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     // a hidden link whose old name is taken: it is neither a file nor a folder, so nothing can be done with it
     let hidden = v.join(format!("{}1-2-0-Link.md", shale_fsio::CASE_PREFIX));
@@ -132,7 +132,7 @@ fn data_021_an_unreadable_folder_stops_the_sync_only_when_git_tracks_files_below
     env.git(&v, &["init", "--quiet"]);
     write(&v, "Note.md", "hello\n");
     write(&v, "tracked/a.md", "a\n");
-    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() };
     sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     // a `lost+found` that git knows nothing of: the sync goes on (git ignores what it cannot read only when it is no tracked folder)
     let lost = v.join("lost+found");

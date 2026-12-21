@@ -59,7 +59,7 @@ impl Why {
 pub struct Finding {
     /// Vault-relative, with `/`, for a person to read (a name that is not UTF-8 shows U+FFFD).
     pub path: String,
-    /// The same path as git has it, lossless (#1475): what is read, held back and found again, and what [`checked_key`] makes the key of the list of checked files from, so
+    /// The same path as git has it, lossless (#1475): what is read, held back and found again, and what [`names::key`] makes the key of the list of checked files from, so
     /// a file whose name is not UTF-8 is approved under its own bytes and never on the strength of another name.
     pub at: PathBuf,
     /// The git blob id of the version: what was checked.
@@ -91,18 +91,7 @@ impl Checked {
 
     /// This version of the file was checked.
     pub fn has(&self, path: impl AsRef<Path>, blob: &str) -> bool {
-        self.0.get(&checked_key(path.as_ref())).is_some_and(|b| b == blob)
-    }
-}
-
-/// The key of the list of checked files for `path`: the name with `/` when it is text (the file format of before), else a NUL and the hex of the bytes. NUL is in no file name,
-/// so no file can have a key like that, JSON escapes it, and an older Shale just finds no file for it. The one function that makes a key: `Checked::has` and [`approve`] use it.
-pub fn checked_key(path: &Path) -> String {
-    if path.to_str().is_some() {
-        names::show(path)
-    } else {
-        let hex: String = names::raw_bytes(path).iter().map(|b| format!("{b:02x}")).collect();
-        format!("\u{0}{hex}")
+        self.0.get(&names::key(path.as_ref())).is_some_and(|b| b == blob)
     }
 }
 
@@ -115,9 +104,9 @@ pub fn excludable(f: &Finding) -> bool {
 /// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
 pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
     let mut c = Checked::load(vault);
-    // (a name that is not UTF-8 is approved under its own key, `checked_key`)
+    // (a name that is not UTF-8 is approved under its own key, `names::key`)
     for f in findings {
-        c.0.insert(checked_key(&f.at), f.blob.clone());
+        c.0.insert(names::key(&f.at), f.blob.clone());
     }
     c.save(vault)
 }

@@ -27,7 +27,67 @@ pub struct NoteRules {
     pub parts: Option<Parts>,
     /// What the history half of OWN-016 needs of the blocks of the person's below a deleted message: None for a note that has none.
     pub blocks: Option<Blocks>,
+    /// What the search of the history by block id needs of the notes of the add-on (CHAT-571): None for an add-on whose items have no block id.
+    pub reach: Option<Reach>,
 }
+
+/// Who a note is, so that two versions of one note under different names are known for the same note (CHAT-571): the fields that must be equal (`who`: the type, the account,
+/// the room) and the day or the month it is for (`when`: 10 characters `2026-11-27` or 7 characters `2026-11`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub who: Vec<String>,
+    pub when: String,
+}
+
+impl Identity {
+    /// The same note: every field equal, and the same day, or a month and a day of it (the first version of the archive wrote one note for a month).
+    pub fn same(&self, o: &Identity) -> bool {
+        let (a, b) = (self.when.as_str(), o.when.as_str());
+        self.who == o.who && (a == b || (a.len() != b.len() && (a.starts_with(b) || b.starts_with(a))))
+    }
+}
+
+/// How a note holds a saved item with a block id (CHAT-571).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// no item with this block id
+    No,
+    /// the item is there and its text is taken out already
+    Deleted,
+    /// the item is there with its text
+    Live,
+}
+
+/// What the history search by block id asks of the notes an add-on writes (CHAT-571). All pure.
+#[derive(Clone, Copy)]
+pub struct Reach {
+    /// The block id that the item `item_id` has in a note.
+    pub block_id: fn(&str) -> String,
+    /// Who the note is; None when the text is no note of the add-on or a field that makes the identity is missing.
+    pub identity: fn(&str) -> Option<Identity>,
+    /// Does the note hold the item with this block id?
+    pub held: fn(&str, &str) -> Held,
+    /// The text with the preview of the item `block id` taken out of the quotes whose link goes to one of the notes named (their names, as a link writes them); None when nothing
+    /// changes. Every other byte stays.
+    pub previews: fn(&str, &str, &[String]) -> Option<String>,
+    /// How many lines of the text are a copy of the item's block that no rule knows how to take out: a line that ends with the block id and is no link, not counting the item's own place.
+    pub copies: fn(&str, &str) -> usize,
+    /// The names of the notes that the quote previews of the item `block id` link to (the quote lines whose preview still shows a text), as a link writes them.
+    pub quotes: fn(&str, &str) -> Vec<String>,
+    /// The text with the item of this **block id** taken out, as `NoteRules::redact` does for an event id, for an item that was deleted earlier and whose event id is not known any
+    /// more (CHAT-576); what the person wrote below it stays. None when nothing changes, and for a text whose check line cannot be read for sure ([`Reach::unclear`]).
+    pub forget: fn(&str, &str) -> Option<String>,
+    /// Does the text hold the item with this block id and cannot be cleaned of it for sure, because its check line is foreign, damaged or cut (what the person wrote below the item
+    /// cannot be told apart then)?
+    pub unclear: fn(&str, &str) -> bool,
+    /// The block ids of the items of the text that are deleted and have **no entry in a readable check line**, with the time of each as the note shows it (CHAT-576): what a
+    /// deletion of Shale leaves is a deleted item without an entry; an item whose entry is still there was typed by a person. The second number counts the deleted items that were
+    /// left out because their entry is still there.
+    pub deleted: fn(&str) -> (Vec<DeletedItem>, usize),
+}
+
+/// A deleted item of a note: its block id and its time as the note shows it.
+pub type DeletedItem = (String, String);
 
 /// The parts of a note of an add-on whose check line names them (OWN-013).
 #[derive(Clone, Copy)]
@@ -42,7 +102,7 @@ pub struct Parts {
 
 /// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message. `None`: no note that holds the message was found, so it is not known
 /// what the person holds (CHAT-577); `Some` of an empty set: a note holds the message and no block.
-pub type Held = fn(&std::path::Path, &str, &[String], &str) -> Result<Option<std::collections::BTreeSet<String>>, String>;
+pub type HeldFn = fn(&std::path::Path, &std::path::Path, &[std::path::PathBuf], &str) -> Result<Option<std::collections::BTreeSet<String>>, String>;
 
 /// The blocks of the person's below a deleted message, for the purge of the history (OWN-016): all pure but `held`, which reads the vault.
 #[derive(Clone, Copy)]
@@ -50,7 +110,7 @@ pub struct Blocks {
     /// The check values of the blocks below the message `anchor` of a text.
     pub values: fn(&str, &str) -> Vec<String>,
     /// The values the notes on disk hold below the message now, `None` when no note holds the message; an error when something cannot be read.
-    pub held: Held,
+    pub held: HeldFn,
     /// A version of a note without the blocks whose values are in the list, or None when none goes.
     pub redact: fn(&str, &str, &[String]) -> Option<String>,
     /// Whether a version holds the message and cannot be cleaned of the listed blocks for sure.
@@ -90,6 +150,91 @@ fn redact_with(rules: &Registry<NoteRules>, text: &str, item_id: &str) -> Option
     (now != text).then_some(now)
 }
 
+/// The block id of the item `item_id`, by the first registered rule that has one (CHAT-571).
+pub fn block_id(item_id: &str) -> Option<String> {
+    registry().iter().find_map(|(_, r)| r.reach.map(|x| (x.block_id)(item_id)))
+}
+
+/// How the text holds the item with the block id `id`, and who the note is when it is a note of a rule that has a reach: `(held, identity)`. `(No, None)` for a text that is no note
+/// of such a rule or has no such item.
+pub fn held_in(text: &str, id: &str) -> (Held, Option<Identity>) {
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if !(r.is_note)(text) {
+            continue;
+        }
+        match (x.held)(text, id) {
+            Held::No => {}
+            h => return (h, (x.identity)(text)),
+        }
+    }
+    (Held::No, None)
+}
+
+/// The text with the previews of the item `id` taken out of the quotes that link to one of the notes `targets` (CHAT-571), by every rule that has a reach and knows the text for
+/// a note of its own; None when nothing changes.
+pub fn forget_previews(text: &str, id: &str, targets: &[String]) -> Option<String> {
+    let mut now = text.to_string();
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if (r.is_note)(&now) {
+            if let Some(next) = (x.previews)(&now, id, targets) {
+                now = next;
+            }
+        }
+    }
+    (now != text).then_some(now)
+}
+
+/// The text with the item of the block id `id` taken out by every rule that has a reach and knows the text for a note of its own (CHAT-576); None when nothing changes.
+pub fn redact_block_id(text: &str, id: &str) -> Option<String> {
+    let mut now = text.to_string();
+    for (_, r) in registry().iter() {
+        let Some(x) = r.reach else { continue };
+        if (r.is_note)(&now) {
+            if let Some(next) = (x.forget)(&now, id) {
+                now = next;
+            }
+        }
+    }
+    (now != text).then_some(now)
+}
+
+/// Does a rule that knows the text for a note of its own say that it holds the item `id` and cannot be cleaned of it for sure (CHAT-576)?
+pub fn block_id_unclear(text: &str, id: &str) -> bool {
+    registry().iter().any(|(_, r)| r.reach.is_some_and(|x| (r.is_note)(text) && (x.unclear)(text, id)))
+}
+
+/// The deleted items of a text that no entry of a readable check line vouches for, `(block id, time)`, and how many deleted items were left out because their entry is still in the
+/// line (CHAT-576); by every rule that has a reach and knows the text for a note of its own.
+pub fn deleted_items(text: &str) -> (Vec<(String, String)>, usize) {
+    let (mut found, mut typed) = (vec![], 0);
+    for (_, r) in registry().iter() {
+        if let Some(x) = r.reach.filter(|_| (r.is_note)(text)) {
+            let (f, t) = (x.deleted)(text);
+            found.extend(f);
+            typed += t;
+        }
+    }
+    (found, typed)
+}
+
+/// The names of the notes that the quote previews of the item `id` link to, in a text that is a note of a rule that has a reach (CHAT-571).
+pub fn quote_targets(text: &str, id: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (_, r) in registry().iter() {
+        if let Some(x) = r.reach.filter(|_| (r.is_note)(text)) {
+            out.extend((x.quotes)(text, id));
+        }
+    }
+    out
+}
+
+/// How many lines of the text are a copy of the block `id` that is neither the item's own place nor a link (CHAT-571); any text, a note of a rule or not.
+pub fn copies(text: &str, id: &str) -> usize {
+    registry().iter().filter_map(|(_, r)| r.reach).map(|x| (x.copies)(text, id)).max().unwrap_or(0)
+}
+
 /// The check values of the blocks below the message `anchor` of a text, by every registered rule that has blocks.
 pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
     registry().iter().filter_map(|(_, r)| r.blocks).flat_map(|b| (b.values)(text, anchor)).collect()
@@ -97,7 +242,7 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 
 /// The values that the notes on disk hold below the message now (OWN-016, CHAT-577); `None` when no note that holds the message was found (nothing is known of what the person holds),
 /// an error when a note, a copy or a folder cannot be read.
-pub fn held_values(root: &std::path::Path, rel: &str, also: &[String], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+pub fn held_values(root: &std::path::Path, rel: &std::path::Path, also: &[std::path::PathBuf], anchor: &str) -> Result<Option<std::collections::BTreeSet<String>>, String> {
     let mut all: Option<std::collections::BTreeSet<String>> = None;
     for b in registry().iter().filter_map(|(_, r)| r.blocks) {
         if let Some(held) = (b.held)(root, rel, also, anchor)? {
@@ -228,8 +373,8 @@ mod tests {
         assert!(is_note(archive), "the chat rule knows its notes");
         assert!(!is_note("# a plain note\n"), "and no other");
         let mut rules = Registry::new();
-        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper, parts: None, blocks: None }).unwrap();
-        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)), parts: None, blocks: None }).unwrap();
+        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper, parts: None, blocks: None, reach: None }).unwrap();
+        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)), parts: None, blocks: None, reach: None }).unwrap();
         // the rules run in the order they were registered, each on the text the one before it left: "one" makes "AB x", and "two" takes that x out
         assert_eq!(redact_with(&rules, "ab x", "ab").as_deref(), Some("AB ab"));
         assert_eq!(redact_with(&rules, "nothing here", "zz"), None, "no rule changed it");

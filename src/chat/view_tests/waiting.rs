@@ -98,7 +98,19 @@ fn chat_575_the_line_is_there_without_any_account_and_in_the_sidebar_pane_too() 
     // Take out the `waiting_ui::line` call of `ChatPane::show` and the pane says nothing.
     assert!(text.iter().any(|s| s == "1 message waits for an account that is not in the settings.") && pane.rects.iter().any(|r| r.0 == "waiting-show"), "{text:?}");
     // Settings → Matrix, under the accounts
-    let mut archive = accounts_ui::ArchiveSettings { folder: String::new(), attachments: false, max_file_mb: 10, hold_hours: 0, purge_synced: false, purge_waiting: 0, purge_status: None, questions: 0 };
+    let mut archive = accounts_ui::ArchiveSettings {
+        folder: String::new(),
+        attachments: false,
+        max_file_mb: 10,
+        hold_hours: 0,
+        purge_synced: false,
+        purge_waiting: 0,
+        purge_status: None,
+        purge_report: vec![],
+        questions: 0,
+        earlier: None,
+        earlier_again: false,
+    };
     let mut rects = vec![];
     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(1.0), ..Default::default() };
     let mut out = ctx.run_ui(raw, |ui| {

@@ -518,17 +518,21 @@ impl ShaleApp {
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
                 let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-                match follow::apply(&mut io, &entry, &events) {
-                    Ok(written) => {
-                        let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
-                        if left > 0 {
-                            self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
-                        }
-                    }
-                    Err(e) => self.toast(e),
+                // what was written is told as a whole result is, and what failed besides it (CHAT-578)
+                let (written, failed) = match follow::apply(&mut io, &entry, &events) {
+                    Ok(written) => (written, vec![]),
+                    Err(partial) => (partial.written, partial.failed),
+                };
+                let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+                if left > 0 {
+                    self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
+                }
+                for e in failed {
+                    self.toast(e);
                 }
             }
         }
+        self.archive_open_deletions(ctx);
         if let Some(vault) = self.vault.as_mut() {
             let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             self.chat.pump_archive_follow(&io);
@@ -536,6 +540,33 @@ impl ShaleApp {
         if self.chat.archive.follow.busy() {
             ctx.request_repaint_after(AUTO_EVERY);
         }
+    }
+
+    /// The deletions whose note could not be changed are tried again (CHAT-578): when a vault is opened and then at most hourly, at a quiet moment (the tree lock is free), by the
+    /// same steps as the deletion itself. A note that still cannot be changed keeps its entry, with no new line in the report and no new message.
+    fn archive_open_deletions(&mut self, ctx: &eframe::egui::Context) {
+        const EVERY: Duration = Duration::from_secs(3600);
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        if self.chat.archive.open_retry.as_ref().is_some_and(|(r, at)| *r == root && at.elapsed() < EVERY) {
+            return;
+        }
+        let kept = crate::git::purge::existing_store(&root).and_then(|dir| crate::git::purge::open::count(&dir));
+        if kept == Some(0) || (kept.is_none() && crate::git::purge::existing_store(&root).is_none()) {
+            self.chat.archive.open_retry = Some((root, Instant::now()));
+            return;
+        }
+        // the look at the notes and the change of one are made under one guard, and the guard is the one of this vault (SYNC-145): no move comes between
+        let Some(tree) = self.archive_tree(ctx) else { return };
+        if tree.covers(&root).is_err() {
+            return;
+        }
+        self.chat.archive.open_retry = Some((root, Instant::now()));
+        let Some(vault) = self.vault.as_mut() else { return };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        if let Err(e) = crate::chat::archive::open::retry(&mut io) {
+            self.toast(format!("Could not try the deleted messages that wait for a note again: {e}"));
+        }
+        drop(tree);
     }
 
     /// The message whose menu is open: whether it is archived, and the link to it (CHAT-437), for the menu's next frame.
@@ -606,22 +637,31 @@ impl ShaleApp {
             let Some(vault) = self.vault.as_mut() else { return };
             let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
-            match auto::sync_room(&mut io, &room, &events) {
-                Ok(written) => {
-                    // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
-                    left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
-                    // one line for the notes of the days this round made (a new room has several)
-                    let made: Vec<_> = written.iter().filter(|w| w.created).collect();
-                    if let Some(first) = made.first() {
-                        let room_dir = first.path.parent().and_then(Path::parent).unwrap_or(&first.path);
-                        let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
-                        told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
-                    }
-                    if consent::attachments(&entry, &chat.room, self.cfg.chat_archive_attachments) {
-                        self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
-                    }
+            // a day that cannot be written stops no other (CHAT-578): what was written is handled as a whole result is, and what failed is told once for each message (a note that is stuck
+            // would say the same with every new message of the room)
+            let (written, failed, ran) = match auto::sync_room(&mut io, &room, &events) {
+                Ok(written) => (written, vec![], true),
+                Err(partial) => (partial.written, partial.failed, partial.ran),
+            };
+            for e in failed {
+                if self.chat.archive.stuck_told.insert(e.clone()) {
+                    told.push(e);
                 }
-                Err(e) => told.push(e),
+            }
+            if !ran {
+                continue;
+            }
+            // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
+            left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+            // one line for the notes of the days this round made (a new room has several)
+            let made: Vec<_> = written.iter().filter(|w| w.created).collect();
+            if let Some(first) = made.first() {
+                let room_dir = first.path.parent().and_then(Path::parent).unwrap_or(&first.path);
+                let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
+                told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
+            }
+            if consent::attachments(&entry, &chat.room, self.cfg.chat_archive_attachments) {
+                self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
             }
         }
         if left > 0 {

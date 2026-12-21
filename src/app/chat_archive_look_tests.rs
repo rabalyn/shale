@@ -23,7 +23,7 @@ fn ask(s: &mut Setup) -> (PathBuf, String) {
     let id = anchor(&events[0].event_id);
     let with = std::fs::read_to_string(vault.root.join(&note)).unwrap().replacen(&format!(" ^{id}"), &format!("\n\nMY LINE ^{id}"), 1);
     vault.edit_note(&note, |_| Some(with.clone())).unwrap();
-    assert!(redact_block(vault, &note, &events[0].event_id).unwrap());
+    assert_eq!(redact_block(vault, &note, &events[0].event_id).unwrap(), crate::chat::archive::follow::Redacted::Changed);
     (note, id)
 }
 
