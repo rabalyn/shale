@@ -431,6 +431,7 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
 }
 
 /// The names directly below `dir`, sorted.
+#[cfg(unix)]
 fn names_below(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();

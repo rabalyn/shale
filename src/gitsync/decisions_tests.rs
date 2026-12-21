@@ -27,8 +27,19 @@ fn site_093_the_decisions_hold_no_value_and_a_git_sync_never_commits_them() {
     memory.allow("publish", &found);
     memory.save(&v).unwrap();
     let file = crate::fsutil::read_to_string(v.join(".shale/personal-data.json")).unwrap();
+    // the salt, the fingerprints and the stamps are random or hashed digits, where four digits of a value turn up by chance:
+    // they are checked for their form and taken out, and nothing else in the file may hold a piece of a value
+    let fingerprint = |v: &serde_json::Value| v.as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let mut rest: serde_json::Value = serde_json::from_str(&file).unwrap();
+    assert!(fingerprint(&rest["salt"].take()), "{file}");
+    let entries = rest["entries"].as_array_mut().unwrap();
+    assert_eq!(entries.len(), 2, "{file}");
+    for entry in entries {
+        assert!(fingerprint(&entry["finding"].take()) && entry["stamp"].take().is_u64(), "{file}");
+    }
+    let rest = rest.to_string();
     for secret in ["ada@example.org", "example.org", "DE89", "3704", "0532"] {
-        assert!(!file.contains(secret), "{secret} is in {file}");
+        assert!(!rest.contains(secret), "{secret} is in {rest}");
     }
     assert!(found.iter().all(|f| !f.id.contains("example") && !f.id.contains("DE89")), "{found:?}");
     // a sync commits what is clean and never the decisions

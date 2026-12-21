@@ -3,8 +3,7 @@
 //! the run as if the program had died; no test looks at a clock, only at what the run did.
 
 use super::purge_blocks_tests::{red as blocks_red, with_blocks, ANSWERED, DRAFT, SECRET as BLOCK_SECRET};
-use super::purge_search_tests::{reply_lines, OTHER_ROOM};
-use super::purge_sync_tests::{a_repo, devices, head, red, secret_note, NOTE, SECRET};
+use super::purge_sync_tests::{a_repo, devices, head, red, reply_lines, secret_note, NOTE, OTHER_ROOM, SECRET};
 use crate::busy::Cancel;
 use crate::git::history::{self, Reason as Why, Request};
 use crate::git::purge::*;

@@ -34,7 +34,7 @@ thread_local!(static TEST_LIMIT: std::cell::Cell<Option<u64>> = const { std::cel
 thread_local!(pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 /// Tests: the limit of the search on this thread (None: [`LIMIT`]).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn set_limit(limit: Option<u64>) {
     TEST_LIMIT.with(|l| l.set(limit));
 }

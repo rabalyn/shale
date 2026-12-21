@@ -3,16 +3,15 @@
 //! devices over a bare remote for the question of CHAT-448.
 
 use super::purge_names_tests::{anchor, commit_in, head, join, later_note, path, purged, put_at, red, secret_note, Lab, DIR, EVENT, SECRET};
-use super::purge_sync_tests::objects;
+use super::purge_sync_tests::{objects, reply_lines, OTHER_ROOM};
 use crate::git::names;
 use crate::git::purge::*;
 use crate::git::tests::{read, write, Env};
 use crate::git::{Options, TreeLock};
 use std::fs;
 
-/// The same room another day, another room and another account.
+/// The same room another day and another account.
 const OTHER_DAY: &str = "account: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-28";
-pub(super) const OTHER_ROOM: &str = "account: \"@ada:x\"\nroom-id: \"!other:x\"\ndate: 2026-11-27";
 const OTHER_ACCOUNT: &str = "account: \"@bob:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27";
 
 /// A chat note with the front matter `front` that holds the message of `EVENT` with the text `body`.
@@ -171,13 +170,6 @@ fn chat_571_a_missing_field_on_either_side_widens_nothing_and_is_reported() {
     let (remains, rest) = left(lab.run(&[red(&now_name())]));
     assert_eq!(purged(&rest), (1, false), "the note at the path of the deletion is cleaned as ever");
     assert_eq!(remains, vec![remain("Other/full.md", 1, Reason::OtherIdentity)]);
-}
-
-/// A chat note of another room with one quote line for each of `links` (the name of the note it links to and the preview shown).
-pub(super) fn reply_lines(front: &str, links: &[(&str, &str)]) -> String {
-    let id = anchor(EVENT);
-    let quotes: String = links.iter().map(|(name, preview)| format!("> ↩ **Ben**: [[{name}#^{id}|{preview}]]\n")).collect();
-    format!("---\ntype: chat-archive\nnetwork: matrix\n{front}\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n{quotes}\nthanks ^m-0000000000000009\n")
 }
 
 /// A reply with two quotes of the message: one by the link to the note of the deletion and one to a note that nothing says is the same.

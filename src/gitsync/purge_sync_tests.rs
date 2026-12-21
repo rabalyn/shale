@@ -29,6 +29,16 @@ pub(super) fn secret_note() -> String {
     note(&format!("{SECRET}\n\n![[{PIC}]]"))
 }
 
+/// The front matter of a chat note of another room.
+pub(super) const OTHER_ROOM: &str = "account: \"@ada:x\"\nroom-id: \"!other:x\"\ndate: 2026-11-27";
+
+/// A chat note of another room with one quote line for each of `links` (the name of the note it links to and the preview shown).
+pub(super) fn reply_lines(front: &str, links: &[(&str, &str)]) -> String {
+    let id = anchor(EVENT);
+    let quotes: String = links.iter().map(|(name, preview)| format!("> ↩ **Ben**: [[{name}#^{id}|{preview}]]\n")).collect();
+    format!("---\ntype: chat-archive\nnetwork: matrix\n{front}\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n\n{quotes}\nthanks ^m-0000000000000009\n")
+}
+
 pub(super) fn red() -> Redaction {
     Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }
 }
