@@ -95,7 +95,9 @@ pub fn start(world: &World, req: &Request, control: &mut dyn Control) -> Result<
     if control.cancelled() {
         return Err(Stop::Cancelled);
     }
-    let plan = write::plan(&collected, req.vault_root, req.folder).map_err(Stop::Failed)?;
+    // neither the window's job (a worker) nor the command line is the window's thread: the candidates are read (IMP-101); the command line holds
+    // the exclusive vault lock for the whole run, which the helper's run is under as well
+    let plan = write::plan(&collected, req.vault_root, req.folder, &crate::media::dedup::Reuse::Read).map_err(Stop::Failed)?;
     if !req.dry_run {
         write::write(&plan, req.vault_root).map_err(Stop::Failed)?;
     }

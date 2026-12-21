@@ -38,6 +38,7 @@ pub mod own_text;
 #[cfg(test)]
 mod own_text_tests;
 pub mod people;
+pub mod reuse;
 pub mod save_again;
 #[cfg(test)]
 mod signature_tests;
@@ -799,6 +800,10 @@ pub struct Options<'a> {
     pub header_list: bool,
     /// what is cut out of the text of an e-mail: signatures, quoted mails (IMP-065, IMP-066)
     pub cut: mail_segments::TextCut,
+    /// how a file whose bytes the vault holds already is looked for (IMP-101, IMP-102): never by default, so that
+    /// a caller on the window's thread reads no candidate; the Import dialog sets what its job proved
+    /// (`Reuse::Held`), the command line `Reuse::Read`
+    pub reuse: media::dedup::Reuse,
 }
 
 fn link_line(rel: &Path) -> String {
@@ -1081,7 +1086,7 @@ fn media_file_name(title: &str, name: &str) -> String {
 }
 
 /// The note for files that are saved as attachments, with a link to each.
-fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], notices: &mut Vec<String>) -> Result<String, String> {
+fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], notices: &mut Vec<String>, reuse: &media::dedup::Reuse) -> Result<String, String> {
     let date = today_ymd();
     let mut s = front(&[("type", "files".into()), ("date", ymd_text(date))], tags);
     s.push_str(&format!("\n# {title}\n\n"));
@@ -1094,9 +1099,9 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
         let stored = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
-                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(root, &safe, &b, date))
+                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(root, &safe, &b, date, reuse))
             }
-            None => media::import_file_deduped(root, p, date),
+            None => media::import_file_deduped(root, p, date, reuse),
         }
         .map_err(|e| format!("could not copy “{}”: {e}", p.display()))?;
         s.push_str(&stored_line(root, &stored, &name));
@@ -1147,10 +1152,10 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             };
             // a linked file keeps its name: the title does not rename it
             let saved = match data {
-                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(&root, vault.libraries(), p, *how, date),
-                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(&root, &file, &b, date)).map(taken),
+                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(&root, vault.libraries(), p, *how, date, &o.reuse),
+                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(&root, &file, &b, date, &o.reuse)).map(taken),
                 #[cfg(any(target_os = "linux", test))]
-                MediaData::Bytes(b) => media::save_bytes_deduped(&root, &file, b, date).map(taken),
+                MediaData::Bytes(b) => media::save_bytes_deduped(&root, &file, b, date, &o.reuse).map(taken),
             };
             match saved {
                 Ok(media::intake::Taken::Reused { rel, name }) => {
@@ -1231,7 +1236,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                             };
                             // the same bytes anywhere in the vault are linked, not saved again (IMP-102, ADDON-031)
                             let stored = tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault")
-                                .in_scope(|| media::dedup::store(&root, &a.data, || put(&name, &a.data)))
+                                .in_scope(|| media::dedup::store(&root, &a.data, &o.reuse, || put(&name, &a.data)))
                                 .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
                             if let media::dedup::Stored::Reused(rel) = &stored {
                                 aliases.push((rel.clone(), a.name.clone()));
@@ -1261,8 +1266,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     };
                     event_note(event, calendar, &o.tags, orig.as_deref(), &people, o.header_list)
                 }
-                Source::Files(paths) => files_note(&root, paths, &title, &o.tags, &mut errors)?,
-                Source::Docx { path, .. } => files_note(&root, std::slice::from_ref(path), &title, &o.tags, &mut errors)?,
+                Source::Files(paths) => files_note(&root, paths, &title, &o.tags, &mut errors, &o.reuse)?,
+                Source::Docx { path, .. } => files_note(&root, std::slice::from_ref(path), &title, &o.tags, &mut errors, &o.reuse)?,
                 Source::Markdown { text, lift, .. } => match crate::markdown::lift_headings(text).filter(|_| *lift) {
                     Some(lifted) => lifted,
                     None => text.clone(),
@@ -1278,7 +1283,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 // the pictures go to the note's own files folder below the clip folder (ADDON-018), checked again now (ADDON-006)
                 Source::Clip { clip, place, .. } => {
                     let files = place.files_rel(&root, &format!("{title}.md")).map_err(|e| e.to_string())?;
-                    crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
+                    crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags, &files, &o.reuse).map_err(|e| e.to_string())?.0
                 }
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
@@ -1939,6 +1944,7 @@ mod tests {
             addons_folder: "addons".into(),
             mail_free: String::new(),
             social_free: String::new(),
+            ..Default::default()
         };
         let Imported { files, errors, notes, .. } = import(&mut v, &items, &o);
         assert_eq!(files.len(), 1, "only the real picture is copied: {files:?}");

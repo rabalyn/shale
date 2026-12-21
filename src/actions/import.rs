@@ -92,6 +92,8 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
         tree: tree.as_ref(),
+        // the command line has no window to keep waiting: it reads the files it may link, under the exclusive vault lock it holds anyway (IMP-101)
+        reuse: crate::media::dedup::Reuse::Read,
     };
     let done = import::import(&mut vault, &todo_items, &opts);
     drop(tree);

@@ -233,6 +233,11 @@ addon-link-tip = { $name } add-on
 addon-links-more = and { $count } more…
 addon-links-more-tip = There are more links of add-ons than fit here: see Settings → Add-ons
 
+# the import looks in the vault for files it may link, before it writes #1531
+import-prove-task = Looking for files the vault has already…
+import-prove-running = Looking for files the vault has already… Cancel stops it.
+import-prove-cancelled = Looking for files the vault has already was cancelled: nothing was imported.
+
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper
 clipper-page-extension-title = Browser extension
