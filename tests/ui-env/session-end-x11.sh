@@ -18,8 +18,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-shale_args=()
-if [ "${1:-}" = --shale ]; then shale_args=(--shale "${2:?--shale needs a file}"); fi
+# shellcheck source=scenario-shale.sh
+. "$here/scenario-shale.sh"
+scenario_shale "$@"
 
 vault=$(mktemp -d "${TMPDIR:-/tmp}/session-end-vault.XXXXXX")
 out=$(mktemp -d "${TMPDIR:-/tmp}/session-end-out.XXXXXX")
@@ -36,7 +37,7 @@ until [ -S /tmp/.X11-unix/X77 ]; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL
 DISPLAY=:77 shale --vault /vault --dev=content --keys "timeout:600|waitfor:@Start here|key:ctrl+n|waitfor:@Name of the note|text:Smoke|key:Enter|waitfor:@Make it in|key:Enter|absent:@Make it in|waitfor:@Smoke|text:$TEXT" >/out/shale.log 2>&1 &
 S=$!
 n=0
-until grep -rqs "$TEXT" "$XDG_CACHE_HOME"; do n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: the text was never typed within 10 minutes"; kill -9 "$S" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
+until grep -rqs "$TEXT" "$XDG_CACHE_HOME"; do kill -0 "$S" 2>/dev/null || { echo "FAIL: Shale ended before the text was typed"; cat /out/shale.log; kill -9 "$X" 2>/dev/null; exit 1; }; n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: the text was never typed within 10 minutes"; kill -9 "$S" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
 # whether the autosave was first: told, not required
 if grep -qs "$TEXT" /vault/*_Smoke.md; then echo "info: the note held the text before the kill (the autosave was first)"; else echo "info: the note did not hold the text before the kill"; fi
 # the X server goes away, as at a logout
