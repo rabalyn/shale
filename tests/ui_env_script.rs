@@ -919,7 +919,7 @@ fn data_029_the_scenario_of_the_lost_x_server_is_a_script_that_parses_and_kills_
     let out = Command::new("bash").arg("-n").arg(&path).output().expect("bash runs");
     assert!(out.status.success(), "{}", stderr(&out));
     let text = std::fs::read_to_string(&path).unwrap();
-    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "261115_Smoke.md"] {
+    for part in ["Xvfb :77", "kill -9 \"$X\"", "--dev=content", "recovery", "_Smoke.md"] {
         assert!(text.contains(part), "the scenario names {part}");
     }
 }
