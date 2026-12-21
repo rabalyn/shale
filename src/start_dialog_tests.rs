@@ -21,7 +21,7 @@ impl W {
         // as the app stores a vault's folder (VAULT-029): macOS's /var is /private/var, Windows has 8.3 names
         let dir = crate::known_vaults::canonical(&guard);
         let app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), dir, _guard: guard };
+        let mut w = W { app, hl: Headless::new_held(), dir, _guard: guard };
         w.hl.frames(&mut w.app, 3);
         w
     }

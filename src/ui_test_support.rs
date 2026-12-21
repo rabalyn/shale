@@ -164,6 +164,11 @@ impl Headless {
         Headless { _clock: Some(HeldClock::new()), ..Headless::new() }
     }
 
+    /// The wall-clock timers run again from now on, for the one test of a fixture that checks that the autosave or a toast really happens.
+    pub fn real_timers(&mut self) {
+        self._clock = None;
+    }
+
     /// Hold the clock without extending the timer durations, so a test can run to the usual deadlines.
     pub fn new_with_virtual_clock() -> Headless {
         Headless { _clock: Some(HeldClock::hold(false)), ..Headless::new() }

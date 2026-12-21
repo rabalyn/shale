@@ -160,12 +160,13 @@ fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_e
     r.tick(&here);
     std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
     r.settle(&here);
-    // a matching that is slow is going (it read the own notes before the change below)
+    // a matching that is slow is going (it read the own notes before the change below); it ends when the test lets it, not after a time
+    let (release, gate) = std::sync::mpsc::channel::<()>();
     let slow = r.busy.spawn_quiet(
         Key::new("contacts-match").with("zammad"),
         "slow",
-        || {
-            std::thread::sleep(Duration::from_millis(1500));
+        move || {
+            let _ = gate.recv();
             Report::default()
         },
         || {},
@@ -176,6 +177,7 @@ fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_e
     std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
     r.tick(&here);
     assert!(!r.contact().contains(LINKED), "the running matching did not see the note");
+    release.send(()).unwrap();
     // when it ended, the change is matched without another change
     let t = r.settle(&here);
     for _ in 0..200 {

@@ -41,7 +41,7 @@ impl T {
         // nothing to find in a temporary folder, and no keys of the person
         app.sync.setup.detect.for_vault = Some(vault.clone());
         app.sync.setup.home = Some(root.join("home"));
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(egui::Vec2::new(1500.0, 1400.0));
         let mut t = T { app, hl, root, vault };
         t.hl.frames(&mut t.app, 3);

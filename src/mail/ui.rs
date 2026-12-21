@@ -56,6 +56,20 @@ pub const AWAY_MARK_WHY: &str = "The mail account was not in Shale's settings, s
 pub const AWAY_NO_SEND: &str =
     "The mail account of this mail is not in Shale's settings, so nothing is sent from it. It is sent only when the same account is back in the settings. To send it now, choose Edit and pick another account in From.";
 
+#[cfg(test)]
+thread_local! {
+    /// How far a test has moved the clock of the mark-as-read delay forward (DEV-130: no wait of real time).
+    pub(crate) static READ_CLOCK_SKEW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// How long the open message has been open: the real time, plus what a test moved the clock forward.
+fn read_elapsed(t0: Instant) -> Duration {
+    #[cfg(test)]
+    return t0.elapsed() + READ_CLOCK_SKEW.with(|c| c.get());
+    #[cfg(not(test))]
+    t0.elapsed()
+}
+
 /// What an account has on disk that is not finished (MAIL-255, MAIL-254): the counts of one look.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unsent {
@@ -2343,7 +2357,7 @@ impl MailView {
             let msg = self.open.as_ref().filter(|o| o.msg.id == id && !o.msg.is_seen() && !o.msg.gone_on_server && o.msg.pending.is_none()).map(|o| o.msg.clone());
             match msg {
                 Some(m) if cfg.mail_mark_read => {
-                    if t0.elapsed() >= Duration::from_secs(u64::from(cfg.mail_mark_read_secs)) {
+                    if read_elapsed(t0) >= Duration::from_secs(u64::from(cfg.mail_mark_read_secs)) {
                         self.read_timer = None;
                         self.apply(cfg, vec![m], Action::SetFlags { add: vec![MailFlag::Seen], remove: vec![] });
                     }

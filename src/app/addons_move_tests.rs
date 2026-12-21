@@ -242,7 +242,7 @@ fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_besid
     put(&d, "Note.md", "# Note\n");
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     app.persist_config = true;
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut app, 3);
     app.open_settings(SettingsTab::Vault);
     hl.frames(&mut app, 3);
@@ -462,7 +462,7 @@ fn addon_041_the_question_is_a_dialog_and_not_now_changes_nothing_and_is_not_ask
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     app.sync.git = hermetic();
     app.persist_config = true;
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     poll_until("the question is open", || {
         hl.frame(&mut app, vec![]);
         matches!(app.modal, Some(crate::app::Modal::AddonsMove))

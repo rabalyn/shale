@@ -6,10 +6,3 @@
 src/fuzz_tests.rs | assert!(took < PER_INPUT | a hang guard: PER_INPUT is 30 s for one input of the fuzzer
 src/netshare_env_tests.rs | assert!(start.elapsed() < Duration::from_secs(secs) | a hang guard: the deadline is the argument of the wait helper, 60 s and more (podman suite)
 src/busy/tests.rs | assert!(start.elapsed() < WAIT | a hang guard: WAIT is 10 s
-src/instance.rs | assert!(t.elapsed() < Duration::from_secs(2), "the host must not make its browser wait" | to do #1170: a socket nobody listens on must fail without waiting for REACH; needs a counted clock or a gate
-src/app/clip_import_tests.rs | assert!(start.elapsed() < std::time::Duration::from_millis(2500) | to do #1170: the ping must start the import before the look every three seconds; count frames and look-ups instead
-src/app/clip_import_tests.rs | assert!(start.elapsed() < std::time::Duration::from_secs(2), "the host must not make its browser wait" | to do #1170: as the dead socket in src/instance.rs
-src/clip/host_tests.rs | assert!(start.elapsed() < std::time::Duration::from_secs(2)); | to do #1170: as the dead socket in src/instance.rs
-src/cli/instance.rs | assert!(t.elapsed() < Duration::from_secs(2)); | to do #1170: a window that runs already is not started again; count the starts of the program (the wait is 1 s)
-src/chat/view_tests.rs | assert!(slowest < Duration::from_millis(500) | to do #1170: no frame may wait for a slow source; needs a gated source instead of a delay in the fake
-src/mail/ui_tests.rs | assert!(opened.elapsed() < Duration::from_millis(900) | to do #1170: a mail is marked read only after a delay; needs a controlled clock for the delay

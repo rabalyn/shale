@@ -31,7 +31,7 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let Fixture { app: addons, made: _, broken, dir: fixture_dir, .. } = f;
         app.addons_app = addons;
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 1600.0));
         hl.frames(&mut app, 4);
         (W { app, hl, _dir: dir }, Keep { broken, _dir: fixture_dir })
@@ -131,7 +131,8 @@ fn ext_002_the_banner_of_a_crash_loop_is_drawn_with_a_retry_that_starts_the_add_
     keep.broken.store(false, SeqCst);
     w.click("Retry");
     w.wait_status("zammad", |s| *s == Some(Status::Running));
-    poll_until("the banner to go", || !w.shows("keeps stopping"));
+    // (the toast "Zammad keeps stopping" stays on the held clock: only the banner goes)
+    poll_until("the banner to go", || !w.shows("zammad keeps stopping and was switched off"));
 }
 
 // spec: EXT-088, EXT-029

@@ -27,7 +27,7 @@ fn window(tag: &str) -> (test_dir::TestDir, ShaleApp, Headless, PathBuf) {
     app.addons_app = addons_in(&d).0;
     app.cfg.enabled_addons = vec![ADDON.to_string()];
     app.sink_marks.clock = Some(0.0);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.set_size(vec2(1500.0, 1200.0));
     hl.settle(&mut app);
     poll_until("the marks of the file list", || {

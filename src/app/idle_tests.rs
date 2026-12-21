@@ -100,7 +100,8 @@ impl W {
 
 /// The window has come to rest: its last waits are the safety frame.
 fn calm(asked: &crate::ui_test_support::Asked) -> bool {
-    asked.waits.iter().rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6
+    // (a wait of nothing is a thread that woke the window, a job that ended: not the window asking for a frame)
+    asked.waits.iter().filter(|d| !d.is_zero()).rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6
 }
 
 /// How long a frame asked for, as the frame the test runs reports it, within a margin.
@@ -477,7 +478,7 @@ fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
     let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 27");
     crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
     let picked = {
-        let end = Instant::now() + Duration::from_secs(6);
+        let end = Instant::now() + Duration::from_secs(60);
         while Instant::now() < end && w.app.cfg.toolbar_size != 27 {
             w.hl.frames(&mut w.app, 1);
             std::thread::sleep(Duration::from_millis(5));

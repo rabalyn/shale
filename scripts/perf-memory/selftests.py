@@ -274,8 +274,8 @@ def the_real_pss_of_an_undumpable_process_is_read_inside_a_user_namespace():
         return "skipped: unshare -rn does not work here"
     code = (
         "import sys,os,subprocess,time,json\nsys.path.insert(0,sys.argv[1]);import memsample as ms\nrun=sys.argv[2]\n"
-        "c=subprocess.Popen([sys.executable,'-c','import ctypes,time;ctypes.CDLL(None).prctl(4,0,0,0,0);b=bytearray(20<<20);time.sleep(8)'],env={'HOME':run,'PATH':os.environ['PATH']})\n"
-        "time.sleep(0.6);p=dict(sys.argv and %r);s=ms.Sampler([c.pid],run,p);s.step();s.step();r=s.results();c.kill()\n"
+        "c=subprocess.Popen([sys.executable,'-c','import ctypes,time;ctypes.CDLL(None).prctl(4,0,0,0,0);b=bytearray(20<<20);print(1,flush=True);time.sleep(60)'],env={'HOME':run,'PATH':os.environ['PATH']},stdout=subprocess.PIPE)\n"
+        "c.stdout.readline();p=dict(sys.argv and %r);s=ms.Sampler([c.pid],run,p);s.step();s.step();r=s.results();c.kill()\n"
         "print(json.dumps({'ok':r['pss_ok'],'kb':r['peak']['total_kb'] if r['peak'] else 0}))\n" % dict(P, pss_interval_s=0.0)
     )
     with Tmp() as tmp:
@@ -939,9 +939,9 @@ def the_subreaper_flag_is_set_in_every_process_that_needs_it_and_a_double_fork_i
     code = (
         "import os,sys,time,subprocess\nsys.path.insert(0,sys.argv[1])\nimport memsample as ms, runenv\nrun=sys.argv[2]\n"
         "assert runenv.setup_process()\n"
-        "child=subprocess.Popen([sys.executable,'-c','import os,time\\nif os.fork()==0:\\n    os.setsid()\\n    if os.fork()==0:\\n        time.sleep(20)\\n    os._exit(0)\\ntime.sleep(20)'],env={'HOME':run,'PATH':os.environ['PATH']})\n"
-        "p=dict(%r);s=ms.Sampler([child.pid],run,p,orphans_of=os.getpid());time.sleep(0.5);s.step()\n"
-        "kids=[m for m in s.members if m[0]!=child.pid];time.sleep(0.5);child.kill();time.sleep(0.5);s.step()\n"
+        "child=subprocess.Popen([sys.executable,'-c','import os,time\\nif os.fork()==0:\\n    os.setsid()\\n    if os.fork()==0:\\n        print(os.getpid(),flush=True)\\n        time.sleep(60)\\n    os._exit(0)\\ntime.sleep(60)'],env={'HOME':run,'PATH':os.environ['PATH']},stdout=subprocess.PIPE)\n"
+        "p=dict(%r);s=ms.Sampler([child.pid],run,p,orphans_of=os.getpid());child.stdout.readline();s.step()\n"
+        "kids=[m for m in s.members if m[0]!=child.pid];child.kill();s.step()\n"
         "alive=[m for m in s.members if m[0]!=child.pid and not s.members[m].ended]\n"
         "print(len(kids), len(alive), ms.ProcFS().children(os.getpid()))\n"
         "import signal\nfor m in s.members: os.kill(m[0], signal.SIGKILL)\n" % dict(P, pss_interval_s=0.0)
@@ -961,7 +961,7 @@ def a_process_that_gets_sigterm_ends_through_its_finally_and_reap_stops_what_is_
     assert out.stdout.strip() == "cleaned", (out.stdout, out.stderr[-200:])
     stubborn = (
         "import signal,time,os,sys\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\nif os.fork()==0:\n    os.setsid()\n    if os.fork()==0:\n"
-        "        signal.signal(signal.SIGTERM,signal.SIG_IGN)\n        open(sys.argv[1]+'/grandchild.pid','w').write(str(os.getpid()))\n        time.sleep(60)\n    os._exit(0)\ntime.sleep(60)\n"
+        "        signal.signal(signal.SIGTERM,signal.SIG_IGN)\n        open(sys.argv[1]+'/g.tmp','w').write(str(os.getpid()))\n        os.rename(sys.argv[1]+'/g.tmp',sys.argv[1]+'/grandchild.pid')\n        time.sleep(60)\n    os._exit(0)\ntime.sleep(60)\n"
     )
     code = (
         "import os,sys,time,subprocess,json,signal\nsys.path.insert(0,sys.argv[1])\nimport memsample as ms, runenv\nrun,other,script=sys.argv[2],sys.argv[3],sys.argv[4]\n"
@@ -969,7 +969,7 @@ def a_process_that_gets_sigterm_ends_through_its_finally_and_reap_stops_what_is_
         "a=subprocess.Popen([sys.executable,script,run],env={'HOME':run,'PATH':os.environ['PATH']},start_new_session=True)\n"
         "b=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],env={'HOME':other,'PATH':os.environ['PATH']},start_new_session=True)\n"
         "c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],env={'PATH':os.environ['PATH']},start_new_session=True)\n"
-        "time.sleep(1.0)\ngc=int(open(run+'/grandchild.pid').read())\n"
+        "d=time.time()+60\nwhile not os.path.exists(run+'/grandchild.pid') and time.time()<d: time.sleep(0.02)\ngc=int(open(run+'/grandchild.pid').read())\n"
         "json.dump([[c.pid, runenv.start_ticks(c.pid)]], open(run+'/members.json','w'))\n"
         "n=runenv.reap(fs,os.getpid(),run,run+'/members.json',grace=0.5)\ntime.sleep(0.3)\n"
         "alive=lambda p: runenv.lives(fs,(p,runenv.start_ticks(p)))\n"

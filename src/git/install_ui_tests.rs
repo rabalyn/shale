@@ -34,7 +34,7 @@ impl T {
         app.sync.managed.busy = app.busy.clone();
         app.sync.managed.set_detection(detection, GitChoice::Auto);
         app.open_settings(SettingsTab::Sync);
-        let mut t = T { app, hl: Headless::new(), w, path };
+        let mut t = T { app, hl: Headless::new_held(), w, path };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
         t.hl.frames(&mut t.app, 4);
         t
@@ -191,6 +191,8 @@ fn job_028_a_running_install_is_a_task_with_progress_and_cancel_and_the_page_sho
 fn job_028_cancel_in_the_registry_stops_a_real_download_and_leaves_nothing() {
     let mut t = T::new("cancel-real", "windows", "x86_64", found(None, None));
     let started = t.w.files.hang("/git-for-windows/git/releases/download/v2.99.0.windows.1/MinGit-2.99.0-64-bit.zip");
+    // no job of the page runs when the button is pressed: a press while the look for git still runs starts nothing (DEV-130)
+    t.wait_for_job();
     t.click("Download and install git");
     t.wait_until("the server began the incomplete response", |_| started.try_recv().is_ok());
     let task = t.app.busy.info(&GIT_MANAGED).expect("the install is a task");

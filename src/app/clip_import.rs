@@ -44,6 +44,13 @@ impl ClipImport {
         self.looked = None;
     }
 
+    /// A look has just been made and the next by time is an hour away: only the ping of the native host can start an import
+    /// now (a test of CLIP-067 needs no wait for the real pause, DEV-130).
+    #[cfg(test)]
+    pub fn looked_just_now_and_the_next_is_far(&mut self) {
+        self.looked = Some(Instant::now() + Duration::from_secs(3600));
+    }
+
     /// For the list of running jobs that a test waits for (DEV-041).
     #[cfg(test)]
     pub fn running(&self) -> bool {
