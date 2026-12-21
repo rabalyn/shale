@@ -157,7 +157,7 @@ fn chat_576_a_message_whose_entry_is_still_in_a_readable_check_line_was_typed_an
     let lab = Lab::new("pe-typed");
     let (name, typed_event) = (now_name(), "$typed:x");
     let both = |a: &str, b: &str| format!("{}\n*09:13*\n\n{a} ^{}\n\n*09:14*\n\n{b} ^{}\n", head(), anchor(EVENT), anchor(typed_event));
-    let entry = |event: &str| Entry { id: anchor(event), value: value(event) };
+    let entry = |event: &str| Entry::new(anchor(event), value(event));
     lab.put(&name, head());
     lab.commit("one");
     lab.put(&name, &attach(&both(SECRET, "typed words"), &[entry(EVENT), entry(typed_event)]));
@@ -348,7 +348,7 @@ fn chat_576_a_change_between_the_second_check_and_the_lock_asks_again_and_change
     let found = look(&lab);
     let (vault, refs) = (lab.vault.clone(), lab.refs());
     let out = between(&lab, &found, move || {
-        let text = attach(&note(DELETED), &[Entry { id: anchor(EVENT), value: value("typed") }]);
+        let text = attach(&note(DELETED), &[Entry::new(anchor(EVENT), value("typed"))]);
         write(&vault, std::str::from_utf8(&now_name()).unwrap(), &text);
     });
     // the break: in `local::check` leave out `e.still()` (the message that nothing vouches for any more is cleaned all the same)
@@ -404,7 +404,7 @@ fn chat_576_a_message_with_the_person_s_own_text_below_it_keeps_those_bytes_in_e
     let (name, newer) = (now_name(), b"Newer.md".to_vec());
     let own = crate::own::blocks::wrap("my own words below the message");
     let live = format!("{}\n*09:13*\n\n{SECRET} ^{}\n\n{own}\n", head(), anchor(EVENT));
-    let line = |text: &str| attach(text, &[Entry { id: anchor(EVENT), value: value("a") }]);
+    let line = |text: &str| attach(text, &[Entry::new(anchor(EVENT), value("a"))]);
     lab.put(&name, head());
     lab.commit("one");
     lab.put(&name, &line(&live));

@@ -209,7 +209,7 @@ pub fn tracked(rel: &Path) -> bool {
     !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
 }
 
-/// Tests: how many git programs the purge started on this thread, through `Repo::run` and its own `exec` (work, not time).
+// Tests: how many git programs the purge started on this thread, through `Repo::run` and its own `exec` (work, not time).
 #[cfg(test)]
 thread_local!(pub(crate) static GIT_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 

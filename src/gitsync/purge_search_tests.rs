@@ -10,8 +10,6 @@ use crate::git::tests::{read, write, Env};
 use crate::git::{Options, TreeLock};
 use std::fs;
 
-/// The front matter lines of the note of the room that the deletion is in.
-const SAME: &str = "account: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27";
 /// The same room another day, another room and another account.
 const OTHER_DAY: &str = "account: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-28";
 pub(super) const OTHER_ROOM: &str = "account: \"@ada:x\"\nroom-id: \"!other:x\"\ndate: 2026-11-27";
@@ -290,7 +288,7 @@ fn chat_578_a_utf16_version_that_holds_the_block_id_is_counted_with_or_without_a
     // (without a mark, in either byte order, and one that starts with a byte of something else: the units are then at an odd offset)
     write_bytes(&lab, b"Enc/NoMarkLe.md", &wide(&secret_note(), true)[2..]);
     write_bytes(&lab, b"Enc/NoMarkBe.md", &wide(&secret_note(), false)[2..]);
-    write_bytes(&lab, b"Enc/Odd.md", &[&[b'x'][..], &wide(&secret_note(), true)[2..]].concat());
+    write_bytes(&lab, b"Enc/Odd.md", &[&b"x"[..], &wide(&secret_note(), true)[2..]].concat());
     lab.commit("one");
     let names = ["Le", "Be", "Without", "NoMarkLe", "NoMarkBe", "Odd"];
     let before: Vec<String> = names.iter().map(|n| blob(&lab, "HEAD", format!("Enc/{n}.md").as_bytes())).collect();

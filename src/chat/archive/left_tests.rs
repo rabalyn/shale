@@ -176,13 +176,13 @@ mod unix {
         write(&v, "Closed/Inside.md", b"hello\n");
         let (locked, closed) = (v.root.join("Locked.md"), v.root.join("Closed"));
         let _restore = (Restore(locked.clone()), Restore(closed.clone()));
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
-        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o0)).unwrap();
         if std::fs::read(&locked).is_ok() || std::fs::read_dir(&closed).is_ok() {
             return; // running as root: the mode holds nothing back
         }
         let (mut also, mut left) = (vec![], Left::default());
-        scrub_notes_holding(&mut { v }, &closed.parent().unwrap().to_path_buf(), &note, &anchor(&event.event_id), &|t| redact_text(t, &event.event_id), &mut also, &mut left);
+        scrub_notes_holding(&mut { v }, closed.parent().unwrap(), &note, &anchor(&event.event_id), &|t| redact_text(t, &event.event_id), &mut also, &mut left);
         assert_eq!(left.remains, vec![remain("Closed", Reason::FolderUnlisted), remain("Locked.md", Reason::NotRead)]);
         assert_eq!(left.open, vec![PathBuf::from("Locked.md")], "the note is tried again, the folder is only named");
         assert!(also.is_empty());

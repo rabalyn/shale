@@ -212,7 +212,7 @@ fn now_ms() -> u128 {
 }
 
 /// Wait until `now()` (milliseconds) is past `(t + 1)` seconds, at most `bound`: false when the bound was reached first (the clock was set back).
-pub(super) fn wait_past(t: i64, now: &mut dyn FnMut() -> u128, bound: Duration) -> bool {
+pub(crate) fn wait_past(t: i64, now: &mut dyn FnMut() -> u128, bound: Duration) -> bool {
     let began = std::time::Instant::now();
     while now() <= (t as u128 + 1) * 1000 {
         if began.elapsed() > bound {

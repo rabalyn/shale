@@ -234,7 +234,7 @@ mod tests {
     }
 
     fn entry(id: &str) -> Entry {
-        Entry { id: id.into(), value: value(id) }
+        Entry::new(id, value(id))
     }
 
     // spec: CHAT-576

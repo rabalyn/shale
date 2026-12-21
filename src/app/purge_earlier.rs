@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn chat_576_the_remains_of_a_mark_that_was_not_shown_are_in_the_result_and_the_report_once() {
         // the break: in `clean_job` leave out `with_remains` (the remains of the other marks are gone after the yes), or in `merge_remains` add the versions of the two looks
-        let mut s = scene("earlier-remains");
+        let s = scene("earlier-remains");
         let id2 = crate::chat::archive::render::anchor("$second:x");
         // a second mark whose only version is a note with a check line that cannot be read: counted, never changed
         let newer = format!("{}\n<!-- shale: check 2 other x=1 -->\n", note("alive").replace(&id(), &id2));

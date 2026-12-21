@@ -208,7 +208,7 @@ fn look(trie: &Trie, node: usize, tree: &Obj) -> Result<Level, String> {
     Ok(level)
 }
 
-/// Tests: how many trees [`walk`] looked into on this thread (work, not time).
+// Tests: how many trees [`walk`] looked into on this thread (work, not time).
 #[cfg(test)]
 thread_local!(static TREES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
@@ -237,10 +237,10 @@ pub(super) fn walk(repo: &Repo, commits: &[String], paths: &[Vec<u8>]) -> Result
     for chunk in commits.chunks(BATCH) {
         let asked: Vec<String> = chunk.iter().map(|c| format!("{c}^{{tree}}")).collect();
         for root in read(repo, &asked, "tree")? {
-            if !memo.contains_key(&(0, root.oid.clone())) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = memo.entry((0, root.oid.clone())) {
                 let level = look(&trie, 0, &root)?;
                 next.extend(level.down.iter().cloned());
-                memo.insert((0, root.oid.clone()), level);
+                slot.insert(level);
             }
             root_ids.push(root.oid);
         }
@@ -503,7 +503,7 @@ pub(super) fn plan_chunks(items: &[(String, u64)], max_count: usize, max_bytes: 
     out
 }
 
-/// Tests: how many blobs [`stream_blobs`] read on this thread (work, not time).
+// Tests: how many blobs [`stream_blobs`] read on this thread (work, not time).
 #[cfg(test)]
 thread_local!(pub(crate) static BLOBS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 

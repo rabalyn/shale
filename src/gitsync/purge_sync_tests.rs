@@ -455,7 +455,7 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before);
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before);
     assert!(!d.a.join(MARKER).exists() && d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
-    assert!(!recover(&repo).unwrap(), "nothing more to roll back");
+    assert!(!recover(&repo, &TreeLock::default()).unwrap(), "nothing more to roll back");
     // the deletion is still queued: the person is asked again before any push
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
 }
@@ -503,11 +503,11 @@ fn the_roll_back_of_an_interrupted_rewrite_leaves_a_commit_made_since_on_the_bra
     d.env.git(&d.a, &["add", "-A"]);
     d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "a newer snapshot"]);
     // the line to undo: the `left_by_us` test in `purge::recover` (without it the branch goes back over the newer commit)
-    assert!(recover(&repo).unwrap());
+    assert!(recover(&repo, &TreeLock::default()).unwrap());
     let log = d.env.git(&d.a, &["log", "--format=%s", "main"]);
     assert!(log.contains("a newer snapshot"), "the commit made since is still on the branch: {log}");
     assert_eq!(read(&d.a, "Newer.md"), "written after the crash\n");
-    assert!(!recover(&repo).unwrap(), "the note of the rewrite is gone");
+    assert!(!recover(&repo, &TreeLock::default()).unwrap(), "the note of the rewrite is gone");
 }
 
 // spec: SEC-032
@@ -730,12 +730,12 @@ fn before_the_purge(tag: &str) -> (Devices, history::Repo, Seen) {
 }
 
 fn after_recover(d: &Devices, repo: &history::Repo, seen: &Seen, tip_expected: &str, what: &str) {
-    assert!(recover(repo).unwrap(), "{what}: there was a note");
+    assert!(recover(repo, &TreeLock::default()).unwrap(), "{what}: there was a note");
     assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), tip_expected, "{what}: the branch tip");
     assert_eq!(read(&d.a, "Keep.md"), seen.keep, "{what}: the person's file");
     assert_eq!(d.env.git(&d.a, &["stash", "list"]).lines().count(), seen.stashes, "{what}: the stash");
     assert!(!d.a.join(".git").join("shale-purge-recovery.json").exists(), "{what}: the note is gone");
-    assert!(!recover(repo).unwrap(), "{what}: nothing more to do");
+    assert!(!recover(repo, &TreeLock::default()).unwrap(), "{what}: nothing more to do");
 }
 
 // spec: SYNC-128, CHAT-448

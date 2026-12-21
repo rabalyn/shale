@@ -22,7 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 /// How often the building is made without the lock, before the last try holds the lock from the start to the end.
 pub(crate) const TRIES: usize = 3;
 
-/// Tests: the number of the try a run was at last on this thread.
+// Tests: the number of the try a run was at last on this thread.
 #[cfg(test)]
 thread_local!(pub(crate) static TRIES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 

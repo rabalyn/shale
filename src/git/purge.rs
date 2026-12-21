@@ -44,7 +44,7 @@ pub(crate) use objects::BLOBS_READ;
 pub(crate) use recovery::wait_past;
 pub use recovery::{finish_stopped, note_pending, recover, release_note};
 use recovery::{guard_staged, head_old, recover_locked, recovery_file, stands, still_there, write_recovery, Recovery};
-pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain, Report};
+pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain};
 pub(crate) use search::utf16_views;
 #[cfg(test)]
 pub(crate) use search::HELD;
@@ -197,11 +197,14 @@ pub(super) fn complete_held(repo: &Repo, reds: &[Redaction]) -> Result<(Vec<Reda
     Ok((done, held))
 }
 
+/// The path (bytes) and the blob of a version that the search of the drafts visited.
+type DraftKey = (Vec<u8>, String);
+
 /// The values of the blocks below the deleted messages in every version that the search finds (the notes at the paths of the deletions, and the versions elsewhere that are the
 /// same notes, CHAT-571), by deletion, for the versions that were made at or before the time of the answer.
 fn collect_drafts(repo: &Repo, reds: &[Redaction], t: &Targets, tips: &[String], drafts: &mut BTreeMap<usize, BTreeSet<String>>) -> Result<(), String> {
     let scope = search::scope(repo, t, search::Mode::Own)?;
-    let mut values: HashMap<(Vec<u8>, String), Vec<(usize, Vec<String>)>> = HashMap::new();
+    let mut values: HashMap<DraftKey, Vec<(usize, Vec<String>)>> = HashMap::new();
     let s = search::scan(repo, t, tips, &scope, &mut |v: &search::Visit<'_>| {
         for d in v.deletions {
             let del = &t.deletions[*d];
@@ -957,6 +960,7 @@ pub enum Outcome {
 /// sync). `Err` leaves the repository as it was, or as a recovery note says (CHAT-573).
 /// A path that cannot be used and a version that holds a block id and is not cleaned are not forgotten: they are said in the outcome ([`Outcome::Left`]), after everything else
 /// that can be done was done.
+#[cfg(any(test, feature = "bench"))]
 pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent) -> Result<Outcome, String> {
     run_with(repo, opts, tree, reds, consent, &Cancel::default())
 }
@@ -1249,6 +1253,7 @@ struct Entry {
 
 /// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
 /// of the vault or a file below the media folder, `.trash/` or the addons folder (SEC-032), or that goes through a symbolic link, is skipped.
+#[cfg(test)]
 pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
     scrub_tree_report(vault, reds, &mut vec![], &mut vec![], &crate::vault::FailedTexts::default())
 }
@@ -1434,8 +1439,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     }
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;
     let diverged = head.ok && !repo.run(&os(&["merge-base", "--is-ancestor", &head.text(), theirs]))?.ok;
-    let mut rewritten = Rewritten { old_refs: vec![], commits: 0, remains: vec![], blobs: vec![] };
-    if diverged {
+    let rewritten: Rewritten = if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
             super::settle_hidden_names(&tree, &repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel))?;
@@ -1479,12 +1483,12 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
         // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
         // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
-        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)), None)?;
+        rewrite_in(repo, &reds, Some((&scope, &frozen)), None)?
     } else {
         // no branch needs a change (this device's own history is part of the remote's), but a ref that keeps a staged version may hang on commits that hold the text: it is cleaned by the
         // same local rewrite, and never moved to the remote's commits (#1528)
-        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)), Some(STAGED))?;
-    }
+        rewrite_in(repo, &reds, Some((&scope, &frozen)), Some(STAGED))?
+    };
     // what the search of the remote's history left, and what the rewrite's search of this device's own left
     merge_remains(&mut adopted.remains, &theirs_remains);
     merge_remains(&mut adopted.remains, &rewritten.remains);

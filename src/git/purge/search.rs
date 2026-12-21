@@ -94,7 +94,9 @@ pub(crate) fn utf16_views(raw: &[u8]) -> Vec<Vec<u8>> {
     for offset in [0, 1] {
         for le in [true, false] {
             let view = raw[offset..]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|u| {
                     let (lo, hi) = if le { (u[0], u[1]) } else { (u[1], u[0]) };
                     if hi == 0 && lo < 0x80 {

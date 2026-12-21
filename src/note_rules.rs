@@ -83,8 +83,11 @@ pub struct Reach {
     /// The block ids of the items of the text that are deleted and have **no entry in a readable check line**, with the time of each as the note shows it (CHAT-576): what a
     /// deletion of Shale leaves is a deleted item without an entry; an item whose entry is still there was typed by a person. The second number counts the deleted items that were
     /// left out because their entry is still there.
-    pub deleted: fn(&str) -> (Vec<(String, String)>, usize),
+    pub deleted: fn(&str) -> (Vec<DeletedItem>, usize),
 }
+
+/// A deleted item of a note: its block id and its time as the note shows it.
+pub type DeletedItem = (String, String);
 
 /// The parts of a note of an add-on whose check line names them (OWN-013).
 #[derive(Clone, Copy)]

@@ -265,7 +265,7 @@ fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before
     if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
         let mut adopted = purge::Adopted::default();
         rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
-        absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
+        absorb(report, Saved { copies: std::mem::take(&mut adopted.kept), shelved: vec![] });
         report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         if !adopted.remains.is_empty() || !adopted.refused.is_empty() {
             report.purge_left = Some(note_left(vault, &adopted));

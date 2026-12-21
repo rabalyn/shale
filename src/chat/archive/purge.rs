@@ -364,10 +364,10 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
             return Link::Named;
         }
         match crate::fsutil::read_small_to_string(root.join(f), LIMIT) {
-            Ok(t) if names(&t) => return Link::Named,
-            Ok(_) => {}
+            Some(t) if names(&t) => return Link::Named,
+            Some(_) => {}
             // not UTF-8 (a text file in a single-byte encoding), or not readable, or above the limit: its bytes are looked at; what cannot be read or told is doubt (CHAT-578)
-            Err(_) => match crate::fsutil::read_small(root.join(f), LIMIT) {
+            None => match crate::fsutil::read_small(root.join(f), LIMIT) {
                 None => doubt = true,
                 Some(bytes) => match crate::vault::decode_note(bytes.clone()) {
                     Ok((t, _)) if names(&t) => return Link::Named,

@@ -27,6 +27,7 @@ pub fn queued_in(root: &Path) -> Result<BTreeSet<(String, String)>, String> {
 
 /// The notes of the vault at `root` that are saved chat notes, with the deleted messages in them that nothing vouches for as typed by a person (`note_rules::deleted_items`), and how many
 /// were left out because their entry is still in a readable check line. A note that cannot be read is counted. Stops with `earlier::stopped()` when `cancel` says so.
+#[cfg(test)]
 pub fn on_disk(root: &Path, cancel: &Cancel) -> Result<Candidates, String> {
     on_disk_except(root, cancel, &BTreeSet::new())
 }
@@ -76,7 +77,7 @@ mod tests {
     /// A day note with a live message, a deleted one (`GONE`) and one that was typed (`TYPED`, with its entry in the line).
     fn day_note() -> String {
         let text = format!("{HEAD}\n*09:13*\n\n*Message deleted* ^{GONE}\n\n*09:14*\n\n*Message deleted* ^{TYPED}\n");
-        attach(&text, &[Entry { id: "m-0000000000000001".into(), value: value("x") }, Entry { id: TYPED.into(), value: value("y") }])
+        attach(&text, &[Entry::new("m-0000000000000001", value("x")), Entry::new(TYPED, value("y"))])
     }
 
     fn put(root: &Path, rel: &str, bytes: &[u8]) {

@@ -138,6 +138,7 @@ pub(super) fn settled(o: &Outcome) -> bool {
 /// The background job: look through the history for the deletions of the queue and purge it. With `confirmed` the
 /// person said yes to rewriting what a remote has: the repository is synced first, so the rewrite starts from what the
 /// remote has, and pushed with a lease on that.
+#[cfg(test)]
 pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool) -> Result<Outcome, String> {
     run_job_with(git, root, history_root, opts, tree, confirmed, &Cancel::default())
 }
@@ -274,7 +275,7 @@ impl ShaleApp {
     }
 
     /// Does something else hold a run of the purge back: a sync, an LFS job, a snapshot or no git?
-    fn purge_blocked(&self) -> bool {
+    fn purge_blocked(&mut self) -> bool {
         self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.sync.purge.earlier.running() || self.git_version().is_none()
     }
 
