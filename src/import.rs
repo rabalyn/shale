@@ -1927,6 +1927,7 @@ mod tests {
         let paths: Vec<PathBuf> = ["photo.png", "plan.pdf", "real.png", "more.dat"].iter().map(|n| src.join(n)).collect();
         let (items, _) = items_from_paths(&paths);
         let o = Options {
+            tree: None,
             folder: PathBuf::from("In"),
             tags: vec![],
             keep_original: false,

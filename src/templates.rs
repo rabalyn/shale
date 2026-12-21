@@ -69,7 +69,7 @@ pub(crate) use model::Kind;
 pub use model::{Problem, Template};
 #[cfg(test)]
 pub(crate) use source::State;
-pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, register, resolve, shipped, shipped_generation, Hint, List, Newer, Offered, Shipped};
+pub use source::{copy_of, copy_rel, edit_path, id_of, own_file, newer_original, register, resolve, shipped, shipped_generation, Hint, List, Newer, Offered, Shipped};
 
 use std::sync::Arc;
 

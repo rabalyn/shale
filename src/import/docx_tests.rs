@@ -54,7 +54,7 @@ fn real_pandoc() -> Option<PathBuf> {
     found
 }
 
-fn options(keep_docx: bool) -> Options {
+fn options(keep_docx: bool) -> Options<'static> {
     Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default(), ..Default::default() }
 }
 

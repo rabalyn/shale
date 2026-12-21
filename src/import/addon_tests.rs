@@ -12,7 +12,7 @@ fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
     (Vault::open(&d).unwrap(), d)
 }
 
-fn options(free: &str) -> Options {
+fn options(free: &str) -> Options<'static> {
     Options { addons_folder: "addons".into(), mail_free: free.into(), social_free: free.into(), keep_original: true, ..Default::default() }
 }
 
