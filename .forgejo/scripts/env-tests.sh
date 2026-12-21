@@ -165,8 +165,8 @@ matrix_lock_take() {
 }
 # removes the note of this process (never the one of another holder)
 matrix_lock_drop() {
-  # a second TERM (the cleanup of `run` and a signal of the caller) must not cut this short: the trap of the TERM runs `exit`, which
-  # would end the EXIT trap before the note is gone (#1170)
+  # a second TERM must not cut this short: its trap runs `exit`, which would end the EXIT trap before the note is gone (#1170;
+  # the traps of INT and TERM ignore further signals themselves, this covers a signal that came before they ran)
   trap '' INT TERM HUP
   case $(head -n 1 "$matrix_lock_file.who" 2>/dev/null) in "pid $$ "*) rm -f "$matrix_lock_file.who" ;; esac
 }
@@ -333,8 +333,8 @@ case "${1:-}" in
     # fd 9 is the note channel of `run` only: one inherited here is the caller's (a landing holds its lock on it), not for our words
     exec 9>&-
     trap matrix_lock_drop EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    trap 'trap "" INT TERM HUP; exit 130' INT
+    trap 'trap "" INT TERM HUP; exit 143' TERM
     matrix_lock_take
     # not `exec`: the EXIT trap removes the note. A signal reaches the command through the process group of the caller
     "$@" 8>&-
@@ -351,8 +351,8 @@ case "${1:-}" in
     echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
     cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" >&2
     trap matrix_lock_drop EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    trap 'trap "" INT TERM HUP; exit 130' INT
+    trap 'trap "" INT TERM HUP; exit 143' TERM
     matrix_lock_take
     "$seed_target/debug/matrix-seed" "$@" 8>&-
     ;;
@@ -680,7 +680,7 @@ EOF
       rm -rf "$wd"
     }
     trap cleanup EXIT
-    trap 'exit 1' INT TERM
+    trap 'trap "" INT TERM HUP; exit 1' INT TERM
     # a failed run on a reused host may have left containers behind
     down
 
@@ -858,7 +858,7 @@ EOF
     matrix_suite() {
       # in a job of its own (a subshell): the lock is held until the job ends, which a TERM of `run`'s cleanup also does
       trap matrix_lock_drop EXIT
-      trap 'exit 143' TERM
+      trap 'trap "" INT TERM HUP; exit 143' TERM
       matrix_lock_take
       _mrc=0
       # fd 8 (the lock) is closed for cargo: a test helper that outlives the job cannot keep it
