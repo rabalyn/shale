@@ -600,3 +600,31 @@ fn clip_090_a_picture_whose_bytes_are_anywhere_in_the_vault_is_linked_and_a_new_
     let third = write_clip(vault.path(), ADDONS, "Other", &clip("Three", &image("Other"), json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(2)}]})), NOW).unwrap();
     assert_eq!(third.images.len(), 1);
 }
+
+// spec: CLIP-046, CLIP-091
+#[test]
+fn clip_091_a_picture_name_that_another_file_holds_is_not_taken_for_the_same_picture_and_a_free_numbered_name_is_used() {
+    use super::import::render_body;
+    use crate::media::dedup::Reuse;
+    let vault = TestDir::new("clip-name-taken");
+    let c = clip("T", "<p><img src=\"https://e.org/1.png\" alt=\"x\"></p>", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(7)}]}));
+    let media = Path::new("z_media/pics");
+    let (_, first) = render_body(vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(first.len(), 1);
+    let own = vault.path().join(&first[0]);
+    assert!(fs::read(&own).unwrap().starts_with(b"\x89PNG"));
+    // the person edits the file: other bytes under the picture's name
+    fs::write(&own, b"my own words, not a picture").unwrap();
+    // the break: in `put_picture` take the file at the name for the same picture whatever it holds (answer `AlreadyExists` with `Ok(rel)`): the link points at the edited file
+    let (body, second) = render_body(vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0], first[0], "a free numbered name: {second:?}");
+    assert!(second[0].to_string_lossy().ends_with("-2.png"), "{second:?}");
+    assert_eq!(fs::read(&own).unwrap(), b"my own words, not a picture", "their file is left as it is");
+    assert!(fs::read(vault.path().join(&second[0])).unwrap().starts_with(b"\x89PNG"));
+    assert!(body.contains(&second[0].to_string_lossy().replace('\\', "/")), "the note links the new file: {body}");
+    // the same picture again is the file that was made for it, not a third
+    let (_, third) = render_body(vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(third, second);
+    assert_eq!(files(&vault.path().join(media)).len(), 2);
+}

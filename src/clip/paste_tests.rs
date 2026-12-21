@@ -127,3 +127,30 @@ fn clip_056_a_data_picture_that_fails_a_check_is_skipped_alone() {
     assert_eq!(files_below(vault.path()).len(), 1);
     assert!(!md.contains("base64"), "{md}");
 }
+
+// spec: CLIP-056, IMP-101
+#[test]
+fn clip_056_a_paste_reads_no_file_of_the_vault_to_look_for_a_copy_of_its_picture() {
+    let vault = TestDir::new("clip-paste-no-read");
+    // a picture above the size that is looked up, as a `data:` address
+    let mut img = image::RgbImage::new(64, 64);
+    let mut state = 12_345u32;
+    for p in img.pixels_mut() {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *p = image::Rgb([(state >> 8) as u8, (state >> 16) as u8, (state >> 24) as u8]);
+    }
+    let mut raw = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png).unwrap();
+    let url = format!("data:image/png;base64,{}", crate::encoding::base64_encode(&raw));
+    // the vault holds these bytes already, as the clip would write them, and the index lists them
+    let image = crate::clip::Image { src: url.clone(), mime: "image/png".into(), data: crate::encoding::base64_encode(&raw) };
+    let written = crate::clip::import::reencoded(&image).unwrap();
+    std::fs::create_dir_all(vault.path().join("z_media/old")).unwrap();
+    std::fs::write(vault.path().join("z_media/old/a.png"), &written).unwrap();
+    crate::media::dedup::record(vault.path(), std::path::Path::new("z_media/old/a.png"));
+    crate::media::dedup::hooks::reset();
+    // the break: in `paste_markdown` pass `&Reuse::Read`: the old file is read on this thread (and linked)
+    let md = paste_markdown(&format!("<p><img src=\"{url}\" alt=\"pic\"></p>"), vault.path(), NOW).unwrap();
+    assert_eq!(crate::media::dedup::hooks::read_so_far(), (0, 0), "no file of the vault was read");
+    assert!(!md.contains("z_media/old/a.png") && md.contains("![[z_media/"), "the picture is the paste's own file: {md}");
+}

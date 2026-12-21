@@ -232,6 +232,11 @@ addon-link-tip = Add-on { $name }
 addon-links-more = und { $count } weitere…
 addon-links-more-tip = Es gibt mehr Links von Add-ons, als hier Platz haben: siehe Einstellungen → Add-ons
 
+# der Import sucht vor dem Schreiben im Tresor nach Dateien, die er verlinken darf #1531
+import-prove-task = Suche nach Dateien, die der Tresor schon hat …
+import-prove-running = Suche nach Dateien, die der Tresor schon hat … Abbrechen beendet die Suche.
+import-prove-cancelled = Die Suche nach Dateien, die der Tresor schon hat, wurde abgebrochen: es wurde nichts importiert.
+
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
 clipper-page-extension-title = Browser-Erweiterung

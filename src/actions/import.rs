@@ -92,6 +92,8 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
         tree: tree.as_ref(),
+        // the command line has no window to keep waiting: it reads the files it may link, under the exclusive vault lock it holds anyway (IMP-101)
+        reuse: crate::media::dedup::Reuse::Read,
     };
     let done = import::import(&mut vault, &todo_items, &opts);
     drop(tree);
@@ -120,9 +122,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if l > 0 {
         parts.push(format!("linked {} where {}", plural(l, "file", "files"), if l == 1 { "it is" } else { "they are" }));
     }
-    let mut line = parts.join(", ");
-    line.push('.');
-    text.push_str(&line);
+    text.push_str(&format!("{}.", parts.join(", ")));
     // what could not be read, and what failed while importing
     let failed: Vec<String> = problems.into_iter().chain(done.errors).collect();
     let data = json!({

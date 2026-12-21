@@ -6,6 +6,8 @@
 //! (`skip_repeat_below`, the signature logo of ZAM-054).
 
 use super::section::{not_downloaded, Resolved};
+use crate::busy::Cancel;
+use crate::media::dedup::{self, Reuse, Wanted};
 use shale_source_protocol::{HttpRequest, LayoutProposal};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -70,10 +72,15 @@ fn seen_in(dir: &Path, below: u64) -> HashSet<String> {
     seen
 }
 
+/// Whether the file at `p` holds exactly `bytes`: the size first; a file that cannot be read does not.
+fn holds(p: &Path, bytes: &[u8]) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && crate::fsutil::read(p).is_ok_and(|b| b == bytes)
+}
+
 /// The path for a file: the name itself, or the file of the same bytes that is there, or a numbered name when another
 /// file holds it (never overwritten, DATA-013).
 fn free_path(dir: &Path, file: &str, bytes: &[u8]) -> (PathBuf, String) {
-    let same = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && crate::fsutil::read(p).is_ok_and(|b| b == bytes);
+    let same = |p: &Path| holds(p, bytes);
     let first = dir.join(file);
     if !first.exists() || same(&first) {
         return (first, file.to_string());
@@ -161,9 +168,47 @@ pub fn fetch(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, s
     Ok(())
 }
 
+/// Look in the vault for the files that [`fetch`] gave (IMP-101, #1531): the downloaded files are hashed and the candidates of the index with the same
+/// bytes are **read** here, with no vault lock held (the caller takes it after this), and what was proved comes back as the [`Reuse`] that [`place`]
+/// takes: under the lock it links a file only after one `stat` shows the stamp it had when it was read, and writes its own file otherwise.
+pub fn prove(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched) -> Reuse {
+    let wanted: Vec<Wanted> = proposal.files.iter().filter(|f| sections.contains(&f.section)).filter_map(|f| got.files.get(&f.key).cloned().flatten()).map(Wanted::File).collect();
+    if wanted.is_empty() || dedup::Sizes::of(t.root).is_empty() {
+        return Reuse::Never;
+    }
+    dedup::check_held(t.root, wanted, &Cancel::default(), &|_| {}).map_or(Reuse::Never, Reuse::Held)
+}
+
+/// Write the downloaded `bytes` as the file `file` of the item's folder and give its vault-relative path (DATA-013): a taken name gets a number, and a
+/// name that another file takes while this one is written is never taken for ours unless that file holds the same bytes.
+fn put_file(t: &Target, file: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    put_picked(t, bytes, || free_path(t.dir, file, bytes))
+}
+
+/// [`put_file`] with the choice of the name as a parameter, so that a test can take the name between the choice and the write.
+pub(super) fn put_picked(t: &Target, bytes: &[u8], mut pick: impl FnMut() -> (PathBuf, String)) -> std::io::Result<PathBuf> {
+    for _ in 0..100 {
+        let (path, name) = pick();
+        let rel = PathBuf::from(format!("{}/{name}", t.rel_dir));
+        // a file that is there is taken only after its bytes were compared now: the choice of the name is no proof of it
+        if holds(&path, bytes) {
+            return Ok(rel);
+        }
+        std::fs::create_dir_all(t.dir)?;
+        match crate::fsutil::create_new(&path, bytes) {
+            Ok(()) => return Ok(rel),
+            // someone made the name since it was free: look again, which takes it when it is the same file and the next number when it is not
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free name for the file"))
+}
+
 /// Write what [`fetch`] gave for the sections `sections` into the item's files folder and link it (the caller holds the vault lock). The files
-/// of any other section are not looked at again.
-pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched) -> Result<Placed, String> {
+/// of any other section are not looked at again. `reuse` is what [`prove`] made before the lock was taken: nothing is read here to look for a file
+/// of the vault (IMP-101).
+pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched, reuse: &Reuse) -> Result<Placed, String> {
     let mut done = Done::default();
     let below = proposal.files.iter().filter(|f| sections.contains(&f.section)).filter_map(|f| f.skip_repeat_below).max().unwrap_or(0);
     let mut seen = if below > 0 { seen_in(t.dir, below) } else { HashSet::new() };
@@ -193,19 +238,7 @@ pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &F
         }
         // the same bytes anywhere in the vault are linked, not saved again (ZAM-121, IMP-102)
         crate::vault::write_path(t.root, t.dir).map_err(|e| format!("{}: {e}", t.dir.display()))?;
-        let stored = crate::media::dedup::store(t.root, bytes, || {
-            let (path, file) = free_path(t.dir, &file, bytes);
-            if !path.exists() {
-                std::fs::create_dir_all(t.dir)?;
-                match crate::fsutil::create_new(&path, bytes) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(PathBuf::from(format!("{}/{file}", t.rel_dir)))
-        })
-        .map_err(|e| format!("could not write a file in {}: {e}", t.dir.display()))?;
+        let stored = crate::media::dedup::store(t.root, bytes, reuse, || put_file(t, &file, bytes)).map_err(|e| format!("could not write a file in {}: {e}", t.dir.display()))?;
         let md = match stored {
             crate::media::dedup::Stored::New(rel) => {
                 let rel = crate::vault::rel_to_string(&rel);

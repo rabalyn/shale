@@ -490,13 +490,14 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
 
 /// [`import_file`] for the Import dialog (IMP-104, IMP-102): a file from outside whose bytes the vault holds already
 /// is not copied again, its existing path comes back as [`dedup::Stored::Reused`]; a new file is copied as before
-/// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is.
-pub fn import_file_deduped(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
+/// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is. `reuse` says how the
+/// vault's files are looked for: the Import dialog on the window's thread holds what a worker proved (IMP-101).
+pub fn import_file_deduped(vault_root: &Path, src: &Path, date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     if let Ok(rel) = src.canonicalize()?.strip_prefix(&root) {
         return Ok(dedup::Stored::New(rel.to_path_buf()));
     }
-    dedup::store_file(vault_root, src, || import_file(vault_root, src, date))
+    dedup::store_file(vault_root, src, reuse, || import_file(vault_root, src, date))
 }
 
 /// The bytes of the `YYMMDD_` that starts the name of every saved file, in a dated folder or not (VAULT-053).
@@ -634,8 +635,9 @@ pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u
 
 /// [`save_bytes`] for the Import dialog (IMP-104, IMP-102): bytes that the vault holds already are not written again,
 /// the existing path comes back as [`dedup::Stored::Reused`]; new bytes are saved as before and added to the index.
-pub fn save_bytes_deduped(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
-    dedup::store(vault_root, data, || save_bytes(vault_root, name, data, date))
+/// `reuse` says how the vault's files are looked for (IMP-101).
+pub fn save_bytes_deduped(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+    dedup::store(vault_root, data, reuse, || save_bytes(vault_root, name, data, date))
 }
 
 /// The markdown to insert: images, sounds and videos are embedded `![[…]]` (so they show a picture or

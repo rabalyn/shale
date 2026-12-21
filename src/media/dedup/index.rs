@@ -1,8 +1,10 @@
 //! The hash index of the media of a vault (IMP-099 to IMP-101, IMP-106): which file holds which SHA-256, kept
 //! in memory for the process and in a cache file of the vault's device-local folder (`media-hashes.json`). The
 //! file is only a cache: it is built again from the vault's files when it is missing, and an entry is never
-//! trusted over the disk (IMP-101, ADR-0003): size and modification time first, a new hash on any doubt.
+//! trusted over the disk (IMP-101, ADR-0003): a file is linked only after its bytes were read and gave the hash
+//! ([`super::proof`]); the build alone takes size and modification time as enough to skip a file it read before.
 
+use super::proof::{read_proved, Read, Stamp};
 use super::{hash_file, MIN_SIZE};
 use crate::busy::Cancel;
 use serde::{Deserialize, Serialize};
@@ -194,62 +196,48 @@ fn now_secs() -> u64 {
 }
 
 /// Whether the entry may be taken for the file as it is: the same size and modification time, and the file was not
-/// changed so close to the entry's time that a later change could have left both as they were.
+/// changed so close to the entry's time that a later change could have left both as they were. Only [`build`] takes
+/// this as enough, to skip a file it need not read again: a stale entry there costs a missed reuse at most, because
+/// every reuse reads the file ([`lookup`], IMP-101).
 fn trusted(e: &Entry, meta: &fs::Metadata) -> bool {
     let mtime = mtime_ns(meta);
     e.size == meta.len() && e.mtime == mtime && mtime != 0 && e.at > mtime / 1_000_000_000 + RACY_SECS
 }
 
-/// What the disk says of an entry (IMP-101).
-pub(super) enum Check {
-    /// the file has the hash
-    Same,
-    /// the file has the hash but another size or time than the entry says: the entry as it should be
-    Fresh(Entry),
-    /// the file holds other bytes now: the entry for what it holds
-    Other(Entry),
-    /// the file is gone, or is no plain file any more
-    Gone,
-}
-
-pub(super) fn verify(root: &Path, rel: &Path, e: &Entry) -> Check {
-    let abs = root.join(rel);
-    // a link is no file of the vault (SEC-047): it is never read through
-    let Ok(meta) = fs::symlink_metadata(&abs) else { return Check::Gone };
-    if !meta.is_file() {
-        return Check::Gone;
-    }
-    if trusted(e, &meta) {
-        return Check::Same;
-    }
-    let Ok((hash, size)) = hash_file(&abs) else { return Check::Gone };
-    let now = Entry { size, mtime: mtime_ns(&meta), hash, at: now_secs() };
-    if now.hash == e.hash {
-        Check::Fresh(now)
-    } else {
-        Check::Other(now)
-    }
-}
-
-/// A file with the bytes of `hash` (and `len` bytes) that the index lists, that still holds them on the disk and
-/// that `reusable` accepts (IMP-101, IMP-107). Entries the disk contradicts are dropped or corrected on the way.
-pub(super) fn lookup(root: &Path, hash: &str, len: u64, reusable: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+/// A file with the bytes of `hash` (and `len` bytes) that the index lists, whose bytes were read now and are these
+/// bytes, and that `reusable` accepts (IMP-101, IMP-107): its path and its stamp as it was read. An entry is never
+/// taken for the file, not even when size and time match: every candidate is read ([`read_proved`]), `stop` ends it.
+/// What the read contradicts is corrected or dropped on the way: other bytes make the entry say what the file
+/// holds; a file that is gone is dropped; a file that is there but cannot be proved (another size, changed while it
+/// was read, unreadable) is dropped and the index wants an update ([`wants_build`]), so it is found again.
+pub(super) fn lookup(root: &Path, hash: &str, len: u64, reusable: &dyn Fn(&Path) -> bool, stop: &dyn Fn() -> bool) -> Option<(PathBuf, Stamp)> {
     let candidates: Vec<(PathBuf, Entry)> = with(root, |s| s.by_hash.get(hash).into_iter().flatten().filter_map(|p| s.entries.get(p).map(|e| (p.clone(), e.clone()))).collect());
     for (rel, e) in candidates {
         if e.size != len || !reusable(&rel) {
             continue;
         }
-        match verify(root, &rel, &e) {
-            Check::Same => return Some(rel),
-            Check::Fresh(fresh) => {
-                with(root, |s| s.insert(rel.clone(), fresh));
-                return Some(rel);
+        match read_proved(&root.join(&rel), hash, len, stop) {
+            Read::Proved(stamp) => {
+                // the entry as the file is now (its time may differ from the listed one)
+                with(root, |s| s.insert(rel.clone(), Entry { size: len, mtime: stamp.mtime_ns(), hash: hash.to_string(), at: now_secs() }));
+                return Some((rel, stamp));
             }
-            Check::Other(now) => with(root, |s| s.insert(rel, now)),
-            Check::Gone => with(root, |s| s.remove(&rel)),
+            Read::Other(now, stamp) => with(root, |s| s.insert(rel, Entry { size: len, mtime: stamp.mtime_ns(), hash: now, at: now_secs() })),
+            Read::Gone => with(root, |s| s.remove(&rel)),
+            // a read that was stopped says nothing about the file: the index stays as it is
+            Read::Unproved if stop() => return None,
+            Read::Unproved => with(root, |s| {
+                s.remove(&rel);
+                s.pending = true;
+            }),
         }
     }
     None
+}
+
+/// The sizes of the files the index lists that `reusable` accepts: for a look that reads no file.
+pub(super) fn sizes(root: &Path, reusable: &dyn Fn(&Path) -> bool) -> HashSet<u64> {
+    with(root, |s| s.entries.iter().filter(|(p, _)| reusable(p)).map(|(_, e)| e.size).collect())
 }
 
 /// Add the file `rel` as it is on the disk (a file Shale has just written, IMP-100). A file below [`MIN_SIZE`], a
@@ -394,7 +382,7 @@ pub(crate) fn build(root: &Path, cancel: &Cancel, step: &dyn Fn(u64)) -> Built {
     out
 }
 
-/// Test helper: make the entry of `rel` look as old as it can be, so the cheap check (size and time) decides.
+/// Test helper: make the entry of `rel` look as old as it can be, so that `trusted` (the build's skip of a file with the same size and time) says yes.
 #[cfg(test)]
 pub(super) fn age_entry(root: &Path, rel: &Path) {
     with(root, |s| {
