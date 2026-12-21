@@ -419,7 +419,8 @@ fn chat_571_the_question_before_a_rewrite_counts_the_commits_found_under_the_ear
     let env = Env::new("ps-consent");
     let remote = env.bare();
     let a = env.vault("a", &remote);
-    let (first, now) = (b"Inbox/Dev.md".to_vec(), now_name());
+    // (the earlier name is in the folder of the chat notes too: the push check holds a chat note anywhere else, and the sync would not commit it)
+    let (first, now) = (join(DIR, b"Earlier 2026-11-27.md"), now_name());
     put_at(&a, &first, &secret_note());
     env.sync(&a);
     fs::remove_file(a.join(path(&first))).unwrap();
@@ -632,7 +633,7 @@ fn chat_571_own_commits_that_were_not_pushed_and_hold_an_earlier_name_are_cleane
 fn chat_571_a_sync_that_takes_a_rewrite_in_with_remains_writes_the_report_and_the_summary_has_a_line_without_the_text() {
     let name = now_name();
     let d = super::purge_names_tests::pair("ps-sync-report", &name);
-    put_at(&d.a, b"Other.md", &chat(OTHER_ROOM, SECRET));
+    put_at(&d.a, &join(DIR, b"Other.md"), &chat(OTHER_ROOM, SECRET));
     d.env.sync(&d.a);
     d.env.sync(&d.b);
     let red = red(&name);
@@ -651,7 +652,7 @@ fn chat_571_a_sync_that_takes_a_rewrite_in_with_remains_writes_the_report_and_th
         assert!(!said.contains("hunter2") && !said.contains(EVENT) && !said.contains(&anchor(EVENT)), "{said}");
     }
     let saved = read_report(&store_dir(&d.b).unwrap()).expect("the report is on this device");
-    assert!(saved.remains.iter().any(|r| r.note == "Other.md" && r.reason == Reason::OtherIdentity), "{saved:?}");
+    assert!(saved.remains.iter().any(|r| r.note.ends_with("/Other.md") && r.reason == Reason::OtherIdentity), "{saved:?}");
 }
 
 const SECOND: &str = "a second file of the person's\n";

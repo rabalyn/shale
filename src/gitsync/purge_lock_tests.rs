@@ -48,6 +48,11 @@ fn commit_with(repo: &history::Repo, text: &str, msg: &str) {
     g(repo, &["-c", "user.name=a", "-c", "user.email=a@x", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", msg]);
 }
 
+/// The text with one more message after the others (a text appended to the last block would be part of that message, and go with it when it is deleted).
+fn then(text: &str, what: &str, id: u64) -> String {
+    format!("{}\n\n#### 09:20 · ada:x\n\n*@ada:x*\n\n{what} ^m-{id:016x}\n", text.trim_end())
+}
+
 fn save(r: &Rig, text: &str) {
     if r.own {
         commit_with(&r.repo, text, "save");
@@ -115,7 +120,7 @@ fn chat_573_saves_are_not_held_up_while_the_history_is_searched_built_and_collec
             let free = match t.try_hold() {
                 Some(guard) => {
                     if p == Point::Collected {
-                        commit_with(&repo, &format!("{}\nsaved while it collects\n", crate::note_rules::redact(&secret_note(), "$secret:x").unwrap()), "saved while it collects");
+                        commit_with(&repo, &then(&crate::note_rules::redact(&secret_note(), "$secret:x").unwrap(), "saved while it collects", 0xa1), "saved while it collects");
                     }
                     drop(guard);
                     true
@@ -129,6 +134,7 @@ fn chat_573_saves_are_not_held_up_while_the_history_is_searched_built_and_collec
         let out = go(&r, &tree);
         assert!(matches!(out, Outcome::Purged { pushed: false, .. }), "own {own}: {out:?}");
         let want = [
+            (Point::Listed, true),
             (Point::Searched, true),
             (Point::Built, true),
             (Point::Locked, false),
@@ -160,7 +166,7 @@ fn chat_573_a_commit_made_during_the_build_is_kept_and_a_ref_that_moves_at_every
         let hook = on_point(move |p| {
             if p == Point::Built && !d.replace(true) {
                 let guard = t.try_hold().expect("the lock is free while it builds");
-                commit_with(&repo, &format!("{}\nmade meanwhile\n", secret_note()), "made meanwhile");
+                commit_with(&repo, &then(&secret_note(), "made meanwhile", 0xa2), "made meanwhile");
                 drop(guard);
             }
             Ok(())
@@ -185,7 +191,7 @@ fn chat_573_a_commit_made_during_the_build_is_kept_and_a_ref_that_moves_at_every
             if p == Point::Built {
                 if let Some(guard) = t.try_hold() {
                     c.set(c.get() + 1);
-                    commit_with(&repo, &format!("{}\nmade {}\n", secret_note(), c.get()), "made again");
+                    commit_with(&repo, &then(&secret_note(), &format!("made {}", c.get()), 0xb0 + c.get() as u64), "made again");
                     drop(guard);
                 }
             }
@@ -367,7 +373,8 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
         let r = rig("cut-new", own);
         history3(&r);
         age_objects(&r);
-        let tmp = r.env.root.join("fresh.txt");
+        // (inside the vault: the confined git reads the vault and its own folders, wherever the test folder is)
+        let tmp = r.repo.vault.join("fresh.txt");
         std::fs::write(&tmp, "written after the cut").unwrap();
         let fresh = g(&r.repo, &["hash-object", tmp.to_str().unwrap()]);
         let (repo, t2) = (r.repo.clone(), tmp.clone());
@@ -388,6 +395,7 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
         let r = rig("cut-old", own);
         history3(&r);
         age_objects(&r);
+        let tmp = r.repo.vault.join("fresh.txt");
         std::fs::write(&tmp, secret_note()).unwrap();
         let old = g(&r.repo, &["hash-object", tmp.to_str().unwrap()]);
         let (repo, t2, o2) = (r.repo.clone(), tmp.clone(), old.clone());

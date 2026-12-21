@@ -247,6 +247,38 @@ fn chat_563_an_attachment_with_each_of_these_names_is_dropped_from_every_commit(
     assert!(!lab.all().contains("hunter2") && !lab.all().contains("picture of a password"));
 }
 
+// spec: CHAT-578, CHAT-571
+#[test]
+fn chat_578_two_deletions_of_one_message_one_of_the_moved_note_and_one_of_the_old_path_with_the_moved_one_as_a_copy_are_both_harmless() {
+    // (the retry of the open deletions queues both when the note was moved: the moved note, and the path of the entry with the moved note as a copy)
+    let lab = Lab::new("pn-twice");
+    let (old, moved): (&[u8], &[u8]) = (b"Chat/Day.md", b"Moved/Day.md");
+    lab.put(old, head());
+    lab.commit("one");
+    lab.put(old, &secret_note());
+    lab.commit("two");
+    fs::remove_file(lab.vault.join(path(old))).unwrap();
+    lab.put(moved, &later_note());
+    lab.commit("moved");
+    let first = red(moved);
+    let second = Redaction { also: vec![names::key(&path(moved))], ..red(old) };
+    // (the note in the vault is clean, as the deletion makes it: only the history holds the text)
+    scrub_tree(&lab.vault, std::slice::from_ref(&first)).unwrap();
+    lab.commit("clean");
+    let out = lab.run(&[first.clone(), second.clone()]);
+    let Outcome::Purged { .. } = out else { panic!("purged: {out:?}") };
+    assert!(!lab.all().contains("hunter2"), "the text is gone from the history");
+    let after = lab.commits();
+    let blobs: Vec<Option<String>> = after.iter().map(|c| lab.blob_at(c, moved)).collect();
+    // each queued once more, and both together once more: nothing fails, nothing is rewritten again
+    for reds in [vec![first.clone()], vec![second.clone()], vec![first, second]] {
+        let out = lab.run(&reds);
+        assert!(matches!(out, Outcome::Clean), "{out:?}");
+        assert_eq!(lab.commits(), after, "no commit is made new");
+    }
+    assert_eq!(blobs, after.iter().map(|c| lab.blob_at(c, moved)).collect::<Vec<_>>());
+}
+
 // spec: CHAT-563
 #[cfg(target_os = "linux")]
 #[test]
@@ -254,22 +286,24 @@ fn chat_563_two_notes_that_differ_only_in_the_invalid_byte_are_two_and_only_the_
     let lab = Lab::new("pn-twins");
     let x: &[u8] = b"Dev\xe9.md";
     let y: &[u8] = b"Dev\xe8.md";
-    for n in [x, y] {
-        lab.put(n, head());
-    }
+    // (the other note is another room's: a note of the same room, account and day would be the same note and be cleaned too, CHAT-571 (2); the two names are what is looked at here)
+    let other = |t: String| t.replace("room-id: \"!r:x\"", "room-id: \"!other:x\"");
+    lab.put(x, head());
+    lab.put(y, &other(head().to_string()));
     lab.commit("one");
-    for n in [x, y] {
-        lab.put(n, &secret_note());
-    }
+    lab.put(x, &secret_note());
+    lab.put(y, &other(secret_note()));
     lab.commit("two");
-    for n in [x, y] {
-        lab.put(n, &later_note());
-    }
+    lab.put(x, &later_note());
+    lab.put(y, &other(later_note()));
     lab.commit("three");
     let before = lab.commits();
     let y_before: Vec<Option<String>> = before.iter().map(|c| lab.blob_at(c, y)).collect();
     let out = lab.run(&[red(x)]);
-    assert_eq!(purged(&out), (2, false), "{out:?}");
+    // (the version of the other note that holds the id and is of another room is said, CHAT-571 (6): the outcome is `Left`)
+    let Outcome::Left { rest, remains, .. } = &out else { panic!("left: {out:?}") };
+    assert_eq!(purged(rest), (2, false), "{out:?}");
+    assert!(remains.iter().all(|r| r.reason == crate::git::purge::Reason::OtherIdentity), "{remains:?}");
     let after = lab.commits();
     assert_eq!(after.len(), before.len());
     // the break: in `names::key` or `note_bytes` let two names that differ in the invalid byte be one name (the lossy text): either neither is found or both are rewritten
@@ -488,7 +522,8 @@ fn chat_563_a_history_with_a_folder_of_mode_040000_is_searched_and_purged() {
     let raw_id: Vec<u8> = (0..dir_oid.len() / 2).map(|i| u8::from_str_radix(&dir_oid[2 * i..2 * i + 2], 16).unwrap()).collect();
     let mut tree = b"040000 addons\0".to_vec();
     tree.extend(raw_id);
-    let file = lab.env.folder("scratch").join("tree");
+    // (inside the vault: the confined git reads the vault and its own folders, wherever the test folder is)
+    let file = lab.vault.join("scratch-tree.bin");
     fs::write(&file, tree).unwrap();
     let made = lab.env.git(&lab.vault, &["hash-object", "-t", "tree", "-w", "--literally", file.to_str().unwrap()]);
     let commit = lab.env.git(&lab.vault, &["-c", "user.name=t", "-c", "user.email=t@x", "commit-tree", &made, "-m", "old tool"]);

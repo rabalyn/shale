@@ -361,6 +361,8 @@ impl Run<'_> {
             r.blocks_of.as_deref().is_some_and(|anchor| self.t.unknown.contains(anchor) && note_rules::block_values(text, anchor).iter().any(|v| !r.blocks.contains(v)))
         });
         if kept {
+            // (said as a version that could not be read for sure too, `Assessment::unclear` and `Outcome::Unclear`: CHAT-577 (4))
+            self.unclear.entry(v.path.clone()).or_default().insert(v.oid.clone());
             self.remain(v, Reason::NoNoteFound);
         }
     }

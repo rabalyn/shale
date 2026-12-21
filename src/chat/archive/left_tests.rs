@@ -361,7 +361,13 @@ fn chat_578_a_note_that_was_saved_as_utf8_again_or_moved_is_cleaned_by_the_retry
     open::retry(&mut v).unwrap();
     assert!(list::read(&dir).unwrap().is_empty());
     let queued = pending(&dir);
-    assert_eq!((queued.len(), queued[0].note.as_str()), (1, "Moved/Day.md"), "{queued:?}");
+    // (both are queued: the note that was changed, and the path of the entry with the moved note as a copy; the second finds nothing to do in the history that the first cleaned)
+    let mut notes: Vec<&str> = queued.iter().map(|q| q.note.as_str()).collect();
+    notes.sort();
+    let mut want = vec!["Moved/Day.md", rel.as_str()];
+    want.sort();
+    assert_eq!(notes, want, "{queued:?}");
+    assert!(queued.iter().all(|q| q.event_id == event.event_id), "{queued:?}");
     let now = String::from_utf8(read(&v, "Moved/Day.md")).unwrap();
     assert!(now.contains("*Message deleted*") && !now.contains("Back from lunch"), "{now}");
     // a deletion that nothing holds any more is dropped

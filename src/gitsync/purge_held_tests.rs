@@ -227,13 +227,17 @@ fn chat_577_with_no_note_that_holds_the_message_no_older_draft_goes_and_it_is_sa
     assert_eq!(done[0].blocks, vec![value(SECRET)], "only the value of the answer goes");
     // the version that keeps the draft is said, the one that only had the answer is not
     assert_eq!(assess(&repo, &reds).unwrap().unclear, vec![(NOTE.to_string(), 1)]);
-    let Outcome::Purged { commits, unclear, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
-    assert_eq!((commits, unclear), (1, vec![(NOTE.to_string(), 1)]));
+    // (it is a remain of the lasting report as well, with its own reason: CHAT-571)
+    let kept = Remain { note: NOTE.to_string(), versions: 1, reason: crate::git::purge::Reason::NoNoteFound };
+    let Outcome::Left { remains, rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("left") };
+    let Outcome::Purged { commits, unclear, .. } = *rest else { panic!("purged") };
+    assert_eq!((commits, unclear, remains), (1, vec![(NOTE.to_string(), 1)], vec![kept.clone()]));
     let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
     assert!(!all.contains(SECRET), "the deleted block is gone");
     assert!(all.contains("D5TOKEN"), "the draft stays in the history");
     // nothing is left to cut, and it is still said: the next run does not call it clean
-    assert_eq!(run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap(), Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
+    let Outcome::Left { rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("left") };
+    assert_eq!(*rest, Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
     // when a note that holds the message is there again, the draft goes with the next purge
     write(&vault, NOTE, &with_blocks(&[]));
     assert_eq!(held(&vault, NOTE, &[], TWO).unwrap(), Some(BTreeSet::new()));
