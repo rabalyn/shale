@@ -30,7 +30,7 @@ pub(crate) const D17: &str = "Tue, 17 Nov 2026 12:00:00 +0000";
 pub(crate) const D18: &str = "Wed, 18 Nov 2026 12:00:00 +0000";
 pub(crate) const D19: &str = "Thu, 19 Nov 2026 12:00:00 +0000";
 
-fn options(folder: &str) -> Options {
+fn options(folder: &str) -> Options<'static> {
     Options {
         folder: PathBuf::new(),
         mail_free: folder.to_string(),

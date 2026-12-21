@@ -17,6 +17,11 @@ pub struct DmsState {
     pub form: Option<Form>,
     /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
     pub downloads: Vec<super::fetch::Running>,
+    /// downloads that have arrived and wait for the lock on the vault's files: the file is kept (the temporary file stays) and written in a
+    /// later frame (SYNC-147, #1367)
+    pub(crate) arrived: Vec<(super::fetch::Running, super::seam::Blob)>,
+    /// uploads that are done and whose origin and link wait for the lock on the vault's files: the document id and the checksum
+    pub(crate) uploaded: Vec<(super::upload_ui::Running, u64, String)>,
     /// the previews of Paperless links that were read, and the reads that run (DMS-059)
     pub(crate) previews: super::links::Previews,
     /// the dialog "Rewrite Paperless links" while it is open (DMS-060)

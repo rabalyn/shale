@@ -1829,6 +1829,31 @@ fn edit_148_tab_and_shift_tab_select_the_next_and_the_previous_placeholder_and_l
     assert!(fx.app.modal.is_some());
 }
 
+// spec: SYNC-149, EDIT-149
+#[test]
+fn sync_149_a_formula_svg_while_the_files_are_busy_writes_nothing_and_the_dialog_stays_with_the_formula() {
+    let note = "Energy here\n";
+    let mut fx = Fx::new("fb-svg-busy", note);
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    fx.open_builder_before("here");
+    fx.type_tex("x^2");
+    // the fixture holds the files: a sync or a save has them
+    assert!(fx._tree.is_some());
+    let media_before = std::fs::read_dir(fx.dir.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_some(), "the dialog stays open");
+    assert_eq!(fx.builder().error.as_deref(), Some(crate::i18n::tr("formula-tree-busy").as_str()));
+    assert_eq!(fx.builder().tex, "x^2", "the typed formula is kept");
+    assert!(fx.svg_embeds().is_empty() && fx.text() == note, "nothing was written or changed");
+    let media_after = std::fs::read_dir(fx.dir.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
+    assert_eq!(media_after, media_before, "nothing was made in the media folder");
+    // the break: take the `try_hold_sync_tree` out of `formula_answer` and the file is written under a lock that somebody else holds
+    fx._tree = None;
+    fx.click("Insert as SVG");
+    assert!(fx.app.modal.is_none() && fx.svg_embeds().len() == 1, "once the files are free it is written");
+}
+
 // spec: EDIT-149
 #[test]
 fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewrites_the_file_in_place() {
@@ -1838,6 +1863,7 @@ fn edit_149_insert_as_svg_writes_the_file_and_the_embed_and_a_later_insert_rewri
     fx.hl.frames(&mut fx.app, 3);
     fx.open_builder_before("here");
     fx.type_tex("\\frac{a}{b}");
+    fx._tree = None; // the files are free: the fixture held them against the autosave (SYNC-149: an SVG is written under the lock)
     fx.click("Insert as SVG");
     assert!(fx.app.modal.is_none());
     let embeds = fx.svg_embeds();
@@ -1895,6 +1921,7 @@ fn edit_149_display_math_as_svg_goes_on_a_line_of_its_own_and_a_failed_write_cha
     fx.open_builder_before("here");
     fx.type_tex("x^2");
     fx.click("Display");
+    fx._tree = None; // the files are free: the fixture held them against the autosave (SYNC-149: an SVG is written under the lock)
     fx.click("Insert as SVG");
     let file = fx.svg_embeds().remove(0);
     assert_eq!(fx.text(), format!("Energy\n\n![[{file}]]\n\nhere\n"), "display: on a line of its own");
@@ -1907,6 +1934,7 @@ fn edit_149_display_math_as_svg_goes_on_a_line_of_its_own_and_a_failed_write_cha
     std::fs::write(fx.dir.join("z_media"), "not a folder").unwrap();
     fx.open_builder_before("here");
     fx.type_tex("x^2");
+    fx._tree = None; // the files are free: the fixture held them against the autosave (SYNC-149: an SVG is written under the lock)
     fx.click("Insert as SVG");
     assert!(fx.app.modal.is_some(), "the dialog stays open");
     assert!(fx.builder().error.as_deref().is_some_and(|e| e.contains("could not")), "{:?}", fx.builder().error);
@@ -1958,6 +1986,7 @@ fn nav_075_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_foun
     fx.hl.frames(&mut fx.app, 3);
     fx.open_builder_before("here");
     fx.type_tex("\\zeta^7 + x");
+    fx._tree = None; // the files are free: the fixture held them against the autosave (SYNC-149: an SVG is written under the lock)
     fx.click("Insert as SVG");
     let file = fx.svg_embeds().remove(0);
     // no wait for the periodic scan: the vault index has the new TeX and a search finds it
@@ -1970,6 +1999,7 @@ fn nav_075_a_search_hit_on_a_formula_svg_opens_the_builder_and_a_new_svg_is_foun
     assert_eq!(fx.builder().tex, "\\zeta^7 + x");
     assert!(matches!(fx.builder().place.at, crate::formula_builder::At::File { .. }));
     fx.type_tex("\\eta^9");
+    fx._tree = None; // the files are free: the fixture held them against the autosave (SYNC-149: an SVG is written under the lock)
     fx.click("Insert as SVG");
     let v = fx.app.vault.as_ref().unwrap();
     assert!(!crate::search_all::note_hits(v, &crate::search_all::Query::picker("eta^9")).is_empty(), "a rewrite is found at once too");

@@ -133,3 +133,24 @@ fn book_038_a_folder_without_a_folder_note_gets_one_named_like_it_with_only_the_
     assert_eq!(plan.lines().iter().map(|l| l.title.clone()).collect::<Vec<_>>(), ["Intro", "Sub title", "s1", "s2", "s3", "Loose", "b", "a"]);
     assert_eq!(W::titles(&d), ["Intro", "Sub title", "s1", "s2", "s3", "Loose", "b", "a"], "the dialog shows the folders' order again");
 }
+
+// spec: SYNC-152, BOOK-038
+#[test]
+fn sync_152_a_folder_note_for_the_order_is_not_made_while_the_files_are_busy_and_the_order_stays_in_the_dialog() {
+    let mut w = W::new("create-busy");
+    w.app.open_export_folder_dialog(Path::new("Guide"));
+    let mut d = w.dialog();
+    d.book.as_mut().unwrap().move_to(false, Path::new("Guide/Loose"), "b", "a");
+    d.book.as_mut().unwrap().save_order_asked = true;
+    let held = w.app.sync.tree.try_hold().expect("a new window has the files free");
+    w.app.book_dialog_asks(&mut d);
+    assert!(!w.root.join("Guide/Loose/Loose.md").exists(), "no note was made");
+    assert!(d.book.as_ref().unwrap().order_changed(), "the dialog keeps the order");
+    assert!(w.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("templates-tree-busy")), "{:?}", w.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    drop(held);
+    // the break: take the `try_hold_sync_tree` out of `write_order` and the note is made under a lock that somebody else holds
+    d.book.as_mut().unwrap().save_order_asked = true;
+    w.app.book_dialog_asks(&mut d);
+    assert!(w.root.join("Guide/Loose/Loose.md").exists(), "once the files are free the note is made");
+}

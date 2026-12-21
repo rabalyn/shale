@@ -21,6 +21,8 @@ fn window(tag: &str) -> T {
 }
 
 fn open(t: &mut T, folder: &str) {
+    // the wizard is opened from a folder that is there (SYNC-149 refuses one that is gone); one that cannot be made stays missing
+    let _ = std::fs::create_dir_all(t.dir.join(folder));
     t.app.open_new_tex_document(Path::new(folder));
     t.hl.frames(&mut t.app, 4);
 }
@@ -143,7 +145,8 @@ fn tex_074_a_file_next_to_the_starter_that_cannot_be_made_is_said_and_no_note_is
     std::fs::write(t.dir.join("blocker"), "x").unwrap();
     open(&mut t, "blocker/sub");
     t.click("Create");
-    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Could not create refs.bib")), "{:?}", t.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    // the folder cannot be there: nothing is written, the person is told, and no note is made (SYNC-149)
+    assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("tex-folder-gone")), "{:?}", t.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
     assert!(!t.dir.join("blocker/sub").exists());
 }
 

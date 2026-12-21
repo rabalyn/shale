@@ -65,9 +65,11 @@ impl Copied {
 /// several targets name is copied once). Only an outside link that resolves to a file that is there
 /// is copied (`Outside::Found`); the rest is reported. Nothing outside the vault is changed.
 /// `cancel` is looked at between two files: the files copied so far are in `done` and keep their
-/// links' new targets, the rest is left alone (`stopped`).
+/// links' new targets, the rest is left alone (`stopped`). Each file is copied under the lock on the vault's files, waited for in steps
+/// that look at `cancel` (SYNC-151): a copy that cannot get it is stopped like a cancelled one, and the files done so far keep their links.
 pub fn copy_into(root: &std::path::Path, libraries: &[Library], targets: &[String], date: (i32, u32, u32), cancel: &crate::busy::Cancel) -> Copied {
     let mut out = Copied::default();
+    let tree = crate::git::TreeLock::for_vault(root);
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
     for target in targets {
         if cancel.is_cancelled() {
@@ -81,6 +83,10 @@ pub fn copy_into(root: &std::path::Path, libraries: &[Library], targets: &[Strin
                     out.done.push((target.clone(), rel.clone()));
                     continue;
                 }
+                let Some(_tree) = tree.hold_in_steps(&cancel.flag()) else {
+                    out.stopped = true;
+                    break;
+                };
                 match import_file(root, &abs, date) {
                     Ok(rel) => {
                         copies.insert(abs, rel.clone());
@@ -251,5 +257,33 @@ mod tests {
         assert_eq!(c.message(), "No file was copied into the vault. Stopped: the links that were not copied stay as they are");
         let all = copy_into(&d.vault, &d.libraries(), &targets, DATE, &crate::busy::Cancel::default());
         assert!(!all.stopped && all.files() == 2);
+    }
+
+    // spec: SYNC-151, MEDIA-021
+    #[test]
+    fn sync_151_a_copy_waits_for_the_lock_in_steps_and_stops_with_its_cancel_writing_nothing() {
+        let d = Dirs::new("busy");
+        fs::write(d.videos.join("a.mp4"), b"a").unwrap();
+        let tree = crate::git::TreeLock::for_vault(&d.vault);
+        let held = tree.hold();
+        let cancel = crate::busy::Cancel::default();
+        let (vault, libs, stop) = (d.vault.clone(), d.libraries(), cancel.clone());
+        // the break: copy the file without `hold_in_steps` in `copy_into`
+        let job = std::thread::spawn(move || copy_into(&vault, &libs, &["@Videos/a.mp4".to_string()], DATE, &stop));
+        // the job is waiting for the lock: it is not done and has written nothing
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while tree.waits() == 0 && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(tree.waits() > 0, "the job waits");
+        assert!(!d.vault.join("z_media").exists(), "nothing was written while it waits");
+        cancel.cancel();
+        let c = job.join().unwrap();
+        assert!(c.stopped && c.done.is_empty());
+        assert!(!d.vault.join("z_media").exists(), "no folder was made");
+        drop(held);
+        let all = copy_into(&d.vault, &d.libraries(), &["@Videos/a.mp4".to_string()], DATE, &crate::busy::Cancel::default());
+        assert_eq!(all.files(), 1, "written once, when the lock is free");
+        assert!(!tree.is_held());
     }
 }

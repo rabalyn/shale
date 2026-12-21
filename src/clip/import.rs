@@ -352,8 +352,9 @@ fn files(spool: &Path) -> Vec<PathBuf> {
 
 /// Import what waits in `spool` (CLIP-009). `target` is read once per file (the clip target is read when the
 /// clip is imported, not when it was made, CLIP-012); None means Shale knows no clip vault yet and everything
-/// waits. A panic while a file is converted quarantines that file and goes on (CLIP-067).
-pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64) -> Report {
+/// waits. A panic while a file is converted quarantines that file and goes on (CLIP-067). A clip is written under the lock on the files of
+/// its vault, open or not (SYNC-151): the job waits for it in steps and stops when `stop` is set; a clip that was not written stays in the spool.
+pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64, stop: &std::sync::atomic::AtomicBool) -> Report {
     let mut report = Report::default();
     for file in files(spool) {
         let clip = match check_spool_file(&file) {
@@ -393,6 +394,11 @@ pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64)
             }
             (Action::Save, Some(false)) => {}
         }
+        // the lock of this vault, whether the window has it open or not; the folder is worked out again by `write_clip` under it
+        let Some(_tree) = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&target.root)).hold_in_steps(stop) else {
+            report.waiting = Some(crate::i18n::tr("clip-tree-busy"));
+            break;
+        };
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&target.root, &target.addons, &target.folder, &clip, now)));
         match run {
             Ok(Ok(written)) => {

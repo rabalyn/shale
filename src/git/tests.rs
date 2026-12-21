@@ -79,7 +79,7 @@ impl Env {
     }
 
     pub(crate) fn opts(&self, host: &str) -> Options {
-        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None, private_folders: vec![] }
+        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() }
     }
 }
 

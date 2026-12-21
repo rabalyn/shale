@@ -1810,6 +1810,11 @@ impl NoteEditor {
         let Some(html) = clipboard_html().filter(|h| !h.trim().is_empty()) else {
             return Some(EditorAction::Pasted("The clipboard has no web page text to paste as Markdown".into()));
         };
+        // pictures of the page that are in its text are saved into the vault: that is the one write of this paste (SYNC-147)
+        let mut tree = None;
+        if html.contains("data:") && !crate::media::take_tree(&mut tree, &vault.root) {
+            return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
+        }
         match crate::clip::paste_markdown(&html, &vault.root, crate::time::now()) {
             Ok(md) if md.is_empty() => Some(EditorAction::Pasted("The clipboard's web page has no text to paste".into())),
             Ok(md) => {
@@ -1832,6 +1837,9 @@ impl NoteEditor {
         let mut messages: Vec<String> = Vec::new();
         let mut asked: Option<String> = None;
         let how = self.assist.outside.choice();
+        // the lock on the vault's files, tried once and only for a paste that writes (SYNC-147): a plain text is pasted whatever the lock is doing
+        let mut tree: Option<crate::git::TreeGuard> = None;
+        let mut busy = false;
         ui.input_mut(|i| {
             i.events.retain_mut(|e| {
                 if let egui::Event::Paste(t) = e {
@@ -1847,6 +1855,10 @@ impl NoteEditor {
                     }
                 }
                 let links = match e {
+                    egui::Event::PasteImage(_) if !crate::media::take_tree(&mut tree, &vault.root) => {
+                        busy = true;
+                        return false;
+                    }
                     egui::Event::PasteImage(img) => match crate::media::paste_image_to_link(&vault.root, img, date) {
                         Ok(link) => {
                             messages.push("Saved the pasted picture to the media folder".into());
@@ -1861,6 +1873,10 @@ impl NoteEditor {
                         // Ask: files that could be linked are held back until the question is answered
                         if how.is_none() && asked.is_none() && crate::media::pasted_files(t).is_some_and(|f| crate::media::intake::asks(&vault.root, &f)) {
                             asked = Some(t.clone());
+                            return false;
+                        }
+                        if crate::media::pasted_files(t).is_some() && !crate::media::take_tree(&mut tree, &vault.root) {
+                            busy = true;
                             return false;
                         }
                         crate::media::paste_text_to_links(&vault.root, vault.libraries(), t, how.unwrap_or_default(), date).map(|(links, msg)| {
@@ -1879,6 +1895,10 @@ impl NoteEditor {
                 true
             })
         });
+        drop(tree);
+        if busy {
+            messages.push(crate::i18n::tr("paste-tree-busy"));
+        }
         if let Some(t) = asked {
             return Some(EditorAction::AskOutsideFiles(t));
         }
@@ -1888,6 +1908,10 @@ impl NoteEditor {
     /// The answer to [`EditorAction::AskOutsideFiles`]: the files are brought into the note at the cursor.
     fn paste_files_chosen(&mut self, ui: &mut Ui, vault: &Vault) -> Option<EditorAction> {
         let (text, how) = self.pending_files.take()?;
+        let mut tree = None;
+        if how == crate::media::intake::Choice::Copy && !crate::media::take_tree(&mut tree, &vault.root) {
+            return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
+        }
         let (mut links, msg) = crate::media::paste_text_to_links(&vault.root, vault.libraries(), &text, how, crate::media::local_date())?;
         if self.vim_enabled && self.vim.paste_pending {
             links.push('\n');
@@ -6394,6 +6418,58 @@ mod tests {
         // a picture: saved, and the paste is the link
         assert_eq!(pasted_toast(paste(&mut ed, true)), "Saved the pasted picture to the media folder");
         assert!(d.join(format!("{stamp}Pasted image.png")).exists());
+    }
+
+    /// Every file below `dir` with its bytes, sorted: the folder tree a test compares byte for byte.
+    fn paste_tree_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            entries.sort();
+            for p in entries {
+                if p.is_dir() {
+                    out.push((p.clone(), Vec::new()));
+                    walk(&p, out);
+                } else {
+                    out.push((p.clone(), std::fs::read(&p).unwrap()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, &mut out);
+        out
+    }
+
+    // spec: SYNC-147, EDIT-019
+    #[test]
+    fn sync_147_a_paste_that_writes_a_file_does_nothing_while_the_files_are_busy_and_a_plain_text_is_pasted() {
+        let (v, d) = vault_for_tests("paste-busy");
+        let lock = crate::git::TreeLock::for_vault(&v.root);
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-busy-ed"));
+        ed.assist.outside = crate::media::intake::OutsideFiles::Copy;
+        let mut text = String::from("ab cd");
+        ed.pending_cursor = Some(2);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let img = egui::ColorImage::from_rgba_unmultiplied([2, 1], &[255, 0, 0, 255, 0, 255, 0, 255]);
+        let held = lock.hold();
+        let before = paste_tree_of(&d);
+        // the break: take the `take_tree` check out of the `PasteImage` arm of `paste_media_with`
+        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::PasteImage(Arc::new(img.clone()))]);
+        assert_eq!(pasted_toast(a), crate::i18n::tr("paste-tree-busy"));
+        assert_eq!(text, "ab cd", "no link in the note");
+        assert_eq!(paste_tree_of(&d), before, "no file and no folder were made");
+        // a plain text is pasted whatever the lock is doing
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("xy".into())]);
+        assert_eq!(text, "abxy cd");
+        assert_eq!(lock.waits(), 0, "the window's thread did not wait for the lock");
+        drop(held);
+        // let go: the same paste saves the picture once and links it
+        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::PasteImage(Arc::new(img))]);
+        assert_eq!(pasted_toast(a), "Saved the pasted picture to the media folder");
+        assert!(text.contains("Pasted image.png"));
+        assert!(!lock.is_held(), "the lock is let go");
     }
 
     // spec: CLIP-056

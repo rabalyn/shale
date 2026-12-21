@@ -9,6 +9,7 @@
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
 //! - `follow`: the archive follows the server: messages that could not be read, edits and deletions of any age (CHAT-438…CHAT-441).
 //! - `purge`: what a deletion removes besides the block: the saved file, undo steps, trash copies, the clipboard, the history (CHAT-444…CHAT-449).
+//! - `open`: the deletions whose note could not be cleaned yet, kept outside the vault and tried again (CHAT-578).
 //! - `rules`: the archive's text rules in the core's redaction registry (EXT-092): what its notes are, how a deleted message is taken out.
 //! - `consent`: the typed consent of an account and the rooms it archives by itself.
 //! - `state`: what the window keeps between frames (selection, a save that waits for its files).
@@ -23,10 +24,14 @@ pub mod consent;
 pub mod files;
 pub mod follow;
 pub mod index;
+#[cfg(test)]
+mod left_tests;
 pub mod notes;
+pub mod open;
 pub mod owned;
 pub mod purge;
 pub mod questions;
+pub mod reach;
 pub mod render;
 pub mod rules;
 pub mod save;

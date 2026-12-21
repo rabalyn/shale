@@ -7,7 +7,7 @@ use crate::note_rules::NoteRules;
 
 /// The rules of the archive notes of chats (`type: chat-*`).
 pub fn note_rules() -> NoteRules {
-    NoteRules { is_note: |text| notes::kind_of(text).is_some(), redact: follow::redact_text, parts: Some(owned::parts_rule()), blocks: Some(owned::blocks_rule()) }
+    NoteRules { is_note: |text| notes::kind_of(text).is_some(), redact: follow::redact_text, parts: Some(owned::parts_rule()), blocks: Some(owned::blocks_rule()), reach: Some(super::reach::reach()) }
 }
 
 #[cfg(test)]

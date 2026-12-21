@@ -1911,7 +1911,17 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   **Also purge deleted chat messages from the synced history** is on (typed sentence) and the person says yes to
   each run, from the synced git history by a rewrite and a force-push with a lease, which other devices follow.
   Chat notes and their files wait **24 hours** (a setting) before the file history or a sync commits them, so
-  most deletions never reach a history. The settings and the guide list what cannot be reached.
+  most deletions never reach a history. The search goes through every version of the history by the message's
+  block id, also under an earlier name of the note, and changes a version only when it is the same chat note;
+  what holds the id and is not cleaned (unreadable versions, copies made by hand, notes of another room) is
+  counted and kept in a report in the settings until it is dismissed (CHAT-571). Once per vault and device a
+  background search looks once more through the whole history for messages that were deleted earlier (their block ids
+  come from the notes on the disk, never from a marker; a message whose entry is still in the check line was typed and
+  is left out), changes nothing, and asks one question with the numbers and the list of notes and times (never a text)
+  before a yes cleans exactly that set; for the synced history its own question comes after it (CHAT-576). The settings and the guide list
+  what cannot be reached. A note, copy or folder that the clean-up of the files could not clean or look through (a UTF-16 note
+  that holds the message, an unreadable note, a folder that cannot be listed) is named in the same report and left as it is, and
+  a note in a single-byte encoding is cleaned in it (CHAT-578).
 - **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back

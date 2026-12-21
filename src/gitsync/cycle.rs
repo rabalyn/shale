@@ -59,6 +59,8 @@ pub struct Report {
     pub blocked: Vec<guard::Finding>,
     /// Stashes of the repository that still hold text a chat purge took out of the history (SYNC-125).
     pub stashes_with_deleted_text: usize,
+    /// What a rewrite that this sync took in could not clean of a deleted chat message, and where it is told (CHAT-571); None: nothing.
+    pub purge_left: Option<String>,
     /// Why this sync ran without the lock of the vault's git folder (the folder cannot hold one): two computers must not sync the
     /// vault at once then (SYNC-126). None: the lock was held.
     pub no_lock: Option<String>,
@@ -101,6 +103,9 @@ impl Report {
         }
         if self.stashes_with_deleted_text > 0 {
             parts.push(format!("{} git stash(es) still hold deleted chat text (stashes are not rewritten; drop them with git stash drop)", self.stashes_with_deleted_text));
+        }
+        if let Some(left) = &self.purge_left {
+            parts.push(left.clone());
         }
         if parts.is_empty() {
             "nothing to do".into()
@@ -164,7 +169,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
-    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
+    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, tree)?;
     drop(inspect);
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
@@ -260,8 +265,11 @@ fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before
     if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
         let mut adopted = purge::Adopted::default();
         rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
-        absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
+        absorb(report, Saved { copies: std::mem::take(&mut adopted.kept), shelved: vec![] });
         report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
+        if !adopted.remains.is_empty() || !adopted.refused.is_empty() {
+            report.purge_left = Some(note_left(vault, &adopted));
+        }
     }
     taken_in::moved_on(git, vault, branch, theirs, rewrote)?;
     *before = Some(theirs.to_string());
@@ -301,6 +309,18 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     }
     drop(commit_local);
     Ok((held, has_remote))
+}
+
+/// What a rewrite taken in could not clean (CHAT-571): written into the report of the purge on this device (the settings show it until it is dismissed) and said in a line for the
+/// sync's summary. It names notes and counts, never a text.
+fn note_left(vault: &Path, adopted: &purge::Adopted) -> String {
+    let versions: usize = adopted.remains.iter().map(|r| r.versions).sum();
+    let wrote = purge::store_dir(vault).and_then(|dir| purge::write_report(&dir, &adopted.remains, &adopted.refused, crate::time::now()).map_err(|e| e.to_string()));
+    let what = format!("{versions} version(s) of notes and {} path(s) of a rewrite of the history could not be cleaned of a deleted chat message", adopted.refused.len());
+    match wrote {
+        Ok(()) => format!("{what}; the report is in Settings → Matrix → Deleted messages"),
+        Err(e) => format!("{what}; the report could not be kept ({e})"),
+    }
 }
 
 /// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,

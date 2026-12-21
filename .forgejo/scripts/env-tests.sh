@@ -165,6 +165,8 @@ matrix_lock_take() {
 }
 # removes the note of this process (never the one of another holder)
 matrix_lock_drop() {
+  # a second TERM can interrupt this (its trap runs `exit` in the middle, and a pending trap still runs after the function that
+  # ignores it): so the traps of INT and TERM call this function themselves before they exit, and a nested call finishes the job (#1170)
   case $(head -n 1 "$matrix_lock_file.who" 2>/dev/null) in "pid $$ "*) rm -f "$matrix_lock_file.who" ;; esac
 }
 
@@ -330,8 +332,8 @@ case "${1:-}" in
     # fd 9 is the note channel of `run` only: one inherited here is the caller's (a landing holds its lock on it), not for our words
     exec 9>&-
     trap matrix_lock_drop EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    trap 'matrix_lock_drop; exit 130' INT
+    trap 'matrix_lock_drop; exit 143' TERM
     matrix_lock_take
     # not `exec`: the EXIT trap removes the note. A signal reaches the command through the process group of the caller
     "$@" 8>&-
@@ -348,8 +350,8 @@ case "${1:-}" in
     echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
     cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" >&2
     trap matrix_lock_drop EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    trap 'matrix_lock_drop; exit 130' INT
+    trap 'matrix_lock_drop; exit 143' TERM
     matrix_lock_take
     "$seed_target/debug/matrix-seed" "$@" 8>&-
     ;;
@@ -663,11 +665,21 @@ EOF
     cleanup() {
       # an interrupt: a background job ignores SIGINT, so stop the jobs and what they started
       for _pid in $job_pids; do kill_tree "$_pid"; done
+      # and wait until they are gone (their EXIT traps free the Matrix lock and take away its note): a `run` that returned while
+      # a job was still ending left the lock held for a moment (#1170). A job that ignores TERM is killed after 10 s.
+      for _pid in $job_pids; do
+        _n=0
+        while kill -0 "$_pid" 2>/dev/null; do
+          _n=$((_n + 1))
+          if [ "$_n" -gt 100 ]; then kill -KILL "$_pid" 2>/dev/null || true; break; fi
+          sleep 0.1
+        done
+      done
       down
       rm -rf "$wd"
     }
     trap cleanup EXIT
-    trap 'exit 1' INT TERM
+    trap 'cleanup; exit 1' INT TERM
     # a failed run on a reused host may have left containers behind
     down
 
@@ -845,7 +857,7 @@ EOF
     matrix_suite() {
       # in a job of its own (a subshell): the lock is held until the job ends, which a TERM of `run`'s cleanup also does
       trap matrix_lock_drop EXIT
-      trap 'exit 143' TERM
+      trap 'matrix_lock_drop; exit 143' TERM
       matrix_lock_take
       _mrc=0
       # fd 8 (the lock) is closed for cargo: a test helper that outlives the job cannot keep it

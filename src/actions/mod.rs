@@ -132,6 +132,22 @@ pub struct Ctx<'a> {
 pub struct Exclusive {
     lock: lock::VaultLock,
     back_to_shared: bool,
+    /// the vault, in the stored form of its path (`known_vaults::canonical`): the key of its lock on the files (SYNC-150)
+    vault: PathBuf,
+}
+
+impl Exclusive {
+    /// The lock on the vault's files in this process (SYNC-150, #1367): the one of the window when the command runs in the window, a free one in a process
+    /// of its own. This lock of the processes does not hold it: a command that writes takes the guard around its writes with [`Exclusive::tree`], and one
+    /// that takes it inside (the sync) is given the lock.
+    pub fn tree_lock(&self) -> crate::git::TreeLock {
+        crate::git::TreeLock::for_vault(&self.vault)
+    }
+
+    /// The guard of the files of the vault, waited for in steps while a job of the window has them (CLI-035), and given up when `cancel` is set.
+    pub fn tree(&self, cancel: &Cancel) -> Result<crate::git::TreeGuard, Failure> {
+        self.tree_lock().hold_in_steps(&cancel.flag()).ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the files of the vault"))
+    }
 }
 
 impl Drop for Exclusive {
@@ -165,7 +181,7 @@ impl Ctx<'_> {
             let mut said = false;
             loop {
                 if own.convert(false).map_err(lock_failed)? {
-                    return Ok(Exclusive { lock: own.handle().map_err(lock_failed)?, back_to_shared: true });
+                    return Ok(Exclusive { lock: own.handle().map_err(lock_failed)?, back_to_shared: true, vault: crate::known_vaults::canonical(vault) });
                 }
                 if !self.global.wait {
                     return Err(busy());
@@ -187,7 +203,7 @@ impl Ctx<'_> {
             (self.say)("the vault is in use; waiting for it");
             lock = lock::VaultLock::acquire_until_cancelled(&self.env.data_dir, vault, false, &self.cancel).map_err(lock_failed)?;
         }
-        lock.map(|lock| Exclusive { lock, back_to_shared: false }).ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
+        lock.map(|lock| Exclusive { lock, back_to_shared: false, vault: crate::known_vaults::canonical(vault) }).ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
     }
 
     /// `instance.lock` of the user (CLI-014), for a command that changes per-user state (`what`: the mail store, the program). A

@@ -48,10 +48,12 @@ impl Rig {
         self.matching.tick(Some(&self.vault), &self.settings, &self.busy, &waker, candidates)
     }
 
-    /// Ticks until no matching runs; what the ticks said, together.
+    /// Ticks until no matching runs; what the ticks said, together. The deadline only ends a test that hangs: the matching writes to the
+    /// disk, which can stall for many seconds under load (DEV-130).
     fn settle(&mut self, candidates: &[Candidate]) -> Tick {
         let mut all = Tick::default();
-        for _ in 0..500 {
+        let deadline = Instant::now() + Duration::from_secs(300);
+        while Instant::now() < deadline {
             let t = self.tick(candidates);
             all.toasts.extend(t.toasts);
             all.changed |= t.changed;

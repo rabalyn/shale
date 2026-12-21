@@ -252,7 +252,7 @@ mod helper {
         assert!(run(request(&dl.join("no-vault"), What::Thesis, None)).unwrap_err().contains("no vault"));
     }
 
-    // spec: TEX-006
+    // spec: TEX-006, SYNC-151
     #[test]
     fn a_set_folder_that_is_a_file_or_a_held_tree_lock_stops_the_import_without_a_trace() {
         let src = folder_of_templates("imp-lock-src");

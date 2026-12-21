@@ -108,6 +108,10 @@ pub struct Prompt {
 /// The archive's part of the chat state.
 #[derive(Default)]
 pub struct ArchiveState {
+    /// The vault and the time the list of the open deletions was last tried again (CHAT-578): at the start of a vault and then hourly.
+    /// The failures of a room's sync that were told in this window already (a note that is stuck would say the same with every new message, CHAT-578).
+    pub stuck_told: HashSet<String>,
+    pub open_retry: Option<(std::path::PathBuf, std::time::Instant)>,
     pub selection: HashMap<ChatRef, Select>,
     pub prompt: Option<Prompt>,
     pub pending: Vec<Pending>,

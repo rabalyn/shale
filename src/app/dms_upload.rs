@@ -108,6 +108,13 @@ impl ShaleApp {
 
     /// Every frame: take in the uploads that have ended (DMS-052, DMS-053) and show a question that waited for a free window.
     pub(crate) fn dms_upload_tick(&mut self, ctx: &Context) {
+        // the origin and the link of an upload that is done are written as soon as the files of the vault are free (SYNC-147)
+        for (r, id, sha256) in std::mem::take(&mut self.dms.uploaded) {
+            self.dms_uploaded(r, id, sha256);
+        }
+        if !self.dms.uploaded.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.uploads) {
             match r.job.try_recv() {
@@ -119,7 +126,7 @@ impl ShaleApp {
                     let meta = r.meta.clone();
                     self.dms.asks.push(Ask { request: r.request, stage: Stage::Duplicate { id, title, meta } });
                 }
-                Ok(Ok(Ok((Uploaded::Done { id }, sha256)))) => self.dms_uploaded(&r, id, &sha256),
+                Ok(Ok(Ok((Uploaded::Done { id }, sha256)))) => self.dms_uploaded(r, id, sha256),
             }
         }
         if !waiting.is_empty() {
@@ -134,26 +141,34 @@ impl ShaleApp {
 
     /// The server has the file as document `id`: its origin is recorded and the Paperless link is put next to the local one, the local
     /// file stays (DMS-052); the toast says how it ended with the address of the document (DMS-053).
-    fn dms_uploaded(&mut self, r: &Running, id: u64, sha256: &str) {
+    ///
+    /// The origin is a file of the vault and the link is a change of a note: both are written under the lock on the vault's files, tried
+    /// once; when it is busy the upload waits here (it is done on the server) and is finished in a later frame (SYNC-147, #1367).
+    fn dms_uploaded(&mut self, r: Running, id: u64, sha256: String) {
         let url = pick::document_url(&r.base, id);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
             // the vault was closed or changed: nothing is written into the one that is open now
             self.toast(format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title));
             return;
         };
-        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), sha256));
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.dms.uploaded.push((r, id, sha256));
+            return;
+        };
+        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), &sha256));
         let mut linked = false;
         let mut failed = None;
         if let Some((note, local)) = &r.request.local {
             let replacement = upload_ui::linked_text(local, &r.base, id, &r.title);
             let seen = self.notes.get(note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(note)).map(|n| n.text.clone())).unwrap_or_default();
             failed = self
-                .try_edit_note_text(note, &seen, |t| {
+                .edit_note_text_held(&tree, note, &seen, |t| {
                     linked = t.contains(local.as_str());
                     linked.then(|| t.replacen(local.as_str(), &replacement, 1))
                 })
                 .err();
         }
+        drop(tree);
         let mut said = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
         if let Some(why) = &failed {
             // the change was made for a text that is gone and was not written

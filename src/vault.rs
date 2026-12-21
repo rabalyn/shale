@@ -831,7 +831,7 @@ pub(crate) const PANIC_MARKER: &str = "[shale-test-reader-panic]";
 /// The stamps of the texts that Shale's reading failed on in this vault (DATA-034): a text is known by its stamp whatever its path, so a writer that has no `Vault` (the layout
 /// writer of an add-on, the update of group lists, both on threads of their own) can refuse to write over a note that holds one. Cloneable, shared; a stamp is never taken out
 /// while the vault is open (a stamp that is left over only matches that very text).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct FailedTexts(Arc<std::sync::Mutex<HashSet<Stamp>>>);
 
 impl FailedTexts {
@@ -855,7 +855,7 @@ impl FailedTexts {
 
 /// Run `read`, one reading of the text `text` of one note for the index, where a panic is caught (DATA-034, CRASH-012, #1506): `Err` says that Shale's reading failed.
 /// It is the reading of one note, so the other notes of the vault are read as before and a vault opens whatever one note's text does to the parser.
-fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
+pub(crate) fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
     crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || {
         #[cfg(test)]
         if text.contains(PANIC_MARKER) {
@@ -1177,12 +1177,86 @@ pub fn numbered_export_path(file: &Path, n: u32) -> PathBuf {
     file.with_file_name(format!("{stem} ({n}){ext}"))
 }
 
-/// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
+/// Where an export is written, said once (SYNC-149): inside the vault, which needs the lock on its files (the guard is in the value), or outside it, which
+/// is the person's own place and needs none. Made by [`ExportPlace::of`], the one function that compares the target with the vault's folder; the writers
+/// ([`write_export`], [`write_export_new`]) refuse `Outside` for a path that is in the vault, so a caller cannot leave the lock out by calling it wrong.
+#[derive(Clone, Copy)]
+pub enum ExportPlace<'a> {
+    InVault(&'a crate::git::TreeGuard, &'a Path),
+    Outside(&'a Path),
+}
+
+impl<'a> ExportPlace<'a> {
+    /// Whether `file` lies in the vault at `root`: by its path as it is written, or once the links of its existing part are followed (a file behind a
+    /// link in the vault leads out of it, and the vault's rules for links then apply: SEC-047). Both are compared as stored (`known_vaults::canonical`), with
+    /// no look at a part that is not there yet. No vault (`root` empty): never.
+    pub fn lies_in(root: &Path, file: &Path) -> bool {
+        if root.as_os_str().is_empty() {
+            return false;
+        }
+        if file.starts_with(root) {
+            return true;
+        }
+        let root = crate::known_vaults::canonical(root);
+        let mut existing = file;
+        let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+        loop {
+            if existing.exists() {
+                let mut full = crate::known_vaults::canonical(existing);
+                full.extend(rest.iter().rev());
+                return full.starts_with(&root);
+            }
+            match (existing.file_name(), existing.parent()) {
+                (Some(name), Some(parent)) => {
+                    rest.push(name);
+                    existing = parent;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// The place of `file`: in the vault with its lock (`tree`) when it lies there, outside otherwise. A file in the vault and no guard is an error that
+    /// says so, and nothing is written.
+    pub fn of(root: &Path, file: &'a Path, tree: Option<&'a crate::git::TreeGuard>) -> io::Result<ExportPlace<'a>> {
+        match (Self::lies_in(root, file), tree) {
+            (false, _) => Ok(ExportPlace::Outside(file)),
+            (true, Some(tree)) => Ok(ExportPlace::InVault(tree, file)),
+            (true, None) => Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written.")),
+        }
+    }
+
+    /// The file.
+    pub fn file(&self) -> &'a Path {
+        match self {
+            ExportPlace::InVault(_, file) | ExportPlace::Outside(file) => file,
+        }
+    }
+
+    /// Whether the file is inside the vault at `root`: checked again by the writers (the guard is of this vault, or the file is not in it).
+    fn inside(&self, root: &Path) -> io::Result<bool> {
+        match self {
+            ExportPlace::InVault(tree, file) => {
+                tree.covers(root)?;
+                if Self::lies_in(root, file) {
+                    Ok(true)
+                } else {
+                    Err(io::Error::other("The file is not in the vault, so nothing was written."))
+                }
+            }
+            ExportPlace::Outside(file) if Self::lies_in(root, file) => Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written.")),
+            ExportPlace::Outside(_) => Ok(false),
+        }
+    }
+}
+
+/// Write the bytes of an export to `place`, with its folders, all or nothing. `place` is where the person
 /// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
-/// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
+/// followed (an error, nothing is made or written behind it, SEC-047) and the lock on its files is held; outside the vault it is the person's
 /// own place, and a link at the file itself, which they may keep there, is followed.
-pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+pub fn write_export(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Result<()> {
+    let inside = place.inside(root)?;
+    let file = place.file();
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         if inside {
             write_path(root, dir)?;
@@ -1198,8 +1272,9 @@ pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// [`write_export`] that never replaces: the file is created (`AlreadyExists` when something, also a link, is there already, and nothing is written), with the same
 /// rules for links and folders (DATA-016, #1387). The check and the write are one step.
-pub fn write_export_new(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+pub fn write_export_new(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Result<()> {
+    let inside = place.inside(root)?;
+    let file = place.file();
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         if inside {
             write_path(root, dir)?;
@@ -5927,11 +6002,13 @@ mod tests {
         if !crate::test_links::link_dir(&behind, &d.join("exports")) {
             return;
         }
-        let e = write_export(&d, &d.join("exports").join("a.pdf"), b"pdf").unwrap_err();
+        let tree = crate::git::TreeLock::for_vault(&d).hold();
+        let a = d.join("exports").join("a.pdf");
+        let e = write_export(&d, ExportPlace::InVault(&tree, &a), b"pdf").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
         assert_eq!(fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
         // a place the person chose outside the vault is theirs, links and all
-        write_export(&d, &behind.join("b.pdf"), b"pdf").unwrap();
+        write_export(&d, ExportPlace::Outside(&behind.join("b.pdf")), b"pdf").unwrap();
         assert_eq!(fs::read(behind.join("b.pdf")).unwrap(), b"pdf");
     }
 
@@ -6450,6 +6527,34 @@ mod tests {
         assert_eq!(v.types_epoch(), epoch, "a deleted note without a type moves nothing");
     }
 
+    // spec: SYNC-149, SEC-047
+    #[test]
+    fn sync_149_the_export_writers_refuse_a_place_that_does_not_fit_the_vault_and_the_lock_of_another_vault() {
+        let d = temp_vault("sync-149-export");
+        let elsewhere = temp_vault("sync-149-export-elsewhere");
+        let inside = d.join("exports").join("a.pdf");
+        let outside = elsewhere.join("b.pdf");
+        assert!(ExportPlace::lies_in(&d, &inside) && !ExportPlace::lies_in(&d, &outside) && !ExportPlace::lies_in(Path::new(""), &inside));
+        // a file in the vault with no guard is no place; a place outside needs none
+        assert!(ExportPlace::of(&d, &inside, None).is_err());
+        assert!(matches!(ExportPlace::of(&d, &outside, None), Ok(ExportPlace::Outside(_))));
+        // the break: take the check of `inside` out of `write_export`, so `Outside` is written for a path in the vault
+        let e = write_export(&d, ExportPlace::Outside(&inside), b"pdf").unwrap_err();
+        assert!(e.to_string().contains("whose files are not held"), "{e}");
+        assert!(!d.join("exports").exists(), "no folder was made");
+        // the guard of another vault is no proof for this one
+        let tree = crate::git::TreeLock::for_vault(&elsewhere).hold();
+        assert!(write_export_new(&d, ExportPlace::InVault(&tree, &inside), b"pdf").is_err());
+        assert!(!d.join("exports").exists());
+        // the guard of this vault writes
+        let own = crate::git::TreeLock::for_vault(&d).hold();
+        write_export(&d, ExportPlace::InVault(&own, &inside), b"pdf").unwrap();
+        assert_eq!(fs::read(&inside).unwrap(), b"pdf");
+        // a guard for a path outside the vault is refused too
+        assert!(write_export(&d, ExportPlace::InVault(&own, &outside), b"pdf").is_err());
+        assert!(!outside.exists());
+    }
+
     // spec: DATA-016
     #[test]
     fn data_016_an_export_name_is_numbered_and_the_write_never_replaces() {
@@ -6458,9 +6563,10 @@ mod tests {
         assert_eq!(numbered_export_path(&file, 1), file);
         assert_eq!(numbered_export_path(&file, 3), d.join("exports").join("Plan (3).pdf"));
         assert_eq!(numbered_export_path(&d.join("Plan"), 2), d.join("Plan (2)"));
-        write_export_new(&d, &file, b"one").unwrap();
+        let tree = crate::git::TreeLock::for_vault(&d).hold();
+        write_export_new(&d, ExportPlace::InVault(&tree, &file), b"one").unwrap();
         // the write itself refuses: the file is as it was
-        let e = write_export_new(&d, &file, b"two").unwrap_err();
+        let e = write_export_new(&d, ExportPlace::InVault(&tree, &file), b"two").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fsutil::read(&file).unwrap(), b"one");
     }

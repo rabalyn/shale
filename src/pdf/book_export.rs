@@ -741,8 +741,22 @@ pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
 }
 
 /// Write `bytes` to `file`, with its folders, all or nothing; inside the vault at `root` no link is followed (SEC-047).
+///
+/// A file in the vault is written under the lock on the vault's files, which this waits for in steps (SYNC-149): it runs after the document is made, in a job or
+/// the command line; a file outside the vault asks for no lock.
 pub fn write_file(root: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> {
-    crate::vault::write_export(root, file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
+    with_place(root, file, |place| crate::vault::write_export(root, place, bytes)).map_err(|e| format!("could not write {}: {e}", file.display()))
+}
+
+/// Run `write` with the place of `file`: the lock of the vault taken in steps when the file is in it.
+fn with_place(root: &Path, file: &Path, write: impl FnOnce(crate::vault::ExportPlace) -> std::io::Result<()>) -> std::io::Result<()> {
+    let tree = if crate::vault::ExportPlace::lies_in(root, file) {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        crate::git::TreeLock::for_vault(root).hold_in_steps(&never)
+    } else {
+        None
+    };
+    write(crate::vault::ExportPlace::of(root, file, tree.as_ref())?)
 }
 
 /// [`write_file`] that replaces a file that is there only with `replace`; without it the write is one step that refuses (`create_new`), so a file made since the check is
@@ -751,7 +765,7 @@ pub fn write_file_as(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> R
     if replace {
         return write_file(root, file, bytes);
     }
-    crate::vault::write_export_new(root, file, bytes).map_err(|e| {
+    with_place(root, file, |place| crate::vault::write_export_new(root, place, bytes)).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             format!("{} is there already; use --replace to replace it, or choose another file", file.display())
         } else {

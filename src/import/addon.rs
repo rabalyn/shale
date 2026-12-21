@@ -62,7 +62,7 @@ pub fn source_dir(root: &Path, o: &Options, addon: Addon) -> Result<PathBuf, Str
 }
 
 /// The free subfolder the dialog's folder box holds for `addon` in `o`.
-fn free_of_options(o: &Options, addon: Addon) -> &str {
+fn free_of_options<'o>(o: &'o Options<'_>, addon: Addon) -> &'o str {
     match addon {
         Addon::SocialImport => &o.social_free,
         _ => &o.mail_free,

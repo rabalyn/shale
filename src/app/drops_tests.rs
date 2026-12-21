@@ -406,6 +406,56 @@ fn imp_002_an_event_dragged_onto_the_editor_or_nowhere_and_one_without_a_title()
     assert!(w.dialog().items[0].title.ends_with("Event"), "{}", w.dialog().items[0].title);
 }
 
+/// Every file below `dir` that is in no hidden folder, with its bytes, and every folder: what a test compares byte for byte.
+fn vault_listing(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for e in std::fs::read_dir(at).unwrap().flatten() {
+            let path = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.push((rel, Vec::new()));
+                walk(root, &path, out);
+            } else {
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+// spec: SYNC-151, IMP-076
+#[test]
+fn sync_151_an_import_while_the_files_are_busy_keeps_the_dialog_and_its_choices_and_writes_nothing() {
+    let mut w = W::new("import-busy");
+    let sub = w.zone("Sub", None, true).center();
+    let (md, txt) = (w.file("first drop.md"), w.file("plain.txt"));
+    std::fs::write(&txt, "plain text file\n").unwrap();
+    w.drop_files(sub, &[md, txt]);
+    w.until("the Import dialog", |a| matches!(a.modal, Some(Modal::Import(_))));
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    let before = vault_listing(&root);
+    let (items, folder) = (d.items.len(), d.folder.clone());
+    let held = w.app.sync.tree.try_hold().expect("a new window has the lock free");
+    // the break: take the `try_hold_sync_tree` out of `import_action`
+    assert!(!w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "the dialog stays open");
+    assert_eq!(d.error.as_deref(), Some(crate::i18n::tr("import-tree-busy").as_str()));
+    assert_eq!((d.items.len(), d.folder.clone()), (items, folder), "its items and choices are still there");
+    assert_eq!(vault_listing(&root), before, "no note, no file and no folder was made");
+    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    drop(held);
+    assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "{:?}", d.error);
+    assert!(!w.app.sync.tree.is_held(), "the lock is let go");
+    let after = vault_listing(&root);
+    assert_eq!(after.iter().filter(|(p, _)| p.starts_with("Sub") && p.extension().is_some()).count(), before.iter().filter(|(p, _)| p.starts_with("Sub") && p.extension().is_some()).count() + 2, "written once");
+}
+
 // spec: IMP-076, NAV-076, QUERY-031
 #[test]
 fn imp_076_notes_made_from_a_dropped_file_and_dropped_text_stay_orphans_in_their_folder() {

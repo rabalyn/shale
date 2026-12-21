@@ -20,16 +20,16 @@ const NEIGHBOUR: &str = "neighbour below three";
 const MINE: &str = "mine, above every message";
 pub(super) const TWO: &str = "m-0000000000000002";
 /// An answer that is later than every commit of a test: all the history is "older than the answer".
-const ANSWERED: i64 = 4_000_000_000;
+pub(super) const ANSWERED: i64 = 4_000_000_000;
 
-fn msg(id: u64, body: &str, blocks: &[&str]) -> Msg {
+pub(super) fn msg(id: u64, body: &str, blocks: &[&str]) -> Msg {
     Msg { anchor: format!("m-{id:016x}"), stamp: "09:00".into(), sec: 0, name: "ada".into(), user: "@ada:x".into(), body: body.into(), blocks: blocks.iter().map(|b| b.to_string()).collect() }
 }
 
 /// A note of the archive as it is written: messages with their blocks, and the line with the value of each.
-fn text(msgs: &[Msg], above: &str) -> String {
+pub(super) fn text(msgs: &[Msg], above: &str) -> String {
     let line = msgs.iter().map(|m| Entry::new(m.anchor.clone(), value(&crate::chat::archive::owned::hashed(m)))).collect();
-    transcript::render(&Doc { pre: format!("---\ndate: 2026-11-27\n---\n\n# Room{above}"), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
+    transcript::render(&Doc { pre: format!("---\ntype: chat-archive\ndate: 2026-11-27\n---\n\n# Room{above}"), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
 }
 
 fn versions() -> [String; 3] {
@@ -41,7 +41,7 @@ fn versions() -> [String; 3] {
 }
 
 pub(super) fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED }
+    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED, block_ids: vec![] }
 }
 
 fn all_objects(repo: &history::Repo) -> String {
@@ -131,7 +131,7 @@ fn own_016_the_purge_of_the_message_takes_the_text_and_the_value_out_of_every_ve
     let gone = crate::chat::archive::owned::drop_blocks(&gone, &anchor, &[value(SECRET)]).unwrap_or(gone);
     write(&vault, NOTE, &gone);
     snap();
-    let reds = [Redaction { note: NOTE.into(), event_id: event.into(), also: vec![], files: vec![], blocks_of: Some(anchor.clone()), blocks: vec![value(SECRET)], answered: ANSWERED }];
+    let reds = [Redaction { note: NOTE.into(), event_id: event.into(), also: vec![], files: vec![], blocks_of: Some(anchor.clone()), blocks: vec![value(SECRET)], answered: ANSWERED, block_ids: vec![] }];
     run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap();
     let all = all_objects(&repo);
     // (the line that makes it fail: leave `crate::own::line::forget` out of `follow::redact_text`, or the first version out of the purge)
@@ -205,13 +205,16 @@ fn own_016_a_version_whose_line_cannot_be_read_is_left_as_it_is_and_said_and_is_
     snap();
     // only that version holds it: nothing to rewrite, and it is not "clean"
     let out = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap();
-    assert_eq!(out, Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
+    // (it is a remain of the lasting report as well: the deletion leaves the queue with it, CHAT-571)
+    let unclear = Remain { note: NOTE.to_string(), versions: 1, reason: crate::git::purge::Reason::Unclear };
+    assert_eq!(out, Outcome::Left { paths: vec![], remains: vec![unclear.clone()], rest: Box::new(Outcome::Unclear(vec![(NOTE.to_string(), 1)])) });
     assert!(all_objects(&repo).contains(SECRET), "it is left as it is");
     // a readable version next to it is cleaned, the other one is still said
     write(&vault, NOTE, &v1);
     snap();
-    let Outcome::Purged { commits, unclear, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("purged") };
-    assert_eq!((commits, unclear), (1, vec![(NOTE.to_string(), 1)]));
+    let Outcome::Left { remains, rest, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("left") };
+    let Outcome::Purged { commits, unclear: said, .. } = *rest else { panic!("purged") };
+    assert_eq!((commits, said, remains), (1, vec![(NOTE.to_string(), 1)], vec![unclear]));
     let assess = assess(&repo, &[red()]).unwrap();
     assert_eq!((assess.commits, assess.unclear.len()), (0, 1), "what a device that adopts the rewrite checks agrees: the unclear version is no commit to clean");
 }
@@ -290,7 +293,7 @@ fn own_016_a_change_that_is_not_captured_yet_does_not_keep_the_block_in_the_newe
     assert_eq!(read(&vault, NOTE), answered, "the file on disk is not touched");
 }
 
-const DRAFT: &str = "an older draft of it";
+pub(super) const DRAFT: &str = "an older draft of it";
 const NEW: &str = "N written after the answer";
 const COPY_ONLY: &str = "only a copy on device b holds this";
 

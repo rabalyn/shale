@@ -773,7 +773,10 @@ pub(crate) fn front(lines: &[(&str, String)], tags: &[String]) -> String {
 }
 
 #[derive(Default)]
-pub struct Options {
+pub struct Options<'a> {
+    /// the lock on the vault's files, held by the caller for the whole import (SYNC-151): what is written under it takes no lock of its own. None:
+    /// a caller that holds none (a test); the Word import then tries the lock for itself
+    pub tree: Option<&'a crate::git::TreeGuard>,
     /// vault-relative folder for the person's own notes (files, Markdown, Word, text). A mail, an
     /// event or a saved post does not go here but below its source folder (`addons`, ADDON-009)
     pub folder: PathBuf,
@@ -1924,6 +1927,7 @@ mod tests {
         let paths: Vec<PathBuf> = ["photo.png", "plan.pdf", "real.png", "more.dat"].iter().map(|n| src.join(n)).collect();
         let (items, _) = items_from_paths(&paths);
         let o = Options {
+            tree: None,
             folder: PathBuf::from("In"),
             tags: vec![],
             keep_original: false,

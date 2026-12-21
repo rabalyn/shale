@@ -882,8 +882,17 @@ CHILD
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
   (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
-lt_wait_for() { # <file> <text>: up to 30 s (a landing runs this beside everything else)
-  i=0; while [ "$i" -lt 300 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
+lt_wait_for() { # <file> <text>: up to 60 s (a landing runs this beside everything else)
+  i=0; while [ "$i" -lt 600 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1
+}
+lt_lock_report() { # <lock file>: says why a lock check failed: the lock state, the note, and every process that has the file open
+  if flock -n "$1" true 2>/dev/null; then echo "  diag: the lock is free"; else echo "  diag: the lock is HELD"; fi
+  if [ -f "$1.who" ]; then echo "  diag: the note is still there: $(cat "$1.who")"; else echo "  diag: the note is gone"; fi
+  for _fd in /proc/[0-9]*/fd/*; do
+    [ "$(readlink "$_fd" 2>/dev/null)" = "$1" ] || continue
+    _p=${_fd#/proc/}; _p=${_p%%/*}
+    echo "  diag: holder pid $_p ($(tr '\\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)) parent $(ps -o ppid= -p "$_p" 2>/dev/null) fd ${_fd##*/}"
+  done
 }
 lt_check() { # <name> <command>
   N=$((N + 1))
@@ -990,7 +999,7 @@ cp "$TMP/runbin/cargo" "$TMP/noflock/cargo"
 MX="$TMP/mx4"
 MATRIX_PATH="$TMP/noflock" matrix_run "$MX"
 lt_wait_for "$MX/rc" 0
-lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc")" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
+lt_check "dev_011: without flock the Matrix run says so and runs the suite without the lock" '[ "$(cat "$MX/rc" 2>&1)" = 0 ] && grep -Fq "flock is not installed" "$MX/out" && mx_ran "$MX"'
 wait
 
 # --- one Matrix lock for every Matrix run, and the seeding tool of the checkout's own tree (spec DEV-011, CHAT-240, #921) ---
@@ -1055,9 +1064,9 @@ if command -v flock >/dev/null 2>&1; then
   lt_check "dev_011: a running Matrix suite holds the lock and says who" 'grep -Eq "^pid [0-9]+ since [0-9-]+ [0-9:]+ in " "$SHALE_MATRIX_ENV_LOCK_FILE.who" && ! flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true'
   kill -TERM "$RUNPID"
   wait "$RUNPID" 2>/dev/null
-  sleep 0.3
+  # no waiting for the lock here (DEV-130): `run` ends its jobs before it exits, so the lock is free the moment `run` is gone
   lt_check "dev_011: an interrupted Matrix run frees the lock and removes its note" \
-    'flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+    'flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ] || { lt_lock_report "$SHALE_MATRIX_ENV_LOCK_FILE"; false; }'
 
   # matrix-exec (the seeding tool's sub-commands, a lane's single test, a hand run) takes the same lock as the suite: it waits for a holder
   MX="$TMP/ex1"; mkdir -p "$MX"

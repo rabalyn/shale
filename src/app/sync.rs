@@ -204,7 +204,15 @@ impl ShaleApp {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
         let holding = git::holding::Holding::of_config(&self.vdata, &self.cfg);
-        git::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: git::host_name(), stamp: git::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
+        git::Options {
+            commit_prefix: s.commit_prefix.clone(),
+            commit_suffix: s.commit_suffix.clone(),
+            host: git::host_name(),
+            stamp: git::stamp_now(),
+            holding,
+            private_folders: self.ignore_sources().folders(),
+            failed: self.vault.as_ref().map(|v| v.failed_texts()).unwrap_or_default(),
+        }
     }
 
     /// "Store pictures, PDFs and media with Git LFS": set the repository up in the background, then sync (SYNC-017).

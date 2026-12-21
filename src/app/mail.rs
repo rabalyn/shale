@@ -241,6 +241,11 @@ impl ShaleApp {
             MailAction::OpenAccounts => self.open_mail_settings(),
             MailAction::Toast(t) => self.toast(t),
             MailAction::SaveAttachment { loaded, index } => {
+                // the window's thread never waits for the files of the vault (SYNC-147): the mail stays as it is and can be saved again
+                let Some(_tree) = self.try_hold_sync_tree() else {
+                    self.toast(crate::i18n::tr("mail-tree-busy"));
+                    return;
+                };
                 let (Some(v), Some(att)) = (self.vault.as_ref(), loaded.mail.attachments.get(index)) else {
                     self.toast("Open a vault first to save the attachment into it.");
                     return;

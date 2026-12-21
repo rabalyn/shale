@@ -136,7 +136,7 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 /// `Redaction::blocks_of`; only this answer queues it (Keep and Later never touch the history).
 pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, values: &[String], answered: i64, now: i64) -> io::Result<()> {
     // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
-    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor, values, answered)?;
+    crate::git::purge::queue_blocks(dir, &crate::git::names::key(note), anchor, values, answered)?;
     update(dir, note, anchor, now, |r| {
         r.deleted = true;
         r.deleting = false;
@@ -376,8 +376,12 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
             failure.get_or_insert(e);
         }
     }
-    let (mut also, mut files) = (vec![], vec![]);
-    if let Err(e) = purge::scrub_trash_with(&root, note, &drop, &mut files, &mut also) {
+    let (mut also, mut files, mut left) = (vec![], vec![], purge::Left::of(io.vault()));
+    if let Err(e) = purge::scrub_trash_with(&root, note, anchor, &drop, &mut files, &mut also, &mut left) {
+        failure.get_or_insert(e);
+    }
+    // a copy that cannot be read as text or written back, and a folder that cannot be listed, are named in the lasting report; they are no reason to ask again (CHAT-578)
+    if let Err(e) = crate::git::purge::write_report(dir, &left.remains, &[], now) {
         failure.get_or_insert(e);
     }
     // the queue is the last step, and only when the copies and the trash are done: a failure leaves the intent, and the next scan does it again
@@ -468,7 +472,7 @@ mod tests {
         let id = anchor(&events[0].event_id);
         let with = std::fs::read_to_string(v.root.join(&note)).unwrap().replacen(&format!(" ^{id}"), &format!("\n\nMY LINE ^{id}"), 1);
         v.edit_note(&note, |_| Some(with.clone())).unwrap();
-        assert!(redact_block(&mut v, &note, &events[0].event_id).unwrap());
+        assert_eq!(redact_block(&mut v, &note, &events[0].event_id).unwrap(), super::super::follow::Redacted::Changed);
         (v, d, note, id)
     }
 

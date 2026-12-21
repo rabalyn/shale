@@ -1356,9 +1356,10 @@ fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_templat
     std::fs::write(dir.join("in-the-way"), "a file").unwrap();
     let failure =
         Failure { headline: "x".into(), problems: vec![], log_tail: String::new(), document: std::sync::Arc::new(Document { tex: "\\documentclass{x}".into(), ..Document::default() }), set_dir: dir.join("set"), missing: Box::default() };
-    let e = save_tex(&failure, &dir.join("in-the-way/out.pdf")).unwrap_err();
+    let (blocked, out) = (dir.join("in-the-way/out.pdf"), dir.join("out.pdf"));
+    let e = save_tex(&failure, crate::vault::ExportPlace::Outside(&blocked)).unwrap_err();
     assert!(e.starts_with("The folder") && e.contains("could not be made"), "{e}");
-    let ok = save_tex(&failure, &dir.join("out.pdf")).unwrap();
+    let ok = save_tex(&failure, crate::vault::ExportPlace::Outside(&out)).unwrap();
     assert_eq!(ok, dir.join("out-tex"));
     assert_eq!(std::fs::read_to_string(ok.join("main.tex")).unwrap(), "\\documentclass{x}");
     let props = |text: &str| crate::markdown::front_matter_values(text);

@@ -347,7 +347,20 @@ impl ShaleApp {
     /// ✎: open the template for editing; a shipped one is copied into the vault first (TPL-022).
     pub(crate) fn edit_template(&mut self, id: &str) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        match tpl::edit_path(&root, &tpl::shipped(), id) {
+        // a template the vault has is only opened; a shipped one is copied first, and that is a write: the window only tries the lock (SYNC-149)
+        let tree = if tpl::own_file(&root, id).is_some() {
+            None
+        } else {
+            let Some(g) = self.try_hold_sync_tree() else {
+                self.toast(crate::i18n::tr("templates-tree-busy"));
+                return;
+            };
+            Some(g)
+        };
+        let made = tpl::edit_path(&root, &tpl::shipped(), id);
+        // the note is opened without the lock: opening takes what it needs itself
+        drop(tree);
+        match made {
             Ok(rel) => {
                 if let Some(v) = self.vault.as_mut() {
                     v.rescan();

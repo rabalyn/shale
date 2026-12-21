@@ -30,6 +30,10 @@ pub enum Action {
     PurgeNow,
     /// show the question about the text below deleted messages (OWN-016)
     ShowQuestions,
+    /// "Dismiss": the report of what a purge of the history left is removed (CHAT-571)
+    DismissPurgeReport,
+    /// "Search again and ask": the one-time search of the history for messages deleted earlier runs again (CHAT-576)
+    SearchEarlier,
     /// the sentence was typed for this account
     Allow {
         id: String,
@@ -314,6 +318,27 @@ fn purge_section(ui: &mut Ui, st: &mut ChatState, archive: &mut ArchiveSettings,
     if let Some(s) = &archive.purge_status {
         theme::hint(ui, s.as_str());
     }
+    if !archive.purge_report.is_empty() {
+        ui.label("Not everything of a deleted message could be taken out of the history:");
+        for line in &archive.purge_report {
+            theme::hint(ui, line.as_str());
+        }
+        let b = ui.small_button("Dismiss report");
+        rects.push(("archive-purge-report-dismiss".into(), b.rect));
+        if b.clicked() {
+            actions.push(Action::DismissPurgeReport);
+        }
+    }
+    if let Some(line) = &archive.earlier {
+        theme::hint(ui, line.as_str());
+        if archive.earlier_again {
+            let b = ui.small_button(crate::git::purge::earlier_words::SEARCH_AGAIN);
+            rects.push(("archive-earlier-again".into(), b.rect));
+            if b.clicked() {
+                actions.push(Action::SearchEarlier);
+            }
+        }
+    }
     if archive.questions > 0 {
         ui.horizontal(|ui| {
             ui.label(format!("{} deleted messages still have text of yours below them", archive.questions));
@@ -340,8 +365,13 @@ pub struct ArchiveSettings {
     /// deletions that wait for the purge of the history, and what the last run said (CHAT-447)
     pub purge_waiting: usize,
     pub purge_status: Option<String>,
+    /// the lines of the report of what a purge could not clean, until it is dismissed (CHAT-571)
+    pub purge_report: Vec<String>,
     /// deleted messages that still have a block of the person's below them (OWN-016)
     pub questions: usize,
+    /// where the one-time search of the history for messages deleted earlier stands, with the numbers (CHAT-576), and whether its button searches again
+    pub earlier: Option<String>,
+    pub earlier_again: bool,
 }
 
 /// What Settings → Matrix → Sending edits (CHAT-512): the keys of the settings file, as the dialog shows them.
@@ -426,7 +456,7 @@ pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(St
 pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
     match action {
         // the window runs the jobs (CHAT-447) and opens the add-on's page: no account changes
-        Action::PurgeNow | Action::ShowQuestions | Action::OpenAddon(_) => false,
+        Action::PurgeNow | Action::ShowQuestions | Action::DismissPurgeReport | Action::SearchEarlier | Action::OpenAddon(_) => false,
         Action::AddDemo => {
             let demo = fake::entry();
             if entries.iter().any(|e| e.id == demo.id) {
