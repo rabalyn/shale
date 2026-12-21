@@ -810,5 +810,5 @@ fn chat_578_when_the_list_of_the_open_deletions_cannot_be_written_adopt_ends_wit
     let mut adopted = Adopted::default();
     let err = adopt(&lab.repo, &opts, &TreeLock::default(), None, &theirs, &mut adopted).unwrap_err();
     assert!(err.contains("open deletions"), "{err}");
-    assert!(!lab.env.git(&lab.vault, &["config", "--get-all", "shale.rewriteApplied"]).contains("cafe0001"), "the marker is not recorded as taken in");
+    assert!(!lab.env.git(&lab.vault, &["config", "--list"]).contains("cafe0001"), "the marker is not recorded as taken in");
 }

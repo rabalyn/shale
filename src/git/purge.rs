@@ -877,9 +877,18 @@ pub(super) fn forget_old(repo: &Repo, names: &[String]) -> Result<(), String> {
     names.push("HEAD".into());
     names.sort();
     names.dedup();
+    // (only refs that have a reflog: a newer git ends `reflog expire` with an error at the first ref that has none, as most tags and staged refs have none, and expires nothing after it)
     let mut expire = os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now"]);
-    expire.extend(names.iter().map(OsString::from));
-    repo.ok(&expire)?;
+    let mut any = false;
+    for n in &names {
+        if repo.run(&os(&["reflog", "exists", n.as_str()]))?.ok {
+            expire.push(OsString::from(n));
+            any = true;
+        }
+    }
+    if any {
+        repo.ok(&expire)?;
+    }
     for r in ["ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD"] {
         let _ = repo.run(&os(&["update-ref", "-d", r]));
     }

@@ -95,10 +95,7 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         return Err(super::save::NEEDS_CONSENT.to_string().into());
     }
     let user = room.entry.user_id.as_str();
-    let mut by_day: BTreeMap<(i32, u32, u32), Vec<&EventItem>> = BTreeMap::new();
-    for e in events.iter().filter(|e| e.ts >= room.since && !matches!(e.content, Content::State(_))) {
-        by_day.entry(day_of(e.ts)).or_default().push(e);
-    }
+    let by_day = events_by_day(room, events);
     if by_day.is_empty() {
         return Ok(vec![]);
     }
@@ -198,6 +195,33 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
         }
     }
     // the days next to a new one say so, whether or not they had news of their own
+    let next_to: Vec<&String> = days_next_to_fresh(&days, &plans).into_iter().filter(|d| !plans.iter().any(|p| &p.day == *d)).collect();
+    set_navs(io, &next_to, &all, &nav_of, &mut failed);
+    outcome(written, not_clean, failed)
+}
+
+/// The events of the room since its start, by local day, state events left out.
+fn events_by_day<'a>(room: &Room, events: &'a [EventItem]) -> BTreeMap<(i32, u32, u32), Vec<&'a EventItem>> {
+    let mut by_day: BTreeMap<(i32, u32, u32), Vec<&EventItem>> = BTreeMap::new();
+    for e in events.iter().filter(|e| e.ts >= room.since && !matches!(e.content, Content::State(_))) {
+        by_day.entry(day_of(e.ts)).or_default().push(e);
+    }
+    by_day
+}
+
+/// The days that have a new day next to them get its link; a note that cannot be changed is said in `failed` and stops no other.
+fn set_navs(io: &mut dyn NoteIo, days: &[&String], all: &BTreeMap<String, PathBuf>, nav_of: &dyn Fn(&str) -> Option<String>, failed: &mut Vec<String>) {
+    for d in days {
+        let rel = &all[*d];
+        let nav = nav_of(d);
+        if let Err(e) = io.edit(rel, &|text| notes::set_nav(text, nav.clone())) {
+            failed.push(format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)));
+        }
+    }
+}
+
+/// The days that have a new day next to them, and are not new themselves (they get the link to it).
+fn days_next_to_fresh<'a>(days: &[(&'a String, &PathBuf)], plans: &[Plan<'_>]) -> Vec<&'a String> {
     let fresh: Vec<&str> = plans.iter().filter(|p| !p.exists).map(|p| p.day.as_str()).collect();
     let mut next_to: Vec<&String> = vec![];
     for (i, d) in days.iter().enumerate() {
@@ -209,13 +233,11 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             next_to.push(d.0);
         }
     }
-    for d in next_to.into_iter().filter(|d| !plans.iter().any(|p| &p.day == *d)) {
-        let rel = &all[d];
-        let nav = nav_of(d);
-        if let Err(e) = io.edit(rel, &|text| notes::set_nav(text, nav.clone())) {
-            failed.push(format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)));
-        }
-    }
+    next_to
+}
+
+/// What a sync of a room comes to: everything written, or what was written with what failed (CHAT-578).
+fn outcome(written: Vec<Written>, not_clean: Vec<String>, mut failed: Vec<String>) -> Result<Vec<Written>, Partial> {
     if !not_clean.is_empty() {
         // (the caller marks nothing as written for these notes: the other days are written; this one is tried again with the next news of the room and by the list of the open deletions)
         failed.push(format!("{} was not written: a deleted message could not be taken out of it yet (see Settings → Matrix → Deleted messages)", not_clean.join(", ")));

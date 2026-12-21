@@ -468,6 +468,10 @@ pub(super) fn parse_sizes(out: &[u8], asked: &[String]) -> Result<Vec<u64>, Stri
     let mut sizes = Vec::with_capacity(asked.len());
     for q in asked {
         let head = lines.next().ok_or_else(|| format!("git cat-file gave fewer answers than asked (none for {q})"))?;
+        // (the piece after the last line break is no answer: when it is all that is left, the answers are fewer than asked)
+        if head.is_empty() && lines.clone().next().is_none() {
+            return Err(format!("git cat-file gave fewer answers than asked (none for {q})"));
+        }
         let f: Vec<&str> = head.split(' ').collect();
         if f.len() == 2 && f[1] == "missing" {
             return Err(format!("the repository lacks an object that the history needs ({q})"));

@@ -25,11 +25,11 @@ pub(super) const LIMIT: u64 = 64 << 20;
 /// Two byte order marks in front of a text: no reader of the front matter sees it, so what the file is is not known.
 pub(super) const TWO_MARKS: [u8; 6] = [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF];
 
-/// Tests: the limit of a version, in place of [`LIMIT`], on this thread.
+// Tests: the limit of a version, in place of [`LIMIT`], on this thread.
 #[cfg(test)]
 thread_local!(static TEST_LIMIT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) });
 
-/// Tests: how many blobs were decoded for a look on this thread (work, not time).
+// Tests: how many blobs were decoded for a look on this thread (work, not time).
 #[cfg(test)]
 thread_local!(pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
@@ -533,7 +533,7 @@ pub(super) fn scan(repo: &super::Repo, t: &Targets, tips: &[String], scope: &Sco
     scan_with(repo, t, tips, scope, visit, false)
 }
 
-/// Tests: the longest text of a changed version that was held at once on this thread (what is kept after the version is done is nothing: only its key and the id of its new blob).
+// Tests: the longest text of a changed version that was held at once on this thread (what is kept after the version is done is nothing: only its key and the id of its new blob).
 #[cfg(test)]
 thread_local!(pub(crate) static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 

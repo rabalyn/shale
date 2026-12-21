@@ -29,7 +29,7 @@ pub(super) fn msg(id: u64, body: &str, blocks: &[&str]) -> Msg {
 /// A note of the archive as it is written: messages with their blocks, and the line with the value of each.
 pub(super) fn text(msgs: &[Msg], above: &str) -> String {
     let line = msgs.iter().map(|m| Entry::new(m.anchor.clone(), value(&crate::chat::archive::owned::hashed(m)))).collect();
-    transcript::render(&Doc { pre: format!("---\ndate: 2026-11-27\n---\n\n# Room{above}"), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
+    transcript::render(&Doc { pre: format!("---\ntype: chat-archive\ndate: 2026-11-27\n---\n\n# Room{above}"), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
 }
 
 fn versions() -> [String; 3] {

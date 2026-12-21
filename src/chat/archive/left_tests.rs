@@ -15,9 +15,10 @@ use crate::git::purge::{pending, read_report, Reason, Remain};
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
 
-/// The bytes of a text in Latin-1 (every character is below 256).
+/// The bytes of a text in Latin-1.
 fn latin1(s: &str) -> Vec<u8> {
-    s.chars().map(|c| u8::try_from(u32::from(c)).expect("a Latin-1 character")).collect()
+    // (a character that Latin-1 does not have, like the dash of a title, becomes a question mark: the tests look at the bytes of the other characters)
+    s.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
 }
 
 /// The bytes of a text in UTF-16 with a byte order mark.
@@ -208,9 +209,10 @@ fn attachment_case(tag: &str, other: Option<(&str, Vec<u8>)>) -> (bool, Option<V
 #[test]
 fn chat_578_a_single_byte_note_decides_whether_it_names_the_file_and_one_that_cannot_be_read_keeps_it_and_is_named() {
     // the break: in `linked_elsewhere` read a note with `fsutil::read_to_string(..).ok()` (a single-byte note then counts as naming the file, or does not), or return `Link::Named` for a note that cannot be decoded
-    let name = "pic.png";
+    // (the file `media::save_bytes` makes of `pic.png` on that day)
+    let name = "261120_pic.png";
     let (stays, report, _) = attachment_case("left-link-named", Some(("Mine.md", latin1(&format!("Grüße ![[{name}]]\n")))));
-    assert!(stays && report.is_none(), "a Latin-1 note that names the file keeps it, without a report");
+    assert!(stays && report.is_none(), "a Latin-1 note that names the file keeps it, without a report: {stays} {report:?}");
     let (stays, report, after) = attachment_case("left-link-not", Some(("Mine.md", latin1("Grüße, no picture here\n"))));
     assert!(!stays && report.is_none(), "a Latin-1 note that does not name it no longer keeps it");
     assert_eq!(after, latin1("Grüße, no picture here\n"));
@@ -359,7 +361,7 @@ fn chat_578_a_note_that_was_saved_as_utf8_again_or_moved_is_cleaned_by_the_retry
     open::retry(&mut v).unwrap();
     assert!(list::read(&dir).unwrap().is_empty());
     let queued = pending(&dir);
-    assert_eq!((queued.len(), queued[0].note.as_str()), (1, "Moved/Day.md"));
+    assert_eq!((queued.len(), queued[0].note.as_str()), (1, "Moved/Day.md"), "{queued:?}");
     let now = String::from_utf8(read(&v, "Moved/Day.md")).unwrap();
     assert!(now.contains("*Message deleted*") && !now.contains("Back from lunch"), "{now}");
     // a deletion that nothing holds any more is dropped
@@ -599,8 +601,8 @@ fn chat_578_a_marker_from_another_device_does_not_write_a_note_that_the_reading_
 fn chat_578_an_attachment_that_only_a_note_that_the_reading_failed_on_may_name_stays_and_is_named() {
     // the break: in `purge::linked_elsewhere` run `markdown::find_links` on the text without `vault::guarded` (the panic ends the run), or take a panic for "no link"
     let marker = crate::vault::PANIC_MARKER;
-    let (stays, report, _) = attachment_case("left-link-failed-named", Some(("Mine.md", format!("{marker}\nsee pic.png\n").into_bytes())));
-    assert!(stays && report.is_none(), "it names the file in its text: it stays, without a word");
+    let (stays, report, _) = attachment_case("left-link-failed-named", Some(("Mine.md", format!("{marker}\nsee 261120_pic.png\n").into_bytes())));
+    assert!(stays && report.is_none(), "it names the file in its text: it stays, without a word: {stays} {report:?}");
     let (stays, report, _) = attachment_case("left-link-failed-doubt", Some(("Mine.md", format!("{marker}\nnothing here\n").into_bytes())));
     assert!(stays, "a note whose reading fails may link it: in doubt it stays");
     assert_eq!(report.unwrap().iter().map(|r| r.reason).collect::<Vec<_>>(), vec![Reason::FileKept]);

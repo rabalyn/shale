@@ -647,6 +647,7 @@ mod tests {
         // a damaged queue still holds the search back
         let mut s = scene("earlier-queue-damaged");
         let dir = purge::store_dir(&s.root).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pending.json"), "{ not json").unwrap();
         let mut clock = crate::time::pin_now(T0);
         tick(&mut s);

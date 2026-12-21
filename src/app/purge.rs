@@ -667,7 +667,7 @@ mod tests {
         assert!(purge::note_pending(&repo), "the note stays");
     }
 
-    // spec: CHAT-447
+    // spec: CHAT-447, CHAT-573
     #[test]
     fn chat_447_a_folder_that_cannot_be_written_does_not_start_a_run_at_every_look() {
         // the break: in `paced` return false whatever `since_start` says (or take `(0..EVERY_SECS)` for a range that is never met): `last_run` stays 0 on a folder that cannot be written and a run starts at every look

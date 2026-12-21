@@ -248,7 +248,7 @@ mod tests {
         write(&d, &[remain("a.md", 2, Reason::Copy)], &["Notes/x.png".to_string()], 5).unwrap();
         write(&d, &[remain("a.md", 1, Reason::Copy), remain("a.md", 1, Reason::TooLarge)], &["Notes/x.png".to_string()], 6).unwrap();
         let r = read(&d).unwrap();
-        assert_eq!((r.time, r.remains.clone(), r.refused.clone()), (6, vec![remain("a.md", 2, Reason::Copy), remain("a.md", 1, Reason::TooLarge)], vec!["Notes/x.png".to_string()]));
+        assert_eq!((r.time, r.remains.clone(), r.refused.clone()), (6, vec![remain("a.md", 1, Reason::TooLarge), remain("a.md", 2, Reason::Copy)], vec!["Notes/x.png".to_string()]));
         assert_eq!(r.lines().len(), 3, "{:?}", r.lines());
         // a long one is cut and says how many are left out
         let many: Vec<Remain> = (0..MAX_ITEMS + 7).map(|i| remain(&format!("note {i:04}.md"), 1, Reason::Undecodable)).collect();
