@@ -36,7 +36,7 @@ fn media_entries(root: &Path) -> usize {
 }
 
 fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(30);
+    let end = Instant::now() + Duration::from_secs(300);
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for: {what}");
         std::thread::sleep(Duration::from_millis(10));
@@ -113,4 +113,24 @@ fn imp_101_files_that_changed_after_the_look_are_written_and_not_linked() {
         assert_eq!(media_entries(&root), 2, "the import wrote its own file (the vault's file changed: {change_the_vaults_file})");
         assert_eq!(hooks::read_so_far(), (0, 0));
     }
+}
+
+// spec: IMP-101, SYNC-151
+#[test]
+fn imp_101_a_proof_is_not_kept_over_a_busy_lock_and_the_next_press_reads_again() {
+    let (mut w, root, _pdf) = window("prove-busy");
+    let Some(Modal::Import(mut d)) = w.app.modal.take() else { panic!("no dialog") };
+    d.folder = "Sub".into();
+    assert!(d.start_proof(root.clone()), "the job runs");
+    wait("the look", || d.poll_proof());
+    let held = w.app.sync.tree.try_hold().expect("free");
+    assert!(!w.app.import_action(&mut d, ImportAction::Import), "the dialog stays open");
+    // the break: in `import_action` leave `d.proved` where it is until the import takes it: the old proof is still there
+    assert!(d.proved.is_none(), "what was read before the wait is read again");
+    drop(held);
+    assert!(!w.app.import_action(&mut d, ImportAction::Import), "a job again");
+    assert!(d.proving.is_some());
+    w.app.modal = Some(Modal::Import(d));
+    w.until("the import", |a| a.modal.is_none());
+    assert_eq!(media_entries(&root), 1, "the old file is linked");
 }

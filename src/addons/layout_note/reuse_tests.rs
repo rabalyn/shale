@@ -1,7 +1,7 @@
 //! The files of a layout proposal and the files the vault holds already (IMP-101, ZAM-121, #1531): the candidates are read before the vault's lock is taken,
 //! never under it.
 
-use super::files::Fetch;
+use super::files::{put_picked, Fetch, Target};
 use super::find::Index;
 use super::write::{free_hold, write, Ctx};
 use super::zammad_fixture::{item, section};
@@ -21,7 +21,7 @@ impl Fetch for Fixed {
     }
 }
 
-// spec: IMP-101, ZAM-121
+// spec: IMP-101, ZAM-121, ZAM-054
 #[test]
 fn imp_101_the_writer_reads_the_files_of_the_vault_before_it_takes_the_lock_and_reads_none_under_it() {
     let root = TestDir::new("layout-reuse");
@@ -62,4 +62,32 @@ fn imp_101_the_writer_reads_the_files_of_the_vault_before_it_takes_the_lock_and_
     assert_eq!(hooks::read_so_far(), before_lock, "and nothing was read under the lock");
     let text = std::fs::read_to_string(root.join(&written.path)).unwrap();
     assert!(text.contains("[[z_media/old/a.bin|the log.bin]]"), "the old file is linked: {text}");
+}
+
+// spec: DATA-013, ZAM-121
+#[test]
+fn data_013_a_name_that_another_program_takes_between_the_choice_and_the_write_is_not_taken_for_the_file() {
+    let root = TestDir::new("layout-put-race");
+    let dir = root.join("files");
+    let t = Target { root: &root, dir: &dir, rel_dir: "files", max_bytes: 100_000 };
+    let mut picks = 0;
+    // the first choice is a free name, which another program takes before the write
+    let got = put_picked(&t, b"the download", || {
+        picks += 1;
+        if picks == 1 {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.log"), b"someone else's words").unwrap();
+            (dir.join("a.log"), "a.log".into())
+        } else {
+            (dir.join("a-2.log"), "a-2.log".into())
+        }
+    })
+    .unwrap();
+    // the break: in `put_picked` return the chosen name when a file is there (`path.exists()`) without comparing its bytes: `a.log` is linked
+    assert_eq!(got, Path::new("files").join("a-2.log"));
+    assert_eq!(std::fs::read(dir.join("a-2.log")).unwrap(), b"the download");
+    assert_eq!(std::fs::read(dir.join("a.log")).unwrap(), b"someone else's words", "nothing is overwritten");
+    // a file with the same bytes at the chosen name is that file, and nothing is written
+    assert_eq!(put_picked(&t, b"the download", || (dir.join("a-2.log"), "a-2.log".into())).unwrap(), Path::new("files").join("a-2.log"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
 }

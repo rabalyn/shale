@@ -236,10 +236,12 @@ pub(crate) mod hooks {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
 
+    type During = Box<dyn Fn(&Path)>;
+
     thread_local! {
         static BYTES: Cell<u64> = const { Cell::new(0) };
         static PIECES: Cell<u64> = const { Cell::new(0) };
-        static DURING: RefCell<Option<Box<dyn Fn(&Path)>>> = const { RefCell::new(None) };
+        static DURING: RefCell<Option<During>> = const { RefCell::new(None) };
     }
 
     pub(super) fn counted(n: u64) {

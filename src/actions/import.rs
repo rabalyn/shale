@@ -122,9 +122,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if l > 0 {
         parts.push(format!("linked {} where {}", plural(l, "file", "files"), if l == 1 { "it is" } else { "they are" }));
     }
-    let mut line = parts.join(", ");
-    line.push('.');
-    text.push_str(&line);
+    text.push_str(&format!("{}.", parts.join(", ")));
     // what could not be read, and what failed while importing
     let failed: Vec<String> = problems.into_iter().chain(done.errors).collect();
     let data = json!({

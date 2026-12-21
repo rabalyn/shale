@@ -224,6 +224,8 @@ pub(super) fn lookup(root: &Path, hash: &str, len: u64, reusable: &dyn Fn(&Path)
             }
             Read::Other(now, stamp) => with(root, |s| s.insert(rel, Entry { size: len, mtime: stamp.mtime_ns(), hash: now, at: now_secs() })),
             Read::Gone => with(root, |s| s.remove(&rel)),
+            // a read that was stopped says nothing about the file: the index stays as it is
+            Read::Unproved if stop() => return None,
             Read::Unproved => with(root, |s| {
                 s.remove(&rel);
                 s.pending = true;

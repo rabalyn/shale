@@ -72,10 +72,15 @@ fn seen_in(dir: &Path, below: u64) -> HashSet<String> {
     seen
 }
 
+/// Whether the file at `p` holds exactly `bytes`: the size first; a file that cannot be read does not.
+fn holds(p: &Path, bytes: &[u8]) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && crate::fsutil::read(p).is_ok_and(|b| b == bytes)
+}
+
 /// The path for a file: the name itself, or the file of the same bytes that is there, or a numbered name when another
 /// file holds it (never overwritten, DATA-013).
 fn free_path(dir: &Path, file: &str, bytes: &[u8]) -> (PathBuf, String) {
-    let same = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && crate::fsutil::read(p).is_ok_and(|b| b == bytes);
+    let same = |p: &Path| holds(p, bytes);
     let first = dir.join(file);
     if !first.exists() || same(&first) {
         return (first, file.to_string());
@@ -177,11 +182,16 @@ pub fn prove(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &F
 /// Write the downloaded `bytes` as the file `file` of the item's folder and give its vault-relative path (DATA-013): a taken name gets a number, and a
 /// name that another file takes while this one is written is never taken for ours unless that file holds the same bytes.
 fn put_file(t: &Target, file: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    put_picked(t, bytes, || free_path(t.dir, file, bytes))
+}
+
+/// [`put_file`] with the choice of the name as a parameter, so that a test can take the name between the choice and the write.
+pub(super) fn put_picked(t: &Target, bytes: &[u8], mut pick: impl FnMut() -> (PathBuf, String)) -> std::io::Result<PathBuf> {
     for _ in 0..100 {
-        let (path, name) = free_path(t.dir, file, bytes);
+        let (path, name) = pick();
         let rel = PathBuf::from(format!("{}/{name}", t.rel_dir));
-        // free_path gives a file that is there only when it holds these bytes
-        if path.exists() {
+        // a file that is there is taken only after its bytes were compared now: the choice of the name is no proof of it
+        if holds(&path, bytes) {
             return Ok(rel);
         }
         std::fs::create_dir_all(t.dir)?;

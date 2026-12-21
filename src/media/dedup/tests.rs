@@ -253,6 +253,20 @@ fn imp_101_a_file_that_changes_while_it_is_read_is_not_linked_and_is_found_again
 
 // spec: IMP-101
 #[test]
+fn imp_101_a_look_that_is_stopped_links_nothing_and_leaves_the_index_as_it_is() {
+    let d = vault("stopped");
+    let a = big(1);
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    record(d.path(), &rel);
+    read_all(d.path());
+    // the break: in `index::lookup` drop the arm `Read::Unproved if stop()`: the entry of a good file is dropped by a Cancel
+    assert!(super::index::lookup(d.path(), &sha256_hex(&a), a.len() as u64, &|_| true, &|| true).is_none());
+    assert_eq!(counts(d.path()), (1, 1));
+    assert!(!wants_build(d.path()));
+}
+
+// spec: IMP-101
+#[test]
 fn imp_101_a_file_larger_than_one_piece_is_read_in_pieces_and_a_small_one_is_read_whole() {
     let d = vault("pieces");
     let data: Vec<u8> = (0..200_000u32).map(|i| i.wrapping_mul(7) as u8).collect();
