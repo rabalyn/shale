@@ -14,16 +14,16 @@ use std::time::{Duration, Instant};
 
 const NOW: i64 = 1_800_000_000;
 
-struct Setup {
-    app: ShaleApp,
-    _dir: test_dir::TestDir,
-    ctx: Context,
-    chat: ChatRef,
+pub(super) struct Setup {
+    pub(super) app: ShaleApp,
+    pub(super) _dir: test_dir::TestDir,
+    pub(super) ctx: Context,
+    pub(super) chat: ChatRef,
     _pin: crate::time::PinGuard,
 }
 
 /// A window with a vault, the demo account, and the Development room loaded.
-fn setup(tag: &str) -> Setup {
+pub(super) fn setup(tag: &str) -> Setup {
     let pin = crate::time::pin_now(NOW);
     let (mut app, dir) = test_app(tag);
     let ctx = Context::default();
@@ -39,7 +39,7 @@ fn setup(tag: &str) -> Setup {
 }
 
 impl Setup {
-    fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
+    pub(super) fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
         let end = Instant::now() + Duration::from_secs(15);
         while !done(&self.app) {
             assert!(Instant::now() < end, "never: {what}");
@@ -48,21 +48,21 @@ impl Setup {
         }
     }
 
-    fn event(&self, start: &str) -> String {
+    pub(super) fn event(&self, start: &str) -> String {
         crate::chat::archive::render::tests::demo_event(start).event_id
     }
 
-    fn one(&self, start: &str) -> Request {
+    pub(super) fn one(&self, start: &str) -> Request {
         let id = self.event(start);
         Request { chat: self.chat.clone(), in_thread: None, what: What::Range { from: id.clone(), to: id } }
     }
 
-    fn consent(&mut self) {
+    pub(super) fn consent(&mut self) {
         assert!(consent::give(&mut self.app.cfg.chat_accounts[0], consent::phrase(), NOW));
     }
 
     /// The notes of the vault that the archive wrote.
-    fn archive_notes(&self) -> Vec<(PathBuf, String)> {
+    pub(super) fn archive_notes(&self) -> Vec<(PathBuf, String)> {
         let mut v: Vec<(PathBuf, String)> = self.app.vault.as_ref().unwrap().notes.iter().filter(|(_, n)| notes::kind_of(&n.text).is_some()).map(|(p, n)| (p.clone(), n.text.clone())).collect();
         v.sort();
         v

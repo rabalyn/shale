@@ -720,7 +720,8 @@ pub fn conflict_name(path: &Path, stamp: &str, taken: impl Fn(&Path) -> bool) ->
 }
 
 /// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken. The name is read as text, so a name that is not UTF-8 shows U+FFFD in the copy
-/// (the conflict copies of SYNC-140 keep exactly that). [`numbered_name_exact`] keeps the bytes.
+/// (the conflict copies of SYNC-140 keep exactly that, [`conflict_name`] is its one caller). [`numbered_name_exact`] keeps the bytes: the copies of a restore (SYNC-144) and
+/// of the trash (`Vault::trash_bytes`, SYNC-148) use it.
 pub(crate) fn numbered_name(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     numbered(path, label, taken, false)
 }

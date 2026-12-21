@@ -2,7 +2,9 @@
 //! printed note, without it. Every note was also run by hand with pandoc 3.11 and the filter.
 
 use super::{export, Job};
+use crate::import::docx_look::{child, val, W};
 use crate::vault::Vault;
+use roxmltree::Document;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -36,15 +38,38 @@ impl Made {
         xml[at..].split('"').next().map(str::to_string)
     }
 
-    /// Whether the paragraph with `words` is an item of a list.
-    fn listed(&self, words: &str) -> bool {
-        self.document.split("</w:p>").zip(&self.paragraphs).any(|(xml, text)| text.contains(words) && xml.contains("<w:numPr>"))
+    /// The visible list marker and left indent (in twips) of the paragraph with `words`.
+    fn list_paragraph(&self, words: &str) -> (bool, Option<u32>) {
+        let index = self.paragraphs.iter().position(|text| text == words).unwrap_or_else(|| panic!("missing paragraph {words:?}: {:?}", self.paragraphs));
+        let document = Document::parse(&self.document).unwrap();
+        let paragraph = document.descendants().filter(|n| n.has_tag_name((W, "p"))).nth(index).unwrap();
+        let Some(props) = child(paragraph, "pPr") else { return (false, None) };
+        let indent = |props| child(props, "ind").and_then(|ind| val(ind, "left")).and_then(|width| width.parse().ok());
+        let direct_indent = indent(props);
+        let Some(num) = child(props, "numPr") else { return (false, direct_indent) };
+        let id = child(num, "numId").and_then(|id| val(id, "val")).unwrap();
+        if id == "0" {
+            return (false, direct_indent);
+        }
+        let level = child(num, "ilvl").and_then(|level| val(level, "val")).unwrap_or("0");
+        let numbering = self.file("word/numbering.xml");
+        let numbering = Document::parse(&numbering).unwrap();
+        let num = numbering.root_element().children().find(|n| n.has_tag_name((W, "num")) && val(*n, "numId") == Some(id)).unwrap();
+        let abstract_id = child(num, "abstractNumId").and_then(|id| val(id, "val")).unwrap();
+        let definition = numbering.root_element().children().find(|n| n.has_tag_name((W, "abstractNum")) && val(*n, "abstractNumId") == Some(abstract_id)).unwrap();
+        let level = num
+            .children()
+            .find(|n| n.has_tag_name((W, "lvlOverride")) && val(*n, "ilvl") == Some(level))
+            .and_then(|over| child(over, "lvl"))
+            .or_else(|| definition.children().find(|n| n.has_tag_name((W, "lvl")) && val(*n, "ilvl") == Some(level)))
+            .unwrap();
+        // Pandoc writes continuation paragraphs with a space as the marker and the same indent as the list item.
+        let visible = child(level, "lvlText").and_then(|text| val(text, "val")).is_some_and(|text| !text.trim().is_empty());
+        (visible, direct_indent.or_else(|| child(level, "pPr").and_then(indent)))
     }
 
-    /// Whether the paragraph with `words` is in an item of a list: the item itself, numbered, or a further paragraph of it, which
-    /// Word writes as pandoc does, indented to the item's text and with no number of its own.
-    fn in_item(&self, words: &str) -> bool {
-        self.document.split("</w:p>").zip(&self.paragraphs).any(|(xml, text)| text.contains(words) && (xml.contains("<w:numPr>") || xml.contains("<w:ind w:left=\"")))
+    fn listed(&self, words: &str) -> bool {
+        self.list_paragraph(words).0
     }
 
     fn warned(&self, words: &str) -> usize {
@@ -293,12 +318,16 @@ fn docx_028_code_spans_and_fenced_code_inside_a_block_are_text_and_an_unclosed_t
 fn docx_028_list_items_with_paragraphs_an_aligned_paragraph_a_pre_a_nested_list_and_many_items_stay_a_list() {
     let text = "<ul><li><p>one</p><p>one b</p></li><li><p>two</p></li></ul>\n\n<ul>\n  <li><p align=\"center\">aligned in item</p></li>\n  <li><pre>code in item\n  second</pre></li>\n  <li>outer\n    <ol><li>nested ordered</li><li>nested two</li></ol>\n  </li>\n</ul>\n\n<ol>\n<li>i1</li><li>i2</li><li>i3</li><li>i4</li><li>i5</li><li>i6</li><li>i7</li><li>i8</li><li>i9</li><li>i10</li><li>i11</li>\n</ol>\n\nafter list\n";
     let Some(m) = made("docx028-items", text) else { return };
-    // the second paragraph of an item is in the item, not an item of its own
-    assert!(m.in_item("one b") && !m.listed("one b"), "{}", m.document);
-    for words in ["one", "two", "aligned in item", "code in item", "outer", "nested ordered", "nested two", "i1", "i9", "i10", "i11"] {
+    // The continuation has the first paragraph's indent and no visible marker.
+    let (_, item_indent) = m.list_paragraph("one");
+    assert!(item_indent.is_some_and(|width| width > 0), "{}", m.document);
+    assert_eq!(m.list_paragraph("one b"), (false, item_indent), "{}", m.document);
+    for words in ["one", "two", "aligned in item", "code in item\n  second", "outer", "nested ordered", "nested two", "i1", "i9", "i10", "i11"] {
         assert!(m.listed(words), "{words:?} is a list item: {:?}", m.paragraphs);
     }
-    assert!(m.has("after list") && !m.listed("after list"));
+    let outer_indent = m.list_paragraph("outer").1.unwrap();
+    assert!(m.list_paragraph("nested ordered").1.is_some_and(|width| width > outer_indent), "{}", m.document);
+    assert_eq!(m.list_paragraph("after list"), (false, None));
     assert!(m.document.contains("<w:jc w:val=\"center\"/>"), "the aligned paragraph of the item");
     assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }

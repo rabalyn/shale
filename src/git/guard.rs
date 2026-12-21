@@ -32,6 +32,9 @@ pub enum Why {
     /// A private note (in a private folder) cannot be read, so its links are not known; this file is new in the push and no readable note links it, so it may be what that note links
     /// (#1487). Carries the path of the (first) unreadable note.
     LinkedUnknown(String),
+    /// A note of an address book cannot be read (#1544), so its names and addresses were not looked for in this file, which has no other reason to be held; carries
+    /// the path of the (first) such note. Not given to the sync's own files ([`of_the_sync`]).
+    ContactUnread(String),
 }
 
 impl Why {
@@ -39,11 +42,14 @@ impl Why {
         match self {
             Why::Folder(f) => format!("in the folder {f}, which holds personal data"),
             Why::Kind(t) => format!("a note of the type {t}, which holds personal data"),
-            Why::Found(crate::personal_data::Kind::Unread, _) => "a file the check could not finish (too big, too many findings, it cannot be read as text such as UTF-16 or a damaged UTF-8 note, it could not be read, or the list of contacts could not be read or is too long), so it is held".to_string(),
+            Why::Found(crate::personal_data::Kind::Unread, _) => {
+                "a file the check could not finish (too big, too many findings, it cannot be read as text such as UTF-16 or a damaged UTF-8 note, it could not be read, or the list of contacts could not be read or is too long), so it is held".to_string()
+            }
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
             Why::LinkedUnknown(note) => format!("the private note “{note}” cannot be read, so Shale cannot tell whether it links this file"),
+            Why::ContactUnread(note) => format!("the contact note “{note}” cannot be read, so Shale cannot tell whether this file holds that person's name or address"),
         }
     }
 }
@@ -137,16 +143,41 @@ struct LazyKnown<'a> {
 }
 
 impl LazyKnown<'_> {
-    /// The known contacts, or None when the vault cannot be opened or the list was cut at its limit: the check is then not
-    /// complete, and the push is held (SYNC-102), never let through.
+    /// The known contacts, or None when the vault cannot be opened: the check is then not complete, and the push is held (SYNC-102), never let through.
+    /// A list that was cut at its limit, or that has notes that cannot be read, is given as it is: [`list_reason`] holds the files that nothing else holds (#1544).
     fn get(&self) -> Option<&crate::personal_data::Known> {
         self.cell
             .get_or_init(|| match crate::vault::Vault::open(self.vault) {
-                Ok(v) => Some(crate::personal_data::Known::of_vault(&v, &crate::vault_state::VaultData::load(self.vault).0.settings)).filter(|k| !k.truncated),
+                Ok(v) => Some(crate::personal_data::Known::of_vault(&v, &crate::vault_state::VaultData::load(self.vault).0.settings)),
                 Err(_) => None,
             })
             .as_ref()
     }
+}
+
+/// Whether a path has a component that starts with a dot (`.gitattributes`, `.gitignore`, `.shale/…`, the sync's own files): `walk` skips every such name, so no note links it.
+fn dotted(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+}
+
+/// Whether a path is one that Shale itself writes into the vault for the sync: below `.shale/`, or a `.gitignore` or `.gitattributes`. A hidden folder of the person is not.
+fn of_the_sync(p: &Path) -> bool {
+    p.starts_with(".shale") || p.file_name().is_some_and(|n| n == super::ignore::FILE || n == super::lfs::ATTRIBUTES)
+}
+
+/// The last reason a file is held, when nothing else holds it (#1544, SYNC-102): the list of known contacts is not whole, so the file may hold a name or an address that
+/// was not looked for. The list was cut at its limit: `Found(Unread, 0)`; notes of an address book cannot be read: [`Why::ContactUnread`] with the first one. The sync's own files
+/// ([`of_the_sync`]) are exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (the
+/// `.gitignore` is still looked into for names by `classify`; the list of the checked files is left out in `findings`).
+fn list_reason(known: &LazyKnown, p: &Path) -> Option<Why> {
+    let k = known.get()?;
+    if of_the_sync(p) {
+        return None;
+    }
+    if k.truncated {
+        return Some(Why::Found(crate::personal_data::Kind::Unread, 0));
+    }
+    k.unread.first().map(|note| Why::ContactUnread(note.clone()))
 }
 
 /// The private type of a note (one of [`KINDS`]) that its text names (the front matter only; the text is the decoded note, #1487).
@@ -197,6 +228,7 @@ fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committe
     if let Some(f) = folders.iter().find(|f| in_folder(path, f)) {
         return Some(Why::Folder(f.clone()));
     }
+    // (the list of contacts, cut or with notes that cannot be read, is used all the same; `list_reason` holds a file that nothing else holds)
     let Some(contacts) = known.get() else { return Some(Why::Found(crate::personal_data::Kind::Unread, 0)) };
     let is_md = path.to_ascii_lowercase().ends_with(".md");
     if !is_md && !crate::personal_data::is_text_name(Path::new(path)) {
@@ -314,9 +346,8 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], 
     let linked = |p: &Path| no_note(p) && index().is_some_and(|l| l.private.contains(p));
     // (#1487) a private note that cannot be read may link this new file; no readable note does
     let maybe_linked = |p: &Path, new: bool| -> Option<Why> {
-        // a path with a component that starts with a dot (`.gitattributes`, `.gitignore`, `.shale/…`, the sync's own files) is never in the vault's index (`walk` skips every such name), so no note can link it
-        let dotted = p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-        if !new || !no_note(p) || dotted {
+        // a dotted path is never in the vault's index (`walk` skips every such name), so no note can link it
+        if !new || !no_note(p) || dotted(p) {
             return None;
         }
         let l = index()?;
@@ -326,9 +357,18 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], 
     files
         .iter()
         .filter(|(p, b, _)| !checked.has(p, b))
+        // the list of the checked files is the sync's own and is rewritten by every approval, so it could never be checked itself: it holds the paths of files that were
+        // approved to go, a known contact's name in one of them is no news (the file is pushed with that name), and holding it would hold every later push for ever
+        .filter(|(p, _, _)| p.as_path() != Path::new(CHECKED))
         .filter_map(|(p, b, new)| {
             let shown = names::show(p);
-            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).map(|why| Finding { path: shown, at: p.clone(), blob: b.clone(), why, committed })
+            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).or_else(|| list_reason(&known, p)).map(|why| Finding {
+                path: shown,
+                at: p.clone(),
+                blob: b.clone(),
+                why,
+                committed,
+            })
         })
         .collect()
 }

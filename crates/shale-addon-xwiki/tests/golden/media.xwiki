@@ -37,7 +37,9 @@ Before.
 {{info}}
 **Video in a callout**
 
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 {{/info}}
 
 {{gallery}}
@@ -80,24 +82,36 @@ missing.png
 
 == Videos, sound, PDF ==
 
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>
+{{/html}}
 
 (% class="figure" %)
 (((
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
 //A clip//
 )))
 
-{{html}}<video controls preload="metadata" style="max-width:100%" width="200"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%" width="200"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mov"><a href="/wiki/bin/download/Space/WebHome/clip.mov">clip.mov</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mov"><a href="/wiki/bin/download/Space/WebHome/clip.mov">clip.mov</a></video>
+{{/html}}
 
 (% class="figure" %)
 (((
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
 //A clip with its caption//
 )))
@@ -111,24 +125,30 @@ Text {{html}}<video controls preload="metadata" style="max-width:100%"><source s
 
 (% class="figure" %)
 (((
-{{html}}<video controls preload="metadata" style="max-width:100%" width="300"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%" width="300"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>
+{{/html}}
 
 //A talk//
 )))
 
 (% class="figure" %)
 (((
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
 //A clip//
 )))
 
 (% class="figure" %)
 (((
-{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
 
 //A clip//
-\\//Another caption//
+//Another caption//
 )))
 
 Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //The clip// in a line.

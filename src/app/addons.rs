@@ -371,17 +371,27 @@ impl ShaleApp {
                     let c = ui.ctx().clone();
                     self.addons_app.save_login(&self.cfg.logins, move || c.request_repaint());
                 }
-                Login::Remove(id) => match self.addons_app.remove_login(&self.cfg.addons, &mut self.cfg.logins, &id) {
-                    Ok(true) => {
-                        self.toast(tr("settings-logins-removed"));
-                        changed = true;
-                    }
-                    Ok(false) => {}
-                    Err(why) => self.toast(why),
-                },
+                Login::Remove(id) => changed |= self.remove_login_action(&id),
             }
         }
         changed
+    }
+
+    /// The Remove of a login (EXT-194): it leaves the registry unless an account uses it (then the reason is told). Its password is only **noted**: it goes from the keyring when the
+    /// settings file holds the registry without the login, after the save that the caller makes when this says the registry changed (CFG-096, #1547).
+    pub(super) fn remove_login_action(&mut self, id: &str) -> bool {
+        match self.addons_app.remove_login(&self.cfg.addons, &mut self.cfg.logins, id) {
+            Ok(true) => {
+                self.leaving.note_login(id);
+                self.toast(tr("settings-logins-removed"));
+                true
+            }
+            Ok(false) => false,
+            Err(why) => {
+                self.toast(why);
+                false
+            }
+        }
     }
 
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
@@ -413,12 +423,16 @@ impl ShaleApp {
                         return false;
                     }
                 }
+                let fields = self.addons_app.account_secret_fields(&id);
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);
+                // (its unsent texts are noted like its secrets below: they go when the settings file holds the accounts without it, #1551)
                 if removed && id == crate::forge::ADDON {
                     self.forge.account_removed(&account);
                 }
                 if removed {
-                    self.toast("Removed the account. Its notes stay in the vault; its stored secrets are gone from the keyring.".to_string());
+                    // its stored secrets go when the settings file holds the accounts without it (CFG-096, #1547)
+                    self.leaving.note_addon_account(&id, &account, fields);
+                    self.toast(tr("settings-account-removed"));
                     // (what waited for the account was answered: the next frame takes it in, EXT-412)
                     ctx.request_repaint();
                 }

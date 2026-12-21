@@ -217,29 +217,29 @@ fn clip_067_a_ping_of_the_native_host_starts_the_import_at_once_not_at_the_next_
     let dir = w._dir.join("instance");
     std::fs::create_dir_all(&dir).unwrap();
     w.app.handover = Some(crate::instance::listen(&dir).unwrap());
-    // a look has just been made: the next one is three seconds away
+    // a look has just been made: the next one by time is far away, so only the ping can start the import
     w.hl.frames(&mut w.app, 2);
+    w.app.clip_import.looked_just_now_and_the_next_is_far();
     let text = r#"{"version":1,"scope":"page","url":"https://e.org/x","title":"Pinged","html":"<p>hello</p>"}"#;
     receive(&w.spool, text.as_bytes()).unwrap();
     assert!(crate::instance::ping_clips(&dir), "the running Shale answers the ping");
-    let start = std::time::Instant::now();
-    while w.spooled_files() > 0 {
+    poll_until("the ping starts the import before any look by time", || {
         w.hl.frame(&mut w.app, vec![]);
-        assert!(start.elapsed() < std::time::Duration::from_millis(2500), "imported long before the look every three seconds");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        w.spooled_files() == 0
+    });
 }
 
 // spec: CLIP-067
 #[test]
 fn clip_067_a_ping_that_cannot_be_delivered_is_false_and_quick_and_the_look_every_few_seconds_remains() {
     let dir = TestDir::new("clip-ping-none");
-    let start = std::time::Instant::now();
+    // one try each, no retry (the look-up of the call is counted, DEV-130)
+    let before = crate::instance::calls_made();
     assert!(!crate::instance::ping_clips(dir.path()), "no Shale runs: no socket");
     // the socket that a crash left behind has nobody behind it
     drop(crate::instance::listen(dir.path()).unwrap());
     assert!(!crate::instance::ping_clips(dir.path()));
-    assert!(start.elapsed() < std::time::Duration::from_secs(2), "the host must not make its browser wait");
+    assert_eq!(crate::instance::calls_made() - before, 2, "the host tried once for each ping and did not wait for the Shale to come up");
 }
 
 // spec: CLIP-012, CLIP-009, CLIP-066

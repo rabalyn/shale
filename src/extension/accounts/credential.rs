@@ -32,7 +32,8 @@ pub fn store(addon: &str, account: &str, field: &str, value: &str) -> Result<(),
     })
 }
 
-/// Removes every secret of account `account` (it was removed): the keyring entries of `fields`.
+/// Removes every secret of account `account` at once: the keyring entries of `fields` (a chat account that signs out or is forgotten, which are the person's own acts). An account of an add-on that is
+/// removed in the settings is not removed with this but noted (`secrets::leaving::Leaving::note_addon_account`), and its entries go once the settings file holds the accounts without it (CFG-096, #1547).
 pub fn clear(addon: &str, account: &str, fields: &[String]) {
     for f in fields {
         crate::secrets::clear_addon_secret(addon, account, f);

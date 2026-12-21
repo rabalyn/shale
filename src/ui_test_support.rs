@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 thread_local! {
     static CLOCK_HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static TIMERS_EXTENDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether this test thread holds the wall-clock timers of the window ([`HeldClock`]).
@@ -15,22 +16,39 @@ pub(crate) fn clock_held() -> bool {
     CLOCK_HELD.with(|c| c.get() > 0)
 }
 
+/// Whether tests hold autosaves and toasts open while driving the window.
+pub(crate) fn timers_extended() -> bool {
+    TIMERS_EXTENDED.with(|c| c.get() > 0)
+}
+
 /// Holds the wall-clock timers of the window (the autosave wait, the life of a toast) for this
 /// thread while it lives: a test that checks what a frame did or did not do must not depend on
-/// how many frames a loaded machine ran in between (DEV-058, #908). A test that checks a timer
-/// itself rewinds the clock of what it tests instead (`last_edit`) and does not hold this.
-pub(crate) struct HeldClock;
+/// how many frames a loaded machine ran in between (DEV-058, #908). Tests of the scheduler
+/// advance a held clock with ordinary timer durations.
+pub(crate) struct HeldClock {
+    extend_timers: bool,
+}
 
 impl HeldClock {
     pub(crate) fn new() -> HeldClock {
+        Self::hold(true)
+    }
+
+    fn hold(extend_timers: bool) -> HeldClock {
         CLOCK_HELD.with(|c| c.set(c.get() + 1));
-        HeldClock
+        if extend_timers {
+            TIMERS_EXTENDED.with(|c| c.set(c.get() + 1));
+        }
+        HeldClock { extend_timers }
     }
 }
 
 impl Drop for HeldClock {
     fn drop(&mut self) {
         CLOCK_HELD.with(|c| c.set(c.get() - 1));
+        if self.extend_timers {
+            TIMERS_EXTENDED.with(|c| c.set(c.get() - 1));
+        }
     }
 }
 
@@ -83,6 +101,7 @@ pub(crate) struct Asked {
 pub(crate) struct Headless {
     ctx: egui::Context,
     t: f64,
+    frame_interval: f64,
     /// the text painted in the last frame, and where
     pub text: Vec<(String, Pos2)>,
     /// the filled rectangles painted in the last frame, with their fill
@@ -135,7 +154,7 @@ impl Headless {
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        Headless { ctx, t: 0.0, text: vec![], rects: vec![], shapes: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
+        Headless { ctx, t: 0.0, frame_interval: 0.05, text: vec![], rects: vec![], shapes: vec![], cursor: egui::CursorIcon::Default, _clock: None, size: Vec2::new(1500.0, 900.0), wakes, in_frame }
     }
 
     /// Like `new`, and the wall-clock timers of the window (the autosave wait, the life of a toast) stand still on this thread
@@ -143,6 +162,16 @@ impl Headless {
     /// (DEV-058, #1084).
     pub fn new_held() -> Headless {
         Headless { _clock: Some(HeldClock::new()), ..Headless::new() }
+    }
+
+    /// The wall-clock timers run again from now on, for the one test of a fixture that checks that the autosave or a toast really happens.
+    pub fn real_timers(&mut self) {
+        self._clock = None;
+    }
+
+    /// Hold the clock without extending the timer durations, so a test can run to the usual deadlines.
+    pub fn new_with_virtual_clock() -> Headless {
+        Headless { _clock: Some(HeldClock::hold(false)), ..Headless::new() }
     }
 
     /// The egui context the frames run in (to set a drag-and-drop payload or a text selection the way a view does).
@@ -155,10 +184,15 @@ impl Headless {
         self.size = size;
     }
 
-    /// The time of egui for the next frame, 0.05 s after the last one. A test that runs a frame of its own through the context
+    /// Set how far egui's time advances for each frame driven by the test.
+    pub fn set_frame_interval(&mut self, interval: Duration) {
+        self.frame_interval = interval.as_secs_f64();
+    }
+
+    /// The time of egui for the next frame, normally 0.05 s after the last one. A test that runs a frame of its own through the context
     /// takes it from here, so that the time of egui never goes back (egui asserts that in a debug build).
     pub fn next_time(&mut self) -> f64 {
-        self.t += 0.05;
+        self.t += self.frame_interval;
         self.t
     }
 

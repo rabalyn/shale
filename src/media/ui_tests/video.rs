@@ -103,9 +103,8 @@ fn playing_a_video_shows_its_frames_pauses_and_seeks_with_the_bar() {
         fx.until("the video runs", |a| a.media.position().is_some_and(|p| p > 0.15));
         fx.click_label("Pause");
         fx.hl.frames(&mut fx.app, 3);
-        std::thread::sleep(Duration::from_millis(80));
         let p = fx.app.media.position().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        fx.hl.frames(&mut fx.app, 10);
         assert!((fx.app.media.position().unwrap() - p).abs() < 0.001, "{clip}: paused");
         // a click on the bar restarts ffmpeg at that place
         let bar = fx.label("Position");
@@ -167,9 +166,8 @@ fn a_video_on_a_machine_without_sound_output_plays_its_pictures_with_a_note() {
         fx.label("Position");
         fx.click_label("Pause");
         fx.hl.frames(&mut fx.app, 3);
-        std::thread::sleep(Duration::from_millis(80));
         let p = fx.app.media.position().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        fx.hl.frames(&mut fx.app, 10);
         assert!((fx.app.media.position().unwrap() - p).abs() < 0.001, "{clip}: paused");
     }
 }

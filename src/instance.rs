@@ -583,8 +583,21 @@ pub fn mcp_connect(dir: &Path) -> Option<socket::Stream> {
     Some(reader.into_inner())
 }
 
+#[cfg(test)]
+thread_local! {
+    static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread tried to reach the socket of a running Shale: a test counts the tries instead of timing them (DEV-130).
+#[cfg(test)]
+pub(crate) fn calls_made() -> usize {
+    CALLS.with(std::cell::Cell::get)
+}
+
 /// One request to the socket of the running Shale and its answer.
 fn call(dir: &Path, method: &str, params: serde_json::Value, wait: Wait) -> Result<serde_json::Value, CallError> {
+    #[cfg(test)]
+    CALLS.with(|c| c.set(c.get() + 1));
     let mut stream = socket::connect(dir, wait.0).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { CallError::Failed(e.to_string()) } else { CallError::NotRunning })?;
     let failed = |e: std::io::Error| CallError::Failed(e.to_string());
     stream.set_read_timeout(Some(wait.1)).map_err(failed)?;
@@ -684,7 +697,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
             drop(first);
         });
-        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "the second start waited for the end of the first");
+        // a long grace time, so that no load of the machine ends it before the thread gives the lock back (DEV-130)
+        assert!(matches!(claim(&dir, Duration::from_secs(60)), Claim::Owner(_)), "the second start waited for the end of the first");
         ender.join().unwrap();
     }
 
@@ -925,10 +939,11 @@ mod tests {
         assert!(!ping_clips(&dir));
         // what a crash leaves: the socket of a Shale that is gone
         drop(listen(&dir).unwrap());
-        let t = Instant::now();
+        // one try for each, no waiting for a Shale to come up (the tries are counted, not timed, DEV-130)
+        let before = calls_made();
         assert_eq!(hello(&dir), Err(CallError::NotRunning));
         assert!(!ping_clips(&dir));
-        assert!(t.elapsed() < Duration::from_secs(2), "the host must not make its browser wait");
+        assert_eq!(calls_made() - before, 2, "the host must not make its browser wait: one try each");
     }
 
     /// The window of a test: the first command that arrives is handed to `f` on a thread of its own.

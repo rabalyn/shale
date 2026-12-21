@@ -16,7 +16,7 @@ pub(crate) const SYNC_WAIT: Duration = Duration::from_secs(30);
 /// The task of a close or switch that waits for the sync (JOB-003).
 pub(crate) const LEAVE_WAIT: Key = Key::new("vault-leave-wait");
 
-/// What waits for the sync and for the updates of the group lists (#1431).
+/// What waits for the sync, for the updates of the group lists (#1431) and for the chat saves (CHAT-581).
 #[derive(Clone)]
 pub(crate) enum Leave {
     Open(PathBuf, After),
@@ -70,6 +70,21 @@ pub fn remove_shale_files(root: &Path, what: Remove) -> Vec<String> {
     problems
 }
 
+/// The text of the task that waits, which says what it waits for: a sync, the updates of the group lists, a chat save; with none of them it is a graph view that waits for the
+/// lock on the vault's files (SYNC-146).
+pub(super) fn leave_wait_text(sync: bool, groups: bool, saves: bool) -> String {
+    match (sync, groups, saves) {
+        (true, true, true) => "Waiting for the sync, the group lists and a chat save to finish…".to_string(),
+        (true, true, false) => "Waiting for the sync and the group lists…".to_string(),
+        (true, false, true) => "Waiting for the sync and a chat save to finish…".to_string(),
+        (true, false, false) => "Waiting for the sync to finish…".to_string(),
+        (false, true, true) => "Waiting for the group lists and a chat save to finish…".to_string(),
+        (false, true, false) => "Waiting for the group lists to be updated…".to_string(),
+        (false, false, true) => "Waiting for a chat save to finish…".to_string(),
+        (false, false, false) => crate::i18n::tr("graph-leave-waiting"),
+    }
+}
+
 impl ShaleApp {
     /// Drop everything the window keeps for the vault being left, so the next one shows nothing of
     /// it (VAULT-037): tabs, panes and their editors, the buffers, the caches of the index, the
@@ -79,6 +94,8 @@ impl ShaleApp {
     /// dropped too. The vault's own settings and state (`vdata`) are saved before and replaced
     /// after by the caller.
     pub(crate) fn drop_vault_state(&mut self) {
+        // the last guard for the chat saves that wait: none is dropped silently, and the archive forgets the vault (CHAT-581)
+        self.archive_drop_vault();
         // the last net, while the vault, its lock and its tree are still here: the updates of the group lists that are left are finished within the tree wait,
         // and what could not be done is told by name (#1431). The leaves wait for them without freezing first (`leave_ready`), so this rarely has anything to do.
         let left = self.groups_finish_now();
@@ -129,7 +146,7 @@ impl ShaleApp {
         self.history.drop_vault();
         self.sync.drop_vault();
         self.rescan.reset();
-        self.state_tick = (std::time::Instant::now(), None, false);
+        self.state_tick = (crate::scheduler::now(), None, false);
         self.trashed.clear();
         self.trash_auto.leave();
         self.outside_copy = None;
@@ -144,10 +161,10 @@ impl ShaleApp {
         self.presence.clear();
     }
 
-    /// What a close or switch has to wait for: a running sync, the updates of the group lists in closed notes (#1431), or a graph view with a change that waits while
+    /// What a close or switch has to wait for: a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
     /// another job holds the lock on the vault's files (SYNC-146).
     fn leave_blocked(&self) -> bool {
-        self.sync.running() || self.groups_pending() || self.graphs_wait_for_lock()
+        self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock()
     }
 
     /// A graph view has a change that waits and another job holds the lock that its write needs.
@@ -168,21 +185,17 @@ impl ShaleApp {
         }
     }
 
-    /// A sync runs or the group lists are being updated: the close or switch `what` waits for it, as a task with Cancel (VAULT-036,
-    /// VAULT-037, PPL-057). False: nothing runs, go on now. One wait at a time; a second one is ignored.
+    /// A sync runs, the group lists are being updated, a chat save waits, or a graph view waits for the lock (SYNC-146): the close or switch `what` waits for it, as a task with Cancel (VAULT-036,
+    /// VAULT-037, PPL-057, CHAT-581). False: nothing runs or waits, go on now. One wait at a time; a second one is ignored.
     pub(crate) fn defer_leave(&mut self, what: Leave) -> bool {
         if !self.leave_blocked() {
             return false;
         }
         if self.pending_leave.is_none() {
-            let label = match (self.sync.running(), self.groups_pending()) {
-                (true, true) => "Waiting for the sync and the group lists…".to_string(),
-                (true, false) => "Waiting for the sync to finish…".to_string(),
-                (false, true) => "Waiting for the group lists to be updated…".to_string(),
-                (false, false) => crate::i18n::tr("graph-leave-waiting"),
-            };
-            if let Some(mut task) = self.busy.begin(LEAVE_WAIT, label) {
+            let text = leave_wait_text(self.sync.running(), self.groups_pending(), self.archive_waits());
+            if let Some(mut task) = self.busy.begin(LEAVE_WAIT, text) {
                 let cancel = task.cancellable();
+                self.chat.archive.failed = None;
                 self.pending_leave = Some(PendingLeave { what, _task: task, cancel, since: Instant::now() });
             }
         }
@@ -190,7 +203,7 @@ impl ShaleApp {
     }
 
     /// The one way every leave of the open vault (a switch, Close, back to the start screen, the user guide) gets ready, so that it is not copied (#1431):
-    /// wait for the sync and the updates, save what is open, and wait again when that save made a new update (a group note that is saved by the flush
+    /// wait for the sync, the updates and the chat saves, save what is open, and wait again when that save made a new update (a group note that is saved by the flush
     /// changes closed notes). True: the vault may be dropped now. False: it waits (`pending_leave`, and `what` is carried out when it is over), or a buffer
     /// could not be saved. After a wait everything runs again, so the history holds the notes the updates wrote.
     ///
@@ -212,11 +225,15 @@ impl ShaleApp {
     }
 
     /// [`Self::vault_leave_tick`] at the time `now`: Cancel drops the wait and keeps the vault; a
-    /// sync or updates that still run after [`SYNC_WAIT`] end it with a message and keep the vault.
+    /// sync or updates that still run, or a chat save or a graph view that still waits, after [`SYNC_WAIT`] end it with a message and keep the vault, and so does a chat save that failed.
     pub(crate) fn vault_leave_step(&mut self, now: Instant) {
         let Some(p) = &self.pending_leave else { return };
         if p.cancel.is_cancelled() {
             self.pending_leave = None;
+        } else if let Some(why) = self.chat.archive.failed.take() {
+            // a save that waited failed: the vault stays, and the person is told (the save itself was told when it failed)
+            self.pending_leave = None;
+            self.toast(format!("A chat save failed ({why}), so the vault is not left."));
         } else if self.leave_blocked() {
             if now.saturating_duration_since(p.since) >= SYNC_WAIT {
                 self.pending_leave = None;
@@ -224,6 +241,8 @@ impl ShaleApp {
                     "The sync is still running, so the vault is not left. Try again when it is done".to_string()
                 } else if self.groups_pending() {
                     crate::i18n::tr("group-leave-still-updating")
+                } else if self.archive_waits() {
+                    "A chat save is still waiting, so the vault is not left. The save stays and is made when it can be; try again when it is done".to_string()
                 } else {
                     crate::i18n::tr("graph-leave-still-busy")
                 };

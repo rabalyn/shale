@@ -44,7 +44,7 @@ fn window(tag: &str) -> (test_dir::TestDir, ShaleApp, Headless) {
     app.cfg.enabled_addons = vec![ADDON.to_string()];
     // the clock of the marks is the test's own: no real second is waited for (DEV-130)
     app.sink_marks.clock = Some(0.0);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.set_size(eframe::egui::Vec2::new(1500.0, 1200.0));
     hl.settle(&mut app);
     app.side.left = LeftPanel::Files;

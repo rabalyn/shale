@@ -42,8 +42,8 @@ The tests read the file (`SHALE_FORGE_ENV_TOKENS` names another) and never touch
 ## What is seeded (FRG-220, FRG-226)
 
 `seed_forge.py` (Python 3, standard library only; `up` runs it as `python3 -I`, the token on stdin) makes five repositories on each forge. Its numbers come from a small generator of its own, so the
-data is the same on every Python and every forge. A forge that is seeded is left alone (the description of `shale/forge-lab` says `seeded`, the last thing set); a half-made seed is refused and
-`reset` starts over.
+data is the same on every Python and every forge. The description of `shale/forge-lab` says `seeded` when the initial seed completes. A later `up gitlab` also adds the `lab-ci` fixture if it is missing.
+A half-made initial seed is refused and `reset` starts over.
 
 | Repository | What | Who uses it |
 |---|---|---|
@@ -52,6 +52,8 @@ data is the same on every Python and every forge. A forge that is seeded is left
 | `shale/write-lab` | 6 open issues, the 8 labels | the write cases; every run adds an issue, a pull request, comments |
 | `shale-org/org-lab` | 55 labels of the repository, one label of the organisation (`org-wide`), 2 issues (more with every run of the write cases) | label paging and organisation labels |
 | `shale/renamed-lab` | 3 issues; made as `renamed-before` and renamed | the redirect of a renamed repository |
+
+On GitLab, `shale/forge-lab` also has a dedicated `lab-ci` branch with a pipeline and one manual job, `lab-check`. The job is visible through the API without a runner.
 
 `seed_forge.py branch <kind> <address> <repository> <name>` makes a branch with one commit on top of `main` (the token on stdin): the write cases need a head that no pull request uses yet, and the
 helper writes no branch. On the Gitea family a pull request takes the next number of the issues (the five are #151 to #155); GitLab numbers merge requests apart (1 to 5).

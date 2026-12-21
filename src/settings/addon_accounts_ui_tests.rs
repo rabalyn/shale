@@ -28,7 +28,7 @@ impl W {
         app.addons_app = addons;
         // (the page of an add-on that is switched off is read-only, EXT-233: these tests change accounts)
         app.cfg.enabled_addons = vec!["paper".to_string()];
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
         hl.frames(&mut app, 4);
         app.open_settings(SettingsTab::addon("paper"));
@@ -115,6 +115,9 @@ fn ext_104_the_account_form_is_drawn_from_the_schema_and_adds_edits_and_removes_
     assert!(w.app.addons_app.form().is_none());
     // remove: the account and its secret go, nothing else
     let id = account.id.clone();
+    // (the secret goes after a save that holds the accounts without this one in the settings file, CFG-096, #1547: from here on this window keeps a settings file of its own)
+    let _settings = crate::config::testing::TestConfig::new("addon-accounts-remove");
+    w.app.config_kept = true;
     w.click("Remove");
     assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
     assert!(w.shows("No Paper account yet."));
@@ -257,16 +260,20 @@ fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example
     // the check runs in the background and says what the add-on found
     w.click("Check the account");
     crate::ui_test_support::poll_until("the check", || w.shows("Check the account: Signed in as Julia Agent (julia), roles: Agent."));
+    // the next click comes when no job of the form is left: a click on a button of a form that is still working is not taken
+    w.hl.settle(&mut w.app);
     assert!(w.shows("The token may read tickets (ticket.agent)."), "{:?}", w.hl.text);
     let seen = script.seen("invoke");
     assert_eq!((seen.len(), seen[0]["action"].as_str(), seen[0]["account"].as_str()), (1, Some("check"), Some("acct")), "{seen:?}");
     // an example goes into the list, one more each time, and no example twice
     w.click("Add an example");
     crate::ui_test_support::poll_until("the first example", || w.rows_of_queries() == 1);
+    w.hl.settle(&mut w.app);
     assert_eq!(w.app.addons_app.form().unwrap().account.values["queries"][0], json!({"name": "By tag", "text": "tags:vpn"}));
     assert!(w.shows("Add an example: Added the example “By tag” to the list."), "{:?}", w.hl.text);
     w.click("Add an example");
     crate::ui_test_support::poll_until("the second example", || w.rows_of_queries() == 2);
+    w.hl.settle(&mut w.app);
     w.click("Add an example");
     crate::ui_test_support::poll_until("all examples are in", || w.shows("All the examples are in the list already."));
     assert_eq!(w.rows_of_queries(), 2);
@@ -385,6 +392,9 @@ fn ext_390_an_unsaved_account_with_a_typed_token_checks_adds_an_example_and_prev
     w.click("Add an example");
     crate::ui_test_support::poll_until("the example", || w.shows("Added the example") && w.rows_of_queries() == 1);
     w.click("Preview");
+    let form = w.app.addons_app.form().unwrap();
+    let (_, _, asked) = w.app.addons_app.row_request("queries", 0).unwrap();
+    assert_ne!(form.row_state("queries", 0, Some(&asked)), crate::extension::accounts::form::RowState::Idle, "the preview button received the click: {:?}", w.hl.text);
     crate::ui_test_support::poll_until("the preview", || w.shows("By tag: 3 tickets match."));
     // three calls, each in a helper of its own; the add-on that runs all the time never got one
     let seen = script.seen("invoke");

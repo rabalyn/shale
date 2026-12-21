@@ -11,7 +11,7 @@ use super::chat::link::{link_for, AddonLink};
 use super::chat::ChatLink;
 use super::host::{Pending, Status};
 use super::services::clicks::{Clicks, Ticket};
-use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCommand, ForgeSource, ForgeUpdate, Item, ItemKey, ItemKind, ItemState, Label, ListKey, Lookup, Reaction, Repo, StateFilter, Waker, ADDON, PER_PAGE};
+use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCommand, ForgeSource, ForgeUpdate, Item, ItemKey, ItemKind, ItemState, Label, LabelJoin, ListKey, Lookup, Reaction, Repo, StateFilter, Waker, ADDON, PER_PAGE};
 use crate::i18n::{tr, tr_args};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -19,8 +19,9 @@ use shale_source_protocol::framing::{RpcError, MESSAGE_TOO_LONG};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, ForgeActAnswer, ForgeActLookupAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeAction, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind,
-    ForgeItemParams, ForgeItemState, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams,
-    ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW,
+    ForgeItemParams, ForgeItemState, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
+    ForgeRunsParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES,
+    FORGE_VIEW,
 };
 use shale_source_protocol::{methods, AccountRecord, InvokeParams};
 use std::collections::{BTreeMap, HashMap};
@@ -239,6 +240,10 @@ fn filter_out(f: &forge::Filter) -> ForgeListFilter {
         assigned: f.assigned,
         review_requested: f.review,
         labels: f.labels.clone(),
+        label_join: match f.label_join {
+            LabelJoin::Or => ForgeLabelJoin::Or,
+            LabelJoin::And => ForgeLabelJoin::And,
+        },
         query: f.query.clone(),
     }
 }
@@ -684,6 +689,7 @@ impl ProtocolForgeSource {
                 items: a.items.iter().map(item_in).collect(),
                 next_page: a.next_page,
                 total: a.total,
+                approximate: a.approximate,
                 stale: a.stale,
                 fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
             }),
@@ -723,7 +729,7 @@ impl ProtocolForgeSource {
     fn runs_list(&mut self, key: &ListKey, a: ForgeRunsAnswer) -> ForgeUpdate {
         let items: Vec<Item> = a.runs.iter().map(run_item).collect();
         let total = Some(items.len() as u64);
-        ForgeUpdate::List { key: key.clone(), items, next_page: a.next_page, total, stale: a.stale, fetched: forge::parse_time(&a.fetched_at).unwrap_or(0) }
+        ForgeUpdate::List { key: key.clone(), items, next_page: a.next_page, total, approximate: false, stale: a.stale, fetched: forge::parse_time(&a.fetched_at).unwrap_or(0) }
     }
 }
 

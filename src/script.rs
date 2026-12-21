@@ -1282,7 +1282,7 @@ mod tests {
 
     /// The recipes of the review videos (`videos.conf`, DEV-145): the keys of a clip, but no guide note, and what the video shows.
     fn videos() -> Vec<Recipe> {
-        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit", "overlay"])
+        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit", "overlay", "fence", "stacks", "config", "secrets", "addons"])
     }
 
     /// The frames a recording of `steps` takes at the pace the script sets: a slot per step, the characters typed, the glides.
@@ -1306,7 +1306,7 @@ mod tests {
         frames
     }
 
-    // spec: DEV-145
+    // spec: DEV-145, DEV-174, DEV-222
     #[test]
     fn dev_145_every_review_recipe_parses_names_what_it_shows_and_fits_its_limit() {
         let videos = videos();
@@ -1333,6 +1333,14 @@ mod tests {
             if let Some(v) = k("vault") {
                 assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);
             }
+            // the keys of the fence (DEV-222, DEV-174): the files are there, the add-ons are ids
+            for key in ["config", "secrets"] {
+                if let Some(f) = k(key) {
+                    assert!(!f.starts_with('/') && !f.split('/').any(|p| p == ".."), "[{}] {key} {f}: below the fixtures only", r.name);
+                    assert!(root().join("docs/screenshots/fixtures").join(f).is_file(), "[{}] {key} {f} is not a file", r.name);
+                }
+            }
+            assert!(k("addons").unwrap_or_default().split_whitespace().all(|id| id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')), "[{}] addons", r.name);
             let steps = parse(k("steps").unwrap_or("")).unwrap_or_else(|e| panic!("[{}] steps: {e}", r.name));
             assert!(steps.iter().any(|s| matches!(s, Step::Say(t) if !t.is_empty())), "[{}] has no caption: a review video says what it shows", r.name);
             let limit: u32 = k("limit").map_or(crate::recorder::DEFAULT_LIMIT_SECS, |l| l.parse().unwrap_or_else(|_| panic!("[{}] limit {l}", r.name)));

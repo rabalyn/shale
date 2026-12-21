@@ -148,7 +148,7 @@ pub fn members(pairs: &[Pair]) -> Vec<PathBuf> {
 /// it up) gets an empty file with the name `a`, and the name `b` is looked up there. The file and the folder are removed in every case. An error of any kind is the answer "the
 /// same": the sync stops, which is the safe side. Only asked about candidates, so a vault without such names pays nothing.
 pub(crate) fn disk_takes_as_one(vault: &Path, dir: &Path, a: &OsStr, b: &OsStr) -> bool {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     if let Some(answer) = tests_disk::answer(dir, a, b) {
         return answer;
     }
@@ -408,15 +408,15 @@ fn remove_after_move(vault: &Path, stamp: &str, file: &Path, bytes: &[u8], roots
     if matches!(std::fs::symlink_metadata(&from), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         return Ok(());
     }
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     tests_moment::reach(tests_moment::Moment::BeforeMove)?;
     let Some(aside) = move_aside(vault, stamp, file, roots)? else { return Ok(()) };
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     tests_moment::reach(tests_moment::Moment::AfterMove)?;
     if incoming::read_plain(vault, &aside).is_ok_and(|now| now == bytes) && std::fs::remove_file(vault.join(&aside)).is_ok() {
         return Ok(());
     }
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     tests_moment::reach(tests_moment::Moment::BeforePutBack)?;
     let shown = names::show(file);
     match crate::fsutil::rename_noreplace(&vault.join(&aside), &from) {
@@ -467,7 +467,7 @@ pub(crate) fn write_missing(git: &Git, vault: &Path, names_wanted: &[PathBuf]) -
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("could not look at “{}”: {e}", names::show(name))),
         }
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         tests_moment::reach(tests_moment::Moment::BeforeCheckout)?;
         let o = git.run(vault, args!["checkout-index", "--", names::arg(name)])?;
         if !o.ok && matches!(std::fs::symlink_metadata(vault.join(name)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
@@ -478,7 +478,7 @@ pub(crate) fn write_missing(git: &Git, vault: &Path, names_wanted: &[PathBuf]) -
 }
 
 /// Moments at which another program may save, for the tests: a closure per moment (it may write a file, or fail to stand for a program that ends there); all are cleared when the guard drops.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests_moment {
     use std::cell::RefCell;
 
@@ -523,7 +523,7 @@ pub(crate) mod tests_moment {
 
 /// The answer of the disk, for the tests of a sync: a closure instead of the temporary folder (a disk of Linux holds both names, so a test makes it say what a Mac would, and
 /// removes the one file that a Mac could not hold from the disk itself).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests_disk {
     use std::cell::RefCell;
     use std::ffi::OsStr;

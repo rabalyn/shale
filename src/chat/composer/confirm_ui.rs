@@ -17,14 +17,17 @@ use eframe::egui::{self, Rect, RichText, Ui};
 /// The most findings the dialog lists (the rest is counted).
 const SHOWN_FINDINGS: usize = 8;
 
-/// A finding in words for the person: the one that is about the whole check and no file (the list of contacts is cut at its limit, SITE-100)
-/// has no file to name.
+/// A finding in words for the person: the ones that are about the whole check and no file (the list of contacts is cut at its limit, or notes of it cannot
+/// be read, SITE-100) have no file to name.
 fn finding_words(f: &Finding) -> String {
-    if f.path == crate::personal_data::VAULT_WIDE {
-        "The list of your contacts is too long to be checked to the end, so the names and addresses of some of them were not looked for.".to_string()
-    } else {
-        f.words()
+    if f.path != crate::personal_data::VAULT_WIDE {
+        return f.words();
     }
+    if f.id == crate::personal_data::UNREAD_CONTACTS_ID {
+        // the preview names the notes already: "1 contact note cannot be read (People/Anna.md): its names and addresses were not looked for"
+        return format!("{}.", f.preview);
+    }
+    "The list of your contacts is too long to be checked to the end, so the names and addresses of some of them were not looked for.".to_string()
 }
 
 /// A line of the dialog, remembered by name for the tests.

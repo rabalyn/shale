@@ -124,7 +124,7 @@ impl W {
         if watched {
             app.watch_vault_by_system();
         }
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(Vec2::new(1500.0, 900.0));
         hl.frames(&mut app, 4);
         W { app, hl, script, id, _dirs: (dir, vault) }

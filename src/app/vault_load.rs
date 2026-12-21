@@ -12,6 +12,7 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// The task of a vault being read.
 pub const VAULT_OPEN: Key = Key::new("vault-open");
@@ -67,6 +68,8 @@ pub struct VaultLoad {
     held_told: bool,
     /// the message that the vault that has been read waits for unsaved text of the open vault was told for this load (DATA-037)
     unsaved_told: bool,
+    /// the message that the vault that has been read waits for a chat save of the open vault was told for this load (CHAT-581)
+    save_told: bool,
 }
 
 impl Default for VaultLoad {
@@ -78,7 +81,7 @@ impl Default for VaultLoad {
 impl VaultLoad {
     /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
     pub fn new(locks: Option<PathBuf>) -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false }
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false, save_told: false }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -107,6 +110,7 @@ impl VaultLoad {
         self.error = None;
         self.held_told = false;
         self.unsaved_told = false;
+        self.save_told = false;
         let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
         let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
@@ -174,6 +178,11 @@ impl VaultLoad {
         !std::mem::replace(&mut self.unsaved_told, true)
     }
 
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for a chat save is told once per load (CHAT-581).
+    pub fn tell_save_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.save_told, true)
+    }
+
     /// Drop the load; the start screen is usable again at once.
     pub fn cancel(&mut self) {
         // (a worker that waits for the vault lock of a sync from the command line stops waiting)
@@ -221,7 +230,8 @@ impl ShaleApp {
         if self.vault_load.is_loading() {
             return;
         }
-        // a running sync and the updates of the group lists end first, without freezing the window (VAULT-037, PPL-057)
+        self.chat.archive.failed = None;
+        // a running sync, the updates of the group lists and the chat saves that wait end first, without freezing the window (VAULT-037, PPL-057, CHAT-581)
         if !self.leave_ready(&super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
             return;
         }
@@ -231,7 +241,7 @@ impl ShaleApp {
         self.vault_load.start(&self.busy, path, after, must_exist, ctx);
     }
 
-    /// A vault that has been read must wait: the question of a close is open, or a buffer of the vault that is open has unsaved text (typed while the vault was read,
+    /// A vault that has been read must wait: the question of a close is open, a chat save of the open vault waits (`arrival_waits_for_saves`), or a buffer of the vault that is open has unsaved text (typed while the vault was read,
     /// which `leave_ready` could not have saved). The buffers are saved now when the lock of the vault's files is free (never a wait: this is a frame), and the arrival
     /// waits this frame either way, so the next one looks at the group lists again. A buffer that stays unsaved keeps the vault from being taken in; it is told once,
     /// naming the file, and the vault comes in when the buffers are clean. Cancel of the load works meanwhile (DATA-037, VAULT-037).
@@ -239,7 +249,14 @@ impl ShaleApp {
         if self.close_hold.asking() {
             return true;
         }
-        if self.vault.is_none() || self.dirty_buffers().is_empty() {
+        if self.vault.is_none() {
+            return false;
+        }
+        // before the buffers: a chat save may land in an open one
+        if self.arrival_waits_for_saves() {
+            return true;
+        }
+        if self.dirty_buffers().is_empty() {
             return false;
         }
         // (once per load: a save that keeps failing is tried again by the autosave with its growing pauses, not every frame)
@@ -254,6 +271,23 @@ impl ShaleApp {
                 let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
                 self.toast(told);
             }
+        }
+        true
+    }
+
+    /// The chat saves of the open vault when another one has been read (CHAT-581): they are tried now (never a wait in this frame), and the arrival waits while one is left,
+    /// told once per load; Cancel of the load, or of the save, works meanwhile. A save that failed ends the load: the open vault stays, and the person is told why.
+    fn arrival_waits_for_saves(&mut self) -> bool {
+        let ctx = self.ctx.clone();
+        self.archive_run(ctx.as_ref(), Instant::now());
+        if let Some(why) = self.chat.archive.failed.take() {
+            self.vault_load.cancel();
+            self.toast(format!("A chat save failed ({why}), so the vault is not switched."));
+            return true;
+        }
+        let Some(line) = self.chat.archive.pending.first().map(|p| p.line()) else { return false };
+        if self.vault_load.tell_save_once() {
+            self.toast(format!("The vault has been read, but: {line}. The vault is opened when that is done"));
         }
         true
     }

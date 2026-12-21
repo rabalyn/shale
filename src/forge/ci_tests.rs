@@ -344,7 +344,7 @@ fn run_list_key() -> ListKey {
 }
 
 fn list_update(key: &ListKey, items: Vec<Item>) -> ForgeUpdate {
-    ForgeUpdate::List { key: key.clone(), items, next_page: None, total: None, stale: false, fetched: 0 }
+    ForgeUpdate::List { key: key.clone(), items, next_page: None, total: None, approximate: false, stale: false, fetched: 0 }
 }
 
 fn lists_sent(log: &Arc<Mutex<Vec<ForgeCommand>>>) -> usize {

@@ -53,6 +53,8 @@ pub struct ListData {
     pub items: Vec<Item>,
     pub next_page: Option<u32>,
     pub total: Option<u64>,
+    /// The list was narrowed by the add-on, not by the forge: a page may be short and the count is not exact.
+    pub approximate: bool,
     /// The data was older than its time to live when it was served, and a refresh is on its way.
     pub stale: bool,
     /// Seconds since 1970 when the helper got it from the forge; 0: not known.
@@ -347,14 +349,21 @@ impl ForgeState {
         Some(words)
     }
 
-    /// The account is removed: its unsent texts go with it. When they cannot be removed the person is told (naming the file); they stay and the removal is tried again.
+    /// The person removed the account from the settings in memory. Its unsent texts are only noted: they go in [`ForgeState::settings_saved`], when the settings file holds the
+    /// settings without the account (FRG-010, CFG-096, #1551).
     pub fn account_removed(&mut self, account: &str) {
-        if let Err(why) = self.composer.drop_account(account) {
+        self.composer.note_removal(account, self.now);
+        self.posted.retain(|k, _| k.r.account != account);
+        self.removal_told = None;
+    }
+
+    /// The settings file holds the settings now (`SaveOutcome::in_file`): the unsent texts of the removed accounts that the settings do not have (`has`) go. When they cannot be
+    /// removed the person is told (naming the file); they stay and the removal is tried again.
+    pub fn settings_saved(&mut self, has: impl Fn(&str) -> bool) {
+        for why in self.composer.settle_removals(has) {
             let words = crate::i18n::tr_args("forge-drafts-not-removed", &[("file", self.drafts_file().as_str()), ("why", why.as_str())]);
             self.messages.push(words);
         }
-        self.posted.retain(|k, _| k.r.account != account);
-        self.removal_told = None;
     }
 
     /// Writes the drafts that wait (the window ends, FRG-187).
@@ -648,13 +657,13 @@ impl ForgeState {
                 }
             }
             ForgeUpdate::Branches { account, repo, page, branches, next_page } => self.branches_arrived(account, repo, page, branches, next_page),
-            ForgeUpdate::List { key, mut items, next_page, total, stale, fetched } => {
+            ForgeUpdate::List { key, mut items, next_page, total, approximate, stale, fetched } => {
                 let id = req_id(&ForgeCommand::List(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
                 self.polls.answered(&id, now);
                 items.iter_mut().for_each(clean_item);
-                put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
+                put_capped(&mut self.lists, key, ListData { items, next_page, total, approximate, stale, fetched }, MAX_KEPT);
             }
             ForgeUpdate::Item { key, mut detail, mut comments, next_page, stale, fetched } => {
                 self.arrived(&key, &comments);
@@ -775,6 +784,10 @@ impl ForgeState {
     /// A write is done (or was found on the forge): the views show what the forge returned, and what they show of the item and its list is asked for again (FRG-185).
     fn applied(&mut self, a: Applied) {
         let Applied { account, act, done } = a;
+        // (the person removed the account: its draft is settled, and nothing of it is shown or asked for)
+        if self.composer.is_leaving(&account) {
+            return;
+        }
         let kind = match &act {
             Act::CreateIssue { .. } => ItemKind::Issue,
             Act::CreatePull { .. } => ItemKind::Pull,

@@ -73,6 +73,13 @@ impl Snapshot {
         self.source_folders.iter().any(|f| rel.starts_with(f))
     }
 
+    /// Whether a file is left out of the linkage checks (QUERY-031, NAV-072): source data (NAV-076) or below a template folder
+    /// ([`crate::vault::in_template_folder`]), which is never meant to be linked. The one rule of the words `orphan` and `no-backlinks`
+    /// and of the Unlinked notes view.
+    pub fn is_left_out_of_linkage(&self, n: &SnapNote) -> bool {
+        crate::vault::in_template_folder(&n.file.rel) || self.is_source_data(n)
+    }
+
     /// Whether a file is source data (NAV-076): below a source folder, or an imported note
     /// ([`crate::source_folders::is_imported`], read from the text the snapshot already holds).
     pub fn is_source_data(&self, n: &SnapNote) -> bool {

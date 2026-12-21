@@ -139,6 +139,10 @@ pub fn without_backlinks(vault: &Vault) -> Found {
     let linkage = snap.linkage();
     let mut found = Found::default();
     for n in snap.notes.iter().filter(|n| n.file.kind.is_note_or_drawing() && linkage.has_no_backlinks(&n.file.rel)) {
+        if crate::vault::in_template_folder(&n.file.rel) {
+            // (a template is never meant to be linked: left out without a count)
+            continue;
+        }
         let orphan = linkage.is_orphan(&n.file.rel);
         if snap.is_source_data(n) {
             found.no_backlinks_left_out += 1;

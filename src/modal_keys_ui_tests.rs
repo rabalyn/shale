@@ -24,7 +24,7 @@ impl W {
         app.cfg.cursor_blink = false;
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new(NOTE), false);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.hl.frames(&mut w.app, 4);
         w
     }

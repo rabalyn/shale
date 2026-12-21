@@ -663,3 +663,195 @@ measured on kwin); on Xvfb the drawing is Mesa's software GL (`WGPU_BACKEND=gl`,
 threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers move with other work on the machine, so CPU
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
+
+## How much memory does Shale need? (#1448, DEV-201 to DEV-221)
+
+`scripts/perf-memory/` measures the memory of a real Shale and of everything it starts (add-on helpers, ffmpeg, pandoc, git, a TeX), one change at a
+time from the same **base**: 1,000 notes, one ordinary note open, no account, no add-on. The result is one data file, `memory.jsonl` in the state folder (one JSON
+line per run, schema 1; `memory.py publish` copies the complete attempts to `docs/perf/memory.jsonl`), and charts made from it by a script. Every size, number of runs, time, stop time and
+limit is in one table, `scripts/perf-memory/points.toml`; an answer of the owner changes the table, not the code.
+
+**What is measured, per process:** PSS (shared memory counted once) and RSS, VmSize and VmPeak (the address space that RLIMIT_AS and the limit of EXT-368
+count), VmHWM (the kernel's own peak), and processor time. **Per point:** the *settled* value (processor use low and the total PSS within 1 % for 30 s, then
+the median of 60 s of samples), the *peak* (the sample with the highest total PSS and its parts, plus the kernel's peaks per process), and per kind of
+process the processor time in total and the most in any 15 and any 30 minutes. A point that does not settle is recorded as `did-not-settle` with the values of
+its last window; one that takes longer than 2 hours as `longer-than`; a point whose program is missing (ffmpeg, pandoc, lualatex, an add-on helper) as `skipped`
+with the reason. Nothing is downloaded.
+
+**The points** (`memory.py list`): A1 to A6 vault size (100 to 50,000 notes, with and without pictures and PDFs; A5 and A6 open a note that shows many
+pictures in a second phase), B1 to B5 one feature on (git sync with a local bare repository, Typst, LaTeX, XWiki, DokuWiki), D1 to D13 heavy work (a book of about
+500 or 100 pages exported with the built-in writer, Typst, LaTeX or to Word; video; 10 and 50 tabs; the graph of 1,000, 10,000 and 50,000 notes, each twice: with Shale's default limit of
+500 nodes (LINK-029) and with all nodes, the switch `show_all` of the graph tab). Part C (the size of the accounts, C1 to C8), D14 (the archive of a Matrix room) and the last points (E2, F, G, H) are described below. Stage 1 is what the limits of #1317 need (A2, D2, D3, D5, D6, C2, C4 to C8, D14, and E2 and H1 to H3, which measure the helpers' processor time and the cores), stage 2 the rest (A1, A3 to A6, B, D1, D4, D7 to D13, C1, C3, F, G, H4, H5).
+
+### Running it
+
+```sh
+python3 scripts/perf-memory/memory.py tex                         # once: the TeX Live of the local test image for the LaTeX points (D3, D6, H3, G5, G6)
+python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates)
+python3 scripts/perf-memory/memory.py estimate --stage 1 --measured   # read only: the measured minutes, seeding and servers' memory of the result file next to them
+python3 scripts/perf-memory/memory.py dry-run --stage 1 --binary B --addons DIR [--tool ffmpeg=DIR …]
+python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR [--data FILE] [--tool lualatex=DIR] [--series SERIES_DIR]   # data and series default to the state folder
+python3 scripts/perf-memory/memory.py status [--list]             # stage, done / failed / skipped / left, the current run, time left, alive
+python3 scripts/perf-memory/memory.py stop                        # ends the stage after cleaning up
+python3 scripts/perf-memory/memory.py publish                     # the complete attempts into docs/perf/memory.jsonl
+python3 scripts/perf-memory/charts.py docs/perf/memory.jsonl --out docs/perf/memory-charts
+```
+
+`--binary` is a release build; `--addons` is a folder with the helpers `shale-source-<id>` and their `.toml` files built from the same commit (a point copies
+only the helper it needs beside a copy of `shale`, where a shipped helper is found, EXT-083); `--tool NAME=FILE_OR_FOLDER` names ffmpeg, pandoc or lualatex.
+Give `--build-version/--build-commit/--build-profile` (else the version is read from `shale --version`). The sizes are the table's; `dry-run` runs every point once
+at the small sizes of `[dry_run]` with shortened settling into its own data file and lists ok, failed and skipped per point.
+
+**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
+time through a lock file there) and runs it under `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
+awake:** it belongs to the process and is gone when the process ends; no system or desktop setting is changed. If the lock is refused, `start` does not start and says
+so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
+resume key is point, run, parameters, Shale version and commit, so two builds are never mixed); a failed or hung run is recorded and the stage goes on;
+`--retry-failed` runs the failed ones again. A crash or reboot leaves a folder `shale-memory-…` behind; the next start removes it only if it is directly in the
+configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone.
+
+**Guards.** The harness refuses to run, and looks again before every run and about every 5 s during it, while a build or test run is going on (the test lock and build
+slots of `scripts/test-lock.sh`, and `cargo`, `rustc` or `cargo-nextest` seen by name in `/proc/*/comm`), while less than 50 GB are free where the run folder is,
+while MemAvailable is below what the point needs and, during a run, below 4 GB or under memory pressure. A build seen before a run is waited for (up to a limit, then the
+point fails and the next one waits again); a build that starts during a run is a *disturbance* in the record and the run is repeated once; memory trouble ends the run as
+failed and the stage waits for the machine to recover; a disk shortage stops the stage. Each run holds the machine's test lock, so no test run starts beside it. Every
+wait has an upper limit, and what hangs is stopped by the process group of the harness's own child only. The run folder is below `/var/tmp` (on disk; `/tmp` is memory),
+with its own HOME and XDG folders, no session bus, no ssh-agent and an explicit environment; the harness removes exactly the folders it made.
+
+### The vaults, the book and the LaTeX template
+
+`make-vault.py --pictures N` writes PNGs of 1600 x 1200 made from four generated base images whose files are about 0.1, 0.3, 0.6 and 1.2 MB (bands of seeded random bytes
+do not compress), so a picture is as heavy to decode as a photo and about 0.5 MB on average: A5 (500 pictures) is about 0.3 GB and A6 (5,000 pictures and 500 PDFs) about 3 GB per
+copy of the vault (the vault is made once per stage and copied for each run). The book (`--book-pages`) is the folder `Buch/` with chapters, headings, tables, formulas,
+footnotes and pictures; `Buch-Einzelnote.md` is the same text as one note for the Word export. **LaTeX (D3, D6):** the harness writes Shale's own thesis set "Thesis (KOMA-Script)"
+(TEX-051, class scrbook, from `assets/tex/sets/thesis/`) into the vault's `templates/tex/thesis/` (TEX-005) and exports with `--template thesis/thesis-book`, the same for both
+lengths. The TeX Live behind `--tool lualatex=DIR` needs lualatex and the packages of `assets/tex/packages.txt` (among them koma-script, xcharter, roboto, csquotes, microtype,
+babel, fontspec, hyperref, biber); a TeX without them makes the export fail and the point `failed` with the TeX's message.
+
+**B1 (git sync).** The vault is a repository with a bare repository in the run folder as `origin`. Shale's confined git is allowed to read and write the folder of a local remote
+(`sandbox::policies::git`, `Remote::Local`), so this works inside the rules. A repository that Shale did not make is not used until the person answers "Use git sync" (SYNC-076,
+`git::known`): the harness writes that answer the way Shale stores it (the trust file in the run's data folder), and B1 checks after settling that Shale pushed to the remote.
+
+### How it reads Shale's memory
+
+Shale calls `PR_SET_DUMPABLE 0` (`src/secret.rs`), so another process of the same user may not read its `smaps_rollup`. It can be read from inside the user namespace, so
+`memory.py` starts itself under `unshare -rn` and the display, Shale and the sampler all run there (no network as a side effect). Shale's protection is not changed. A
+process is read only when it descends from a process the harness started and, for the root, has its HOME in the run folder. If the PSS of a process cannot be read it is
+recorded as null with the reason and the run is not `ok`. A process that has ended between two reads (gone, a zombie) counts 0 and is no problem; one that still lives and
+stays unreadable on a second try is. A child between `fork` and `exec` (the same program and command line as its parent) is not counted until it has executed, and an `exec` resets the
+memory maxima of that process, so the address-space numbers of a helper are its own. The harness is the subreaper of its processes (`_one` sets the flag too), writes the list of the
+processes it sampled into the run folder, and after every run, also one killed at the hard limit, stops what is left: the processes below it whose HOME is in the run folder and the
+listed ones, by pid and start time, never anything else.
+
+### What it does not show
+
+- **Linux only.** macOS and Windows need another method.
+- **Software drawing adds memory to Shale.** The display is Xvfb with Mesa's software GL; a real graphics card draws differently (the plan has a check, H4).
+- **A process that lives shorter than the cheap sampling interval (0.2 s) is missed**, and nothing of it is in any number. A process seen once has the values of that pass.
+- **The window is hardly driven.** The notes, tabs and the graph tab that a point needs are written into the vault's `.shale/state.json` before the start (NAV-026, NAV-044) and
+  Shale restores them; only the picture note (A5, A6) and the video note (D7, D8) are opened with the quick switcher (Ctrl+O), a click starts the video, and the tabs are shown
+  once each with Ctrl+PageDown. Exports are the command `shale export pdf|docx` (a second root of the sampler: the export runs in the command's own process, as in the dialog),
+  not the dialog.
+- **What a point checks after its work** (so that it never says `ok` for nothing): Shale's own state file holds the tabs and the open one (NAV-041: it is written at every tab
+  change and at least every 5 s), the export wrote a non-empty file, an ffmpeg process played the video, B1 pushed to its remote. A run that fails a check is `failed` with that reason.
+  For a person to look at, the dry run (or any run with `--series DIR`) leaves a small PNG of the virtual display before and after the work in the series folder.
+- **An add-on that is on but unused may have no process at all.** A helper is started when something asks for it; a point B2 to B5 that finds no helper below Shale has measured
+  Shale with the add-on installed and switched on, which is a valid result and not an error.
+- The profile of the fence of `tests/ui-env/ui-env.sh` is a memory disk; `ui-env.sh run --profile DIR` keeps it on disk instead (DEV-206), which the account points use.
+
+### Part C: the size of the accounts (DEV-208 to DEV-211)
+
+One row of `points.toml` per kind and size (`C1-small` … `C8-large`, `D14`): Mail 1,000 to 200,000 messages (C1), Matrix 10 rooms with 1,000 messages to 2,000 rooms with 100,000 (C2, half of the
+rooms encrypted), Mastodon 100 to 10,000 posts scrolled through (C3), CalDAV 100 to 20,000 events (C4), Zammad 22 to 5,000 tickets (C5), a Forgejo forge with 50 issues in 1 repository and 2,000 in 20 (C6),
+a DokuWiki import of 100, 1,000 and 10,000 pages (C7), an XWiki push of 50, 500 and 2,000 pages (C8). `runs` is first syncs + restarts (3+3, 3+3, 2+3, 1+3; C6 3+3; C7 and C8 3, 3, 2 and no restart); `seed_minutes`
+is the estimate of making and seeding the stack once. `memory.py estimate` and `status` count it. The data are made by `scripts/perf-memory/seed/` (its README); `memory.py` makes a copy of the stack for each row
+(project `shale-<stack>-mem-<size>`), seeds it once, runs all runs of the row against it and takes it away with its volumes. It is all in podman's own storage and the run folder, both counted in the 50 GB rule.
+
+```sh
+python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR --tool matrix-seed=PATH --zammad-upstream DIR
+```
+
+**What the stage needs besides the build.** The images of the stacks (`podman image exists`; nothing is pulled; the stage start prints what is missing and the points of that kind are `skipped` with the image's
+name), the image of the fence (`ui-env.sh image-tag`), `--tool matrix-seed=PATH` for Matrix (else its points are `skipped`), `--zammad-upstream DIR` (the folder `tests/zammad-env/.work/upstream` of a checkout,
+else the Zammad points are `skipped`: the first start of a copy would clone it from the internet), `--addons` with the helpers `caldav`, `forge`, `matrix`, `zammad`, `dokuwiki`, `xwiki`. XWiki (C8) needs the offline snapshot
+of its stack (`~/.cache/shale-xwiki-env`; its copy only restores it, DEV-213) and is `skipped` without it.
+
+**Where it runs.** The stage runs outside any namespace (podman and 127.0.0.1 are needed); a run of the old points under `unshare -rn`, a run of an account point under `podman unshare`, where Shale in the
+container of `tests/ui-env` is readable (its container lies in a child user namespace of podman's) and podman works. The container is made by the harness itself under a name `shale-ui-run-mem-<token>` and the
+label `shale.memory-harness=<token>`; the sampler reads only the `shale` below the first process of that container whose HOME is `/profile/home`, with `/profile` mounted from this run's folder (the second form
+of the rule of DEV-201). Everything else of the container is not counted. A container or a stack copy that a crash left is removed at the next start, by name and label (and marker) of ours only.
+
+**How the accounts get in** (not by clicks where Shale allows otherwise): mail, CalDAV, Zammad, Forgejo and Mastodon through the settings file and the pretend keyring (the shapes are in `accounts.py`'s
+docstring, read in `src/config.rs`, `src/extension/accounts/model.rs` and `src/secrets/addon.rs`); Matrix through the sign-in dialog driven by xrig (`podman exec` with xrig mounted in) and the stack's pretend
+browser; the DokuWiki import and the XWiki push by the command line of Shale (`shale import dokuwiki/import`, `shale publish xwiki`), which runs the same helper code as the window, as the root of the sampler.
+
+**When a first sync is over:** mail, Mastodon, Zammad and DokuWiki by a count in the store (`syncwatch.py`'s docstring has each), calendar, forge and Matrix by *quiet* (`[accounts] quiet_min` minutes with the
+tree idle and the store still, and growth since the start); XWiki by the exit of the push. After 2 hours the run is `longer-than` with the peak so far and the fraction reached. **What a first sync really
+fetches:** mail the last 3 years of every folder it syncs; the post index at most 10,000 posts and 200 new ones per check, and only what the Feeds view scrolled to (so the workload scrolls); Matrix the
+rooms of the sliding sync and the messages Shale pages in, not every room's whole history; Zammad every ticket of the query `state.name:*` (the account never asks first); the calendar the window of
+120 days back and 400 ahead. Restarts are normal starts on a copy of the profile of the first first sync; a cut-off first sync is the state they start from, and their record says so. If the kept profile is
+gone (a resume after a crash) it is made again by a first sync that is not recorded, or the restart fails with the reason.
+
+**What is not verified yet** (nothing here was run in a container): the Matrix sign-in by `shale matrix-signin --legacy` (found beside the binary by `system_installer`, `src/extension/app/mod.rs:148`; the CLI syncs no room, the window restores the account at its start), the wheel position in the Feeds and forge lists, the XWiki proof (one GET per note), the shapes of the settings files (compared with the serde structs, named in `accounts.py`, never loaded
+by Shale) and the PSS read of a container's process from `podman unshare` (tried only with a stand-in process). **Matrix:** no room is opened, so the number is the memory after sign-in and first sync with the room
+list; the encrypted half of the rooms stays undecryptable (a fresh sign-in without the recovery key shows `Enter recovery key…`; no recovery is tried), and every Matrix record says both in `notes`. The forge
+helper keeps its cache in memory only and works when a list is shown (a ForgeRef is not saved in `state.json`, so a click chooses the repository, see "The forge click"); the calendar helper holds its events in memory too. For both the proof is the
+server's log of the copy (`requests_seen` in the record; Forgejo's copy logs at `Info`, `SHALE_FORGEJO_ENV_LOG_LEVEL`) plus quiet processors, and a run whose log shows nothing within `proof_wait_min` fails.
+For the forge the log lines that count are the list requests of the view (`limit=30&page=N`), not the background "did anything change" request (`limit=1&since=`): the record has `pages_seen` and `last_page`.
+
+**The forge click** (DEV-214). The tab `{"view": "forge"}` is restored from the vault's state file, and the list is opened by a click on the "Issues" row of the first followed repository in the Forges section (`src/forge/sidebar.rs`).
+**That section is a view of the right sidebar and is not there by default**: a new account brings the Forges icon to the ribbon, which opens the forge tab, and that says "choose a repository" (`src/forge/view.rs`, `none_chosen`); the section is drawn by
+`movable_view_body` (`src/sidebar_ui.rs:443`) only where the layout has put it (`Item::FORGE` is movable, `src/sidebar_sources.rs`). So the settings of a forge run carry `[sidebars]` with one right view `["forge"]` (`accounts.FORGE_SIDEBAR`,
+`SidebarCfg` `src/config.rs:239`, completed by `Layout::from_config`, `src/sidebar.rs:335`); both starts read the same settings. Where that row is drawn is read from an unsampled start of Shale in script mode in the same fence and profile (`scripts/perf-memory/forgeview.py`): `shale --screenshot /out/locate.png --vault /vault --size 1360x840 --keys 'timeout:90|waitfor:@Issues|dump'`
+prints `script: "Issues" at X,Y` for every drawn label (`src/script.rs`, `dump_texts` in `src/app.rs`). The sampled start clicks at the first such place with xrig; the same is done before every restart (the profile is the kept one). **What the two starts share** (read in the source, not run):
+the window size (`--size` against the default of `src/main.rs`, 1360 x 840, `points.toml` `[accounts] window` for both); the settings file with the account (a script run reads it only when `SHALE_KEEP_CONFIG=1`, `src/script_live.rs:117`,
+`src/app.rs:1255` and `:1262`; the locate start sets it); the account and its helper (`forge_tick`, `src/app/forge.rs:75`, has no `persist` condition: the accounts come from `cfg.addons`, the helper from `extension::forge::start`, the rows of the sidebar from the
+repositories of the settings, `AccountEntry.repos`, `src/forge/sidebar.rs` `followed()`, so they are drawn before any answer arrives); the restored tabs (`open_vault` restores `.shale/state.json` whatever `persist` is, `src/app.rs:1886`), so the forge tab is the active one in both, and the right sidebar (shown by default, `show_right`, `src/config.rs:726`) shows the Forges view that the settings placed; the real network (the fence's). **What script mode switches off** (`persist` false, `src/app.rs:1093`, `:1108`): saving the vault's state, the stores of mail, feeds, calendars and recovery (they live in temporary folders named `shale-…-screenshot` below the profile's `tmp`, emptied at the start,
+`src/app.rs:1304-1313`), the add-ons' own data folder (`shale-addons-unsaved`, `src/app.rs:1381`; helpers beside the program are found from the executable's folder either way, `src/extension/app/mod.rs:148`), the update check and the user guide. None of it changes where the Issues row is drawn.
+**What it can change in the profile:** the settings file (a start that keeps its settings may write it, as the sampled start does when the first account brings the Forges icon, `src/app/forge.rs:96`); the forge cache is in memory only, so nothing that is measured is fetched into the profile. The server's log is read from the time of
+the sampled start on. **The pixel ratio** is proved at run time: the picture of the locate start must be exactly the window's size in pixels, else the run fails. **What only a dry run can show:** that the dump lists the row (a start that does not is a failed run that names it) and that the click opens the list (a run whose log shows no list request fails after `proof_wait_min`).
+**C6 scrolls the list of the first repository** of the account (30 items a page, the next page is asked when the end of the list is in view, `src/forge/list.rs`) until no new page was asked for `forge_stall_rounds` rounds or `forge_rounds` rounds have passed; the quiet time follows. A restart does the same: the forge's cache is in memory only, so
+a restart that merely showed the sidebar would measure an empty cache; the record says so in `notes`.
+
+**Attempts and where the results are.** The point is the unit (DEV-212): a record carries an attempt id; a point counts only when all its runs are there under one id, one build and one state of the harness; an
+interrupted point (a crash after run 4 of 6) starts again from run 1 under a new id, and `--retry-failed` repeats the whole point. Nothing is deleted from the data file; status, estimate, charts and `publish`
+use the newest complete attempt, and an interrupted one is named, not shown. **A resume seeds the stack again** (up to about 3 hours for the very large Matrix). Results and state are in
+`${XDG_STATE_HOME:-~/.local/state}/shale-memory/` (`memory.jsonl`, `dry-run.jsonl`, `harness.log`, `status.json`, `now.json`, `series/`, pictures), not in the worktree; `--state-dir` and `--data` below /tmp or on a
+tmpfs are refused. `python3 scripts/perf-memory/memory.py publish` copies the complete attempts into `docs/perf/memory.jsonl` after the check for private data; `charts.py` reads either file. The large
+run folders and the server copies are below /var/tmp. `--binary` and `--addons` must exist, their sha256 is in every record and the stage stops when the binary's hash changes between points. **The checkout that runs the
+stage must hold no binary in a `target*` folder:** a clean-up job clears those even in a locked worktree; give the binary by a path outside them.
+
+**A restart** has no `--config` and no `--secrets`: the kept profile holds the settings file and the pretend keyring (`data/fake-secrets`) and the marker `.shale-ui-env-profile` that `--profile` accepts, and the feeds
+stack's own `fake-secrets` folder is mounted again. A failed run carries no token in its reason (the values of the run's secrets file are removed).
+
+### The last points: E2, F, G, H (DEV-216 to DEV-219)
+
+**E2, F1 to F3: several accounts in one profile.** `jointrun.py` (driver `acct-joint`). E2 is Matrix, CalDAV, Zammad and Forgejo at the large size, connected for 35 minutes after their joint first sync with nothing new: the processor time of each helper in the busiest
+15 and 30 minutes of that stretch only (`phases.idle.cpu`, `memory-idle.md`) is what EXT-368 (#1317) needs; its memory is in the settled and peak charts. F1 to F3 are 1,000, 10,000 and 50,000 notes with mail, Matrix, Mastodon, CalDAV, Zammad and the forge at the small, medium and large size,
+git sync on, and XWiki, DokuWiki, Typst and LaTeX switched on without a run (their helpers must be in `--addons`: eight helpers in all, else the point is skipped and says which). Run 1 is the joint first sync, runs 2 to 4 restart from its profile (the plan's "1 joint first sync + 3 restarts").
+A joint first sync ends when every kind's own sign says done; the record has when each was (`durations.done_at_<kind>`, in seconds from the start of the sync), the requests and pages of the two kinds that have a server's log (`requests_seen_<kind>`, `pages_seen_forgejo`), and the usual phases. **How the tabs share the window:** the window shows one tab, and the
+Feeds view and the forge list load only when shown, so the window starts on the Feeds tab and the wheel is turned until the post index has the posts of the seeding; then the Issues row of the first repository is clicked (the list opens in a tab of its own, DEV-214) and scrolled until no new page was asked; then the note
+tab is shown again for the settling. The other kinds need no view. **How the accounts get one profile:** one settings file with every account block, one secrets file, one keyring (Mastodon's secret files are copied into the profile's `fake-secrets` instead of pointing `FAKE_SECRET_DIR` at them), and one CA bundle: ui-env can mount one file over the system's bundle
+and does so for Matrix, so the certificates of the other stacks are added to that file in the Matrix copy (a file of our own copy; the normal stacks are never touched) and `SSL_CERT_FILE` names it. **Memory of the machine:** the servers of all the kinds run beside Shale, `[servers_mb]` and `shale_mb` of `points.toml` are estimates
+(F1 about 10 GB, F2 and E2 about 17 GB, F3 about 21.5 GB: its `shale_mb` of 10,000 is a plain guess), and a point whose servers, Shale and the 4 GB that the harness keeps free are more than the memory of the machine is `skipped` with these numbers, never forced; the runtime guard protects the machine instead of the guess: before each server of a joint point is started MemAvailable must hold its estimate and the floor (else the point waits, then fails and is recorded), and during a run MemAvailable under the floor or memory pressure ends it (`runone.tick`: seeding, the sign-in, the start that finds the Issues row, the sync, the idle time, the book), the stage waits for the machine and goes on. After stage 1, `memory.py estimate --measured` prints the real numbers to put into `[servers_mb]`.
+**Seeding is shared where the order allows:** a stack copy stays for the next point when it stands on the same kind and size: H1 stands right after C2-medium (the same Matrix copy), E2 right before C2-large (the large Matrix copy, 80 minutes of seeding, is made once), G1 and G2 after F1, G3 to G8 after F2 (`memory.py estimate` counts it that way; the other copies are seeded again for their rows).
+
+**G1 to G8: the memory of the container capped at 4 and at 8 GB, without swap.** `ui-env.sh run --memory` (`--memory SIZE --memory-swap SIZE`). G1 and G2: F1 settled; G3 and G4: F2 settled; G5 and G6: F2 with the book of about 500 pages exported by LaTeX in the same container; G7 and G8: F2's joint first sync. G1 to G6 restart from the profile of F1 or F2 (kept by the stage while a G point needs it;
+made by an uncapped first sync that is not recorded when it is not there). The question is what fails first and whether Shale says so. A process that the cap ends is a result: outcome `capped`, the reason (what ended, when, whether Shale lived on), the `cap` block with `memory.events`, `memory.peak` and the last values, the tail of the container's log, and a picture of the window (`<point>-run<n>-capped.png` in the
+series folder); the run goes on `cap_after_s` seconds after the first kill to see whether Shale lives on. Where a run is capped it is made again (`runs` 2, the second only after a capped first). **What counts against the cap besides Shale and its helpers:** the virtual X server and Mesa's software drawing (a real card draws differently, H4), the 512 MB memory disk of `/tmp`,
+the page cache of what the container writes; the servers are other containers and are not capped. The book needs a TeX in the container, and this machine has none of its own (no `lualatex` anywhere): `memory.py tex` copies the self-contained TeX Live of the local image `localhost/shale-tex-env:latest` (tests/tex-env, `/opt/texlive`, the packages of `assets/tex/packages.txt`, the font names database already built) into the state folder once; the LaTeX points (D3, D6, H3, G5, G6) use it by themselves, and a start without it is refused with "run `memory.py tex` first" (`--skip-latex` records them as skipped). The fence refuses to mount a dot folder of the home folder, so G5 and G6 copy the tree into their run folder and mount that copy read-only at its own place.
+`memory-small-computer.md` lists every run with what the cap did.
+
+**H1 to H3: 4 cores instead of 28.** Not a CPU quota: an affinity of 4 logical processors on 4 separate physical performance cores, picked from the topology (`checks.pick_cores`; on the i7-14700KF of this machine the first thread of each of the P cores, `0,2,4,6`). H1 (Matrix, medium) runs the container on that cpuset (`ui-env.sh run --cpuset-cpus`), H2 and H3 (the 500-page book, Typst and LaTeX) run Shale and the export under `taskset -c`.
+`Cpus_allowed_list` of Shale and of every process below it is checked at the start and at every look (H2, H3: about every second during the export) and a different list fails the run. **What the limit of EXT-368 counts:** `cores()` of `claude/helper-budget-1317` (`src/extension/limits.rs`) takes the most of `available_parallelism` and `sysconf(_SC_NPROCESSORS_ONLN)`, and neither is changed
+by an affinity or a quota, so the limit itself stays that of the whole machine; what H1 to H3 show is how much the helpers use when they see 4 cores. **H4:** the base with the real graphics card: the window is a `kwin_wayland --virtual --xwayland` of its own as `scripts/perf-window/measure.py --display kwin` makes it (its own runtime folder and private bus, never the session of the owner);
+the renderer is read from Shale itself (a DRM render node held open and no software library mapped; the node and kernel driver are in `machine.renderer`) and a run that still draws in software is `failed`. This machine has an AMD Radeon RX 9070 (`/dev/dri/renderD128`); that Vulkan or GL really draw there is only known by the run. **H5:** no sampler; Shale runs for `hold_s` seconds and VmHWM, VmPeak and VmSize of every process are read once
+at the end (`kernel_only` in the record); `memory-checks.md` puts H1 to H5 beside their bases.
+
+**What none of this was run against:** a container, a server or a window (nothing was started to write it): the merged CA bundle, the trust of git sync by device and inode of a bind mount, the keys that change tabs, the readability of the cgroup's files from `podman unshare`, the TeX tree in the container, the kwin window and its renderer, the real size of the servers' memory.
+The dry run (`memory.py dry-run`) runs every point once at its smallest size and is the first thing that shows which of these hold; its pictures (`forge-list`, `capped`, `start`, `after-sync`) are for a person to look at.
+
+### A TeX Live for the LaTeX points: `memory.py tex` (DEV-221)
+
+`python3 scripts/perf-memory/memory.py tex` makes a container of our name (`shale-ui-run-mem-tex-<pid>`, label `shale.memory-harness=tex`) from the local image with `podman create --pull=never` (it is never started), `podman cp`s `/opt/texlive` out of it into `<state folder>/texlive`, removes the container and checks the copy: `lualatex`, `biber` and `kpsewhich` in `bin/<system>`, `texmf-dist`, the font names database in `texmf-var/luatex-cache/generic/names`, `kpsewhich -var-value SELFAUTOPARENT` naming the copy itself (so it works at that place) and a `lualatex --version` that starts. `texlive.json` records the image id, the size and the date; a second call with the same image and a tree that still checks does nothing. It never builds an image and never downloads: with no image it says to run `tests/tex-env/tex-env.sh build`.
+**How Shale finds the TeX (read from the source, not run):** the engine is chosen by `TexChoice` (`src/pdf/tex/engine.rs`): the managed TeX Live under `<data>/shale/texlive`, else the `lualatex` in `PATH`; the harness puts the tree's `bin/<system>` on `PATH` (`--tool lualatex=`), so the TeX of the computer is the tree. The confined compile and the helper of the LaTeX add-on read the trees that `kpsewhich` names for that TeX (`confine.rs`, `trees`; `addon.rs`, `engine_read`), so a tree in the state folder is readable there whatever its place. A tree is movable (kpathsea works from the program's place; Shale itself installs to `texlive.partial` and renames), which `memory.py tex` checks for the copy; **if that check fails** the tree must be at `/opt/texlive`: the containers (G5, G6) can then mount it there (the mount takes any place, `ui-env.sh --mount`), and for the host driver the alternatives are a bind mount of the copy at `/opt/texlive` inside the harness's own `unshare -rn` namespace (it is user-and-network only, a mount namespace would need to be added) or the managed place `<data>/shale/texlive` of the run (its data folder, with the engine setting `Managed`). **The font cache:** the names database comes from the tree (`shared_cache`); the compile works on a private copy of the font cache below its scratch folder, so the first compile of every run loads and caches the fonts it uses again, the same in every run (the run's HOME and scratch folders are its own); that cold start is part of every LaTeX number and is not warmed up. **Which packages:** `src/pdf/tex/thesis_env_tests.rs` compiles `thesis-book` and `thesis-report` in this image (`book_env_tests.rs` the book export), so the packages cover `thesis/thesis-book`. Not run: the copy, the check, the relocation.

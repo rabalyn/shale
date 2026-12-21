@@ -101,6 +101,8 @@ shows a **Groups** line with a link to each group the person is in.
 
 # Colours of people
 
+![[people-colours.webp]]
+
 A person can have a colour, so that the same person looks the same wherever Shale shows them. A **person note** is a note in one of the
 address books or a note with `type: person`. There are three kinds of colour, and the first that applies is used:
 

@@ -446,3 +446,53 @@ fn ppl_008_a_count_from_before_a_rename_or_of_the_vault_that_was_left_is_never_t
     assert_eq!(state.assigned, Assigned::default());
     assert!(!file_in(&w.root).exists(), "no name of the other vault is written");
 }
+
+// spec: PPL-008
+#[test]
+fn ppl_008_a_cache_that_is_deleted_from_outside_while_shale_runs_is_written_again_without_a_message() {
+    let (first, second, third) = (made(&[("Anna.md", 2)]), made(&[("Anna.md", 5)]), made(&[("Anna.md", 7)]));
+    let (d, v, mut state) = unsaved("person-colours-deleted", &first);
+    let tree = TreeLock::for_vault(&v.root);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    // deleted between two saves: the next choice is written
+    std::fs::remove_file(file_in(&v.root)).unwrap();
+    (state.assigned, state.unsaved) = (second.clone(), true);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((load(&v.root), state.unsaved), (second, false));
+    // changed by another program and deleted before its bytes were looked at: no failure, and the next tick writes the choice
+    std::fs::remove_file(file_in(&v.root)).unwrap();
+    let outcome = left_by_others(&file_in(&v.root));
+    assert!(matches!(outcome, Ok(Saved::Gone)));
+    state.assigned = third.clone();
+    assert_eq!(state.saved(outcome), None);
+    assert!(state.unsaved && state.on_disk.is_none() && state.assigned == third);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!((load(&v.root), state.unsaved), (third, false));
+    assert_eq!(cache_names(&d), [FILE]);
+}
+
+// spec: PPL-008
+#[test]
+fn ppl_008_a_save_that_fails_is_told_once_and_not_with_every_change_until_a_save_works() {
+    let a = made(&[("Anna.md", 2)]);
+    let (_d, v, mut state) = unsaved("person-colours-told", &a);
+    let tree = TreeLock::for_vault(&v.root);
+    let file = file_in(&v.root);
+    // a folder stands where the file belongs
+    std::fs::create_dir(&file).unwrap();
+    let told = save_tick(&mut state, &v, &tree);
+    assert!(told.len() == 1 && told[0].starts_with("Could not save the person colours: "), "{told:?}");
+    for index in [3, 4] {
+        (state.assigned, state.unsaved) = (made(&[("Anna.md", index)]), true);
+        assert!(save_tick(&mut state, &v, &tree).is_empty(), "the same failure is not told again");
+    }
+    // it works again: the choice is written, and a later failure is told
+    std::fs::remove_dir(&file).unwrap();
+    (state.assigned, state.unsaved) = (a.clone(), true);
+    assert!(save_tick(&mut state, &v, &tree).is_empty());
+    assert_eq!(load(&v.root), a);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    state.unsaved = true;
+    assert_eq!(save_tick(&mut state, &v, &tree), told);
+}

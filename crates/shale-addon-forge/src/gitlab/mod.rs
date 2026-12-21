@@ -17,10 +17,11 @@ use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
-    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
+    ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The GitLab backend: no state, everything it needs is in the [`Cx`].
 pub struct Gitlab;
@@ -82,6 +83,7 @@ fn state_word(filter: ForgeStateFilter) -> &'static str {
 }
 
 /// What narrows a list besides its state: labels, the free text, and the person's own items (`scope`; GitLab has one scope, so the own items win over the assigned).
+/// GitLab's `labels` keeps the items that have all of them (AND); the REST API documents no "any of" join, so OR is one request for each label (FRG-142).
 fn narrowing(f: &ForgeListFilter) -> String {
     let mut out = String::new();
     if !f.labels.is_empty() {
@@ -130,6 +132,32 @@ fn segment(kind: ForgeItemKind) -> Option<&'static str> {
     }
 }
 
+/// How a label query identifies an item while detecting repeated pages. Unreadable items can still move a query forward.
+#[derive(PartialEq, Eq, Hash)]
+enum LabelRowId {
+    Number(u64),
+    Unreadable(u64),
+}
+
+impl LabelRowId {
+    fn of(row: &Value) -> Self {
+        if let Some(id) = row.get("iid").and_then(Value::as_u64) {
+            return Self::Number(id);
+        }
+        let mut hash = DefaultHasher::new();
+        row.to_string().hash(&mut hash);
+        Self::Unreadable(hash.finish())
+    }
+}
+
+/// The unread rows and next server page of one checked label.
+struct LabelPages {
+    narrowing: String,
+    next_page: Option<u32>,
+    items: VecDeque<Value>,
+    seen: HashSet<LabelRowId>,
+}
+
 impl Gitlab {
     /// The award emoji of an issue or a merge request, none when this GitLab or token has no such list.
     fn awards(&self, cx: &Cx, repo: &str, seg: &str, id: &str) -> Result<Option<Vec<Value>>, ForgeError> {
@@ -143,13 +171,71 @@ impl Gitlab {
     fn items_page(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let seg = segment(p.kind).unwrap_or("issues");
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
-        let target = format!("/projects/{}/{seg}?state={}&per_page={}&page={}&order_by=updated_at&sort=desc&with_labels_details=true{}", project(&p.repo), state_word(p.filter.state), p.per_page, p.page, narrowing(&p.filter));
-        let reply = cx.get(&target, etag)?;
+        let target = |narrowing: &str, page| format!("/projects/{}/{seg}?state={}&per_page={}&page={page}&order_by=updated_at&sort=desc&with_labels_details=true{narrowing}", project(&p.repo), state_word(p.filter.state), p.per_page);
+        if p.filter.labels.len() > 1 && p.filter.label_join == ForgeLabelJoin::Or {
+            return self.any_label(cx, p, ctx, &target);
+        }
+        let reply = cx.get(&target(&narrowing(&p.filter), p.page), etag)?;
         fetched(&reply, || {
             let list = array(&reply)?;
             let (items, details) = rows(ctx, p.page, &list, p.kind);
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
         })
+    }
+
+    /// Merges GitLab's one-label queries from their first page to the requested union page. The queries are sorted by change time. Consuming the merged prefix keeps
+    /// overflow rows and lets us count a repeated issue number once even when its label queries return it on different pages (FRG-142).
+    fn any_label(&self, cx: &Cx, p: &ForgeListParams, ctx: Ctx, target: &impl Fn(&str, u32) -> String) -> Result<Fetch<Listed>, ForgeError> {
+        let mut labels = HashSet::new();
+        let mut streams: Vec<LabelPages> = p
+            .filter
+            .labels
+            .iter()
+            .filter(|label| labels.insert(*label))
+            .map(|label| {
+                let one = ForgeListFilter { labels: vec![label.clone()], ..p.filter.clone() };
+                LabelPages { narrowing: narrowing(&one), next_page: Some(1), items: VecDeque::new(), seen: HashSet::new() }
+            })
+            .collect();
+        let mut remaining = u64::from(p.page.saturating_sub(1)) * u64::from(p.per_page);
+        let mut seen = HashSet::new();
+        let mut merged = Vec::new();
+        let next_page = loop {
+            for stream in &mut streams {
+                if !stream.items.is_empty() {
+                    continue;
+                }
+                let Some(page) = stream.next_page.take() else { continue };
+                let reply = cx.get(&target(&stream.narrowing, page), None)?;
+                let list = array(&reply)?;
+                let seen_before = stream.seen.len();
+                stream.seen.extend(list.iter().map(LabelRowId::of));
+                // A server can repeat a full page or send an empty page with a next-page header.
+                if stream.seen.len() > seen_before {
+                    stream.next_page = next_of(&reply, page, p.per_page, list.len());
+                    stream.items = list.into();
+                }
+            }
+            let Some((index, _)) = streams.iter().enumerate().filter_map(|(i, stream)| stream.items.front().map(|row| (i, row))).max_by_key(|(_, row)| {
+                let at = crate::parse::text(row, "updated_at");
+                (crate::clock::parse_rfc3339(at), at)
+            }) else {
+                break None;
+            };
+            let row = streams[index].items.pop_front().expect("the selected stream has a row");
+            if row.get("iid").and_then(Value::as_u64).is_some_and(|id| !seen.insert(id)) {
+                continue;
+            }
+            if remaining > 0 {
+                remaining -= 1;
+            } else if merged.len() == p.per_page as usize {
+                break p.page.checked_add(1);
+            } else {
+                merged.push(row);
+            }
+        };
+        let (items, details) = rows(ctx, p.page, &merged, p.kind);
+        Ok(Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page, total: None, stale: false, fetched_at: String::new(), approximate: true }, details }, etag: None })
     }
 
     fn commits_page(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
@@ -158,7 +244,7 @@ impl Gitlab {
         fetched(&reply, || {
             let list = array(&reply)?;
             let items = list.iter().enumerate().map(|(i, v)| map::commit_item(ctx, v).unwrap_or_else(|_| map::unreadable(ctx, ForgeItemKind::Commit, p.page, i))).collect();
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details: vec![] })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, p.per_page, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details: vec![] })
         })
     }
 
@@ -169,7 +255,7 @@ impl Gitlab {
             Fetch::Fresh { value, etag } => {
                 let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
                 let items = value.runs.iter().map(|r| map::run_item(ctx, r)).collect();
-                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new() }, details: vec![] }, etag }
+                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new(), approximate: false }, details: vec![] }, etag }
             }
         })
     }
@@ -210,7 +296,7 @@ impl Gitlab {
                     Err(_) => items.push(map::unreadable(ctx, kind, page, index)),
                 }
             }
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, page, 30, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, page, 30, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
         })
     }
 }

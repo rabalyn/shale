@@ -268,17 +268,39 @@ pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &K
 /// The "path" of a finding about the whole check and no file (the contact list was too long): it has no note to open or exclude.
 pub const VAULT_WIDE: &str = "(address books)";
 
-/// The finding that the list of known contacts was cut at its limit, so the names and addresses of the rest were not looked for
-/// (SITE-100): every check that uses the list adds it, for every file it looks at, whatever the file is. `None` when the list is whole.
-pub fn list_cut_finding(known: &Known) -> Option<Finding> {
-    known.truncated.then(|| Finding {
-        path: VAULT_WIDE.into(),
-        kind: Kind::Unread,
-        line: 0,
-        preview: "more contacts than the check can hold: the names and addresses of the rest were not looked for".into(),
-        id: "unread".into(),
-        stamp: crate::digest::fnv(known.print()),
-    })
+/// The id of the finding that contact notes cannot be read ([`list_findings`]).
+pub const UNREAD_CONTACTS_ID: &str = "unread-contacts";
+
+/// The findings about the list of known contacts itself, not about a file (SITE-100): every check that uses the list adds them, for every file it
+/// looks at, whatever the file is. One when the list was cut at its limit, so the names and addresses of the rest were not looked for (id `unread`); one for
+/// all the notes of the address books that cannot be read, so the names and addresses in them were not looked for (id [`UNREAD_CONTACTS_ID`], its stamp
+/// changes with the set of the notes and their files, #1544). Empty when the list is whole.
+pub fn list_findings(known: &Known) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if known.truncated {
+        out.push(Finding {
+            path: VAULT_WIDE.into(),
+            kind: Kind::Unread,
+            line: 0,
+            preview: "more contacts than the check can hold: the names and addresses of the rest were not looked for".into(),
+            id: "unread".into(),
+            stamp: crate::digest::fnv(known.print()),
+        });
+    }
+    if !known.unread.is_empty() {
+        out.push(Finding { path: VAULT_WIDE.into(), kind: Kind::Unread, line: 0, preview: unread_contacts_words(&known.unread), id: UNREAD_CONTACTS_ID.into(), stamp: known.unread_stamp });
+    }
+    out
+}
+
+/// "1 contact note cannot be read (People/Anna.md): its names and addresses were not looked for": at most three notes are named.
+fn unread_contacts_words(paths: &[String]) -> String {
+    let named = paths.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+    match paths.len() {
+        1 => format!("1 contact note cannot be read ({named}): its names and addresses were not looked for"),
+        n if n <= 3 => format!("{n} contact notes cannot be read ({named}): their names and addresses were not looked for"),
+        n => format!("{n} contact notes cannot be read ({named} and {} more): their names and addresses were not looked for", n - 3),
+    }
 }
 
 /// The finding for a file that was not looked into to the end.
@@ -476,8 +498,8 @@ pub fn scan_vault(root: &Path, rels: &[&Path], private_folders: &[String], known
     if save {
         clean.save(root);
     }
-    // the contact list was cut at its limit: the rest of the names was not looked for, and the person is told (SITE-100)
-    found.extend(list_cut_finding(known));
+    // the contact list was cut at its limit, or notes of it cannot be read: the names were not looked for, and the person is told (SITE-100)
+    found.extend(list_findings(known));
     // in the order of the files, and in the order of the file's own findings
     let order: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
     found.sort_by_key(|f| order.get(f.path.as_str()).copied().unwrap_or(usize::MAX));

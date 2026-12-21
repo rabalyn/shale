@@ -82,6 +82,7 @@ fn site_103_the_words_below_an_opener_that_is_never_closed_are_on_the_page_in_a_
     }
     let links: String = cases.iter().map(|(n, _, _)| format!("[[{n}]] ")).collect();
     f.file("Back.md", &format!("{links}\n"));
+    f.file("Prose.md", "\"Quoted\" -- prose\n");
     let said = f.export().warnings;
     let (public, _) = build(&f);
     for (name, opener, word) in &cases {
@@ -93,9 +94,11 @@ fn site_103_the_words_below_an_opener_that_is_never_closed_are_on_the_page_in_a_
         assert!(shows(&page, opener), "{name}: {opener} is not shown as characters:\n{}", from_content(&page));
         assert!(said.iter().any(|w| (w.starts_with(&format!("{name}.md: ")) || w.starts_with(&format!("“{name}.md”"))) && w.contains("never closed")), "{name}: a warning names the note: {said:?}");
     }
+    let prose = html(&public, "prose");
+    assert!(shows(&prose, "“Quoted” – prose"), "{}", from_content(&prose));
 }
 
-// spec: SITE-103
+// spec: SITE-103, EDIT-188
 #[test]
 fn site_103_what_is_closed_keeps_its_meaning_and_what_follows_it_is_on_the_page() {
     if !hugo_here() {
@@ -113,11 +116,12 @@ fn site_103_what_is_closed_keeps_its_meaning_and_what_follows_it_is_on_the_page(
         "<svg width=\"1\" height=\"1\"><title>t</title></svg>",
         // (a file that the vault does not have is no address of the site: the attribute is out, SITE-107)
         "<video></video>",
-        "<summary>Sum</summary>",
+        "<strong>Sum</strong>",
         "<em>em</em>",
     ] {
         assert!(page.contains(kept), "{kept}: {page}");
     }
+    assert!(!from_content(&page).contains("<details>") && !from_content(&page).contains("<summary>"), "{page}");
     for word in ["after script", "after textarea", "after style", "after svg", "after video", "the end", "Linked from"] {
         assert!(shows(&page, word), "{word} is hidden: {}", from_content(&page));
     }
@@ -140,9 +144,10 @@ fn site_104_a_picture_tag_and_links_in_html_blocks_are_at_the_address_of_the_sit
         let page = html(&public, "n");
         let content = from_content(&page);
         let want = |s: String| assert!(content.contains(&s), "{s} is missing: {content}");
+        let closing_braces = "}}";
         want(format!("<p align=\"center\"><img src=\"{base}/media/files/pic.png\" alt=\"Sea &amp; sky\" width=\"300\" height=\"200\" title=\"A title\" class=\"c d\" style=\"float: left\" loading=\"lazy\"></p>"));
         want(format!("<picture>\n<source srcset=\"{base}/media/files/pic.png\">\n<img src=\"{base}/media/files/pic.png\" alt=\"Pic\" loading=\"lazy\">\n</picture>"));
-        want(format!("See <a href=\"{base}/other/\">Other</a>, <a href=\"{base}/other/#head\">the *head*</a>, <a href=\"{base}/other/\">a_b</a> and Hidden and <img src=\"{base}/media/files/pic.png\" alt=\"Cap\" width=\"200\" loading=\"lazy\"> and x and <img src=\"{base}/media/files/pic.png\" alt=\"a &#34;q&#34; }} &gt;}} `x` &lt;script&gt;alert(1)&lt;/script&gt;\" width=\"100\" loading=\"lazy\"> done"));
+        want(format!("See <a href=\"{base}/other/\">Other</a>, <a href=\"{base}/other/#head\">the *head*</a>, <a href=\"{base}/other/\">a_b</a> and Hidden and <img src=\"{base}/media/files/pic.png\" alt=\"Cap\" width=\"200\" loading=\"lazy\"> and x and <img src=\"{base}/media/files/pic.png\" alt=\"a &#34;q&#34; {closing_braces} &gt;{closing_braces} `x` &lt;script&gt;alert(1)&lt;/script&gt;\" width=\"100\" loading=\"lazy\"> done"));
         want(format!("<blockquote>\n<div><a href=\"{base}/other/\">Other</a> in a quote</div>"));
         want(format!("<div><a href=\"{base}/other/\">Other</a> in an item</div>"));
         want(format!("and a paragraph <a href=\"{base}/other/\">Other</a> <img src=\"{base}/media/files/pic.png\" alt=\"\" loading=\"lazy\">"));

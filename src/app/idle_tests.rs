@@ -27,15 +27,20 @@ impl Drop for W {
 
 impl W {
     pub(super) fn new(tag: &str) -> W {
-        W::build(tag, true)
+        W::build(tag, true, Headless::new_with_virtual_clock())
+    }
+
+    /// A window for tests that keep edits pending until the session ends.
+    pub(super) fn with_held_timers(tag: &str) -> W {
+        W::build(tag, true, Headless::new_held())
     }
 
     /// A window whose vault the system does not watch: the scan polls it (NET-021).
     fn polled(tag: &str) -> W {
-        W::build(tag, false)
+        W::build(tag, false, Headless::new_with_virtual_clock())
     }
 
-    fn build(tag: &str, watched: bool) -> W {
+    fn build(tag: &str, watched: bool, hl: Headless) -> W {
         let t = TestConfig::new(&format!("idle-{tag}"));
         let dir = test_dir::TestDir::new(&format!("idle-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
@@ -45,7 +50,7 @@ impl W {
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
-        let mut w = W { app, hl: Headless::new(), dir, t };
+        let mut w = W { app, hl, dir, t };
         if watched {
             w.watch_the_vault();
         }
@@ -95,7 +100,8 @@ impl W {
 
 /// The window has come to rest: its last waits are the safety frame.
 fn calm(asked: &crate::ui_test_support::Asked) -> bool {
-    asked.waits.iter().rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6
+    // (a wait of nothing is a thread that woke the window, a job that ended: not the window asking for a frame)
+    asked.waits.iter().filter(|d| !d.is_zero()).rev().take(6).filter(|d| **d >= Duration::from_secs(59)).count() == 6
 }
 
 /// How long a frame asked for, as the frame the test runs reports it, within a margin.
@@ -183,6 +189,7 @@ fn perf_021_the_session_state_is_saved_by_a_frame_it_asked_for_and_then_the_wind
 // spec: PERF-021
 #[test]
 fn perf_021_the_undo_history_is_written_three_seconds_after_the_change_by_a_frame_it_asked_for() {
+    let _clock = crate::time::pin_now(crate::time::now());
     let mut w = W::new("undo");
     let rel = Path::new("Start here.md");
     w.app.open(rel, false);
@@ -471,7 +478,7 @@ fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
     let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 27");
     crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
     let picked = {
-        let end = Instant::now() + Duration::from_secs(6);
+        let end = Instant::now() + Duration::from_secs(60);
         while Instant::now() < end && w.app.cfg.toolbar_size != 27 {
             w.hl.frames(&mut w.app, 1);
             std::thread::sleep(Duration::from_millis(5));
@@ -597,6 +604,8 @@ fn edit_041_the_cursor_of_an_ordinary_text_field_rests_and_wakes_the_same_way() 
 fn edit_041_a_steady_cursor_setting_keeps_the_cursor_steady_and_asks_for_no_blink_frame() {
     let mut w = blinking_note("rest-steady");
     w.app.cfg.cursor_blink = false;
+    // Apply the setting to egui's cursor style before observing the steady cursor.
+    w.hl.frames(&mut w.app, 2);
     let asked = w.run(Duration::from_secs(60));
     assert!(asked.waits.iter().all(|d| d.is_zero() || *d >= Duration::from_secs(1)), "{} frames: {:?}", asked.frames, asked.waits);
     assert_eq!(w.cursors_painted(), 1);

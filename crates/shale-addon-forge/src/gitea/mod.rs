@@ -15,8 +15,8 @@ use crate::github::{array, fetched, lookup, number_id, rows, sha_id, state_word,
 use crate::page::{next_page, INDEX_PAGE_GITEA, VIEW_PAGE};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
-    ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeKind, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams,
+    ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The Gitea backend: no state, everything it needs is in the [`Cx`].
@@ -83,6 +83,17 @@ fn issue_query(cx: &Cx, p: &ForgeListParams, kind: &str) -> Result<String, Forge
     Ok(q)
 }
 
+/// Whether the forge cannot filter this list itself: Gitea and Forgejo's `labels` is "any of", so AND of two or more labels is the add-on's (FRG-141).
+fn all_labels_locally(f: &ForgeListFilter) -> bool {
+    f.labels.len() > 1 && f.label_join == ForgeLabelJoin::And
+}
+
+/// Keeps the items that carry every checked label (names compared without regard to case, as Gitea matches them) and their details.
+fn keep_with_all(items: &mut Vec<ForgeItem>, details: &mut Vec<ForgeItemDetail>, wanted: &[String]) {
+    items.retain(|i| wanted.iter().all(|w| i.labels.iter().any(|l| l.name.eq_ignore_ascii_case(w))));
+    details.retain(|d| items.iter().any(|i| i.id == d.item.id && i.kind == d.item.kind));
+}
+
 /// The login of the account's user.
 fn login(cx: &Cx) -> Result<String, ForgeError> {
     let user = cx.get("/user", None)?.json()?;
@@ -138,7 +149,7 @@ impl Gitea {
                 }
             }
             let next_page = next_of(&reply, s.page, VIEW_PAGE, list.len());
-            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
         })
     }
 
@@ -161,8 +172,12 @@ impl Gitea {
         let reply = cx.get(&format!("/repos/{repo}/issues?{query}&limit={n}&page={}", p.page), None)?;
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
         let list = array(&reply)?;
-        let (items, details) = rows(ctx, p.page, &list, |v| map::is_plain_issue(v).then_some(ForgeItemKind::Issue));
-        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() };
+        let (mut items, mut details) = rows(ctx, p.page, &list, |v| map::is_plain_issue(v).then_some(ForgeItemKind::Issue));
+        let local = all_labels_locally(&p.filter);
+        if local {
+            keep_with_all(&mut items, &mut details, &p.filter.labels);
+        }
+        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local };
         Ok(Fetch::Fresh { value: Listed { answer, details }, etag: if p.page == 1 { validator(&list, n) } else { None } })
     }
 
@@ -180,8 +195,12 @@ impl Gitea {
         fetched(&reply, || {
             let mut list = array(&reply)?;
             list.iter_mut().for_each(map::hoist_pull_request);
-            let (items, details) = rows(ctx, p.page, &list, |_| Some(ForgeItemKind::Pull));
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() }, details })
+            let (mut items, mut details) = rows(ctx, p.page, &list, |_| Some(ForgeItemKind::Pull));
+            let local = all_labels_locally(&p.filter);
+            if local {
+                keep_with_all(&mut items, &mut details, &p.filter.labels);
+            }
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local }, details })
         })
     }
 
@@ -193,7 +212,7 @@ impl Gitea {
         fetched(&reply, || {
             let list = array(&reply)?;
             let items: Vec<ForgeItem> = list.iter().enumerate().map(|(i, v)| shared::commit_item(ctx, v).unwrap_or_else(|_| shared::unreadable(ctx, ForgeItemKind::Commit, p.page, i))).collect();
-            let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new() };
+            let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false };
             Ok(Listed { answer, details: vec![] })
         })
     }
@@ -205,7 +224,7 @@ impl Gitea {
             Fetch::Fresh { value, etag } => {
                 let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
                 let items = value.runs.iter().map(|r| shared::run_item(ctx, r)).collect();
-                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new() }, details: vec![] }, etag }
+                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new(), approximate: false }, details: vec![] }, etag }
             }
         })
     }

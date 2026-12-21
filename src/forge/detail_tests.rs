@@ -4,6 +4,7 @@ use super::fake::*;
 use super::testkit::H;
 use super::view::Ask;
 use super::*;
+use eframe::egui;
 
 /// The tab with the detail of `id` open, in a window tall enough to paint what is far down the pane.
 fn open(kind: ItemKind, id: &str) -> H {
@@ -139,6 +140,67 @@ fn frg_135_the_close_button_of_the_split_closes_the_detail_and_a_missing_item_sa
     assert_eq!(items(&h), sent, "a request that failed is not repeated by every frame");
     h.click("forge:retry");
     assert_eq!(items(&h), sent + 1, "Try again asks once more");
+}
+
+fn open_split(id: &str) -> H {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    let r = h.r.clone().unwrap();
+    h.st.ui_of(&r).sel = Some(id.into());
+    h.settle("the detail", |h| h.rect("forge:detail-content").is_some());
+    h.frame(vec![]);
+    h
+}
+
+fn assert_split_layout(h: &H) -> egui::Rect {
+    let pane = h.rect("forge:detail-pane").unwrap();
+    let content = h.rect("forge:detail-content").unwrap();
+    assert!(content.min.x >= pane.min.x - 0.5 && content.max.x <= pane.max.x + 0.5, "detail content {content:?} overflows {pane:?}");
+    assert!(h.rect_starting("forge:row:").is_some());
+    for (name, row) in h.st.rects.iter().filter(|(name, _)| name.starts_with("forge:row:")) {
+        assert!(row.max.x <= pane.min.x + 0.5, "{name} {row:?} overlaps the detail pane {pane:?}");
+    }
+    pane
+}
+
+fn drag_split(h: &mut H, dx: f32) {
+    let pane = h.rect("forge:detail-pane").unwrap();
+    let from = egui::pos2(pane.left() + 2.0, pane.center().y);
+    let to = egui::pos2(pane.left() + dx, pane.center().y);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.frame(vec![egui::Event::PointerMoved(from)]);
+    h.frame(vec![button(from, true)]);
+    for step in 1..=4 {
+        h.frame(vec![egui::Event::PointerMoved(from.lerp(to, step as f32 / 4.0))]);
+    }
+    h.frame(vec![button(to, false)]);
+    h.frame(vec![]);
+}
+
+// spec: FRG-013, FRG-135
+#[test]
+fn frg_135_a_wide_body_wraps_inside_the_split_pane() {
+    let plain = open_split("1");
+    let plain_width = assert_split_layout(&plain).width();
+    let wide = open_split(WIDE);
+    let wide_width = assert_split_layout(&wide).width();
+    assert!((wide_width - plain_width).abs() <= 1.0, "wide body expanded the pane from {plain_width} to {wide_width}");
+    assert!(wide_width < wide.width * 0.5, "expected the default width, got {wide_width}");
+    assert!(wide.has_part("A long line of words"), "the wide body is drawn");
+}
+
+// spec: FRG-135
+#[test]
+fn frg_135_the_split_handle_resizes_plain_and_wide_bodies() {
+    for id in ["1", WIDE] {
+        let mut h = open_split(id);
+        for dx in [-120.0, 200.0] {
+            let before = assert_split_layout(&h);
+            drag_split(&mut h, dx);
+            let after = assert_split_layout(&h);
+            assert!((after.left() - before.left() - dx).abs() <= 1.0, "item {id}: dragging by {dx} moved the divider from {} to {}", before.left(), after.left());
+        }
+    }
 }
 
 // spec: FRG-231, FRG-232

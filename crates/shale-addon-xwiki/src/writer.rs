@@ -146,6 +146,15 @@ fn video(name: &str, path: &str, kind: &str, width: Option<u32>) -> String {
     format!("{{{{html}}}}<video controls preload=\"metadata\" style=\"max-width:100%\"{width}><source src=\"{path}\"{kind}><a href=\"{path}\">{name}</a></video>{{{{/html}}}}")
 }
 
+/// A video that stands as a block of its own (a paragraph of nothing else, a figure, a callout's body) in the form the editor keeps (XWIKI-165): the macro and
+/// its content on lines of their own. In a line of text, a cell or a list item the one-line form of [`video`] stays.
+fn video_block(player: String) -> String {
+    match player.strip_prefix("{{html}}").and_then(|rest| rest.strip_suffix("{{/html}}")) {
+        Some(inner) => format!("{{{{html}}}}\n{inner}\n{{{{/html}}}}"),
+        None => player,
+    }
+}
+
 /// The macro of a callout kind (XWIKI-034): the four boxes of the stock XWiki. The words are the ones Shale's callouts know; any other is an info.
 fn macro_of(kind: &str) -> &'static str {
     match kind.to_ascii_lowercase().as_str() {
@@ -537,8 +546,8 @@ impl Writer<'_> {
     }
 
     /// The caption of a picture or a video: the label of a video (plain text) first, then `other`, the caption or title written as `(plain text, written
-    /// form)`; when both say the same words (whitespace folded, case ignored) the written one is shown once. Two lines are each their own `//…//` with a hard line break between them (a line end and `\\` at the start of the next line, XWIKI-086, XWIKI-165), since a plain line end is only a space in XWiki 2.1 and
-    /// `layout::figure` wraps the whole caption in one pair (XWIKI-146, XWIKI-087). Empty when there is nothing.
+    /// form)`; when both say the same words (whitespace folded, case ignored) the written one is shown once. Two lines are each their own `//…//` with a plain line end between them, which the XWiki 18.4 renders as one `<br/>` and the editor keeps as it is (a line end and `\\`
+    /// would be two `<br/>`, a blank line), since `layout::figure` wraps the whole caption in one pair (XWIKI-146, XWIKI-087). Empty when there is nothing.
     fn caption_text(&self, label: Option<&str>, other: Option<(String, String)>) -> String {
         match (label, other) {
             (None, None) => String::new(),
@@ -548,7 +557,7 @@ impl Writer<'_> {
                 if fold(l) == fold(&plain) {
                     written
                 } else {
-                    format!("{}//\n\\\\//{written}", self.label_text(l))
+                    format!("{}//\n//{written}", self.label_text(l))
                 }
             }
         }
@@ -562,6 +571,7 @@ impl Writer<'_> {
             self.out.push_str(&format!("{t}\n\n"));
             return;
         };
+        let image = video_block(image);
         let written = self.inline(caption);
         // with `xwiki-captions: true` the title of a picture is its caption, where no caption line is written
         let other = if !written.is_empty() {
@@ -657,6 +667,7 @@ impl Writer<'_> {
             return None;
         }
         let (image, label) = self.embed(key, url.as_deref(), alt, title, *width)?;
+        let image = video_block(image);
         let other = (self.captions && !title.trim().is_empty()).then(|| (title.trim().to_string(), escape(title.trim(), false)));
         let caption = self.caption_text(label.as_deref(), other);
         (!caption.is_empty()).then_some((image, caption))
@@ -668,7 +679,12 @@ impl Writer<'_> {
             return;
         }
         let owned: Vec<Inline> = text.drain(..).cloned().collect();
-        let t = self.inline(&owned);
+        let mut t = self.inline(&owned);
+        // a paragraph of one video and nothing else (no label: that is a line of text) is the block form of the player (XWIKI-165)
+        let mut shown = owned.iter().filter(|i| !matches!(i, Inline::Text { text } if text.trim().is_empty()));
+        if self.flat == 0 && matches!((shown.next(), shown.next()), (Some(Inline::Embed { .. }), None)) {
+            t = video_block(t);
+        }
         if !t.is_empty() {
             self.out.push_str(&format!("{t}\n\n"));
         }

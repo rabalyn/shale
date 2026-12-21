@@ -28,7 +28,7 @@ impl W {
         std::fs::create_dir_all(&data).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault), view: None, keys: None }, false);
         app.handover = Some(instance::listen(&data).unwrap());
-        let mut w = W { app, hl: Headless::new(), base, data };
+        let mut w = W { app, hl: Headless::new_held(), base, data };
         w.hl.frames(&mut w.app, 3);
         w
     }

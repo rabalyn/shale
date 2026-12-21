@@ -9,8 +9,8 @@
 //!    interrupting a paragraph) with `pulldown-cmark`, which reads the same blocks as Goldmark (the HTML block examples of the
 //!    specification, which both parsers pass, were run through Hugo for this), and the tags and the text-only places inside raw
 //!    HTML, so that a caller knows where Markdown is read and where it is not.
-//! 2. [`fix_unclosed`] writes the `<` of an opener that is never closed as `&lt;`, so the opener shows as characters and the
-//!    text below it is an ordinary part of the page. After that change the text below may be Markdown that was in a block
+//! 2. [`fix_unclosed`] escapes an opener that is never closed, so the opener shows as characters and the text below it is an ordinary
+//!    part of the page. After that change the text below may be Markdown that was in a block
 //!    before, and may hold another such opener, so it works in rounds until nothing changes; a round is linear, the rounds are
 //!    few, and a hostile note with 20000 openers is done in two.
 //!
@@ -722,7 +722,7 @@ fn analyse_all(text: &str, math: &[Range<usize>]) -> Raw {
 /// What [`fix_unclosed`] did.
 #[derive(Debug, Default)]
 pub struct Fixed {
-    /// the text, the `<` of every opener that is never closed written as `&lt;`; every line is where it was
+    /// the text with every unclosed opener escaped, with every line where it was
     pub text: String,
     /// the openers that were written as text: where they are in the text that was given, and how they are named, in order
     pub problems: Vec<Problem>,
@@ -737,6 +737,39 @@ pub struct Fixed {
 /// A byte that is not in `text`, to stand for a `<` that is written as text until the end (so no place moves).
 fn free_mark(text: &str) -> Option<u8> {
     (1u8..=8).find(|m| !text.as_bytes().contains(m))
+}
+
+/// Write a marked opener as literal text. Goldmark's typographer would otherwise change its comment hyphens or attribute quotes.
+fn write_literal_opener(out: &mut String, text: &str) {
+    if let Some(after) = text.strip_prefix("<!--") {
+        out.push_str("&lt;!&#45;&#45;");
+        out.push_str(after);
+        return;
+    }
+
+    out.push_str("&lt;");
+    let mut from = 1;
+    let line = text.split_once('\n').map_or(text, |(first, _)| first);
+    if line.as_bytes().get(1).is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/') {
+        for attr in super::html_attrs::parse_attrs(line) {
+            let Some(value) = attr.value else { continue };
+            let open = value.start - 1;
+            let entity = match line.as_bytes()[open] {
+                b'"' => "&#34;",
+                b'\'' => "&#39;",
+                _ => continue,
+            };
+            out.push_str(&line[from..open]);
+            out.push_str(entity);
+            from = open + 1;
+            if value.end < attr.whole.end {
+                out.push_str(&line[from..value.end]);
+                out.push_str(entity);
+                from = value.end + 1;
+            }
+        }
+    }
+    out.push_str(&text[from..]);
 }
 
 /// Write every opener of `text` that is never closed as text (`<` as `&lt;`), until nothing is left: the text below an opener
@@ -778,9 +811,15 @@ pub fn fix_unclosed(text: &str, math: &[Range<usize>]) -> Fixed {
             break;
         }
     }
-    let text = cur.split(|b| *b == mark).map(|part| String::from_utf8_lossy(part).into_owned()).collect::<Vec<_>>().join("&lt;");
+    let mut literal = String::with_capacity(text.len());
+    let mut places = written.keys().copied().peekable();
+    literal.push_str(&text[..places.peek().copied().unwrap_or(text.len())]);
+    while let Some(at) = places.next() {
+        let end = places.peek().copied().unwrap_or(text.len());
+        write_literal_opener(&mut literal, &text[at..end]);
+    }
     Fixed {
-        text,
+        text: literal,
         problems: written.into_iter().map(|(at, tag)| Problem { at, tag }).collect(),
         #[cfg(test)]
         rounds,

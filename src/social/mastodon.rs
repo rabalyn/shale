@@ -16,6 +16,8 @@ use serde_json::json;
 
 const REDIRECT: &str = "urn:ietf:wg:oauth:2.0:oob";
 const SCOPE: &str = "read write";
+/// What the sign-in dialog says about `SCOPE` (SOC-056): it names both permissions and why `write` is asked.
+pub const SCOPE_NOTICE: &str = "Shale asks for permission to read and write: reading fills your feeds, writing lets you post, reply, boost and favourite. The code or token is not kept; the access token goes to your system keyring.";
 const PAGE_SIZE: &str = "20";
 
 /// What `register_app` gets from the server (the secret is not shown in debug output).
@@ -731,6 +733,16 @@ mod tests {
         assert_eq!(react(&base, "tok-1", "../x", Reaction::Like, true), Err(ActionError::Failed("bad post id".into())));
         // the sign-in asks for the permission to write
         assert_eq!(SCOPE, "read write");
+    }
+
+    // spec: SOC-056
+    #[test]
+    fn soc_056_the_sign_in_text_names_every_permission_it_asks_for_and_why_write() {
+        for word in SCOPE.split(' ') {
+            assert!(SCOPE_NOTICE.contains(word), "the text does not name {word}");
+        }
+        assert!(SCOPE_NOTICE.contains("post, reply, boost and favourite"));
+        assert!(!SCOPE_NOTICE.contains("only asks"));
     }
 
     fn draft(text: &str) -> Draft {

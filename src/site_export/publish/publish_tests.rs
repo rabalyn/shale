@@ -636,6 +636,21 @@ fn site_100_a_note_that_names_a_known_contact_stops_the_publish() {
     assert!(no_branch(&st), "nothing was pushed");
 }
 
+// spec: SITE-100, SITE-090, DATA-034
+#[test]
+fn site_100_a_contact_note_that_cannot_be_read_stops_the_publish_and_is_said() {
+    use crate::personal_data::Kind;
+    let st = Stack::new("personal-known-unread", false, &[("Clean.md", "Nothing about anybody.\n")]).unwrap();
+    // damaged text in the address book folder: its names and addresses cannot be looked for
+    st.f.bytes("Adressbuch/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n");
+    let found = personal(st.publish());
+    // the break: in `scan_vault` take out `list_findings`: the unread contact is then said nowhere and the clean note is published
+    let list: Vec<_> = found.iter().filter(|f| f.path == crate::personal_data::VAULT_WIDE).collect();
+    assert!(list.len() == 1 && list[0].kind == Kind::Unread && list[0].id == "unread-contacts" && list[0].preview.contains("Adressbuch/Anna Schmidt.md"), "{found:?}");
+    assert!(found.iter().all(|f| f.path != "Clean.md"), "{found:?}");
+    assert!(no_branch(&st), "nothing was pushed");
+}
+
 // spec: SITE-101, SITE-094
 #[test]
 fn site_101_the_command_ends_with_the_exit_code_of_a_refusal_and_dry_run_shows_the_findings_and_changes_nothing() {

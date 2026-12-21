@@ -175,7 +175,13 @@ fn label_menu(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi) {
     names.sort();
     names.dedup();
     names.truncate(60);
-    let title = if u.filter.labels.is_empty() { crate::i18n::tr("forge-chip-label") } else { format!("{}: {}", crate::i18n::tr("forge-chip-label"), u.filter.labels.join(", ")) };
+    let join_word = match u.filter.label_join {
+        LabelJoin::And => crate::i18n::tr("forge-label-word-and"),
+        LabelJoin::Or => crate::i18n::tr("forge-label-word-or"),
+    };
+    let word = format!(" {join_word} ");
+    let title = if u.filter.labels.is_empty() { crate::i18n::tr("forge-chip-label") } else { format!("{}: {}", crate::i18n::tr("forge-chip-label"), u.filter.labels.join(&word)) };
+    let mut join_rects: Vec<(String, Rect)> = Vec::new();
     let rect = ui
         .menu_button(format!("{title} ▾"), |ui| {
             if names.is_empty() {
@@ -183,17 +189,25 @@ fn label_menu(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi) {
             }
             for n in &names {
                 let mut on = u.filter.labels.contains(n);
-                if ui.checkbox(&mut on, n.as_str()).changed() {
+                let check = ui.checkbox(&mut on, n.as_str());
+                join_rects.push((format!("forge:label:{n}"), check.rect));
+                if check.changed() {
                     u.filter.labels.retain(|x| x != n);
                     if on {
                         u.filter.labels.push(n.clone());
                     }
                 }
             }
+            ui.separator();
+            for (join, key, text) in [(LabelJoin::Or, "forge:label-join:or", crate::i18n::tr("forge-label-join-or")), (LabelJoin::And, "forge:label-join:and", crate::i18n::tr("forge-label-join-and"))] {
+                let r = ui.radio_value(&mut u.filter.label_join, join, text);
+                join_rects.push((key.into(), r.rect));
+            }
         })
         .response
         .rect;
     st.rects.push(("forge:chip:label".into(), rect));
+    st.rects.extend(join_rects);
 }
 
 /// `j` and `k` move the row, Enter opens it, `n` and `p` turn the page, `/` goes to the filter box. The keys are read while no text field has the keyboard.
@@ -283,6 +297,7 @@ fn footer(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, u: &mut ListUi, data:
         if let Some(d) = data {
             let shown = d.items.len().to_string();
             let text = match d.total {
+                _ if d.approximate => crate::i18n::tr_args("forge-footer-approx", &[("shown", shown.as_str())]),
                 Some(t) => crate::i18n::tr_args("forge-footer-count", &[("shown", shown.as_str()), ("total", t.to_string().as_str())]),
                 None => crate::i18n::tr_args("forge-footer-shown", &[("shown", shown.as_str())]),
             };

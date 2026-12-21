@@ -31,7 +31,7 @@ impl W {
             std::fs::write(root.join(n), t).unwrap();
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), root };
+        let mut w = W { app, hl: Headless::new_held(), root };
         w.hl.settle(&mut w.app);
         w
     }

@@ -107,14 +107,20 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             detail::show(ui, st, &key, asks);
         }
         Some(key) => {
-            egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
-                let close = ui.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
+            let pane = egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
+                // Reserve the panel's allotted space and clip overflow without propagating the child's minimum size.
+                let area = ui.available_rect_before_wrap();
+                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                content.shrink_clip_rect(area);
+                let close = content.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
                 st.rects.push(("forge:close".into(), close.rect));
                 if close.clicked() {
                     st.ui_of(r).sel = None;
                 }
-                detail::show(ui, st, &key, asks);
+                detail::show(&mut content, st, &key, asks);
+                ui.advance_cursor_after_rect(area);
             });
+            st.rects.push(("forge:detail-pane".into(), pane.response.rect));
             list::show(ui, st, r);
         }
         None => list::show(ui, st, r),

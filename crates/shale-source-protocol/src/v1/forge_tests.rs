@@ -303,11 +303,11 @@ fn ext_302_the_read_requests_round_trip_and_leave_out_the_defaults() {
     let lean: ForgeListParams = serde_json::from_value(json!({"account": "gh", "repo": "o/n", "kind": "pull"})).unwrap();
     assert_eq!((lean.page, lean.per_page, lean.filter.state), (1, 30, ForgeStateFilter::Open));
     let mut filtered = list_params();
-    filtered.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::All, mine: true, assigned: true, review_requested: true, labels: vec!["bug".into()], query: "crash".into() };
+    filtered.filter = ForgeListFilter { branch: None, state: ForgeStateFilter::All, mine: true, assigned: true, review_requested: true, labels: vec!["bug".into()], label_join: ForgeLabelJoin::And, query: "crash".into() };
     round_trip(&filtered);
     filtered.validate().unwrap();
 
-    let answer = ForgeListAnswer { items: vec![item()], next_page: Some(2), total: Some(120), stale: true, fetched_at: "2026-12-14T10:00:00Z".into() };
+    let answer = ForgeListAnswer { items: vec![item()], next_page: Some(2), total: Some(120), stale: true, fetched_at: "2026-12-14T10:00:00Z".into(), approximate: true };
     round_trip(&answer);
     answer.validate().unwrap();
     let repos = ForgeReposAnswer { repos: vec![ForgeRepo { account: "gh".into(), full_name: "a/b".into(), ..ForgeRepo::default() }], next_page: None };
@@ -364,6 +364,9 @@ fn ext_302_a_check_refuses_bad_read_requests_and_answers_over_the_caps() {
     let mut p = list_params();
     p.filter.state = ForgeStateFilter::Unknown;
     refused(&p, "state");
+    let mut p = list_params();
+    p.filter.label_join = ForgeLabelJoin::Unknown;
+    refused(&p, "label_join");
     let mut p = list_params();
     p.filter.labels = vec!["bad\nlabel".into()];
     refused(&p, "labels");
@@ -628,4 +631,18 @@ fn ext_320_forge_run_params_and_answer_validate_and_round_trip() {
     let mut late = a;
     late.fetched_at = "yesterday".into();
     refused(&late, "fetched_at");
+}
+
+// spec: FRG-140
+#[test]
+fn frg_140_the_label_join_is_or_when_the_host_sends_none_and_and_is_kept_and_an_unknown_one_is_refused() {
+    let lean: ForgeListParams = serde_json::from_value(json!({"account": "gh", "repo": "o/n", "kind": "issue", "filter": {"labels": ["a", "b"]}})).unwrap();
+    assert_eq!(lean.filter.label_join, ForgeLabelJoin::Or);
+    let and: ForgeListParams = serde_json::from_value(json!({"account": "gh", "repo": "o/n", "kind": "issue", "filter": {"labels": ["a", "b"], "label_join": "and"}})).unwrap();
+    assert_eq!(and.filter.label_join, ForgeLabelJoin::And);
+    assert_eq!(serde_json::to_value(&and.filter).unwrap()["label_join"], "and");
+    and.validate().unwrap();
+    let unknown: ForgeListParams = serde_json::from_value(json!({"account": "gh", "repo": "o/n", "kind": "issue", "filter": {"label_join": "xor"}})).unwrap();
+    assert_eq!(unknown.filter.label_join, ForgeLabelJoin::Unknown);
+    refused(&unknown, "label_join");
 }

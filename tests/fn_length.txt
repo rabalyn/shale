@@ -12,7 +12,7 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/sync.rs | run | 125
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/actions/import.rs | files | 103
-src/app.rs | build_with | 254
+src/app.rs | build_with | 243
 src/app.rs | run_frame | 120
 src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
@@ -31,7 +31,7 @@ src/chat/composer/ui.rs | field | 137
 src/chat/fake.rs | demo | 119
 src/chat/fake.rs | new | 406
 src/chat/state/files.rs | tick_files | 107
-src/chat/view.rs | room_view | 192
+src/chat/view.rs | room_view | 188
 src/cli/parse.rs | parse | 119
 src/config.rs | default | 104
 src/data_usage/caches.rs | builtin | 152

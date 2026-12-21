@@ -16,6 +16,7 @@ drawings that no link connects, so you can link them, merge them or let them go.
   the web clipper and the saved posts, as your settings name them, and the notes the Import made of a mail or an event (they carry the property `imported`; the notes you made from files or text do not, even in the same folder, and neither do notes imported before the property existed: they stay in the list). Mails, tickets and posts
   have no links of their own, so they would bury your own notes. A line under the title says how many files the list leaves
   out ("5 notes in source folders are not listed"). Your own address book (the people folder) is yours and stays in the list.
+- Templates are never listed: the notes and drawings below `templates/notes` and `templates/tex` are left out of both groups, without a line, because a template is not meant to be linked.
 - A click on a name opens the note or the drawing. With none, the view says so.
 - A link to the note itself, a link to a note that does not exist, and a link to a picture, a PDF or another file do not
   count as links. A link from a drawing does ([[Drawings]]).

@@ -87,3 +87,10 @@ fn data_029_a_panic_while_the_display_goes_is_caught_and_leaves_and_a_panic_with
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut watch, &mut |_| true)));
     assert!(caught.is_err(), "the panic goes on (#1451)");
 }
+
+// spec: DATA-029
+#[test]
+fn data_029_the_io_error_handler_of_the_process_returns_so_that_xlib_reaches_the_exit_handler_of_the_display() {
+    // SAFETY: the handler does not look at its argument
+    assert_eq!(unsafe { super::x11::returning_io_handler(std::ptr::null_mut()) }, 0);
+}

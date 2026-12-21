@@ -147,7 +147,7 @@ fn site_103_a_comment_that_is_never_closed_is_said_once_and_a_note_with_comments
     assert_eq!(said.iter().filter(|w| w.contains("<!--") && w.contains("line 3")).count(), 1, "{said:?}");
     assert_eq!(said.iter().filter(|w| w.contains("<svg> in line 7 ")).count(), 1, "{said:?}");
     let b = body(&page(&e, "n.md"));
-    assert!(b.contains("&lt;!-- open\n\nafter") && !b.contains("private"), "{b}");
+    assert!(b.contains("&lt;!&#45;&#45; open\n\nafter") && !b.contains("private"), "{b}");
 }
 
 // spec: SITE-103

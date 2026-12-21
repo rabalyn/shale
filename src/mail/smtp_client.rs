@@ -192,6 +192,13 @@ impl Smtp {
         Ok(s)
     }
 
+    /// Tests only: from now on a read waits only this long for the server (the connection was made with the long wait of the
+    /// settings, so a loaded machine cannot cut the connect, DEV-130).
+    #[cfg(test)]
+    pub(crate) fn wait_only_for_answers(&mut self, t: std::time::Duration) {
+        self.wire.io.set_read_timeout(Some(t)).expect("a read timeout");
+    }
+
     fn new(io: Io, secure: bool, settings: &ConnectSettings) -> Smtp {
         Smtp { wire: Wire::new(io, settings.limits.max_line.min(1 << 20)), caps: HashSet::new(), max_size: None, secure }
     }
