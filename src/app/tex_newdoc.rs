@@ -24,7 +24,16 @@ impl ShaleApp {
             Some(Act::Create) => {
                 if let Some(starter) = w.starter() {
                     let name = w.current_kind().map(|k| k.name.clone()).unwrap_or_default();
-                    self.create_tex_document(&w.folder, &name, &starter);
+                    // the window only tries the lock (SYNC-149): busy, or the folder is gone, the dialog stays open with its choices and says why
+                    let Some(tree) = self.try_hold_sync_tree() else {
+                        self.toast(crate::i18n::tr("tex-tree-busy"));
+                        return true;
+                    };
+                    if !self.vault.as_ref().is_some_and(|v| w.folder.as_os_str().is_empty() || v.root.join(&w.folder).is_dir()) {
+                        self.toast(crate::i18n::tr("tex-folder-gone"));
+                        return true;
+                    }
+                    self.create_tex_document(tree, &w.folder, &name, &starter);
                 }
                 false
             }
@@ -46,7 +55,10 @@ impl ShaleApp {
     /// Make the note called `name` from the starter in `folder`, and the files it names next to it
     /// (a file that is there already stays as it is: the note's `bibliography:` may be that one).
     /// Returns the note's path.
-    pub fn create_tex_document(&mut self, folder: &Path, name: &str, starter: &Starter) -> Option<PathBuf> {
+    ///
+    /// `tree` is the lock on the vault's files: the files of the starter are written under it, and it is let go before the note is made,
+    /// which takes the lock for itself.
+    pub fn create_tex_document(&mut self, tree: crate::git::TreeGuard, folder: &Path, name: &str, starter: &Starter) -> Option<PathBuf> {
         let v = self.vault.as_mut()?;
         let mut kept = vec![];
         for (file, bytes) in &starter.files {
@@ -68,6 +80,7 @@ impl ShaleApp {
                 }
             }
         }
+        drop(tree);
         let rel = self.create_note_with(folder, name, false, Some(&starter.text));
         if rel.is_some() && !kept.is_empty() {
             self.toast(format!("Kept the {} that is in the folder already", kept.join(", ")));

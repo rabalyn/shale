@@ -41,8 +41,10 @@ pub fn import_docx(root: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>, Strin
     for f in files {
         let c = crate::import::docx::Convert { pandoc: &pandoc, docx: f, root, date: (2026, 11, 18), keep_original: true, timeout: crate::import::docx::TIMEOUT, cancel: &cancel };
         let prepared = crate::import::docx::prepare(&c, &mut reserved)?;
-        let text = crate::import::docx::note_text(&prepared, false, &[]);
-        prepared.commit(root)?;
+        let tree = TreeLock::for_vault(root).hold();
+        let placed = prepared.commit(&tree, root)?;
+        drop(tree);
+        let text = crate::import::docx::note_text(&prepared, &placed, false, &[]);
         let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         notes.push(vault.create_file(Path::new(&format!("{stem}.md")), &text).map_err(|e| e.to_string())?);
     }

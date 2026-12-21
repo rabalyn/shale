@@ -358,11 +358,16 @@ pub fn newer_original(shipped: &[Box<dyn Shipped>], rel: &Path, text: &str) -> O
     (*base != hash).then(|| Newer { key, copy: rel.to_path_buf(), mine: text.to_string(), original, hash })
 }
 
+/// The file of the template `id` when the vault has one: opening it for editing writes nothing.
+pub fn own_file(root: &Path, id: &str) -> Option<PathBuf> {
+    let rel = Path::new(NOTES_DIR).join(format!("{id}.md"));
+    (valid_id(id) && std::fs::symlink_metadata(root.join(&rel)).is_ok_and(|m| m.is_file())).then_some(rel)
+}
+
 /// The note to open for editing the template `id` (relative to the vault): its file when the vault has one, else the
 /// person's copy of the shipped template, made now (TPL-022).
 pub fn edit_path(root: &Path, shipped: &[Box<dyn Shipped>], id: &str) -> io::Result<PathBuf> {
-    let rel = Path::new(NOTES_DIR).join(format!("{id}.md"));
-    if valid_id(id) && std::fs::symlink_metadata(root.join(&rel)).is_ok_and(|m| m.is_file()) {
+    if let Some(rel) = own_file(root, id) {
         return Ok(rel);
     }
     match shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) {

@@ -1791,6 +1791,49 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     assert_eq!(std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0), before);
 }
 
+// spec: SYNC-147, DMS-040
+#[cfg(unix)]
+#[test]
+fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written_in_a_later_frame() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let mut p = P::new("dms-download-busy", &[("Inbox.md", "# Inbox\n\nSee here:\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl-busy"));
+    let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
+    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
+    p.click(Show::Modals, "Allow");
+    // another holder has the files from the start of the download to the end of the test
+    let media = |root: &std::path::Path| std::fs::read_dir(root.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
+    let media_before = media(p.app.vault.as_ref().unwrap().root.as_path());
+    let held = p.app.sync.tree.try_hold().expect("a new window has the lock free");
+    let mut ticks = 0;
+    while p.app.dms.arrived.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    // the break: take the `try_hold_sync_tree` out of `dms_arrived`, so the file is written at once
+    assert_eq!(p.app.dms.arrived.len(), 1, "the file that arrived is kept");
+    assert!(p.app.dms.downloads.is_empty());
+    assert!(crate::dms::origin::load(&root).is_empty(), "nothing was recorded");
+    assert!(p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the note keeps its link");
+    assert_eq!(media(&root), media_before, "nothing was made in the media folder");
+    assert_eq!(p.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    drop(held);
+    p.app.dms_tick(&ctx);
+    assert!(p.app.dms.arrived.is_empty(), "written in the next frame");
+    assert_eq!(crate::dms::origin::load(&root).len(), 1, "written once");
+    assert!(!p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the placeholder became the file");
+}
+
 // spec: DMS-040
 #[cfg(unix)]
 #[test]

@@ -2314,11 +2314,17 @@ impl ShaleApp {
 
     /// Make `Name.excalidraw.md` next to the canvas `rel` and open it. The canvas is not changed.
     pub fn convert_canvas(&mut self, rel: &Path, new_tab: bool) -> Option<PathBuf> {
+        // the drawing is a new file in the vault: the window only tries the lock (SYNC-152); busy, nothing is made and the canvas stays as it is
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            return None;
+        };
         let v = self.vault.as_mut()?;
         let made = fsutil::read_to_string(v.abs(rel)).map_err(|e| e.to_string()).and_then(|text| crate::drawing::canvas::converted_file(rel, &text)).and_then(|content| {
             let to = v.new_note_path_max(rel.parent().unwrap_or(Path::new("")), &crate::drawing::canvas::drawing_name_for(rel), fsutil::MADE_NAME_MAX);
             v.create_file(&to, &content).map_err(|e| e.to_string())
         });
+        drop(tree);
         match made {
             Ok(to) => {
                 self.toast(format!("Converted to “{}” (the canvas is unchanged)", rel_to_string(&to)));
@@ -3906,13 +3912,24 @@ impl ShaleApp {
         // asked about, and the file is still the one the question was about
         let asked = self.export_replace.take().is_some_and(|(_, file, stamp)| file == out && stamp == export_stamp(&out));
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+        // a file in the vault is written under the lock on its files, which the window only tries (SYNC-149); a place outside the vault asks for none.
+        // Busy: nothing is written, and the person is told to export again (the file dialog's choice is the path in the box, which stays)
+        let tree = if crate::vault::ExportPlace::lies_in(&root, &out) {
+            match self.try_hold_sync_tree() {
+                Some(tree) => Some(tree),
+                None => return Err(crate::i18n::tr("export-tree-busy")),
+            }
+        } else {
+            None
+        };
         if !asked {
             // not asked about: the write itself refuses to replace, and the next number is tried when the name is taken (a file that appeared meanwhile too)
             let wanted = out.clone();
             let mut written: Result<PathBuf, String> = Err(format!("no free name next to {}", wanted.display()));
             for n in 1..1000 {
                 let candidate = crate::vault::numbered_export_path(&wanted, n);
-                match crate::vault::write_export_new(&root, &candidate, bytes) {
+                let place = crate::vault::ExportPlace::of(&root, &candidate, tree.as_ref()).map_err(|e| format!("Could not save the {what}: {e}"))?;
+                match crate::vault::write_export_new(&root, place, bytes) {
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                     Err(e) => {
                         written = Err(format!("Could not save the {what}: {e}"));
@@ -3931,7 +3948,8 @@ impl ShaleApp {
             return Ok(done);
         }
         // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
-        crate::vault::write_export(&root, &out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
+        let place = crate::vault::ExportPlace::of(&root, &out, tree.as_ref()).map_err(|e| format!("Could not save the {what}: {e}"))?;
+        crate::vault::write_export(&root, place, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
@@ -4068,7 +4086,16 @@ impl ShaleApp {
         let Some(tex) = d.tex.as_mut() else { return };
         tex.save_requested = false;
         let Some(f) = &tex.failure else { return };
-        match crate::pdf::tex::dialog::save_tex(f, Path::new(&crate::layout::shellexpand(&d.path))) {
+        let target = PathBuf::from(crate::layout::shellexpand(&d.path));
+        let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+        // a folder in the vault is made under the lock on its files, tried once; busy, the dialog stays open with its path and says so (SYNC-149)
+        let tree = if crate::vault::ExportPlace::lies_in(&root, &target) { self.try_hold_sync_tree() } else { None };
+        if tree.is_none() && crate::vault::ExportPlace::lies_in(&root, &target) {
+            d.error = Some(crate::i18n::tr("export-tree-busy"));
+            return;
+        }
+        let saved = crate::vault::ExportPlace::of(&root, &target, tree.as_ref()).map_err(|e| e.to_string()).and_then(|place| crate::pdf::tex::dialog::save_tex(f, place));
+        match saved {
             Ok(dir) => self.toast(format!("Saved main.tex and its files in {}", dir.display())),
             Err(e) => d.error = Some(e),
         }
@@ -5679,6 +5706,21 @@ pub(crate) mod tests {
         (app, d)
     }
 
+    // spec: SYNC-152
+    #[test]
+    fn sync_152_a_canvas_is_not_converted_while_the_files_are_busy_and_nothing_is_made() {
+        let (mut app, d) = app_with_canvas("canvas-busy");
+        let canvas = Path::new("Maps/Map.canvas");
+        let held = app.sync.tree.try_hold().expect("a new window has the files free");
+        assert_eq!(app.convert_canvas(canvas, false), None);
+        assert!(!d.join("Maps/Map.excalidraw.md").exists(), "no drawing was made");
+        assert!(app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("templates-tree-busy")));
+        assert_eq!(app.sync.tree.waits(), 0, "the window did not wait for the lock");
+        drop(held);
+        // the break: take the `try_hold_sync_tree` out of `convert_canvas` and the drawing is made under a lock that somebody else holds
+        assert!(app.convert_canvas(canvas, false).is_some(), "once the files are free it is made");
+    }
+
     // spec: DRAW-011, DRAW-012, DRAW-013, EDIT-184
     #[test]
     fn opening_a_canvas_asks_converts_and_never_changes_it() {
@@ -6015,6 +6057,27 @@ mod export_tests {
         assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
         app.export_replace = None;
         assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err(), "asked again");
+    }
+
+    // spec: SYNC-149, DATA-016
+    #[test]
+    fn sync_149_an_export_into_the_vault_waits_for_no_lock_and_writes_nothing_while_it_is_busy_but_one_outside_is_written() {
+        let (mut app, d) = test_app("export-busy");
+        let outside = test_dir::TestDir::new("export-busy-outside");
+        let inside = d.join("exports").join("Plan.pdf");
+        let held = app.sync.tree.try_hold().expect("a new window has the lock free");
+        // the break: take the `try_hold_sync_tree` out of `save_file`
+        let e = app.save_file(&inside.to_string_lossy(), b"pdf", "PDF").unwrap_err();
+        assert_eq!(e, crate::i18n::tr("export-tree-busy"));
+        assert!(!d.join("exports").exists(), "no folder and no file was made in the vault");
+        assert_eq!(app.sync.tree.waits(), 0, "the window did not wait for the lock");
+        // a place outside the vault asks for no lock
+        let there = outside.join("Plan.pdf");
+        assert_eq!(app.save_file(&there.to_string_lossy(), b"pdf", "PDF").unwrap(), there);
+        drop(held);
+        assert_eq!(app.save_file(&inside.to_string_lossy(), b"pdf", "PDF").unwrap(), inside);
+        assert_eq!(std::fs::read(&inside).unwrap(), b"pdf", "written once, where it was asked for");
+        assert!(!app.sync.tree.is_held(), "the lock is let go");
     }
 
     // spec: PDF-001

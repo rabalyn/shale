@@ -19,12 +19,18 @@ pub fn check(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let fix = inv.flag("fix");
     // a rename takes the lock before it looks, so that no window opens the vault between the two
     let lock = if fix { Some(ctx.exclusive_lock(&vault)?) } else { None };
+    // the renames hold the lock on the vault's files too (SYNC-150): in the window the command waits in steps for a running job
+    let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     let findings = crate::vault_check::check(&vault, &ctx.cancel).map_err(|e| match e.kind() {
         std::io::ErrorKind::Interrupted => Failure::new(Exit::Interrupted, "interrupted"),
         _ => Failure::failed(format!("could not read {}: {e}", vault.display())),
     })?;
     if fix {
-        let outcome = rename_all(ctx, &vault, &findings);
+        let outcome = match tree.as_ref() {
+            Some(tree) => rename_all(ctx, &vault, &findings, tree),
+            None => Err(Failure::failed("the files of the vault are not held")),
+        };
+        drop(tree);
         drop(lock);
         return outcome;
     }
@@ -48,7 +54,7 @@ pub fn check(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
 /// Rename what the check found, the deepest first so that a path above stays where it was, each to
 /// its proposed name or the next free one (as the window's "Rename all" does). Ends 3 when a name could
 /// not be fixed (no name fits, or the rename failed).
-fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding]) -> Result<Outcome, Failure> {
+fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::TreeGuard) -> Result<Outcome, Failure> {
     let mut v = crate::vault::Vault::open(vault).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault.display())))?;
     let mut todo: Vec<&Finding> = findings.iter().collect();
     todo.sort_by_key(|f| std::cmp::Reverse(f.rel.components().count()));
@@ -69,6 +75,8 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding]) -> Result<Outcome, 
         let to = parent.join(&name);
         match v.rename(&f.rel, &to, ctx.env.config.update_links_on_rename) {
             Ok(done) => {
+                // a path that was worked out before is not to be trusted any more (SYNC-145)
+                tree.moved();
                 links += done.changed.len();
                 text.push_str(&format!("{shown} -> {}\n", rel(&to)));
                 renamed.push(json!({ "from": shown, "to": rel(&to) }));
@@ -191,8 +199,32 @@ mod tests {
         std::fs::remove_file(at.join(&long2)).unwrap();
         let (world, global, say) = (env(&d), crate::cli::parse::Global::default(), |_: &str| {});
         let ctx = crate::actions::Ctx { env: &world, global: &global, say: &say, cancel: Default::default(), window: None };
-        let done = super::rename_all(&ctx, &at, &findings).unwrap();
+        let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&at)).hold();
+        let done = super::rename_all(&ctx, &at, &findings, &tree).unwrap();
         assert_eq!((done.exit(), done.failed.len()), (crate::cli::exit::Exit::Partly, 1), "{}", done.text);
         assert!(done.text.contains("not renamed"), "{}", done.text);
+    }
+
+    // spec: SYNC-150, CLI-013
+    #[test]
+    fn sync_150_a_command_takes_the_guard_of_the_vault_files_in_steps_and_gives_up_when_it_is_cancelled() {
+        let d = test_dir::TestDir::new("cli-vault-tree");
+        std::fs::create_dir_all(d.join("v/.shale")).unwrap();
+        let vault = d.join("v");
+        let (world, global, say) = (env(&d), crate::cli::parse::Global::default(), |_: &str| {});
+        let cancel = crate::busy::Cancel::default();
+        let ctx = crate::actions::Ctx { env: &world, global: &global, say: &say, cancel: cancel.clone(), window: None };
+        let exclusive = ctx.exclusive_lock(&vault).unwrap();
+        // the lock of the processes does not hold the files: it is free, the window's job holds them now
+        assert!(!exclusive.tree_lock().is_held());
+        let job = exclusive.tree_lock().hold();
+        cancel.cancel();
+        // the break: take the guard with `hold()` in `Exclusive::tree`, which never gives up
+        assert!(exclusive.tree(&ctx.cancel).is_err(), "cancelled while the job holds the files");
+        drop(job);
+        let guard = exclusive.tree(&crate::busy::Cancel::default());
+        assert!(guard.is_ok(), "free again");
+        drop(guard);
+        assert!(!exclusive.tree_lock().is_held(), "the lock is let go");
     }
 }

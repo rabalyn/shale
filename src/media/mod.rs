@@ -205,6 +205,16 @@ pub fn pasted_files(text: &str) -> Option<Vec<PathBuf>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The lock on the vault's files for a write that the window makes while it draws (a paste, a drop, a picked file), tried once and never waited for
+/// (SYNC-147, #1367): `slot` keeps the guard for the rest of the paste, so one paste of several things takes the lock once. False while a sync or
+/// another write holds it: the caller writes nothing, puts nothing into the note and tells the person to do it again.
+pub fn take_tree(slot: &mut Option<crate::git::TreeGuard>, vault_root: &Path) -> bool {
+    if slot.is_none() {
+        *slot = crate::git::TreeLock::for_vault(vault_root).try_hold();
+    }
+    slot.is_some()
+}
+
 /// A picture as PNG bytes (RGBA, from the clipboard).
 pub(crate) fn png_bytes(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, String> {
     // a picture handed over by the window system (`PasteImage`) is checked here too, before the copy and the encode

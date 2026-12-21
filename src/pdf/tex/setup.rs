@@ -197,7 +197,8 @@ impl Details {
 /// Write the details into the set's `settings.toml` (TEX-017): the fields that differ from `filled` (what the dialog was filled with) are put into what the file holds now,
 /// with the logos, the date and the other keys as they are there (`sets::change_settings_in`, #1433). A re-import keeps that file.
 pub fn save_details(vault: &VaultRef, set: &SetInfo, filled: &Details, d: &Details) -> Result<(), String> {
-    let _lock = vault.tree.hold_for(Duration::from_secs(5)).ok_or("The sync is still changing files in the vault: try again in a moment.")?;
+    // the window never waits for the lock (SYNC-149): busy, the dialog stays open with what was typed and says so
+    let _lock = vault.tree.try_hold().ok_or("The files of the vault are in use by a sync or a save, so nothing was changed: try again in a moment.")?;
     tracing::info_span!("flow.tex_setup.save_details", peer = "vault").in_scope(|| sets::change_settings_in(&vault.root, &set.dir, |s| *s = d.apply(filled, s)))
 }
 

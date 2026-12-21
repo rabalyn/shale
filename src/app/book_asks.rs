@@ -61,11 +61,15 @@ impl ShaleApp {
         if let Some(note) = &save.note {
             return self.set_note_value_checked(note, ORDER, Some(&value));
         }
+        // a note made for the folder is a new file in the vault: the window only tries the lock (SYNC-152); busy, nothing is made and the order stays to be saved again
+        let tree = self.try_hold_sync_tree().ok_or_else(|| crate::i18n::tr("templates-tree-busy"))?;
         let v = self.vault.as_mut().ok_or("No vault is open")?;
         let name = save.dir.file_name().or_else(|| v.root.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Vault".to_string());
         let rel: PathBuf = save.dir.join(format!("{name}.md"));
         let text = crate::properties::write("", ORDER, &value);
-        match v.save_checked(&rel, &text, Stamp::of_bytes(&[])) {
+        let saved = v.save_checked(&rel, &text, Stamp::of_bytes(&[]));
+        drop(tree);
+        match saved {
             Ok(crate::vault::Saved::Written(_)) => {
                 v.rescan();
                 Ok(())

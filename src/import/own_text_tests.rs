@@ -5,7 +5,7 @@ use super::*;
 use crate::mail::Mail;
 use crate::own::blocks::{CLOSE, OPEN};
 
-fn options() -> Options {
+fn options() -> Options<'static> {
     Options { folder: PathBuf::new(), addons_folder: "addons".into(), mail_free: "Mails".into(), people_dir: "Adressbuch".into(), ..Default::default() }
 }
 

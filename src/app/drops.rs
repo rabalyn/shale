@@ -361,7 +361,7 @@ impl ShaleApp {
                 let free = rel_to_string(&folder);
                 let tags = import::parse_tags(&d.tags);
                 let source_dir = d.source_dir().to_string();
-                let opts = import::Options {
+                let mut opts = import::Options {
                     folder: if mode.is_some() { PathBuf::new() } else { folder.clone() },
                     addons_folder: self.vdata.settings.addons_folder.clone(),
                     mail_free: if mode == Some(crate::source_folders::Source::MailImport) { free.clone() } else { String::new() },
@@ -373,22 +373,23 @@ impl ShaleApp {
                     other_books: self.vdata.settings.book_folders(),
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
+                    tree: None,
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
                 // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
                 let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
                 let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
-                let tree = if chains {
-                    let Some(g) = self.hold_sync_tree() else {
-                        d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
-                        return false;
-                    };
-                    self.flush_dirty();
-                    Some(g)
-                } else {
-                    None
+                // every import writes into the vault, so every import holds the lock on its files; the window only tries (SYNC-151): busy, the dialog stays
+                // open with its items and choices and says why, and nothing is made
+                let Some(tree) = self.try_hold_sync_tree() else {
+                    d.error = Some(crate::i18n::tr("import-tree-busy"));
+                    return false;
                 };
+                if chains {
+                    self.flush_dirty();
+                }
+                opts.tree = Some(&tree);
                 // the text a re-import replaces is kept in the history first (ADDON-012)
                 let replaced: Vec<PathBuf> = d.items.iter().filter(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some()).filter_map(|i| i.already.clone()).collect();
                 for p in &replaced {
@@ -422,7 +423,7 @@ impl ShaleApp {
                 self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
-                        self.add_links(&note, &made, &files, &linked, &reused, tree.as_ref());
+                        self.add_links(&note, &made, &files, &linked, &reused, Some(&tree));
                     }
                 }
                 // remember the folder and tags for next time

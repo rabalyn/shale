@@ -745,7 +745,9 @@ pub(crate) fn readme_text(tex_dir: &str, windows: bool) -> String {
 
 /// "Save the .tex": `main.tex` and its pictures in a folder next to the PDF (`name-tex`), and a
 /// note on how to compile it with the template set. Returns the folder.
-pub fn save_tex(failure: &Failure, pdf_path: &Path) -> Result<PathBuf, String> {
+/// A place in the vault is written under the lock on its files that the caller holds (`place`, SYNC-149).
+pub fn save_tex(failure: &Failure, place: crate::vault::ExportPlace) -> Result<PathBuf, String> {
+    let pdf_path = place.file();
     let stem = pdf_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
     let dir = pdf_path.with_file_name(format!("{stem}-tex"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("The folder {} could not be made: {e}", dir.display()))?;

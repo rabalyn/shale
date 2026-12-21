@@ -30,6 +30,8 @@ pub struct ClipImport {
     looked: Option<Instant>,
     /// The clips that go through the Import dialog and the first-clip question (CLIP-071, CLIP-073).
     pub(super) dialog: super::clip_dialog::ClipDialog,
+    /// Set to stop the job's wait for the lock on the vault's files; the job ends with the program otherwise (SYNC-151).
+    pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
 }
@@ -103,7 +105,8 @@ impl ShaleApp {
         let Some(task) = self.busy.begin(CLIP_IMPORT, "Importing saved web pages…") else { return };
         let repaint = ctx.clone();
         let config = crate::config::config_path();
-        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::time::now()), move || repaint.request_repaint());
+        let stop = std::sync::Arc::clone(&self.clip_import.stop);
+        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::time::now(), &stop), move || repaint.request_repaint());
         self.clip_import.job = Some((rx, task));
     }
 
