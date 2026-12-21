@@ -120,7 +120,7 @@ fn ext_414_a_stop_after_the_id_keeps_it_and_a_new_book_still_knows_it() {
     let a = id(5);
     let rt = current_thread();
     rt.block_on(book().record(&kv, &a)).unwrap();
-    assert_eq!(rt.block_on(stored(&book(), &kv, &[a.clone()])), vec![a], "the add-on started again: a new book, the same store");
+    assert_eq!(rt.block_on(stored(&book(), &kv, std::slice::from_ref(&a))), vec![a], "the add-on started again: a new book, the same store");
 }
 
 // spec: EXT-414
@@ -209,7 +209,7 @@ fn ext_414_forget_takes_the_ids_out_and_the_question_is_answered_first() {
         book.record(&kv, &a).await.unwrap();
         book.record(&kv, &b).await.unwrap();
     });
-    let answered = rt.block_on(book.answer(&kv, &[a.clone(), b.clone()], &[a.clone()]));
+    let answered = rt.block_on(book.answer(&kv, &[a.clone(), b.clone()], std::slice::from_ref(&a)));
     assert_eq!(answered, Ok(vec![a.clone(), b.clone()]));
     assert_eq!(rt.block_on(stored(&book, &kv, &[a.clone(), b.clone()])), vec![b], "the forgotten one is gone");
     let sets = kv.sets.load(Ordering::SeqCst);

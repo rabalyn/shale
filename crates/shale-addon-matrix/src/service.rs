@@ -200,6 +200,9 @@ type EventsAnswer = (Vec<crate::model::EventItem>, Vec<String>);
 /// The bytes of a file, or why they could not be had.
 type FileAnswer = Result<Vec<u8>, String>;
 
+/// The IDs that are stored, or why the store could not be asked.
+type StoredResult = Result<Vec<String>, String>;
+
 /// Who waits for what the Matrix thread answers by an event.
 #[derive(Default)]
 struct Waiters {
@@ -207,7 +210,7 @@ struct Waiters {
     archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
     /// who waits for the answer of `chat/stored`, by account (EXT-414)
-    stored: HashMap<(String, u64), Sender<Result<Vec<String>, String>>>,
+    stored: HashMap<(String, u64), Sender<StoredResult>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
 }

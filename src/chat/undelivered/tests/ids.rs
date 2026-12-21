@@ -5,11 +5,17 @@ use crate::chat::composer::BoxRef;
 use crate::chat::state::unconfirmed::{CHECKING, LIMIT};
 use crate::chat::StoredAnswer;
 
+/// What the source was given, each with its ID.
+type Given = Vec<(ChatCommand, Option<String>)>;
+
+/// The questions it was asked: what to ask about, what to forget.
+type Questions = Vec<(Vec<String>, Vec<String>)>;
+
 /// A source that takes IDs: what it was given (with the ID), the questions it was asked, and the updates to give back.
 #[derive(Clone, Default)]
 struct IdProbe {
-    sent: Arc<Mutex<Vec<(ChatCommand, Option<String>)>>>,
-    asked: Arc<Mutex<Vec<(Vec<String>, Vec<String>)>>>,
+    sent: Arc<Mutex<Given>>,
+    asked: Arc<Mutex<Questions>>,
     updates: Arc<Mutex<Vec<ChatUpdate>>>,
 }
 
@@ -41,7 +47,7 @@ impl IdProbe {
     fn bodies(&self) -> Vec<String> {
         self.sent.lock().unwrap().iter().filter_map(|(c, _)| if let ChatCommand::Send { message, .. } = c { Some(message.body.clone()) } else { None }).collect()
     }
-    fn asked(&self) -> Vec<(Vec<String>, Vec<String>)> {
+    fn asked(&self) -> Questions {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -315,7 +321,7 @@ fn ext_414_closing_while_waiting_keeps_the_entry_and_the_next_start_asks_and_sto
     again.poll();
     assert!(waits(&again) && again.composer.text(the_box()).is_empty(), "{:?}", again.messages);
     again.tick_unconfirmed();
-    assert_eq!(probe.asked()[0].0, [id.clone()]);
+    assert_eq!(probe.asked()[0].0, std::slice::from_ref(&id));
     answer(&mut again, &probe, std::slice::from_ref(&id), StoredAnswer::Stored(vec![id.clone()]));
     assert!(again.messages.is_empty() && again.checking_lines(&the_box()).is_empty() && file_bytes(&dir).is_none());
 }
