@@ -145,7 +145,7 @@ fn ext_118_a_held_backlog_of_1000_proposals_is_handed_over_at_once_after_allow_a
     assert!(v.rescan().is_empty(), "the vault's index was kept in step: the writes are no outside change (DATA-002)");
 }
 
-// spec: EXT-118, DATA-002
+// spec: EXT-118, DATA-002, DEV-055
 #[test]
 fn ext_118_the_ui_thread_takes_the_finished_outcomes_and_keeps_the_vault_index_in_step() {
     let (mut v, dir) = vault("index");
@@ -557,7 +557,8 @@ fn data_034_the_writer_refuses_a_note_whose_text_failed_to_read_and_writes_it_wh
     propose.propose(&params_with_file(1)).unwrap();
     let (out, _) = frames(&propose, &mut v);
     assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
-    assert!(ledger.entries().is_empty());
+    // the note is written: its entry goes, also though the same proposal was refused earlier in the run (EXT-289 (b))
+    assert_eq!(ledger.entries().len(), 0, "the written note leaves the ledger");
 }
 
 /// A source of files during whose download another program saves a note: the file and the text it gets.

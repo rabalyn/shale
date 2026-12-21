@@ -227,3 +227,29 @@ fn dev_083_the_report_is_written_to_the_result_file_also_after_a_failure() {
     assert_eq!(json["steps"][1]["ok"], false);
     assert_eq!(json["steps"][0]["index"], 1);
 }
+
+// spec: DEV-080
+#[test]
+fn dev_080_a_window_that_runs_a_script_asks_for_the_next_frame_until_no_step_is_left() {
+    // a normal window with `--keys` (no picture) is drawn only when something asks for a frame: without the request it stays at the first frames, and a
+    // script that starts at frame 30 never starts (the scenarios of the fence, DATA-029, CRASH-007)
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let mut w = W::new("repaint");
+    // how often the hook of the window asks for a frame, counted by the context's own callback
+    let asked = |w: &mut W| {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let ctx = eframe::egui::Context::default();
+        let seen = hits.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        eframe::App::raw_input_hook(&mut w.app, &ctx, &mut eframe::egui::RawInput::default());
+        hits.load(Ordering::SeqCst)
+    };
+    w.load("key:Tab|text:x");
+    let with_steps = asked(&mut w);
+    w.app.script.steps.clear();
+    let without = asked(&mut w);
+    assert!(with_steps > without, "a step is left: the next frame is asked for ({with_steps} against {without} with no step left)");
+}

@@ -346,3 +346,40 @@ fn frg_230_a_pull_request_has_the_sha_of_its_head_and_a_hostile_one_is_none() {
     // an issue has none
     assert!(b.list(ForgeItemKind::Issue, 1).answer.items.iter().all(|i| i.head_sha.is_none()));
 }
+
+// spec: FRG-115
+#[test]
+fn frg_115_two_labels_go_to_the_search_with_one_qualifier_for_or_and_one_each_for_and_and_one_label_stays_on_the_list_endpoint() {
+    let b = bench();
+    let hit =
+        |n: u32, labels: &[&str]| json!({"number": n, "title": format!("Issue {n}"), "state": "open", "labels": labels.iter().map(|l| json!({"name": l, "color": "d73a4a"})).collect::<Vec<_>>(), "user": {"login": "ada"}, "comments": 0});
+    let search = |q: &str| format!("/search/issues?q={}&per_page=30&page=1&sort=updated&order=desc", encode(q));
+    let any = search("repo:labowner/forge-lab is:issue is:open label:\"bug\",\"ui\"");
+    let all = search("repo:labowner/forge-lab is:issue is:open label:\"bug\" label:\"ui\"");
+    b.fake.server(|s| {
+        s.overrides.insert(any.clone(), json!({"total_count": 2, "items": [hit(1, &["bug"]), hit(2, &["ui"])]}).to_string());
+        s.overrides.insert(all.clone(), json!({"total_count": 1, "items": [hit(3, &["bug", "ui"])]}).to_string());
+    });
+    let ids = |join: ForgeLabelJoin| {
+        let mut p = list_params(ForgeItemKind::Issue, 1);
+        p.filter.labels = vec!["bug".into(), "ui".into()];
+        p.filter.label_join = join;
+        let Fetch::Fresh { value, .. } = Github.list(&b.cx(), &p, None).unwrap() else { panic!("fresh") };
+        value.answer.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(ForgeLabelJoin::Or), ["1", "2"], "an item with either label");
+    assert_eq!(ids(ForgeLabelJoin::And), ["3"], "an item with both labels");
+    assert_eq!(b.fake.requests(), [format!("GET {any}"), format!("GET {all}")]);
+    // a pull request list is always read through the search, one label too
+    let mut p = list_params(ForgeItemKind::Pull, 1);
+    p.filter.labels = vec!["bug".into()];
+    let _ = Github.list(&b.cx(), &p, None);
+    assert!(b.fake.requests()[2].contains("label%3A%22bug%22"), "{:?}", b.fake.requests());
+    assert!(!b.fake.requests()[2].contains("%2C"), "one label has no join");
+    // one label of issues stays on the issues endpoint
+    let mut p = list_params(ForgeItemKind::Issue, 1);
+    p.filter.labels = vec!["bug".into()];
+    p.filter.label_join = ForgeLabelJoin::And;
+    let _ = Github.list(&b.cx(), &p, None);
+    assert_eq!(b.fake.requests()[3], "GET /repos/labowner/forge-lab/issues?state=open&per_page=30&page=1&sort=updated&direction=desc&labels=bug");
+}

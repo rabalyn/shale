@@ -38,7 +38,7 @@ fn frg_001_the_crate_depends_on_the_protocol_crate_the_sdk_and_external_crates_o
     assert!(fs::read_to_string(root().join("build.rs")).unwrap().contains("shale-source-forge.toml"));
 }
 
-// spec: FRG-002, FRG-003, FRG-005, EXT-094, EXT-104
+// spec: FRG-007, FRG-201, FRG-002, FRG-003, FRG-005, EXT-094, EXT-104
 #[test]
 fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_credential_and_the_fields_of_an_account() {
     let m = manifest();

@@ -52,6 +52,39 @@ const DETAIL_MIN_W: f32 = 280.0;
 /// Below this width of the view the panes scroll sideways.
 const PANES_MIN_W: f32 = FOLDERS_MIN_W + LIST_MIN_W + DETAIL_MIN_W;
 
+/// A line of the head of the open message: the label and its text; nothing for an empty text.
+fn head_line(ui: &mut Ui, label: &str, text: &str) {
+    if !text.trim().is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(muted(format!("{label}:")));
+            ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).selectable(true));
+        });
+    }
+}
+
+/// A line of addresses of the head: each takes the colour of its person, matched by address, with a dot before the name (PPL-015).
+fn people_line(ui: &mut Ui, label: &str, text: &str) {
+    use crate::people::colour::{paint, views};
+    let list = views::addresses(text);
+    if list.iter().all(|a| a.colour.is_none()) {
+        return head_line(ui, label, text);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(muted(format!("{label}:")));
+        for (n, a) in list.iter().enumerate() {
+            if n > 0 {
+                ui.label(muted(",".to_string()));
+            }
+            if let Some(s) = views::surface(&a.colour) {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                paint::dot(ui.painter(), r.center(), 4.0, s);
+            }
+            let colour = views::text(&a.colour).unwrap_or(theme::palette().text);
+            ui.add(egui::Label::new(RichText::new(&a.shown).color(colour)).selectable(true));
+        }
+    });
+}
+
 impl MailView {
     /// Draw the view into the free space of `ui`. `modal_open`: a dialog has the keyboard.
     pub fn show(&mut self, ui: &mut Ui, cfg: &Config, keys: &mut Keymap, modal_open: bool) -> Vec<MailAction> {
@@ -914,23 +947,15 @@ impl MailView {
             }
             ui.label(RichText::new(if msg.subject.trim().is_empty() { "(no subject)" } else { msg.subject.as_str() }).size(crate::fonts::px(19.0)).color(theme::palette().text_strong));
             ui.add_space(4.0);
-            let line = |ui: &mut Ui, k: &str, v: &str| {
-                if !v.trim().is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(muted(format!("{k}:")));
-                        ui.add(egui::Label::new(RichText::new(v).color(theme::palette().text)).selectable(true));
-                    });
-                }
-            };
             let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
                 Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
                 _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
             };
-            line(ui, "From", &from);
-            line(ui, "To", &to);
-            line(ui, "Cc", &cc);
-            line(ui, "Date", &date);
-            line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
+            people_line(ui, "From", &from);
+            people_line(ui, "To", &to);
+            people_line(ui, "Cc", &cc);
+            head_line(ui, "Date", &date);
+            head_line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 let can = msg.state == STATE_FULL;
@@ -1384,12 +1409,32 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
         rects.push((format!("mail:flag-mark:{i}"), Rect::from_min_size(Pos2::new(x - 2.0, y), Vec2::new(11.0, 12.0))));
     }
     p.galley(Pos2::new(date_x, rect.min.y + 7.0), date_g, Color32::WHITE);
-    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(if unread { theme::palette().text_strong } else { theme::palette().text }));
+    // the person of the sender, matched by address (PPL-015): a dot before the name, and the name in the colour of the person; the row of
+    // the cursor keeps the text colour of every row, so that the name reads on its accent fill (CFG-082)
+    let who = crate::people::colour::views::of_first_address(&m.from);
+    let who_dot = crate::people::colour::views::surface(&who);
+    let who_text = if cursor { None } else { crate::people::colour::views::text(&who) };
+    let name_x = if who_dot.is_some() { x0 + 11.0 } else { x0 };
+    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(who_text.unwrap_or(if unread { theme::palette().text_strong } else { theme::palette().text })));
     let from_clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, rect.min.y), Pos2::new(date_x - 8.0, rect.max.y)));
-    from_clip.galley(Pos2::new(x0, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
+    if let Some(s) = who_dot {
+        let at = Pos2::new(x0 + 3.5, rect.min.y + 14.0);
+        let dim_surface = |c: Color32| c.gamma_multiply(dim);
+        crate::people::colour::paint::dot(
+            &from_clip,
+            at,
+            3.5,
+            match s {
+                crate::people::colour::Surface::One(c) => crate::people::colour::Surface::One(dim_surface(c)),
+                crate::people::colour::Surface::Split { left, right } => crate::people::colour::Surface::Split { left: dim_surface(left), right: dim_surface(right) },
+            },
+        );
+        rects.push((format!("mail:sender-dot:{i}"), Rect::from_center_size(at, Vec2::splat(8.0))));
+    }
+    from_clip.galley(Pos2::new(name_x, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
     if unread {
         // bold: the same text once more, a little to the right (the fonts have no bold face)
-        from_clip.galley(Pos2::new(x0 + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
+        from_clip.galley(Pos2::new(name_x + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
     }
     let mut subject = if m.subject.trim().is_empty() { "(no subject)".to_string() } else { m.subject.clone() };
     if folder_prefix {

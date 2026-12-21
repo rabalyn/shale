@@ -563,10 +563,15 @@ pub fn note_text(bytes: Vec<u8>) -> Result<String, String> {
 }
 
 /// The text of the bytes of a note file from disk, for the count of what goes along with it (MAIL-127, #1486): as [`note_text`], and when that fails UTF-16 with or without a byte order mark
-/// as the text tab reads it. Only the count reads this text; the bytes that go out are never changed.
+/// as the text tab reads it (its lines ended by `\n`). Only the count reads this text; the bytes that go out are never changed.
 pub fn note_text_for_count(bytes: &[u8]) -> Result<String, String> {
-    note_text(bytes.to_vec()).or_else(|why| match crate::encoding::Charset::detect(bytes) {
-        Some(crate::encoding::Charset::Utf16Le | crate::encoding::Charset::Utf16Be) => crate::text_view::edit::TextDoc::parse(bytes, None).map(|d| d.text),
+    use crate::encoding::Charset;
+    note_text(bytes.to_vec()).or_else(|why| match Charset::detect(bytes) {
+        Some(set @ (Charset::Utf16Le | Charset::Utf16Be)) => {
+            let le = set == Charset::Utf16Le;
+            let mark: &[u8] = if le { &[0xff, 0xfe] } else { &[0xfe, 0xff] };
+            Charset::decode_utf16(bytes.strip_prefix(mark).unwrap_or(bytes), le).map(|t| t.replace("\r\n", "\n").replace('\r', "\n")).ok_or(why)
+        }
         _ => Err(why),
     })
 }

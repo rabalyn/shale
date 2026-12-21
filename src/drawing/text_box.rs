@@ -17,11 +17,14 @@ pub(super) struct BoxEdit {
     pub(super) size: Option<(f64, f64)>,
 }
 
-/// The size the text `text` makes in the element `id`, measured as closing the box does; `None` when the element is not there.
+/// The size the text `text` makes in the element `id`, measured as closing the box does; `None` when the element is not there. The label of a
+/// shape wraps at the width of the shape, as the labels are laid out every frame (`sync_labels`), so what is written is what the closed box shows.
 pub(super) fn measure_box(ctx: &egui::Context, elements: &[Element], id: &str, text: &str) -> Option<(f64, f64)> {
     let mut e = elements.iter().find(|e| e.id == id)?.clone();
     e.text = Some(text.to_string());
-    let size = ctx.fonts_mut(|f| f.layout_job(text_job(&e, 1.0, Color32::WHITE, None))).size();
+    let shape = container_of(&e).and_then(|c| elements.iter().find(|s| s.id == c && !s.is_deleted && is_labelable(s)));
+    let wrap = shape.filter(|s| is_shape(s)).map(|s| (s.bounds().width() - 16.0).max(20.0));
+    let size = ctx.fonts_mut(|f| f.layout_job(text_job(&e, 1.0, Color32::WHITE, wrap))).size();
     Some((size.x as f64, size.y as f64))
 }
 

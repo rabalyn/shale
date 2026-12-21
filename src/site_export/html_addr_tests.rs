@@ -291,15 +291,17 @@ fn site_107_the_one_list_of_the_attributes_that_hold_an_address_is_lower_case_an
 #[test]
 fn site_107_a_title_or_a_property_shows_no_tag_with_an_address_that_is_not_a_web_address() {
     for (typed, shown) in [
-        ("The <a href=\"Private/Plan.md\">plan</a> of it", "The plan</a> of it"),
+        ("The <a href=\"Private/Plan.md\">plan</a> of it", "The plan of it"),
         ("<a href=\"https://example.org/a\">web</a>", "<a href=\"https://example.org/a\">web</a>"),
         ("<span title=\"colour\" style=\"color: red\">red</span>", "<span title=\"colour\" style=\"color: red\">red</span>"),
         ("a <b>bold</b> b < c", "a <b>bold</b> b < c"),
         ("x <img src=Private/p.png> y", "x  y"),
         ("see <file:///home/anna/Plan.md> here", "see  here"),
         ("see <https://example.org> here", "see <https://example.org> here"),
-        ("<iframe srcdoc=\"x\">t</iframe>", "t</iframe>"),
-        ("<p style=\"background: url(a.png)\">t</p>", "t</p>"),
+        ("<iframe srcdoc=\"x\">t</iframe>", "t"),
+        ("<p style=\"background: url(a.png)\">t</p>", "t"),
+        // (an end tag goes only with a start tag that went before it)
+        ("a </a> b <a href=\"x.md\">c</a></a>", "a </a> b c</a>"),
     ] {
         assert_eq!(without_address_tags(typed), shown, "{typed}");
     }

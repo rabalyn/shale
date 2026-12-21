@@ -8,7 +8,7 @@
 
 mod rs_scan;
 
-use rs_scan::production_sources;
+use rs_scan::{functions, production_sources, top_level_modules};
 use std::path::PathBuf;
 
 /// The files that may write `modal`: the gate, and `modals()`, which takes the dialog out of the field to draw it.
@@ -48,5 +48,8 @@ fn data_036_the_gate_files_are_where_the_list_says() {
     }
     let sources = production_sources(&root(), "src");
     let gate = sources.iter().find(|s| s.rel == "src/app/dialog_text.rs").expect("the gate is production code");
-    assert!(gate.code.contains("fn open_modal"), "the gate has a function `open_modal`");
+    let open = functions(&gate.code).into_iter().find(|f| f.name == "open_modal" && f.code_lines > 0).expect("the gate has a function `open_modal` with a body");
+    assert!(open.signature.starts_with("(&mutself,next:Modal"), "`open_modal` (src/app/dialog_text.rs:{}) takes the app and the dialog: {}", open.line, open.signature);
+    let modules = top_level_modules(&root());
+    assert!(["app", "panels"].iter().all(|m| modules.iter().any(|x| x == m)), "the modules of the gate are part of a normal build");
 }

@@ -218,7 +218,7 @@ fn values_out_of_range_are_brought_into_it() {
     assert_eq!((r.picture_days, r.picture_mb, r.mail_backups, r.broken_days), (Some(1), Some(100_000), Some(1), None));
 }
 
-// spec: USE-008, USE-017
+// spec: USE-008, USE-017, CRASH-003
 #[test]
 fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_histories_and_the_typst_templates() {
     let d = temp("confirm");
@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::all() {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::MERMAID_FONTS);
+        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::MERMAID_FONTS | CacheId::CRASH_REPORTS);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);

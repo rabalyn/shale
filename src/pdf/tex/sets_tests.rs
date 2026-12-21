@@ -661,7 +661,7 @@ fn data_032_a_settings_toml_that_another_program_saves_between_the_read_and_the_
     assert_eq!(load_settings(&dir).unwrap().author, format!("A{}", crate::vault::NOTE_TRIES - 1));
 }
 
-// spec: DATA-032, TEX-007
+// spec: TEX-035, DATA-032, TEX-007
 #[test]
 fn data_032_a_logo_file_that_appears_while_the_logo_is_written_goes_to_the_trash_and_the_logo_is_written() {
     use shale_fsio::fault::{self, Fault, Step};

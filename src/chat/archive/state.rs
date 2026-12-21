@@ -45,10 +45,48 @@ pub struct Request {
     pub what: What,
 }
 
-/// A request that waits for a timeline or for files.
+/// A request that waits for a timeline, for files, or for the lock on the vault's files (CHAT-580).
 pub struct Pending {
+    /// its own for as long as the program runs: what the question of a close knows it by (DATA-037), and the order of the clicks
+    pub id: u64,
     pub req: Request,
     pub since: Instant,
+    /// the vault of the click (its canonical root): the save goes into that one and into no other (CHAT-581)
+    pub root: PathBuf,
+    /// what the request needs, once [`prepare`] said Ready: from then on it waits only for the lock and is written when it is free
+    pub ready: Option<Prepared>,
+    /// why it could be written neither into the vault nor into the recovery folder while the window was asked to close: the question of the close lists it with these words
+    /// and only "Try again" tries it again (CHAT-581)
+    pub stuck: Option<String>,
+}
+
+impl Pending {
+    /// A request just clicked, in the vault with this root.
+    pub fn new(req: Request, since: Instant, root: PathBuf) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), req, since, root, ready: None, stuck: None }
+    }
+
+    /// What the line above the timeline says: how many messages, and what the save waits for.
+    pub fn line(&self) -> String {
+        match (&self.ready, &self.req.what) {
+            (Some(p), _) => {
+                let n = p.events.len();
+                format!("Saving {n} {} waits for the sync to finish", if n == 1 { "message" } else { "messages" })
+            }
+            (None, What::Thread { .. }) => "Saving the thread waits for its messages".to_string(),
+            (None, _) => "Saving the messages waits for their files".to_string(),
+        }
+    }
+}
+
+/// The state of the vault and of the open buffers that a look at the notes is for: the vault's uid and generation, and the sum of the revisions of the buffers (OWN-029).
+pub type LookKey = (u64, u64, u64);
+
+/// A look at the notes that runs on a thread of its own (OWN-029): the state it is for, and its answer.
+pub struct Look {
+    pub key: LookKey,
+    pub rx: std::sync::mpsc::Receiver<Result<Vec<super::questions::Question>, String>>,
 }
 
 /// What goes on when the consent is given.
@@ -86,8 +124,8 @@ pub struct ArchiveState {
     pub questions: Vec<super::questions::Question>,
     pub questions_open: bool,
     pub questions_total: usize,
-    pub questions_key: Option<(u64, u64)>,
-    pub questions_seen: Option<((u64, u64), Instant)>,
+    pub questions_key: Option<LookKey>,
+    pub questions_seen: Option<(LookKey, Instant)>,
     pub questions_later: HashSet<(PathBuf, String)>,
     pub questions_show: bool,
     pub questions_told: bool,
@@ -96,6 +134,11 @@ pub struct ArchiveState {
     /// the questions of the last scan that wait for the person to stop typing, the time before a failed answer is tried again, and the answers that the person was told failed
     pub questions_ready: Vec<super::questions::Question>,
     pub answers_retry: Option<Instant>,
+    /// the state of the notes when the answers were tried last: a failed answer is tried again once for each change, or after a while
+    pub answers_key: Option<LookKey>,
+    /// the look at the notes that runs now (one at a time), and its result that waits for the lock on the vault's files; it is taken in only while its key is the state of now (OWN-029)
+    pub look: Option<Look>,
+    pub look_done: Option<(LookKey, Vec<super::questions::Question>)>,
     pub answers_told: HashSet<(PathBuf, String)>,
     /// the notes of a newer Shale that the person was told about: they are left as they are and said once (OWN-003)
     pub left_alone: HashSet<PathBuf>,
@@ -136,6 +179,12 @@ pub struct ArchiveState {
     pub room_dirs: HashMap<ChatRef, (Option<PathBuf>, Instant)>,
     /// what the archive asks of the sources to follow the server, and what they answered (CHAT-438)
     pub follow: super::follow::Follow,
+    /// why the last waiting save ended without being written: whoever waits for the saves (a leave, a close) takes it and stops (CHAT-581)
+    pub failed: Option<String>,
+    /// the saves that ended unwritten while the window was asked to close, in words: the question of the close lists them until it is answered (CHAT-581). `noting`: the run
+    /// of now is one of a close, so what ends is noted here
+    pub ended: Vec<String>,
+    pub noting: bool,
 }
 
 impl ArchiveState {
@@ -148,6 +197,95 @@ impl ArchiveState {
         }
         known.and_then(|(dir, _)| dir.clone())
     }
+}
+
+impl ArchiveState {
+    /// Cancel the waiting request at `index` (the button of its line): it is taken away, and so is the wish to copy the link of its message.
+    pub fn cancel(&mut self, index: usize) {
+        if index >= self.pending.len() {
+            return;
+        }
+        let p = self.pending.remove(index);
+        if let What::Range { from, to } = &p.req.what {
+            if from == to && self.link_after_save.as_ref() == Some(from) {
+                self.link_after_save = None;
+            }
+        }
+    }
+
+    /// Forget what the archive knows of the vault that is left (VAULT-037, CHAT-581): the questions about deleted messages and their answers, the look that runs, the line of the
+    /// last save, the links, the archive folders of the rooms, what the menus wanted, the search in the notes and the notes of a newer Shale that were told about. What is
+    /// not kept loses nothing: a question that was not answered is read from the notes again when the vault is opened (the note holds it, not the state), an answer that
+    /// waited (Keep or Delete) was not done, so the text stays where it is and the question is asked again, and the person is told so by the window that drops it. The
+    /// waiting saves are not forgotten here: the window writes or rescues them first (`ShaleApp::archive_drop_vault`), and they are taken out so that none goes into the next vault.
+    pub fn drop_vault(&mut self) {
+        self.pending.clear();
+        self.questions = vec![];
+        self.questions_open = false;
+        self.questions_total = 0;
+        self.questions_key = None;
+        self.questions_seen = None;
+        self.questions_later.clear();
+        self.questions_show = false;
+        self.questions_told = false;
+        self.questions_damaged_told = false;
+        self.questions_ready = vec![];
+        self.answers = vec![];
+        self.answers_retry = None;
+        self.answers_key = None;
+        self.answers_told.clear();
+        self.look = None;
+        self.look_done = None;
+        self.left_alone.clear();
+        self.saved = None;
+        self.links.clear();
+        self.want_link = None;
+        self.link_after_save = None;
+        self.want_dir = None;
+        self.room_dirs.clear();
+        self.note_hits = vec![];
+        self.note_query = None;
+        self.failed = None;
+        self.ended = vec![];
+        // a question for the consent that carries a save goes with the vault: the save was asked for in this one
+        if self.prompt.as_ref().is_some_and(|p| matches!(p.then, Some(Then::Save(_)))) {
+            self.prompt = None;
+        }
+    }
+
+    /// Take in what the look sent, when it has. A look that panicked is logged and counts as done for its state, so that it is not made again and again, and the
+    /// request from the settings does not stay for ever (OWN-029).
+    pub fn poll_look(&mut self) {
+        let Some(l) = &self.look else { return };
+        let outcome = match l.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("the look at the notes stopped".to_string()),
+        };
+        let key = l.key;
+        self.look = None;
+        match outcome {
+            Ok(questions) => self.look_done = Some((key, questions)),
+            Err(why) => {
+                tracing::warn!("the look at the notes for text below deleted messages failed: {why}");
+                self.questions_key = Some(key);
+                self.questions_show = false;
+            }
+        }
+    }
+}
+
+/// Put the newest loaded version of each event in place of the one that was prepared, so that an edit or a deletion that came while the save waited counts (CHAT-580).
+/// An event that is not loaded any more stays as it was; the ids of those are returned, the server is asked about them.
+pub fn refresh_events(events: &mut [EventItem], loaded: &[EventItem]) -> Vec<String> {
+    let mut unloaded = vec![];
+    for e in events.iter_mut() {
+        match loaded.iter().find(|l| l.event_id == e.event_id) {
+            Some(newest) => *e = newest.clone(),
+            None => unloaded.push(e.event_id.clone()),
+        }
+    }
+    unloaded
 }
 
 /// What a request needs to be written.
@@ -217,7 +355,7 @@ pub fn selected_ids(st: &ChatState, chat: &ChatRef) -> HashSet<String> {
 
 /// Turn a request into what a save needs: the events, and the files of their attachments. The
 /// timeline of a thread is opened when it is not, and a file is asked for once; `Wait` says they are
-/// on their way. `give_up`: do not wait for files any longer (those that are not here are told).
+/// on their way. `give_up`: do not wait any longer: the files that are not here are told, and a thread that is not loaded fails.
 pub fn prepare(st: &mut ChatState, req: &Request, give_up: bool) -> Step {
     let chat = &req.chat;
     let (events, scope, thread_root, every_file): (Vec<EventItem>, Scope, Option<String>, bool) = match &req.what {
@@ -225,11 +363,9 @@ pub fn prepare(st: &mut ChatState, req: &Request, give_up: bool) -> Step {
             st.open_thread(&chat.account, &chat.room, root);
             let id = TimelineId::thread(&chat.room, root);
             let Some(tl) = st.account(&chat.account).and_then(|a| a.timelines.get(&id)) else { return Step::Fail("This account is not here any more.".into()) };
-            if !tl.loaded {
-                return Step::Wait;
-            }
-            if tl.pagination == Pagination::Loading {
-                return Step::Wait;
+            if !tl.loaded || tl.pagination == Pagination::Loading {
+                // a thread that does not come is not waited for for ever (CHAT-403)
+                return if give_up { Step::Fail("The thread did not load in time, so nothing was saved.".into()) } else { Step::Wait };
             }
             (events_of(&tl.items).into_iter().cloned().collect(), Scope::Thread, Some(root.clone()), false)
         }
@@ -395,6 +531,89 @@ mod tests {
         }
         let gone = ChatRef { account: "nobody".into(), room: DEV.into() };
         assert!(matches!(prepare(&mut st, &req(&gone, What::Thread { root: "$r".into() }), false), Step::Fail(_)));
+    }
+
+    // spec: CHAT-580
+    #[test]
+    fn chat_580_a_request_is_written_with_the_newest_version_of_each_event_and_the_unloaded_are_named() {
+        use crate::chat::Content;
+        let (st, _s, chat) = loaded();
+        let all = loaded_events(&st, &chat);
+        let at: Vec<usize> = all.iter().enumerate().filter(|(_, e)| matches!(e.content, Content::Message(_))).map(|(i, _)| i).take(3).collect();
+        let mut prepared: Vec<EventItem> = at.iter().map(|i| all[*i].clone()).collect();
+        // meanwhile the second message was edited and the third is not loaded any more
+        let mut newest = all.clone();
+        if let Content::Message(m) = &mut newest[at[1]].content {
+            m.body = "edited meanwhile".into();
+        }
+        newest.remove(at[2]);
+        let unloaded = refresh_events(&mut prepared, &newest);
+        // the break: take out `*e = newest.clone()` in `refresh_events` and the edit that came while the save waited is lost
+        assert!(matches!(&prepared[1].content, Content::Message(m) if m.body == "edited meanwhile"));
+        // the break: take out `unloaded.push(..)` in `refresh_events` and the server is not asked about the message that is gone
+        assert_eq!(unloaded, vec![all[at[2]].event_id.clone()]);
+        assert_eq!(prepared[2].event_id, all[at[2]].event_id, "kept as it was");
+        assert_eq!(prepared[0].event_id, all[at[0]].event_id);
+    }
+
+    // spec: CHAT-403, CHAT-580
+    #[test]
+    fn chat_403_a_thread_that_does_not_come_in_time_fails_with_words() {
+        let (mut st, _s, chat) = loaded();
+        let r = req(&chat, What::Thread { root: THREAD_ROOT.into() });
+        assert!(matches!(prepare(&mut st, &r, false), Step::Wait));
+        // the break: return `Step::Wait` also when `give_up` in the thread branch of `prepare` and a thread that never comes waits for ever
+        assert!(matches!(prepare(&mut st, &r, true), Step::Fail(m) if m.contains("did not load in time")));
+    }
+
+    // spec: CHAT-580
+    #[test]
+    fn chat_580_cancel_takes_the_request_and_its_wish_for_the_link_away_and_the_line_says_what_it_waits_for() {
+        let (_st, _s, chat) = loaded();
+        let one = |id: &str| req(&chat, What::Range { from: id.into(), to: id.into() });
+        let mut arch = ArchiveState::default();
+        arch.pending.push(Pending::new(one("$a"), Instant::now(), PathBuf::from("v")));
+        arch.pending.push(Pending::new(one("$b"), Instant::now(), PathBuf::from("v")));
+        arch.link_after_save = Some("$a".into());
+        assert!(arch.pending[0].line().contains("waits for their files"), "{}", arch.pending[0].line());
+        arch.cancel(1);
+        assert!(arch.pending.len() == 1 && arch.link_after_save.is_some(), "the wish of another request stays");
+        arch.cancel(0);
+        // the break: take out the `link_after_save = None` of `cancel` and the link of a save that never happened is copied by a later one
+        assert!(arch.pending.is_empty() && arch.link_after_save.is_none());
+        arch.cancel(7);
+        let mut p = Pending::new(req(&chat, What::Thread { root: "$r".into() }), Instant::now(), PathBuf::from("v"));
+        assert!(p.line().contains("thread"));
+        p.ready = Some(Prepared { events: vec![crate::chat::archive::render::tests::demo_event("Release plan")], scope: Scope::Messages, thread_root: None, files: HashMap::new(), problems: vec![] });
+        assert_eq!(p.line(), "Saving 1 message waits for the sync to finish");
+    }
+
+    // spec: CHAT-581
+    #[test]
+    fn chat_581_dropping_the_vault_forgets_what_the_archive_knew_of_it_and_the_selection_of_rooms_stays() {
+        let (_st, _s, chat) = loaded();
+        let mut a = ArchiveState::default();
+        a.pending.push(Pending::new(req(&chat, What::Range { from: "$a".into(), to: "$a".into() }), Instant::now(), PathBuf::from("v")));
+        a.questions_open = true;
+        a.questions_total = 3;
+        a.questions_key = Some((1, 2, 3));
+        a.questions_show = true;
+        a.answers_key = Some((1, 2, 3));
+        a.saved = Some((PathBuf::from("n.md"), "Saved".into()));
+        a.links.insert("$a".into(), "Note#^m-a".into());
+        a.link_after_save = Some("$a".into());
+        a.left_alone.insert(PathBuf::from("x.md"));
+        a.note_query = Some((chat.clone(), "q".into()));
+        a.failed = Some("no".into());
+        a.ended = vec!["no".into()];
+        a.selection.insert(chat.clone(), Select { from: "$a".into(), to: None });
+        a.prompt = Some(Prompt { account: chat.account.clone(), typed: String::new(), then: Some(Then::Save(req(&chat, What::Range { from: "$a".into(), to: "$a".into() }))) });
+        a.drop_vault();
+        // the break: take out `self.questions_key = None` in `drop_vault` and the new vault is not looked at, its notes count as looked at
+        assert!(a.pending.is_empty() && !a.questions_open && a.questions_total == 0 && a.questions_key.is_none() && !a.questions_show && a.answers_key.is_none());
+        assert!(a.saved.is_none() && a.links.is_empty() && a.link_after_save.is_none() && a.left_alone.is_empty() && a.note_query.is_none());
+        assert!(a.failed.is_none() && a.ended.is_empty() && a.prompt.is_none());
+        assert!(a.selection.contains_key(&chat), "a selection belongs to a room, not to the vault");
     }
 
     // spec: CHAT-511

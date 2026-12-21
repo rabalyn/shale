@@ -84,13 +84,13 @@ fn confirm_text(act: &Act, diff: Option<(&[String], &[String])>) -> String {
         }
         Act::React { content, remove, comment, .. } => {
             let e = emoji(content);
-            let key = match (*remove, comment.is_some()) {
-                (false, false) => "forge-confirm-react",
-                (true, false) => "forge-confirm-unreact",
-                (false, true) => "forge-confirm-react-comment",
-                (true, true) => "forge-confirm-unreact-comment",
-            };
-            tr_args(key, &[("target", t.as_str()), ("emoji", e.as_str())])
+            let args = [("target", t.as_str()), ("emoji", e.as_str())];
+            match (*remove, comment.is_some()) {
+                (false, false) => tr_args("forge-confirm-react", &args),
+                (true, false) => tr_args("forge-confirm-unreact", &args),
+                (false, true) => tr_args("forge-confirm-react-comment", &args),
+                (true, true) => tr_args("forge-confirm-unreact-comment", &args),
+            }
         }
         other => describe(other),
     }
@@ -134,7 +134,7 @@ pub fn item_actions(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &Deta
     ui.horizontal_wrapped(|ui| {
         let open = matches!(state, ItemState::Open | ItemState::Draft);
         if open || state == ItemState::Closed {
-            let label = tr(if open { "forge-close-item" } else { "forge-reopen-item" });
+            let label = if open { tr("forge-close-item") } else { tr("forge-reopen-item") };
             let b = ui.button(label);
             st.rects.push(("forge:state".into(), b.rect));
             if b.clicked() {
@@ -211,11 +211,11 @@ pub fn new_buttons(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
         return;
     }
     let (form, label, name) = match r.kind {
-        ItemKind::Issue => (Form::NewIssue, "forge-new-issue", "forge:new-issue"),
-        ItemKind::Pull => (Form::NewPull, "forge-new-pull", "forge:new-pull"),
+        ItemKind::Issue => (Form::NewIssue, tr("forge-new-issue"), "forge:new-issue"),
+        ItemKind::Pull => (Form::NewPull, tr("forge-new-pull"), "forge:new-pull"),
         _ => return,
     };
-    let b = ui.button(tr(label));
+    let b = ui.button(label);
     st.rects.push((name.into(), b.rect));
     if b.clicked() {
         st.composer.new_open = Some((r.account.clone(), r.repo.clone(), form));
@@ -234,7 +234,7 @@ pub fn new_dialog(ui: &mut Ui, st: &mut ForgeState) {
         _ => Act::CreateIssue { repo: repo.clone(), title: String::new(), body: String::new(), labels: Vec::new() },
     };
     let Some(key) = st.composer.open(&account, template) else { return };
-    let title = tr(if form == Form::NewPull { "forge-new-pull" } else { "forge-new-issue" });
+    let title = if form == Form::NewPull { tr("forge-new-pull") } else { tr("forge-new-issue") };
     let ready = st.composer.store.ready();
     let mut intent = None;
     let rects = &mut st.rects;
@@ -286,7 +286,7 @@ pub(super) fn show_entry(ui: &mut Ui, e: &mut Entry, env: &Env, ready: &Result<(
             });
             None
         }
-        Phase::Unsure { why, lookup, found, .. } => unsure_block(ui, why, lookup.is_some(), found.as_ref(), word, rects),
+        Phase::Unsure { why, lookup, found, .. } => unsure_block(ui, why, lookup.is_some(), found.as_deref(), word, rects),
     };
     if let Some(n) = &e.notice {
         ui.label(RichText::new(n).color(pal.warn));
@@ -312,8 +312,9 @@ fn created_words(done: &Done) -> String {
     }
 }
 
-fn line_edit(ui: &mut Ui, text: &mut String, key: &str, word: &str, name: &str, hint: String, rects: &mut Rects) -> bool {
-    let r = ui.add(egui::TextEdit::singleline(text).id_salt((key, name)).hint_text(hint).desired_width(f32::INFINITY));
+/// A line of text as wide as `width` (`f32::INFINITY`: the rest of the row; in a row with more in it, what leaves room for the rest, or the box grows past the window).
+fn line_edit(ui: &mut Ui, text: &mut String, key: &str, (word, name): (&str, &str), hint: String, width: f32, rects: &mut Rects) -> bool {
+    let r = ui.add(egui::TextEdit::singleline(text).id_salt((key, name)).hint_text(hint).desired_width(width));
     rects.push((format!("forge:{word}:{name}"), r.rect));
     r.changed()
 }
@@ -323,23 +324,24 @@ fn fields(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bool {
     let (key, word) = (e.key.clone(), e.form.word());
     let mut changed = false;
     if matches!(e.form, Form::NewIssue | Form::NewPull) {
-        changed |= line_edit(ui, &mut e.fields.title, &key, word, "title", tr("forge-compose-title"), rects);
+        changed |= line_edit(ui, &mut e.fields.title, &key, (word, "title"), tr("forge-compose-title"), f32::INFINITY, rects);
     }
     if e.form == Form::NewPull {
         ui.horizontal(|ui| {
-            changed |= line_edit(ui, &mut e.fields.head, &key, word, "head", tr("forge-compose-head"), rects);
-            changed |= line_edit(ui, &mut e.fields.base, &key, word, "base", tr("forge-compose-base"), rects);
+            let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).max(40.0);
+            changed |= line_edit(ui, &mut e.fields.head, &key, (word, "head"), tr("forge-compose-head"), half, rects);
+            changed |= line_edit(ui, &mut e.fields.base, &key, (word, "base"), tr("forge-compose-base"), half, rects);
         });
         changed |= ui.checkbox(&mut e.fields.draft, tr("forge-compose-draft")).changed();
     }
     if e.form.has_text() {
-        let id = egui::Id::new((&key, "body"));
+        let id = egui::Id::unique((&key, "body"));
         let (resp, edited) = body_edit(ui, &mut e.fields.body, id);
         rects.push((format!("forge:{word}:body"), resp.rect));
         changed |= edited;
     }
     if e.form == Form::NewIssue {
-        changed |= line_edit(ui, &mut e.fields.labels, &key, word, "labels", tr("forge-compose-labels"), rects);
+        changed |= line_edit(ui, &mut e.fields.labels, &key, (word, "labels"), tr("forge-compose-labels"), f32::INFINITY, rects);
         changed |= label_chips(ui, &mut e.fields.labels, &env.labels, word, rects);
     }
     if e.form == Form::Labels {
@@ -379,9 +381,11 @@ fn labels_editor(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bo
             }
         }
     });
-    ui.horizontal(|ui| {
-        line_edit(ui, &mut e.fields.labels, &key, "labels", "name", tr("forge-compose-label-name"), rects);
+    // (right to left: the button first, the line takes what is left of the row)
+    let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let add = ui.button(tr("forge-add-label"));
+        line_edit(ui, &mut e.fields.labels, &key, ("labels", "name"), tr("forge-compose-label-name"), f32::INFINITY, rects);
         rects.push(("forge:labels:add".into(), add.rect));
         let name = e.fields.labels.trim().to_string();
         if add.clicked() && !name.is_empty() && name.chars().count() <= build::MAX_LABEL_NAME {
@@ -440,7 +444,7 @@ fn label_chips(ui: &mut Ui, typed: &mut String, known: &[String], word: &str, re
 fn body_edit(ui: &mut Ui, text: &mut String, id: egui::Id) -> (egui::Response, bool) {
     let by_keys = list_keys(ui, text, id);
     let out = egui::TextEdit::multiline(text).id(id).desired_rows(6).desired_width(f32::INFINITY).hint_text(tr("forge-compose-body")).lock_focus(true).show(ui);
-    (out.response.clone(), by_keys || out.response.changed())
+    (out.response.response.clone(), by_keys || out.response.response.changed())
 }
 
 /// Enter, Tab and Shift+Tab on lists as the note editor does them (`lists::take_key_edit`, the code of the capture window), one undo step each.
@@ -451,7 +455,7 @@ fn list_keys(ui: &Ui, text: &mut String, id: egui::Id) -> bool {
     }
     let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) else { return false };
     let Some(range) = state.cursor.char_range() else { return false };
-    let (a, b) = (crate::markdown::char_to_byte(text, range.primary.index), crate::markdown::char_to_byte(text, range.secondary.index));
+    let (a, b) = (crate::markdown::char_to_byte(text, range.primary.index.0), crate::markdown::char_to_byte(text, range.secondary.index.0));
     let Some((new, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, text, a.min(b)..a.max(b), |_, _| None)) else { return false };
     let mut undoer = state.undoer();
     undoer.add_undo(&(range, text.clone()));
@@ -532,7 +536,7 @@ fn preview_card(ui: &mut Ui, act: &Act, secret: Option<&str>, env: &Env, ready: 
             ui.label(RichText::new(tr_args("forge-secret-warning", &[("start", found)])).color(pal.warn));
         }
         ui.horizontal(|ui| {
-            let label = tr(if secret.is_some() { "forge-send-anyway" } else { "forge-send" });
+            let label = if secret.is_some() { tr("forge-send-anyway") } else { tr("forge-send") };
             let send = ui.add_enabled(ready.is_ok() && env.write, egui::Button::new(label));
             rects.push((format!("forge:{word}:send"), send.rect));
             if send.clicked() {

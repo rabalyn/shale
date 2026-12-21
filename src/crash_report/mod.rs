@@ -9,7 +9,9 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-pub use store::{default_dir, dismiss, is_inside, is_report_in, list, list_jobs, load, mark_unseen, previous_times, save_tab_copy, started_times, tab_copies_dir, unseen, write, write_job, write_unseen};
+pub use store::{default_dir, dismiss, is_inside, is_report_in, load, previous_times, save_tab_copy, started_times, tab_copies_dir, unseen, write_job, write_unseen};
+#[cfg(test)]
+pub use store::{list, list_jobs, mark_unseen, write};
 
 use std::path::Path;
 

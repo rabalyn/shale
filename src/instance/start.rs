@@ -248,10 +248,14 @@ pub const WAITING_LINE: &str = "shale: waiting for the old Shale to end";
 /// The words of the window when the old Shale has not ended. With a `pid` the holder is known for certain to be the old Shale; without it the words say only that a
 /// Shale still holds the notes, perhaps the old one, and name no process. After an update nothing crashed, and the words do not say so.
 pub fn still_running_text(old: Old, pid: Option<u32>) -> String {
-    let (known, maybe) = if old.is_update() { ("update-old-running", "update-old-running-maybe") } else { ("crash-old-running", "crash-old-running-maybe") };
-    match pid {
-        Some(pid) => format!("{} {}", tr(known), tr_args("crash-old-running-pid", &[("pid", &pid.to_string())])),
-        None => tr(maybe),
+    // (each key is a literal of its call, so the check of the keys sees it, LANG-002)
+    match (pid, old.is_update()) {
+        (Some(pid), update) => {
+            let known = if update { tr("update-old-running") } else { tr("crash-old-running") };
+            format!("{known} {}", tr_args("crash-old-running-pid", &[("pid", &pid.to_string())]))
+        }
+        (None, true) => tr("update-old-running-maybe"),
+        (None, false) => tr("crash-old-running-maybe"),
     }
 }
 
@@ -368,11 +372,15 @@ pub fn args_after_wait(args: impl IntoIterator<Item = OsString>) -> Vec<OsString
 }
 
 /// Replace this process by `program` with `args` (the same process id, the environment and the standard streams as they are). Only an error comes back: the program could
-/// not be started, and this process is as it was.
+/// not be started, and this process is as it was. The standard library sets SIGPIPE back to its default (end the process) in this process right before the exec, and a
+/// failed exec leaves it so: it is ignored again here, as Rust starts every program, so a later write to a closed pipe is an error and not the end of Shale.
 #[cfg(target_os = "linux")]
 pub fn exec_again(program: &Path, args: &[OsString]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    crate::program::relaunch_command(program).args(args).exec()
+    let error = crate::program::relaunch_command(program).args(args).exec();
+    // SAFETY: setting the action of one signal to "ignore" has no preconditions and installs no handler
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    error
 }
 
 /// The wait got the lock. On Linux Shale goes on as the same program, started again: winit allows **one event loop per process** (`EventLoop can't be recreated`), and

@@ -21,6 +21,8 @@ fn crash_006_the_next_start_shows_a_report_that_was_not_shown_until_it_is_dismis
     // what a start with a window does: the newest report that was not shown
     w.app.crash_notice = crash_report::unseen(&dir).pop();
     assert_eq!(w.app.crash_notice.as_deref(), Some(unshown.as_path()));
+    // (a notice is laid out unseen in the first frame it is shown, egui's sizing pass: the frame before the look)
+    w.hl.frame(&mut w.app, vec![]);
     let text = "Shale crashed last time, and the window that shows the reason could not open. The report is saved.";
     assert!(!w.hl.labels(&mut w.app, text).is_empty(), "the notice is drawn");
     let dismiss = w.hl.find_label(&mut w.app, "Dismiss");
@@ -109,6 +111,8 @@ fn crash_006_the_notice_of_a_crash_and_the_notice_of_the_recovery_folder_do_not_
     w.app.recovery.notice = vec![tmp.join("recovered")];
     let recovery = "Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.";
     let crash = "Shale crashed last time, and the window that shows the reason could not open. The report is saved.";
+    // (a notice is laid out unseen in the first frame it is shown, egui's sizing pass: the frame before the look)
+    w.hl.frame(&mut w.app, vec![]);
     let a = w.hl.labels(&mut w.app, recovery);
     let b = w.hl.labels(&mut w.app, crash);
     assert!(a.len() == 1 && b.len() == 1, "both notices are drawn: {a:?} {b:?}");
@@ -131,6 +135,8 @@ fn crash_009_the_notice_that_the_last_run_did_not_end_stays_until_it_is_closed_a
     w.app.unclean_notice = true;
     w.app.recovery.notice = vec![folder.join("recovered")];
     let text = "Shale did not end properly last time. No reason is known: the system may have ended it, for example because memory ran out.";
+    // (a notice is laid out unseen in the first frame it is shown, egui's sizing pass: the frame before the look)
+    w.hl.frame(&mut w.app, vec![]);
     assert!(!w.hl.labels(&mut w.app, text).is_empty(), "the notice is drawn");
     w.hl.frames(&mut w.app, 3);
     let area = |name: &str| w.hl.ctx().memory(|m| m.area_rect(crate::notice_stack::area_id(name))).unwrap_or_else(|| panic!("the notice {name} is drawn"));

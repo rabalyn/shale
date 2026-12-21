@@ -39,7 +39,7 @@ impl W {
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
         let mut w = W { app, root };
-        Headless::new().settle(&mut w.app);
+        Headless::new_held().settle(&mut w.app);
         w
     }
 

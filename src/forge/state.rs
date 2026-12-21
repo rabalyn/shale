@@ -53,10 +53,18 @@ pub struct ListData {
     pub items: Vec<Item>,
     pub next_page: Option<u32>,
     pub total: Option<u64>,
+    /// The list was narrowed by the add-on, not by the forge: a page may be short and the count is not exact.
+    pub approximate: bool,
     /// The data was older than its time to live when it was served, and a refresh is on its way.
     pub stale: bool,
     /// Seconds since 1970 when the helper got it from the forge; 0: not known.
     pub fetched: i64,
+}
+
+/// Branches discovered so far for a repository.
+pub struct BranchData {
+    pub names: Vec<String>,
+    pub next_page: Option<u32>,
 }
 
 /// An item as it arrived, with the comments loaded so far.
@@ -98,6 +106,19 @@ impl ListUi {
         self.page.max(1)
     }
 
+    pub fn select_branch(&mut self, branch: Option<String>) {
+        if self.filter.branch == branch {
+            return;
+        }
+        self.filter.branch = branch;
+        self.page = 1;
+        self.cursor = 0;
+        self.sel = None;
+        self.scroll_to = Some(0.0);
+        self.open_cursor = false;
+        self.viewed = None;
+    }
+
     /// Whether showing item `id` in this tab is a new view (FRG-204): the first one, or another item than the one counted last. The window asks for the detail it shows in every
     /// frame, and two tabs side by side ask alternately, so only a change counts.
     pub fn counts_view(&mut self, id: &str) -> bool {
@@ -114,6 +135,7 @@ pub struct ForgeState {
     source: Option<Box<dyn ForgeSource>>,
     pub accounts: Vec<AccountRt>,
     pub lists: HashMap<ListKey, ListData>,
+    pub branches: HashMap<ForgeRef, BranchData>,
     pub details: HashMap<ItemKey, DetailData>,
     /// The state of the latest run of a repository, by account and repository (the red marker of the sidebar).
     pub ci: HashMap<(String, String), Ci>,
@@ -209,6 +231,7 @@ impl ForgeState {
             source: None,
             accounts: Vec::new(),
             lists: HashMap::new(),
+            branches: HashMap::new(),
             details: HashMap::new(),
             ci: HashMap::new(),
             book: CiBook::default(),
@@ -279,7 +302,7 @@ impl ForgeState {
 
     /// Whether a request is on its way: the window looks again soon, whether or not the source wakes it.
     pub fn waiting(&self) -> bool {
-        !self.asked.is_empty() || self.composer.waiting()
+        !self.asked.is_empty() || self.follow.waiting() || self.composer.waiting()
     }
 
     /// Hands a command of the composer (a write or a look) to the source. Without a source it is answered at once: a write was certainly not sent, a look did not work.
@@ -306,10 +329,9 @@ impl ForgeState {
         }
     }
 
-    /// The words that name the file of unsent texts and what went wrong with it.
-    fn drafts_trouble(&self, key: &str, why: &str) -> String {
-        let file = self.composer.store.path().map(|p| p.display().to_string()).unwrap_or_default();
-        crate::i18n::tr_args(key, &[("file", file.as_str()), ("why", why)])
+    /// The file of unsent texts, for the words that say what went wrong with it.
+    fn drafts_file(&self) -> String {
+        self.composer.store.path().map(|p| p.display().to_string()).unwrap_or_default()
     }
 
     /// The person removes an account: when it has unsent texts, they are told and the removal waits for the next press (FRG-010). The words to tell, when it waits. When the
@@ -321,20 +343,27 @@ impl ForgeState {
         let words = match self.composer.drafts_of(account) {
             Ok(0) => return None,
             Ok(n) => crate::i18n::tr_count("forge-remove-drafts", n),
-            Err(why) => self.drafts_trouble("forge-drafts-not-counted", &why),
+            Err(why) => crate::i18n::tr_args("forge-drafts-not-counted", &[("file", self.drafts_file().as_str()), ("why", why.as_str())]),
         };
         self.removal_told = Some(account.to_string());
         Some(words)
     }
 
-    /// The account is removed: its unsent texts go with it. When they cannot be removed the person is told (naming the file); they stay and the removal is tried again.
+    /// The person removed the account from the settings in memory. Its unsent texts are only noted: they go in [`ForgeState::settings_saved`], when the settings file holds the
+    /// settings without the account (FRG-010, CFG-096, #1551).
     pub fn account_removed(&mut self, account: &str) {
-        if let Err(why) = self.composer.drop_account(account) {
-            let words = self.drafts_trouble("forge-drafts-not-removed", &why);
-            self.messages.push(words);
-        }
+        self.composer.note_removal(account, self.now);
         self.posted.retain(|k, _| k.r.account != account);
         self.removal_told = None;
+    }
+
+    /// The settings file holds the settings now (`SaveOutcome::in_file`): the unsent texts of the removed accounts that the settings do not have (`has`) go. When they cannot be
+    /// removed the person is told (naming the file); they stay and the removal is tried again.
+    pub fn settings_saved(&mut self, has: impl Fn(&str) -> bool) {
+        for why in self.composer.settle_removals(has) {
+            let words = crate::i18n::tr_args("forge-drafts-not-removed", &[("file", self.drafts_file().as_str()), ("why", why.as_str())]);
+            self.messages.push(words);
+        }
     }
 
     /// Writes the drafts that wait (the window ends, FRG-187).
@@ -355,6 +384,7 @@ impl ForgeState {
         let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
         for id in &gone {
             self.lists.retain(|k, _| k.r.account != *id);
+            self.branches.retain(|r, _| r.account != *id);
             self.details.retain(|k, _| k.r.account != *id);
             self.ci.retain(|k, _| k.0 != *id);
             self.book.forget_account(id);
@@ -378,7 +408,7 @@ impl ForgeState {
     }
 
     /// Asks the source unless the same request is in flight or failed (a failed one is asked again by the person: Try again, Refresh).
-    fn ask(&mut self, cmd: ForgeCommand) {
+    pub(super) fn ask(&mut self, cmd: ForgeCommand) {
         let id = req_id(&cmd);
         if !self.failed.contains_key(&id) && self.asked.insert(id) {
             self.send(cmd);
@@ -454,7 +484,7 @@ impl ForgeState {
         }
         let state = self.book.state(&key).or(listed);
         if state.is_some_and(super::ci::is_live) {
-            let cmd = if self.book.from_runs(&key) { ForgeCommand::Runs { account: r.account.clone(), repo: r.repo.clone() } } else { key.command() };
+            let cmd = if self.book.is_from_runs(&key) { ForgeCommand::Runs { account: r.account.clone(), repo: r.repo.clone() } } else { key.command() };
             self.targets.push(cmd);
         }
         state
@@ -495,18 +525,23 @@ impl ForgeState {
 
     /// Asks again for a list (the refresh button); what is held stays on screen until the answer comes.
     pub fn refresh_list(&mut self, key: &ListKey) {
-        let cmd = ForgeCommand::List(key.clone());
-        self.failed.remove(&req_id(&cmd));
-        self.asked.remove(&req_id(&cmd));
-        self.ask(cmd);
+        self.retry(ForgeCommand::List(key.clone()));
     }
 
     /// Asks again for an item and its first comments.
     pub fn refresh_item(&mut self, key: &ItemKey) {
-        let cmd = ForgeCommand::Item(key.clone());
-        self.failed.remove(&req_id(&cmd));
-        self.asked.remove(&req_id(&cmd));
+        self.retry(ForgeCommand::Item(key.clone()));
+    }
+
+    pub(super) fn retry(&mut self, cmd: ForgeCommand) {
+        let id = req_id(&cmd);
+        self.failed.remove(&id);
+        self.asked.remove(&id);
         self.ask(cmd);
+    }
+
+    pub(super) fn pending(&self, cmd: &ForgeCommand) -> bool {
+        self.asked.contains(&req_id(cmd))
     }
 
     /// Asks for the next page of the comments of an item (FRG-136).
@@ -621,13 +656,14 @@ impl ForgeState {
                     a.repos = repos;
                 }
             }
-            ForgeUpdate::List { key, mut items, next_page, total, stale, fetched } => {
+            ForgeUpdate::Branches { account, repo, page, branches, next_page } => self.branches_arrived(account, repo, page, branches, next_page),
+            ForgeUpdate::List { key, mut items, next_page, total, approximate, stale, fetched } => {
                 let id = req_id(&ForgeCommand::List(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
                 self.polls.answered(&id, now);
                 items.iter_mut().for_each(clean_item);
-                put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
+                put_capped(&mut self.lists, key, ListData { items, next_page, total, approximate, stale, fetched }, MAX_KEPT);
             }
             ForgeUpdate::Item { key, mut detail, mut comments, next_page, stale, fetched } => {
                 self.arrived(&key, &comments);
@@ -697,6 +733,28 @@ impl ForgeState {
         }
     }
 
+    /// A page of a repository's branches arrived: page one replaces what is kept, a later page adds to it only when it is the page that was asked next.
+    fn branches_arrived(&mut self, account: String, repo: String, page: u32, mut branches: Vec<String>, next_page: Option<u32>) {
+        let id = req_id(&ForgeCommand::Branches { account: account.clone(), repo: repo.clone(), page });
+        self.asked.remove(&id);
+        self.failed.remove(&id);
+        if self.account(&account).is_none() {
+            return;
+        }
+        let r = ForgeRef { account, repo, kind: ItemKind::Commit };
+        let next_page = next_page.filter(|next| *next > page);
+        if page == 1 {
+            branches.sort_unstable();
+            branches.dedup();
+            put_capped(&mut self.branches, r, BranchData { names: branches, next_page }, MAX_KEPT);
+        } else if let Some(data) = self.branches.get_mut(&r).filter(|data| data.next_page == Some(page)) {
+            data.names.append(&mut branches);
+            data.names.sort_unstable();
+            data.names.dedup();
+            data.next_page = next_page;
+        }
+    }
+
     /// A comment the window posted or found: it is kept for the item until a page that arrives has it. False when it was kept already (or no room is left).
     fn post(&mut self, key: &ItemKey, mut c: Comment) -> bool {
         clean_comment(&mut c);
@@ -726,6 +784,10 @@ impl ForgeState {
     /// A write is done (or was found on the forge): the views show what the forge returned, and what they show of the item and its list is asked for again (FRG-185).
     fn applied(&mut self, a: Applied) {
         let Applied { account, act, done } = a;
+        // (the person removed the account: its draft is settled, and nothing of it is shown or asked for)
+        if self.composer.is_leaving(&account) {
+            return;
+        }
         let kind = match &act {
             Act::CreateIssue { .. } => ItemKind::Issue,
             Act::CreatePull { .. } => ItemKind::Pull,
@@ -796,6 +858,7 @@ impl ForgeState {
     fn fail(&mut self, what: Failed, why: String) {
         let cmd = match what {
             Failed::Repos(account) => ForgeCommand::Repos { account, page: 1 },
+            Failed::Branches { account, repo, page } => ForgeCommand::Branches { account, repo, page },
             Failed::List(key) => ForgeCommand::List(key),
             Failed::Item(key) => ForgeCommand::Item(key),
             Failed::Runs { account, repo } => {

@@ -180,7 +180,7 @@ fn frg_188_forge_act_answers_every_certain_refusal_as_a_typed_result_and_never_a
     w.finish();
 }
 
-// spec: FRG-114
+// spec: FRG-010, FRG-114
 #[test]
 fn frg_006_the_invoke_actions_set_the_account_check_it_and_forget_it() {
     let mut w = wire();

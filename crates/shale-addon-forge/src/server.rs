@@ -139,6 +139,7 @@ impl ForgeService {
         let e = &self.engine;
         Handled::Answer(match method {
             methods::INVOKE => self.invoke(net, params),
+            shale_source_protocol::FORGE_BRANCHES => typed(params, |p| e.branches(net, p)),
             FORGE_REPOS => typed(params, |p: ForgeReposParams| e.repos(net, p)),
             FORGE_LIST => typed(params, |p: ForgeListParams| e.list(net, p)),
             FORGE_ITEM => typed(params, |p: ForgeItemParams| e.item(net, p)),

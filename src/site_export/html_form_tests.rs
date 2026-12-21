@@ -22,7 +22,7 @@ fn short(piece: &Piece, tag: Option<&super::html_form::ImgAttrs>) -> Value {
 // spec: SITE-104
 #[test]
 fn site_104_a_piece_in_a_paragraph_is_the_markdown_it_always_was() {
-    let link = |text: &str, markdown| Piece::Link { dest: "/n/#h".into(), text: text.into(), markdown };
+    let link = |text: &str, markdown| Piece::Link { dest: "/n/#h".into(), text: text.into(), markdown, mark: String::new() };
     assert_eq!(link("a_b *c*", false).markdown(), "[a\\_b \\*c\\*](/n/#h)", "an alias of a wiki link is text");
     assert_eq!(link("a_b *c*", true).markdown(), "[a_b *c*](/n/#h)", "the label of a Markdown link is Markdown");
     let embed = |parts: &[&str]| Piece::Embed { alt: "Sea at dusk".into(), url: "/media/files/x.png".into(), parts: parts.iter().map(|p| p.to_string()).collect() };
@@ -38,7 +38,7 @@ fn site_104_a_piece_in_a_paragraph_is_the_markdown_it_always_was() {
 #[test]
 fn site_104_a_piece_in_an_html_block_is_one_shortcode_whose_argument_no_text_can_break() {
     let hostile = "\"}} >}} {{< shale-html \"x\" >}} `<script>alert(1)</script>` \\ & ' $";
-    let a = short(&Piece::Link { dest: "/n/".into(), text: hostile.into(), markdown: true }, None);
+    let a = short(&Piece::Link { dest: "/n/".into(), text: hostile.into(), markdown: true, mark: String::new() }, None);
     assert_eq!((a["k"].as_str(), a["dest"].as_str(), a["text"].as_str()), (Some("a"), Some("/n/"), Some(hostile)), "the label is plain text, whatever it was");
     let img = short(&Piece::Embed { alt: hostile.into(), url: "/media/files/x.png".into(), parts: vec!["width=300".into(), "player=video".into()] }, None);
     assert_eq!((img["k"].as_str(), img["alt"].as_str(), img["parts"].as_str(), img["dest"].as_str()), (Some("img"), Some(hostile), Some("width=300;player=video"), Some("/media/files/x.png")));
@@ -138,4 +138,14 @@ fn site_104_the_form_of_a_link_depends_on_where_it_stands() {
     assert_eq!(form("[[a]]", false), Form::Words);
     assert_eq!(form("[[q]]", false), Form::Markdown, "text between two inline tags of a paragraph");
     assert_eq!(form("<img src=\"u.png\">", true), Form::Markdown);
+}
+
+// spec: PPL-020, SITE-104
+#[test]
+fn ppl_020_the_mark_of_a_person_is_the_title_of_the_link_in_a_paragraph_and_in_an_html_block() {
+    let mark = "shale:person=#112233,#aabbcc;group=#445566,#ddeeff";
+    let link = |mark: &str| Piece::Link { dest: "/anna/".into(), text: "Anna".into(), markdown: false, mark: mark.into() };
+    assert_eq!(link(mark).markdown(), format!("[Anna](/anna/ \"{mark}\")"));
+    assert_eq!(short(&link(mark), None)["title"].as_str(), Some(mark), "the partial reads the same title");
+    assert!(short(&link(""), None).get("title").is_none());
 }

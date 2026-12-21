@@ -83,7 +83,16 @@ pub(crate) fn reaction_base(cx: &Cx, repo: &str, target: &ForgeTarget) -> Wrote<
 pub(crate) fn reaction_list(cx: &Cx, d: Dialect, base: &str) -> Result<Vec<Value>, ForgeError> {
     let (key, n) = d.per_page();
     let mut previous = None;
-    all_pages(|page| Ok(without_repeat(&mut previous, page_of(d, &cx.get(&format!("{base}/reactions?{key}={n}&page={page}"), None)?, page, |_| false)?)))
+    all_pages(|page| {
+        let reply = cx.get(&format!("{base}/reactions?{key}={n}&page={page}"), None)?;
+        // Gitea-family reaction handlers can encode an empty slice as JSON null.
+        let result = if d == Dialect::Gitea && reply.status == 200 && reply.body.trim_ascii() == b"null" {
+            Page { items: vec![], more: next_page(page, n, 0, reply.header("link"), None).is_some(), done: false }
+        } else {
+            page_of(d, &reply, page, |_| false)?
+        };
+        Ok(without_repeat(&mut previous, result))
+    })
 }
 
 /// The reactions of a list as the protocol has them: the eight kinds in their order, how many people gave each, and whether `login` is one of them.

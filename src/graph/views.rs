@@ -1277,7 +1277,7 @@ mod tests {
         }
     }
 
-    // spec: LINK-046, DATA-032
+    // spec: LINK-072, LINK-046, DATA-032
     #[test]
     fn data_032_a_file_deleted_at_the_moment_of_the_replace_is_made_anew_and_one_saved_at_every_try_is_an_error() {
         use crate::vault::race_tests::{saves, their_moments, Theirs};

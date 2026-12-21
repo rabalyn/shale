@@ -30,6 +30,9 @@ const BAR: &str = "|";
 const BAR_TAGS: [&str; 10] = ["table", "tr", "td", "th", "thead", "tbody", "tfoot", "caption", "colgroup", "col"];
 const ADDRESS: &str = "https://e.com/x";
 const ADDRESS_TAGS: [&str; 7] = ["iframe", "video", "audio", "embed", "source", "img", "object"];
+/// A `<details>` block with its tags alone on their lines (the position `multi`) is printed open with its title as a bold line, and
+/// with no `<summary>` the title is the browsers' word (EDIT-188): that paragraph is written on purpose.
+const DETAILS_TITLE: (&str, &str, &str) = ("multi", "details", crate::markdown::details::DEFAULT_SUMMARY);
 
 /// The positions: a tag in a block with text below it, in a line, in a quote, in a list item, over several lines, in a cell, in a
 /// heading, in a `div` in a quote, in a `div` in an item, in a numbered item over several lines, in two `div`, in a list item with a
@@ -103,6 +106,9 @@ fn problems(pos: &str, cases: &[(String, Vec<String>)], paragraphs: &[String]) -
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for para in paragraphs {
+        if (pos, para.as_str()) == (DETAILS_TITLE.0, DETAILS_TITLE.2) && cases.iter().any(|c| c.0 == DETAILS_TITLE.1) {
+            continue;
+        }
         let ids: Vec<usize> = words_in(para).into_iter().map(|(c, _)| c).collect();
         let tags: Vec<&str> = ids.iter().filter_map(|c| cases.get(*c)).map(|c| c.0.as_str()).collect();
         let text = if tags.iter().any(|t| ADDRESS_TAGS.contains(t)) { para.replace(ADDRESS, "") } else { para.clone() };

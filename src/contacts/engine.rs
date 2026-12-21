@@ -19,6 +19,9 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
+/// The bytes of a note, its text and its form, or nothing when the note is gone.
+type ReadNote = Option<(Vec<u8>, String, Option<crate::vault::NoteForm>)>;
+
 /// The most of an own note that is read: addresses are looked for in its text (as for a mail, `import::people`).
 const READ_BYTES: u64 = 256 * 1024;
 /// How deep below a folder of an address book its notes are read.
@@ -311,7 +314,7 @@ struct Read<'a> {
 
 /// The note at `path` as it is now: None when it is gone. A text that cannot be read as a note is an error that names the file. The form is taken from these bytes, at every
 /// read.
-fn read_note(path: &PathBuf) -> Result<Option<(Vec<u8>, String, Option<crate::vault::NoteForm>)>, String> {
+fn read_note(path: &PathBuf) -> Result<ReadNote, String> {
     match crate::fsutil::read(path) {
         Ok(bytes) => match crate::vault::decode_note(bytes.clone()) {
             Ok((text, form)) => Ok(Some((bytes, text, form))),

@@ -28,6 +28,8 @@ mod html_sweep_tests;
 #[cfg(test)]
 mod html_tests;
 #[cfg(test)]
+mod person_tests;
+#[cfg(test)]
 mod schema_check;
 #[cfg(test)]
 mod thesis_tests;
@@ -118,6 +120,63 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
         let c = rest.chars().next().expect("not at the end");
         out.push(c);
         i += c.len_utf8();
+    }
+    out
+}
+
+/// `line` with every wiki link `[[target…]]` (no embed, no link in a code span) whose target `colour` gives a colour for written as
+/// `<span style="color:#rrggbb">[[target…]]</span>`: the form the filter turns into a `Shale colour RRGGBB` character style (DOCX-004,
+/// DOCX-009, PPL-020). `colour` gives the lowercase `#rrggbb` that Shale computed, never a word of the note.
+fn people_in(line: &str, colour: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        if rest.starts_with('`') {
+            let run = rest.chars().take_while(|c| *c == '`').count();
+            let take = code_span_end(rest, run).unwrap_or(run);
+            out.push_str(&rest[..take]);
+            i += take;
+            continue;
+        }
+        if rest.starts_with("[[") && !line[..i].ends_with('!') {
+            if let Some((inner, _)) = rest[2..].split_once("]]") {
+                let at = inner.find(['#', '|', '\\']).unwrap_or(inner.len());
+                let end = i + 2 + inner.len() + 2;
+                if let Some(hex) = colour(inner[..at].trim()) {
+                    out.push_str(&format!("<span style=\"color:{hex}\">{}</span>", &line[i..end]));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let c = rest.chars().next().expect("not at the end");
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
+/// The text pandoc reads with the links to people coloured (PPL-019, PPL-020), see [`people_in`]; fenced code stays as it is.
+fn people_coloured(text: &str, colour: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut open: Option<crate::markdown::FenceMark> = None;
+    for line in text.split_inclusive('\n') {
+        match open {
+            Some(f) => {
+                if f.closes(line) {
+                    open = None;
+                }
+                out.push_str(line);
+            }
+            None => match crate::markdown::FenceMark::open(line) {
+                Some(f) => {
+                    open = Some(f);
+                    out.push_str(line);
+                }
+                None => out.push_str(&people_in(line, colour)),
+            },
+        }
     }
     out
 }
@@ -321,6 +380,8 @@ impl Job {
         // pandoc has no footnote in a footnote and makes a mark inside a definition an empty text: the inner text goes into the outer one (EDIT-318)
         let (prepared, nest_warnings) = crate::markdown::footnote_nest::rewrite_for_pandoc(&prepared, &rel_to_string(rel));
         warnings.extend(nest_warnings);
+        // a link to a person in the colour of the person on paper (PPL-019, PPL-020)
+        let prepared = people_coloured(&prepared, &|target| crate::people::colour::export::resolve_link(vault, target, Some(rel)).paper_hex());
         // the dialog's box says whether the table of contents is followed by a page break (DOCX-013)
         let look = PrintLook { toc_page_break: Some(toc && toc_break), ..PrintLook::of(text) };
         Job {

@@ -69,6 +69,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             open_checked(st, asks, &url);
         }
         comments(ui, st, key, &data, asks);
+        st.rects.push(("forge:detail-content".into(), ui.min_rect()));
         super::composer::comment_box(ui, st, key);
     });
 }
@@ -237,7 +238,7 @@ fn follow_button(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec
     match look {
         Look::Open(path) => asks.push(Ask::OpenNote(path)),
         Look::Follow { .. } => {
-            if let Some(cmd) = st.follow.click(key) {
+            if let Some(cmd) = st.follow.click(key, bang) {
                 st.send_cmd(cmd);
             }
         }

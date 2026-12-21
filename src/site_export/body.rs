@@ -24,6 +24,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+/// The edits of the links of a body (range and new text) and the ranges that are left as they are.
+type LinkEdits = (Vec<(Range<usize>, String)>, Vec<Range<usize>>);
+
 /// What a conversion reads: the vault, where the published notes live, and their page titles.
 pub struct Env<'a> {
     pub vault: &'a Vault,
@@ -292,6 +295,21 @@ pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
     }
 }
 
+/// The title of a link to a published person note (PPL-019, PPL-020): `shale:person=<light>,<dark>`, and `;group=<light>,<dark>`
+/// for a person with a group colour too, for the theme's partial `shale-link.html`, which turns it into the class `shale-person` and its custom
+/// properties. Only the hex forms Shale computes (`people::colour`) are written, never a word of the note; empty for a note with
+/// no colour. A link the export writes as plain text never gets here.
+fn person_title(note: &Path) -> String {
+    use crate::people::colour::{self, Shape};
+    let c = colour::of_path(note);
+    let (Some(light), Some(dark)) = (c.site_light_hex(), c.site_dark_hex()) else { return String::new() };
+    let group = match c.shape() {
+        Shape::Split { group, .. } => format!(";group={},{}", group.paper_hex(), group.site_dark_hex()),
+        _ => String::new(),
+    };
+    format!("shale:person={light},{dark}{group}")
+}
+
 /// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
 fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
@@ -306,11 +324,11 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             let dest = id.map_or(url.clone(), |id| format!("{url}#{}", encode_url(&id)));
             let title = env.titles.get(&note).cloned().unwrap_or_default();
             if note != from {
-                st.edges.insert((from.to_path_buf(), note));
+                st.edges.insert((from.to_path_buf(), note.clone()));
             }
             st.links += 1;
             let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
-            Piece::Link { dest, text, markdown }
+            Piece::Link { dest, text, markdown, mark: person_title(&note) }
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
             let player = match kind {
@@ -348,7 +366,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             } else {
                 l.alias.clone().unwrap_or(name)
             };
-            Piece::Link { dest: url, text, markdown }
+            Piece::Link { dest: url, text, markdown, mark: String::new() }
         }
         Target::Missing { name } => {
             st.plain += 1;
@@ -554,10 +572,15 @@ fn say_openers(st: &mut State, from: &Path, found: &[&html_raw::Problem], line_o
 
 /// The links of `body` as edits: a link in a paragraph is Markdown, one in an HTML block is HTML, of one in a tag or in the text of a
 /// `<script>` only the words stay (SITE-104). The ranges of the links are given back, so no `$` of them is changed.
-fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, math: &[Range<usize>], late: &mut Late) -> (Vec<(Range<usize>, String)>, Vec<Range<usize>>) {
+fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, math: &[Range<usize>], late: &mut Late) -> LinkEdits {
     let (mut edits, mut kept) = (Vec::new(), Vec::new());
     for l in markdown::find_links(body) {
         if math.iter().any(|m| overlaps(m, &l.range)) {
+            continue;
+        }
+        // a picture tag whose address `html_addr` wrote already (`<img src=pic.png>`, which is no link until its address is in quotes): it is done
+        if late.marks(&body[l.range.clone()]) {
+            kept.push(l.range);
             continue;
         }
         let tag = body[l.range.clone()].starts_with('<').then(|| &body[l.range.clone()]);

@@ -304,6 +304,9 @@ fn sync_146_the_ignore_editor_writes_nothing_while_another_job_has_the_lock_and_
     app.ignore_apply(vec![Act::AddOwn("*.tmp".into())], &v, &rules);
     assert_eq!(ignore::read_raw(&v).unwrap(), "# mine\n*.log\n*.tmp\n", "written once, when the lock is free");
     assert!(app.sync.ignore.new_rule.is_empty());
+    // the raw editor saves only over the text it was opened with (#1433): it is opened again on the file with the rule that was just added
+    app.ignore_apply(vec![Act::RawOpen], &v, &rules);
+    app.sync.ignore.raw = Some("# typed by hand\n*.zip\n".into());
     app.ignore_apply(vec![Act::RawSave("# typed by hand\n*.zip\n".into())], &v, &rules);
     assert_eq!(ignore::read_raw(&v).unwrap(), "# typed by hand\n*.zip\n");
     assert!(app.sync.ignore.raw.is_none());

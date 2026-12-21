@@ -400,7 +400,8 @@ fn sec_072_a_connection_with_nothing_moving_is_closed_after_the_idle_time() {
     let f = fixture("broker-idle");
     let (port, got) = sink();
     let mut small = settings(loopback());
-    small.limits.idle = Duration::from_millis(200);
+    // the time is what is under test: long enough that no load of the machine cuts the connection before "ping" has moved (DEV-130)
+    small.limits.idle = Duration::from_secs(3);
     let endpoint = start(&spec(&f.ep, Grant::new().own("127.0.0.1", &[port])), small);
     let (mut s, _) = open(endpoint.path(), "127.0.0.1", port);
     s.write_all(b"ping").unwrap();

@@ -657,3 +657,49 @@ fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_co
     assert!(matches!(Gitea.run(&bare.cx(), &p, None), Err(ForgeError::Setup(_))));
     assert_eq!(bare.fake.count(), before);
 }
+
+#[test]
+fn frg_245_commit_history_uses_the_selected_forgejo_and_gitea_ref_on_later_pages() {
+    for flavour in FLAVOURS {
+        let b = bench(flavour);
+        let mut p = params(ForgeItemKind::Commit, 2);
+        p.filter.branch = Some("release/v2".into());
+        b.list_with(&p);
+        assert!(b.fake.requests()[0].ends_with("/commits?limit=30&page=2&stat=false&verification=false&files=false&sha=release%2Fv2"));
+    }
+}
+
+// spec: FRG-141
+#[test]
+fn frg_141_any_of_two_labels_is_the_labels_parameter_and_all_of_two_is_the_same_request_with_the_items_that_lack_a_label_dropped() {
+    let b = bench(Flavour::Forgejo17);
+    let mut p = params(ForgeItemKind::Issue, 1);
+    p.filter.labels = vec!["bug".into(), "ui".into()];
+    let target = format!("/repos/{REPO}/issues?state=open&type=issues&sort=recentupdate&labels=bug%2Cui&limit=30&page=1");
+    let row = |n: u32, labels: &[&str]| json!({"number": n, "title": format!("Issue {n}"), "state": "open", "pull_request": null, "labels": labels.iter().map(|l| json!({"name": l, "color": "d73a4a"})).collect::<Vec<_>>()});
+    let rows = json!([row(7, &["bug"]), row(8, &["Bug", "UI"]), row(9, &["ui"])]);
+    b.fake.server(|s| s.overrides.insert(target.clone(), rows.to_string()));
+    fn ids(l: &Listed) -> Vec<&str> {
+        l.answer.items.iter().map(|i| i.id.as_str()).collect()
+    }
+    let any = b.list_with(&p).0;
+    assert_eq!((ids(&any), any.answer.approximate), (["7", "8", "9"].to_vec(), false), "labels is Gitea's any-of: an item with either label comes back");
+    p.filter.label_join = ForgeLabelJoin::And;
+    let all = b.list_with(&p).0;
+    assert_eq!(ids(&all), ["8"], "only the item that carries every checked label stays (names compared without case)");
+    assert_eq!((all.answer.approximate, all.answer.total, all.details.iter().map(|d| d.item.id.as_str()).collect::<Vec<_>>()), (true, None, ["8"].to_vec()), "the count is not exact, the details follow the items");
+    assert_eq!(b.fake.requests(), [format!("GET {target}"), format!("GET {target}")], "AND asks the forge for the same any-of list, no extra page");
+    all.answer.validate().unwrap();
+    // pull requests narrowed by labels go through the same filter
+    let ptarget = format!("/repos/{REPO}/issues?state=open&type=pulls&sort=recentupdate&labels=bug%2Cui&limit=30&page=1");
+    let prow = |n: u32, labels: &[&str]| json!({"number": n, "title": format!("PR {n}"), "state": "open", "pull_request": {"merged": false, "merged_at": null, "draft": false}, "labels": labels.iter().map(|l| json!({"name": l, "color": "d73a4a"})).collect::<Vec<_>>()});
+    b.fake.server(|s| s.overrides.insert(ptarget.clone(), json!([prow(4, &["bug"]), prow(5, &["bug", "ui"])]).to_string()));
+    let mut q = params(ForgeItemKind::Pull, 1);
+    q.filter.labels = vec!["bug".into(), "ui".into()];
+    q.filter.label_join = ForgeLabelJoin::And;
+    assert_eq!(ids(&b.list_with(&q).0), ["5"]);
+    // one label has no join: nothing is dropped and the count stays the forge's
+    p.filter.labels = vec!["bug".into()];
+    b.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/issues?state=open&type=issues&sort=recentupdate&labels=bug&limit=30&page=1"), json!([row(7, &["bug"])]).to_string()));
+    assert!(!b.list_with(&p).0.answer.approximate);
+}

@@ -10,7 +10,7 @@ use crate::digest::sha256_hex;
 use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 fn temp(tag: &str) -> test_dir::TestDir {
@@ -19,9 +19,9 @@ fn temp(tag: &str) -> test_dir::TestDir {
 
 // ---------------------------------------------------------------- a pretend GitHub
 
-/// What the pretend server knows: path to body. A body marked slow is announced as long and then
-/// not sent, so a download of it hangs until it is cancelled.
-type Served = std::collections::HashMap<String, (Vec<u8>, bool)>;
+/// What the pretend server knows: path to body. A body with a sender is left incomplete and
+/// the test is told when its first bytes have been sent.
+type Served = std::collections::HashMap<String, (Vec<u8>, Option<mpsc::Sender<()>>)>;
 
 /// A request the server got: its path and its `Accept` header.
 type Asked = (String, Option<String>);
@@ -34,15 +34,17 @@ pub(super) struct Files {
 
 impl Files {
     pub fn put(&self, path: &str, body: Vec<u8>) {
-        self.map.lock().unwrap().insert(path.to_string(), (body, false));
+        self.map.lock().unwrap().insert(path.to_string(), (body, None));
     }
 
     pub fn map_clear(&self) {
         self.map.lock().unwrap().clear();
     }
 
-    pub fn hang(&self, path: &str) {
-        self.map.lock().unwrap().insert(path.to_string(), (vec![0; 1 << 20], true));
+    pub fn hang(&self, path: &str) -> mpsc::Receiver<()> {
+        let (started, wait) = mpsc::channel();
+        self.map.lock().unwrap().insert(path.to_string(), (vec![0; 1000], Some(started)));
+        wait
     }
 
     pub fn paths(&self) -> Vec<String> {
@@ -68,12 +70,16 @@ pub(super) fn serve(files: &Files) -> String {
                 files.asked.lock().unwrap().push((path.clone(), accept));
                 let found = files.map.lock().unwrap().get(&path).cloned();
                 match found {
-                    Some((body, true)) => {
-                        let _ = stream.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len() + 1_000_000).as_bytes());
-                        let _ = stream.write_all(&body[..1000]);
-                        std::thread::sleep(Duration::from_secs(30));
+                    Some((body, Some(started))) => {
+                        let header = format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len() + 1_000_000);
+                        if stream.write_all(header.as_bytes()).and_then(|_| stream.write_all(&body)).is_ok() {
+                            let _ = started.send(());
+                            // Keep the response open until the client cancels. The timeout guards against a stuck fixture (DEV-130).
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(600)));
+                            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                        }
                     }
-                    Some((body, false)) => {
+                    Some((body, None)) => {
                         let _ = stream.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes());
                         let _ = stream.write_all(&body);
                     }
@@ -289,12 +295,13 @@ fn an_archive_that_climbs_out_of_the_folder_is_refused_by_the_archive_reader() {
 fn cancel_stops_a_running_download_and_leaves_nothing_behind() {
     let w = World::new("cancel", "2.99.0", "9.9.9");
     let plan = w.plan("linux", "x86_64");
-    w.files.hang("/git-lfs/git-lfs/releases/download/v9.9.9/git-lfs-linux-amd64-v9.9.9.tar.gz");
+    let started = w.files.hang("/git-lfs/git-lfs/releases/download/v9.9.9/git-lfs-linux-amd64-v9.9.9.tar.gz");
     let handle = Handle::default();
     let h = handle.clone();
     let stopper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
+        let started = started.recv_timeout(Duration::from_secs(60));
         h.cancel();
+        started.expect("the server began the incomplete response");
     });
     let e = install(&w.env(), &plan, &handle, &quiet).unwrap_err();
     stopper.join().unwrap();
@@ -424,12 +431,13 @@ fn a_failed_or_cancelled_update_leaves_the_working_install_as_it_was() {
     assert_eq!(update(&w.env(), &plan, &handle, &quiet).unwrap_err(), "cancelled");
     intact(&w);
     // a download that hangs, then is cancelled
-    w.files.hang("/git-for-windows/git/releases/download/v2.100.0.windows.1/MinGit-2.100.0-64-bit.zip");
+    let started = w.files.hang("/git-for-windows/git/releases/download/v2.100.0.windows.1/MinGit-2.100.0-64-bit.zip");
     let handle = Handle::default();
     let h = handle.clone();
     let stopper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
+        let started = started.recv_timeout(Duration::from_secs(60));
         h.cancel();
+        started.expect("the server began the incomplete response");
     });
     assert_eq!(update(&w.env(), &plan, &handle, &quiet).unwrap_err(), "cancelled");
     stopper.join().unwrap();

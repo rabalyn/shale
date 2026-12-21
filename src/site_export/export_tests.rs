@@ -723,7 +723,7 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     assert_eq!(e.media, other.media);
 }
 
-// spec: SITE-036, SEC-040
+// spec: SITE-036, SITE-096, SITE-106, SEC-040
 #[test]
 fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_says_so() {
     let f = Fixture::with("s040", "\"all_notes\": true", &[("N.md", "![[@Media/a/pic.png|200]] ![](<FILE_LINK>)\n")]);
@@ -740,6 +740,9 @@ fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_say
     assert!(e.media.is_empty(), "nothing from outside the vault is copied: {:?}", e.media);
     let b = body(&page(&e, "n.md"));
     assert_eq!(b.matches("*(media not available: ").count(), 2, "{b}");
+    // turned off, an outside file keeps the placeholder that names it, not the words of an embed that is not written (SITE-106, SITE-096)
+    assert!(b.contains("media not available: pic.png") && b.contains("media not available: Own.png"), "{b}");
+    assert!(!b.contains("Embedded file not available"), "{b}");
     assert_eq!(e.warnings.len(), 2, "{:?}", e.warnings);
     assert!(e.warnings.iter().all(|w| w.contains("not published") && w.contains("outside the vault")), "{:?}", e.warnings);
     // with the setting on they are copied (SITE-036)

@@ -38,7 +38,7 @@ fn warnings(text: &str, note: &str) -> Vec<String> {
 
 /// Add the warnings of the run that wrote into `work` to `told`, those that are not in it yet.
 pub fn collect(work: &Path, note: &str, told: &Arc<Mutex<Vec<String>>>) {
-    let Ok(text) = std::fs::read_to_string(work.join(FILE)) else { return };
+    let Ok(text) = crate::fsutil::read_to_string(work.join(FILE)) else { return };
     let mut all = told.lock().unwrap_or_else(|e| e.into_inner());
     for w in warnings(&text, note) {
         if !all.contains(&w) {

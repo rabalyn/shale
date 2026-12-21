@@ -144,7 +144,7 @@ pub(crate) fn newer_banner(ui: &mut Ui, n: &Newer) -> Option<Action> {
 fn clipboard_text() -> String {
     // a NUL on the clipboard becomes U+FFFD: the text goes into a note (#1487)
     let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
-    crate::vault::replace_nul(&text).into_owned()
+    crate::remote_text::replace_nul(&text).into_owned()
 }
 
 /// The source and the key of the palette flow that asks the questions of a template (PAL-010, TPL-004); it is no line of the list.
@@ -264,7 +264,7 @@ impl ShaleApp {
     pub(super) fn start_template(&mut self, flow: Flow) {
         let Some(ctx) = self.ctx.clone().filter(|_| !flow.done()) else { return self.template_done(flow) };
         // a text handed in from outside is only in the flow until the questions are answered (#1509)
-        let handed = flow.gave_text().then(|| flow.ctx.selection.clone());
+        let handed = flow.handed_text().map(str::to_string);
         // the template and its answers live in the handler, which goes when the box closes (`palette_dialog`)
         let slot = Arc::new(Mutex::new(Some(flow)));
         let held = slot.clone();

@@ -900,7 +900,7 @@ mod tests {
         assert_eq!(convert("```\n%% x\n<!-- y\n```").unwrap().body, "```\n%% x\n<!-- y\n```");
     }
 
-    // spec: CHAT-570, #1480
+    // spec: CHAT-505, CHAT-570, #1480
     #[test]
     fn chat_570_a_text_in_doubt_is_not_converted_by_any_path() {
         for text in ["50 %% x\n%%SECRET%%", "a %% SECRET", "b <!-- SECRET", "<!-- a <!-- b --> SECRET -->", "<!%%x%%-- SECRET -->", "<!-- shale: mine -->\nSECRET", "`p\n`q %% SECRET` s `t`"] {

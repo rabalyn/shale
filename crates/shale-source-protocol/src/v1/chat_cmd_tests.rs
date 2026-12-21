@@ -146,7 +146,7 @@ fn ext_165_the_answers_are_notices_that_round_trip_and_an_unknown_one_is_other()
     assert!(ChatNotice::NotSent { room: "!r:x".into(), message: msg("hi"), why: "x".repeat(5000) }.validate().is_err());
 }
 
-// spec: EXT-165, #1532
+// spec: EXT-308, EXT-165, #1532
 #[test]
 fn ext_165_the_connection_number_is_optional_on_the_wire_and_goes_round() {
     // to fail: take `skip_serializing_if` off a `connection` field, or `default`

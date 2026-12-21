@@ -1105,6 +1105,105 @@ fn sec_085_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings
     assert!(e.contains("program git would start"), "{e}");
 }
 
+/// The paths in every commit that any branch of the repository `dir` reaches.
+fn ever_committed(env: &Env, dir: &Path) -> String {
+    env.git(dir, &["log", "--all", "--name-only", "--format="])
+}
+
+/// The automatic colour of the person note at `path`, as the vault's cache would hold it.
+fn colours_of(path: &str, index: u8) -> crate::people::colour::auto::Assigned {
+    crate::people::colour::auto::Assigned { people: [(path.to_string(), index)].into() }
+}
+
+// spec: PPL-008, SYNC-006
+#[test]
+fn ppl_008_the_cache_of_the_person_colours_is_in_no_commit_and_never_on_the_remote_and_each_device_keeps_its_own() {
+    use crate::people::colour::auto::{file_in, load, save_choice};
+    let env = Env::new("person-colours");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    let (of_a, of_b) = (colours_of("Adressbuch/Anna Berg.md", 1), colours_of("Adressbuch/Anna Berg.md", 2));
+    write(&a, "Note.md", "one\n");
+    write(&a, ".shale/settings.json", "{}\n");
+    save_choice(&a, &of_a);
+    env.sync(&a);
+    // the other device counted for itself; both change their choice and a note, and sync in turns
+    save_choice(&b, &of_b);
+    for n in 0..2 {
+        for (v, name) in [(&a, "a"), (&b, "b")] {
+            env.sync(v);
+            write(v, "Note.md", &format!("{n} from {name}\n"));
+            save_choice(v, &colours_of("Adressbuch/Bob Berg.md", n));
+            let r = env.sync(v);
+            assert!(r.pushed && r.conflicts.is_empty(), "{r:?}");
+        }
+    }
+    for dir in [&a, &b, &remote] {
+        let ever = ever_committed(&env, dir);
+        assert!(ever.contains(".shale/settings.json") && !ever.contains("person-colours"), "{ever}");
+    }
+    save_choice(&a, &of_a);
+    env.sync(&a);
+    env.sync(&b);
+    assert_eq!((load(&a), load(&b)), (of_a, colours_of("Adressbuch/Bob Berg.md", 1)), "each device has its own");
+    // and there is no copy of the cache beside it
+    for v in [&a, &b] {
+        let name = file_in(v).file_name().unwrap().to_owned();
+        let found: Vec<_> = fs::read_dir(v.join(".shale")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().contains("person-colours")).collect();
+        assert_eq!(found, [name]);
+    }
+}
+
+// spec: PPL-008, SYNC-006
+#[test]
+fn ppl_008_a_copy_that_the_sweep_made_of_an_interrupted_save_of_the_person_colours_is_in_no_commit() {
+    let env = Env::new("person-colours-copy");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    let copy = ".shale/person-colours (conflict 2026-12-16 1200).json";
+    write(&v, "Note.md", "one\n");
+    write(&v, ".shale/settings.json", "{}\n");
+    write(&v, copy, "{\"people\":{\"Adressbuch/Anna Berg.md\":1}}\n");
+    let r = env.sync(&v);
+    assert!(r.pushed && v.join(copy).is_file(), "{r:?}");
+    for dir in [&v, &remote] {
+        let ever = ever_committed(&env, dir);
+        assert!(ever.contains(".shale/settings.json") && !ever.contains("person-colours"), "{ever}");
+    }
+}
+
+// spec: PPL-008, SYNC-006
+#[test]
+fn ppl_008_a_cache_that_git_tracks_already_stays_as_it_was_committed_and_the_sync_goes_on() {
+    use crate::people::colour::auto::{load, save_choice};
+    let env = Env::new("person-colours-tracked");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "Note.md", "one\n");
+    env.sync(&v);
+    save_choice(&v, &colours_of("Adressbuch/Anna Berg.md", 1));
+    // as a program without the rule did
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);
+    env.sync(&v);
+    let committed = || env.git(&remote, &["show", "main:.shale/person-colours.json"]);
+    let before = committed();
+    assert!(before.contains("Anna Berg"));
+    // a new choice, with a new name in it: it is kept on the device and not sent
+    let now = colours_of("Adressbuch/Bob Berg.md", 2);
+    save_choice(&v, &now);
+    write(&v, "Note.md", "two\n");
+    let r = env.sync(&v);
+    assert!(r.committed == 1 && r.pushed, "the note only: {r:?}");
+    assert_eq!(committed(), before, "the old text stays until the person takes the file out of git");
+    assert_eq!(load(&v), now);
+    // what the person can do: git forgets the file, the device keeps it
+    env.git(&v, &["rm", "--cached", "--quiet", ".shale/person-colours.json"]);
+    env.sync(&v);
+    assert!(!env.git(&remote, &["ls-tree", "-r", "--name-only", "main"]).contains("person-colours"));
+    assert_eq!(load(&v), now);
+}
+
 // spec: CLI-024
 #[test]
 fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {

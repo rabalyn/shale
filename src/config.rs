@@ -748,11 +748,18 @@ impl std::fmt::Debug for SettingsBase {
     }
 }
 
+/// How many times a save of the settings reads the file and is made again when another program saved it between the read and the replace (CFG-095), as
+/// many as a change of a note gets (`vault::NOTE_TRIES`, #1432); then it is an error that says nothing was written.
+const SAVE_TRIES: usize = 3;
+
 /// What a save of the settings did (CFG-095). The window follows it: tells the names, the copies and the file that does not parse, and uses what was taken in.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SaveOutcome {
     /// The file was replaced.
     pub written: bool,
+    /// The file holds these settings now (CFG-096, #1547): it was replaced, or it already held them. `Ok(())` alone does not say it: a save of read-only settings, of a file that does not parse
+    /// and without a settings path return it too. What waits for the settings to be in the file (the keyring entries of removed accounts) goes only when this is set.
+    pub in_file: bool,
     /// The file had been changed by another program, and its changes were taken into the settings in memory.
     pub took_in: bool,
     /// The settings that were changed here and in the file to different values: the file's value is used (named so the person is told).
@@ -1113,7 +1120,7 @@ impl Config {
     ///
     /// **A change of another program is never overwritten** (CFG-095, #1534): the file is read first, and when it is not what these settings were loaded from or last
     /// written as, it is taken in ([`take_in`](Self::take_in)) before anything is written. The write is a checked replace that expects exactly the bytes that were read; when
-    /// another program saved in between, the whole save is made again from that read, at most `NOTE_TRIES` times, then it is an error that says nothing was written (the change
+    /// another program saved in between, the whole save is made again from that read, at most [`SAVE_TRIES`] times, then it is an error that says nothing was written (the change
     /// stays in memory). A file that does not parse is neither taken in nor written (`broken` of the outcome), and one that cannot be read is an error.
     /// What happened is told in `out` also when the save fails after a change of the file was taken in (the window follows it either way).
     pub fn save(&mut self, out: &mut SaveOutcome) -> Result<(), String> {
@@ -1125,7 +1132,7 @@ impl Config {
     }
 
     fn save_to(&mut self, p: &Path, out: &mut SaveOutcome) -> Result<(), String> {
-        for _ in 0..crate::vault::NOTE_TRIES {
+        for _ in 0..SAVE_TRIES {
             let disk = match crate::fsutil::read(p) {
                 Ok(b) => Some(b),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -1157,6 +1164,7 @@ impl Config {
             let text = self.file_text();
             if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
                 self.base.0 = Some(d.to_vec());
+                out.in_file = true;
                 // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
                 crate::secrets::forget_unused(&self.calendars);
                 return Ok(());
@@ -1187,6 +1195,7 @@ impl Config {
         }
         self.base.0 = Some(text.as_bytes().to_vec());
         out.written = true;
+        out.in_file = true;
         // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
         crate::secrets::forget_unused(&self.calendars);
         Ok(true)
@@ -2044,7 +2053,7 @@ mod tests {
             return;
         }
         c.ctrl_to_follow = true;
-        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&disk(&t).replace("toolbar_size = 110", &format!("toolbar_size = {}", 20 + i)))).collect();
+        let theirs: Vec<Theirs> = (0..SAVE_TRIES).map(|i| saves(&disk(&t).replace("toolbar_size = 110", &format!("toolbar_size = {}", 20 + i)))).collect();
         // the break: in `save_to` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
         let armed = their_moments(&t.file(), &theirs, false, 0);
         let mut out = SaveOutcome::default();
@@ -2052,7 +2061,7 @@ mod tests {
         drop(armed);
         assert!(e.contains("again and again") && e.contains("nothing was written"), "{e}");
         assert!(c.ctrl_to_follow && out.took_in && !out.written, "the change stays in memory, the window is told what was taken in: {out:?}");
-        let last = 20 + crate::vault::NOTE_TRIES - 1;
+        let last = 20 + SAVE_TRIES - 1;
         assert!(disk(&t).contains(&format!("toolbar_size = {last}")), "their last version stays whole");
         save_ok(&mut c);
         let text = disk(&t);
@@ -2325,6 +2334,43 @@ mod tests {
         assert_eq!(keyring_password(url, user), "broken-pw");
     }
 
+    // spec: CFG-096, CFG-095
+    #[test]
+    fn cfg_096_the_outcome_says_the_file_holds_the_settings_after_a_replace_and_when_it_already_did_and_not_otherwise() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (t, mut c) = fresh("in-file");
+        // the file holds the settings and nothing is written
+        // the break: in `save_to` leave out `out.in_file = true` of the branch of `same_file`
+        let out = save_ok(&mut c);
+        assert!(!out.written && out.in_file, "{out:?}");
+        // a change: the file is replaced
+        c.ctrl_to_follow = true;
+        // the break: in `replace_file` leave out `out.in_file = true`
+        let out = save_ok(&mut c);
+        assert!(out.written && out.in_file, "{out:?}");
+        // another program wrote the value that is in memory: taken in, the file holds the settings as it is, nothing is written
+        c.toolbar_size = 21;
+        write_private(&t.file(), disk(&t).replace("toolbar_size = 110", "toolbar_size = 21").as_bytes()).unwrap();
+        let out = save_ok(&mut c);
+        assert!(out.took_in && !out.written && out.in_file, "{out:?}");
+        // the replace fails: the file does not hold them
+        if shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            c.ctrl_to_follow = false;
+            let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+            let mut out = SaveOutcome::default();
+            // the break: set `in_file` when the replace is only begun
+            assert!(c.save(&mut out).is_err());
+            drop(armed);
+            assert!(!out.in_file && !out.written, "{out:?}");
+        }
+        // a file that does not parse, then the settings are read-only: neither is `Ok(())` a sign that the file holds the settings
+        write_private(&t.file(), b"toolbar_size = [\n").unwrap();
+        let out = save_ok(&mut c);
+        assert!(out.broken.is_some() && !out.in_file && !out.written, "{out:?}");
+        let out = save_ok(&mut c);
+        assert!(c.read_only && !out.in_file && !out.written, "{out:?}");
+    }
+
     /// The first lines of the rescued text name the settings that are not in the file.
     fn rescued_names(c: &Config, disk: &Config) -> Option<String> {
         c.unsaved_text(Some(text::to_toml(disk).as_bytes())).map(|t| t.lines().nth(2).unwrap_or_default().to_string())
@@ -2335,14 +2381,12 @@ mod tests {
     fn cfg_095_the_rescue_names_the_entries_that_the_file_does_not_have_and_not_those_it_has() {
         let t = TestConfig::new("rescue-entries");
         let (home, work, extra) = (caldav("a", "https://cfg095-r1.example.com/c/", "u1", ""), caldav("b", "https://cfg095-r2.example.com/c/", "u2", ""), caldav("c", "https://cfg095-r3.example.com/c/", "u3", ""));
-        let mut c = Config::default();
-        c.calendars = vec![home.clone()];
+        let mut c = Config { calendars: vec![home.clone()], ..Config::default() };
         save_ok(&mut c);
         assert!(t.file().exists());
         // an entry added here is in the file, which has another entry too: nothing is named
         c.calendars.push(work.clone());
-        let mut file = Config::default();
-        file.calendars = vec![extra.clone(), home.clone(), work.clone()];
+        let mut file = Config { calendars: vec![extra.clone(), home.clone(), work.clone()], ..Config::default() };
         // the break: in `merge::unsaved` delete the `in_file.get(slot) != Some(e)` test (an entry that the file has is named too)
         assert_eq!(rescued_names(&c, &file), None);
         // the file has not this entry: it is named by its name

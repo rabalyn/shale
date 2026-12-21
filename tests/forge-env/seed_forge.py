@@ -10,7 +10,7 @@ argument, never in the environment and never printed. Python 3 standard library 
 
   shale/forge-lab      what the contract cases read and never change: 150 issues with bodies of 0.2 to 60 KB (one in three closed), 37 with comments (#10 and #20 with 35),
                        the 4 hostile issues (#3 to #6), 8 labels, 61 commits (56 on main, one on each of 5 branches), 5 pull requests (each head has a `lab/pr` status), and commit statuses on the newest 20.
-                       Issue 42 has the word `needlewort` in its title: the one hit of the search case.
+                       Issue 42 has the word `needlewort` in its title: the one hit of the search case. GitLab also has a manual pipeline job on `lab-ci`.
   shale/sync-lab       30 issues (10 closed), 2 pull requests, 12 commits on main: the index sync reads it and the cases comment on two of its issues for the second run.
   shale/write-lab      6 open issues, the 8 labels and one commit: the write cases change it.
   shale-org/org-lab    55 labels of the repository, one label of the organisation (`org-wide`), 2 issues: label paging and organisation labels.
@@ -277,6 +277,22 @@ class Gitlab:
         word = {"success": "success", "failure": "failed", "pending": "running"}[state]
         self.api.call("POST", "/projects/%d/statuses/%s" % (self.project_id(owner, name), sha), {"state": word, "name": context, "description": description})
 
+    def ensure_job_pipeline(self, owner, name):
+        project = "/projects/%d" % self.project_id(owner, name)
+        branch = "lab-ci"
+        if self.api.get_or_none("%s/repository/branches/%s" % (project, branch)) is None:
+            config = """workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+lab-check:
+  when: manual
+  allow_failure: false
+  script: "true"
+"""
+            self.commit(owner, name, ".gitlab-ci.yml", config, "Add the manual job for the forge/run test", new_branch=branch)
+        if not self.api.call("GET", "%s/pipelines?ref=%s&source=api" % (project, branch)):
+            self.api.call("POST", project + "/pipeline", {"ref": branch})
+
 
 def make_forge(kind, base, token):
     api = Api(kind, base, token)
@@ -409,7 +425,9 @@ def seed_renamed_lab(forge):
 
 def seed(forge):
     if forge.description(OWNER, "forge-lab") == SEEDED:
-        print("already seeded: left alone", file=sys.stderr)
+        if isinstance(forge, Gitlab):
+            forge.ensure_job_pipeline(OWNER, "forge-lab")
+        print("already seeded", file=sys.stderr)
         return
     if any(forge.repo_exists(o, n) for o, n in (("shale", "forge-lab"), ("shale", "sync-lab"), ("shale", "write-lab"), ("shale-org", "org-lab"), ("shale", "renamed-lab"))):
         raise RuntimeError("an earlier seed did not finish (a repository is there, the mark `seeded` is not): run `forge-env.sh reset` first")
@@ -421,6 +439,8 @@ def seed(forge):
     seed_org_lab(forge)
     seed_renamed_lab(forge)
     seed_forge_lab(forge)
+    if isinstance(forge, Gitlab):
+        forge.ensure_job_pipeline(OWNER, "forge-lab")
     forge.describe(OWNER, "forge-lab", SEEDED)
     print("seeded %s in %.0f s" % (forge.api.base, time.time() - started), file=sys.stderr)
 

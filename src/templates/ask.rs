@@ -47,6 +47,8 @@ pub struct Flow {
     groups: Vec<(String, bool)>,
     /// a question was answered with text (a name, a choice, people) or a text was handed in from outside, so what the flow makes holds more than the template (#1509)
     given: bool,
+    /// the text handed in from outside, which is in the flow only (in its selection when the template reads one) until the questions are answered (#1509)
+    handed: Option<String>,
 }
 
 impl Flow {
@@ -54,7 +56,7 @@ impl Flow {
         let mode = target.mode();
         let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![], people: false, event: false });
         let asks = expand::prompts(&template, mode);
-        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), group_asked: None, groups: Vec::new(), given: false }
+        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), group_asked: None, groups: Vec::new(), given: false, handed: None }
     }
 
     /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first
@@ -84,8 +86,14 @@ impl Flow {
 
     /// A text was handed in from outside (`shale capture <key> <text>`), not the selection of the open note, which is still in the note (#1509).
     pub fn handed_in(mut self, text: Option<&str>) -> Flow {
-        self.given |= text.is_some_and(|t| !t.trim().is_empty());
+        self.handed = text.filter(|t| !t.trim().is_empty()).map(str::to_string);
+        self.given |= self.handed.is_some();
         self
+    }
+
+    /// The text handed in from outside ([`Flow::handed_in`]), whether or not the template uses it.
+    pub fn handed_text(&self) -> Option<&str> {
+        self.handed.as_deref()
     }
 
     /// Does what the flow makes hold text that is nowhere else: a question was answered with non-blank text, or a text was handed in (#1509)?

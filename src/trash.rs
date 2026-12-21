@@ -126,8 +126,12 @@ fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<Folde
 
 /// A folder was moved to the trash whole (VAULT-059): `day_rel` is `.trash/<date>` (relative to the vault `root`),
 /// `trashed` its path in that day and `orig` its path in the vault. Best effort: when the manifest cannot be written
-/// the folder is listed by its files, as before.
+/// the folder is listed by its files, as before. The manifest is text: a folder whose path is not valid UTF-8 gets no entry, because the text with U+FFFD is the
+/// path of another folder, whose own entry it would replace (SYNC-148).
 pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
+    if trashed.to_str().is_none() || orig.to_str().is_none() {
+        return;
+    }
     let trashed = rel_to_string(trashed);
     let entry = FolderEntry { trashed: trashed.clone(), orig: rel_to_string(orig) };
     let done = change_manifest(root, day_rel, |mut entries| {

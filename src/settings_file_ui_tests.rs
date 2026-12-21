@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A window on the user guide whose settings are saved to a file of this test.
 struct W {
@@ -671,11 +671,14 @@ fn cfg_095_the_end_of_the_program_does_not_write_over_a_file_that_does_not_parse
     assert_eq!(std::fs::read_to_string(rec.join(crate::today::today_string()).join("settings/config.toml")).unwrap(), mine);
 }
 
+/// A name, how the file looks at the end of the program, and whether the change of the window is lost without the rescue.
+type EndCase = (&'static str, fn(&str) -> String, bool);
+
 // spec: CFG-095, DATA-011
 #[test]
 fn cfg_095_a_change_of_the_window_that_the_end_of_the_program_cannot_save_goes_to_the_recovery_folder() {
     // how the file looks at the end, and whether the change of the window is lost without the rescue
-    let cases: [(&str, fn(&str) -> String, bool); 3] = [
+    let cases: [EndCase; 3] = [
         ("end-broken", |good| good.replace("toolbar_size = 110", "toolbar_size = ["), true),
         ("end-clash", |good| good.replace("toolbar_size = 110", "toolbar_size = 21"), true),
         ("end-other", |good| good.replace("show_left = true", "show_left = false"), false),

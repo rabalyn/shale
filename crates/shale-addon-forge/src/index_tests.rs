@@ -74,7 +74,7 @@ fn frg_200_an_item_that_fails_the_protocol_check_or_is_no_indexed_kind_is_left_o
     assert!(repo_item(&bad_repo, None).is_err());
 }
 
-// spec: FRG-201
+// spec: FRG-208, FRG-201
 #[test]
 fn frg_201_the_token_holds_the_cursors_and_a_token_that_is_too_long_unreadable_or_newer_is_no_token() {
     let mut c = Cursors::default();
@@ -94,7 +94,7 @@ fn frg_201_the_token_holds_the_cursors_and_a_token_that_is_too_long_unreadable_o
     assert_eq!(Cursors::read(Some(long.as_str())), Cursors::default(), "over the protocol's limit");
 }
 
-// spec: FRG-201, EXT-311
+// spec: FRG-201, EXT-311, FRG-208
 #[test]
 fn frg_201_the_cursors_of_two_hundred_repositories_with_long_names_fit_in_one_token_of_the_protocol() {
     let mut c = Cursors::default();

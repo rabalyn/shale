@@ -591,7 +591,6 @@ impl ShaleApp {
         self.panes.borders.clear();
         if n == 1 {
             let full = ui.max_rect();
-            let top = ui.available_rect_before_wrap().min.y;
             self.tab_bar(ui);
             self.view_header(ui);
             let area = body_rect(ui, full);
@@ -609,10 +608,10 @@ impl ShaleApp {
                 side.set_clip_rect(column.intersect(ui.clip_rect()));
                 self.history_margin(&mut side);
                 ui.allocate_rect(area, Sense::hover());
-                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, top));
+                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, area.min.y));
             } else {
                 in_rect(ui, area, |ui| self.content(ui));
-                crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(area.max.x, top));
+                crate::busy::ui::indicator(ui.ctx(), &self.busy, area.right_top());
             }
             return;
         }
@@ -636,7 +635,7 @@ impl ShaleApp {
             let body = body_rect(&child, rect);
             in_rect(&mut child, body, |ui| self.content(ui));
             if i + 1 == n {
-                indicator_at = rect.right_top();
+                indicator_at = body.right_top();
             }
             if pressed.is_some_and(|p| rect.contains(p)) {
                 clicked = Some(i);
@@ -1143,6 +1142,23 @@ impl ShaleApp {
         });
     }
 
+    /// The find bar of the note `rel` in the tab `active`, between the toolbars and the text (EDIT-135); over the reading view it
+    /// says what the reader is to search for (EDIT-138), which is returned.
+    fn note_find_bar(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) -> Option<(crate::find::Query, Option<usize>, bool)> {
+        if !self.notes.get(rel).is_some_and(|d| d.unreadable.is_none()) {
+            return None;
+        }
+        let keys = self.find_bar_keys();
+        let keys_on = !self.shortcuts_blocked();
+        if self.tabbar.tabs[active].reading {
+            return self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
+        }
+        if let Some(doc) = self.notes.get(rel) {
+            self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
+        }
+        None
+    }
+
     /// The formatting toolbar and the thesis bar above the text of the note `rel` in the tab `active`; they stay when the note scrolls (EDIT-026, EDIT-130).
     fn note_toolbars(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) {
         // the formatting toolbar sits above the text and stays when the note scrolls (EDIT-026)
@@ -1207,17 +1223,7 @@ impl ShaleApp {
         let mut rename_to: Option<String> = None;
         let mut new_title: Option<String> = None;
         self.note_toolbars(ui, &rel, active);
-        // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
-        let mut reader_search = None;
-        if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
-            let keys = self.find_bar_keys();
-            let keys_on = !self.shortcuts_blocked();
-            if self.tabbar.tabs[active].reading {
-                reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
-            } else if let Some(doc) = self.notes.get(&rel) {
-                self.tabbar.tabs[active].editor.find_bar(ui, &doc.text, &keys, keys_on, doc.reloads);
-            }
-        }
+        let mut reader_search = self.note_find_bar(ui, &rel, active);
         // the bar for headings that skip levels, in both views (EDIT-115)
         if let Some(doc) = self.notes.get_mut(&rel).filter(|d| d.unreadable.is_none()) {
             ui.add_space(2.0);

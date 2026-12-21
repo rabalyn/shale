@@ -83,7 +83,7 @@ impl ShaleApp {
 
     /// "This is the new address of my server": every setting that holds `from` holds `to` now, and the secret that was kept
     /// under the old address is kept under the new one. How many settings changed.
-    fn move_server(&mut self, key: &str, from: &Origin, to: &Origin) -> usize {
+    pub(super) fn move_server(&mut self, key: &str, from: &Origin, to: &Origin) -> usize {
         // a Matrix account moves alone: its question is about its own homeserver, not about a calendar on the same host
         match redirect_ask_matrix::move_server(key, from, to) {
             Ok(0) => {}
@@ -116,7 +116,8 @@ impl ShaleApp {
             if let Some(new) = connector_hosts::rehost(&e.account.server, from, to) {
                 let secret = crate::secrets::social_secret(&e.account.server, &e.account.handle, &e.secret);
                 e.secret = crate::secrets::social_store_or_keep(&new, &e.account.handle, &secret);
-                crate::secrets::social_clear(&e.account.server, &e.account.handle);
+                // the entry under the old address goes when the settings file holds the list with the new one, not before: a save that fails keeps the secret where the settings still look for it (CFG-096, #1547)
+                self.leaving.note_social(&e.account.server, &e.account.handle);
                 e.account.server = new;
                 moved += 1;
             }

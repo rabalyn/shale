@@ -100,7 +100,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
     // a NUL of the add-on's words becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and the note all come from the
     // same text (#1487)
-    let (title_words, body_words) = (crate::vault::replace_nul(&p.title), crate::vault::replace_nul(&p.text));
+    let (title_words, body_words) = (crate::remote_text::replace_nul(&p.title), crate::remote_text::replace_nul(&p.text));
     let version = Version { title: &title_words, text: &body_words, tags: &tags };
     let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(extension)), ("source_id", import::yaml(&p.id))], &tags);
     // the person may have moved or renamed it: it is found by what it says; the person may have deleted it: then it is made again

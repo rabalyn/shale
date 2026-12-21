@@ -40,7 +40,7 @@ impl W {
         app.cfg.date_prefix_new_notes = false;
         app.open(Path::new("Host.md"), false);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), _dir: dir };
+        let mut w = W { app, hl: Headless::new_held(), _dir: dir };
         w.hl.settle(&mut w.app);
         w
     }

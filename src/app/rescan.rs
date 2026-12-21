@@ -122,7 +122,7 @@ impl RescanState {
 
     /// The time of the next scan has come, or the watcher has something to look at.
     fn is_due(&self) -> bool {
-        scheduler::now().saturating_duration_since(self.last) > self.interval() || self.watch.is_due()
+        scheduler::now().saturating_duration_since(self.last) >= self.interval() || self.watch.is_due()
     }
 
     /// A scan is running.

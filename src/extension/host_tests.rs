@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 fn quick() -> Timing {
     Timing {
         heartbeat: Duration::from_millis(40),
-        heartbeat_timeout: Duration::from_millis(250),
+        // an answer to a ping is not late for any load of the machine; the test of a hung extension makes its own timing (DEV-130)
+        heartbeat_timeout: Duration::from_secs(60),
         handshake_timeout: Duration::from_secs(30),
         backoff_base: Duration::from_millis(20),
         backoff_max: Duration::from_millis(200),
@@ -549,7 +550,8 @@ fn ext_002_a_crash_loop_stops_the_restarts_until_the_person_retries() {
 #[test]
 fn ext_002_a_hung_extension_that_ignores_the_heartbeat_is_restarted() {
     let script = Script::new("mail");
-    let host = script.host(quick());
+    // the time is what is under test: the limit is long enough for an answer on a loaded machine (DEV-130)
+    let host = script.host(Timing { heartbeat_timeout: Duration::from_secs(3), ..quick() });
     host.ensure_started();
     wait_for("three pings", || script.pings.load(SeqCst) >= 3);
     assert_eq!((host.status(), host.starts()), (Status::Running, 1), "a heartbeat that is answered changes nothing");

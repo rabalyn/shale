@@ -51,9 +51,10 @@ impl FakePage {
         format!("{}.{}", self.major, self.minor)
     }
 
-    /// A new version of the page, made by `who`: the number goes up and the history has it.
+    /// A new version of the page, made by `who`: the number goes up, the history has it and `who` is the author of the page, as the server says.
     pub fn bump(&mut self, who: &str) {
         self.minor += 1;
+        self.author = who.to_string();
         self.history.push((self.version(), who.to_string()));
     }
 

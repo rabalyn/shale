@@ -179,7 +179,7 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   and chats are left out of publishing by default (a private note needs `publish: true` or a ticked kind, above).
   The check also looks for the full names and street addresses of the people in your address books (also the Zammad
   contacts) and in notes of the type `person` or `contact`, and for phone numbers and postal addresses in the common
-  European formats. It would rather find too much than too little. It reads notes and text files (also your
+  European formats. When a note in one of your address books cannot be read (its text is damaged, for example), the names and addresses in it cannot be looked for: the check says so in a finding named “(address books)” that lists the note, and asks about it once, again when that note changes. Convert the note to UTF-8 to fix it. A note that cannot be read in another folder is not counted. It would rather find too much than too little. It reads notes and text files (also your
   attachments, up to 4 MB) and looks at every file name; **it does not look into pictures, PDFs or other files**, and it
   does not find everything, so look at what you publish. It reads a file the way the vault does (Windows-1252 and the other single-byte encodings too); a file it cannot read as text (for example UTF-16, or a note with damaged text) is listed as not looked into, so the dialog asks about it, and it is never remembered as clean. It works in the background with a progress and Cancel, and skips
   notes that were clean and have not changed; Shale keeps that list, and what you allowed, on this computer only (in
@@ -345,6 +345,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `Infrastructure/Infra/My note.md` lands below that target, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
   a page name and are refused by the push and the check, with the number of the part; an address with a user name or password in it, or with `http://`
   for another computer, is refused and not repeated. You can also type the names yourself in **Target**, with `/` between them.
+- **Videos and sounds**: a video you **embed** (`![[clip.mp4]]`, an `mp4`, `m4v`, `webm`, `ogv` or `mov` file; a width after the bar,
+  `![[clip.mp4|480]]`, is the width of the player) is a **player** on the XWiki page, with its controls, and the file is attached to the page.
+  The page names the download address of the file without the wiki's host name, so it works for whoever opens the page. A video that is only
+  **linked** (`[[clip.mp4]]`), a file of another kind (`mkv`, `avi`) and every **sound** are **links** to the attachment; sounds have no
+  player yet. A page you move or rename in the XWiki keeps the old download address, so its player no longer finds the file: move the note in the
+  vault and push instead. In a wiki other than the main one a video is a link. The text after the bar (`![[clip.mp4|A clip]]`) is the
+  video's **caption**: a video alone on its line shows it in italics below the player, like the caption of a picture; in a line of text, a list
+  item, a table cell or a heading it follows the player in italics. A caption line you write below the video with the same words is shown once;
+  another one is shown on a line of its own below it. A text that is only a size (`|300`) or the file name is no caption. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
 - **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
   group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
   the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
@@ -560,6 +569,36 @@ as it is). With several home folders the button first shows a short list of them
 
 The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
 `note.sink_open`, `note.sink_cookie`; none has a key by default); **Publish this note** is in the menu too, and has no key yet. On the command line `shale push xwiki/push --only <note path>` does the same.
+
+## The window before publishing
+
+When you press **Publish this note**, or **Push to the XWiki**, Shale looks first at what the push would do, and opens a window **only when
+there is something for you to decide**. If there is nothing, the push goes on as before.
+
+- **Linked notes whose page is not up to date.** A note you publish links to published notes whose page is new, or older than the note.
+  Each is listed with its state, and can be published along: tick it. Nothing is ticked for you. "Show changes" shows what would change.
+- **Linked notes that are not published.** For each you choose: **tick it**, which writes `xwiki: true` into that note (an ordinary edit of
+  the note, which you can undo) and publishes it with this one, and the links it has in turn are listed too; or leave it, and **the link is
+  published as plain text, without a link**. The window says so in words, and **you confirm it** (the line "Publish 3 links as plain text").
+  A link you confirmed once for the same note and target is not asked again; it stays in the list, folded. A note that says `xwiki: false`, is
+  excluded by a rule or lies outside every home folder cannot be ticked; the window says why. Private notes (an e-mail, an event, a saved post,
+  a ticket) are marked as private. A note you do not tick is not looked at in the XWiki at all.
+- **Pages the XWiki refuses.** A page that was changed in the XWiki since Shale's last push, one Shale did not make, or one that was deleted
+  there is shown with who changed it and when, and with **the text in the XWiki now on the left and what Shale would write on the right**.
+  **Nothing is ticked.** Tick **Overwrite** only for a page you mean to replace: it is written only if it is **exactly as you saw it**; if
+  anybody changed it since, nothing is written and the window shows it again. The version you overwrite stays in the page's history in the
+  XWiki; the report names it so you can restore it there. A file a colleague replaced on the page is named and replaced with the page; a
+  file they added is never deleted. A page with a text too large to show (over 256 KB) cannot be overwritten from the window: it has no tick, and the window says to merge the change in the XWiki by hand or to make the page smaller.
+- **Not sent.** A note that Shale does not send now is listed here with the reason: its comment is never closed, a marker of your own
+  version has no partner, or it is over the size limit. It cannot be ticked and it does not go. A link to it from a note that goes is
+  published as plain text, which you confirm like the other plain-text links. The page it had in the XWiki stays as it was.
+
+The button says what happens: **Publish 3 pages**, **Publish 3 pages, overwrite 1** (or **Overwrite 1 page** in the window the report opens
+with **Overwrite in the XWiki…**). **Cancel** (or Escape) writes nothing: no page, no mark, nothing remembered. If a note was edited, or a page changed, while
+the window was open, it is shown again instead of sent. A **push of everything** has no review before it (it would read every page twice); the
+window then only asks about plain-text links, and **Overwrite in the XWiki…** of the report looks at the refused pages. If the review cannot be
+made (no network, a refused login), the window says so: you can still publish, and no page is overwritten. If a note could not be read because of an error in Shale, nothing can be published: the window names the note, says so, and its button is off. There is no option and no setting that
+overwrites on the command line; `shale publish xwiki` prints the links that would be plain text as warnings and publishes what the rules choose.
 
 ## Signing in with a browser session
 

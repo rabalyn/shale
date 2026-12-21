@@ -120,6 +120,24 @@ fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
     s.all_notes || s.include_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.include_tags)
 }
 
+/// Why an exclusion rule alone keeps the note out (XWIKI-180): a note named in the exclusions, a folder or a tag. None when no exclusion rule names it.
+pub fn excluded_by(s: &PublishSettings, c: &Candidate) -> Option<&'static str> {
+    if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
+        Some("it is on the list of excluded notes")
+    } else if s.exclude_folders.iter().any(|f| in_folder(c.rel, f)) {
+        Some("it lies in an excluded folder")
+    } else if has_tag(c.tags, &s.exclude_tags) {
+        Some("it has an excluded tag")
+    } else {
+        None
+    }
+}
+
+/// Whether the note is of a private kind (an e-mail, an event, a saved post, a ticket, a person, a note below the addons folder: SITE-056), ticked or not.
+pub fn is_private(vault: &VaultSettings, c: &Candidate) -> bool {
+    private_kind(vault, c).is_some()
+}
+
 /// Whether the rules choose the note (SITE-002). The switch of the vault is the caller's (SITE-051).
 /// The note's own `publish:` wins over every rule (SITE-057); an exclude rule wins over every
 /// include rule (SITE-055); a private note whose kind is not ticked is chosen by no rule, neither

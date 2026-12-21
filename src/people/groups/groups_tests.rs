@@ -506,10 +506,12 @@ fn ppl_045_an_alias_link_and_a_markdown_link_are_replaced_as_written() {
 // spec: PPL-045
 #[test]
 fn ppl_045_crlf_and_trailing_blanks_stay() {
-    // the break: in `block::find` let `lines_of` keep the `\r` in the line, or in `edit_of` use `item.line` for the range
+    // To break this test, leave `\r` in each `block::lines_of` line. The appended item splits the last CRLF of the block.
     let crlf = block_of(&["> - [[Anna]] x", "> - [[Ben]]"]).replace('\n', "\r\n");
-    let out = anna(&crlf, Mark::Removed);
-    assert_eq!(out, crlf.replace("> - [[Anna]] x", &format!("> - ~~[[Anna]]~~ (removed {DAY}) x")));
+    let c = Change { removed: vec![p("Anna")], added: vec![p("Cara")], ..change("Team A") };
+    let out = apply(&crlf, &c, &english()).unwrap();
+    let want = crlf.replace("> - [[Anna]] x", &format!("{REMOVED_ANNA} x")).replace("> - [[Ben]]\r\n", &format!("> - [[Ben]]\r\n{ADDED_CARA}\r\n"));
+    assert_eq!(out, want);
     assert_eq!(anna(&block_of(&["> - [[Anna]]   "]), Mark::Removed), block_of(&[&format!("> - ~~[[Anna]]~~ (removed {DAY})   ")]));
 }
 
@@ -669,7 +671,7 @@ fn ppl_045_a_marker_that_is_not_shales_exact_form_leaves_the_line_as_it_is() {
 // spec: PPL-045
 #[test]
 fn ppl_045_the_same_day_twice_gives_no_second_write() {
-    // the break: in `update::apply` write the edits without the final `out != text` check, or in `markers::content` add a counter
+    // To break this test, return `Some(now)` from `NotePlan::apply` even when the final bytes are unchanged.
     for mark in [Mark::Removed, Mark::Changed, Mark::Added] {
         let once = anna(&block_of(&["> - [[Anna]] note"]), mark);
         assert_eq!(mark_in(&once, mark, &["Anna"], &english()), None, "{mark:?}");
@@ -706,7 +708,7 @@ fn ppl_045_the_same_person_on_two_lines_has_only_the_first_line_marked_and_a_nes
 // spec: PPL-045
 #[test]
 fn ppl_045_removing_the_markers_leaves_every_byte_outside_the_link_as_it_was() {
-    // the break: in `update::edit_of` drop `kept` or replace `item.line`; any lost or added byte outside the link fails
+    // To break the last assertion, drop `kept` from the replacement in `update::edit_of`.
     let shapes = [
         ("> - [[Anna]]", "[[Anna]]"),
         ("> - [[Anna]] brings the projector", "[[Anna]]"),
@@ -735,4 +737,8 @@ fn ppl_045_removing_the_markers_leaves_every_byte_outside_the_link_as_it_was() {
             }
         }
     }
+    let prior = block_of(&[&format!("> - Chair: {Y_OPEN}[[Anna]] ä, [[Ben]] (changed 2026-01-01){CLOSE_MARK} tail")]);
+    let out = anna(&prior, Mark::Removed);
+    let removed = markers::content(Mark::Removed, "[[Anna]]", DAY, &english());
+    assert_eq!(out.replacen(&removed, "", 1), block_of(&["> - Chair:  ä, [[Ben]] tail"]));
 }

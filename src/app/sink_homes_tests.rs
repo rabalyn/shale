@@ -156,7 +156,10 @@ fn xwiki_148_a_property_of_a_closed_note_is_not_written_while_another_holds_the_
     let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = test_dir::TestDir::new("sink-home-busy");
     std::fs::write(dir.join("Closed.md"), "closed\n").unwrap();
+    // (the window opens the first note of the vault: that is this one, so the note of the test stays closed)
+    std::fs::write(dir.join("A first.md"), "first\n").unwrap();
     let mut app = home_window(&dir);
+    assert!(!app.notes.contains_key(Path::new("Closed.md")), "the note of the test is closed");
     app.sync.tree_wait = Some(std::time::Duration::ZERO);
     let before = folder_tree(&dir);
     let sync = app.sync.tree.try_hold().expect("the lock is free");

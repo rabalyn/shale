@@ -472,8 +472,12 @@ impl WriteFake {
         let rest = tail.to_vec();
         match (method, rest.as_slice()) {
             ("GET", ["reactions"] | ["award_emoji"]) => {
-                let all = s.reactions.iter().filter(|r| r.number == n && r.note == note).map(|r| s.reaction_json(flavour, r)).collect();
-                s.page(flavour, all, query)
+                let all: Vec<_> = s.reactions.iter().filter(|r| r.number == n && r.note == note).map(|r| s.reaction_json(flavour, r)).collect();
+                if flavour == Flavour::Gitea && all.is_empty() {
+                    done(200, Value::Null)
+                } else {
+                    s.page(flavour, all, query)
+                }
             }
             ("POST", ["reactions"] | ["award_emoji"]) => {
                 let wanted = text_of(body, if flavour == Flavour::Gitlab { "name" } else { "content" });

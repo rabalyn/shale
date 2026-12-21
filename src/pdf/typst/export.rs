@@ -22,7 +22,7 @@ use std::path::Path;
 /// compile stops at the wall-clock limit of the add-on or when `reads.cancel` is set (SEC-089).
 pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, reads: &Reads, fonts: &fonts::Selection, store: Option<&Store>) -> Result<Compiled, Vec<String>> {
     let keys: Option<HashSet<String>> = bib.map(|b| crate::bibliography::reader::parse(b).entries.into_iter().map(|e| e.key).collect());
-    let out = writer::write(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() });
+    let out = writer::write_with(text, &Options { template, bib_file: "refs.bib", bib_keys: keys.as_ref() }, reads.people);
     let mut files = Files::new();
     if !template.source.is_empty() {
         files.insert(template.file.to_string(), Item::Text(template.source.as_bytes().to_vec()));
@@ -106,7 +106,9 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     if let Some(entry) = packages::find(template.id).filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let reads = Reads { root: &vault.root, web: &web.files, cancel, engine: opts.engine.as_ref(), vault: Some((vault, rel)) };
+    // a link to a person has the person's colour on paper (PPL-019, PPL-020)
+    let people = |target: &str| crate::people::colour::export::paper_of_resolved(vault, target, Some(rel));
+    let reads = Reads { root: &vault.root, web: &web.files, cancel, engine: opts.engine.as_ref(), vault: Some((vault, rel)), people: Some(&people) };
     let done = export(&flat, template, bib_text.as_deref(), &dir, &reads, &chosen, Some(&store)).map_err(|errors| {
         if cancel.is_some_and(Cancel::is_cancelled) {
             crate::pdf::export::CANCELLED.to_string()

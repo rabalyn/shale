@@ -41,7 +41,7 @@ fn others_are_complete(v: &Vault) -> bool {
     v.notes.iter().filter(|(k, _)| k.as_path() != Path::new("Bad.md")).all(|(_, n)| n.unreadable.is_none() && n.links.len() == 1 && n.resolved[0].is_some() && n.tasks.len() == 1 && n.tags.len() == 1)
 }
 
-// spec: DATA-034
+// spec: CRASH-012, DATA-034
 #[test]
 fn data_034_a_vault_opens_with_a_note_that_fails_to_read_on_one_thread_and_on_several() {
     for count in [3, PARALLEL_FROM * 2 + 7] {

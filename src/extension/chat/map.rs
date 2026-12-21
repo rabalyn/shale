@@ -366,6 +366,12 @@ pub fn send_file_cmd(room: &str, name: &str, mime: &str, blob: BlobHandle) -> Ch
     ChatCmd::SendFile { room: room.to_string(), file: ChatFileOut { name: name.to_string(), mime: mime.to_string(), blob } }
 }
 
+/// Is this command a message of the window's (a new one, one in a thread, a reply or an edit), as told apart from a file (#1532)? The one place besides the mapping that
+/// names the window's `Send`: the files that read the chat never issue it (CHAT-501, CHAT-513).
+pub fn is_message(cmd: &ChatCommand) -> bool {
+    matches!(cmd, ChatCommand::Send { .. } | ChatCommand::SendThread { .. } | ChatCommand::Reply { .. } | ChatCommand::Edit { .. })
+}
+
 /// Does this update tell what became of a message, an edit or a file given to the add-on (#1532)? Only these can come from an older connection and be told as
 /// `ChatUpdate::Earlier`; every other update (a deletion that failed, a media read, the archive, an error) is answered bare, whatever connection it began with.
 pub fn is_outcome(update: &ChatUpdate) -> bool {

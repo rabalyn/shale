@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::app::data_fuzz_tests::all_files;
-use crate::app::write_failure_tests::{drawing_expect, leftovers, note_expect, pairs, plain, read_only_folder, text_expect, three_kinds, world, Expect, Kind, World};
+use crate::app::write_failure_tests::{close_all, drawing_expect, leftovers, note_expect, pairs, plain, read_only_folder, text_expect, three_kinds, world, Expect, Kind, World};
 use shale_fsio::fault::{self, Fault, Step};
 
 fn scene(n: usize) -> crate::drawing::Scene {
@@ -30,7 +30,8 @@ fn make_open_note() -> (World, Expect) {
 }
 
 fn make_closed_note() -> (World, Expect) {
-    let w = world("restore-closed", &[("N.md", OLD.as_bytes())]);
+    let mut w = world("restore-closed", &[("N.md", OLD.as_bytes())]);
+    close_all(&mut w);
     let mut x = note_expect("history_apply_restore of a closed note", "N.md", OLD, VERSION);
     x.claims = vec!["Restored"];
     x.buffered = false;

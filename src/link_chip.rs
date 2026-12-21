@@ -22,6 +22,9 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+/// The decorators by name, in the order they were registered.
+type Decorators = Vec<(String, Arc<dyn Decorator>)>;
+
 /// The colour family of a chip: what the state of the thing is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -56,8 +59,8 @@ pub trait Decorator: Send + Sync {
     fn card(&self, url: &str) -> Vec<String>;
 }
 
-fn registry() -> MutexGuard<'static, Vec<(String, Arc<dyn Decorator>)>> {
-    static REGISTRY: OnceLock<Mutex<Vec<(String, Arc<dyn Decorator>)>>> = OnceLock::new();
+fn registry() -> MutexGuard<'static, Decorators> {
+    static REGISTRY: OnceLock<Mutex<Decorators>> = OnceLock::new();
     REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 

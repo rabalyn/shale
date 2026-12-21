@@ -44,7 +44,8 @@ fn told(note: &str) -> Vec<String> {
     for secret in ["COMMENTWORDS", "FOOTWORDS", "MINEWORDS"] {
         assert!(!all.contains(secret), "{secret} is in the warnings {warnings:?}");
     }
-    warnings.into_iter().filter(|w| w.starts_with("footnote ")).collect()
+    // (the count of those that are not named, "3 more footnotes …", is one of them)
+    warnings.into_iter().filter(|w| w.starts_with("footnote ") || w.contains(" more footnotes ")).collect()
 }
 
 fn ids(note: &str) -> Vec<String> {

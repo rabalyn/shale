@@ -120,7 +120,7 @@ fn ext_163_the_room_list_and_the_notices_go_out_as_their_own_notifications_with_
     service.shutdown();
 }
 
-// spec: EXT-165, #1532
+// spec: EXT-308, EXT-165, #1532
 #[test]
 fn ext_165_the_number_of_a_command_comes_back_on_its_outcome_and_other_notices_have_none() {
     // to fail: put `connection: None` in the `Outcome` arm of `Service::on_update`, or give the `other` arm a number

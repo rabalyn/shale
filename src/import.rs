@@ -660,7 +660,7 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                         continue;
                     }
                     // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
-                    let fixed = match crate::vault::replace_nul(&text) {
+                    let fixed = match crate::remote_text::replace_nul(&text) {
                         std::borrow::Cow::Owned(fixed) => Some(fixed),
                         std::borrow::Cow::Borrowed(_) => None,
                     };

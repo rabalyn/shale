@@ -72,7 +72,7 @@ fn book_004_a_book_whose_top_note_cannot_be_read_is_an_error_that_names_it_and_n
     // (removing the check in `plan_ordered` makes a book with the folder's name and no options)
     let e = book::plan(&v, Path::new("T")).unwrap_err();
     assert!(e.contains("“T/index.md”") && e.contains(&reason(&v, "T/index.md")), "{e}");
-    let e = export_book_made(&v, Path::new("T"), &ExportOptions::for_note(), None).err().expect("no book");
+    let e = export_book_made(&v, Path::new("T"), &ExportOptions::for_note(), None).expect_err("no book");
     assert!(e.contains("“T/index.md”"), "{e}");
 }
 

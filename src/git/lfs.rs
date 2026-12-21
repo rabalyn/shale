@@ -10,7 +10,7 @@ use super::*;
 pub const BEGIN: &str = "# shale-media-begin";
 /// Last line of Shale's block in `.gitattributes`.
 pub const END: &str = "# shale-media-end";
-const ATTRIBUTES: &str = ".gitattributes";
+pub(super) const ATTRIBUTES: &str = ".gitattributes";
 const POINTER_VERSION: &str = "version https://git-lfs.github.com/spec/v1";
 /// Bigger local objects are left as pointer files when a conflict copy is written.
 const MAX_EXPAND: u64 = 512 * 1024 * 1024;

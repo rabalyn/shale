@@ -126,6 +126,8 @@ fn chat_575_the_question_before_an_act_names_the_numbers_and_cancel_esc_and_ente
     let id = h.entries[0].id.clone();
     let mut list = h.entries.clone();
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
+    // (a dialog is laid out unseen in its first frame, as every egui window is)
+    h.frame(vec![]);
     h.frame(vec![]);
     // Take out `end_dialog` from `waiting_ui::dialogs` and no question is drawn.
     assert!(h.has("Delete unsent messages?") && h.has("1 message of @ada:x was not sent. It is deleted when you sign out."), "{:?}", h.text);
@@ -138,10 +140,12 @@ fn chat_575_the_question_before_an_act_names_the_numbers_and_cancel_esc_and_ente
     // Cancel
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
     h.frame(vec![]);
+    h.frame(vec![]);
     h.click("end-cancel");
     assert!(h.st.waiting.removal.is_none() && h.ended.is_empty() && h.st.hold.len() == 1 && list.len() == 1);
     // the button confirms: the window gets the act to do
     assert!(!accounts_ui::act(&mut list, &mut h.st, Action::SignOut(id.clone()), false));
+    h.frame(vec![]);
     h.frame(vec![]);
     h.click("end-confirm");
     assert_eq!(h.ended, [Removal { account: id.clone(), act: Act::SignOut }]);

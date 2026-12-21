@@ -137,6 +137,38 @@ fn in_vault(places: &Places, f: impl FnOnce(&std::path::Path) -> Result<Freed, S
     }
 }
 
+/// The hashes of the vault's media files, which an import checks before it writes a file (IMP-099, ADR-0063 §2).
+fn media_hashes(base: CacheDesc) -> CacheDesc {
+    use crate::media::dedup;
+    CacheDesc {
+        name: "Media index",
+        kept_current: true,
+        location: |p| p.vault.as_ref().map(|v| dedup::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
+        stats: |p| Ok(p.vault.as_ref().map(|v| files::stats(&super::file_entry(&dedup::file_in(v)))).unwrap_or_default()),
+        clear: |p, _| {
+            in_vault(p, |v| {
+                let freed = files::remove(&super::file_entry(&dedup::file_in(v)));
+                dedup::reset(v);
+                freed
+            })
+        },
+        ..base
+    }
+}
+
+/// Which person has which of the 12 automatic colours (PPL-008, ADR-0070): deleting it loses only the stickiness of the colours.
+fn person_colours(base: CacheDesc) -> CacheDesc {
+    use crate::people::colour::auto::file_in;
+    CacheDesc {
+        name: "Person colours",
+        kept_current: true,
+        location: |p| p.vault.as_ref().map(|v| file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
+        stats: |p| Ok(p.vault.as_ref().map(|v| files::stats(&super::file_entry(&file_in(v)))).unwrap_or_default()),
+        clear: |p, _| in_vault(p, |v| files::remove(&super::file_entry(&file_in(v)))),
+        ..base
+    }
+}
+
 /// A built-in cache that does nothing yet: each cache of [`builtin`] names what it changes.
 fn base(name: &str) -> CacheDesc {
     CacheDesc {
@@ -292,26 +324,7 @@ pub fn builtin() -> Registry<CacheDesc> {
             clear: |p, _| files::tree_clear(&crate::mermaid::fonts::font_cache(&p.mermaid)),
             ..base("mermaid_fonts")
         },
-        // the hashes of the vault's media files, which an import checks before it writes a file (IMP-099, ADR-0063 §2)
-        CacheDesc {
-            name: "Media index",
-            kept_current: true,
-            location: |p| p.vault.as_ref().map(|v| crate::media::dedup::file_in(v)).unwrap_or_else(|| PathBuf::from("(no vault open)")),
-            stats: |p| {
-                Ok(match &p.vault {
-                    Some(v) => files::stats(&file_entry(&crate::media::dedup::file_in(v))),
-                    None => Default::default(),
-                })
-            },
-            clear: |p, _| {
-                in_vault(p, |v| {
-                    let freed = files::remove(&file_entry(&crate::media::dedup::file_in(v)));
-                    crate::media::dedup::reset(v);
-                    freed
-                })
-            },
-            ..base("media_hashes")
-        },
+        media_hashes(base("media_hashes")),
         // the reports of crashes of the window (CRASH-003, #1451): the 10 newest are kept by the writer, so there is no retention setting
         CacheDesc {
             name: "Crash reports",
@@ -322,6 +335,7 @@ pub fn builtin() -> Registry<CacheDesc> {
             clear: |p, _| files::tree_clear(&p.crashes),
             ..base("crash_reports")
         },
+        person_colours(base("person_colours")),
     ];
     let mut reg = Registry::new();
     for cache in all {
@@ -361,6 +375,7 @@ impl CacheId {
     pub const MERMAID_FONTS: CacheId = CacheId(10);
     pub const MEDIA_HASHES: CacheId = CacheId(11);
     pub const CRASH_REPORTS: CacheId = CacheId(12);
+    pub const PERSON_COLOURS: CacheId = CacheId(13);
 
     /// Every registered cache, in the order of the dialog.
     pub fn all() -> Vec<CacheId> {

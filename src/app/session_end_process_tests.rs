@@ -136,14 +136,14 @@ fn start(case: &str, dir: &Path, hangup_ignored: bool) -> (Kid, ChildStdin, Rece
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("XDG_CACHE_HOME", dir.join("cache"));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    if hangup_ignored {
-        // SAFETY: only `signal`, which is safe between fork and exec
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::signal(libc::SIGHUP, libc::SIG_IGN);
-                Ok(())
-            });
-        }
+    // the child starts with SIGHUP ignored (as under `nohup`) or at its default; SIGINT it inherits from this test program, which `scripts/test-lock.sh`
+    // starts with SIGINT at its default (an ignored signal would stay ignored, DATA-038)
+    // SAFETY: only `signal`, which is safe between fork and exec
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::signal(libc::SIGHUP, if hangup_ignored { libc::SIG_IGN } else { libc::SIG_DFL });
+            Ok(())
+        });
     }
     let mut child = program::spawn(&mut cmd).expect("the child starts");
     let stdin = child.stdin.take().unwrap();

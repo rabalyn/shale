@@ -4,6 +4,9 @@
 //!
 //! Everything is worked out in [`GraphView::recolour`], once when the graph is built, when the mode, the colours or the colour scheme change and, in
 //! the age mode, when the selected note changes: never per frame. A frame only reads the fill of a node ([`GraphView::node_fill`]).
+//!
+//! A person's colour (PPL-018) is not part of these fills: it is in front of them in every mode, also Off (`graph/people.rs`). So a legend row
+//! (a type, a step of the scale) can have no dot of its own left in the graph when every node it counts is a person with a colour.
 
 use super::{GraphClick, GraphView};
 use crate::note_types::colours::{TypeColour, MIN_CONTRAST};
@@ -222,8 +225,9 @@ impl Colouring {
     }
 }
 
-/// The fill of a node: the colour its type or age gives it (`base`), with the one thing that is worked out for every node. **The one place
-/// where a colour of a node's own can win** (PPL-018, ADR-0070): a person's node is filled with the person's colour here, in front of `base`.
+/// The fill of a node: the colour its type or age gives it (`base`), with the one thing that is worked out for every node: a missing note is
+/// paler. The colour of a person (PPL-018, ADR-0070) is **not** worked out here: it wins in every mode, also Off, which has no fills, so
+/// `people::node_look` puts it in front of this fill when a node is drawn.
 fn fill_of(node: &GraphNode, base: Color32) -> Color32 {
     // a missing note is paler, so it stays told apart from the notes
     if node.rel.is_none() {

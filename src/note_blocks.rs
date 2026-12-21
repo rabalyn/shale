@@ -702,8 +702,7 @@ impl NoteBlocks {
     /// `$$` and a wrapper the nearest is the one that changes: a `$$` line below another closes it.)
     fn first_dangling_before(&self, chunk: usize, block: usize, bit: u8) -> Option<(usize, usize)> {
         let i = bit.trailing_zeros() as usize;
-        for ci in 0..=chunk {
-            let c = &self.chunks[ci];
+        for (ci, c) in self.chunks.iter().enumerate().take(chunk + 1) {
             let upto = if ci == chunk { block } else { c.blocks.len() };
             if c.sums.dangling[i] == 0 {
                 continue;

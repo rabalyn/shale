@@ -228,7 +228,8 @@ fn typ_010_real_the_hsh_thesis_installs_with_its_pinned_sums_and_a_note_compiles
     assert!(store.installed(e));
     let note = "---\ntitle: Eine Arbeit\nauthor: Ada Lovelace\nmatriculation: 1234567\nsupervisor: Prof. Dr. A\ndate: 01. August 2026\n---\n# Eine Arbeit\n\n## Einleitung\n\nText mit `Code` und $x^2$.\n";
     let engine = super::test_engine::fresh();
-    let done = super::export::export(note, e.template(), None, dir.path(), &super::reads::Reads { root: dir.path(), web: &[], cancel: None, engine: Some(&engine), vault: None }, &super::fonts::Selection::default(), Some(&store))
-        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    let done =
+        super::export::export(note, e.template(), None, dir.path(), &super::reads::Reads { root: dir.path(), web: &[], cancel: None, engine: Some(&engine), vault: None, people: None }, &super::fonts::Selection::default(), Some(&store))
+            .unwrap_or_else(|errors| panic!("{errors:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.pages >= 2, "{} pages", done.pages);
 }

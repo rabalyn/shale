@@ -18,6 +18,7 @@ fn make_toggle(open: bool) -> (World, Expect) {
         crate::app::data_tests::type_text(&mut w.app, "T.md", TYPED_TASKS);
         (TASKS, "- [x] one\n- [ ] two\nunsaved typed line\n")
     } else {
+        close_all(&mut w);
         (TASKS, "- [x] one\n- [ ] two\n")
     };
     let mut x = note_expect(if open { "toggle_task in an open note" } else { "toggle_task in a closed note" }, "T.md", old, new);
@@ -99,6 +100,7 @@ fn make_property(open: bool) -> (World, Expect) {
         crate::app::data_tests::type_text(&mut w.app, "P.md", &typed);
         typed
     } else {
+        close_all(&mut w);
         PROPS.to_string()
     };
     // what `set_property` makes of it, without the stamps that the note gets besides (VAULT-045, EDIT-180)

@@ -396,7 +396,9 @@ fn frg_016_text_that_looks_like_a_token_warns_on_the_preview_and_needs_a_second_
     preview(&mut h, text);
     h.click("forge:comment:send");
     assert!(h.acts().is_empty(), "the first click only warns");
-    assert!(h.has_part("looks like a password or a token") && !h.has_part("ABCDEFGHIJ012345"), "the warning does not repeat the secret: {:?}", h.text);
+    // (the preview shows the text that will be sent; the warning line itself names only the start of what it found)
+    let warning = h.text.iter().find(|t| t.contains("looks like a password or a token")).unwrap_or_else(|| panic!("a warning: {:?}", h.text));
+    assert!(!warning.contains("ABCDEFGHIJ012345"), "the warning does not repeat the secret: {warning}");
     h.click("forge:comment:send");
     assert_eq!(h.acts().len(), 1, "the second click sends");
     assert_eq!(h.acts()[0].1, comment_act(1, text));
@@ -467,23 +469,24 @@ fn frg_182_labels_are_never_cut_an_item_with_many_labels_loses_none_and_one_with
     current.push("with, a comma".into());
     let key = labels_box(&mut c, &current);
     c.entry_mut(&key).unwrap().labels.added.push("one more".into());
-    let env = Env { item_labels: current.clone(), ..env() };
-    c.apply(&key, Intent::Preview, &env);
-    let (_, act) = sent(c.apply(&key, Intent::Confirm, &env));
+    let labels_env = Env { item_labels: current.clone(), ..env() };
+    c.apply(&key, Intent::Preview, &labels_env);
+    let (_, act) = sent(c.apply(&key, Intent::Confirm, &labels_env));
     let mut want = current.clone();
     want.push("one more".into());
     assert!(matches!(&act, Act::SetLabels { labels, .. } if *labels == want), "all 36 names, the comma inside one of them: {act:?}");
-    // more than one write can carry: said in words, no confirm, nothing cut
+    // more than one write can carry: said in words, no confirm, nothing cut (a file of its own: the write above is held in the first one, FRG-183)
+    let dir = test_dir::TestDir::new("forge-labels-too-many");
     let mut c = composer_at(file_of(&dir));
     let many = names(101);
     let key = labels_box(&mut c, &many);
     assert!(c.get(&key).unwrap().labels.too_many);
     c.entry_mut(&key).unwrap().labels.added.push("x".into());
-    let env = Env { item_labels: many, ..env() };
-    c.apply(&key, Intent::Preview, &env);
+    let many_env = Env { item_labels: many, ..env() };
+    c.apply(&key, Intent::Preview, &many_env);
     let e = c.get(&key).unwrap();
     assert!(matches!(e.phase, Phase::Editing) && e.notice.as_deref().is_some_and(|n| n.contains("cannot be edited here")), "{:?}", e.notice);
-    assert!(c.apply(&key, Intent::Confirm, &env).is_none());
+    assert!(c.apply(&key, Intent::Confirm, &many_env).is_none());
     // a new issue with too many names: a problem of the write, not a cut
     let issue = c.open("acc", Act::CreateIssue { repo: "o/r".into(), title: String::new(), body: String::new(), labels: vec![] }).unwrap();
     let e = c.entry_mut(&issue).unwrap();
@@ -667,7 +670,7 @@ fn frg_183_a_write_without_a_source_is_refused_in_words_and_a_source_that_is_rep
     h.click("forge:comment:check");
     h.st.set_source(held());
     let e = h.st.composer.get(&key1()).unwrap();
-    assert!(matches!(&e.phase, Phase::Unsure { lookup: None, found: Some(Lookup::Failed(_)), .. }), "the look did not work");
+    assert!(matches!(&e.phase, Phase::Unsure { lookup: None, found: Some(l), .. } if matches!(**l, Lookup::Failed(_))), "the look did not work");
 }
 
 // spec: FRG-010
@@ -686,6 +689,7 @@ fn frg_010_unsent_texts_that_cannot_be_counted_or_removed_are_told_with_the_file
     assert!(told.contains("drafts.json") && told.contains("could not be counted"), "{told}");
     assert_eq!(st.warn_removal("acc"), None, "the next press removes");
     st.account_removed("acc");
+    st.settings_saved(|_| false);
     assert!(st.messages.iter().any(|m| m.contains("drafts.json") && m.contains("could not be removed")), "{:?}", st.messages);
     // the file can be read again: the removal that was remembered is done
     std::fs::remove_dir(&path).unwrap();
@@ -802,9 +806,74 @@ fn frg_010_removing_an_account_with_unsent_texts_tells_the_person_first_and_remo
     assert_eq!(on_disk(&dir).len(), 1);
     assert_eq!(h.st.warn_removal(FORGEJO), None, "the next press goes through");
     h.st.account_removed(FORGEJO);
+    assert_eq!(on_disk(&dir).len(), 1, "only noted: the settings without the account are not in their file yet");
+    h.st.settings_saved(|_| false);
     assert!(on_disk(&dir).is_empty(), "its drafts are gone");
     assert_eq!(Store::at(file_of(&dir)).of_account("other").unwrap().len(), 1, "another account's draft stays");
     assert_eq!(h.st.warn_removal("nobody"), None, "an account without drafts is removed at once");
+}
+
+// spec: FRG-010, FRG-187, #1551
+#[test]
+fn frg_010_the_texts_of_an_account_that_is_being_removed_are_kept_but_not_shown_sent_or_counted_and_are_back_with_the_account() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-leaving");
+    let path = file_of(&dir);
+    let mut st = ForgeState::new();
+    st.composer = composer_at(path.clone());
+    let key = ready(&mut st.composer, 1, "typed a moment ago");
+    assert!(Store::at(path.clone()).of_account("acc").unwrap().is_empty(), "not written yet: the text waits for the debounce");
+    st.account_removed("acc");
+    // the break: in `note_removal` leave out the writing of what waits
+    let saved = Store::at(path.clone()).of_account("acc").unwrap();
+    assert!(matches!(&saved[..], [Draft { act: Act::Comment { body, .. }, .. }] if body == "typed a moment ago"), "the text is in the file");
+    // the break: take the `is_leaving` tests out of `open`, `apply`, `send`
+    assert!(st.composer.open("acc", comment_act(1, "")).is_none() && st.composer.open("acc", comment_act(2, "")).is_none(), "no box of it is shown");
+    assert!(st.composer.apply(&key, Intent::Send, &env()).is_none() && st.composer.send(&key, &env()).is_none(), "nothing of it is sent");
+    st.composer.apply(&key, Intent::Discard, &env());
+    st.composer.entry_mut(&key).unwrap().edited();
+    assert!(st.composer.unsaved().is_empty() && !st.composer.waiting(), "nothing of it counts as unsent");
+    st.composer.apply(&key, Intent::Preview, &env());
+    assert_eq!(Store::at(path.clone()).of_account("acc").unwrap().len(), 1, "and nothing of it was thrown away");
+    // the settings file brought the account back: the save that goes through deletes nothing
+    st.settings_saved(|a| a == "acc");
+    assert!(st.messages.is_empty());
+    assert_eq!(Store::at(path.clone()).of_account("acc").unwrap().len(), 1);
+    let again = ready(&mut st.composer, 1, "typed a moment ago");
+    assert_eq!(again, key);
+    assert!(st.composer.send(&key, &env()).is_some(), "its box works again");
+    // a later save deletes nothing either
+    st.settings_saved(|_| false);
+    assert_eq!(Store::at(path).of_account("acc").unwrap().len(), 1);
+}
+
+// spec: FRG-010, #1551
+#[test]
+fn frg_010_a_deletion_that_failed_is_not_tried_again_for_an_account_that_is_back() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let dir = test_dir::TestDir::new("forge-removal-back");
+    let path = file_of(&dir);
+    let mut st = ForgeState::new();
+    st.composer = composer_at(path.clone());
+    for (n, account) in [(1, "back"), (2, "gone")] {
+        let key = format!("{account}|o/r|comment|issue|{n}");
+        st.composer.store.put(Draft { key, account: account.into(), act: comment_act(n, "kept text"), sending_since: None, first_press: None, updated: 1 }).unwrap();
+        st.account_removed(account);
+    }
+    let kept = path.with_extension("kept");
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    st.settings_saved(|_| false);
+    assert_eq!(st.messages.len(), 2, "told for both: {:?}", st.messages);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    // the settings have one of them again before the next try
+    // the break: in `accounts_back` leave `unremoved` alone
+    st.composer.accounts_back(|a| a == "back");
+    crate::scheduler::advance(DEBOUNCE * 6);
+    st.composer.tick(crate::scheduler::now(), 1);
+    let store = Store::at(path);
+    assert_eq!((store.of_account("back").unwrap().len(), store.of_account("gone").unwrap().len()), (1, 0));
 }
 
 // spec: FRG-180
@@ -820,7 +889,8 @@ fn frg_180_a_new_issue_and_a_new_pull_request_are_composed_previewed_and_sent_wi
     h.click("forge:issue:label:bug");
     h.click("forge:issue:preview");
     assert!(h.acts().is_empty());
-    assert!(h.has_part("New issue in ada/shale") && h.has_part("Labels: bug"), "{:?}", h.text);
+    // (the dialog grows to the preview over a few frames, DLG sizing: until then its lower part is cut off)
+    h.settle("the preview names the target and the labels", |h| h.has_part("New issue in ada/shale") && h.has_part("Labels: bug"));
     h.click("forge:issue:send");
     let acts = h.acts();
     assert_eq!(acts.len(), 1);
@@ -851,7 +921,10 @@ fn frg_185_a_found_write_and_a_done_write_are_put_into_the_item_the_view_holds()
     preview(&mut h, "added now");
     h.click("forge:comment:send");
     h.frame(vec![]);
-    assert_eq!(h.st.details[&key].comments.len(), before, "the new comment is kept apart until a page has it");
+    // (the fake asks for the item again and answers at once: its page may have the comment already)
+    let shown = h.st.details[&key].comments.clone();
+    let in_page = shown.iter().filter(|c| c.body == "added now").count();
+    assert_eq!((shown.len(), in_page + h.st.posted_of(&key, &shown).len()), (before + in_page, 1), "the new comment is kept apart until a page has it, never both");
     h.settle("the refreshed item", |h| !h.st.waiting());
     assert_eq!(h.text.iter().filter(|t| t.contains("added now")).count(), 1, "it is in the timeline, once: {:?}", h.text);
     h.extra

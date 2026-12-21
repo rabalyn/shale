@@ -67,7 +67,9 @@ impl Memory {
             self.salt = super::digest(&format!("{now}{:p}", &self.entries));
         }
         for f in findings {
-            self.entries.retain(|e| !(e.scope == scope && e.path == f.path && e.stamp != f.stamp));
+            // (the findings about the whole check share one path and have stamps of their own: a new decision about one must not drop the other, #1544)
+            let own = (f.path == super::VAULT_WIDE).then(|| self.key(f));
+            self.entries.retain(|e| !(e.scope == scope && e.path == f.path && e.stamp != f.stamp && own.as_ref().is_none_or(|k| *k == e.finding)));
         }
         for f in findings {
             if !self.allowed(scope, f) {

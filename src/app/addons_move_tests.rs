@@ -242,7 +242,7 @@ fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_besid
     put(&d, "Note.md", "# Note\n");
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     app.persist_config = true;
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut app, 3);
     app.open_settings(SettingsTab::Vault);
     hl.frames(&mut app, 3);
@@ -462,7 +462,7 @@ fn addon_041_the_question_is_a_dialog_and_not_now_changes_nothing_and_is_not_ask
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
     app.sync.git = hermetic();
     app.persist_config = true;
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     poll_until("the question is open", || {
         hl.frame(&mut app, vec![]);
         matches!(app.modal, Some(crate::app::Modal::AddonsMove))
@@ -630,7 +630,7 @@ fn addon_042_an_open_link_blocks_neither_the_sources_nor_the_sync_and_is_listed_
 
 // spec: CFG-095, ADDON-041
 #[test]
-fn cfg_095_the_yes_of_the_move_survives_a_change_of_another_setting_and_is_an_error_when_the_file_wins() {
+fn cfg_095_the_yes_of_the_move_survives_a_change_of_another_setting_and_is_merged_entry_by_entry_with_a_list_the_file_changed() {
     let t = crate::config::testing::TestConfig::new("move-yes");
     let vault = old_vault("move-yes-vault");
     let mut app = app_on(&vault);
@@ -643,15 +643,15 @@ fn cfg_095_the_yes_of_the_move_survives_a_change_of_another_setting_and_is_an_er
     assert!(consent::is_given(&app.cfg.addons_move_yes, &root));
     assert_eq!(app.cfg.toolbar_size, 21, "their change is taken in");
     assert!(consent::is_given(&crate::config::Config::load().0.addons_move_yes, &root), "the yes is in the file");
-    // another program set the list of the yes itself: its list is the file's, the yes of this device is not in it, and that is an error, not a yes
+    // another program set the list of the yes itself: the list is merged entry by entry (CFG-095, `addons_move_yes` by the text), so its entry and the yes of this
+    // device both stay, and the entry it removed goes
     let other = std::env::temp_dir().join("cfg095-another-vault");
     let mut theirs = crate::config::Config::load().0;
     theirs.addons_move_yes = vec!["elsewhere".into()];
     crate::config::write_private(&t.file(), crate::config::text::to_toml(&theirs).as_bytes()).unwrap();
-    // the break: in `addons_move_keep_yes` delete the `!consent::is_given(...)` look after the save
-    let e = app.addons_move_keep_yes(&other).unwrap_err();
-    assert!(e.contains("the yes could not be kept"), "{e}");
-    assert!(!consent::is_given(&app.cfg.addons_move_yes, &other));
-    assert_eq!(crate::config::Config::load().0.addons_move_yes, vec!["elsewhere".to_string()], "the file is as the other program left it");
-    assert!(app.toasts.iter().any(|(m, _)| m.contains("addons_move_yes")), "the value that the file won is named");
+    // the break: in `config/merge.rs` take `addons_move_yes` out of `LISTS` (the list is then one value, the file's, and the yes is an error)
+    app.addons_move_keep_yes(&other).unwrap();
+    let file = crate::config::Config::load().0.addons_move_yes;
+    assert!(consent::is_given(&file, &other) && file.contains(&"elsewhere".to_string()), "both entries are in the file: {file:?}");
+    assert!(!consent::is_given(&file, &root), "the entry the other program removed goes");
 }

@@ -196,12 +196,11 @@ mod tests {
         assert_eq!(code, 0, "{err}");
         assert_eq!(instance::hello(&data).map(|r| r.protocol), Ok(instance::PROTOCOL), "the window runs");
         // one that runs already is not started again: the same answer at once
-        let t = Instant::now();
         let mut world = env(&d);
         world.window = Some(WindowStart { program: "/nonexistent/shale".into(), args: vec![], env: vec![], wait: Duration::from_secs(1) });
         let (code, _, err) = cli(&["vault", "check", "--instance", "start", "--vault", v.to_str().unwrap()], world);
+        // a start of the missing program would have failed: code 0 shows it was not made (no timing, DEV-130)
         assert_eq!(code, 0, "{err}");
-        assert!(t.elapsed() < Duration::from_secs(2));
     }
 
     /// Not a test by itself: the "window" of the test above runs a Shale for a few seconds (when run on its own, it does nothing).

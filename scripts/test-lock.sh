@@ -94,8 +94,17 @@ case ${1:-} in
     export SHALE_TEST_LOCK_HELD
     # the command runs in the background and this script waits for it, so a TERM, INT or HUP is handled at once (a
     # shell runs its trap only when its foreground command ends): it is passed on to the command, then the
-    # .who line goes. `<&0` keeps the command's standard input, which a background command would lose.
-    "$@" 6>&- <&0 &
+    # .who line goes. `<&0` keeps the command's standard input, which a background command would lose. A shell without
+    # job control starts a background command with INT and QUIT ignored, and an ignored signal cannot be undone by the
+    # command's own shell, so the INT passed on would never reach it: it is set back to its default first (GNU env, else
+    # perl; without either the command keeps INT ignored).
+    if env --default-signal=INT true 2>/dev/null; then
+      env --default-signal=INT,QUIT -- "$@" 6>&- <&0 &
+    elif command -v perl >/dev/null 2>&1; then
+      perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or die "test-lock: $ARGV[0]: $!\n"' -- "$@" 6>&- <&0 &
+    else
+      "$@" 6>&- <&0 &
+    fi
     child=$!
     trap 'kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; release; exit 143' TERM
     trap 'kill -INT "$child" 2>/dev/null; wait "$child" 2>/dev/null; release; exit 130' INT HUP

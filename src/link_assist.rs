@@ -268,6 +268,18 @@ impl LinkAssist {
         crate::editor::Sel { id: self.id, base: self.base }
     }
 
+    fn picking(&self) -> bool {
+        self.ac_pick.is_some()
+            || self.dms_pick.is_some()
+            || self.ext_pick.is_some()
+            || self.tags.pick.is_some()
+            || self.cites.pick.is_some()
+            || self.callouts.pick.is_some()
+            || self.bang.pick.is_some()
+            || self.template.picking()
+            || self.front.picking()
+    }
+
     /// Before the text box: take the keys the open popups need.
     pub fn take_keys(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault) -> Keys {
         let mut out = Keys::default();
@@ -318,15 +330,7 @@ impl LinkAssist {
             });
         }
         self.take_list_keys(ui);
-        out.picking = self.ac_pick.is_some()
-            || self.dms_pick.is_some()
-            || self.ext_pick.is_some()
-            || self.tags.pick.is_some()
-            || self.cites.pick.is_some()
-            || self.callouts.pick.is_some()
-            || self.bang.pick.is_some()
-            || self.template.picking()
-            || self.front.picking();
+        out.picking = self.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();

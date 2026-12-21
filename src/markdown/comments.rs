@@ -45,17 +45,11 @@ fn first_doubt(text: &str, scanned: &Scanned) -> Option<(usize, &'static str)> {
     }
 }
 
-/// How many comments the bytes of a **note file** hold, and the 1-based line and the opener (`%%` or `<!--`) of the first place that is in doubt, for the
-/// warning before a note goes out as a file (CHAT-525, MAIL-127, #1482). The scan is the one of an export ([`notices`]): a note has front matter, a
-/// marker of the program is no comment, an Excalidraw file has none. It is **never switched off** by [`Off`] (that is for the editor's parse of a block):
-/// a count that missed a comment would say less than the file holds. Never the text of a comment.
-pub fn count(text: &str) -> (usize, Option<(usize, &'static str)>) {
-    let (ranges, doubt) = found(text);
-    (ranges.len(), doubt)
-}
-
-/// The scan behind [`count`]: the byte ranges of the comments of a **note file** (delimiters included, in order) and the first place in doubt, by the same rules as `count`.
-/// `count` is derived from it, so a caller that shows the comments (the question before a note from disk is attached, MAIL-253, #1491) and the count cannot disagree.
+/// The comments of a **note file**: their byte ranges (delimiters included, in order) and the 1-based line and the opener (`%%` or `<!--`) of the first place
+/// that is in doubt, for the warning before a note goes out as a file (CHAT-525, MAIL-127, #1482) and the question before a note from disk is attached
+/// (MAIL-253, #1491). The scan is the one of an export ([`notices`]): a note has front matter, a marker of the program is no comment, an Excalidraw file has
+/// none. It is **never switched off** by [`Off`] (that is for the editor's parse of a block): a scan that missed a comment would say less than the file
+/// holds.
 pub fn found(text: &str) -> (Vec<Range<usize>>, Option<(usize, &'static str)>) {
     let _on = Off::set(false);
     let scanned = scan(text, Of::Export);
@@ -137,7 +131,7 @@ fn scan(text: &str, of: Of) -> Scanned {
     // where the last `%%` and the last `-->` start in the lines the scan reads: a closer is behind a place when one starts at or after it, so
     // the question is answered in constant time and a note of many openers without a closer is read once
     let mut last: [Option<usize>; 2] = [None, None];
-    for (li, &(off, line)) in lines.iter().enumerate().filter(|(li, _)| live(*li)) {
+    for (_, &(off, line)) in lines.iter().enumerate().filter(|(li, _)| live(*li)) {
         steps(line.len());
         for (k, closer) in ["%%", "-->"].into_iter().enumerate() {
             if let Some(p) = line.rfind(closer) {

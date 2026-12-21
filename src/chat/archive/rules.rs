@@ -41,7 +41,10 @@ mod tests {
         let marked = format!("\u{feff}{by_hand}");
         let plain = crate::note_rules::redact(&by_hand, "$e:x").expect("a note saved by hand holds the message");
         assert_eq!(crate::note_rules::redact(&marked, "$e:x"), Some(format!("\u{feff}{plain}")), "the message is found behind the mark and the mark stays");
-        assert!(follow::redact_keeping(&marked, "$e:x").is_some_and(|k| k.starts_with('\u{feff}') && !k.contains("hunter2")));
+        // a note in use keeps a message of unknown state (no check line) whole as a block of the person's, who is asked about it (OWN-016): the text is in the block and
+        // nowhere else
+        let outside_blocks = |k: &str| crate::own::output::strip_for_export(k.trim_start_matches('\u{feff}')).expect("the block is paired").0;
+        assert!(follow::redact_keeping(&marked, "$e:x").is_some_and(|k| k.starts_with('\u{feff}') && !outside_blocks(&k).contains("hunter2")));
         for text in [current, legacy] {
             let marked = format!("\u{feff}{text}");
             assert!(crate::note_rules::is_note(&marked) && notes::kind_of(&marked).is_some());
@@ -52,7 +55,7 @@ mod tests {
             assert_eq!(crate::note_rules::redact(&done, "$e:x"), None, "a second time changes nothing");
             // a note in use: the same, and a text without a mark gets none
             let kept = follow::redact_keeping(&marked, "$e:x").expect("kept too");
-            assert!(kept.starts_with('\u{feff}') && !kept[3..].starts_with('\u{feff}') && !kept.contains("hunter2"));
+            assert!(kept.starts_with('\u{feff}') && !kept[3..].starts_with('\u{feff}') && !outside_blocks(&kept).contains("hunter2"), "{kept}");
             assert!(!follow::redact_keeping(&text, "$e:x").expect("changed").starts_with('\u{feff}'));
             assert_eq!(follow::redact_keeping(&marked, "$other:x"), None);
         }

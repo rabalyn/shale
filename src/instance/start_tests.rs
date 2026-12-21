@@ -180,6 +180,13 @@ fn crash_007_a_program_that_cannot_be_started_gives_an_error_and_the_process_goe
     let file = dir.join("a-file-that-is-not-a-program");
     crate::fsutil::write_atomic(&file, b"text").unwrap();
     assert!(exec_again(&file, &[]).raw_os_error().is_some(), "a file that cannot be run is an error too");
+    // SAFETY: a zeroed sigaction is valid; the call only reads the current action
+    let pipe = unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        assert_eq!(libc::sigaction(libc::SIGPIPE, std::ptr::null(), &mut now), 0);
+        now.sa_sigaction
+    };
+    assert_eq!(pipe, libc::SIG_IGN, "a failed start leaves SIGPIPE ignored, so a closed pipe is an error and not the end of the process");
 }
 
 // ---------------------------------------------------------------- the start after an update (UPD-019, #1494)

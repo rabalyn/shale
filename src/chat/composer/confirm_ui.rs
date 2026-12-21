@@ -5,7 +5,7 @@
 //! file (its path in the vault) and its size, and what the personal-data check found; **Cancel has the focus**, so Enter
 //! cancels; nothing is remembered, so the next file, and the same file again, ask again.
 
-use super::attach::{size_words, Link};
+use super::attach::{size_words, Link, Prepared};
 use crate::chat::composer::BoxRef;
 use crate::chat::state::files::Stage;
 use crate::chat::state::ChatState;
@@ -17,14 +17,17 @@ use eframe::egui::{self, Rect, RichText, Ui};
 /// The most findings the dialog lists (the rest is counted).
 const SHOWN_FINDINGS: usize = 8;
 
-/// A finding in words for the person: the one that is about the whole check and no file (the list of contacts is cut at its limit, SITE-100)
-/// has no file to name.
+/// A finding in words for the person: the ones that are about the whole check and no file (the list of contacts is cut at its limit, or notes of it cannot
+/// be read, SITE-100) have no file to name.
 fn finding_words(f: &Finding) -> String {
-    if f.path == crate::personal_data::VAULT_WIDE {
-        "The list of your contacts is too long to be checked to the end, so the names and addresses of some of them were not looked for.".to_string()
-    } else {
-        f.words()
+    if f.path != crate::personal_data::VAULT_WIDE {
+        return f.words();
     }
+    if f.id == crate::personal_data::UNREAD_CONTACTS_ID {
+        // the preview names the notes already: "1 contact note cannot be read (People/Anna.md): its names and addresses were not looked for"
+        return format!("{}.", f.preview);
+    }
+    "The list of your contacts is too long to be checked to the end, so the names and addresses of some of them were not looked for.".to_string()
 }
 
 /// A line of the dialog, remembered by name for the tests.
@@ -65,6 +68,32 @@ pub fn chips(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(Strin
     }
     if let Some(i) = remove {
         st.composer.remove_link(b, i);
+    }
+}
+
+/// What the check of a file that is ready found (CHAT-526): whether it was checked, what it holds of the person's, whether it was opened, and the findings.
+fn ready_lines(ui: &mut Ui, named: &mut Vec<(String, Rect)>, p: &Prepared, kind: &str, opened: bool) {
+    let pal = theme::palette();
+    if !p.scanned {
+        put(ui, named, "file-unscanned", RichText::new(format!("Not checked for personal data (a {kind})")).color(pal.muted));
+    } else if p.findings.is_empty() {
+        put(ui, named, "file-scanned", RichText::new("Checked for personal data: nothing found.").color(pal.muted));
+    }
+    // the comments and own versions that the bytes hold go along with the file: said, never what they say (#1482); a warning, it blocks nothing
+    if let Some(words) = p.private.words() {
+        put(ui, named, "file-private", RichText::new(words).color(pal.warn));
+    }
+    if opened {
+        put(ui, named, "file-looked", RichText::new("You opened it, and it was looked at again. Send it only if everyone in the room may have it.").color(pal.muted));
+    }
+    if let Some(why) = &p.guarded {
+        put(ui, named, "file-guarded", RichText::new(format!("Check it yourself first: {why}.")).strong().color(pal.warn));
+    }
+    for (i, f) in p.findings.iter().take(SHOWN_FINDINGS).enumerate() {
+        put(ui, named, &format!("file-finding:{i}"), RichText::new(format!("• {}", finding_words(f))).size(12.5).color(pal.warn));
+    }
+    if p.findings.len() > SHOWN_FINDINGS {
+        ui.label(RichText::new(format!("… and {} more.", p.findings.len() - SHOWN_FINDINGS)).size(12.5).color(pal.warn));
     }
 }
 
@@ -122,29 +151,7 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
                 });
             }
             Stage::Unsendable(why) => put(ui, &mut named, "file-unsendable", RichText::new(why.as_str()).color(pal.warn)),
-            Stage::Ready(p) => {
-                if !p.scanned {
-                    put(ui, &mut named, "file-unscanned", RichText::new(format!("Not checked for personal data (a {})", cand.kind())).color(pal.muted));
-                } else if p.findings.is_empty() {
-                    put(ui, &mut named, "file-scanned", RichText::new("Checked for personal data: nothing found.").color(pal.muted));
-                }
-                // the comments and own versions that the bytes hold go along with the file: said, never what they say (#1482); a warning, it blocks nothing
-                if let Some(words) = p.private.words() {
-                    put(ui, &mut named, "file-private", RichText::new(words).color(pal.warn));
-                }
-                if opened {
-                    put(ui, &mut named, "file-looked", RichText::new("You opened it, and it was looked at again. Send it only if everyone in the room may have it.").color(pal.muted));
-                }
-                if let Some(why) = &p.guarded {
-                    put(ui, &mut named, "file-guarded", RichText::new(format!("Check it yourself first: {why}.")).strong().color(pal.warn));
-                }
-                for (i, f) in p.findings.iter().take(SHOWN_FINDINGS).enumerate() {
-                    put(ui, &mut named, &format!("file-finding:{i}"), RichText::new(format!("• {}", finding_words(f))).size(12.5).color(pal.warn));
-                }
-                if p.findings.len() > SHOWN_FINDINGS {
-                    ui.label(RichText::new(format!("… and {} more.", p.findings.len() - SHOWN_FINDINGS)).size(12.5).color(pal.warn));
-                }
-            }
+            Stage::Ready(p) => ready_lines(ui, &mut named, p, cand.kind(), opened),
         }
         ui.add_space(6.0);
         if let Some(why) = blocked.as_ref().filter(|_| !matches!(stage, Stage::Checking | Stage::Unsendable(_))) {

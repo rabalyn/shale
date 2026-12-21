@@ -142,9 +142,13 @@ impl AddonSearch for IndexHandle {
     }
 }
 
-fn handle_for(addon: &str) -> &'static IndexHandle {
+fn index_handles() -> &'static Mutex<HashMap<String, &'static IndexHandle>> {
     static HANDLES: OnceLock<Mutex<HashMap<String, &'static IndexHandle>>> = OnceLock::new();
-    let mut handles = lock(HANDLES.get_or_init(Default::default));
+    HANDLES.get_or_init(Default::default)
+}
+
+fn handle_for(addon: &str) -> &'static IndexHandle {
+    let mut handles = lock(index_handles());
     handles.entry(addon.to_string()).or_insert_with(|| {
         let name = name_of(addon);
         Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None), scope: Mutex::new((String::new(), None)), own: Mutex::new(None) }))
@@ -321,7 +325,8 @@ impl Wired {
         let handle = handle_for(id);
         {
             let mut index = lock(&handle.index);
-            if index.len() == 0 {
+            // (a rowless index can still hold sync tokens or keep out an account removed in this session)
+            if *index == Index::default() {
                 *index = load_index(&index_path);
             }
         }
@@ -445,6 +450,16 @@ impl Wired {
             crate::extension::forge_index::index_changed(&self.id, self.handle);
         }
         self.sync_views();
+    }
+
+    /// Removes an account from the saved index while the add-on is not wired, and from the index in memory that a later wiring of it takes up again (FRG-010).
+    pub(super) fn forget_detached_account(id: &str, path: &std::path::Path, account: &str) {
+        if let Some(handle) = lock(index_handles()).get(id).copied() {
+            lock(&handle.index).forget(account);
+        }
+        if let Err(e) = Index::forget_in_file(path, account) {
+            tracing::warn!("the index of an add-on could not be cleaned of a removed account: {e}");
+        }
     }
 
     /// An account runs again: the batches of it are taken again.

@@ -92,7 +92,8 @@ pub fn set_mail_secret(account_id: &str, kind: MailSecret, secret: &str) -> bool
     mail_name(account_id, kind).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
 }
 
-/// Remove a mail account secret (the account was deleted).
+/// Remove a mail account secret at once (a sign-out: the person's own act). An account that is removed in the settings is not removed with this but noted
+/// (`leaving::Leaving::note_mail`), and its secrets go once the settings file holds the list without it (CFG-096, #1547).
 pub fn clear_mail_secret(account_id: &str, kind: MailSecret) {
     if let Some((name, old)) = mail_name(account_id, kind) {
         addon::remove(&name, Some(old.legacy()));
@@ -363,7 +364,8 @@ pub fn social_store(server: &str, handle: &str, secret: &str) -> bool {
     social_name(server, handle).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
 }
 
-/// Remove the secret of a social account from the keyring (when the account is removed).
+/// Remove the secret of a social account from the keyring at once: a sign-in that was cancelled, or one that stored a secret for an account that is not there. An account that is
+/// removed in the settings is not removed with this but noted (`leaving::Leaving::note_social`), and its secret goes once the settings file holds the list without it (CFG-096, #1547).
 pub fn social_clear(server: &str, handle: &str) {
     if let Some((name, old)) = social_name(server, handle) {
         addon::remove(&name, Some(old.legacy()));
@@ -510,10 +512,11 @@ pub fn login_secret(id: &str) -> Option<Secret> {
 /// Put the password of login `id` into the keyring (read back). False when that did not work (no keyring, or the unlock was refused): the password
 /// is then not kept anywhere, never in a file.
 pub fn set_login_secret(id: &str, password: &str) -> bool {
-    !id.is_empty() && backend::store(LOGIN_APP, id, LOGIN_FIELD, password)
+    !id.is_empty() && addon::stored(&addon::slot(LOGIN_APP, id, LOGIN_FIELD), || backend::store(LOGIN_APP, id, LOGIN_FIELD, password))
 }
 
-/// Remove the password of login `id` (the login was removed).
+/// Remove the password of login `id` (the login was removed). A login that is removed in the window is not removed with this but noted (`leaving::Leaving::note_login`), and goes
+/// once the settings file holds the registry without it (CFG-096, #1547).
 pub fn clear_login_secret(id: &str) {
     if !id.is_empty() {
         backend::clear(LOGIN_APP, id, LOGIN_FIELD);
@@ -557,7 +560,8 @@ pub fn raw_lookup_for_test(app: &str, server: &str, user: &str) -> Option<Secret
     backend::lookup(app, server, user)
 }
 
-/// Remove the secret `field` of an add-on's account (the account was removed).
+/// Remove the secret `field` of an add-on's account at once (a chat account that signs out). An account that is removed in the settings is not removed with this but noted
+/// (`leaving::Leaving::note_addon_account`), and its secrets go once the settings file holds the accounts without it (CFG-096, #1547).
 pub fn clear_addon_secret(addon: &str, account: &str, field: &str) {
     if let Ok(name) = addon::Name::new(addon, account, field) {
         addon::remove(&name, None);
@@ -679,16 +683,21 @@ pub fn pretend_no_keyring(on: bool) {
     backend::NONE.with(|n| n.set(on));
 }
 
+#[cfg(test)]
+pub use backend::isolated_keyring;
+
 /// Tests: a pretend keyring in memory (never the real one).
 #[cfg(test)]
 mod backend {
     use super::NO_KEYRING_ACCOUNT;
     use crate::secret::Secret;
     use std::collections::HashMap;
+    use std::marker::PhantomData;
+    use std::rc::Rc;
     use std::sync::Mutex;
 
     type Key = (String, String, String);
-    pub static FAKE: Mutex<Option<HashMap<Key, Secret>>> = Mutex::new(None);
+    static FAKE: Mutex<Option<HashMap<Key, Secret>>> = Mutex::new(None);
 
     fn key(app: &str, server: &str, user: &str) -> Key {
         (app.to_string(), server.to_string(), user.to_string())
@@ -697,25 +706,50 @@ mod backend {
     thread_local! {
         /// Pretend that this system has no keyring at all (only for the test thread that sets it).
         pub static NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The thread's own pretend keyring, when a test asked for one (`isolated_keyring`).
+        static OWN: std::cell::RefCell<Option<HashMap<Key, Secret>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub struct IsolatedKeyring {
+        previous: Option<HashMap<Key, Secret>>,
+        _thread: PhantomData<Rc<()>>,
+    }
+
+    impl Drop for IsolatedKeyring {
+        fn drop(&mut self) {
+            OWN.with(|own| own.replace(self.previous.take()));
+        }
+    }
+
+    /// Give a synchronous test an empty keyring for this scope (DEV-130). Worker threads
+    /// still use the shared keyring, so tests with worker threads need unique account keys.
+    pub fn isolated_keyring() -> IsolatedKeyring {
+        IsolatedKeyring { previous: OWN.with(|own| own.replace(Some(HashMap::new()))), _thread: PhantomData }
+    }
+
+    /// Works on the thread's own pretend keyring when it has one, else on the shared one.
+    fn with_entries<R>(f: impl FnOnce(&mut HashMap<Key, Secret>) -> R) -> R {
+        OWN.with(|own| match own.borrow_mut().as_mut() {
+            Some(mine) => f(mine),
+            None => f(FAKE.lock().unwrap().get_or_insert_with(HashMap::new)),
+        })
     }
 
     pub fn available() -> bool {
         !NONE.with(|n| n.get())
     }
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
-        FAKE.lock().unwrap().as_ref()?.get(&key(app, server, user)).cloned()
+        with_entries(|m| m.get(&key(app, server, user)).cloned())
     }
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
         if server.contains(NO_KEYRING_ACCOUNT) || !available() {
             return false;
         }
-        FAKE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(app, server, user), Secret::new(password));
+        with_entries(|m| m.insert(key(app, server, user), Secret::new(password)));
         true
     }
     pub fn clear(app: &str, server: &str, user: &str) {
-        if let Some(m) = FAKE.lock().unwrap().as_mut() {
-            m.remove(&key(app, server, user));
-        }
+        with_entries(|m| m.remove(&key(app, server, user)));
     }
 }
 
@@ -751,6 +785,7 @@ mod backend {
 mod addon;
 #[cfg(target_os = "macos")]
 mod keychain;
+pub mod leaving;
 #[cfg(any(target_os = "macos", windows, test))]
 mod names;
 // (compiled in test builds too: its tests run a pretend `secret-tool`)

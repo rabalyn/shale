@@ -288,7 +288,7 @@ mod tests {
         round_trip(&SearchParams { account: "a".into(), query: "q".into(), limit: Some(5) });
     }
 
-    // spec: EXT-099, EXT-103, EXT-105
+    // spec: EXT-311, EXT-099, EXT-103, EXT-105
     #[test]
     fn ext_103_the_sync_params_carry_the_vault_id_the_zone_and_the_confirmation_and_a_1_0_call_is_unchanged() {
         let p = SyncParams {
@@ -383,7 +383,7 @@ mod tests {
         assert!(SyncParams { pending: vec![PendingProposal { family: None, id: "1".into() }; MAX_ENTRIES + 1], ..old }.validate().is_err());
     }
 
-    // spec: ZAM-035, EXT-105
+    // spec: EXT-313, ZAM-035, EXT-105
     #[test]
     fn zam_035_a_result_carries_the_counts_of_the_run_and_the_rights_it_lacked() {
         let counts = SyncCounts { new: 3, changed: 2, unchanged: 5, gone: 1, failed: 0, files: 4, too_big: 1, skipped: 2, conflicts: 1, lacked: vec!["tags".into(), "users".into()], notes: vec![] };

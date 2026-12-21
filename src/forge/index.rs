@@ -21,6 +21,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+/// The server an account's address names: whether it is `https`, and the host ([`origin_of`]).
+type Origin = (bool, String);
+
 /// The most entries a snapshot holds, whatever the index file says.
 pub const MAX_ENTRIES: usize = 100_000;
 /// The longest address that is taken, in bytes (as the one of `source_link::address`).
@@ -135,7 +138,7 @@ impl Entry {
 }
 
 /// The server an account's address names: whether it is `https`, and the host in lower case with the default port left off.
-fn origin_of(url: &str) -> Option<(bool, String)> {
+fn origin_of(url: &str) -> Option<Origin> {
     let (https, rest) = split_scheme(url.trim())?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     host_of(https, &rest[..end]).map(|h| (https, h))
@@ -285,7 +288,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// The snapshot of `raws` for the accounts of the window: an item of another account is left out, so is everything past [`MAX_ENTRIES`].
     pub fn build(raws: &[Raw], accounts: &[AccountEntry], number: u64) -> Snapshot {
-        let by_id: HashMap<&str, (&AccountEntry, Option<(bool, String)>)> = accounts.iter().map(|a| (a.id.as_str(), (a, origin_of(&a.url)))).collect();
+        let by_id: HashMap<&str, (&AccountEntry, Option<Origin>)> = accounts.iter().map(|a| (a.id.as_str(), (a, origin_of(&a.url)))).collect();
         let mut snap = Snapshot { number, ..Snapshot::default() };
         for raw in raws.iter().take(MAX_ENTRIES.saturating_mul(2)) {
             if snap.entries.len() >= MAX_ENTRIES {
@@ -340,7 +343,7 @@ impl Snapshot {
             return None;
         }
         let addr = parse_address(url)?;
-        if !self.hosts.iter().any(|h| *h == addr.host) {
+        if !self.hosts.contains(&addr.host) {
             return None;
         }
         if let Some(i) = self.keys.get(&addr.key_for(addr.what)) {

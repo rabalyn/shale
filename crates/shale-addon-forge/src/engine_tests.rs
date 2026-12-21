@@ -282,3 +282,20 @@ fn frg_232_the_runs_of_a_repository_are_fresh_for_8_seconds_while_one_is_going_o
     r.clock.advance(std::time::Duration::from_secs(11));
     assert!(r.engine.runs(&r.net, p).unwrap().stale, "ended: 60 s");
 }
+
+#[test]
+fn frg_245_branch_names_and_commit_pages_are_scoped_to_the_requested_ref() {
+    let r = rig();
+    let path = format!("/repos/{REPO}/branches");
+    r.fake.server(|s| s.overrides.insert(path, r#"[{"name":"release/v2"}]"#.into()));
+    let answer = r.engine.branches(&r.net, shale_source_protocol::ForgeBranchesParams { account: ACCOUNT.into(), repo: REPO.into(), page: 2 }).unwrap();
+    answer.validate().unwrap();
+    assert_eq!(answer.branches, ["release/v2"]);
+    assert_eq!(r.fake.requests(), [format!("GET /repos/{REPO}/branches?per_page=30&page=2")]);
+    let mut list = list_params(ForgeItemKind::Commit, 2);
+    r.engine.list(&r.net, list.clone()).unwrap();
+    list.filter.branch = Some("release/v2".into());
+    r.engine.list(&r.net, list.clone()).unwrap();
+    r.engine.list(&r.net, list).unwrap();
+    assert_eq!(&r.fake.requests()[1..], [format!("GET /repos/{REPO}/commits?per_page=30&page=2"), format!("GET /repos/{REPO}/commits?per_page=30&page=2&sha=release%2Fv2")]);
+}

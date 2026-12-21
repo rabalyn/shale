@@ -263,6 +263,29 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     Ok(out)
 }
 
+/// The note that a save would have made, for the recovery folder when the vault cannot take it (CHAT-581, DATA-011): where it goes below the day's folder, and its text. The
+/// messages as they are written in a note, with the line of an attachment that was not saved (the files that are here are put beside it by the caller). None when there is no
+/// message to write.
+pub fn rescue_text(job: &Job) -> Option<(PathBuf, String)> {
+    let mut events: Vec<&EventItem> = vec![];
+    for e in job.events {
+        if !matches!(e.content, Content::State(_)) && !events.iter().any(|x| x.event_id == e.event_id) {
+            events.push(e);
+        }
+    }
+    let first = *events.first()?;
+    let want = if job.scope == Scope::Thread { Kind::Thread } else { Kind::Messages };
+    let cx = render::Cx { link_of: &|_| None };
+    let msgs: Vec<render::Msg> = events.iter().filter_map(|e| render::message(e, None, &cx)).collect();
+    if msgs.is_empty() {
+        return None;
+    }
+    let head = Head { kind: want, user_id: job.entry.user_id.as_str(), room_id: job.room_id, room_name: job.room_name, thread_root: job.thread_root.filter(|_| want == Kind::Thread), day: None };
+    let title = notes::title(want, job.room_name, first);
+    let text = notes::new_note(&head, &title, &events, &msgs, None);
+    Some((PathBuf::from("chat").join(format!("{title}.md")), text))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::super::render::tests::{demo_event, BASE};
@@ -312,6 +335,21 @@ pub(crate) mod tests {
 
     fn text(v: &Vault, rel: &Path) -> String {
         std::fs::read_to_string(v.root.join(rel)).unwrap()
+    }
+
+    // spec: CHAT-581
+    #[test]
+    fn chat_581_the_text_for_the_recovery_folder_is_the_note_the_save_would_have_made() {
+        let entry = consenting();
+        let events = demo_events("Release plan", "Sounds good");
+        let (rel, text) = rescue_text(&job(&entry, &events, &no_bytes)).expect("there are messages");
+        // the break: leave the `Content::State` filter out of `rescue_text` and a joined line becomes a message of the note
+        assert!(text.starts_with("---") && text.contains("type: chat-messages\n") && text.contains("Release plan"), "{text}");
+        assert!(rel.starts_with("chat") && rel.extension().is_some_and(|e| e == "md"), "{rel:?}");
+        // a thread is a note of its own kind, and nothing to write is nothing
+        let thread = Job { scope: Scope::Thread, thread_root: Some(THREAD_ROOT), ..job(&entry, &events, &no_bytes) };
+        assert!(rescue_text(&thread).is_some_and(|(_, t)| t.contains("type: chat-thread\n")));
+        assert!(rescue_text(&job(&entry, &[], &no_bytes)).is_none());
     }
 
     // spec: CHAT-400

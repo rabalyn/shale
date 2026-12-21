@@ -1,6 +1,7 @@
 //! The section "Forges" of the sidebar drawn headless over the fake source (FRG-132).
 
 use super::fake::*;
+use super::state::ForgeState;
 use super::testkit::H;
 use super::*;
 use eframe::egui::Event;

@@ -38,7 +38,7 @@ impl W {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
-        let mut w = W { app, hl: Headless::new(), dir, _clock: None };
+        let mut w = W { app, hl: Headless::new_held(), dir, _clock: None };
         w.settle();
         w
     }

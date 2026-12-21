@@ -38,7 +38,7 @@ impl W {
         app.cfg.live_preview = true;
         app.vdata.settings.paperless = PaperlessVault { url: BASE.into(), ..PaperlessVault::default() };
         app.open(Path::new("A.md"), false);
-        let mut w = W { app, hl: Headless::new(), _dir: dir };
+        let mut w = W { app, hl: Headless::new_held(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
         if reading {
             let active = w.app.tabbar.active;

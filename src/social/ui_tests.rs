@@ -460,6 +460,9 @@ fn removing_the_account_in_the_dialog_drops_its_posts_from_the_search_but_adding
 #[test]
 fn removing_an_account_forgets_its_feeds_and_posts_and_clears_its_keyring_entry() {
     let mut w = W::new("remove-account");
+    // the secret goes after a save that holds the list without the account in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+    let _settings = crate::config::testing::TestConfig::new("social-remove-account");
+    w.app.config_kept = true;
     let entry = demo::account();
     let id = entry.account.id.clone();
     assert!(crate::secrets::social_store(&entry.account.server, &entry.account.handle, "tok-remove"));
@@ -470,7 +473,7 @@ fn removing_an_account_forgets_its_feeds_and_posts_and_clears_its_keyring_entry(
     assert!(!w.app.social.timelines.keys().any(|k| k.0 == id), "its loaded feeds are forgotten");
     assert!(!w.app.social.feeds.contains_key(&id));
     assert_eq!(w.app.social.index.count(None), 0, "and its posts in the search index");
-    // the keyring is cleared by a background job
+    // the keyring is cleared by a background job, after the save that wrote the list without the account
     wait_for(&mut w, |_| crate::secrets::social_lookup(&entry.account.server, &entry.account.handle).is_none());
 }
 

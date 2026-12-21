@@ -2456,6 +2456,40 @@ enum E {
         assert!(!plain.contains("marker") && plain.contains("height=\"420\""), "{plain}");
     }
 
+    /// Validate against the tags available in this checkout, using the report's rules for the
+    /// part of the history covered by a checkout with check tags.
+    fn validate_repository_milestone_tags(tags: Vec<(String, String)>, mut defs: Vec<MilestoneDef>) -> Result<(), String> {
+        if tags.iter().any(|(tag, _)| tag.contains("-rc.") && version_key(tag).is_some()) {
+            let oldest = tags.iter().filter_map(|(tag, _)| version_key(tag)).min().unwrap();
+            defs.retain(|def| version_key(&def.name).is_none_or(|key| key >= oldest));
+        } else {
+            // The GitHub mirror has a subset of the release tags and no check tags.
+            defs.retain(|def| tags.iter().any(|(tag, _)| *tag == def.name));
+        }
+        let rows = tags.into_iter().map(|(tag, date)| row(&tag, &date, 0, 0)).collect();
+        apply_milestones(&mut History { rows, skipped: Vec::new() }, defs)
+    }
+
+    // spec: DEV-129
+    #[test]
+    fn dev_129_repository_milestones_accept_sparse_release_tags() {
+        let tags = ["v0.2.0", "v0.8.2"].map(|tag| (tag.into(), String::new())).to_vec();
+        let defs = ["v0.2.0", "v0.4.0-rc.1", "v0.6.3", "v0.7.1", "v0.8.1", "v0.9.0"].map(|name| MilestoneDef { name: name.into(), added: vec!["Milestone".into()] }).into();
+        validate_repository_milestone_tags(tags, defs).unwrap();
+    }
+
+    // spec: DEV-129
+    #[test]
+    fn dev_129_repository_milestones_require_past_tags_when_check_tags_exist() {
+        let tags = ["v0.4.0-rc.1", "v0.8.2"].map(|tag| (tag.into(), String::new())).to_vec();
+        let def = |name: &str| MilestoneDef { name: name.into(), added: vec!["Milestone".into()] };
+        validate_repository_milestone_tags(tags.clone(), vec![def("v0.2.0"), def("v0.4.0-rc.1"), def("v0.8.2"), def("v0.9.0-rc.1")]).unwrap();
+        for missing in ["v0.6.3", "v0.7.0-rc.1"] {
+            let err = validate_repository_milestone_tags(tags.clone(), vec![def("v0.2.0"), def("v0.4.0-rc.1"), def(missing)]).unwrap_err();
+            assert!(err.contains(&format!("`{missing}`")), "{err}");
+        }
+    }
+
     // spec: DEV-129
     #[test]
     fn dev_129_the_milestones_of_this_repository_are_valid() {
@@ -2470,10 +2504,8 @@ enum E {
         }
         let keys: Vec<_> = defs.iter().map(|d| version_key(&d.name)).collect();
         assert!(keys.windows(2).all(|w| w[0] < w[1]), "the entries are in the order of the tags");
-        // every tag that exists is known (a source tarball without git skips this)
-        if is_git_root(root) && list_tags(root).unwrap().iter().any(|(tag, _)| *tag == defs[0].name) {
-            let rows: Vec<TagCount> = list_tags(root).unwrap().into_iter().map(|(tag, date)| row(&tag, &date, 0, 0)).collect();
-            apply_milestones(&mut History { rows, skipped: Vec::new() }, defs).unwrap();
+        if is_git_root(root) {
+            validate_repository_milestone_tags(list_tags(root).unwrap(), defs).unwrap();
         }
     }
 }

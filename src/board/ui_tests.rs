@@ -43,7 +43,7 @@ impl W {
         app.cfg.date_prefix_new_notes = false;
         // a peek of this size fits to the right of a card in the window of the tests
         (app.cfg.link_preview_width, app.cfg.link_preview_height) = (400, 400);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.hl.settle(&mut w.app);
         w.app.show_view(View::Boards, false);
         w.settle();

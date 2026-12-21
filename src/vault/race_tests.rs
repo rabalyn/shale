@@ -41,9 +41,11 @@ pub(crate) fn their_moments(abs: &Path, theirs: &[Theirs], plain: bool, before: 
     armed
 }
 
-/// The names in `d` of the hidden files that a checked replace makes (temporary, swap).
+/// The names in `d` of the hidden files that a checked replace makes (temporary, swap; the names of `shale_fsio::HIDDEN_GLOBS`): not a file of Shale's own that only
+/// starts the same, as the manifest of a day of the trash (`.shale-trash.json`).
 pub(crate) fn hidden_in(d: &Path) -> Vec<String> {
-    fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".shale-")).collect()
+    let made = |n: &str| shale_fsio::HIDDEN_GLOBS.iter().any(|g| n.starts_with(g.trim_end_matches('*')));
+    fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| made(n)).collect()
 }
 
 /// The conflict copies of `N.md` in `d`, by text.

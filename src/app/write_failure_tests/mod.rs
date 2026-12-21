@@ -85,6 +85,15 @@ pub(super) fn world(tag: &str, files: &[(&str, &[u8])]) -> World {
     World { app, dir, rec }
 }
 
+/// A vault opens its first note in a tab when it is opened with no saved tabs: a test of a note that is **not** open closes that tab and drops the
+/// buffer, so that no note of the world has one.
+pub(super) fn close_all(w: &mut World) {
+    while !w.app.tabbar.tabs.is_empty() {
+        w.app.close_tab(0);
+    }
+    w.app.clear_buffers();
+}
+
 /// What the window says about one buffer.
 pub(super) struct Window {
     pub dirty: bool,
@@ -92,6 +101,9 @@ pub(super) struct Window {
     /// the buffer holds the person's text
     pub holds: bool,
 }
+
+/// A rule about the files of the vault (the vault folder is given; the error says what is wrong).
+pub(super) type VaultRule = fn(&Path) -> Result<(), String>;
 
 /// What an operation is expected to do, built together with the world it runs in.
 pub(super) struct Expect {
@@ -128,7 +140,7 @@ pub(super) struct Expect {
     /// `None`: the operation itself is run again
     pub redo: Option<fn(&mut World)>,
     /// a rule about the files of the vault that must hold at every moment (the vault folder is given; the error says what is wrong)
-    pub check: Option<fn(&Path) -> Result<(), String>>,
+    pub check: Option<VaultRule>,
     /// the bytes of the file that the operation replaces and that must then be kept whole in another file (the trash): whenever the file holds
     /// `mine`, they are somewhere (a conversion of the encoding puts the original in the trash first)
     pub replaced: Option<Vec<u8>>,

@@ -20,6 +20,8 @@ pub const ISSUES: u32 = 43;
 pub const TALKY: &str = "7";
 /// The issue with hostile text: control and direction-changing characters, raw HTML, vault links, a picture, a `file:` address and a `javascript:` link.
 pub const HOSTILE: &str = "43";
+/// The issue whose body exercises wrapping in the detail pane (FRG-135).
+pub const WIDE: &str = "42";
 /// The account of the self-hosted Forgejo.
 pub const FORGEJO: &str = "fk-forgejo";
 /// The account of GitHub.
@@ -75,7 +77,7 @@ fn issue(account: &str, repo: &str, n: u32) -> Item {
 }
 
 fn pull(account: &str, repo: &str, n: u32) -> Item {
-    let (state, ci) = [(ItemState::Open, Ci::Failed), (ItemState::Merged, Ci::Passed), (ItemState::Draft, Ci::Pending), (ItemState::Open, Ci::Running), (ItemState::Closed, Ci::Skipped)][(n % 5) as usize];
+    let (state, ci) = [(ItemState::Open, Ci::Running), (ItemState::Merged, Ci::Passed), (ItemState::Draft, Ci::Pending), (ItemState::Open, Ci::Failed), (ItemState::Closed, Ci::Skipped)][(n % 5) as usize];
     Item {
         id: (100 + n).to_string(),
         title: format!("Pull request {n}: fix the {}", ["list", "sidebar", "parser", "cache", "export"][(n % 5) as usize]),
@@ -183,12 +185,22 @@ fn matches(item: &Item, f: &Filter, kind: ItemKind) -> bool {
         && (!f.mine || item.author == "ada")
         && (!f.assigned || item.assignees.iter().any(|a| a == "ada"))
         && (!f.review || (kind == ItemKind::Pull && item.author != "ada"))
-        && f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l))
+        && (f.labels.is_empty()
+            || match f.label_join {
+                LabelJoin::Or => f.labels.iter().any(|l| item.labels.iter().any(|x| x.name == *l)),
+                LabelJoin::And => f.labels.iter().all(|l| item.labels.iter().any(|x| x.name == *l)),
+            })
         && (f.query.is_empty() || item.title.to_lowercase().contains(&f.query.to_lowercase()))
 }
 
 fn hostile_body() -> String {
     "Plain start.\n<script>alert(1)</script> and <details><summary>x</summary></details>\n\n[[Private note]] and ![[@Library/secret.png]]\n\n![tracking](https://tracker.example.test/pixel.png)\n\n[a file](file:///etc/passwd) and [run](javascript:alert(1)) and https://example.test/ok\n\ntext with \u{202E}reversed\u{202C} and \u{200B}zero width\u{7}bell\n\n```\n<b>code stays text</b>\n```".into()
+}
+
+fn wide_body() -> String {
+    let words = "A long line of words that has to wrap inside the pane. ".repeat(8);
+    let path = "/home/ada/workspace/projects/shale/crates/shale-addon-forge/src/github/very-long-module-name/another-long-directory-name/file-with-a-long-name.rs".repeat(2);
+    format!("## Problem {words}\n\n- {words}\n- {path}\n\n> {words}\n\nA path {path} in a paragraph.\n\n```\n{path} {words}\n```")
 }
 
 fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Detail> {
@@ -202,9 +214,12 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     } else {
         vec![]
     };
-    let hostile = kind == ItemKind::Issue && id == HOSTILE;
     Some(Detail {
-        body: if hostile { hostile_body() } else { format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**") },
+        body: match (kind, id) {
+            (ItemKind::Issue, HOSTILE) => hostile_body(),
+            (ItemKind::Issue, WIDE) => wide_body(),
+            _ => format!("The body of {id}.\n\n- a list item\n- another with `code` and a [link](https://example.test/a)\n\n## Steps\n\n1. open the list\n2. press **j**"),
+        },
         body_truncated: false,
         created: item.updated - 86_400,
         milestone: if id == "1" { "0.9.0".into() } else { String::new() },
@@ -215,13 +230,14 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     })
 }
 
-/// The checks of a commit and its state as a whole: a pull request's head has three (one of them failed, one is running), any other commit one that passed.
+/// The checks of a commit and its state as a whole, which is the state the list gives the pull request whose head it is (FRG-230): the head of pull request 3 has three
+/// (one of them failed, one is running), the head of another pull request one in the state of its row, any other commit one that passed.
 fn checks_of(account: &str, repo: &str, sha: &str) -> (Ci, Vec<Check>) {
     let url = |n: u32| format!("{}/{repo}/actions/runs/{n}", base_url(account));
-    let checks = if (1..=5).any(|n| pull_sha(n) == sha) {
-        vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }, Check { name: "lint".into(), ci: Ci::Failed, url: url(2) }, Check { name: "env-tests".into(), ci: Ci::Running, url: String::new() }]
-    } else {
-        vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }]
+    let checks = match (1..=5).find(|n| pull_sha(*n) == sha) {
+        Some(3) => vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }, Check { name: "lint".into(), ci: Ci::Failed, url: url(2) }, Check { name: "env-tests".into(), ci: Ci::Running, url: String::new() }],
+        Some(n) => vec![Check { name: "build".into(), ci: pull(account, repo, n).ci, url: url(1) }],
+        None => vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }],
     };
     (super::ci::combine(checks.iter().map(|c| c.ci)), checks)
 }
@@ -380,6 +396,7 @@ impl FakeSource {
 
     fn answer(&mut self, cmd: &ForgeCommand) -> Vec<ForgeUpdate> {
         match cmd {
+            ForgeCommand::Branches { account, repo, page } => vec![ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: vec!["main".into(), "feature/topic".into()], next_page: None }],
             ForgeCommand::Repos { account, .. } => vec![ForgeUpdate::Repos { account: account.clone(), repos: repos_of(account) }],
             ForgeCommand::List(key) => {
                 let all: Vec<Item> = all_items(&key.r.account, &key.r.repo, key.r.kind).into_iter().filter(|i| matches(i, &key.filter, key.r.kind)).collect();
@@ -387,7 +404,7 @@ impl FakeSource {
                 let from = (key.page.max(1) as usize - 1) * per;
                 let items: Vec<Item> = all.iter().skip(from).take(per).cloned().collect();
                 let next = (from + per < all.len()).then_some(key.page.max(1) + 1);
-                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), stale: false, fetched: FETCHED }]
+                vec![ForgeUpdate::List { key: key.clone(), items, next_page: next, total: Some(all.len() as u64), approximate: false, stale: false, fetched: FETCHED }]
             }
             ForgeCommand::Item(key) => match detail_of(&key.r.account, &key.r.repo, key.r.kind, &key.id) {
                 Some(mut d) => {

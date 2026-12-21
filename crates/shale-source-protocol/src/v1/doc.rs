@@ -164,7 +164,8 @@ pub enum Block {
         blocks: Vec<Block>,
     },
     Rule,
-    /// A picture on a line of its own, with its caption lines: the plan entry `key` of the file, or `url` of a picture on the web (exactly one).
+    /// A picture on a line of its own, with its caption lines: the plan entry `key` of the file, or `url` of a picture on the web (exactly one). The file may
+    /// also be a video the host meant to be played (XWIKI-146): `alt` is then its link text, which a writer that cannot show a video writes in its place.
     Figure {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         key: String,
@@ -251,7 +252,8 @@ pub enum Inline {
         anchor: Option<String>,
         content: Vec<Inline>,
     },
-    /// An embed of a file entry by key, or of a picture on the web by `url` (exactly one).
+    /// An embed of a file entry by key, or of a picture on the web by `url` (exactly one). A file that is a video the host meant to be played is an embed
+    /// too (XWIKI-146); its `alt` is the text of the link it was before, so a writer that cannot show a video writes that text.
     Embed {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         key: String,

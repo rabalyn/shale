@@ -1,5 +1,5 @@
 //! The real helpers of the first-party add-ons (`shale-source-<id>`, the binaries of `crates/shale-addon-*`) started the way the app starts
-//! them on macOS: through [`ProcessLauncher`], so through `sandbox-exec` with the Seatbelt profile of the helper policy (EXT-031, EXT-069,
+//! them on macOS: through [`ProcessLauncher`], so through `sandbox-exec` with the Seatbelt profile of the helper policy (EXT-031, EXT-069, EXT-413,
 //! EXT-079), with the capabilities of the manifest that is shipped beside each helper (EXT-106). Each one answers the host over the protocol
 //! crate under that profile (its hello agrees with the shipped manifest, a ping, an unknown method, a cancel, a malformed line, a clean stop),
 //! and the Zammad and CalDAV helpers run a sync against their crate's fake host (no server, no network: the host answers their

@@ -29,7 +29,7 @@ fn assert_inert(text: &str) {
     }
 }
 
-// spec: FRG-203, SEC-041
+// spec: FRG-211, FRG-203, SEC-041
 #[test]
 fn frg_203_each_construct_that_shale_acts_on_is_made_text_in_a_description() {
     let cases: [(&str, &str); 36] = [
@@ -95,7 +95,7 @@ fn open_after(text: &str) -> Option<(char, usize)> {
     open
 }
 
-// spec: FRG-203, SEC-041
+// spec: FRG-211, FRG-203, SEC-041
 #[test]
 fn frg_203_a_code_fence_that_is_never_closed_is_closed_before_the_link_and_the_persons_part_and_nothing_inside_it_can_close_it_early() {
     // an unclosed fence is closed at the end, so what follows the description is no code
@@ -123,7 +123,7 @@ fn frg_203_a_code_fence_that_is_never_closed_is_closed_before_the_link_and_the_p
     assert_eq!(open_after(&text), None);
 }
 
-// spec: FRG-203, SEC-041
+// spec: FRG-211, FRG-203, SEC-041
 #[test]
 fn frg_203_a_cut_inside_a_fence_keeps_whole_lines_closes_the_fence_and_stays_bounded() {
     // a fence that is open when the 64 KiB end: the lines that fit are kept, the fence is closed, then the line that says so
@@ -140,7 +140,7 @@ fn frg_203_a_cut_inside_a_fence_keeps_whole_lines_closes_the_fence_and_stays_bou
     assert!(inert(&"word ".repeat(20_000)).ends_with("KiB.)"));
 }
 
-// spec: FRG-203, SEC-041
+// spec: FRG-211, FRG-203, SEC-041
 #[test]
 fn frg_203_a_description_of_everything_at_once_keeps_its_words_and_has_nothing_shale_acts_on() {
     let hostile = "# My notes\n## My notes\n---\ntitle: x\n---\n![[Private]] [[Other|alias]] ![](https://tracker.example/pixel.png) #secret @mention\n- [ ] 📅 2026-12-31 pay\n```query\nlist from #x\n```\n$$\\input{/etc/passwd}$$ %%hidden%% {{file:a}} {{date}} [@cite] @fig:1 ^abc\n<img src=x onerror=y> [x](shale://open) [y](obsidian://z) text";
@@ -178,7 +178,7 @@ fn detail(body: &str) -> ForgeItemDetail {
     .expect("a detail")
 }
 
-// spec: FRG-203
+// spec: FRG-211, FRG-203
 #[test]
 fn frg_203_the_proposal_owns_the_keys_the_title_the_one_section_and_a_name_and_is_the_same_on_every_computer() {
     let config = crate::testkit::config(ACCOUNT);

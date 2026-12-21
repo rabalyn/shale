@@ -325,7 +325,7 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
             }
             Err(e) => {
                 seen.errors.lock().unwrap().push(e.message);
-                return Some(SinkResult { outcome: SinkOutcome::Failed, counts: vec![], summary: "no plan".into(), lines: vec![] });
+                return Some(SinkResult { outcome: SinkOutcome::Failed, counts: vec![], summary: "no plan".into(), lines: vec![], stale: vec![] });
             }
         }
     }
@@ -350,7 +350,7 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
             if script.ignore_cancel {
                 return None;
             }
-            return Some(SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Stopped after {sent}"), lines: vec![] });
+            return Some(SinkResult { outcome: SinkOutcome::Partly, counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Stopped after {sent}"), lines: vec![], stale: vec![] });
         }
     }
     let first = script.http_get.iter().map(|url| Step { method: "GET", url: url.clone(), ..Step::default() });
@@ -377,7 +377,7 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
     write_output(&p.output, script);
     let mut lines = if script.outcome == SinkOutcome::Failed { vec![SinkLine { level: LineLevel::Error, entry: None, text: "the server said no".into(), url: None }] } else { vec![] };
     lines.extend(script.extra_lines.iter().cloned());
-    Some(SinkResult { outcome: script.outcome.clone(), counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Sent {sent} note(s)"), lines })
+    Some(SinkResult { outcome: script.outcome.clone(), counts: vec![SinkCount { label: "sent".into(), n: sent }], summary: format!("Sent {sent} note(s)"), lines, stale: vec![] })
 }
 
 fn write_output(output: &str, script: &Script) {

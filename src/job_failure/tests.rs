@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::*;
 use crate::crash_report::{self, Parts, Report, KEEP};
 
@@ -131,7 +133,7 @@ fn crash_012_every_job_has_a_plain_word_and_a_sentence_in_english_and_german() {
     crate::i18n::select("en");
     for (en, de) in english.iter().zip(&german) {
         assert!(en.ends_with("because of an error in Shale."), "{en}");
-        assert!(de.contains("Fehler in Shale") && de != en, "{de}");
+        assert!(de.contains("Fehlers in Shale") && de != en, "{de}");
     }
     assert_eq!(Job::times_line(3), "It happened 3 times.");
     assert!(!Job::Search.tells_itself() && Job::ChatAccounts.tells_itself(), "the search gets a notice, the accounts of the chat show their own error");

@@ -45,6 +45,15 @@ pub struct FileTarget {
     pub image: bool,
 }
 
+/// The extensions of a video a browser plays in a page (XWIKI-146): the embed of such a file is sent as an embed, any other file as a link. `mkv` and
+/// `avi` are no web formats and stay links.
+const PLAYED: [&str; 5] = ["mp4", "m4v", "webm", "ogv", "mov"];
+
+/// Whether the file `name` is a video that is shown as a player (XWIKI-146).
+fn is_played(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| PLAYED.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
 /// The tree and what could not be mapped.
 #[derive(Debug, Default)]
 pub struct Built {
@@ -201,7 +210,7 @@ impl Ctx<'_> {
         if let Some(held) = self.t.held(src) {
             return Some((held_inline(held, alt), used));
         }
-        let f = self.file(src).filter(|f| f.image)?;
+        let f = self.file(src).filter(|f| f.image || is_played(&f.name))?;
         Some((Inline::Embed { key: f.key, url: None, alt, title: title.unwrap_or_default(), width: None }, used))
     }
 
@@ -215,15 +224,15 @@ impl Ctx<'_> {
         }
         if let Some(f) = self.file(&link.target) {
             let (alt, width) = split_alias(link.alias.as_deref());
+            let title = link.title.clone().unwrap_or_default();
+            // a size after the bar (`![[clip.mp4|200]]`) is no link text (XWIKI-165); a file without text shows its name, not its vault path (XWIKI-147)
+            let text = if alt.is_empty() { f.name.clone() } else { alt.clone() };
             return if f.image {
-                Inline::Embed { key: f.key, url: None, alt, title: link.title.clone().unwrap_or_default(), width }
+                Inline::Embed { key: f.key, url: None, alt, title, width }
+            } else if is_played(&f.name) {
+                // XWIKI-146: a video is an embed so the writer can show a player; its alt is the link text it was, for a writer that cannot
+                Inline::Embed { key: f.key, url: None, alt: text, title, width }
             } else {
-                // a size after the bar (`![[clip.mp4|200]]`) is no link text (XWIKI-165): a file with only a size shows its name
-                let text = match (&link.alias, width) {
-                    (Some(_), Some(_)) if alt.is_empty() => markdown::LinkSpan { alias: None, ..link.clone() }.display(),
-                    (Some(_), Some(_)) => alt,
-                    _ => link.display(),
-                };
                 Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text }] }
             };
         }
@@ -258,8 +267,12 @@ impl Ctx<'_> {
             if l.embed {
                 return Some((vec![self.embed_inline(&l)], used));
             }
-            let content = vec![Inline::Text { text: l.display() }];
+            let mut content = vec![Inline::Text { text: l.display() }];
             if let Some(f) = self.file(&l.target).filter(|_| l.heading.is_none()) {
+                // XWIKI-147: a link to a file without text is labelled with the file's name, not its path in the vault
+                if l.alias.as_deref().is_none_or(|a| a.trim().is_empty()) {
+                    content = vec![Inline::Text { text: f.name.clone() }];
+                }
                 return Some((vec![Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content }], used));
             }
             return Some(match self.t.page(&l.target) {
@@ -473,7 +486,7 @@ impl Ctx<'_> {
         B::Table { align: align.collect(), rows, caption: caption.map(|c| self.inlines(c)).unwrap_or_default() }
     }
 
-    /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
+    /// An embed alone on its line: a picture or a video is a figure (with the caption lines that follow), another file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
         if let Some(held) = self.t.held(&link.target) {
             return match held_inline(held, split_alias(link.alias.as_deref()).0) {
@@ -620,37 +633,9 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
     (!v.is_empty() && v.chars().count() <= 200 && !v.chars().any(char::is_control) && !key.is_empty()).then(|| PropValue::Text(v.to_string()))
 }
 
-/// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
-/// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
-fn cut_yaml_comment(line: &str) -> &str {
-    let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
-    for (i, c) in line.char_indices() {
-        match quote {
-            Some('"') if escaped => escaped = false,
-            Some('"') if c == '\\' => escaped = true,
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            // a quote opens a value only where a value can start
-            None if (c == '"' || c == '\'') && matches!(last, '\0' | ':' | '-' | '[' | ',') => quote = Some(c),
-            None if c == '#' && before => return line[..i].trim_end(),
-            None => {}
-        }
-        before = c.is_whitespace();
-        if !before {
-            last = c;
-        }
-    }
-    line
-}
-
-/// The text with the YAML comments of its front matter cut off, to read the properties from.
-fn without_yaml_comments(text: &str) -> String {
-    let front = markdown::front_matter_lines(text);
-    text.split('\n').enumerate().map(|(i, l)| if i < front { cut_yaml_comment(l) } else { l }).collect::<Vec<_>>().join("\n")
-}
-
 /// The tree of the note `text` (with its front matter): `page_keys` are the front-matter keys the sink reads. The text is gated first (EXT-159): the check line, the
 /// person's versions and the comments are not in the tree; a note the gate refuses has an empty tree and the words as its warning.
+#[cfg(test)]
 pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     match crate::sinks::stripped::gate(text) {
         Ok(g) => build_gated(&g.text, g.left, page_keys, targets),
@@ -666,7 +651,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
 /// [`build`] of a text the gate has passed (`left` is the number of versions it left out): it is not gated again, which could join two comment signs.
 fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     let parsed = blocks::parse_anchored(text, &Default::default());
-    let fm = markdown::front_matter_values(&without_yaml_comments(text));
+    let fm = markdown::front_matter_values(&markdown::without_yaml_comments(text));
     let nodes = tag(&crate::callout::model::find(text), parsed);
     let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), diagrams: 0 };
     let body = cx.blocks(&nodes);

@@ -141,7 +141,8 @@ impl Pass<'_, '_> {
             let (edit, held) = match act {
                 Act::Keep => continue,
                 Act::Replace { text, held } => (replace_in(self.text, tag, a.whole.clone(), &format!("{}=\"{}\"", &joined[a.name.clone()], text), true), held),
-                Act::Drop => (replace_in(self.text, tag, back_over_blanks(joined, a.whole.start)..a.whole.end, "", true), true),
+                // (`<a href="x"title="t">`: the blank in front goes with the attribute, so one stands between the tag's name and the next attribute)
+                Act::Drop => (replace_in(self.text, tag, back_over_blanks(joined, a.whole.start)..a.whole.end, if attr_follows(joined, a.whole.end) { " " } else { "" }, true), true),
             };
             self.edits.extend(edit);
             if held {
@@ -297,8 +298,20 @@ pub fn without_address_tags(value: &str) -> String {
     }
     let raw = crate::markdown::html_raw::analyse(value, &[]);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    // the start tags that went and have no end tag yet, by name: the end tag goes with its start tag (`fsum</a>` would show the `</a>`)
+    let mut open: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for tag in &raw.texts {
-        if holds_address(&tag.joined, &parse_attrs(&tag.joined)) {
+        let end = tag.joined.strip_prefix("</");
+        let name = tag_name(&end.map_or_else(|| tag.joined.clone(), |rest| format!("<{rest}")));
+        let gone = if end.is_some() {
+            open.get_mut(&name).filter(|n| **n > 0).map(|n| *n -= 1).is_some()
+        } else if holds_address(&tag.joined, &parse_attrs(&tag.joined)) {
+            *open.entry(name).or_default() += 1;
+            true
+        } else {
+            false
+        };
+        if gone {
             edits.extend(replace_in(value, tag, 0..tag.joined.len(), "", false));
         }
     }
@@ -336,6 +349,11 @@ fn is_refresh(tag: &str, a: &Attr) -> bool {
 /// `s` for the inside of an attribute in `"`: nothing in it ends the value or opens a tag.
 fn attr_safe(s: &str) -> String {
     s.replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Whether an attribute starts right at `at` of the tag, with no blank, `/` or `>` in front of it.
+fn attr_follows(tag: &str, at: usize) -> bool {
+    tag.as_bytes().get(at).is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'/' | b'>'))
 }
 
 /// Where the spaces and tabs in front of `at` start, so that an attribute that goes takes its blank with it (`<video src=x>` is `<video>`); never a line break.

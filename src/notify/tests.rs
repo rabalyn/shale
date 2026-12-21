@@ -321,7 +321,7 @@ pub(super) fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, 
         crate::fsutil::write_atomic(&d.join(name), text.as_bytes()).unwrap();
     }
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     let clock = Arc::new(AtomicI64::new(time::now()));
     let c = clock.clone();
     app.notify.set_clock(move || c.load(Ordering::SeqCst));

@@ -649,7 +649,7 @@ mod tests {
             assert_eq!(c.held_back(&b), Ok(2));
             let taken = c.take(&b).expect("taken");
             let message = taken.message.expect("a message");
-            for side in [message.body.as_str(), message.html.as_deref().unwrap_or("")] {
+            for side in std::iter::once(message.body.as_str()).chain(message.html.as_deref()) {
                 assert!(!side.contains("SECRET") && !side.contains("%%") && side.contains("ok") && side.contains("done"), "{side:?}");
             }
             assert_eq!(taken.text, typed, "Undo gives the comments back");

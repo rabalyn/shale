@@ -90,6 +90,11 @@ impl CloseHold {
         matches!(self.state, Hold::Asking(_))
     }
 
+    /// Did the person give the text `id` up ("Close without them")? It counts as long as that close is under way (CHAT-581).
+    pub(crate) fn given_up(&self, id: &str) -> bool {
+        matches!(&self.state, Hold::Without { ids, .. } if ids.iter().any(|i| i == id))
+    }
+
     /// `logic` held the close in this pass.
     pub(crate) fn held_now(&self) -> bool {
         self.held_now
@@ -136,6 +141,10 @@ impl ShaleApp {
         if !ctx.input(|i| i.raw.viewports.get(&i.raw.viewport_id).is_some_and(|v| v.close_requested())) {
             self.close_hold.rest(self.chat.quit == Quit::No);
             return;
+        }
+        // a new question: what ended unwritten in an earlier one was answered with it (CHAT-581)
+        if matches!(self.close_hold.state, Hold::Idle) {
+            self.chat.archive.ended.clear();
         }
         let unkept = self.close_check();
         let state = std::mem::take(&mut self.close_hold.state);
@@ -213,10 +222,19 @@ impl ShaleApp {
     }
 
     /// One frame of the question: draw it, or wait for the folder picker, and carry out what was pressed.
-    fn close_hold_step(&mut self, ctx: &egui::Context, asking: Asking) -> Hold {
+    fn close_hold_step(&mut self, ctx: &egui::Context, mut asking: Asking) -> Hold {
         if asking.picking {
             return self.close_hold_picking(ctx, asking);
         }
+        // a chat save that waited may be written by now; with nothing else in the list the window closes by itself (CHAT-581)
+        let before: Vec<String> = asking.list.iter().map(|u| u.id.clone()).collect();
+        self.archive_follow_question(&mut asking.list);
+        if asking.list.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return Hold::Idle;
+        }
+        // (a text that is gone from the list keeps the second question; a new one asks from the start)
+        asking.confirm = asking.confirm && asking.list.iter().all(|u| before.contains(&u.id));
         let keys = std::mem::take(&mut self.close_hold.keys);
         let act = draw(ctx, &asking).or(if keys.esc {
             Some(if asking.confirm { Act::Back } else { Act::Cancel })
@@ -347,7 +365,15 @@ struct View {
 /// same as Esc.
 fn draw(ctx: &egui::Context, asking: &Asking) -> Option<Act> {
     let confirm = asking.confirm;
-    let (title, lead) = if confirm { (tr("close-hold-confirm-title"), tr("close-hold-lost")) } else { (tr("close-hold-title"), tr("close-hold-body")) };
+    // a chat save that only waits is not lost yet, and the words do not say so (CHAT-581)
+    let waits = asking.list.iter().filter(|u| u.waits).count();
+    let (title, lead) = if confirm {
+        (tr("close-hold-confirm-title"), tr("close-hold-lost"))
+    } else if waits == asking.list.len() {
+        (tr("close-hold-wait-title"), tr("close-hold-wait-body"))
+    } else {
+        (tr("close-hold-title"), tr("close-hold-body"))
+    };
     let muted = crate::theme::palette().muted;
     let mut view = View { act: None };
     let list = &asking.list;
@@ -362,6 +388,10 @@ fn draw(ctx: &egui::Context, asking: &Asking) -> Option<Act> {
                     ui.label(RichText::new(&text.name).strong());
                     ui.label(RichText::new(&text.why).color(muted));
                 });
+            }
+            if !confirm && waits > 0 && waits < list.len() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(tr("close-hold-wait-hint")).color(muted));
             }
         },
         |ui, view| {

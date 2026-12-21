@@ -1,4 +1,5 @@
 //! The tests of messages that wait for their account and of the acts that end an account (CHAT-575, #1495). Each says which line to take out so that it fails.
+#![cfg(test)]
 
 use super::*;
 use crate::chat::accounts_ui::{self, Action};
@@ -35,10 +36,6 @@ fn bring_back_a(st: &mut ChatState, dir: &TestDir, list: &[ChatAccountEntry]) ->
     back.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted), the_room("!b", Encryption::Encrypted)]));
     st.poll();
     back
-}
-
-fn texts_in_file(dir: &TestDir) -> Vec<String> {
-    kept(dir).unwrap().into_iter().map(|e| e.text).collect()
 }
 
 fn row_of(n: &str) -> AccountRow {
@@ -217,7 +214,7 @@ fn chat_575_the_same_matrix_user_signing_in_again_under_a_new_id_gets_the_messag
     assert_eq!(kept(&dir).unwrap()[0].account, entry("a").id);
     // the person signed in again: a new id, the same user
     let new = ChatAccountEntry { id: "matrix:fresh".into(), ..entry("a") };
-    st.sync_accounts(&[new.clone()]);
+    st.sync_accounts(std::slice::from_ref(&new));
     st.poll();
     let at = |room: &str| ChatRef { account: new.id.clone(), room: room.into() };
     // Take out the `listed_user` branch of `home_of` and the message stays waiting, the box of the new account is empty.

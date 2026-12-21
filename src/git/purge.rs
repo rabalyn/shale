@@ -129,6 +129,7 @@ impl Redaction {
 /// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
 /// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer. **When no note of the vault outside `.trash/` is found that holds the message, it is not
 /// known what the person holds: no older draft goes then, only the values of the answer itself** (CHAT-577).
+#[cfg(test)]
 pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
     complete_held(repo, reds).map(|(reds, _)| reds)
 }

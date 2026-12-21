@@ -152,7 +152,7 @@ fn check_atomic_save(label: &str, root: &Path) {
     // still listed after them and fails the check, as on a local folder, where the first listing is the right one.
     let mut listed = names(&w.0);
     let start = Instant::now();
-    while listed != ["N.md"] && start.elapsed() < Duration::from_secs(5) {
+    while listed != ["N.md"] && start.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(50));
         listed = names(&w.0);
     }

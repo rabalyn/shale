@@ -24,7 +24,7 @@ fn window(tag: &str, files: &[(&str, &str)]) -> (ShaleApp, Headless, test_dir::T
         crate::fsutil::write_atomic(&p, text.as_bytes()).unwrap();
     }
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.settle(&mut app);
     (app, hl, d)
 }

@@ -1,0 +1,60 @@
+# The feeds test stack (DEV-179, #1350): GoToSocial as the Mastodon server and one small container, the front, that holds the
+# TLS front of GoToSocial (front.py), the Bluesky stand-in (bsky.py) and the seed (seed.py). Names: the project name, the port and the
+# data folder come from the environment (feeds-env.sh sets them); no container has a fixed name, so two copies of the stack
+# (other project, port and folder) never share containers, volumes or files.
+name: ${SHALE_FEEDS_ENV_PROJECT:-shale-feeds-env}
+
+services:
+  # GoToSocial, SQLite, no federation (an allow list that is empty), no registration. The rate limit and the throttling are OFF
+  # (a seed and a test make many requests from one address).
+  gotosocial:
+    image: docker.io/superseriousbusiness/gotosocial:0.22.6@sha256:6bf55df3624400b791f33a18eceb4aa6405cefc1f2fdadd1b0092653fdc55aea
+    user: "1000:1000"
+    environment:
+      GTS_HOST: social.shale.test
+      GTS_ACCOUNT_DOMAIN: social.shale.test
+      GTS_PROTOCOL: https
+      GTS_PORT: "8080"
+      GTS_DB_TYPE: sqlite
+      GTS_DB_ADDRESS: /gotosocial/storage/sqlite.db
+      GTS_STORAGE_LOCAL_BASE_PATH: /gotosocial/storage
+      GTS_WAZERO_COMPILATION_CACHE: /gotosocial/.cache
+      GTS_LETSENCRYPT_ENABLED: "false"
+      GTS_ACCOUNTS_REGISTRATION_OPEN: "false"
+      GTS_INSTANCE_FEDERATION_MODE: allowlist
+      GTS_INSTANCE_ALLOW_BACKDATING_STATUSES: "true"
+      GTS_ADVANCED_RATE_LIMIT_REQUESTS: "0"
+      GTS_ADVANCED_THROTTLING_MULTIPLIER: "0"
+      GTS_LOG_LEVEL: warn
+    volumes:
+      - gtsdata:/gotosocial/storage
+      - gtscache:/gotosocial/.cache
+
+  # the front: TLS on 443 (published on 127.0.0.1 only), the host name decides who answers (serve.py)
+  front:
+    image: docker.io/library/python:3.14.11-alpine@sha256:16db4fe526246b79c545d570d7498eb99a7f35d34d5fce8704d8a071dfd3d30d
+    command: ["python3", "/app/serve.py"]
+    ports:
+      - "127.0.0.1:${SHALE_FEEDS_ENV_PORT:-19443}:443"
+    environment:
+      FEEDS_UPSTREAM: gotosocial:8080
+      FEEDS_STATE: /state
+      FEEDS_CERT: /certs/tls.crt
+      FEEDS_KEY: /certs/tls.key
+      FEEDS_CA: /certs/ca.crt
+      FEEDS_GAPS: /app/gaps.json
+      FEEDS_CLIP: /clip/clip.mp4
+    extra_hosts:
+      - "social.shale.test:127.0.0.1"
+    volumes:
+      - ./:/app:ro
+      # not below /app: that mount is read-only, so no mount point can be made in it
+      - ../../src/testdata/media/clip.mp4:/clip/clip.mp4:ro
+      - ${SHALE_FEEDS_ENV_DIR:?set by feeds-env.sh}/certs:/certs:ro
+      - ${SHALE_FEEDS_ENV_DIR:?set by feeds-env.sh}/state:/state
+    depends_on:
+      - gotosocial
+
+volumes:
+  gtsdata: {}
+  gtscache: {}

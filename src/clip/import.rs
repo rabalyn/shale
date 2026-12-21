@@ -194,7 +194,7 @@ pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = crate::vault::replace_nul(&title).into_owned();
+    let title = crate::remote_text::replace_nul(&title).into_owned();
     let mut lines = vec![("type", yaml("web-clip")), ("url", yaml(&clip.url)), ("title", yaml(&title)), ("date", format!("{:04}-{:02}-{:02} {}", date.0, date.1, date.2, t::hhmm(secs)))];
     if clip.scope == super::Scope::Selection {
         lines.push(("selection", "true".into()));
@@ -279,7 +279,7 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path) -> Result<(String
         _ => image_link(src, alt),
     };
     // a NUL of the page becomes U+FFFD: a note that holds one is not read (#1487)
-    let body = crate::vault::replace_nul(&to_markdown(&clip.html, &mut sink)).into_owned();
+    let body = crate::remote_text::replace_nul(&to_markdown(&clip.html, &mut sink)).into_owned();
     // the index is written once the pictures are (IMP-100)
     let _ = crate::media::dedup::flush(root);
     Ok((body, images))

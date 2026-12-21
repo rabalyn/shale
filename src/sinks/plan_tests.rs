@@ -125,3 +125,16 @@ fn ext_151_only_names_note_entries_of_the_plan_and_a_file_a_picture_an_unknown_k
     let many: Vec<String> = (0..=shale_source_protocol::MAX_ONLY).map(|i| format!("n{i}.md")).collect();
     assert!(plan.check_only(&many).is_err());
 }
+
+// spec: EXT-204
+#[test]
+fn ext_204_only_a_note_that_is_left_out_is_told_to_the_helper_a_file_that_is_too_big_is_not() {
+    let limits = SinkLimits { note_bytes: Some(1 << 20), file_bytes: Some(50 << 20) };
+    let items = vec![plain("z.md", EntryKind::Note, (1 << 20) + 1), plain("big.md", EntryKind::Note, (1 << 20) + 1), plain("huge.png", EntryKind::File, (50 << 20) + 1)];
+    let mut plan = Plan::build(items, &limits).unwrap();
+    assert_eq!(plan.left_out.len(), 3);
+    // the break: take `note: item.entry.kind == EntryKind::Note` out of `Plan::build` (say `note: true`) and the picture is told as a note too
+    assert_eq!(plan.left_out_notes(), ["big.md", "z.md"], "by key, notes only");
+    plan.outside_refused = vec!["Other/Bad.md".to_string(), "big.md".to_string()];
+    assert_eq!(plan.left_out_notes(), ["Other/Bad.md", "big.md", "z.md"], "a note outside the homes that the gate refuses is one too, and none is named twice");
+}

@@ -24,7 +24,7 @@ impl W {
         std::fs::write(dir.join("Welcome.md"), "# Welcome\n\nHello\n").unwrap();
         std::fs::write(dir.join("Private Clients").join("Quarterly layoffs plan.md"), "# Plan\n\nsalary of Ada is 123456\n").unwrap();
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(dir), view: None, keys: None }, false);
-        let mut w = W { app, hl: Headless::new(), log: Buf::default(), base };
+        let mut w = W { app, hl: Headless::new_held(), log: Buf::default(), base };
         w.app.events.start(Box::new(w.log.clone()), Owner::Script, content, true);
         w.hl.frames(&mut w.app, 6);
         w.hl.settle(&mut w.app);

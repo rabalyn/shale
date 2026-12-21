@@ -430,9 +430,12 @@ fn unanswered_failure(u: &ChatUpdate) -> Option<&ChatUpdate> {
     }
 }
 
+/// A request the link was given, with the sender of its answer.
+type Asked = (String, std::sync::mpsc::Sender<Result<Value, shale_source_protocol::framing::RpcError>>);
+
 /// A link the test drives: the requests it was given (each with its answer's sender), and the status and the start number it shows.
 struct ScriptLink {
-    asked: Mutex<Vec<(String, std::sync::mpsc::Sender<Result<Value, shale_source_protocol::framing::RpcError>>)>>,
+    asked: Mutex<Vec<Asked>>,
     status: Mutex<crate::extension::host::Status>,
     generation: std::sync::atomic::AtomicU64,
 }
@@ -951,7 +954,7 @@ fn ext_170_a_helper_that_dies_gives_the_message_back_shows_the_account_as_not_co
         rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && rig.fake.requests(ACCOUNT_OPEN).len() == 2 && rig.fake.requests(CHAT_OPEN).len() == 2 && reset_again
     });
     assert!(all.iter().any(|u| matches!(unanswered_failure(u), Some(ChatUpdate::NotSent { message, .. }) if message.body == "lost?")), "the text is back in its box, told as unanswered (bare or from the connection that is over): {all:?}");
-    assert!(!all.iter().any(|u| matches!(u, ChatUpdate::NotSent { .. } | ChatUpdate::Earlier(_) if !matches!(unanswered_failure(u), Some(_)))), "never plainly not sent: {all:?}");
+    assert!(!all.iter().any(|u| matches!(u, ChatUpdate::NotSent { .. } | ChatUpdate::Earlier(_) if unanswered_failure(u).is_none())), "never plainly not sent: {all:?}");
     assert!(all.iter().any(|u| matches!(u, ChatUpdate::Account(a) if matches!(&a.sync, SyncState::Error(m) if m.contains("not running")))), "the account says it has no connection");
 }
 
@@ -1192,7 +1195,7 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
     assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
 }
 
-// spec: CRASH-012
+// spec: CHAT-151, CRASH-012
 #[test]
 fn crash_012_a_failed_sign_out_or_forgetting_with_the_real_names_gives_the_buttons_of_the_settings_back() {
     let rig = Rig::new("chat-names");
@@ -1213,13 +1216,14 @@ fn crash_012_a_failed_sign_out_or_forgetting_with_the_real_names_gives_the_butto
     }
 }
 
-// spec: CRASH-012
+// spec: CHAT-151, CRASH-012
 #[test]
 fn crash_012_a_command_that_panics_still_ends_with_an_answer_and_the_next_command_works() {
     let rig = Rig::new("chat-panics");
     let (b, _book) = backend(&rig, vec![row("o1")], Arc::new(|_| Ok(())));
     let said = crate::job_failure::Job::ChatAccounts.sentence();
-    let mut state = SignInState { target: "@ada:example.org".into(), ..Default::default() };
+    let mut state = SignInState::default();
+    state.target = "@ada:example.org".into();
     for command in [AccountCommand::SignIn, AccountCommand::Restore, AccountCommand::SignOut, AccountCommand::ForgetLocally] {
         match command {
             AccountCommand::SignIn => assert!(state.start().is_some() && state.running()),

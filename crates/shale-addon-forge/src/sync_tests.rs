@@ -127,7 +127,7 @@ fn frg_201_the_next_run_asks_only_for_what_changed_the_commits_now_and_then_and_
     assert!(fourth[batches].reset && ids(&fourth[batches]).contains(&"repo"));
 }
 
-// spec: FRG-201
+// spec: FRG-208, FRG-201
 #[test]
 fn frg_201_a_lost_damaged_or_newer_token_is_a_full_run_so_cursor_and_data_cannot_disagree() {
     let too_long = "x".repeat(MAX_TOKEN + 1);
@@ -176,7 +176,7 @@ fn frg_201_a_repository_that_is_not_there_keeps_its_items_says_so_and_the_run_go
     assert_eq!(rig.fake.count(), 9, "one request for the missing repository, eight for the other");
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_failure_half_way_sends_nothing_for_that_repository_and_keeps_its_cursor() {
     let rig = rig();
@@ -208,7 +208,7 @@ fn frg_201_a_refusal_of_the_account_ends_the_run_after_the_token_was_sent_and_th
     assert_eq!((all.len(), all[0].collection.as_str()), (1, ALL), "the token of what was done, which is nothing");
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_cancel_stops_before_the_next_request_and_sends_nothing_for_the_repository_but_the_token() {
     let rig = rig();
@@ -221,7 +221,7 @@ fn frg_201_a_cancel_stops_before_the_next_request_and_sends_nothing_for_the_repo
     assert_eq!((all.len(), all[0].collection.as_str(), all[0].upserts.len()), (1, ALL, 0));
 }
 
-// spec: FRG-201, FRG-011
+// spec: FRG-210, FRG-201, FRG-011
 #[test]
 fn frg_201_a_quota_that_is_nearly_used_up_stops_the_run_and_not_the_views() {
     let rig = rig();
@@ -236,7 +236,7 @@ fn frg_201_a_quota_that_is_nearly_used_up_stops_the_run_and_not_the_views() {
     assert!(!page.items.is_empty());
 }
 
-// spec: FRG-201
+// spec: FRG-210, FRG-201
 #[test]
 fn frg_201_the_run_waits_behind_what_the_person_opened_and_never_for_ever() {
     let rig = rig();
@@ -248,7 +248,7 @@ fn frg_201_the_run_waits_behind_what_the_person_opened_and_never_for_ever() {
     let _open = rig.engine.hold_view();
     go(&rig, None).unwrap();
     let waits = rig.fake.waits();
-    assert!(!waits.is_empty() && waits.len() % YIELD_TRIES == 0, "{} waits", waits.len());
+    assert!(!waits.is_empty() && waits.len().is_multiple_of(YIELD_TRIES), "{} waits", waits.len());
     assert!(waits.iter().all(|w| *w == YIELD_WAIT));
     assert_eq!(rig.fake.count(), 8, "the run finished all the same");
 }
@@ -290,7 +290,7 @@ fn with_run<R>(rig: &Rig, f: impl FnOnce(&mut Run) -> R) -> R {
     f(&mut run)
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_repository_is_sent_in_batches_within_the_limits_and_only_the_first_carries_the_reset() {
     let rig = rig();
@@ -351,7 +351,7 @@ fn dated(kind: &str, n: usize, updated: &str) -> ForgeItem {
     serde_json::from_value(json!({"account": ACCOUNT, "repo": REPO, "kind": kind, "id": n.to_string(), "title": "t", "updated": updated})).expect("an item")
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_403_for_one_repository_is_said_in_the_notes_keeps_its_items_and_cursor_and_the_next_repository_is_asked() {
     let rig = rig();
@@ -424,7 +424,7 @@ fn bad_account(rig: &Rig) -> crate::account::AccountConfig {
     bad
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_a_batch_the_host_refuses_leaves_the_cursor_where_it_was_and_a_full_run_that_failed_has_none_so_the_next_is_full_again() {
     let rig = rig();
@@ -448,7 +448,7 @@ fn frg_201_a_batch_the_host_refuses_leaves_the_cursor_where_it_was_and_a_full_ru
     assert_eq!(run.cursors.get(REPO), None, "the next run is a full one");
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_an_item_the_protocol_refuses_on_its_own_is_left_out_and_counted_and_the_others_go_with_the_reset() {
     let rig = rig();
@@ -465,7 +465,7 @@ fn frg_201_an_item_the_protocol_refuses_on_its_own_is_left_out_and_counted_and_t
     assert!(counts.notes[0].starts_with(&format!("1 items of {REPO} are not taken by the protocol")), "{:?}", counts.notes);
 }
 
-// spec: FRG-201
+// spec: FRG-209, FRG-201
 #[test]
 fn frg_201_the_token_is_sent_after_every_repository_and_not_twice_when_nothing_changed_after_it() {
     let rig = rig();

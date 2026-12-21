@@ -9,7 +9,7 @@
 //! (EXT-164). Nothing panics and nothing waits for a helper that is not there.
 
 use super::inbox::{ChatInbox, Inbound};
-use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, is_outcome, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
+use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, is_message, is_outcome, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
 use super::session;
 use super::timeline::HostTimeline;
 use crate::chat::trust::{Recover, TrustCmd, TrustUpdate};
@@ -315,8 +315,7 @@ impl ProtocolChatSource {
             return;
         }
         self.inbox.over(self.account());
-        let is = |c: &&ChatCommand| matches!(c, ChatCommand::Send { .. } | ChatCommand::SendThread { .. } | ChatCommand::Reply { .. } | ChatCommand::Edit { .. });
-        let held_messages = self.held.iter().filter(is).count();
+        let held_messages = self.held.iter().filter(|c| is_message(c)).count();
         let held_files = self.held.iter().filter(|c| matches!(c, ChatCommand::SendFile { .. })).count();
         self.out.push(ChatUpdate::ConnectionOver { held_messages, held_files });
     }

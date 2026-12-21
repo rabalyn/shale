@@ -181,36 +181,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     }
 
     // 1. commit everything (SYNC-006)
-    let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
-    let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
-    {
-        // giving a note its name back is a write in the vault: the lock is held for this step only (SYNC-146)
-        let held = tree.hold();
-        git::settle_hidden_names(&held, vault, &|rel| git::tracks_below(git, vault, rel))?;
-    }
-    // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
-    let pair_names = same_name::head_pair_names(git, vault)?;
-    same_name::unstage(git, vault, &pair_names)?;
-    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
-    add.extend(git::temp_excludes().into_iter().map(OsString::from));
-    add.extend(held.iter().map(|p| literal_exclude(p)));
-    add.extend(pair_names.iter().map(|p| literal_exclude(p)));
-    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
-    git.ok(vault, &add)?;
-    // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
-    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
-    if has_remote {
-        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
-        guard::hold_back(git, vault, &held_back)?;
-        report.blocked = held_back;
-    }
-    let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
-    report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
-    if report.committed > 0 {
-        let msg = opts.message(&format!("Sync from {}: {} file(s)", opts.host, report.committed), history::Reason::Sync);
-        commit(git, vault, &ident, &["commit", "--quiet", "-m", &msg])?;
-    }
-    drop(commit_local);
+    let (held, has_remote) = commit_local(git, vault, opts, tree, &ident, report)?;
 
     // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
     if !has_remote {
@@ -303,6 +274,41 @@ fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before
     taken_in::moved_on(git, vault, branch, theirs, rewrote)?;
     *before = Some(theirs.to_string());
     Ok(())
+}
+/// Step 1 of a sync: everything is committed (SYNC-006); the files the holding window keeps back
+/// and whether the vault has a remote, for the steps after it.
+fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident: &[String], report: &mut Report) -> Result<(Vec<PathBuf>, bool), String> {
+    let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
+    let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
+    {
+        // giving a note its name back is a write in the vault: the lock is held for this step only (SYNC-146)
+        let held = tree.hold();
+        git::settle_hidden_names(&held, vault, &|rel| git::tracks_below(git, vault, rel))?;
+    }
+    // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
+    let pair_names = same_name::head_pair_names(git, vault)?;
+    same_name::unstage(git, vault, &pair_names)?;
+    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
+    add.extend(git::temp_excludes().into_iter().map(OsString::from));
+    add.extend(held.iter().map(|p| literal_exclude(p)));
+    add.extend(pair_names.iter().map(|p| literal_exclude(p)));
+    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
+    git.ok(vault, &add)?;
+    // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
+    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
+    if has_remote {
+        let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
+        guard::hold_back(git, vault, &held_back)?;
+        report.blocked = held_back;
+    }
+    let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
+    report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
+    if report.committed > 0 {
+        let msg = opts.message(&format!("Sync from {}: {} file(s)", opts.host, report.committed), history::Reason::Sync);
+        commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
+    }
+    drop(commit_local);
+    Ok((held, has_remote))
 }
 
 /// What a rewrite taken in could not clean (CHAT-571): written into the report of the purge on this device (the settings show it until it is dismissed) and said in a line for the

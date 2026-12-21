@@ -276,7 +276,7 @@ fn case_list_pages(f: &Forge) {
     for item in &all {
         item.check().unwrap_or_else(|e| panic!("{}: issue {} does not pass the protocol's check: {e}", f.name, item.id));
         let number: u32 = item.id.parse().expect("an issue is named by its number");
-        let want = if number % 3 == 0 { ForgeItemState::Closed } else { ForgeItemState::Open };
+        let want = if number.is_multiple_of(3) { ForgeItemState::Closed } else { ForgeItemState::Open };
         assert_eq!(item.state, want, "{}: the state of issue {number}", f.name);
     }
     assert_eq!(ids(&all), (1..=150).map(|n| n.to_string()).collect::<BTreeSet<_>>(), "{}: the numbers 1 to 150", f.name);
@@ -463,22 +463,24 @@ fn case_pull_heads(f: &Forge) {
 }
 
 /// FRG-221, #1337: `forge/run`. A run cannot be made on a Forgejo or Gitea of this stack: Actions are off and there is no runner, so the seed has none and none is faked: their list of
-/// runs is empty and a run asked for by number is NotFound (the Forgejo 15 fall-back of the jobs to the statuses of the commit is therefore not run here). GitLab turns the
-/// statuses of the seed into pipelines with an external job each: the newest run comes with its jobs, and they are the contexts of the statuses of its commit. A run is no `forge/item`.
+/// runs is empty and a run asked for by number is NotFound (the Forgejo 15 fall-back of the jobs to the statuses of the commit is therefore not run here). The GitLab fixture's
+/// dedicated branch has a pipeline with a manual job, which can be listed without a runner. A run is no `forge/item`.
 fn case_run(f: &Forge) {
     let r = rig(f, false, false, &[], Duration::ZERO);
     let asked = |id: &str| r.engine.run(&r.dyn_net, ForgeRunParams { account: ACCOUNT.into(), repo: LAB.into(), id: id.into() });
     let as_item = r.engine.item(&r.dyn_net, item_params(LAB, ForgeItemKind::Run, "1"));
     assert!(matches!(as_item, Err(ForgeError::NotBuilt(_))), "{}: a run is opened with forge/run, not forge/item: {as_item:?}", f.name);
     if r.gitlab() {
-        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
-        let newest = runs.runs.first().unwrap_or_else(|| panic!("{}: the statuses of the seed made no pipeline", f.name));
+        let branch = "lab-ci";
+        let sha = branch_sha(&r, f, LAB, branch);
+        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: Some(branch.into()), page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
+        let newest = runs.runs.first().unwrap_or_else(|| panic!("{}: the seed made no pipeline for {branch}", f.name));
         let answer = asked(&newest.id).unwrap_or_else(|e| panic!("{}: run {}: {e}", f.name, newest.id));
         assert_eq!(answer.run.id, newest.id, "{}: the run asked for", f.name);
-        assert!(!answer.run.sha.is_empty() && !answer.run.jobs.is_empty(), "{}: a run has its commit and its jobs: {:?}", f.name, answer.run);
-        let statuses = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: answer.run.sha.clone() }).unwrap_or_else(|e| panic!("{}: statuses: {e}", f.name));
-        let contexts: BTreeSet<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
-        assert!(answer.run.jobs.iter().all(|j| contexts.contains(j.name.as_str())), "{}: the jobs {:?} are statuses of the commit {contexts:?}", f.name, answer.run.jobs);
+        assert_eq!(answer.run.branch, branch, "{}: the seeded pipeline's branch", f.name);
+        assert_eq!(answer.run.sha, sha, "{}: the seeded pipeline's commit", f.name);
+        let jobs: Vec<_> = answer.run.jobs.iter().map(|j| (j.name.as_str(), j.ci)).collect();
+        assert_eq!(jobs, [("lab-check", ForgeCiState::Pending)], "{}: the seeded pipeline's manual job", f.name);
     } else {
         let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
         assert!(runs.runs.is_empty(), "{}: no runner, so no run", f.name);
@@ -853,40 +855,48 @@ macro_rules! each {
     };
 }
 
-/// The cases of FRG-221 and FRG-222 as the tests of a module named for the suite: `forge_env` (Forgejo, Forgejo LTS, Gitea) and `forge_gitlab_env` (GitLab CE).
+/// The cases of FRG-221 and FRG-222 as the tests of a module named for the suite: `forge_env` (Forgejo, Forgejo LTS, Gitea) and `forge_gitlab_env` (GitLab CE); each line names a test and its case.
 macro_rules! contract_tests {
-    ($module:ident, $forges:expr) => {
-        mod $module {
+    ($($name:ident: $case:ident;)*) => {
+        // spec: FRG-022, FRG-221
+        mod forge_env {
             use super::*;
-
-            each!($forges, frg_221_repos, case_repos);
-            each!($forges, frg_221_check_the_account, case_check);
-            each!($forges, frg_221_list_pages_to_the_end, case_list_pages);
-            each!($forges, frg_221_one_item, case_one_item);
-            each!($forges, frg_221_35_comments_over_pages, case_comments);
-            each!($forges, frg_221_search, case_search);
-            each!($forges, frg_221_hostile_items, case_hostile);
-            each!($forges, frg_221_second_read_by_304_or_since, case_refresh);
-            each!($forges, frg_221_runs_view_is_empty_not_an_error, case_runs);
-            each!($forges, frg_221_statuses, case_statuses);
-            each!($forges, frg_221_pull_request_heads_and_their_statuses, case_pull_heads);
-            each!($forges, frg_221_run_with_jobs, case_run);
-            each!($forges, frg_221_index_sync_with_cursor, case_sync);
-            each!($forges, frg_221_write_comment_and_reaction_on_it, case_write_comment);
-            each!($forges, frg_221_write_state, case_write_state);
-            each!($forges, frg_221_write_labels, case_write_labels);
-            each!($forges, frg_221_write_labels_of_an_organisation, case_write_labels_of_an_organisation);
-            each!($forges, frg_221_write_reaction, case_write_reaction);
-            each!($forges, frg_221_write_create_issue_and_pull, case_write_create);
-            each!($forges, frg_221_write_without_permission, case_write_without_permission);
-            each!($forges, frg_221_renamed_repository, case_renamed);
-            each!($forges, frg_222_browsing_script_with_latency, case_latency);
+            $(each!(&["forgejo", "lts", "gitea"], $name, $case);)*
+        }
+        // spec: FRG-022, FRG-221
+        mod forge_gitlab_env {
+            use super::*;
+            $(each!(&["gitlab"], $name, $case);)*
         }
     };
 }
 
-contract_tests!(forge_env, &["forgejo", "lts", "gitea"]);
-contract_tests!(forge_gitlab_env, &["gitlab"]);
+contract_tests! {
+    frg_221_repos: case_repos;
+    frg_221_check_the_account: case_check;
+    // spec: FRG-220
+    frg_221_list_pages_to_the_end: case_list_pages;
+    frg_221_one_item: case_one_item;
+    frg_221_35_comments_over_pages: case_comments;
+    frg_221_search: case_search;
+    frg_221_hostile_items: case_hostile;
+    frg_221_second_read_by_304_or_since: case_refresh;
+    frg_221_runs_view_is_empty_not_an_error: case_runs;
+    frg_221_statuses: case_statuses;
+    frg_221_pull_request_heads_and_their_statuses: case_pull_heads;
+    frg_221_run_with_jobs: case_run;
+    frg_221_index_sync_with_cursor: case_sync;
+    frg_221_write_comment_and_reaction_on_it: case_write_comment;
+    frg_221_write_state: case_write_state;
+    frg_221_write_labels: case_write_labels;
+    // spec: FRG-193, FRG-229
+    frg_221_write_labels_of_an_organisation: case_write_labels_of_an_organisation;
+    frg_221_write_reaction: case_write_reaction;
+    frg_221_write_create_issue_and_pull: case_write_create;
+    frg_221_write_without_permission: case_write_without_permission;
+    frg_221_renamed_repository: case_renamed;
+    frg_222_browsing_script_with_latency: case_latency;
+}
 
 // ---- the stand-in itself (no stack, no network beyond this computer) ----
 
@@ -929,6 +939,7 @@ fn request(account: &str, method: &str, url: &str, follow: bool, body: Option<&s
 const MOVED: &str = "HTTP/1.1 301 Moved Permanently\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const OK_EMPTY_LIST: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]";
 
+// spec: FRG-022, FRG-227
 #[test]
 fn frg_221_the_stand_in_quotes_a_config_line_and_reads_the_answer_of_curl() {
     assert_eq!(common::quote("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
@@ -942,6 +953,7 @@ fn frg_221_the_stand_in_quotes_a_config_line_and_reads_the_answer_of_curl() {
     assert_eq!(format!("{:?}", Token::new("never printed")), "Token(<hidden>)");
 }
 
+// spec: FRG-227
 #[test]
 fn frg_221_the_stand_in_adds_the_login_follows_a_read_to_its_own_origin_and_sends_a_write_once() {
     let (port, server) = serve(vec![MOVED.to_string(), OK_EMPTY_LIST.to_string(), MOVED.to_string()]);
@@ -958,6 +970,7 @@ fn frg_221_the_stand_in_adds_the_login_follows_a_read_to_its_own_origin_and_send
     assert!(heads[2].ends_with("{\"body\":\"x\"}"), "the body of the write: {:?}", heads[2]);
 }
 
+// spec: FRG-227
 #[test]
 fn frg_221_the_stand_in_refuses_another_origin_a_login_header_and_an_unknown_account() {
     let (port, server) = serve(vec!["HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2:9/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()]);

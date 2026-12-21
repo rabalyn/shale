@@ -101,16 +101,17 @@ fn dev_018_every_setting_is_in_the_settings_reference() {
     let mut missing = vec![];
     let mut seen = 0;
     for (file, structs) in [
-        ("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg", "InterfaceCfg", "TroubleshootCfg"][..]),
+        ("src/config.rs", &["Config", "MailAccount", "CacheRetention", "ThemeCfg", "SidebarCfg", "RightViewCfg", "InterfaceCfg", "TroubleshootCfg", "WidthsCfg"][..]),
         ("src/vault_state.rs", &["VaultSettings", "SyncSettings", "VaultState", "SavedTab"][..]),
     ] {
         let source = fs::read_to_string(root().join(file)).unwrap();
         for s in structs {
             for f in fields_of(&source, s) {
-                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, and `legacy` (the flattened
-                // old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting;
-                // `interface` and `troubleshoot` are flattened too, their fields (`InterfaceCfg`: `dark_canvas`, `language`; `TroubleshootCfg`: `input_log`) are the keys
-                if f == "other" || f == "read_only" || f == "legacy" || f == "interface" || f == "troubleshoot" || f.starts_with("legacy_") {
+                // `other` keeps what a newer Shale wrote, `read_only` is a flag of the loaded file, `base` the bytes it was loaded from (CFG-095), and `legacy`
+                // (the flattened old per-vault keys) and the `legacy_…` fields only move old values into the vault (CFG-008): none is a setting;
+                // `interface`, `troubleshoot` and `widths` are flattened too, their fields (`InterfaceCfg`: `dark_canvas`, `language`; `TroubleshootCfg`: `input_log`;
+                // `WidthsCfg`: `left_sidebar_width`, …) are the keys
+                if ["other", "read_only", "base", "legacy", "interface", "troubleshoot", "widths"].contains(&f.as_str()) || f.starts_with("legacy_") {
                     continue;
                 }
                 seen += 1;
@@ -638,4 +639,17 @@ fn build_044_the_clips_and_sounds_of_the_guide_cost_at_most_1_mib_each_and_3_mib
         total += size;
     }
     assert!(total <= 3 * 1024 * 1024, "the clips and sounds of the guide are {total} bytes, over the 3 MiB of BUILD-044");
+}
+
+// spec: PPL-011
+#[test]
+fn ppl_011_the_guide_explains_the_colours_of_people_and_the_settings_reference_lists_the_key() {
+    let all = notes();
+    let note = |name: &str| all.iter().find(|(p, _)| p.file_name().is_some_and(|n| n == name)).unwrap_or_else(|| panic!("docs/userguide/{name}")).1.clone();
+    let people = note("Tags and people.md");
+    for part in ["# Colours of people", "`colour`", "Automatic", "person-colours.json", "Settings → Vault → Person colours", "`person_colours`"] {
+        assert!(people.contains(part), "the note Tags and people says {part:?}");
+    }
+    assert!(note("Settings reference.md").contains("`person_colours`") && note("Settings reference.md").contains("[[Tags and people#Colours of people]]"));
+    assert!(note("Data usage and caches.md").contains("person-colours.json"));
 }

@@ -79,7 +79,7 @@ fn data_026_a_capture_into_a_closed_note_with_a_byte_order_mark_adds_the_text_an
     let rel = Path::new("Tasks.md");
     assert!(!app.notes.contains_key(rel), "the test needs a note that is not open");
     // the break: in `capture_into` (closed note) let `edit_note` write with the form `None` (`vault.rs`, `edit_note`: `read.form` replaced), the mark is lost; or read the text with `fsutil::read_to_string`: the heading is not found at its place
-    app.capture_write(&window(rel, "buy milk")).unwrap();
+    app.capture_write(&mut window(rel, "buy milk")).unwrap();
     let text = marked_text_of_tasks(&root);
     assert!(text.contains("# Inbox\n") && text.contains("buy milk") && text.contains("- old\n"), "{text:?}");
 }
@@ -94,7 +94,7 @@ fn data_026_a_capture_into_an_open_note_with_a_byte_order_mark_adds_the_text_and
     app.open(rel, false);
     assert!(!app.notes[rel].text.contains('\u{feff}'), "the buffer holds no mark");
     // the break: the save of the buffer (`save_checked`, `write_form`) uses no mark: the saved file has none
-    app.capture_write(&window(rel, "buy milk")).unwrap();
+    app.capture_write(&mut window(rel, "buy milk")).unwrap();
     app.flush_all();
     assert!(app.notes[rel].text.contains("buy milk") && !app.notes[rel].dirty);
     let text = marked_text_of_tasks(&root);

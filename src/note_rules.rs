@@ -390,7 +390,10 @@ mod tests {
     fn own_013_a_rewritten_link_moves_the_value_of_an_untouched_part_and_not_that_of_an_edited_one() {
         let (old, new) = (whole("Old"), whole("Old").replace("[[Old]]", "[[New]]"));
         let fixed = rewritten(&old, &new);
-        assert_eq!(fixed, whole("New"), "the value follows the text");
+        // the value follows the text, and the entry remembers the value of the text the source gave (#1408: `<value>/<source>`)
+        let gave = |link: &str| value(&format!("# T\n\nsee [[{link}]]"));
+        let line = Entry { id: "note".into(), value: gave("New"), source: Some(gave("Old")) };
+        assert_eq!(fixed, crate::own::line::attach("---\nsource: \"x\"\n---\n# T\n\nsee [[New]]\n", &[line]), "the value follows the text");
         // an edited part: the value stays what Shale wrote, so it is still an edit
         let edited = old.replace("see", "my words, see");
         let after = rewritten(&edited, &edited.replace("[[Old]]", "[[New]]"));

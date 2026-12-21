@@ -1137,7 +1137,7 @@ mod fake {
         let marker_dir = test_dir::TestDir::new("dlg-cancel");
         let marker = marker_dir.join("marker");
         let f = crate::pdf::tex::compile_tests::fake::Fake::new("cancel");
-        crate::pdf::tex::compile_tests::fake::script(&f.dir.join("bin"), "lualatex", &format!("touch '{0}.started'; sleep 30; touch '{0}'", marker.display()));
+        crate::pdf::tex::compile_tests::fake::script(&f.dir.join("bin"), "lualatex", &format!("touch '{0}.started'; sleep 600; touch '{0}'", marker.display()));
         t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
         open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n");
         click(&mut t, "engine:latex");
@@ -1157,8 +1157,9 @@ mod fake {
         // Cancel stops the work and closes the dialog (JOB-010): the task leaves the list once LuaLaTeX is gone
         click(&mut t, "cancel");
         assert!(t.app.modal.is_none(), "the dialog is closed");
+        // (the pretend LuaLaTeX runs for ten minutes: it is still running whatever a loaded machine does before the Cancel, and the
+        // task can only end before that when it was killed, DEV-130)
         until(&mut t, "the task has ended", |t| t.app.busy.list().is_empty());
-        std::thread::sleep(Duration::from_millis(500));
         assert!(!marker.exists(), "the compile was killed, not waited for");
         assert!(!t.dir.join("exports/Plan.pdf").exists());
     }

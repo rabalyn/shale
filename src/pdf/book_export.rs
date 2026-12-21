@@ -127,6 +127,8 @@ impl Section {
 
 /// The sections of a plan in reading order, with the numbers of the headings worked out (BOOK-006).
 fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnings: &mut Vec<String>) -> Vec<Section> {
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    warnings.extend(plan.unreadable_warnings(vault));
     let web_warnings = std::cell::RefCell::new(Vec::<String>::new());
     // (a drawing is no note: a board's drawing card is printed as the picture it embeds, BOARD-030)
     let text_of = |rel: &Path| match vault.notes.get(rel) {
@@ -462,8 +464,6 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     let top = top.map(|rel| Values::of_note(&note_of(rel))).unwrap_or_default();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(opts, &vault.root, top, Some(chapters));
     let opts = &opts;
-    // the notes the book left out because they cannot be read are named, once each (#1488)
-    warnings.extend(plan.unreadable_warnings(vault));
     let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings, opts.web_images, &mut warnings));
     // the thesis syntax of the whole book: the numbers, the citations and the bibliography are the book's (BOOK-020, BOOK-021)
     let BookThesis { views, local, warnings: thesis_warnings } = thesis_views(vault, plan, &secs, opts);

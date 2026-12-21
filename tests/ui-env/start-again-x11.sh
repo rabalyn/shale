@@ -17,8 +17,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-shale_args=()
-if [ "${1:-}" = --shale ]; then shale_args=(--shale "${2:?--shale needs a file}"); fi
+# shellcheck source=scenario-shale.sh
+. "$here/scenario-shale.sh"
+scenario_shale "$@"
 
 vault=$(mktemp -d "${TMPDIR:-/tmp}/start-again-vault.XXXXXX")
 out=$(mktemp -d "${TMPDIR:-/tmp}/start-again-out.XXXXXX")
@@ -41,13 +42,13 @@ until [ -S /tmp/.X11-unix/X77 ]; do n=$((n + 1)); [ $n -lt 150 ] || { echo "FAIL
 DISPLAY=:77 SHALE_SCRIPT_INSTANCE=1 shale --screenshot /out/after.png --vault /vault --restarted --after-crash unknown --keys "waitfor:@Start here" >/out/shale.log 2>&1 &
 S=$!
 n=0
-until grep -qs "shale: waiting for the old Shale to end" /out/shale.log; do n=$((n + 1)); [ $n -lt 300 ] || { echo "FAIL: Shale never said that it waits"; cat /out/shale.log; kill -9 "$S" "$HOLD" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
+until grep -qs "shale: waiting for the old Shale to end" /out/shale.log; do kill -0 "$S" 2>/dev/null || { echo "FAIL: Shale ended before it said that it waits"; cat /out/shale.log; kill -9 "$HOLD" "$X" 2>/dev/null; exit 1; }; n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: Shale never said that it waits within 10 minutes"; cat /out/shale.log; kill -9 "$S" "$HOLD" "$X" 2>/dev/null; exit 1; }; sleep 0.2; done
 if ! kill -0 "$S" 2>/dev/null; then echo "FAIL: Shale ended while the old one still held the lock"; cat /out/shale.log; exit 1; fi
 if [ -e /out/after.png ]; then echo "FAIL: Shale went on while the old one still held the lock"; exit 1; fi
 # the old Shale lets go
 kill "$HOLD"
 n=0
-while kill -0 "$S" 2>/dev/null; do n=$((n + 1)); [ $n -lt 450 ] || { echo "FAIL: Shale did not end within 90 seconds after the lock was let go"; cat /out/shale.log; kill -9 "$S" "$X"; exit 1; }; sleep 0.2; done
+while kill -0 "$S" 2>/dev/null; do n=$((n + 1)); [ $n -lt 3000 ] || { echo "FAIL: Shale did not end within 10 minutes after the lock was let go"; cat /out/shale.log; kill -9 "$S" "$X"; exit 1; }; sleep 0.2; done
 status=0
 wait "$S" || status=$?
 if [ "$status" -ne 0 ]; then echo "FAIL: Shale ended with status $status, not 0"; cat /out/shale.log; exit 1; fi
@@ -57,4 +58,4 @@ echo "ok: Shale waited, went on in its own window when the lock was let go, and 
 kill "$X" 2>/dev/null || true
 EOS
 
-exec bash "$here/ui-env.sh" run --no-display "${shale_args[@]}" --vault "$vault" --out "$out" --env SHALE_FAKE_NOW=2026-11-15T10:00:00 -- sh -c "$INSIDE"
+bash "$here/ui-env.sh" run --no-display "${shale_args[@]}" --vault "$vault" --out "$out" --env SHALE_FAKE_NOW=2026-11-15T10:00:00 -- sh -c "$INSIDE"

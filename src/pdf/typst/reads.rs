@@ -19,6 +19,8 @@ pub struct Reads<'a> {
     pub engine: Option<&'a Slot>,
     /// The vault and the note (its vault path) the pictures are looked up for (`picture_abs`); none: next to the note's folder only.
     pub vault: Option<(&'a Vault, &'a Path)>,
+    /// The paper colour of the person note a wiki link points to, for the colour of the link (PPL-019, PPL-020); none: no link is coloured.
+    pub people: Option<super::writer::People<'a>>,
 }
 
 /// The file a picture `target` of the note `rel` names, as the book export and the single note export both look it up (PDF-050): the

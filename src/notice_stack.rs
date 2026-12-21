@@ -25,7 +25,7 @@ struct Used {
 fn used(ctx: &egui::Context) -> f32 {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
-        let used = d.get_temp_mut_or_default::<Used>(Id::new("notice-stack"));
+        let used = d.get_temp_mut_or_default::<Used>(Id::unique("notice-stack"));
         if used.pass != pass {
             *used = Used { pass, height: 0.0 };
         }
@@ -42,7 +42,7 @@ pub enum Look {
 
 /// The id of the area of the notice `name` (a test looks its rectangle up by it).
 pub fn area_id(name: &str) -> Id {
-    Id::new(("notice", name))
+    Id::unique(("notice", name))
 }
 
 /// Draw one notice named `name` above the ones drawn before it in this pass; `add` fills it. The rectangle of its frame.
@@ -67,7 +67,7 @@ pub fn notice(ctx: &egui::Context, name: &str, look: Look, add: impl FnOnce(&mut
         })
         .response
         .rect;
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Used>(Id::new("notice-stack")).height += rect.height() + GAP);
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Used>(Id::unique("notice-stack")).height += rect.height() + GAP);
     rect
 }
 
@@ -81,7 +81,8 @@ mod tests {
         let mut rects = vec![];
         for t in 0..3 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(1000.0, 700.0))), time: Some(f64::from(t) * 0.1), ..Default::default() };
-            ctx.run_ui(raw, |ui| {
+            // no painter takes the frame: the test reads the rects of the notices
+            let mut out = ctx.run_ui(raw, |ui| {
                 rects.clear();
                 for (i, words) in heights.iter().enumerate() {
                     rects.push(notice(ui.ctx(), &format!("n{i}"), if i == 1 { Look::Plain } else { Look::Error }, |ui| {
@@ -89,6 +90,7 @@ mod tests {
                     }));
                 }
             });
+            out.textures_delta.clear();
         }
         rects
     }

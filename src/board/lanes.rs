@@ -258,7 +258,7 @@ impl Runs {
                 if let Some(found) = worker.take(slot, id) {
                     lane.asked = None;
                     lane.failed = found.failed.then(|| QueryError { span: 0..0, reason: crate::i18n::tr("search-failed-list") });
-                    lane.answer = (!found.failed).then(|| Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
+                    lane.answer = (!found.failed).then_some(Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
                     self.version += 1;
                 }
             }

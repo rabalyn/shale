@@ -229,6 +229,7 @@ fn upd_032_a_window_that_keeps_nothing_never_touches_the_file_and_never_opens_th
     let path = list_file(&dir, None);
     let _ = ReleaseNotes::start(path.clone(), "0.8.2", false, true, NOW);
     assert!(path.is_file());
+    drop(app);
     drop(vault);
 }
 

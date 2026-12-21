@@ -464,22 +464,12 @@ fn nul_line(text: &str) -> Option<usize> {
 }
 
 /// The refusal to write `text` as the text of a note when it holds a NUL character (#1487): the error names the line. Shale never writes a file
-/// that its own reader ([`decode_note`]) would not read as a note; entry points replace a NUL by U+FFFD ([`replace_nul`]) so that this stays a
+/// that its own reader ([`decode_note`]) would not read as a note; entry points replace a NUL by U+FFFD ([`crate::remote_text::replace_nul`]) so that this stays a
 /// backstop. Recovery copies, the trash and the sides of a merge are bytes that are copied, not texts, and never pass here.
 pub fn check_note_text(text: &str) -> io::Result<()> {
     match nul_line(text) {
         Some(line) => Err(io::Error::new(io::ErrorKind::InvalidData, format!("it has a NUL character in line {line}, which Shale does not write into a note"))),
         None => Ok(()),
-    }
-}
-
-/// `text` with every U+0000 replaced by U+FFFD (CommonMark 2.3: it is shown, nothing is lost); the text itself, not copied, when it has none. The one
-/// helper of every entry point that makes the text of a note from outside (paste, import, mail, add-on text, #1487).
-pub fn replace_nul(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.as_bytes().contains(&0) {
-        std::borrow::Cow::Owned(text.replace('\0', "\u{fffd}"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
     }
 }
 
@@ -1070,18 +1060,29 @@ pub const TRASH_DIR: &str = ".trash";
 /// holds placeholders and is no content of the vault's own (TASK-008).
 pub const TEMPLATE_FOLDERS: [&str; 2] = ["templates/notes", "templates/tex"];
 
-/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
+/// Whether the vault-relative `rel` is below one of the template folders ([`TEMPLATE_FOLDERS`]), compared by path components: a
+/// folder merely named like the start of one (`templates/notes-old`) is not.
+pub fn in_template_folder(rel: &Path) -> bool {
+    TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+}
+
+/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`. The name is worked on as bytes (`git::names`), never as text: a copy of
+/// `caf\xe9.md` in the trash is `caf\xe9 (2).md`, not a name with U+FFFD that the file never had (#1535, SYNC-144). For a name that is text the result is the same as it
+/// was when the name was read as text.
 fn numbered(rel: &Path, n: u32, is_dir: bool) -> PathBuf {
+    use crate::git::names::{os_string, raw_bytes};
     if n <= 1 {
         return rel.to_path_buf();
     }
-    let Some(name) = rel.file_name().map(|s| s.to_string_lossy().into_owned()) else { return rel.to_path_buf() };
-    let ext = rel.extension().map(|e| e.to_string_lossy().into_owned()).filter(|_| !is_dir);
-    let new = match ext {
-        Some(e) => format!("{} ({n}).{e}", &name[..name.len() - e.len() - 1]),
-        None => format!("{name} ({n})"),
-    };
-    rel.with_file_name(new)
+    let Some(name) = rel.file_name().map(|s| raw_bytes(Path::new(s))) else { return rel.to_path_buf() };
+    // the extension is what `Path::extension` says: after the last dot, and a dot at the start is no extension
+    let dot = name.iter().rposition(|b| *b == b'.').filter(|i| *i > 0 && !is_dir);
+    let mut new = name[..dot.unwrap_or(name.len())].to_vec();
+    new.extend(format!(" ({n})").bytes());
+    if let Some(i) = dot {
+        new.extend_from_slice(&name[i..]);
+    }
+    rel.with_file_name(os_string(new))
 }
 
 /// Where `.trash/<YYYY-MM-DD>/<path>` came from: `<path>`. None for anything else (an old
@@ -2021,7 +2022,8 @@ impl Vault {
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::git::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
+            // (the copy keeps the bytes of the name, #1535; the conflict copies of SYNC-140 keep `numbered_name`)
+            let dest = crate::git::numbered_name_exact(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -2788,7 +2790,7 @@ impl Vault {
     /// Do the tasks of the note `rel` count (TASK-008)? Not those of a conflict copy with an original (NET-015) and not those of a
     /// note below a template folder ([`TEMPLATE_FOLDERS`]): they are placeholders, no to-dos.
     fn tasks_count(&self, rel: &Path) -> bool {
-        !self.is_shadow_copy(rel) && !TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+        !self.is_shadow_copy(rel) && !in_template_folder(rel)
     }
 
     /// Every task in every note, sorted by note path.
@@ -6467,3 +6469,7 @@ mod tests {
 #[cfg(test)]
 #[path = "vault_read_failed_tests.rs"]
 mod read_failed_tests;
+
+#[cfg(test)]
+#[path = "vault_exact_names_tests.rs"]
+mod exact_names_tests;

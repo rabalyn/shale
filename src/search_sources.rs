@@ -97,10 +97,11 @@ pub trait AddonSearch: Send + Sync {
     }
 }
 
-/// How many times hits arrived late for a text that was searched already (the server search of an add-on that fills in below its local hits, FRG-202).
+/// How many times the hits of an add-on changed for a text that may have been searched already (its snapshot, or its server search that fills in below its local hits, FRG-202).
 static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// An add-on has hits for a text that was searched already: the lists are made again for the text they show (the state of the data they read moved, [`late_hits`]).
+/// An add-on's hits changed for a text that may have been searched already (its local snapshot was made again or taken away, or its server search answered late): the lists
+/// are made again for the text they show (the state of the data they read moved, [`late_hits`]).
 pub fn late_hits_arrived() {
     LATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1264,7 +1265,7 @@ mod tests {
         assert!(unregister_live(&key));
     }
 
-    // spec: FRG-202
+    // spec: EXT-318, FRG-202
     #[test]
     fn frg_202_hits_that_come_late_move_the_state_a_list_is_made_for() {
         let before = late_hits();

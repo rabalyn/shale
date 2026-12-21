@@ -103,13 +103,16 @@ fn a_pause_saves_once_and_there_is_no_second_save_without_a_change() {
     assert_eq!(ob.draft_saves(), 2, "a new change is saved after its own pause");
 }
 
+/// One kind of change the person makes in the compose window.
+type Change = Box<dyn Fn(&mut MailView)>;
+
 // spec: MAIL-130
 #[test]
 fn every_kind_of_change_counts_for_the_limit_and_not_only_keys() {
     let _held = HeldClock::new();
     let (mut v, cfg, ob, _root) = view("limit-kinds");
-    let att = |n: &str| compose::Att { name: n.into(), mime: "text/plain".into(), data: Arc::new(n.as_bytes().to_vec()), file: String::new() };
-    let changes: Vec<Box<dyn Fn(&mut MailView)>> = vec![
+    let att = |n: &str| compose::Att { name: n.into(), mime: "text/plain".into(), data: Arc::new(n.as_bytes().to_vec()), file: String::new(), choice: None };
+    let changes: Vec<Change> = vec![
         Box::new(|v| {
             let c = v.compose.as_mut().unwrap();
             c.draft.cc = "carol@example.com".into();

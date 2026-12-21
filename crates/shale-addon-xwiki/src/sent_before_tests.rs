@@ -28,7 +28,7 @@ fn xwiki_190_the_shapes_the_writer_gave_a_comment_are_found_and_code_is_not() {
         escape("a %%SEC\n\nRET%% b", false),
         escape("a <!-- SEC\nRET\n--> b", false),
         escape("a <!-- SECRET --->", false),
-        format!("= Head %%SECRET%% =\n\n* item <!~-~- SECRET ~-~->\n\n|cell %%S|E%%|x"),
+        "= Head %%SECRET%% =\n\n* item <!~-~- SECRET ~-~->\n\n|cell %%S|E%%|x".to_string(),
         "> quote %%SEC\n> RET%%\n".to_string(),
     ];
     for page in &shapes {

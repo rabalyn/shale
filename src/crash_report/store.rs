@@ -89,6 +89,7 @@ pub fn write_job(dir: &Path, report: &Report) -> io::Result<PathBuf> {
 
 /// Write `report` as a new file of `dir`, for the user only; a file that is there is never replaced (a second crash in the same second gets the next number). The
 /// folder is made for the user only. The [`KEEP`] newest reports stay. The path of the file.
+#[cfg(test)]
 pub fn write(dir: &Path, report: &Report) -> io::Result<PathBuf> {
     fsutil::ensure_private_dir(dir)?;
     let bytes = report.to_text().into_bytes();

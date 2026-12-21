@@ -252,6 +252,12 @@ impl Run<'_> {
     /// Sends the items of a repository in batches within the protocol's limits: the first one carries `reset` for a full run. False when a batch could not be sent: nothing more is
     /// sent for the repository and the caller leaves its cursor where it was.
     fn send(&mut self, repo: &str, reset: bool, items: Vec<Item>) -> bool {
+        // (the envelope is checked also when there is nothing to send: an incremental run with no change would move the cursor past a batch the host cannot take)
+        let envelope = Changes { account: self.config.id.clone(), collection: repo.to_owned(), ..Changes::default() };
+        if envelope.validate().is_err() {
+            self.counts.failed += 1;
+            return false;
+        }
         let mut batch: Vec<Item> = Vec::new();
         let mut bytes = 0;
         let mut first = true;

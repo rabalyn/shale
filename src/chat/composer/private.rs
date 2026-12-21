@@ -185,7 +185,7 @@ mod tests {
         assert!(Doubt { line: Some(3), sign: Sign::Arrow }.words().contains("line 3"));
     }
 
-    // spec: CHAT-570
+    // spec: CHAT-505, CHAT-570
     #[test]
     fn chat_570_a_comment_of_either_kind_is_taken_out_over_lines_too() {
         assert_eq!(left("keep %%drop this%% keep").unwrap(), "keep  keep");
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(left("---\nexcalidraw-plugin: parsed\n%%SECRET%%\n---\ntext").unwrap(), "---\nexcalidraw-plugin: parsed\n\n---\ntext");
     }
 
-    // spec: CHAT-570
+    // spec: CHAT-505, CHAT-570
     #[test]
     fn chat_570_no_html_comment_is_a_marker_of_the_program_in_a_message() {
         for marker in ["<!-- shale-list -->", "<!-- shale: bibliography -->", "<!-- dataflow:begin x -->", "<!-- shale-table cols=3 -->", "<!-- shale SECRET -->", "<!-- shale-list SECRETless -->"] {
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(left("<!-- a <!-- shale-list --> b -->").unwrap_err().sign, Sign::Arrow);
     }
 
-    // spec: CHAT-570, OWN-020
+    // spec: CHAT-505, CHAT-570, OWN-020
     #[test]
     fn chat_570_the_versions_of_the_person_stay_and_a_marker_without_its_partner_is_a_doubt() {
         let text = "before\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\nafter";
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(find("`p\n`q %% r` s `t`").unwrap_err(), Doubt { line: None, sign: Sign::Left });
     }
 
-    // spec: CHAT-570
+    // spec: CHAT-505, CHAT-570
     #[test]
     fn chat_570_code_keeps_its_signs_and_is_no_doubt() {
         for text in ["use `%%` for comments", "``%% x``", "```\n%% x\n<!-- y\n```", "~~~\n%% x\n~~~\ntext", "a `<!--` b"] {

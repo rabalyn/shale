@@ -186,12 +186,32 @@ fn told(app: &ShaleApp) -> String {
 
 // spec: PPL-057
 #[test]
+fn ppl_057_a_waiting_batch_uses_only_the_time_left_until_the_leave_deadline_for_the_tree_lock() {
+    let mut w = waiting("remaining-tree-wait");
+    let root = root_of(&w);
+    let batch = w.app.history.groups.waiting.pop_front().unwrap();
+
+    let _clock = crate::ui_test_support::HeldClock::new();
+    let deadline = scheduler::now() + Duration::from_secs(5);
+    scheduler::advance(Duration::from_secs(3));
+    LAST_BATCH_TREE_WAIT.set(None);
+
+    // The tree is free. Observe the requested wait without waiting for a lock to time out.
+    let left = w.app.groups_run_here(batch, Some(root.as_path()), deadline);
+    // break: in `groups_run_here` call `run_batch` with `TREE_WAIT` instead of `wait`.
+    assert_eq!(LAST_BATCH_TREE_WAIT.take(), Some(Duration::from_secs(2)));
+    assert!(left.is_empty(), "{left:?}");
+    assert_marked(&w);
+}
+
+// spec: PPL-057
+#[test]
 fn ppl_057_a_batch_that_cannot_get_the_tree_lock_within_the_bound_writes_nothing_and_is_named() {
     let mut w = waiting("busy-waiting");
     w.app.tree_wait = Duration::from_millis(50);
     let hold = w.app.sync.tree.try_hold().expect("the lock is free");
     w.app.drop_vault_state();
-    // break: in `groups_run_here` call `run_batch` with `TREE_WAIT` instead of `wait`, or take out the call of `groups_finish_now`
+    // break: in `drop_vault_state` take out the call of `groups_finish_now`.
     assert!(w.app.history.groups.waiting.is_empty());
     let said = told(&w.app);
     assert!(said.contains("Meeting.md") && said.contains("Plan.md"), "{said}");
@@ -361,6 +381,27 @@ fn ppl_057_a_vault_that_has_loaded_is_not_taken_in_while_the_update_of_the_old_o
     assert_eq!(root_of(&w), a, "the loaded vault waits");
     assert!(w.app.vault_load.is_loading());
     drop(hold);
+    frames_until(&mut w, "the other vault is open", |app| is_open(app, &other));
+    assert_marked(&w);
+}
+
+// spec: PPL-057, CHAT-581
+#[test]
+fn ppl_057_an_update_that_the_save_of_an_open_group_note_makes_when_the_other_vault_has_arrived_is_finished_first() {
+    let mut w = W::new("arrived");
+    let (a, other) = (root_of(&w), other_vault("arrived"));
+    w.app.open_vault_in_background(&other, After::Nothing);
+    assert!(w.app.vault_load.is_loading(), "nothing waits: the load starts at once");
+    // the group note is changed in its buffer while the other vault is read: the save before the switch makes the batch
+    w.dirty_edit(Path::new("Adressbuch/Team A.md"), swapped);
+    let ctx = egui::Context::default();
+    crate::ui_test_support::poll_until("the other vault has arrived", || {
+        w.app.vault_load_tick(&ctx);
+        w.app.history.groups.running() || is_open(&w.app, &other)
+    });
+    // break: in `arrival_waits_for_text` (vault_load.rs) answer `false` after the buffers were saved
+    assert_eq!(root_of(&w), a, "the loaded vault waits for the update");
+    assert!(w.app.vault_load.is_loading());
     frames_until(&mut w, "the other vault is open", |app| is_open(app, &other));
     assert_marked(&w);
 }

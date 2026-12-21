@@ -272,7 +272,7 @@ mod tests {
         assert!(s.broken("id-ben2").is_none());
     }
 
-    // spec: CHAT-151
+    // spec: CRASH-012, CHAT-151
     #[test]
     fn signing_out_and_forgetting_remove_the_account_and_a_failure_leaves_it() {
         let mut s = SignInState::default();

@@ -43,7 +43,8 @@ fn html(c: &Callout, inner: &str, lang: Lang) -> String {
         g = icons::GRID,
         w = icons::STROKE,
         d = icons::path(shape),
-        t = esc(&c.shown_title(lang)),
+        // (a tag with an address in the title would be shown as characters, with the address in them: SITE-107)
+        t = esc(&super::html_addr::without_address_tags(&c.shown_title(lang))),
     );
     let mut out = match c.fold {
         None => format!("<div class=\"callout\" data-callout=\"{word}\">\n<div class=\"callout-title\">{title}</div>\n<div class=\"callout-content\">\n"),

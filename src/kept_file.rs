@@ -41,7 +41,7 @@ pub fn remove_file(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    // spec: DATA-004, CHAT-565, SOC-085
+    // spec: SEC-102, DATA-004, CHAT-565, SOC-085
     #[test]
     fn a_kept_file_is_read_within_its_limit_written_whole_and_removed() {
         let dir = test_dir::TestDir::new("kept-file");

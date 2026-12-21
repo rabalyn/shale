@@ -111,7 +111,10 @@ fn ext_244_an_importer_without_a_link_keeps_its_button_which_opens_its_page_at_t
     w.app.cfg.enabled_addons = vec!["wiki".into()];
     open_import_dialog(&mut w);
     assert!(w.dialog().rects.iter().any(|(k, _)| k == "importer-wiki/import"), "the importer's button is in the Import dialog");
-    assert!(w.app.open_importer("wiki/import"));
+    // the button, as the person presses it: the dialog that holds the button is taken out first, so its page takes the dialog's place (#1519: `open_importer`
+    // called while the Import dialog is open is refused like any other dialog)
+    let at = button(&w);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.frames(3);
     assert!(on_the_page_of(&w, "wiki"));
     assert!(w.app.modal.as_ref().is_some_and(|m| matches!(m, Modal::Settings { .. })), "the only dialog is Settings: the importer has none of its own");

@@ -58,7 +58,7 @@ impl W {
         app.focus.play = record;
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(std::path::Path::new("Welcome.md"), false);
-        let mut w = W { app, hl: Headless::new(), dir, pin: None };
+        let mut w = W { app, hl: Headless::new_held(), dir, pin: None };
         w.at(T0);
         w.frames(4);
         w
@@ -349,6 +349,8 @@ fn focus_013_the_overlay_shows_the_picture_of_the_phase_and_goes_on_without_one_
 #[test]
 fn focus_011_the_overlay_does_not_stop_the_autosave_and_what_is_typed_is_kept() {
     let mut w = W::new("overlay-save");
+    // this test is about the autosave itself: it runs on the real timers
+    w.hl.real_timers();
     w.app.focus.start(&w.app.cfg.focus_timer, T0);
     w.at(T0 + 10);
     w.frames(3);
