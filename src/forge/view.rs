@@ -85,7 +85,10 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: Option<&ForgeRef>, env: &mut En
         }
     } else {
         let mut dragging = nav.dragging;
+        let gap = ui.spacing().item_spacing.x;
         tree_kit::split(ui, &mut dragging, env.width, |ui, tree| {
+            // the split puts its columns side by side without a gap, and they would inherit that for their own rows
+            ui.spacing_mut().item_spacing.x = gap;
             if tree {
                 nav::show(ui, st, &mut nav, chosen, env.vault, env.folds, &mut asks);
                 return;
@@ -140,8 +143,10 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
     let pal = theme::palette();
     let account = st.account(&r.account).map(|a| (a.entry.name.clone(), a.entry.kind)).unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title(Some(r))).strong().size(15.0));
-        ui.label(RichText::new(format!("{} ({})", account.0, account.1.label())).color(pal.muted).size(12.5));
+        let heading = ui.label(RichText::new(title(Some(r))).strong().size(15.0));
+        st.rects.push(("forge:heading".into(), heading.rect));
+        let whose = ui.label(RichText::new(format!("{} ({})", account.0, account.1.label())).color(pal.muted).size(12.5));
+        st.rects.push(("forge:heading-account".into(), whose.rect));
     });
     if r.kind == ItemKind::Commit {
         branch_picker(ui, st, r);

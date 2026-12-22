@@ -283,7 +283,7 @@ fn notices(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, have: bool) {
 /// The footer: the pages, the count, how long ago the answer was fetched, a hint when it was stale, and the refresh button.
 fn footer(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, u: &mut ListUi, data: Option<&ListData>) {
     let pal = theme::palette();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let prev = ui.add_enabled(u.page() > 1, egui::Button::new("◂"));
         st.rects.push(("forge:prev".into(), prev.rect));
         ui.label(u.page().to_string());

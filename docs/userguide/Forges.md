@@ -24,6 +24,8 @@ The account form has no setting for how often Shale looks for changes: a list is
 
 The **Forges** icon in the ribbon (a forking line) opens the view. It is there while the add-on is in use in the open vault; a person who takes it off the ribbon does not get it back by itself. The view is a tab with a tree on the left and, beside it, the list of what you chose in the tree and the item you opened. Drag the border of the tree to set its width (it is the width of the ticket tree too). In a narrow window the tab shows the tree, or the list with **Back to the tree**.
 
+![The Forges view: on the left the tree with a field to find a repository, the button Search issues, the starred favourites and one account opened to an owner and a repository with Issues (35), Pull requests (2), Actions marked failed and Commits; beside it the list of open issues of that repository, and on the right the first issue with its labels, buttons, text and comments](z_media/screenshots/forges-view.webp)
+
 - **Favourites** are first: the repositories you starred, from every account.
 - Below them is each **account** with the kind of its forge in words. Open it to read its repositories; **More repositories…** reads the next page. They are grouped by their owner, and on GitLab by group and subgroup.
 - A **repository** opens to **Issues**, **Pull requests**, **Actions** and **Commits**. Click one for its list (Ctrl+click or a middle click for a tab of its own). The code itself is not shown yet.

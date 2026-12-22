@@ -191,6 +191,34 @@ fn frg_300_the_folds_are_kept_in_the_state_of_the_vault_and_a_new_window_has_the
 
 // spec: FRG-296
 #[test]
+fn frg_296_the_words_beside_the_tree_keep_their_gaps() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.settle("the list", |h| h.rect("forge:heading-account").is_some());
+    let (heading, whose) = (h.rect("forge:heading").unwrap(), h.rect("forge:heading-account").unwrap());
+    assert!(whose.min.x >= heading.max.x + 4.0, "{heading:?} {whose:?}");
+}
+
+// spec: FRG-296, FRG-133
+#[test]
+fn frg_296_the_footer_of_a_list_beside_the_tree_and_an_item_is_not_cut_off() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.width = 1240.0;
+    let r = h.r.clone().unwrap();
+    h.st.ui_of(&r).sel = Some("1".into());
+    h.settle("the list beside the item", |h| h.rect("forge:detail-pane").is_some() && h.rect_starting("forge:new").is_some());
+    h.frame(vec![]);
+    // the item's pane is dragged wider, which leaves the list too narrow for its footer in one line
+    let grab = h.rect("forge:detail-pane").unwrap();
+    super::detail_tests::drag_split(&mut h, -120.0);
+    let edge = h.rect("forge:detail-pane").unwrap().min.x;
+    assert!(edge < grab.left() - 80.0, "the pane was dragged: {edge} {grab:?}");
+    for button in [h.rect("forge:refresh").unwrap(), h.rect_starting("forge:new").unwrap()] {
+        assert!(button.max.x <= edge, "{button:?} {edge}");
+    }
+}
+
+// spec: FRG-296
+#[test]
 fn frg_296_the_words_filter_the_names_say_what_is_not_read_and_the_button_searches_everything() {
     let mut h = view();
     h.type_into("forge:search", "docs");
