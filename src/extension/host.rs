@@ -801,6 +801,7 @@ impl Supervisor {
         }
         if let Some(net) = &self.cfg.net {
             net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
+            net.set_tail_answers(agreed.has(shale_source_protocol::feature::HTTP_TAIL));
         }
         *lock(&self.shared.negotiated) = Some(agreed);
         self.phase = Phase::Running;

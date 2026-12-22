@@ -46,7 +46,7 @@ fn file_request(id: u64) -> FileRequest {
         url_tail: None,
         size: None,
         skip_repeat_below: None,
-        request: HttpRequest { account: "Work".into(), method: "GET".into(), url: format!("https://z.example/f/{id}"), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
+        request: HttpRequest { account: "Work".into(), method: "GET".into(), url: format!("https://z.example/f/{id}"), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None, tail_bytes: None },
     }
 }
 

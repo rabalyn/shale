@@ -295,7 +295,7 @@ fn describe(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, d: SinkDescribe,
         gate.pass();
     }
     if let Some(url) = &script.describe_http {
-        let request = HttpRequest { account: d.sink.clone(), method: "GET".into(), url: url.clone(), headers: Vec::new(), body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+        let request = HttpRequest { account: d.sink.clone(), method: "GET".into(), url: url.clone(), headers: Vec::new(), body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
         let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| (r.status, String::new(), Vec::new()));
         seen.http.lock().unwrap().push(answer);
     }
@@ -367,7 +367,7 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
                 Err(e) => seen.errors.lock().unwrap().push(e.message),
             }
         }
-        let request = HttpRequest { account: p.sink.clone(), method: step.method.into(), url: step.url.clone(), headers, body: None, follow: true, to_blob: false, from_input, from_output: None };
+        let request = HttpRequest { account: p.sink.clone(), method: step.method.into(), url: step.url.clone(), headers, body: None, follow: true, to_blob: false, from_input, from_output: None, tail_bytes: None };
         let answer = peer.call(methods::HTTP_REQUEST, request).map_err(|e| e.message).and_then(|v| serde_json::from_value::<HttpResponse>(v).map_err(|e| e.to_string())).map(|r| {
             let body = String::from_utf8_lossy(&crate::encoding::base64_decode(r.body_base64.as_bytes())).into_owned();
             (r.status, body, r.headers.into_iter().map(|h| (h.name, h.value)).collect())

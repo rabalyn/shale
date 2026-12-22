@@ -435,7 +435,7 @@ fn case_statuses(f: &Forge) {
 /// The sha a branch is at, asked of the forge itself (past the helper): the commit the seed pushed.
 fn branch_sha(r: &Rig, f: &Forge, repo: &str, branch: &str) -> String {
     let url = if r.gitlab() { format!("{}/api/v4/projects/{}/repository/branches/{branch}", f.url, repo.replace('/', "%2F")) } else { format!("{}/api/v1/repos/{repo}/branches/{branch}", f.url) };
-    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
     let answer = r.dyn_net.http(&request).unwrap_or_else(|e| panic!("{}: the branch {branch}: {e:?}", f.name));
     let body = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, answer.body_base64.as_bytes()).expect("a base64 body");
     let json: Value = serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{}: the branch {branch} is no JSON: {e}", f.name));
@@ -933,7 +933,7 @@ fn serve(answers: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
 }
 
 fn request(account: &str, method: &str, url: &str, follow: bool, body: Option<&str>) -> HttpRequest {
-    HttpRequest { account: account.into(), method: method.into(), url: url.into(), headers: vec![], body: body.map(str::to_string), follow, to_blob: false, from_input: None, from_output: None }
+    HttpRequest { account: account.into(), method: method.into(), url: url.into(), headers: vec![], body: body.map(str::to_string), follow, to_blob: false, from_input: None, from_output: None, tail_bytes: None }
 }
 
 const MOVED: &str = "HTTP/1.1 301 Moved Permanently\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

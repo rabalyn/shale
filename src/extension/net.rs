@@ -19,9 +19,9 @@ use crate::connect::ConnectAccount;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::validate::{check_id, check_len, check_text, MAX_TEXT};
+use shale_source_protocol::validate::{check_id, check_len, check_text, Validate, MAX_TEXT};
 use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
-use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK};
+use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK, MAX_TAIL_READ};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -98,6 +98,8 @@ pub struct NetService {
     spool: Mutex<Option<(Arc<Spool>, u64)>>,
     /// Whether the add-on of the running link negotiated `http-read` (EXT-110).
     large_on: AtomicBool,
+    /// Whether the add-on of the running link negotiated `http-tail` (EXT-415).
+    tail_on: AtomicBool,
     /// The big answers this add-on may read with `http/read`, by handle: the table of one add-on, so no other add-on's
     /// handle is in it.
     large: Mutex<HashMap<u64, Large>>,
@@ -197,9 +199,16 @@ impl NetService {
         self.large_on.store(on, Ordering::SeqCst);
     }
 
-    /// The add-on stopped: its big answers are dropped from the spool and the feature is off until the next `hello` (EXT-110).
+    /// Whether the add-on of the running link negotiated `http-tail`: a request may then ask for only the end of the answer (EXT-415). Set when the `hello` agreed,
+    /// and off again with [`NetService::end_link`].
+    pub fn set_tail_answers(&self, on: bool) {
+        self.tail_on.store(on, Ordering::SeqCst);
+    }
+
+    /// The add-on stopped: its big answers are dropped from the spool and the features are off until the next `hello` (EXT-110, EXT-415).
     pub fn end_link(&self) {
         self.set_large_answers(false);
+        self.set_tail_answers(false);
         let entries: Vec<Large> = lock(&self.large).drain().map(|(_, l)| l).collect();
         if let Some((spool, _)) = lock(&self.spool).clone() {
             for l in entries {
@@ -439,9 +448,11 @@ impl NetService {
         }
         req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
+        req.tail = p.tail_bytes.map(|t| t as usize);
         let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
         let mut reply = request(&account, &req).map_err(failed)?;
-        self.budget.spend(sent + reply.body.len() as u64).map_err(failed)?;
+        // a read of the end spends the whole length of the body that was read, not only the end that is kept (EXT-415, SEC-078)
+        self.budget.spend(sent + reply.tail_of.unwrap_or(reply.body.len() as u64)).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
             // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305); so do the rate-limit
@@ -473,12 +484,29 @@ impl NetService {
         Ok((reply.status, handle))
     }
 
+    /// `http/request` with `tail_bytes` (EXT-415): the add-on gets the end of the body and the length of the whole, inline, whatever else was agreed. Nothing of the
+    /// body goes into the spool, and no text of it is in an error.
+    fn http_tail(&self, p: &HttpRequest) -> Result<Value, RpcError> {
+        if !self.tail_on.load(Ordering::SeqCst) {
+            return Err(invalid("tail_bytes needs the feature http-tail in both hellos"));
+        }
+        checked(p.validate())?;
+        let reply = self.send(p, MAX_TAIL_READ)?;
+        let headers: Vec<Header> = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
+        let whole = reply.tail_of.unwrap_or(reply.body.len() as u64);
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None, tail_of: Some(whole) };
+        serde_json::to_value(response).map_err(|e| failed(e.to_string()))
+    }
+
     fn http(&self, params: &Value) -> Result<Value, RpcError> {
         let p: HttpRequest = parse(params)?;
+        if p.tail_bytes.is_some() {
+            return self.http_tail(&p);
+        }
         if p.to_blob {
             let Some((_, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
             let (status, blob) = self.http_blob(&p, cap)?;
-            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob), large: None };
+            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob), large: None, tail_of: None };
             return serde_json::to_value(response).map_err(|e| failed(e.to_string()));
         }
         let large = self.large_on.load(Ordering::SeqCst);
@@ -487,7 +515,7 @@ impl NetService {
         if reply.body.len() as u64 > MAX_BODY {
             return self.keep_large(reply.status, headers, &reply.body);
         }
-        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None };
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None, tail_of: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
 }
@@ -501,7 +529,7 @@ impl NetService {
         let handle = self.next_large.fetch_add(1, Ordering::SeqCst) + 1;
         let large = LargeBody { handle, size: blob.size, sha256: blob.sha256.clone() };
         lock(&self.large).insert(handle, Large { blob, at: Instant::now() });
-        let response = HttpResponse { status, headers, body_base64: String::new(), blob: None, large: Some(large) };
+        let response = HttpResponse { status, headers, body_base64: String::new(), blob: None, large: Some(large), tail_of: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
 

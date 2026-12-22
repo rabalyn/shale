@@ -67,6 +67,7 @@ pub(crate) fn serve(n: usize, xwiki: FakeXwiki) -> (String, Arc<Mutex<FakeXwiki>
             to_blob: false,
             from_input: None,
             from_output: None,
+            tail_bytes: None,
         };
         let r = x.handle(&req, body.as_bytes(), token.as_deref());
         let extra: String = r.headers.iter().map(|h| format!("{}: {}\r\n", h.name, h.value)).collect();

@@ -24,6 +24,7 @@ pub mod gitea;
 pub mod github;
 pub mod gitlab;
 pub mod index;
+pub mod job_log;
 pub mod net;
 pub mod page;
 pub mod parse;
@@ -36,6 +37,8 @@ pub mod write;
 
 #[cfg(test)]
 pub mod fake_gitea;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake_logs;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake_net;
 #[cfg(any(test, feature = "fake"))]

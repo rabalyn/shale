@@ -29,7 +29,18 @@ struct Fetched {
 pub struct Demo;
 
 fn get(account: &str, url: &str) -> HttpRequest {
-    HttpRequest { account: account.into(), method: "GET".into(), url: url.into(), headers: vec![Header { name: "Accept".into(), value: "*/*".into() }], body: None, follow: true, to_blob: false, from_input: None, from_output: None }
+    HttpRequest {
+        account: account.into(),
+        method: "GET".into(),
+        url: url.into(),
+        headers: vec![Header { name: "Accept".into(), value: "*/*".into() }],
+        body: None,
+        follow: true,
+        to_blob: false,
+        from_input: None,
+        from_output: None,
+        tail_bytes: None,
+    }
 }
 
 /// One request, tried again after a 429 as the retry policy says; the number of retries made, or the error.

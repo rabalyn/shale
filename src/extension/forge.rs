@@ -19,9 +19,9 @@ use shale_source_protocol::framing::{RpcError, MESSAGE_TOO_LONG};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, ForgeActAnswer, ForgeActLookupAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeAction, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind,
-    ForgeItemParams, ForgeItemState, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES,
-    FORGE_VIEW,
+    ForgeItemParams, ForgeItemState, ForgeJobLogAnswer, ForgeJobLogParams, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer,
+    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_JOB_LOG, FORGE_LIST,
+    FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW,
 };
 use shale_source_protocol::{methods, AccountRecord, InvokeParams, ANSWER_TOO_BIG};
 use std::collections::{BTreeMap, HashMap};
@@ -80,10 +80,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The features the host offers add-on `id`: the forge add-on gets `forge` (counted when it lists it too and both speak protocol 1.3, EXT-300).
+/// The features the host offers add-on `id`: the forge add-on gets `forge` (counted when it lists it too and both speak protocol 1.3, EXT-300) and `http-tail`, the end
+/// of a big answer without a spool (EXT-415); no other add-on is offered it.
 pub fn features(id: &str) -> Vec<&'static str> {
     if id == ADDON {
-        vec![feature::FORGE]
+        vec![feature::FORGE, feature::HTTP_TAIL]
     } else {
         Vec::new()
     }
@@ -152,6 +153,11 @@ enum What {
         repo: String,
         sha: String,
     },
+    /// The end of the log of one job (FRG-234): asked for by a click. Nothing of the answer is kept here after it was handed to the window.
+    JobLog {
+        key: ItemKey,
+        job: String,
+    },
     /// A write (FRG-183): press number `send`. `generation` is the start of the helper it was sent to when that was running, none when the request waited for the helper to start.
     Act {
         send: u64,
@@ -183,6 +189,7 @@ impl What {
             What::Comments(k, page) => Some(format!("comments|{k:?}|{page}")),
             What::Runs { account, repo } => Some(format!("runs|{account}|{repo}")),
             What::Checks { account, repo, sha } => Some(format!("checks|{account}|{repo}|{sha}")),
+            What::JobLog { key, job } => Some(format!("job_log|{key:?}|{job}")),
             What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => None,
         }
     }
@@ -313,7 +320,7 @@ fn run_item(r: &ForgeRun) -> Item {
 
 /// The detail of a run: the run as a row, its start, and its jobs as the checks (FRG-231). The jobs' names are one-line text the window cleans again when it takes them in.
 fn run_detail_in(r: &ForgeRun) -> Detail {
-    let checks = r.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone() }).collect();
+    let checks = r.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone(), job: j.id.clone() }).collect();
     Detail { item: run_item(r), body: String::new(), body_truncated: false, created: forge::parse_time(&r.started).unwrap_or(0), milestone: String::new(), message: String::new(), checks, reactions: Vec::new() }
 }
 
@@ -472,6 +479,7 @@ impl ProtocolForgeSource {
             What::Comments(k, _) => Failed::Comments(k),
             What::Runs { account, repo } => Failed::Runs { account, repo },
             What::Checks { account, repo, sha } => Failed::Checks { account, repo, sha },
+            What::JobLog { key, job } => Failed::JobLog { key, job },
             // a write that cannot be made is not known to be unsent (FRG-183): it is never "refused" here
             What::Act { send, .. } => {
                 self.out.push(ForgeUpdate::Acted { send, outcome: ActOutcome::Unsure(why) });
@@ -496,7 +504,7 @@ impl ProtocolForgeSource {
         let account = match &cmd {
             ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
-            ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
+            ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } | ForgeCommand::JobLog { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
             ForgeCommand::Follow { key, .. } => Some(key.r.account.clone()),
             ForgeCommand::View { .. } => None,
@@ -538,6 +546,13 @@ impl ProtocolForgeSource {
             ForgeCommand::Checks { account, repo, sha } => {
                 let p = ForgeStatusesParams { account: account.clone(), repo: repo.clone(), sha: sha.clone() };
                 self.send(FORGE_STATUSES, &p, What::Checks { account, repo, sha });
+            }
+            ForgeCommand::JobLog { key, job } => {
+                let p = ForgeJobLogParams { account: key.r.account.clone(), repo: key.r.repo.clone(), job: job.clone() };
+                match p.validate() {
+                    Ok(()) => self.send(FORGE_JOB_LOG, &p, What::JobLog { key, job }),
+                    Err(_) => self.fail(What::JobLog { key, job }, "The request could not be made.".into(), false),
+                }
             }
             ForgeCommand::View { visible } => self.send(FORGE_VIEW, &ForgeViewParams { visible }, What::Quiet),
             ForgeCommand::Act { send, account, act } => self.act(send, account, &act),
@@ -717,8 +732,9 @@ impl ProtocolForgeSource {
                 repo: repo.clone(),
                 sha: sha.clone(),
                 state: ci_in(a.state),
-                checks: a.statuses.iter().map(|s| forge::Check { name: s.context.clone(), ci: ci_in(s.ci), url: s.url.clone() }).collect(),
+                checks: a.statuses.iter().map(|s| forge::Check { name: s.context.clone(), ci: ci_in(s.ci), url: s.url.clone(), job: String::new() }).collect(),
             }),
+            What::JobLog { key, job } => answer_of::<ForgeJobLogAnswer>(value).map(|a| ForgeUpdate::JobLog { key: key.clone(), job: job.clone(), log: forge::JobLog { lines: a.lines, cut: a.cut, bytes: a.bytes } }),
             What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => return,
         };
         match update {

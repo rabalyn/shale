@@ -62,6 +62,20 @@ pub fn count_opt(v: &Value, key: &str) -> Option<u32> {
     v.get(key).and_then(Value::as_u64).map(|n| u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+/// The id of a job in a field of `v`, as digits: a whole number, or a text of digits (at most 20); anything else is empty (the job has no log to ask for, EXT-416).
+pub fn job_id(v: &Value, key: &str) -> String {
+    let id = match v.get(key) {
+        Some(Value::Number(n)) => n.as_u64().map(|n| n.to_string()).unwrap_or_default(),
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    if !id.is_empty() && id.len() <= shale_source_protocol::MAX_JOB_ID_DIGITS && id.bytes().all(|b| b.is_ascii_digit()) {
+        id
+    } else {
+        String::new()
+    }
+}
+
 /// The words of a forge's error answer (`message`, else `error`), cleaned and short.
 pub fn words(bytes: &[u8]) -> String {
     let Ok(v) = serde_json::from_slice::<Value>(bytes) else { return String::new() };

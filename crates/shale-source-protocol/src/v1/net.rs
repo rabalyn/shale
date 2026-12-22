@@ -102,10 +102,18 @@ pub struct HttpRequest {
     /// message can carry). The host streams it after checking that it is a plain file within the sink's cap. Not together with `body` or `from_input`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_output: Option<String>,
+    /// Feature `http-tail` (EXT-415): the host keeps in memory only the last `tail_bytes` bytes of the answer's body (1 to [`MAX_TAIL_BYTES`]) and answers
+    /// them with `tail_of`, the length of the whole body. Only with `GET`; not together with `body`, `to_blob`, `from_input` or `from_output`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_bytes: Option<u32>,
 }
 
 /// The longest request body, in bytes.
 pub const MAX_HTTP_BODY: usize = 512 * 1024;
+/// The most bytes `tail_bytes` can ask for (EXT-415).
+pub const MAX_TAIL_BYTES: u32 = 65536;
+/// The most bytes of one answer the host reads when a request has `tail_bytes` (EXT-415); more ends the request with the words of a too big answer.
+pub const MAX_TAIL_READ: u64 = 32 * 1024 * 1024;
 
 impl Validate for HttpRequest {
     /// Shape and size only; the grant, the credentials and the headers that carry a login are the host's checks.
@@ -144,6 +152,23 @@ impl Validate for HttpRequest {
                 return Err(fail(field, "is not a plain file name"));
             }
         }
+        self.validate_tail()
+    }
+}
+
+impl HttpRequest {
+    /// EXT-415: `tail_bytes` is 1 to [`MAX_TAIL_BYTES`], with `GET` only, and not with a body, a blob or a file.
+    fn validate_tail(&self) -> Result<(), ValidationError> {
+        let Some(tail) = self.tail_bytes else { return Ok(()) };
+        if tail == 0 || tail > MAX_TAIL_BYTES {
+            return Err(fail("http.tail_bytes", "is outside 1 to 65536"));
+        }
+        if !self.method.eq_ignore_ascii_case("GET") {
+            return Err(fail("http.tail_bytes", "is given with a method other than GET"));
+        }
+        if self.body.is_some() || self.to_blob || self.from_input.is_some() || self.from_output.is_some() {
+            return Err(fail("http.tail_bytes", "is given with a body, to_blob, from_input or from_output"));
+        }
         Ok(())
     }
 }
@@ -164,6 +189,10 @@ pub struct HttpResponse {
     /// it with `http/read`; `body_base64` is then empty and `blob` absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub large: Option<LargeBody>,
+    /// Feature `http-tail` (EXT-415): the request had `tail_bytes`, `body_base64` holds only the last bytes of the body and this is the length of the
+    /// whole body in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_of: Option<u64>,
 }
 
 /// The most raw bytes of one `http/read` chunk (EXT-110); as base64 it is about 683 KiB, below the line limit.
@@ -270,6 +299,7 @@ mod tests {
             to_blob: false,
             from_input: None,
             from_output: None,
+            tail_bytes: None,
         };
         let v = serde_json::to_value(&r).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
@@ -285,10 +315,10 @@ mod tests {
 
     #[test]
     fn ext_018_http_response_round_trips_with_the_body_as_base64() {
-        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into(), blob: None, large: None };
+        let r = HttpResponse { status: 207, headers: vec![Header { name: "ETag".into(), value: "\"a\"".into() }], body_base64: "PHg+".into(), blob: None, large: None, tail_of: None };
         assert_eq!(serde_json::from_value::<HttpResponse>(serde_json::to_value(&r).unwrap()).unwrap(), r);
         let empty: HttpResponse = serde_json::from_value(json!({"status": 204})).unwrap();
-        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new(), blob: None, large: None });
+        assert_eq!(empty, HttpResponse { status: 204, headers: vec![], body_base64: String::new(), blob: None, large: None, tail_of: None });
     }
 
     fn request() -> HttpRequest {
@@ -302,6 +332,7 @@ mod tests {
             to_blob: true,
             from_input: None,
             from_output: None,
+            tail_bytes: None,
         }
     }
 
@@ -316,7 +347,7 @@ mod tests {
         assert!(serde_json::to_value(&plain).unwrap().get("to_blob").is_none(), "a 1.0 request is unchanged on the wire");
         assert!(!serde_json::from_value::<HttpRequest>(json!({"account": "a", "method": "GET", "url": "https://h/"})).unwrap().to_blob);
         let blob = BlobHandle { path: "spool/a1/file.bin".into(), size: 12, sha256: "ab".repeat(32) };
-        let a = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: Some(blob.clone()), large: None };
+        let a = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: Some(blob.clone()), large: None, tail_of: None };
         let v = serde_json::to_value(&a).unwrap();
         assert_eq!(v["blob"]["size"], json!(12));
         assert_eq!(serde_json::from_value::<HttpResponse>(v).unwrap(), a);
@@ -325,7 +356,7 @@ mod tests {
     }
 
     fn a_default() -> HttpResponse {
-        HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: None }
+        HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: None, tail_of: None }
     }
 
     // spec: EXT-101
@@ -352,7 +383,7 @@ mod tests {
     // spec: EXT-110
     #[test]
     fn ext_110_a_large_answer_has_a_handle_size_and_hash_and_no_body_and_a_small_one_is_unchanged() {
-        let big = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: Some(LargeBody { handle: 3, size: 600_000, sha256: "cd".repeat(32) }) };
+        let big = HttpResponse { status: 200, headers: vec![], body_base64: String::new(), blob: None, large: Some(LargeBody { handle: 3, size: 600_000, sha256: "cd".repeat(32) }), tail_of: None };
         let v = serde_json::to_value(&big).unwrap();
         assert_eq!(v["large"], json!({"handle": 3, "size": 600_000, "sha256": "cd".repeat(32)}));
         assert!(v.get("blob").is_none());
@@ -388,5 +419,38 @@ mod tests {
         assert!(HttpChunk { data_base64: "a!bc".into(), eof: true }.validate().is_err());
         assert!(HttpChunk { data_base64: "abc".into(), eof: true }.validate().is_err());
         assert!(HttpChunk { data_base64: String::new(), eof: true }.validate().is_ok());
+    }
+
+    // spec: EXT-415
+    #[test]
+    fn ext_415_a_read_of_the_end_is_a_get_of_1_to_65536_bytes_with_no_body_blob_or_file() {
+        let read = || HttpRequest { method: "GET".into(), body: None, to_blob: false, tail_bytes: Some(MAX_TAIL_BYTES), ..request() };
+        read().validate().unwrap();
+        HttpRequest { tail_bytes: Some(1), method: "get".into(), ..read() }.validate().unwrap();
+        let bad = |f: &dyn Fn(&mut HttpRequest)| {
+            let mut r = read();
+            f(&mut r);
+            r.validate().unwrap_err().field
+        };
+        assert_eq!(bad(&|r| r.tail_bytes = Some(0)), "http.tail_bytes");
+        assert_eq!(bad(&|r| r.tail_bytes = Some(MAX_TAIL_BYTES + 1)), "http.tail_bytes");
+        for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD"] {
+            assert_eq!(bad(&|r| r.method = method.into()), "http.tail_bytes", "{method}");
+        }
+        assert_eq!(bad(&|r| r.body = Some("x".into())), "http.tail_bytes");
+        assert_eq!(bad(&|r| r.to_blob = true), "http.tail_bytes");
+        assert!(bad(&|r| r.from_input = Some("a.txt".into())).starts_with("http."));
+        assert!(bad(&|r| r.from_output = Some("a.txt".into())).starts_with("http."));
+    }
+
+    // spec: EXT-415
+    #[test]
+    fn ext_415_the_answer_gives_the_length_of_the_whole_body_and_the_new_fields_are_absent_otherwise() {
+        let tail = HttpResponse { body_base64: "aGk=".into(), tail_of: Some(70_000), ..a_default() };
+        let v = serde_json::to_value(&tail).unwrap();
+        assert_eq!(v["tail_of"], json!(70_000));
+        assert_eq!(serde_json::from_value::<HttpResponse>(v).unwrap(), tail);
+        assert!(serde_json::to_value(a_default()).unwrap().get("tail_of").is_none());
+        assert!(serde_json::to_value(request()).unwrap().get("tail_bytes").is_none(), "an earlier request is unchanged on the wire");
     }
 }
