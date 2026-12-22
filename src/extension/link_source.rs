@@ -20,8 +20,8 @@ use std::time::Duration;
 
 /// After this long (seconds of the caller's clock, both steps together) a request is given up. The host's own limit for one web request
 /// of an add-on is curl's `--max-time` (`http_curl::request_hop`, reached from `send` in `extension/net.rs`): 30 s, and 300 s where the
-/// answer may be a big one (`http-read`), for each redirect hop. This is twice the longer one.
-const GIVE_UP_SECS: i64 = 600;
+/// answer may be a big one (`http-read`), for each redirect hop. A card is small answers only, so this is four of the shorter ones.
+const GIVE_UP_SECS: i64 = 120;
 
 /// The features the host offers an add-on with this manifest: `link-source` for one that declares a link source.
 pub fn features(manifest: Option<&Manifest>) -> Vec<&'static str> {
