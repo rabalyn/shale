@@ -30,9 +30,9 @@ impl Net for OutboxNet<'_> {
 /// Why NetBox gave nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
-    /// 401.
+    /// 401, or a 403 that `status/` answers too ([`token_refused`]).
     Refused,
-    /// 403.
+    /// 403: a missing permission, or a token NetBox does not take.
     Forbidden,
     /// 404.
     Missing,
@@ -85,6 +85,13 @@ pub fn get(net: &dyn Net, account: &str, url: String) -> Result<Value, Failure> 
     }
     let body = base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).map_err(|_| Failure::NotNetbox)?;
     serde_json::from_slice::<Value>(&body).ok().filter(Value::is_object).ok_or(Failure::NotNetbox)
+}
+
+/// Whether a 403 is about the token. NetBox answers a missing, wrong, expired or disabled token with 403, as it answers a missing
+/// permission, and the words differ only by language. `status/` needs a valid token and no permission on any type, so it tells them
+/// apart. `status` is its address.
+pub fn token_refused(net: &dyn Net, account: &str, status: String) -> bool {
+    matches!(get(net, account, status), Err(Failure::Refused | Failure::Forbidden))
 }
 
 /// `work` for every job, at most [`MAX_AT_ONCE`] at a time; the results in the order of the jobs.

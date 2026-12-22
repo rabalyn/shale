@@ -47,6 +47,25 @@ pub fn named(v: &Value) -> String {
     }
 }
 
+/// A number of megabytes; empty without one.
+fn megabytes(v: &Value) -> String {
+    let n = named(v);
+    if n.is_empty() {
+        n
+    } else {
+        format!("{n} MB")
+    }
+}
+
+/// The disk is in MB since NetBox 4.1 and in GB before; only a 4.1 answer has `display_url`, so older ones are shown as plain numbers.
+fn disk(v: &Value) -> String {
+    if v["display_url"].is_string() {
+        megabytes(&v["disk"])
+    } else {
+        named(&v["disk"])
+    }
+}
+
 /// The first of the keys that has a text.
 fn first(v: &Value, keys: &[&str]) -> String {
     keys.iter().map(|k| named(&v[*k])).find(|s| !s.is_empty()).unwrap_or_default()
@@ -88,8 +107,8 @@ const PRIMARY_IP4: Field = Field { key: "primary_ip4", label: "Primary IPv4", lo
 const PRIMARY_IP6: Field = Field { key: "primary_ip6", label: "Primary IPv6", long: false, read: |v| named(&v["primary_ip6"]) };
 const CLUSTER: Field = Field { key: "cluster", label: "Cluster", long: false, read: |v| named(&v["cluster"]) };
 const CPU: Field = Field { key: "cpu", label: "vCPUs", long: false, read: |v| named(&v["vcpus"]) };
-const MEMORY: Field = Field { key: "memory", label: "Memory", long: false, read: |v| named(&v["memory"]) };
-const DISK: Field = Field { key: "disk", label: "Disk", long: false, read: |v| named(&v["disk"]) };
+const MEMORY: Field = Field { key: "memory", label: "Memory", long: false, read: |v| megabytes(&v["memory"]) };
+const DISK: Field = Field { key: "disk", label: "Disk", long: false, read: disk };
 const VRF: Field = Field { key: "vrf", label: "VRF", long: false, read: |v| named(&v["vrf"]) };
 /// The VLAN of a prefix, with its ID as NetBox writes it in `display`.
 const VLAN: Field = Field { key: "vlan", label: "VLAN", long: false, read: |v| first(&v["vlan"], &["display", "name"]) };
@@ -122,7 +141,7 @@ pub static KINDS: [Kind; 10] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site",
-        card_fields: "id,display,name,status,role,site,cluster,platform,serial,primary_ip4,primary_ip6,vcpus,memory,disk,tenant,description,tags,last_updated",
+        card_fields: "id,display,display_url,name,status,role,site,cluster,platform,serial,primary_ip4,primary_ip6,vcpus,memory,disk,tenant,description,tags,last_updated",
         fields: &[ROLE, SITE, CLUSTER, PLATFORM, SERIAL, PRIMARY_IP4, PRIMARY_IP6, CPU, MEMORY, DISK, TENANT, DESCRIPTION],
     },
     Kind {
@@ -154,7 +173,7 @@ pub static KINDS: [Kind; 10] = [
         setting: "search_vlans",
         on_by_default: true,
         name_key: "name",
-        search_fields: "id,display,display_url,name,status,site",
+        search_fields: "id,display,display_url,name,vid,status,site",
         card_fields: "id,display,name,vid,status,role,site,tenant,description,tags,last_updated",
         fields: &[VLAN_ID, ROLE, SITE, TENANT, DESCRIPTION],
     },
@@ -222,11 +241,14 @@ impl Kind {
         name.unwrap_or_else(|| format!("{} {id}", self.label))
     }
 
-    /// What tells a hit apart from another of the same name: status and site, or for an address what it is on.
+    /// What tells a hit apart from another of the same name: status and site, or for an address what it is on. A VLAN's ID comes
+    /// first, because many VLANs share a name.
     pub fn detail(&self, object: &Value) -> String {
         let on = assigned(object);
         let parts = if on.is_empty() { vec![named(&object["status"]), site(object)] } else { vec![on] };
-        let said: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        let vid = named(&object["vid"]);
+        let vlan = (!vid.is_empty()).then(|| format!("VLAN {vid}"));
+        let said: Vec<String> = vlan.into_iter().chain(parts).filter(|p| !p.is_empty()).collect();
         clean::line(&said.join(" · "), MAX_LINK_LINE)
     }
 }

@@ -65,6 +65,8 @@ pub struct FakeNetbox {
     pub version: &'static str,
     /// The token the host would send; its login is in `logins`.
     pub token: &'static str,
+    /// NetBox does not take the token (wrong, expired, disabled): 403 to everything, `status/` too.
+    pub bad_token: bool,
     objects: HashMap<String, Vec<Value>>,
     /// By the path below `/api/`, for example `dcim/devices/`.
     pub faults: HashMap<&'static str, Fault>,
@@ -98,6 +100,7 @@ impl FakeNetbox {
             base: base.to_string(),
             version: "4.5.2",
             token: "nbt_key.secret",
+            bad_token: false,
             objects: HashMap::new(),
             faults: HashMap::new(),
             log: Mutex::new(Vec::new()),
@@ -189,6 +192,9 @@ impl Net for FakeNetbox {
             return Ok(answer(404, b"<html>not here</html>"));
         };
         let (tail, query) = rest.split_once('?').unwrap_or((rest, ""));
+        if self.bad_token {
+            return Ok(answer(403, br#"{"detail":"Invalid v2 token"}"#));
+        }
         Ok(match self.faults.get(tail) {
             Some(Fault::Status(status)) => answer(*status, br#"{"detail":"no"}"#),
             Some(Fault::Body(body)) => answer(200, body.as_bytes()),

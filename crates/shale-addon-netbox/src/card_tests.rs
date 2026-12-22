@@ -70,7 +70,7 @@ fn nbx_007_the_values_of_addresses_prefixes_vlans_and_virtual_machines() {
     assert!(pairs(&prefix).contains(&("site", "Berlin")) && pairs(&prefix).contains(&("vlan", "core (100)")));
     assert!(pairs(&card_of(&net, "ipam/vlans/5")).contains(&("vlan", "100")));
     let vm = card_of(&net, "virtualization/virtual-machines/2");
-    assert!(pairs(&vm).contains(&("cpu", "4")) && pairs(&vm).contains(&("memory", "8192")) && pairs(&vm).contains(&("disk", "100")));
+    assert!(pairs(&vm).contains(&("cpu", "4")));
 }
 
 // spec: NBX-006
@@ -118,6 +118,39 @@ fn nbx_008_a_card_that_cannot_be_had_names_the_reason() {
         assert_eq!(read(&net, &format!("{URL}/dcim/devices/1/")).unwrap(), LinkCardAnswer::Reason(reason));
     }
     assert_eq!(read(&filled(URL), &format!("{URL}/dcim/devices/44/")).unwrap(), LinkCardAnswer::Reason(LinkNoCard::Gone));
+}
+
+// spec: NBX-008
+#[test]
+fn nbx_008_a_403_asks_the_status_once_to_tell_the_token_from_the_permission() {
+    let url = format!("{URL}/dcim/devices/1/");
+    let mut net = filled(URL);
+    net.bad_token = true;
+    assert_eq!(read(&net, &url).unwrap(), LinkCardAnswer::Reason(LinkNoCard::RefusedKey));
+    assert_eq!(net.urls().len(), 2);
+    assert_eq!(net.urls()[1], format!("{URL}/api/status/"));
+
+    let mut net = filled(URL);
+    net.faults.insert("dcim/devices/1/", Fault::Status(403));
+    assert_eq!(read(&net, &url).unwrap(), LinkCardAnswer::Reason(LinkNoCard::Forbidden));
+    assert_eq!(net.urls().len(), 2);
+
+    // an object a constraint hides is not found
+    let net = filled(URL);
+    assert_eq!(read(&net, &format!("{URL}/dcim/devices/44/")).unwrap(), LinkCardAnswer::Reason(LinkNoCard::Gone));
+    assert_eq!(net.urls().len(), 1);
+}
+
+// spec: NBX-007
+#[test]
+fn nbx_007_memory_is_in_megabytes_and_the_disk_only_since_netbox_4_1() {
+    for (version, disk) in [("4.5.2", "100 MB"), ("4.1.0", "100 MB"), ("4.0.9", "100")] {
+        let mut net = filled(URL);
+        net.version = version;
+        let card = card_of(&net, "virtualization/virtual-machines/2");
+        assert!(pairs(&card).contains(&("memory", "8192 MB")), "{version}");
+        assert!(pairs(&card).contains(&("disk", disk)), "{version}: {:?}", pairs(&card));
+    }
 }
 
 // spec: NBX-008

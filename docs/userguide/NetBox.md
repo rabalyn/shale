@@ -18,7 +18,7 @@ You can have several accounts, one for each NetBox.
 
 # Link to an object
 
-Type `[[n ` and the start of a name, an address or a serial number. Each chosen type is asked for at most five matches, and the list shows up to twenty, those whose name begins with your text first. A row shows the name, the type, and the status and site (for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
+Type `[[n ` and the start of a name, an address or a serial number. Each chosen type is asked for at most five matches, and the list shows the best eight, those whose name begins with your text first. A row shows the name, the type, and the status and site (for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
 
 The letter **n** is only the default: change it under **Settings → Add-ons → NetBox → Prefix after [[**.
 

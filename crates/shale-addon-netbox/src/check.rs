@@ -26,7 +26,11 @@ fn version_line(status: &Value) -> String {
 }
 
 pub fn run(net: &dyn Net, account: &AccountConfig) -> Result<Value, String> {
-    let status = get(net, &account.id, account.base.api("status/")).map_err(|f| f.words("its status"))?;
+    // `status/` needs no permission on a type, so a 403 of it is about the token too
+    let status = get(net, &account.id, account.base.api("status/")).map_err(|f| match f {
+        Failure::Forbidden => Failure::Refused.words(""),
+        other => other.words(""),
+    })?;
     let asked = at_once(&account.kinds, |kind| get(net, &account.id, account.base.api(&format!("{}/?limit=1&fields=id", kind.path))));
     let (mut may, mut may_not, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for (kind, answer) in account.kinds.iter().zip(asked) {

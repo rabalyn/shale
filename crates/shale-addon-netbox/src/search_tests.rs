@@ -189,6 +189,37 @@ fn nbx_008_a_refused_token_ends_the_search_and_a_missing_permission_does_not_hid
     assert_eq!(searched(&net, only, "core").unwrap_err(), "NetBox answered with an error (500).");
 }
 
+// spec: NBX-008
+#[test]
+fn nbx_008_a_token_netbox_does_not_take_is_told_from_a_missing_permission_with_one_more_request() {
+    let mut net = filled(URL);
+    net.bad_token = true;
+    assert_eq!(searched(&net, json!({}), "core").unwrap_err(), "NetBox refused the token.");
+    assert_eq!(net.urls().len(), 7, "six types and the status");
+    assert_eq!(net.urls().last(), Some(&format!("{URL}/api/status/")));
+
+    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false});
+    let mut net = filled(URL);
+    net.faults.insert("dcim/devices/", Fault::Status(403));
+    net.faults.insert("dcim/sites/", Fault::Status(403));
+    assert_eq!(searched(&net, only.clone(), "core").unwrap_err(), "This token may not view devices, sites.");
+    assert_eq!(net.urls().len(), 3);
+
+    let mut net = filled(URL);
+    net.faults.insert("dcim/devices/", Fault::Status(403));
+    assert_eq!(titles(&searched(&net, only, "core").unwrap()), ["core-site"]);
+    assert_eq!(net.urls().len(), 2, "no status is asked when a type answers");
+}
+
+// spec: NBX-005
+#[test]
+fn nbx_005_a_vlan_row_begins_with_its_id() {
+    let net = filled(URL);
+    let answer = searched(&net, json!({}), "core-vlan").unwrap();
+    let vlan = answer.hits.iter().find(|h| h.kind == "VLAN").expect("the VLAN");
+    assert_eq!(vlan.detail, "VLAN 100 · Active · Berlin");
+}
+
 // spec: NBX-002
 #[test]
 fn nbx_002_several_instances_each_get_their_own_requests() {

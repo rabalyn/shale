@@ -4,7 +4,7 @@
 use crate::account::{AccountConfig, Base};
 use crate::clean;
 use crate::kinds::{named, Field, Kind, KINDS};
-use crate::net::{get, Failure, Net};
+use crate::net::{get, token_refused, Failure, Net};
 use serde_json::Value;
 use shale_source_protocol::{LinkCard, LinkCardAnswer, LinkField, LinkNoCard, MAX_LINK_FIELDS, MAX_LINK_FIELD_TEXT, MAX_LINK_LINE, MAX_LINK_TAGS};
 
@@ -48,6 +48,7 @@ pub fn run(net: &dyn Net, account: &AccountConfig, url: &str) -> Result<LinkCard
         Ok(object) if object["id"].as_u64() == Some(id) => return Ok(LinkCardAnswer::Card(card(kind, &object, id))),
         Ok(_) | Err(Failure::NotNetbox) => return Err(Failure::NotNetbox.words(kind.plural)),
         Err(Failure::Refused) => LinkNoCard::RefusedKey,
+        Err(Failure::Forbidden) if token_refused(net, &account.id, account.base.api("status/")) => LinkNoCard::RefusedKey,
         Err(Failure::Forbidden) => LinkNoCard::Forbidden,
         Err(Failure::Missing) => LinkNoCard::Gone,
         Err(Failure::Busy | Failure::Server(_) | Failure::Unreachable | Failure::Certificate) => LinkNoCard::Offline,

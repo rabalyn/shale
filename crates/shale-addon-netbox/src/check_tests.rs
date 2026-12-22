@@ -38,11 +38,20 @@ fn nbx_009_a_version_that_is_none_is_said_to_be_untested() {
 
 // spec: NBX-008
 #[test]
+fn nbx_008_a_token_netbox_does_not_take_fails_the_check_with_one_request() {
+    let mut net = filled(URL);
+    net.bad_token = true;
+    assert_eq!(checked(&net).unwrap_err(), "NetBox refused the token.");
+    assert_eq!(net.urls(), [format!("{URL}/api/status/")]);
+}
+
+// spec: NBX-008
+#[test]
 fn nbx_008_a_check_that_cannot_log_in_or_reach_the_server_fails() {
     for (path, fault, words) in [
         ("status/", Fault::Status(401), "NetBox refused the token."),
         ("status/", Fault::Body("<html>"), "This address answers, but not as a NetBox."),
-        ("status/", Fault::Status(403), "This token may not view its status."),
+        ("status/", Fault::Status(403), "NetBox refused the token."),
         ("dcim/sites/", Fault::Status(401), "NetBox refused the token."),
     ] {
         let mut net = filled(URL);

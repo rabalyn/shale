@@ -1,10 +1,11 @@
 //! `link/search` (NBX-004 to NBX-006, NBX-008): one `GET /api/<app>/<type>/?q=…` for each chosen type, at most four at once; the rows
-//! of all of them, those whose name begins with the text first. A type that fails does not hide the others; a refused token ends all.
+//! of all of them, those whose name begins with the text first. A type that fails does not hide the others; a refused token ends all
+//! (when every type answers 403, `status/` says whether it is the token).
 
 use crate::account::AccountConfig;
 use crate::clean;
 use crate::kinds::Kind;
-use crate::net::{at_once, get, Failure, Net};
+use crate::net::{at_once, get, token_refused, Failure, Net};
 use serde_json::Value;
 use shale_source_protocol::{LinkHit, LinkSearchAnswer, MAX_LINK_LINE};
 
@@ -68,6 +69,11 @@ pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize) ->
         }
     }
     if failures.len() == account.kinds.len() {
+        // every type forbidden may as well be the token: one request tells
+        let forbidden = failures.iter().all(|f| *f == Failure::Forbidden);
+        if forbidden && token_refused(net, &account.id, account.base.api("status/")) {
+            return Err(Failure::Refused.words(""));
+        }
         return Err(all_failed(&account.kinds, &failures));
     }
     let lower = query.to_lowercase();
