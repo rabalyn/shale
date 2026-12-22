@@ -62,8 +62,18 @@ impl Dav {
     pub fn send(&self, host: &mut dyn Host, method: &str, url: &str, headers: &[(&str, &str)], body: &str) -> Result<Reply, Failure> {
         let mut all = vec![Header { name: "User-Agent".into(), value: "Shale".into() }];
         all.extend(headers.iter().map(|(n, v)| Header { name: (*n).into(), value: (*v).into() }));
-        let request =
-            HttpRequest { account: self.account.clone(), method: method.into(), url: url.into(), headers: all, body: (!body.is_empty()).then(|| body.to_string()), follow: true, to_blob: false, from_input: None, from_output: None };
+        let request = HttpRequest {
+            account: self.account.clone(),
+            method: method.into(),
+            url: url.into(),
+            headers: all,
+            body: (!body.is_empty()).then(|| body.to_string()),
+            follow: true,
+            to_blob: false,
+            from_input: None,
+            from_output: None,
+            tail_bytes: None,
+        };
         let params = serde_json::to_value(&request).map_err(|e| Failure::new(e.to_string()))?;
         let value = host.call(methods::HTTP_REQUEST, params).map_err(|e| Failure::new(e.message))?;
         let r: HttpResponse = serde_json::from_value(value).map_err(|e| Failure::new(format!("the host's answer is not an HTTP answer ({e})")))?;

@@ -212,7 +212,8 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         }
         hops += 1;
         let next = http_curl::without_user_info(&http_curl::resolve(&url, &next));
-        let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
+        // the words of the refusal can name the address; a signed address carries its secret in the query (EXT-418), so the address is left out of them
+        let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {}", e.replace(next.trim(), "the address")))?;
         if origin.scheme == "https" && to.scheme == "http" {
             return Err(refuse(&who, &to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
         }
@@ -264,7 +265,7 @@ mod tests {
     const ENV: Env<'static> = Env { resolve: &names, proxy: &no_proxy };
 
     fn answer(status: u16) -> BytesResponse {
-        BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() }
+        BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new(), tail_of: None }
     }
 
     /// What the sender saw of one hop: address, credentials, method, body bytes.
@@ -618,5 +619,15 @@ mod tests {
         assert!(hop_pin(&at("https://mapped.example/"), true, &env).is_err(), "an IPv4-mapped private address is private");
         assert_eq!(hop_pin(&at("https://mapped.example/"), false, &env).unwrap().target, Target::Private, "and the own server's class is the IPv4 one");
         crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+
+    // spec: EXT-418, SEC-066
+    #[test]
+    fn ext_418_an_address_that_is_refused_is_not_repeated_in_the_words() {
+        // the storage address of a log is signed: its secret is in the query
+        let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "https://bad!name.example/blob?sig=SIGNATURE-0815")], true);
+        let words = r.map(|_| ()).unwrap_err().to_string();
+        assert!(words.contains("not allowed") && !words.contains("SIGNATURE-0815"), "{words}");
+        assert_eq!(seen.len(), 1);
     }
 }

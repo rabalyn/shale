@@ -250,7 +250,7 @@ impl FakeGitea {
     }
 
     fn reply(&self, status: u16, headers: Vec<Header>, body: &str) -> HttpResponse {
-        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
     }
 
     fn not_found(&self) -> HttpResponse {
@@ -284,6 +284,9 @@ impl FakeGitea {
             return Ok(self.reply(status, vec![], &body));
         }
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if let Some(job) = crate::fake_logs::job_of(path).filter(|_| path.starts_with(&format!("/repos/{REPO}/actions/jobs/"))) {
+            return crate::fake_logs::reply(req, job);
+        }
         let routed = match self.overrides.get(target).or_else(|| self.overrides.get(path)) {
             Some(body) => Some(Routed { body: body.clone(), pages: 1, total: None }),
             None => self.route(path, query),

@@ -16,8 +16,8 @@ use crate::req::{is_counts_key, CountsParams, Req, DETAIL_TTL_MS};
 use crate::write::{refused, result_of};
 use serde_json::json;
 use shale_source_protocol::{
-    forge_key, ForgeActLookupAnswer, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams,
-    ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
+    forge_key, ForgeActLookupAnswer, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind,
+    ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -509,6 +509,14 @@ impl Engine {
         let cx = Cx { net: &**net, client: &self.client, account: &config };
         let found = crate::act::lookup(&*backend, &cx, action, since_ms)?;
         Ok(ForgeActLookupAnswer { found, checked_at: rfc3339(self.clock.now_ms()) })
+    }
+
+    /// `forge/job_log` (EXT-416, FRG-234): the end of the log of one job, from the forge now. **Not the cache's:** nothing of a log is kept, none is asked ahead, and the request is
+    /// made once, whatever came of it. A log can hold a secret.
+    pub fn job_log(self: &Arc<Self>, net: &Arc<dyn Net>, p: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError> {
+        let config = self.account(&p.account)?;
+        let backend = backend_for(config.kind)?;
+        backend.job_log(&Cx { net: &**net, client: &self.client, account: &config }, p)
     }
 
     /// Drops what a confirmed write touched: the item and everything of it, and the pages of the list of its kind, whose rows show its state and its comment count (FRG-104).

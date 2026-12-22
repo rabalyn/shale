@@ -114,7 +114,7 @@ pub fn ics(uid: &str, summary: &str, day: &str) -> String {
 
 fn response(status: u16, headers: Vec<(String, String)>, body: &str) -> HttpResponse {
     use base64::Engine as _;
-    HttpResponse { status, headers: headers.into_iter().map(|(name, value)| Header { name, value }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None }
+    HttpResponse { status, headers: headers.into_iter().map(|(name, value)| Header { name, value }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None, tail_of: None }
 }
 
 fn multistatus(inner: &str, token: Option<&str>) -> HttpResponse {

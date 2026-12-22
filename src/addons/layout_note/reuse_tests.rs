@@ -52,7 +52,7 @@ fn imp_101_the_writer_reads_the_files_of_the_vault_before_it_takes_the_lock_and_
         url_tail: None,
         size: None,
         skip_repeat_below: None,
-        request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
+        request: HttpRequest { account: "a".into(), method: "GET".into(), url: "https://z.example/f".into(), headers: vec![], body: None, follow: true, tail_bytes: None, to_blob: true, from_input: None, from_output: None },
     }];
     hooks::reset();
     let written = write(&root, &ctx, &mut Index::default(), &p).unwrap();

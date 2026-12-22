@@ -215,11 +215,11 @@ impl Default for FakeXwiki {
 }
 
 fn response(status: u16, headers: Vec<(&str, String)>, body: &str) -> HttpResponse {
-    HttpResponse { status, headers: headers.into_iter().map(|(n, v)| Header { name: n.into(), value: v }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None }
+    HttpResponse { status, headers: headers.into_iter().map(|(n, v)| Header { name: n.into(), value: v }).collect(), body_base64: base64::engine::general_purpose::STANDARD.encode(body.as_bytes()), blob: None, large: None, tail_of: None }
 }
 
 fn response_bytes(status: u16, body: &[u8]) -> HttpResponse {
-    HttpResponse { status, headers: Vec::new(), body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+    HttpResponse { status, headers: Vec::new(), body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
 }
 
 fn decode(segment: &str) -> String {

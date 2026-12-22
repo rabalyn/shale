@@ -595,7 +595,7 @@ fn run_of(b: &Bench, id: &str) -> shale_source_protocol::ForgeRun {
     }
 }
 
-// spec: FRG-231, FRG-169
+// spec: FRG-231, FRG-169, FRG-234
 #[test]
 fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_the_latest_attempt_counts() {
     // not recorded: a single run and its jobs are built from the documented field names (Forgejo 17 answers an array of ActionRunJob with `attempt` and no `conclusion`,
@@ -617,6 +617,8 @@ fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_th
     let seen: Vec<(&str, ForgeCiState, &str)> = r.jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect();
     assert_eq!(seen, [("build", ForgeCiState::Success, format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/1").as_str()), ("test", ForgeCiState::Running, "")]);
     assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/actions/runs/11"), format!("GET /repos/{REPO}/actions/runs/11/jobs")]);
+    // (the number of each job, which the log is asked by: FRG-234)
+    assert_eq!(r.jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["3", "2"]);
     // Gitea 1.27
     let g = bench(Flavour::Gitea127);
     let run = json!({"id": 11, "display_title": "ci run", "head_sha": HEAD_SHA, "path": "ci.yml@refs/heads/main", "event": "push", "status": "completed", "conclusion": "failure",
@@ -633,7 +635,7 @@ fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_th
     assert_eq!((r.status, r.duration_s, r.jobs.iter().map(|j| (j.name.as_str(), j.ci)).collect::<Vec<_>>()), (ForgeCiState::Failure, Some(45), vec![("build", ForgeCiState::Success), ("test", ForgeCiState::Failure)]));
 }
 
-// spec: FRG-231, FRG-021
+// spec: FRG-231, FRG-021, FRG-234
 #[test]
 fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_commit_and_a_run_without_a_sha_has_none() {
     let b = bench(Flavour::Forgejo15);
@@ -644,6 +646,8 @@ fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_co
     assert_eq!((r.status, r.duration_s), (ForgeCiState::Running, None), "a run that is going on has no duration");
     assert!(!r.jobs.is_empty() && r.jobs.len() <= shale_source_protocol::MAX_FORGE_JOBS, "the recorded statuses of the commit stand for the jobs");
     assert!(r.jobs.iter().all(|j| !j.name.is_empty()));
+    // (the statuses give no number of a job, so that the window has no button for a log: FRG-234)
+    assert!(r.jobs.iter().all(|j| j.id.is_empty()));
     let requests = b.fake.requests();
     assert!(requests[1].ends_with("/actions/runs/11/jobs") && requests[2].contains(&format!("/commits/{HEAD_SHA}/status")), "{requests:?}");
     // no sha: no jobs, and a 404 of the jobs address is never an error of the view

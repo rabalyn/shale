@@ -32,6 +32,12 @@ pub const MAX_FORGE_ASSIGNEES: usize = 32;
 pub const MAX_FORGE_REACTIONS: usize = 16;
 /// The most jobs of one run.
 pub const MAX_FORGE_JOBS: usize = 256;
+/// The most lines of the answer of `forge/job_log` (EXT-416): the last ones of the log.
+pub const MAX_JOB_LOG_LINES: usize = 200;
+/// The most characters of one line of the answer of `forge/job_log` (EXT-416).
+pub const MAX_JOB_LOG_LINE: usize = 500;
+/// The most digits of a job id (EXT-416).
+pub const MAX_JOB_ID_DIGITS: usize = 20;
 
 /// The reactions every forge of the add-on takes: GitHub's set (Gitea, Forgejo and GitLab have these as emoji of the same names).
 pub const FORGE_REACTIONS: [&str; 8] = ["+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes"];
@@ -39,6 +45,23 @@ pub const FORGE_REACTIONS: [&str; 8] = ["+1", "-1", "laugh", "hooray", "confused
 /// Which characters a bidirectional override or isolate is (they let a text look like another one).
 fn is_bidi(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Whether a character is invisible and does not reorder text by itself: the zero-width characters and the byte order mark. (The bidi characters are [`is_bidi`].)
+fn is_zero_width(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// A line of a job log (EXT-416): at most `max` characters, no control, bidi or zero-width character (not even a tab or a carriage return). It may be empty.
+/// The error names the field and the rule, never the text.
+pub fn check_log_line(field: &str, text: &str, max: usize) -> Result<(), ValidationError> {
+    if text.len() > max.saturating_mul(4) || text.chars().count() > max {
+        return Err(fail(field, format!("is longer than {max} characters")));
+    }
+    if text.chars().any(|c| c.is_control() || is_bidi(c) || is_zero_width(c)) {
+        return Err(fail(field, "has a control, bidi or zero-width character"));
+    }
+    Ok(())
 }
 
 /// A one-line field: at most `max` characters, no control character, no bidi override or isolate. `empty_ok` lets it be empty.
@@ -460,9 +483,23 @@ impl ForgeComment {
     }
 }
 
+/// A job id (EXT-416): digits only, at most [`MAX_JOB_ID_DIGITS`]. `empty_ok` lets it be empty (a job the forge gives no number for).
+pub fn check_job_id(field: &str, id: &str, empty_ok: bool) -> Result<(), ValidationError> {
+    if id.is_empty() {
+        return if empty_ok { Ok(()) } else { Err(fail(field, "is empty")) };
+    }
+    if id.len() > MAX_JOB_ID_DIGITS || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(fail(field, "is not a number of at most 20 digits"));
+    }
+    Ok(())
+}
+
 /// One job of a CI run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeJob {
+    /// The forge's number of the job, in digits (EXT-416); empty when the forge gives none (then the job has no log to ask for).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub name: String,
     #[serde(default)]
     pub ci: ForgeCiState,
@@ -506,6 +543,7 @@ impl ForgeRun {
         check_forge_sha("forge.run.sha", &self.sha)?;
         check_len("forge.run.jobs", self.jobs.len(), MAX_FORGE_JOBS)?;
         for j in &self.jobs {
+            check_job_id("forge.run.jobs.id", &j.id, true)?;
             check_forge_line("forge.run.jobs.name", &j.name, MAX_FORGE_TITLE, true)?;
             check_forge_url("forge.run.jobs.url", &j.url)?;
         }

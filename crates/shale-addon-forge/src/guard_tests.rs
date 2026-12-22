@@ -133,7 +133,9 @@ fn frg_005_a_token_the_host_sent_by_mistake_is_in_no_write_request_no_body_no_he
 fn frg_017_the_code_prints_and_logs_nothing_but_the_one_line_of_the_binary_and_an_error_holds_only_the_forges_cleaned_words() {
     for (name, text) in sources() {
         for t in ["println!", "eprintln!", "print!", "dbg!", "log::", "tracing::"] {
-            assert!(!text.contains(t) || name == "main.rs", "{name} uses {t}");
+            // (the whole word: `job_log::` is a module of this crate, not the `log` crate)
+            let used = text.match_indices(t).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            assert!(!used || name == "main.rs", "{name} uses {t}");
         }
     }
     // the error of a forge that answers with hostile words: cleaned, short, and no body of an item in it

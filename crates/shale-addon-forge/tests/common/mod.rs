@@ -177,6 +177,7 @@ impl Net for CurlNet {
             body_base64: base64::engine::general_purpose::STANDARD.encode(&parsed.body),
             blob: None,
             large: None,
+            tail_of: None,
         })
     }
 

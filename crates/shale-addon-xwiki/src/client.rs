@@ -275,7 +275,18 @@ impl Client {
             Body::Input(name) => (None, Some((*name).to_string()), None),
             Body::Output(name) => (None, None, Some((*name).to_string())),
         };
-        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie() && !self.raw, to_blob: false, from_input: input, from_output: output };
+        let req = HttpRequest {
+            account: self.account.clone(),
+            method: method.to_string(),
+            url: url.to_string(),
+            headers: all,
+            body: text,
+            follow: !self.cookie() && !self.raw,
+            to_blob: false,
+            from_input: input,
+            from_output: output,
+            tail_bytes: None,
+        };
         let r: HttpResponse = request(host, methods::HTTP_REQUEST, &req).map_err(|e| err(Kind::Server, e.message))?;
         // an answer over one line the host keeps and the helper reads in chunks (EXT-110): a page of a megabyte is one
         let body = match &r.large {

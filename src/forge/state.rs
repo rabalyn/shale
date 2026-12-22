@@ -186,6 +186,8 @@ pub struct ForgeState {
     pub composer: Composer,
     /// Follow (FRG-203): the requests of the note of an item, and the notes of the vault.
     pub follow: super::follow::FollowState,
+    /// The end of the log of one failed job, which the window holds in memory only while it is shown (FRG-234).
+    pub job_log: super::job_log::JobLogState,
     /// The comments the window posted (or found on the forge after a write that was not known), by item: they are drawn after the comments that arrived until a page that arrives has
     /// their id, so a refresh of the item (which brings the first page only) does not make a new comment vanish, and nobody posts it twice (FRG-185).
     posted: HashMap<ItemKey, Vec<Comment>>,
@@ -260,6 +262,7 @@ impl ForgeState {
             link_invalid_told: None,
             composer: Composer::default(),
             follow: super::follow::FollowState::default(),
+            job_log: super::job_log::JobLogState::default(),
             posted: HashMap::new(),
             removal_told: None,
             ctx: Arc::default(),
@@ -273,6 +276,8 @@ impl ForgeState {
             self.composer.source_lost(&crate::i18n::tr("forge-source-replaced"));
         }
         self.source = Some(source);
+        // (the request of a log that was on its way to the old source is not answered any more)
+        self.job_log.hide();
         self.asked.clear();
         self.last_view.clear();
         // (what was on its way to the old source is not answered any more: nothing waits for it, and what is polled is asked of the new one)
@@ -322,6 +327,8 @@ impl ForgeState {
             ForgeCommand::ActLookup { send, .. } => {
                 self.composer.on_looked(send, Lookup::Failed(why));
             }
+            // the log cannot be asked for: the box says why
+            ForgeCommand::JobLog { key, job } => self.job_log.failed(&key, &job, why),
             // nothing was written to the vault or to the forge: the button is free again and says why
             ForgeCommand::Follow { key, update, .. } => {
                 if let Some(words) = self.follow.finished(&key, update, &Err(why)) {
@@ -393,6 +400,7 @@ impl ForgeState {
             self.book.forget_account(id);
             self.ui.retain(|r, _| r.account != *id);
             self.posted.retain(|k, _| k.r.account != *id);
+            self.job_log.drop_account(id);
         }
         self.accounts.retain(|a| !gone.contains(&a.entry.id));
         for e in entries {
@@ -531,8 +539,14 @@ impl ForgeState {
         self.retry(ForgeCommand::List(key.clone()));
     }
 
-    /// Asks again for an item and its first comments.
+    /// The person asks again for an item and its first comments: the log of one of its jobs goes (FRG-234).
     pub fn refresh_item(&mut self, key: &ItemKey) {
+        self.job_log.drop_item(key);
+        self.reask_item(key);
+    }
+
+    /// Asks again for an item and its first comments, as the source's notice that it changed asks (the log that is shown stays: only the person's refresh drops it).
+    fn reask_item(&mut self, key: &ItemKey) {
         self.retry(ForgeCommand::Item(key.clone()));
     }
 
@@ -609,6 +623,9 @@ impl ForgeState {
             self.apply(u);
         }
         self.composer.tick(crate::scheduler::now(), self.now);
+        // the log of a job goes when its detail was not drawn since the last tick, or no tab has its run selected any more (FRG-234)
+        let ui = &self.ui;
+        self.job_log.settle(|k| ui.get(&k.r).is_some_and(|u| u.sel.as_deref() == Some(k.id.as_str())));
         self.ask_rows();
         self.wake_in = self.poll_due(crate::scheduler::now());
         let problems = self.composer.store.take_problems();
@@ -741,6 +758,7 @@ impl ForgeState {
                     self.applied(a);
                 }
             }
+            ForgeUpdate::JobLog { key, job, log } => self.job_log.arrived(&key, &job, log),
             ForgeUpdate::Followed { key, update, result } => {
                 if let Some(words) = self.follow.finished(&key, update, &result) {
                     self.messages.push(words);
@@ -869,7 +887,7 @@ impl ForgeState {
         let details: Vec<ItemKey> = self.details.keys().filter(|k| k.r.account == account && covered(&k.r.item_key(&k.id), false)).cloned().collect();
         for k in details {
             if self.ui.get(&k.r).is_some_and(|u| u.sel.as_deref() == Some(k.id.as_str())) {
-                self.refresh_item(&k);
+                self.reask_item(&k);
             } else {
                 self.details.remove(&k);
             }
@@ -898,6 +916,11 @@ impl ForgeState {
                     d.more_asked = false;
                 }
                 self.messages.push(why);
+                return;
+            }
+            // (the box of the log says why; it is no request the window keeps track of)
+            Failed::JobLog { key, job } => {
+                self.job_log.failed(&key, &job, why);
                 return;
             }
         };

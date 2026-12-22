@@ -228,7 +228,7 @@ impl FakeGitlab {
     }
 
     fn reply(&self, status: u16, headers: Vec<Header>, body: &str) -> HttpResponse {
-        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
     }
 
     /// The answer to one request, as GitLab gives it.
@@ -244,6 +244,9 @@ impl FakeGitlab {
         };
         self.state(|s| s.requests.push(format!("{} {target}", req.method)));
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if let Some(job) = crate::fake_logs::job_of(path).filter(|_| path.contains("/jobs/")) {
+            return crate::fake_logs::reply(req, job);
+        }
         let (throttled, forced) = self.state(|s| {
             let throttled = s.throttle > 0;
             s.throttle = s.throttle.saturating_sub(1);

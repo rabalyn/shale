@@ -697,7 +697,7 @@ impl WriteFake {
 }
 
 fn reply(status: u16, body: &str, headers: Vec<Header>) -> HttpResponse {
-    HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+    HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
 }
 
 impl Net for WriteFake {

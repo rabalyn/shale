@@ -259,7 +259,7 @@ pub fn run(v: &Value) -> Result<ForgeRun, String> {
 /// One job of a run (`/actions/runs/{id}/jobs`): GitHub and Gitea name it by `name`, `status` and `conclusion` and its page by `html_url`. A job with no name is left out.
 pub fn job(v: &Value) -> Option<ForgeJob> {
     let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
-    (!name.is_empty()).then(|| ForgeJob { name, ci: ci_of_run(text(v, "status"), text(v, "conclusion")), url: sanitize::url(text(v, "html_url")) })
+    (!name.is_empty()).then(|| ForgeJob { id: crate::parse::job_id(v, "id"), name, ci: ci_of_run(text(v, "status"), text(v, "conclusion")), url: sanitize::url(text(v, "html_url")) })
 }
 
 /// The jobs of a run from the `jobs` of its answer: only the latest attempt of a job counts (the same name, the highest `run_attempt`; one without a number is attempt 1), in the
