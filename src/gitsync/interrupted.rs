@@ -14,7 +14,8 @@
 //! A merge without our note (one the person started in git) is left alone (SYNC-005).
 
 use crate::git::incoming::{self, Saved};
-use crate::git::{names, rev, same_name, Git, Options, TreeLock};
+use crate::git::partial::Before;
+use crate::git::{self, names, rev, same_name, Git, Options, TreeGuard, TreeLock};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -22,9 +23,6 @@ use std::path::{Path, PathBuf};
 macro_rules! args {
     ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
 }
-
-/// The note, in the git folder.
-const NOTE: &str = "shale-merge.json";
 
 #[derive(Serialize, Deserialize)]
 struct Note {
@@ -41,6 +39,9 @@ struct Note {
     /// (`same_name::write_missing`) once the tree is as it was. A note of an older Shale has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     released: Vec<Vec<u8>>,
+    /// What was seen before git wrote the files (SYNC-200). A note of an older Shale has none.
+    #[serde(default)]
+    before: Before,
 }
 
 impl Note {
@@ -60,17 +61,46 @@ impl Note {
 }
 
 fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
-    Ok(vault.join(git.ok(vault, args!["rev-parse", "--git-path", NOTE])?.text()))
+    Ok(vault.join(git.ok(vault, args!["rev-parse", "--git-path", git::MERGE_NOTE])?.text()))
 }
 
-/// Before the sync's merge of `theirs` into `ours`. `released` are the names of the files the sync is about to remove for the merge (SYNC-143): written down first, so a cut-off puts them back.
+fn write(path: &Path, note: &Note) -> Result<(), String> {
+    let bytes = serde_json::to_vec(note).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Before the sync's merge or fast-forward of `theirs` into `ours`. `released` are the names of the files the sync is about to remove for the merge (SYNC-143): written down first, so a cut-off puts them back.
 pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> Result<(), String> {
     let path = note_path(git, vault)?;
     let (text, raw): (Vec<_>, Vec<_>) = kept.iter().cloned().partition(|(file, copy)| file.to_str().is_some() && copy.to_str().is_some());
     let kept_raw = raw.iter().map(|(file, copy)| (names::raw_bytes(file), names::raw_bytes(copy))).collect();
     let released = released.iter().map(|p| names::raw_bytes(p)).collect();
-    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: text, kept_raw, released }).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+    // (git labels the sides of a conflict "HEAD" and the commit it was given)
+    let merged = incoming::merge_result_tree(git, vault, "HEAD", theirs)?;
+    let before = Before::look(git, vault, ours, theirs, merged)?;
+    write(&path, &Note { ours: ours.into(), theirs: theirs.into(), kept: text, kept_raw, released, before })
+}
+
+/// The merge or fast-forward failed and no merge is going: what git changed is put back at once (SYNC-200). The note goes only when all is right; else it stays
+/// (no commit until the next sync has done it) and the error says which file.
+pub(super) fn put_right(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<(), String> {
+    let path = note_path(git, vault)?;
+    let bytes = crate::fsutil::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let mut note = serde_json::from_slice::<Note>(&bytes).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    undo_partial(tree, git, vault, stamp, &mut note, &path)?;
+    end(git, vault)
+}
+
+/// [`Before::put_back`] and the files removed before the merge; the note keeps what is still missing when it cannot finish.
+fn undo_partial(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str, note: &mut Note, path: &Path) -> Result<(), String> {
+    let kept = note.kept_pairs()?;
+    let released = note.released_paths()?;
+    let ours = note.ours.clone();
+    if let Err(e) = note.before.put_back(tree, git, vault, &ours, stamp, (&kept, &released)) {
+        write(path, note)?;
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// The merge is committed or undone.
@@ -86,7 +116,7 @@ pub(super) fn end(git: &Git, vault: &Path) -> Result<(), String> {
 pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Saved, String> {
     let path = note_path(git, vault)?;
     let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Saved::default()) };
-    let Ok(note) = serde_json::from_slice::<Note>(&bytes) else {
+    let Ok(mut note) = serde_json::from_slice::<Note>(&bytes) else {
         end(git, vault)?;
         return Ok(Saved::default());
     };
@@ -116,6 +146,7 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
     }
     if going.is_none() && at_ours {
         let held = tree.hold();
+        undo_partial(&held, git, vault, &opts.stamp, &mut note, &path)?;
         let saved = incoming::restore_marker_files(&held, git, vault, &opts.stamp)?;
         incoming::restore_kept(vault, &kept)?;
         // SYNC-143: the merge never started (or stopped before it touched anything): the file that was removed for it is written again

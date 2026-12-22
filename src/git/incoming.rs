@@ -322,7 +322,7 @@ fn blob(git: &Git, vault: &Path, spec: &OsStr) -> Result<Option<Vec<u8>>, String
 }
 
 /// A file of the git folder's `shale-recovered/<stamp>/` for text with conflict markers.
-fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text()).join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
     let first = dir.join(rel);
     if let Some(parent) = first.parent() {
@@ -353,7 +353,7 @@ fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Res
 
 /// The tree git's own merge of `ours` and `theirs` gives (what a merge without our person's hand would have written, conflict text with markers
 /// included), None when this git cannot say (`merge-tree --write-tree` needs git 2.40).
-fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
+pub(crate) fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
     let o = git.run(vault, args!["merge-tree", "--write-tree", "--allow-unrelated-histories", "-X", "no-renames", ours, theirs])?;
     // (exit 1 is a merge with conflicts: the tree is still the first line)
     let first = o.text().lines().next().unwrap_or("").trim().to_string();

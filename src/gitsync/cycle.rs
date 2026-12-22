@@ -418,7 +418,17 @@ fn integrate_held(tree: &git::TreeGuard, git: &Git, vault: &Path, opts: &Options
     // SYNC-143: a `HEAD` that holds a pair is never fast-forwarded: the merge keeps the text of the one file first (a merge commit that was not needed is accepted)
     let fast = fast && same_name::head_pairs(git, vault)?.is_empty();
     if fast {
-        tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
+        // SYNC-200: a note first, so a fast-forward that fails or is ended in the middle is put right and nothing is committed before that
+        if let Some(l) = local {
+            interrupted::begin(git, vault, l, theirs, &kept_pairs, &[])?;
+        }
+        if let Err(e) = tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs])) {
+            if local.is_some() {
+                interrupted::put_right(tree, git, vault, &opts.stamp).map_err(|back| format!("{e} ({back})"))?;
+            }
+            return Err(e);
+        }
+        interrupted::end(git, vault)?;
     } else {
         merge_in(tree, git, vault, (opts, ident), Heads { local, theirs }, &kept_pairs, report)?;
     }
@@ -463,7 +473,10 @@ fn merge_in(tree: &git::TreeGuard, git: &Git, vault: &Path, (opts, ident): (&Opt
         if let Err(back) = same_name::write_missing(git, vault, &released) {
             return Err(format!("{why} (and {back}; the next sync puts the file back)"));
         }
-        interrupted::end(git, vault)?;
+        // SYNC-200: a merge that failed while it wrote the files leaves no `MERGE_HEAD` but files removed or replaced
+        if local.is_some() {
+            interrupted::put_right(tree, git, vault, &opts.stamp).map_err(|back| format!("{why} ({back})"))?;
+        }
         return Err(why);
     }
     // SYNC-143: a name of the old pair that the merge left unchanged in the index is not written by it: it is written from the index now, before anything is counted or committed

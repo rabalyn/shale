@@ -52,7 +52,8 @@ pub(crate) use search::HELD;
 pub(crate) use search::{set_limit, PARSED};
 
 use super::history::Repo;
-use super::{ensure_idle, names, Options, Out, TreeLock, REMOTE};
+use super::partial::Before;
+use super::{ensure_idle, names, Options, Out, TreeGuard, TreeLock, REMOTE};
 use crate::busy::Cancel;
 use crate::media::MediaFolder;
 use serde::{Deserialize, Serialize};
@@ -1484,19 +1485,29 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         if local_commits == 0 {
             // SYNC-126: what another program wrote since the commit above is kept as a copy; the reset puts the commit's text over it
             adopted.kept.extend(super::incoming::keep_edited(&repo.git, &repo.vault, &opts.stamp)?);
-            repo.ok(&os(&["reset", "--hard", "--quiet", theirs]))?;
+            // SYNC-200: the same note as for the rebase below: a reset that cannot write every file is put right before anything is committed
+            let note = rebase_note(repo)?;
+            write_json(&note, &RebaseNote::look(repo, theirs)?)?;
+            if let Err(e) = repo.ok(&os(&["reset", "--hard", "--quiet", theirs])) {
+                put_right(repo, &tree, &opts.stamp).map_err(|back| format!("{e} ({back})"))?;
+                return Err(e);
+            }
+            let _ = std::fs::remove_file(&note);
         } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
             let mut a = ident.clone();
             a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
             // SYNC-124: a note of our own, so a rebase that is cut off is recognised and undone by the next sync (`recover_rebase`)
             let note = rebase_note(repo)?;
-            write_json(&note, &RebaseNote { orig: repo.ok(&os(&["rev-parse", "HEAD"]))?.text(), onto: theirs.to_string() })?;
-            if !repo.run(&a)?.ok {
-                // the undo is checked: a rewrite never runs in the middle of a rebase
+            write_json(&note, &RebaseNote::look(repo, theirs)?)?;
+            let done = repo.run(&a)?;
+            if !done.ok {
+                // the undo is checked: a rewrite never runs in the middle of a rebase. A rebase that failed before it started (it could not write the files it goes to)
+                // has nothing to abort, but it may have changed files
                 let undo = repo.run(&os(&["rebase", "--abort"]))?;
-                if !undo.ok {
+                if !undo.ok && ["rebase-merge", "rebase-apply"].iter().any(|d| repo.ok(&os(&["rev-parse", "--git-path", d])).is_ok_and(|o| repo.vault.join(o.text()).exists())) {
                     return Err(format!("git could not undo a rebase of the sync ({}); the next sync tries again", undo.stderr));
                 }
+                put_right(repo, &tree, &opts.stamp)?;
             }
             let _ = std::fs::remove_file(&note);
         }
@@ -1529,10 +1540,43 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
 struct RebaseNote {
     orig: String,
     onto: String,
+    /// What was seen before git wrote the files (SYNC-200). A note of an older Shale has none.
+    #[serde(default)]
+    before: Before,
+}
+
+impl RebaseNote {
+    fn look(repo: &Repo, onto: &str) -> Result<RebaseNote, String> {
+        let orig = repo.ok(&os(&["rev-parse", "HEAD"]))?.text();
+        let merged = super::incoming::merge_result_tree(&repo.git, &repo.vault, &orig, onto)?;
+        let before = Before::look(&repo.git, &repo.vault, &orig, onto, merged)?;
+        Ok(RebaseNote { orig, onto: onto.to_string(), before })
+    }
+}
+
+/// The note that `adopt` writes before its reset, for the tests of SYNC-200.
+#[cfg(test)]
+pub(crate) fn note_a_reset(repo: &Repo, onto: &str) -> Result<(), String> {
+    write_json(&rebase_note(repo)?, &RebaseNote::look(repo, onto)?)
+}
+
+/// What a rebase or reset of the note changed is put back (`HEAD` stands where it started); the note goes only when all is right.
+fn put_right(repo: &Repo, tree: &TreeGuard, stamp: &str) -> Result<(), String> {
+    let path = rebase_note(repo)?;
+    let bytes = crate::fsutil::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let mut note = serde_json::from_slice::<RebaseNote>(&bytes).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    if repo.ok(&os(&["rev-parse", "HEAD"]))?.text() == note.orig {
+        if let Err(e) = note.before.put_back(tree, &repo.git, &repo.vault, &note.orig, stamp, (&[], &[])) {
+            write_json(&path, &note)?;
+            return Err(e);
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(())
 }
 
 fn rebase_note(repo: &Repo) -> Result<PathBuf, String> {
-    Ok(repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", "shale-rebase.json"]))?.text()))
+    Ok(repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", super::REBASE_NOTE]))?.text()))
 }
 
 fn write_json(path: &Path, note: &RebaseNote) -> Result<(), String> {
@@ -1561,7 +1605,13 @@ pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super
         let read = |f: &str| crate::fsutil::read_to_string(dir.join(f)).map(|t| t.trim().to_string()).unwrap_or_default();
         ours |= read("onto") == note.onto && read("orig-head") == note.orig;
     }
-    if !going || !ours {
+    if !going {
+        // SYNC-200: no rebase, and `HEAD` where it started: a reset or rebase that failed or was cut off may have changed files
+        let held = tree.hold();
+        put_right(repo, &held, stamp)?;
+        return Ok(Default::default());
+    }
+    if !ours {
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
     }
