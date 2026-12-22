@@ -208,6 +208,8 @@ On Windows git is not confined yet.
   ends in a dot) is sent, and the computer that sends it for the first time is told so: rename it there, or the other computer's
   sync stops. The computer that cannot write it names the file and the reason and changes nothing; its sync works again once the
   file was renamed on the computer that has it and both have synced.
+- On Linux and macOS, sync and history need a vault with its own `.git` folder. In a linked worktree or a submodule `.git` only
+  names a folder somewhere else, which git's sandbox does not reach: Shale says so. Use a clone of the repository as the vault.
 - A sync takes a lock in the vault's `.git` folder, so two computers that sync one vault on a
   network folder wait for each other. A folder that cannot hold a lock is said in the sync's line
   in Settings → Sync: then do not sync the vault from two computers at the same time.
