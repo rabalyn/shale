@@ -143,3 +143,29 @@ fn cfg_096_a_login_id_that_is_used_again_keeps_its_new_password_and_a_deletion_t
     assert_eq!(secrets::login_secret("leaving-slug").as_ref().map(|s| s.expose()), Some("second"));
     secrets::clear_login_secret("leaving-slug");
 }
+
+// spec: DMS-064
+#[test]
+fn dms_064_the_note_of_a_paperless_token_waits_for_the_save_of_its_own_vault() {
+    let (server, again) = ("https://own.leaving.dms064.example", "https://again.leaving.dms064.example");
+    assert!(secrets::paperless_store(server, "t") && secrets::paperless_store(again, "t"));
+    let (mine, theirs) = (Path::new("mine"), Path::new("theirs"));
+    let mut l = Leaving::default();
+    l.note_paperless(mine, server);
+    l.note_paperless(mine, again);
+    l.note_paperless(mine, "");
+    assert_eq!(l.waiting(), 2, "no server, no note");
+    assert!(l.settle(|_| false).is_none() && l.has_vault_notes(), "the save of config.toml does not settle them");
+    let judge: Judge = Arc::new(|_, _| Verdict::Unused);
+    assert!(l.settle_vault(theirs, |_| false, Vec::new, |_| String::new(), judge.clone()).is_none(), "nor the save of another vault");
+    l.drop_vault(theirs);
+    assert_eq!(l.waiting(), 2);
+    let deletion = l.settle_vault(mine, |_| false, Vec::new, |_| String::new(), judge).expect("both are to be deleted");
+    assert!(!l.has_vault_notes());
+    // a token that is stored again after the note was made is not deleted by it
+    assert!(secrets::paperless_save(again, &crate::secret::Secret::new("new")));
+    deletion.run();
+    assert!(secrets::paperless_secret(server).is_none());
+    assert_eq!(secrets::paperless_secret(again).as_ref().map(|s| s.expose()), Some("new"));
+    secrets::paperless_clear(again);
+}
