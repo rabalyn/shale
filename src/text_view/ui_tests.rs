@@ -608,7 +608,15 @@ fn edit_315_a_frame_without_an_edit_lays_nothing_out_and_a_key_lays_out_a_few_ti
     let mut w = W::new("layouts", "# Host\n");
     w.open_text("script.rs");
     w.shows("fn f1()");
-    w.hl.frames(&mut w.app, 10);
+    // the colours come from a worker thread, which no job of the window names: frames until it has answered, then frames that take the answer in
+    let coloured = |w: &mut W| {
+        crate::ui_test_support::poll_until("the colours are there", || {
+            w.hl.frames(&mut w.app, 2);
+            crate::syntax::idle()
+        });
+        w.hl.frames(&mut w.app, 10);
+    };
+    coloured(&mut w);
     let settled = layouts();
     assert!(settled >= 1, "the text and the numbers were laid out");
     w.hl.frames(&mut w.app, 30);
@@ -619,7 +627,7 @@ fn edit_315_a_frame_without_an_edit_lays_nothing_out_and_a_key_lays_out_a_few_ti
     w.hl.frames(&mut w.app, 5);
     let before = layouts();
     w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("x".into())]);
-    w.hl.frames(&mut w.app, 10);
+    coloured(&mut w);
     let after = layouts();
     assert!((1..=6).contains(&(after - before)), "a key lays out a few times, not once a frame: {}", after - before);
     w.hl.frames(&mut w.app, 30);
