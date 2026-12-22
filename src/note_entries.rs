@@ -130,7 +130,7 @@ pub fn of(cmd: Cmd) -> Item {
         Cmd::Embed => (tr("menu-file"), "[!".into()),
         Cmd::Table => (tr("menu-table"), "| --- |".into()),
         Cmd::Carousel => (tr("menu-carousel"), "> [!carousel]".into()),
-        Cmd::Callout(kind) => (callout_name(kind), format!("> [!{}]", callout_word(kind))),
+        Cmd::Callout(kind) => (kind.ui_label().to_string(), format!("> [!{}]", callout_word(kind))),
         Cmd::HighlightColour(Some(c)) => (crate::colour_tags::hex(c), String::new()),
         Cmd::FontColour(Some(c)) => (crate::colour_tags::hex(c), String::new()),
         Cmd::HighlightColour(None) => (tr("menu-no-highlight"), String::new()),
@@ -138,11 +138,6 @@ pub fn of(cmd: Cmd) -> Item {
         Cmd::Clear => (tr("menu-clear"), String::new()),
     };
     Item::new(name, syntax, action_of(cmd), What::Cmd(cmd))
-}
-
-fn callout_name(kind: Kind) -> String {
-    let lang = if crate::i18n::language_tag().starts_with("de") { crate::thesis::Lang::De } else { crate::thesis::Lang::En };
-    kind.label(lang).to_string()
 }
 
 /// The heading of the list of headings, of callouts and of the two colours.

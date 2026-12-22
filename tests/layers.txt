@@ -365,7 +365,6 @@ focus_timer -> sidebar
 fold -> import
 fonts -> pdf
 format_bar -> script
-format_bar -> thesis
 git -> addons
 git -> app
 git -> data_usage

@@ -209,7 +209,7 @@ fn edit_326_an_entry_that_would_break_what_it_is_in_is_off_with_its_reason() {
     }
 }
 
-// spec: EDIT-322
+// spec: EDIT-322, EDIT-331
 #[test]
 fn edit_322_every_button_of_the_toolbar_with_a_key_is_in_the_menu() {
     let menu = menu_commands();

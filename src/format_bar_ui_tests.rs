@@ -2366,3 +2366,14 @@ fn edit_328_the_name_and_what_is_typed_stand_on_one_line() {
     // the two fonts differ by a few points at most, a column that hangs is half a line below
     assert!((name - typed).abs() < 5.0, "name at {name}, what is typed at {typed}");
 }
+
+// spec: EDIT-331
+#[test]
+fn edit_331_the_insert_menu_of_the_toolbar_lists_the_entries_of_the_one_list() {
+    let mut fx = Fx::new("insert-list", "one two three\n");
+    fx.click("Insert");
+    let drawn: Vec<String> = painted(&mut fx).into_iter().map(|(t, _)| t).collect();
+    for item in crate::note_entries::inserts() {
+        assert!(drawn.contains(&item.name), "{} in {drawn:?}", item.name);
+    }
+}
