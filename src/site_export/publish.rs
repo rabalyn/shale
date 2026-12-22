@@ -28,6 +28,7 @@ use super::{personal, plan, write};
 use crate::busy::Cancel;
 use crate::git::{self, history, lfs, Git};
 use crate::media::outside::Library;
+use crate::one_state::{self, Side};
 use crate::personal_data::Finding;
 use crate::publish_rules::rules;
 use crate::vault::Vault;
@@ -151,6 +152,8 @@ pub struct Request<'a> {
     pub take_over: bool,
     /// The person checked the personal data in the notes (SITE-092): the check is not made.
     pub checked: bool,
+    /// Where the publish runs, for the reading of the vault (DATA-040).
+    pub side: Side<'a>,
 }
 
 /// The publish repository of the vault with this ID (SITE-063).
@@ -410,25 +413,36 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     // held until the publish ends; the system lets go of it when the process ends, so a crash leaves no lock behind (SITE-078)
     let _lock = lock(req.base, &id)?;
 
-    step("Working out the site…");
-    let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
-    vault.set_libraries(req.libraries);
-    let export = plan::build(&vault)?;
-    let name = crate::publish_rules::choice::vault_name(&vault);
-    if cancel.is_cancelled() {
-        return Err(Failure::Cancelled);
-    }
-    if !req.checked {
-        let found = looked_for_personal_data(&vault, &export, &settings, cancel, step)?;
-        if !found.is_empty() {
-            return Err(Failure::Personal(found));
-        }
-    }
-
-    step("Writing the site…");
     let dir = repo_dir(req.base, &id);
-    prepare_repo(git, &dir, &url, &branch, cancel)?;
-    fill_tree(&export, &dir)?;
+    // the site is worked out and written into the publish repository from one state of the vault (DATA-040); nothing is sent before it is proven
+    let stop = || cancel.is_cancelled();
+    let waiting = || step("Waiting for the files of the vault, which are busy");
+    let (export, name) = one_state::read(req.vault, req.side, &stop, &waiting, || {
+        let settings = rules::read_settings(req.vault)?;
+        // the address that was checked above is the only one a snapshot goes to (SEC-030)
+        if target(&settings.publish).ok().as_ref() != Some(&(url.clone(), branch.clone())) {
+            return Err(Failure::Error("The publish settings changed while the site was worked out: publish again.".into()));
+        }
+        step("Working out the site…");
+        let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+        vault.set_libraries(req.libraries);
+        let export = plan::build(&vault)?;
+        let name = crate::publish_rules::choice::vault_name(&vault);
+        if cancel.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        if !req.checked {
+            let found = looked_for_personal_data(&vault, &export, &settings, cancel, step)?;
+            if !found.is_empty() {
+                return Err(Failure::Personal(found));
+            }
+        }
+        step("Writing the site…");
+        prepare_repo(git, &dir, &url, &branch, cancel)?;
+        fill_tree(&export, &dir)?;
+        Ok((export, name))
+    })
+    .map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e })?;
     let lfs_files = export.media.iter().filter(|m| routed_to_lfs(m)).count();
     let lfs_installed = git.lfs_version().is_some();
     if lfs_files > 0 && !lfs_installed {

@@ -456,7 +456,7 @@ fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_fil
             order.borrow_mut().push(("transfer", tree.try_hold().is_some()));
             Ok(7)
         },
-        |n| {
+        |_, n| {
             order.borrow_mut().push(("replace", tree.try_hold().is_none()));
             assert_eq!(n, 7, "what the transfer brought is handed on");
             Ok(())
@@ -470,7 +470,7 @@ fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_fil
     let got = lfs::transfer_then_replace(
         &tree,
         || Err::<(), _>("offline".to_string()),
-        |()| {
+        |_, ()| {
             replaced = true;
             Ok(())
         },
@@ -482,63 +482,30 @@ fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_fil
 #[test]
 fn data_019_a_file_that_changed_during_the_download_is_never_replaced() {
     let dir = test_dir::TestDir::new("lfs-changed");
+    let media = test_dir::TestDir::new("lfs-changed-store");
     let abs = dir.join("Song.mp3");
-    crate::fsutil::write_atomic(&abs, lfs::test_pointer(10).as_bytes()).unwrap();
-    let mut asked = 0;
-    assert_eq!(
-        lfs::replace_pointer(&abs, || {
-            asked += 1;
-            Ok(())
-        }),
-        Ok(true),
-        "a pointer is replaced"
-    );
-    // the person put their own bytes in its place while the objects came in
+    let held = TreeLock::for_vault(&dir).hold();
+    // the person put their own bytes in its place while the objects came in: no store is even asked for
     crate::fsutil::write_atomic(&abs, b"mine, typed meanwhile").unwrap();
-    assert_eq!(
-        lfs::replace_pointer(&abs, || {
-            asked += 1;
-            Ok(())
-        }),
-        Ok(false)
-    );
-    assert_eq!(asked, 1, "the checkout did not run for it");
+    assert_eq!(lfs::place(&held, &dir, &media, Path::new("Song.mp3")), Ok(false));
     assert_eq!(crate::fsutil::read(&abs).unwrap(), b"mine, typed meanwhile");
     // a file that is gone is not made again
     fs::remove_file(&abs).unwrap();
-    assert_eq!(
-        lfs::replace_pointer(&abs, || {
-            asked += 1;
-            Ok(())
-        }),
-        Ok(false)
-    );
-    assert_eq!(asked, 1);
+    assert_eq!(lfs::place(&held, &dir, &media, Path::new("Song.mp3")), Ok(false));
+    assert!(!abs.exists());
 }
 
 // spec: DATA-019
 #[test]
-fn data_019_the_whole_vault_checkout_gets_only_files_that_are_still_pointers_in_runs_and_none_is_no_call() {
+fn data_019_the_whole_vault_download_writes_only_files_that_are_still_pointers() {
     let dir = test_dir::TestDir::new("lfs-pull-all-paths");
     crate::fsutil::write_atomic(&dir.join("a.mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
     crate::fsutil::write_atomic(&dir.join("edited.mp3"), b"typed by the person").unwrap();
     crate::fsutil::write_atomic(&dir.join("odd [1].mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
     // `deleted.mp3` is listed by git but the person deleted it during the download
     let listed = "a.mp3\nedited.mp3\ndeleted.mp3\nodd [1].mp3\n\n";
-    assert_eq!(lfs::pointer_patterns(&dir, listed.as_bytes()), ["a.mp3", "odd ?1?.mp3"]);
-    assert!(lfs::pointer_patterns(&dir, b"edited.mp3\ndeleted.mp3\n").is_empty(), "nothing left: the caller makes no call");
-    let items: Vec<OsString> = ["aaaa", "bbbb", "cc", "dddddddddd"].iter().map(|s| OsString::from(*s)).collect();
-    assert_eq!(lfs::chunked(&items, 8), [&items[0..2], &items[2..3], &items[3..4]]);
-    assert!(lfs::chunked(&[], 8).is_empty());
-}
-
-// spec: SYNC-020
-#[test]
-fn sync_020_git_lfs_saying_it_is_not_installed_with_a_good_exit_code_is_no_success() {
-    let said = |stdout: &str, stderr: &str| Out { ok: true, stdout: stdout.as_bytes().to_vec(), stderr: stderr.to_string() };
-    assert!(lfs::checked(&said("", "")).is_ok());
-    assert!(lfs::checked(&said("Git LFS is not installed.\n", "")).unwrap_err().contains("filters are not set up"));
-    assert!(lfs::checked(&said("", "Git LFS is not installed.")).is_err());
+    assert_eq!(lfs::pointers_among(&dir, listed.as_bytes()), [PathBuf::from("a.mp3"), PathBuf::from("odd [1].mp3")]);
+    assert!(lfs::pointers_among(&dir, b"edited.mp3\ndeleted.mp3\n").is_empty());
 }
 
 // spec: SYNC-146, SYNC-145

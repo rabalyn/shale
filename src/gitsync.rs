@@ -12,6 +12,17 @@ mod copy_undo;
 mod cycle;
 mod foreign;
 mod interrupted;
+
+/// What a call of the sync that did not finish left is put right without a sync (SYNC-200): for the history snapshot, which may be the only thing that runs (sync switched
+/// off). It needs no network. A merge or a rebase that is going is left to the sync. The caller holds the tree lock.
+pub(crate) fn put_right_left_over(tree: &crate::git::TreeGuard, git: &crate::git::Git, vault: &std::path::Path, stamp: &str) -> Result<crate::git::incoming::Saved, String> {
+    let mut saved = interrupted::unstarted(tree, git, vault, stamp)?;
+    let repo = crate::git::history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+    let more = crate::git::purge::unstarted(&repo, tree, stamp)?;
+    saved.copies.extend(more.copies);
+    saved.shelved.extend(more.shelved);
+    Ok(saved)
+}
 pub mod movein;
 pub mod moveout;
 mod own_merge;
@@ -38,6 +49,8 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
 mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
+#[cfg(test)]
+mod partial_tests;
 
 #[cfg(test)]
 mod before_tests;

@@ -218,12 +218,15 @@ impl BookExport {
                 while gate.as_ref().is_some_and(|g| !g.load(Ordering::SeqCst)) && !p.cancel.is_cancelled() {
                     std::thread::sleep(std::time::Duration::from_millis(2));
                 }
-                let vault = Vault::open(&root).map_err(|e| format!("Could not read the vault: {e}"))?;
-                if board {
-                    export_board(&vault, &folder, &opts, Some(&p))
-                } else {
-                    export_book_made(&vault, &folder, &opts, Some(&p))
-                }
+                // every note and picture of the book from one state of the vault (DATA-040)
+                crate::one_state::read(&root, crate::one_state::Side::Window, &|| p.cancel.is_cancelled(), &|| {}, || {
+                    let vault = Vault::open(&root).map_err(|e| format!("Could not read the vault: {e}"))?;
+                    if board {
+                        export_board(&vault, &folder, &opts, Some(&p))
+                    } else {
+                        export_book_made(&vault, &folder, &opts, Some(&p))
+                    }
+                })
             },
             notify,
         );
