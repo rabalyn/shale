@@ -346,6 +346,7 @@ mod include_books;
 mod include_books_tests;
 mod latex_engine;
 mod lfs_convert;
+mod link_card;
 mod link_preview;
 mod mail;
 mod media_index;
@@ -1184,11 +1185,12 @@ impl ShaleApp {
         self.paint_update_notice(ui);
     }
 
-    /// The frame's work of the feeds of the window: the social feeds, the chat and the forge views.
+    /// The frame's work of the feeds of the window: the social feeds, the chat, the forge views and the link cards.
     fn feed_ticks(&mut self, ctx: &egui::Context) {
         self.social_tick(ctx);
         self.chat_tick(ctx);
         self.forge_tick(ctx);
+        self.link_card_tick(ctx);
     }
 
     /// "Split right" of a tab of `pane`: the pane takes the focus and the tab opens in a split to its right.

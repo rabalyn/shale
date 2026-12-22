@@ -346,6 +346,7 @@ actions! {
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
     ThreadNext => "global.thread_next", "Next message of the thread of the note", Global, ["Ctrl+Shift+PageDown"];
     ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, [];
+    PreviewLink => "global.preview_link", "Preview the link at the cursor", Global, [];
     // The focus timer (FOCUS-014): Ctrl+Alt+P (KEY-074: Ctrl+Shift+P is the command palette), none on Windows; Ctrl+Shift+S skips
     FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Alt+P"];
     FocusSkip => "global.focus_skip", "Focus timer: skip the phase that is on", Global, ["Ctrl+Shift+S"];
@@ -1089,7 +1090,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074) and the command of the link to the source (EXT-125) have no default key
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438) and the command of the link to the source (EXT-125) have no default key
             assert!(
                 !d.defaults.is_empty()
                     || d.action.is_thesis_button()
@@ -1104,6 +1105,7 @@ mod tests {
                             | Action::FocusSidebar
                             | Action::FocusEditor
                             | Action::ThreadOverview
+                            | Action::PreviewLink
                             | Action::NoteOpenSource
                     ),
                 "{} has no default",
@@ -1141,8 +1143,9 @@ mod tests {
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
         // (+ the favourite key of the forge tree, FRG-297)
-        // (+ note.link_download, EXT-447)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1);
+        // (+ the preview of the link at the cursor, EXT-438: a 1)
+        // (+ note.link_download, EXT-447: the last 1)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

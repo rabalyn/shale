@@ -94,7 +94,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// to EXT-103), the chat ones and the forge one. The one list: [`AddonsApp::start`] and the tests that play the window's host (`testkit::window_hello`, #1467) both make it here.
 pub(crate) fn host_features(id: &str, manifest: Option<&Manifest>, services: &Services) -> Vec<String> {
     let accounts = super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest).iter().copied());
-    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).map(str::to_string).collect()
+    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).chain(super::link_source::features(manifest)).map(str::to_string).collect()
 }
 
 /// Makes the launcher of an add-on's helper: a helper process in the app (EXT-107: the Zammad add-on in process on Windows and macOS), an in-process source in a test.
@@ -233,6 +233,8 @@ pub struct AddonsApp {
     pub missing_views: BTreeSet<String>,
     /// The settings sections of the installed add-ons (EXT-089).
     pub settings: settings::Settings,
+    /// The requests to the link sources that are on their way (EXT-448).
+    pub link_asker: super::link_source::Asker,
     /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
     form: Option<Form>,
     /// The logins registry (EXT-194) as the window last told it: the accounts that name a login are told its address and name, and their connections
@@ -308,6 +310,7 @@ impl AddonsApp {
             busy: Busy::default(),
             missing_views: BTreeSet::new(),
             settings,
+            link_asker: Default::default(),
             form: None,
             logins: Vec::new(),
             runs: Arc::default(),
