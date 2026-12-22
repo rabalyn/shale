@@ -236,6 +236,8 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-forge
           test -s dist/Shale.app/Contents/MacOS/shale-source-forge.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-netbox
+          test -s dist/Shale.app/Contents/MacOS/shale-source-netbox.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-typst
           test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-matrix
@@ -271,6 +273,8 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-netbox"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-netbox.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix"

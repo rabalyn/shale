@@ -1,0 +1,134 @@
+//! The helper's side of the protocol: `serve` reads the host's requests on the SDK's threaded loop (EXT-251), so a slow NetBox never
+//! holds up the next request, and answers `invoke` (`account`, `check`, `account_removed`), `link/search` and `link/card`. Every answer
+//! is checked with the protocol's own `validate` before it goes out.
+//!
+//! The host sends `invoke` with the action `account` and the account's record (EXT-104: the settings and the address, never the token)
+//! before every `link/search` and `link/card`, as for the forge add-on (FRG-114). Taking a record sends no web request.
+
+use crate::account::AccountConfig;
+use crate::net::{Net, OutboxNet};
+use crate::{card, check, search};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+use shale_addon_sdk::error::{internal, invalid, params as read_params, result};
+use shale_addon_sdk::hello::hello as build_hello;
+use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, LinkCardParams, LinkSearchParams, ProtocolVersion, LINK_CARD, LINK_SEARCH};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Our `ssp/hello`: protocol 1.0 to 1.3, the stored credential, the account's record and the link source (EXT-430).
+pub fn hello() -> Hello {
+    let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE])
+}
+
+/// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
+fn typed<P: DeserializeOwned + Validate, A: Serialize + Validate>(params: Value, work: impl FnOnce(P) -> Result<A, RpcError>) -> Result<Value, RpcError> {
+    let p: P = read_params(params)?;
+    p.validate().map_err(invalid)?;
+    let answer = work(p)?;
+    answer.validate().map_err(internal)?;
+    result(&answer)
+}
+
+fn failed(words: String) -> RpcError {
+    RpcError::new(INTERNAL_ERROR, words)
+}
+
+/// An account as the host last told it: its record, and what was read from it.
+struct Kept {
+    record: AccountRecord,
+    config: Arc<AccountConfig>,
+}
+
+/// The add-on as the SDK's threaded loop sees it: the accounts the host told it of, in memory only.
+#[derive(Default)]
+pub struct NetboxService {
+    accounts: Mutex<HashMap<String, Kept>>,
+}
+
+impl NetboxService {
+    fn accounts(&self) -> MutexGuard<'_, HashMap<String, Kept>> {
+        self.accounts.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn account(&self, id: &str) -> Result<Arc<AccountConfig>, RpcError> {
+        self.accounts().get(id).map(|kept| kept.config.clone()).ok_or_else(|| invalid("The NetBox add-on was not told of this account."))
+    }
+
+    /// Keeps the record of an account. It comes before every link request, so the one already kept is left as it is. A new one replaces
+    /// it in one step, so a request beside it always finds one. A record whose address cannot be used leaves no account behind.
+    fn keep(&self, id: &str, record: &AccountRecord) -> Result<Value, RpcError> {
+        let mut accounts = self.accounts();
+        if accounts.get(id).is_some_and(|kept| kept.record == *record) {
+            return Ok(json!({}));
+        }
+        match AccountConfig::from_record(id, record) {
+            Ok(config) => {
+                accounts.insert(id.to_string(), Kept { record: record.clone(), config: Arc::new(config) });
+                Ok(json!({}))
+            }
+            Err(why) => {
+                accounts.remove(id);
+                Err(failed(why))
+            }
+        }
+    }
+
+    fn invoke(&self, net: &dyn Net, params: Value) -> Result<Value, RpcError> {
+        let p: InvokeParams = read_params(params)?;
+        if p.action == methods::ACCOUNT_REMOVED {
+            self.accounts().remove(&p.account);
+            return Ok(json!({}));
+        }
+        let record = p.record.as_ref().ok_or_else(|| invalid("the request carries no `record` of the account"))?;
+        match p.action.as_str() {
+            "account" => self.keep(&p.account, record),
+            // the values of the form, which need not be saved: they are not kept
+            "check" => check::run(net, &AccountConfig::from_record(&p.account, record).map_err(failed)?).map_err(failed),
+            other => Err(invalid(format!("no action {other:?}"))),
+        }
+    }
+
+    /// The answer to a request, or `Unknown` when it is none of the add-on's (`link/file` among them: NetBox has no files).
+    pub fn dispatch(&self, net: &dyn Net, method: &str, params: Value) -> Handled {
+        Handled::Answer(match method {
+            methods::INVOKE => self.invoke(net, params),
+            LINK_SEARCH => typed(params, |p: LinkSearchParams| {
+                let account = self.account(&p.account)?;
+                search::run(net, &account, &p.query, p.limit as usize).map_err(failed)
+            }),
+            LINK_CARD => typed(params, |p: LinkCardParams| {
+                let account = self.account(&p.account)?;
+                card::run(net, &account, &p.url).map_err(failed)
+            }),
+            _ => return Handled::Unknown,
+        })
+    }
+}
+
+impl Service for NetboxService {
+    fn hello(&self) -> Hello {
+        hello()
+    }
+
+    fn handle(&self, call: Call) -> Handled {
+        self.dispatch(&OutboxNet(&call.out), &call.method, call.params)
+    }
+}
+
+/// Serves the host until it closes the connection. `reader` and `writer` are the helper's stdin and stdout, or the ends of a pipe.
+pub fn serve<R: Read, W: Write + Send + 'static>(reader: R, writer: W) {
+    let out = Arc::new(threaded::Outbox::new(Box::new(writer)));
+    let options = Options { thread_name: "netbox-request".into(), stack_size: None };
+    threaded::serve(reader, &out, &Arc::new(NetboxService::default()), &options);
+}
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

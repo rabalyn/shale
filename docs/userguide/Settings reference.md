@@ -295,6 +295,13 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 
 The state of a sync (which query is seeded, the cursor of a seed that stopped, the start time of the last good run) is not a setting: it is kept per vault and account in Shale's data folder, `zammad/`, and removed with the account.
 
+## NetBox ([[NetBox]])
+
+| Key | Default | Where |
+|---|---|---|
+| `addons.netbox.accounts` | empty | Settings → Add-ons → NetBox (its own page): the accounts, one table `[[addons.netbox.accounts]]` each: `id`, `name`, `url` (`https`, or `http` for a server on this computer; a path below the host is kept) and the types to search, `search_devices`, `search_virtual_machines`, `search_ip_addresses`, `search_prefixes`, `search_vlans`, `search_sites` (on) and `search_racks`, `search_circuits`, `search_clusters`, `search_tenants` (off). The token is **never** in the file: it is in the system keyring |
+| `addons.netbox.link_prefix` | empty (`n`) | Settings → Add-ons → NetBox → Prefix after [[: one to eight letters or digits; a prefix that Shale or another add-on has is not used |
+
 ## Search ([[Search and pickers]])
 
 ![[settings-search.webp]]

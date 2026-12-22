@@ -1,0 +1,136 @@
+# The manifest of the NetBox add-on (NBX-001 to NBX-010, ADR-0085): what the host reads at install and draws. The add-on only reads
+# (`read_only`, EXT-442) and declares no network capability: it reaches NetBox only through the host's `http/request`, with the token
+# that the host keeps in the keyring and adds for this account's server (EXT-443).
+id = "netbox"
+name = "NetBox"
+version = "0.9.0"
+# The letter after `[[` (`[[n `); a default only, the setting `link_prefix` changes it (EXT-446).
+link_assist = "n"
+read_only = true
+
+[protocol]
+min = "1.0"
+max = "1.3"
+
+[capabilities]
+
+# `Authorization: Token <value>`, or `Bearer <value>` for a token of NetBox 4.5 and later, which begins with `nbt_` (NBX-003).
+[credential]
+field = "token"
+scheme = "auth-token"
+bearer_prefix = "nbt_"
+
+# The source of links (EXT-434): the list after `[[n ` and the card of these addresses (EXT-437, NBX-006, NBX-007).
+[link_source]
+name = "NetBox"
+icon = "link"
+card_paths = [
+    "/dcim/devices/{id}/",
+    "/virtualization/virtual-machines/{id}/",
+    "/ipam/ip-addresses/{id}/",
+    "/ipam/prefixes/{id}/",
+    "/ipam/vlans/{id}/",
+    "/dcim/sites/{id}/",
+    "/dcim/racks/{id}/",
+    "/circuits/circuits/{id}/",
+    "/virtualization/clusters/{id}/",
+    "/tenancy/tenants/{id}/",
+]
+
+# "Check the account": the version of the NetBox and which of the chosen types the token may view (NBX-009).
+[[actions]]
+id = "check"
+label = "Check the account"
+account = true
+
+# The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, ..., EXT-104). The address is the host's `url`: the address
+# of the NetBox, with the path it is served below, if any (NBX-002).
+[account_schema]
+
+[[account_schema.fields]]
+id = "token"
+label = "API token"
+kind = "secret"
+required = true
+help = "A token without write permission is enough; its user needs the \"view\" permission of the types you search. It is kept in the system's keyring and never written to a file."
+
+[[account_schema.fields]]
+id = "search_devices"
+label = "Search devices"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view devices (dcim.view_device)."
+
+[[account_schema.fields]]
+id = "search_virtual_machines"
+label = "Search virtual machines"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view virtual machines (virtualization.view_virtualmachine)."
+
+[[account_schema.fields]]
+id = "search_ip_addresses"
+label = "Search IP addresses"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view IP addresses (ipam.view_ipaddress)."
+
+[[account_schema.fields]]
+id = "search_prefixes"
+label = "Search prefixes"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view prefixes (ipam.view_prefix)."
+
+[[account_schema.fields]]
+id = "search_vlans"
+label = "Search VLANs"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view VLANs (ipam.view_vlan)."
+
+[[account_schema.fields]]
+id = "search_sites"
+label = "Search sites"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view sites (dcim.view_site)."
+
+[[account_schema.fields]]
+id = "search_racks"
+label = "Search racks"
+kind = "checkbox"
+default = false
+help = "Needs the permission to view racks (dcim.view_rack)."
+
+[[account_schema.fields]]
+id = "search_circuits"
+label = "Search circuits"
+kind = "checkbox"
+default = false
+help = "Needs the permission to view circuits (circuits.view_circuit)."
+
+[[account_schema.fields]]
+id = "search_clusters"
+label = "Search clusters"
+kind = "checkbox"
+default = false
+help = "Needs the permission to view clusters (virtualization.view_cluster)."
+
+[[account_schema.fields]]
+id = "search_tenants"
+label = "Search tenants"
+kind = "checkbox"
+default = false
+help = "Needs the permission to view tenants (tenancy.view_tenant)."
+
+# The settings of the add-on that are not of an account (EXT-089), drawn on its own page below Settings, Add-ons (NBX-010).
+[settings_schema]
+type = "object"
+order = ["link_prefix"]
+
+[settings_schema.properties.link_prefix]
+type = "string"
+title = "Prefix after [["
+description = "What you type after [[ to link to an object of NetBox, for example {prefix} in [[{prefix} core. Left empty, it is the add-on's own prefix. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
+default = ""

@@ -1,0 +1,33 @@
+---
+features:
+  - "NetBox: links to the objects of your network"
+created: 2026-12-22T12:00:00+01:00
+---
+Link to the devices, addresses and networks of your [NetBox](https://netbox.dev) from your notes, and see what a link stands for without leaving Shale. Back to [[Start here]]; the settings are in [[Settings reference]].
+
+**NetBox** is an add-on (see [[Add-ons]]). It **only reads**: it cannot change anything in NetBox. It has no network access of its own: every request goes through Shale, which adds your token and only sends it to the server of that account.
+
+# Set it up
+
+1. In NetBox, make an **API token** for a user that may only view. **A token without write permission is enough**: leave "Write enabled" off. The user needs the permission **view** on each type you want to search: devices (`dcim.view_device`), virtual machines (`virtualization.view_virtualmachine`), IP addresses (`ipam.view_ipaddress`), prefixes (`ipam.view_prefix`), VLANs (`ipam.view_vlan`), sites (`dcim.view_site`) and, if you choose them, racks, circuits, clusters and tenants. Tokens that begin with `nbt_` (NetBox 4.5 and later) and the older kind both work.
+2. **Settings → Add-ons**: switch **NetBox** on, open its page and add an account: a name, the address of your NetBox (with the path, if it is served below one, for example `https://intranet.example/netbox`) and the token. The address must be `https`. The token goes to the **system keyring**, never to a file.
+3. Choose the **types to search**. Devices, virtual machines, IP addresses, prefixes, VLANs and sites are on; racks, circuits, clusters and tenants are off.
+4. **Check the account** says which version of NetBox answers and which of the chosen types the token may view. NetBox older than 4.1 works but is not tested.
+
+You can have several accounts, one for each NetBox.
+
+# Link to an object
+
+Type `[[n ` and the start of a name, an address or a serial number. Each chosen type is asked for at most five matches, and the list shows the best eight, those whose name begins with your text first. A row shows the name, the type, and the status and site (for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
+
+The letter **n** is only the default: change it under **Settings → Add-ons → NetBox → Prefix after [[**.
+
+A type your token may not view is left out of the list. If none can be searched, the list says why, for example that NetBox refused the token.
+
+# The card
+
+Resting the pointer on a link to an object of one of your accounts shows its card: status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, vCPUs, memory and disk, VRF, VLAN, DNS name, what an address is assigned to, provider, tenant, description, tags and when it was last changed, whichever of them the object has. Comments and custom fields are not read. If the card cannot be had, it says whether the object is gone, the token may not view it or was refused, or the server cannot be reached.
+
+# What leaves your computer
+
+Only your NetBox is asked: the text you type after `[[n ` and the address of the object whose card you look at. Nothing is stored on disk, and nothing is indexed: without a connection there are no results and no card.
