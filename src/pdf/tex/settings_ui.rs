@@ -305,15 +305,19 @@ fn test_notice(engine: &Engine, addon: &Addon) -> Notice {
     }
 }
 
-/// What the page says first: what the export needs. A missing add-on is told by the status of the page, which this is on (EXT-233).
-fn intro(ui: &mut Ui) {
+/// What the page says first: what the export needs, and the note of the missing add-on (EXT-275).
+fn intro(ui: &mut Ui, st: &mut TexState) {
     crate::theme::hint(ui, "Notes can be exported to PDF through LaTeX templates. That needs LuaLaTeX and biber: Shale uses the ones of this computer when they are new enough, or installs its own TeX Live.");
+    addon_note(ui, st);
 }
 
 /// The note that the LaTeX add-on is not installed or is switched off, with the button that opens its page (EXT-275, EXT-187): the LaTeX export and the templates need it.
-/// Nothing when the add-on is there.
+/// Nothing when the add-on is there, and nothing on a page that is read-only because the add-on is off: its status says so (EXT-233).
 pub(super) fn addon_note(ui: &mut Ui, st: &mut TexState) {
     let Err(note) = st.latex.clone() else { return };
+    if !ui.is_enabled() {
+        return;
+    }
     if crate::pdf::export_dialog::engine_note_row(ui, &note, "latex-addon", true, &mut |_, r| r) {
         st.open_addon_asked = Some(note.addon);
     }
@@ -333,7 +337,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
     if st.detection.is_none() && st.detecting.is_none() && st.task.is_none() {
         st.check_again(&ctx);
     }
-    intro(ui);
+    intro(ui, st);
     crate::settings::anchor::anchor(ui, "tex.setup", |ui| {
         ui.horizontal(|ui| {
             if ui.button("Set up LaTeX export…").on_hover_text("A guided setup: TeX, the templates, the logo and your details, step by step").clicked() {

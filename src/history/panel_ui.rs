@@ -80,7 +80,7 @@ impl ShaleApp {
             let b = ui.button("Open Settings \u{2192} Sync");
             self.history.panel.rects.push(("settings".into(), b.rect));
             if b.clicked() {
-                self.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
+                self.open_settings(SettingsTab::SYNC);
             }
             return;
         }

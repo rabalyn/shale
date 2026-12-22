@@ -103,6 +103,8 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
+    /// The page "Sync" below Add-ons, for a feature that may not name the pages of the settings module.
+    pub const SYNC: SettingsTab = SettingsTab::Addon(addon_tabs::SYNC);
     /// How far the name of a sub-category is moved to the right in the tab list (points).
     pub const SUB_INDENT: f32 = 14.0;
 

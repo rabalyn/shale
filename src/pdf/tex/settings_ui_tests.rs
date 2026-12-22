@@ -63,7 +63,7 @@ impl T {
         let mut t = T { app, hl: Headless::new(), dir, _addons };
         // the LaTeX page with its forms is longer than the 900 points of the usual window since the
         // dialogs have more room between their lines and items (NAV-042); it would scroll
-        t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
+        t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.frames(&mut t.app, 4);
         t
     }

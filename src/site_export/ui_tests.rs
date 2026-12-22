@@ -140,10 +140,7 @@ fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
 
 // spec: SITE-051, SITE-071, CFG-020
 #[test]
-fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_switch_is_on() {
-    let all = SettingsTab::ALL;
-    let at = all.iter().position(|t| *t == SettingsTab::Addon(crate::settings::addon_tabs::SYNC)).unwrap();
-    assert_eq!(all[at + 1], SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING));
+fn site_051_the_publishing_page_shows_the_rest_only_when_the_switch_is_on() {
     let mut t = T::new("switch", "", &[("A.md", "a note\n")]);
     assert!(t.shows("Publish this vault as a website"));
     assert!(t.shows("Publishing is off for this vault"));

@@ -95,7 +95,19 @@ fn ext_230_the_pages_are_in_the_order_of_the_names_without_case_a_missing_name_i
     let f = with_manifest("pages-model", "paper", "name = \"Aardvark\"", "");
     let enabled = vec!["paper".to_string()];
     let pages = addon_tabs::list(&f.app, &enabled);
-    assert_eq!(pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(), [("paper", "Aardvark", PageState::On), ("shale.web-clipper", "Web clipper", PageState::On), ("zammad", "zammad", PageState::Off)]);
+    assert_eq!(
+        pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(),
+        [
+            ("paper", "Aardvark", PageState::On),
+            ("shale.feeds", "Feeds", PageState::On),
+            ("shale.mail", "Mail", PageState::On),
+            ("shale.paperless", "Paperless", PageState::On),
+            ("shale.publishing", "Publishing", PageState::On),
+            ("shale.sync", "Sync", PageState::On),
+            ("shale.web-clipper", "Web clipper", PageState::On),
+            ("zammad", "zammad", PageState::Off)
+        ]
+    );
     // a page is one tab per id: two keys of one id are the same tab, whatever the name
     assert_eq!(SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "A")), SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "B")));
     assert_ne!(SettingsTab::addon("paper"), SettingsTab::addon("zammad"));
@@ -497,12 +509,12 @@ fn ext_232_what_were_the_matrix_and_latex_tabs_and_the_caldav_addresses_are_on_t
         kind: crate::calendar::store::SourceKind::Caldav { url: "https://dav.example.com/".into(), username: "ada".into(), password: Default::default() },
     });
     assert!(w.shows("Calendars…") && !w.shows("Your other addresses"), "{:?}", w.hl.text);
-    for (key, words) in [(addon_tabs::MATRIX, &["Sign in", "Add demo account"][..]), (addon_tabs::LATEX, &["Which TeX is used"][..]), (addon_tabs::CALDAV, &["Your other addresses"][..])] {
+    for (key, words) in [(addon_tabs::MATRIX, &["Send a message with", "Add demo account"][..]), (addon_tabs::LATEX, &["Which TeX is used"][..]), (addon_tabs::CALDAV, &["Your other addresses"][..])] {
         w.app.open_settings(SettingsTab::Addon(key));
         w.hl.frames(&mut w.app, 4);
         for text in words {
-            let painted = w.hl.text.iter().filter(|(t, _)| t == text).count();
             assert!(w.shows(text), "{key:?}: {text:?} in {:?}", w.hl.text);
+            let painted = w.hl.text.iter().filter(|(t, _)| t == text).count();
             assert!(painted <= 1, "{key:?}: {text:?} is there once");
         }
     }

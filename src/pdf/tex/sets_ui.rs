@@ -359,6 +359,7 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
 
 fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig, idle: bool) {
     // the sets that are in the vault stay as files; the add-on builds, imports and compiles them (EXT-275)
+    super::settings_ui::addon_note(ui, st);
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(idle, egui::Button::new("Import thesis templates (KOMA-Script)")).on_hover_text("Shale's own set for a thesis: scrbook and scrreprt, nothing is downloaded").clicked() {
             st.start_import(ctx, cfg, What::Thesis);
