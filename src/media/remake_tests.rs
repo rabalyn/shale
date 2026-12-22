@@ -204,7 +204,7 @@ fn ext_452_what_shale_cannot_be_sure_of_is_refused_and_saved_only_as_it_came() {
     let raw = b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec();
     let other = b"BM not a picture Shale saves".to_vec();
     let mut huge = base(Format::Png, 2, 2);
-    huge.splice(8..33, chunk(b"IHDR", &[0, 0, 0x4E, 0x20, 0, 0, 0x4E, 0x20, 8, 2, 0, 0, 0]));
+    huge = [&huge[..8], &chunk(b"IHDR", &[0, 0, 0x4E, 0x20, 0, 0, 0x4E, 0x20, 8, 2, 0, 0, 0]), &huge[33..]].concat();
     let cut = base(Format::Jpeg, 8, 4)[..40].to_vec();
     let mut cases = vec![(heic, Refusal::CannotOpen(Format::Heic)), (avif, Refusal::CannotOpen(Format::Avif)), (raw, Refusal::CannotOpen(Format::Tiff))];
     cases.extend([(other, Refusal::Unknown), (huge, Refusal::TooLarge), (cut, Refusal::Broken)]);
