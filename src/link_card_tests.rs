@@ -199,3 +199,13 @@ fn ext_440_a_changed_removed_or_switched_off_account_forgets_its_cards() {
         assert!(title(&c, &other, 0).is_some(), "another account keeps its cards");
     }
 }
+
+// spec: EXT-431
+#[test]
+fn ext_431_only_an_address_below_the_account_is_on_its_server() {
+    let account = "https://box.example.org/netbox/";
+    assert!(on_server("https://box.example.org/netbox/dcim/1/?x=1", account));
+    for away in ["https://other.example.org/netbox/1/", "http://box.example.org/netbox/1/", "https://box.example.org/netboxes/1/", "https://user@box.example.org/netbox/1/", "https://box.example.org/netbox/../1/"] {
+        assert!(!on_server(away, account), "{away}");
+    }
+}

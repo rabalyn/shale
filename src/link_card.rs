@@ -94,6 +94,15 @@ fn parts(url: &str) -> Option<(Origin, Vec<&str>)> {
     Some((origin, segments(path)?))
 }
 
+/// Whether `url` is an http(s) address on the server of the account at `account`: the same scheme, host and port, below the account's path
+/// (EXT-431, EXT-437).
+pub fn on_server(url: &str, account: &str) -> bool {
+    match (parts(url), parts(account)) {
+        (Some((origin, path)), Some((server, base))) => origin == server && path.starts_with(&base),
+        _ => false,
+    }
+}
+
 /// Whether `rest` (the segments below the account's address) has the form `form`; `{id}` is one segment.
 fn has_form(rest: &[&str], form: &str) -> bool {
     segments(form).is_some_and(|form| form.len() == rest.len() && form.iter().zip(rest).all(|(f, s)| *f == "{id}" || f == s))

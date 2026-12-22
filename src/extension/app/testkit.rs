@@ -214,6 +214,12 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                 let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_CARD).and_then(|a| a.pop_front());
                 Message::ok(r.id, answer.unwrap_or_else(|| json!({"card": {"title": format!("Card of {}", r.params["url"].as_str().unwrap_or("")), "kind": "Device"}})))
             }
+            // (`link/search`: the queued answer, else one hit whose title names the text asked for)
+            shale_source_protocol::LINK_SEARCH => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_SEARCH).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!({"hits": [{"title": format!("Hit for {}", r.params["query"].as_str().unwrap_or("")), "kind": "Device", "url": "https://box.example.org/dcim/devices/1/"}]})))
+            }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
             methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC | methods::USAGE_PRUNE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));

@@ -480,7 +480,7 @@ impl LinkAssist {
         // after `[[d ` (the prefix of the vault's Paperless server) the list is the server's, not the notes' (DMS-031)
         let paperless = query.as_ref().and_then(|(qs, q)| self.dms.context(q).map(|t| (*qs, t.to_string())));
         // after `[[g ` (the prefix an add-on declares, EXT-024) the list is the add-on's, made from what the host holds of it (FRG-204)
-        let query = self.external_step(ui, text, out, cursor, query.filter(|_| paperless.is_none()), (&mut changed, &mut action));
+        let query = self.external_step(ui, (&mut *text, vault), out, cursor, query.filter(|_| paperless.is_none()), (&mut changed, &mut action));
         match query {
             Some((qstart_byte, q)) => {
                 self.ac_start = Some(qstart_byte);
@@ -720,7 +720,7 @@ impl LinkAssist {
         if !self.ext.open {
             return;
         }
-        let n = self.ext.listing.rows.len();
+        let n = self.ext.rows().count();
         ui.input_mut(|i| {
             if n > 0 {
                 if down_key(i) {
@@ -730,7 +730,7 @@ impl LinkAssist {
                     self.ext.sel = (self.ext.sel + n - 1) % n;
                 }
                 if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                    self.ext_pick = self.ext.listing.rows.get(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
+                    self.ext_pick = self.ext.rows().nth(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
                 }
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -812,14 +812,26 @@ impl LinkAssist {
 
     /// The `[[x ` list of an add-on, when the query is one (EXT-024): the list is drawn and a pick writes its link (`changed` and `action` say so), and the query is none of the notes' list
     /// any more (it comes back as none); any other query comes back as it was, and an open list of an add-on is closed.
-    fn external_step(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, query: Option<(usize, String)>, (changed, action): (&mut bool, &mut Option<EditorAction>)) -> Option<(usize, String)> {
+    fn external_step(
+        &mut self,
+        ui: &mut Ui,
+        (text, vault): (&mut String, &Vault),
+        out: &crate::editor::BoxOut,
+        cursor: Option<usize>,
+        query: Option<(usize, String)>,
+        (changed, action): (&mut bool, &mut Option<EditorAction>),
+    ) -> Option<(usize, String)> {
         let found = query.as_ref().filter(|_| !self.links_only).and_then(|(qs, q)| crate::link_prefix::context(q).map(|f| (*qs, f)));
         let Some((qstart_byte, found)) = found else {
             self.ext.close();
             return query;
         };
         self.ext.start = Some(qstart_byte);
-        let (c, a) = self.external_list(ui, text, out, cursor, qstart_byte, &found);
+        // (a source that asks a server has the notes of the whole typed text below its hits, EXT-436)
+        let whole = query.as_ref().map(|(_, q)| q.as_str()).unwrap_or_default();
+        let names = &mut self.names;
+        self.ext.update(&found, || if found.source.asks_server() { notes_beginning(vault, names.get(vault), whole) } else { Vec::new() });
+        let (c, a) = self.external_list(ui, text, out, cursor, qstart_byte);
         *changed |= c;
         *action = action.take().or(a);
         None
@@ -827,13 +839,12 @@ impl LinkAssist {
 
     /// The `[[g ` list of an add-on (EXT-024, FRG-204): the rows of its source, made when the typed text changes, drawn under the cursor, and the link of a pick written in
     /// place of `[[query` and the `]]` after it, as one change of the text. Nothing else in the note is touched (FRG-205).
-    fn external_list(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, qstart_byte: usize, found: &crate::link_prefix::Found) -> (bool, Option<EditorAction>) {
+    fn external_list(&mut self, ui: &mut Ui, text: &mut String, out: &crate::editor::BoxOut, cursor: Option<usize>, qstart_byte: usize) -> (bool, Option<EditorAction>) {
         self.ac_active = false;
-        self.ext.update(found);
         self.ext.open = true;
         // a key picks the row it was on by its link: when the rows were made again meanwhile and that row is gone, nothing is written in this frame
         let keyed = self.ext_pick.take();
-        let by_key = keyed.and_then(|link| self.ext.listing.rows.iter().find(|r| r.link == link).cloned());
+        let by_key = keyed.and_then(|link| self.ext.rows().find(|r| r.link == link).cloned());
         let row = match by_key {
             Some(row) => Some(row),
             None => {
@@ -843,7 +854,7 @@ impl LinkAssist {
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
-                clicked.and_then(|i| self.ext.listing.rows.get(i).cloned())
+                clicked.and_then(|i| self.ext.rows().nth(i).cloned())
             }
         };
         let Some(row) = row else { return (false, None) };
@@ -1245,6 +1256,31 @@ pub(crate) fn note_items_in(vault: &Vault, names: &Names, q: &str, embed: bool, 
     let items: Vec<_> = items.into_iter().filter(|i| keep(&i.4)).take(MAX_NOTES).collect();
     let clash = |f: &crate::vault::FileEntry| items.iter().filter(|i| i.5.is_some_and(|g| crate::vault::name_key(&g.link_name) == crate::vault::name_key(&f.link_name))).count() > 1;
     items.iter().map(|i| (i.5.map_or_else(|| i.3.clone(), |f| link_list::label(f, &i.3, clash(f))), i.4.clone())).collect()
+}
+
+/// The most notes below the hits of a source that asks a server.
+const MAX_NOTES_BELOW: usize = 3;
+
+/// Up to three notes whose name, title or alias begins with `typed` (EXT-436), by name, each with the note link a pick writes (EDIT-001).
+/// From the names in memory: no file is read.
+fn notes_beginning(vault: &Vault, names: &Names, typed: &str) -> Vec<crate::link_prefix::Row> {
+    let key = crate::vault::name_key(typed);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let files = names.files.iter().filter(|n| n.link_key.starts_with(&key)).filter_map(|n| {
+        let f = vault.file(&n.rel).filter(|f| f.kind.is_note_or_drawing())?;
+        Some((f.link_name.clone(), link_list::link_text(vault, f)))
+    });
+    let titled = names.aliases.iter().chain(&names.titles).filter(|t| t.key.starts_with(&key)).filter_map(|t| {
+        let f = vault.file(&t.rel)?;
+        let note = if vault.resolve(&f.link_name, None).as_deref() == Some(t.rel.as_path()) { f.link_name.clone() } else { markdown::strip_md_ext(&crate::vault::rel_to_string(&t.rel)).to_string() };
+        Some((format!("{} → {}", t.text, f.link_name), format!("{note}|{}", t.text)))
+    });
+    let mut found: Vec<(String, String)> = files.chain(titled).collect();
+    found.sort_by_cached_key(|(label, link)| (crate::vault::name_key(label), link.clone()));
+    found.dedup_by(|a, b| a.1 == b.1);
+    found.into_iter().take(MAX_NOTES_BELOW).map(|(label, link)| crate::link_prefix::Row { label, detail: String::new(), link: format!("[[{link}]]") }).collect()
 }
 
 /// ↓ or Ctrl+J in an open list: take the key, say whether it was pressed (EDIT-001, EDIT-002).

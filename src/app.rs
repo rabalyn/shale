@@ -4928,6 +4928,7 @@ impl ShaleApp {
         crate::properties_ui::set_week_monday(ctx, self.cfg.calendar.week_starts_monday);
         self.keymap.publish_link_switch(ctx);
         self.list_paperless_source();
+        self.follow_link_searches(ctx);
         if let Some(v) = self.vault.as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }

@@ -73,6 +73,11 @@ Back to [[Start here]].
 - **Insert a link without typing a prefix:** the command palette (Ctrl+Shift+P) has **Insert a link from …** for Paperless (when the vault
   has a server) and for the forges (when their add-on is on). A list with its own search field opens at the cursor; selected text is searched
   for first and becomes the label of the link. Nothing changes until you pick, and one undo takes the link away. Esc closes the list.
+- **Links to the things on a server:** an add-on can be a *link source* with a letter of its own after `[[`, which you choose on the add-on's
+  page in Settings. Type `[[`, the letter, a space and at least 2 characters: a moment after your last key Shale asks the server of each
+  account of the add-on and lists up to 8 finds (with several accounts, each row names its account). A pick writes an ordinary web link.
+  Below the finds stand up to 3 notes whose names begin with what you typed, letter included, also without a network. Nothing of a search is
+  written to disk. **Insert a link from …** opens the same list at the cursor, without the letter.
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
   and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block, and then the paragraphs and list items that have no ID yet (marked with a plus): pick one and Shale writes a new short ID such as `^k3x9ab` at the end of that block, in that note, and completes the link.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.

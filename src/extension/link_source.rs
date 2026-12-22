@@ -1,6 +1,7 @@
 //! The host's side of the add-ons that declare `[link_source]` (feature `link-source`, #1584, EXT-448, ADR-0085): which accounts have cards
-//! ([`AddonsApp::link_sources`]), the feature in the host's hello ([`features`]) and the requests ([`AddonsApp::ask_link_card`],
-//! [`AddonsApp::poll_links`]). No add-on is named here. Nothing waits: a request goes over the add-on's [`AddonLink`], which starts the helper,
+//! ([`AddonsApp::link_sources`]), the feature in the host's hello ([`features`]), the sources of the registry of link sources ([`Searches`],
+//! EXT-431, EXT-435) and the requests ([`AddonsApp::ask_link_card`], [`AddonsApp::poll_links`], [`AddonsApp::tick_link_searches`]). No add-on is
+//! named here. Nothing waits: a request goes over the add-on's [`AddonLink`], which starts the helper,
 //! and its answer is looked at, with no wait, at the next poll. A request without an answer is given up after [`GIVE_UP_SECS`]. No address is
 //! logged.
 
@@ -11,12 +12,17 @@ use super::chat::link::AddonLink;
 use super::chat::ChatLink;
 use super::host::Pending;
 use crate::link_card::{Key, Source, Why};
+use crate::link_search::{self, Server};
 use crate::logins::Login;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, AccountRecord, InvokeParams, LinkCardAnswer, LinkCardParams, Manifest, LINK_CARD};
+use shale_source_protocol::{feature, methods, AccountRecord, InvokeParams, LinkCardAnswer, LinkCardParams, LinkSearchAnswer, LinkSearchParams, Manifest, LINK_CARD, LINK_SEARCH};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// The setting of an add-on that holds the person's letter after `[[` (EXT-446).
+const PREFIX_SETTING: &str = "link_prefix";
 
 /// After this long (seconds of the caller's clock, both steps together) a request is given up. The host's own limit for one web request
 /// of an add-on is curl's `--max-time` (`http_curl::request_hop`, reached from `send` in `extension/net.rs`): 30 s, and 300 s where the
@@ -45,9 +51,66 @@ impl AddonsApp {
         out
     }
 
+    /// The add-ons that are listed in the registry of link sources (EXT-448): installed, switched on, with a `[link_source]` and an account.
+    fn link_search_addons(&self, addons: &Map<String, Value>, registry: &[Login], enabled: &[String]) -> Vec<Listed> {
+        let mut out = Vec::new();
+        for shipped in self.installed().into_iter().filter(|s| enabled.contains(&s.id)) {
+            let Some(manifest) = self.manifest(&shipped.id) else { continue };
+            let Some(decl) = &manifest.link_source else { continue };
+            let accounts: Vec<link_search::Account> = model::read(addons, &shipped.id).into_iter().map(|a| link_search::Account { record: record_of(&logins::resolve(&a, registry), Some(&manifest)), id: a.id, name: a.name }).collect();
+            if accounts.is_empty() {
+                continue;
+            }
+            let chosen = addons.get(&shipped.id).and_then(|v| v.get(PREFIX_SETTING)).and_then(Value::as_str).map(str::to_string);
+            let declared = manifest.link_assist.clone().unwrap_or_default();
+            out.push(Listed { id: shipped.id, name: decl.name.clone(), icon: decl.icon.clone(), declared, chosen, accounts });
+        }
+        out
+    }
+
+    /// Lists the add-ons' link sources as the settings have them now (EXT-448): does something only when the installed set or a setting
+    /// changed. `wake` asks for a frame.
+    ///
+    /// Gives the sources whose letter after `[[` newly is another one's, as (the source's name, the letter).
+    pub fn follow_link_searches(&mut self, addons: &Map<String, Value>, registry: &[Login], enabled: &[String], wake: impl Fn() + Clone + Send + Sync + 'static) -> Vec<(String, String)> {
+        let generation = self.installed_generation();
+        if self.link_searches.seen.as_ref().is_some_and(|s| s.is(generation, addons, registry, enabled)) {
+            return Vec::new();
+        }
+        let listed = self.link_search_addons(addons, registry, enabled);
+        self.link_searches.list(listed, wake);
+        self.link_searches.seen = Some(Seen { generation, addons: addons.clone(), logins: registry.to_vec(), enabled: enabled.to_vec() });
+        self.link_searches.new_clashes()
+    }
+
+    /// The frame's work of the searches: the answers are taken in and what is due is sent. `clock` is that of the pause and of what is kept,
+    /// `now` (Unix seconds) that of the limit of a request, and `link` gives the link of an add-on.
+    pub fn tick_link_searches(&mut self, clock: Instant, now: i64, link: impl Fn(&str) -> Arc<AddonLink>) -> SearchTick {
+        let mut tick = SearchTick::default();
+        if self.link_searches.sources.is_empty() {
+            return tick;
+        }
+        let mut searches = std::mem::take(&mut self.link_searches);
+        for (ask, result) in searches.asker.poll(now, |addon| self.negotiated_has(addon, feature::LINK_SOURCE)) {
+            tick.answered |= searches.answered(ask, result, clock);
+        }
+        for (addon, server) in &searches.sources {
+            let due = server.search().due(clock);
+            for (account, query) in due {
+                let ask = Ask::Search { addon: addon.clone(), account: account.id, query };
+                searches.asker.ask(link(addon), ask, &account.record, now);
+                tick.sent = true;
+            }
+            tick.wake_in = [tick.wake_in, server.search().wake_in(clock)].into_iter().flatten().min();
+        }
+        tick.waiting = searches.asker.waiting();
+        self.link_searches = searches;
+        tick
+    }
+
     /// Asks for the card of `key` at `now` (Unix seconds); `link` is the one of its add-on and `record` the settings of its account.
     pub fn ask_link_card(&mut self, link: Arc<AddonLink>, key: &Key, record: &AccountRecord, now: i64) {
-        self.link_asker.card(link, key, record, now);
+        self.link_asker.ask(link, Ask::Card(key.clone()), record, now);
     }
 
     /// The answers that arrived, each checked (EXT-432), and the requests given up at `now`. No wait.
@@ -55,7 +118,111 @@ impl AddonsApp {
         let mut asker = std::mem::take(&mut self.link_asker);
         let done = asker.poll(now, |addon| self.negotiated_has(addon, feature::LINK_SOURCE));
         self.link_asker = asker;
-        done
+        done.into_iter()
+            .filter_map(|(ask, result)| match ask {
+                Ask::Card(key) => Some((key, result.and_then(checked))),
+                Ask::Search { .. } => None,
+            })
+            .collect()
+    }
+}
+
+/// An add-on as the registry of link sources lists it.
+struct Listed {
+    id: String,
+    name: String,
+    icon: String,
+    declared: String,
+    chosen: Option<String>,
+    accounts: Vec<link_search::Account>,
+}
+
+/// What the sources were listed for.
+struct Seen {
+    generation: u64,
+    addons: Map<String, Value>,
+    logins: Vec<Login>,
+    enabled: Vec<String>,
+}
+
+impl Seen {
+    fn is(&self, generation: u64, addons: &Map<String, Value>, logins: &[Login], enabled: &[String]) -> bool {
+        self.generation == generation && self.addons == *addons && self.logins == logins && self.enabled == enabled
+    }
+}
+
+/// What a frame has to do after [`AddonsApp::tick_link_searches`].
+#[derive(Default)]
+pub struct SearchTick {
+    /// An answer changed what a list shows.
+    pub answered: bool,
+    /// A request was sent.
+    pub sent: bool,
+    /// An answer is waited for.
+    pub waiting: bool,
+    /// When the pause after the last key ends.
+    pub wake_in: Option<Duration>,
+}
+
+/// The add-ons' entries of the registry of link sources, with their searches. What they keep is in memory and goes with them.
+#[derive(Default)]
+pub struct Searches {
+    sources: Vec<(String, Arc<Server>)>,
+    asker: Asker,
+    seen: Option<Seen>,
+    /// The add-ons whose clash was said.
+    told: Vec<String>,
+}
+
+impl Searches {
+    /// Registers `listed` and takes back what is no longer among them. An add-on whose accounts are as before keeps what it has read; any
+    /// other starts empty.
+    fn list(&mut self, listed: Vec<Listed>, wake: impl Fn() + Clone + Send + Sync + 'static) {
+        for (id, _) in self.sources.iter().filter(|(id, _)| !listed.iter().any(|l| l.id == *id)) {
+            crate::link_prefix::unregister(id);
+            self.asker.forget_addon(id);
+        }
+        let mut sources = Vec::new();
+        for new in listed {
+            let kept = self.sources.iter().find(|(id, s)| *id == new.id && s.search().accounts() == new.accounts.as_slice());
+            let server = match kept {
+                Some((_, server)) => server.clone(),
+                None => {
+                    self.asker.forget_addon(&new.id);
+                    Arc::new(Server::new(&new.name, new.accounts, Box::new(wake.clone())))
+                }
+            };
+            let shown = crate::link_prefix::Shown { name: &new.name, icon: &new.icon };
+            crate::link_prefix::register(&new.id, shown, &new.declared, new.chosen.as_deref(), server.clone());
+            sources.push((new.id, server));
+        }
+        self.sources = sources;
+    }
+
+    /// The listed sources whose letter is another one's and was not said yet, as (name, letter); each is said once for as long as it is so.
+    fn new_clashes(&mut self) -> Vec<(String, String)> {
+        let entries = crate::link_prefix::entries();
+        let clashing: Vec<(String, String)> = crate::link_prefix::clashes().into_iter().filter(|(owner, prefix)| !prefix.is_empty() && self.sources.iter().any(|(id, _)| id == owner)).collect();
+        let new = clashing.iter().filter(|(owner, _)| !self.told.contains(owner));
+        let said = new.filter_map(|(owner, prefix)| Some((entries.iter().find(|e| e.owner == *owner)?.name.clone(), prefix.clone()))).collect();
+        self.told = clashing.into_iter().map(|(owner, _)| owner).collect();
+        said
+    }
+
+    /// Takes every entry back: the vault is another one.
+    pub fn clear(&mut self) {
+        self.list(Vec::new(), || {});
+        *self = Searches::default();
+    }
+
+    /// Hands an answer to its source; true when there is one for it.
+    fn answered(&mut self, ask: Ask, result: Result<Value, Why>, clock: Instant) -> bool {
+        let Ask::Search { addon, account, query } = ask else { return false };
+        let Some((_, server)) = self.sources.iter().find(|(id, _)| *id == addon) else { return false };
+        // (checked as a whole: an answer over its limits is a failure, EXT-431)
+        let answer = result.and_then(checked::<LinkSearchAnswer>).ok();
+        server.search().answered(&account, &query, answer.as_ref().map(|a| a.hits.as_slice()), clock);
+        true
     }
 }
 
@@ -63,12 +230,44 @@ impl AddonsApp {
 enum Step {
     /// The helper was told the account's settings; it is up and its features are known when this is answered.
     Told(Pending),
-    Card(Pending),
+    Asked(Pending),
+}
+
+/// What is asked of an add-on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Card(Key),
+    Search { addon: String, account: String, query: String },
+}
+
+impl Ask {
+    fn addon(&self) -> &str {
+        match self {
+            Ask::Card(key) => &key.addon,
+            Ask::Search { addon, .. } => addon,
+        }
+    }
+
+    fn account(&self) -> &str {
+        match self {
+            Ask::Card(key) => &key.account,
+            Ask::Search { account, .. } => account,
+        }
+    }
+
+    /// The request that follows the account's settings. (Strings and a number: it cannot fail to be written; a null would be refused.)
+    fn send(&self, link: &AddonLink) -> Pending {
+        let (method, params) = match self {
+            Ask::Card(key) => (LINK_CARD, serde_json::to_value(LinkCardParams { account: key.account.clone(), url: key.url.clone() })),
+            Ask::Search { account, query, .. } => (LINK_SEARCH, serde_json::to_value(LinkSearchParams { account: account.clone(), query: query.clone(), limit: crate::link_prefix::MAX_ROWS as u32 })),
+        };
+        ChatLink::request(link, method, params.unwrap_or(Value::Null))
+    }
 }
 
 /// A request that is on its way.
 struct Flight {
-    key: Key,
+    ask: Ask,
     link: Arc<AddonLink>,
     step: Step,
     /// When the first step began.
@@ -83,13 +282,13 @@ pub struct Asker {
 
 impl Asker {
     /// First tells the helper the settings of the account: an `invoke` with the action `account` and the record, as for the forge
-    /// (FRG-114). This also starts the helper. `link/card` goes out when it is answered.
-    fn card(&mut self, link: Arc<AddonLink>, key: &Key, record: &AccountRecord, now: i64) {
-        let params = InvokeParams { account: key.account.clone(), action: "account".into(), items: Vec::new(), params: Value::Null, record: Some(record.clone()) };
+    /// (FRG-114). This also starts the helper. The request of `ask` goes out when it is answered.
+    fn ask(&mut self, link: Arc<AddonLink>, ask: Ask, record: &AccountRecord, now: i64) {
+        let params = InvokeParams { account: ask.account().to_string(), action: "account".into(), items: Vec::new(), params: Value::Null, record: Some(record.clone()) };
         // (strings and settings: it cannot fail; a null would be refused by the helper)
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
         let step = Step::Told(ChatLink::request(link.as_ref(), methods::INVOKE, params));
-        self.flights.push(Flight { key: key.clone(), link, step, began: now });
+        self.flights.push(Flight { ask, link, step, began: now });
     }
 
     /// Whether an answer is waited for.
@@ -97,31 +296,31 @@ impl Asker {
         !self.flights.is_empty()
     }
 
-    /// Takes each request a step further and returns the ones that ended. `offers` says whether a running add-on listed
-    /// `link-source`: one that did not is never sent `link/card` (EXT-430). One that began [`GIVE_UP_SECS`] before `now` ends as failed
-    /// and its answer, should it still come, is dropped.
-    fn poll(&mut self, now: i64, offers: impl Fn(&str) -> bool) -> Vec<(Key, Result<LinkCardAnswer, Why>)> {
+    /// Takes each request a step further and returns the ones that ended, each with the answer as it came. `offers` says whether a running
+    /// add-on listed `link-source`: one that did not is never sent the request (EXT-430). One that began [`GIVE_UP_SECS`] before `now` ends
+    /// as failed and its answer, should it still come, is dropped.
+    fn poll(&mut self, now: i64, offers: impl Fn(&str) -> bool) -> Vec<(Ask, Result<Value, Why>)> {
         let mut done = Vec::new();
         let mut left = Vec::new();
         for mut flight in std::mem::take(&mut self.flights) {
             if now - flight.began >= GIVE_UP_SECS {
-                done.push((flight.key, Err(Why::Failed)));
+                done.push((flight.ask, Err(Why::Failed)));
                 continue;
             }
             // (a helper that does not know the action says so: nothing is lost)
             if matches!(&flight.step, Step::Told(p) if p.wait(Duration::ZERO).is_some()) {
-                if !offers(&flight.key.addon) {
-                    done.push((flight.key, Err(Why::Failed)));
+                if !offers(flight.ask.addon()) {
+                    done.push((flight.ask, Err(Why::Failed)));
                     continue;
                 }
-                flight.step = Step::Card(send_card(&flight.link, &flight.key));
+                flight.step = Step::Asked(flight.ask.send(&flight.link));
             }
             let answer = match &flight.step {
-                Step::Card(p) => p.wait(Duration::ZERO),
+                Step::Asked(p) => p.wait(Duration::ZERO),
                 Step::Told(_) => None,
             };
             match answer {
-                Some(result) => done.push((flight.key, checked(result.ok()))),
+                Some(result) => done.push((flight.ask, result.ok().ok_or(Why::Failed))),
                 None => left.push(flight),
             }
         }
@@ -131,19 +330,17 @@ impl Asker {
 
     /// The account is gone or changed: an answer for it is not waited for any more.
     pub fn forget(&mut self, addon: &str, account: &str) {
-        self.flights.retain(|f| f.key.addon != addon || f.key.account != account);
+        self.flights.retain(|f| f.ask.addon() != addon || f.ask.account() != account);
+    }
+
+    fn forget_addon(&mut self, addon: &str) {
+        self.flights.retain(|f| f.ask.addon() != addon);
     }
 }
 
-fn send_card(link: &AddonLink, key: &Key) -> Pending {
-    let params = serde_json::to_value(LinkCardParams { account: key.account.clone(), url: key.url.clone() }).unwrap_or(Value::Null);
-    ChatLink::request(link, LINK_CARD, params)
-}
-
-/// The answer of `link/card`: none came (the request failed), or one that is checked as a whole.
-fn checked(value: Option<Value>) -> Result<LinkCardAnswer, Why> {
-    let value = value.ok_or(Why::Failed)?;
-    let answer: LinkCardAnswer = serde_json::from_value(value).map_err(|_| Why::Refused)?;
+/// An answer, checked as a whole.
+fn checked<T: DeserializeOwned + Validate>(value: Value) -> Result<T, Why> {
+    let answer: T = serde_json::from_value(value).map_err(|_| Why::Refused)?;
     answer.validate().map_err(|_| Why::Refused)?;
     Ok(answer)
 }
@@ -165,19 +362,19 @@ mod tests {
         let key = cards.key_for("https://box.example.org/d/1/").expect("the address has a card");
         let mut asker = Asker::default();
         assert!(cards.open(&key, 1000));
-        asker.card(link.clone(), &key, &record, 1000);
+        asker.ask(link.clone(), Ask::Card(key.clone()), &record, 1000);
         assert!(asker.poll(1000, |_| true).is_empty());
         // the first step is answered and the card never is: the time of both counts together
         link.refuse("the first step is answered");
         assert!(asker.poll(1000 + GIVE_UP_SECS - 1, |_| true).is_empty());
         assert!(asker.waiting());
         let done = asker.poll(1000 + GIVE_UP_SECS, |_| true);
-        assert_eq!(done, vec![(key.clone(), Err(Why::Failed))]);
+        assert_eq!(done, vec![(Ask::Card(key.clone()), Err(Why::Failed))]);
         assert!(!asker.waiting(), "nothing is waited for afterwards");
         link.refuse("late");
         assert!(asker.poll(1000 + GIVE_UP_SECS, |_| true).is_empty(), "a late answer is dropped");
-        for (key, answer) in done {
-            cards.answered(&key, answer, 1000 + GIVE_UP_SECS);
+        for (_, answer) in done {
+            cards.answered(&key, answer.and_then(checked), 1000 + GIVE_UP_SECS);
         }
         assert!(cards.open(&key, 1001 + GIVE_UP_SECS), "asked again");
     }
@@ -188,8 +385,38 @@ mod tests {
         let link = Arc::new(AddonLink::new("mute"));
         let key = Key { addon: "mute".into(), account: "a1".into(), url: "https://box.example.org/d/1/".into() };
         let mut asker = Asker::default();
-        asker.card(link, &key, &AccountRecord::default(), 50);
-        assert_eq!(asker.poll(50 + GIVE_UP_SECS, |_| true), vec![(key, Err(Why::Failed))]);
+        asker.ask(link, Ask::Card(key.clone()), &AccountRecord::default(), 50);
+        assert_eq!(asker.poll(50 + GIVE_UP_SECS, |_| true), vec![(Ask::Card(key), Err(Why::Failed))]);
         assert!(!asker.waiting());
+    }
+
+    // spec: EXT-431
+    #[test]
+    fn ext_431_an_answer_over_the_limits_is_refused_whole() {
+        let hit = serde_json::json!({"title": "A", "url": "https://box.example.org/1/"});
+        let fits = serde_json::json!({"hits": vec![hit.clone(); 20]});
+        assert_eq!(checked::<LinkSearchAnswer>(fits).map(|a| a.hits.len()), Ok(20));
+        let over = serde_json::json!({"hits": vec![hit; 21]});
+        assert_eq!(checked::<LinkSearchAnswer>(over), Err(Why::Refused));
+    }
+
+    fn listed(id: &str, chosen: Option<&str>) -> Listed {
+        let account = link_search::Account { id: "a1".into(), name: "Work".into(), record: AccountRecord::default() };
+        Listed { id: id.into(), name: "Fixture".into(), icon: "server".into(), declared: "zqa".into(), chosen: chosen.map(str::to_string), accounts: vec![account] }
+    }
+
+    // spec: EXT-448
+    #[test]
+    fn ext_448_a_changed_letter_opens_and_the_old_one_does_not_and_a_gone_add_on_is_taken_back() {
+        let mut searches = Searches::default();
+        searches.list(vec![listed("ext448-letter", None)], || {});
+        let server = searches.sources[0].1.clone();
+        assert!(crate::link_prefix::context("zqa x").is_some());
+        searches.list(vec![listed("ext448-letter", Some("zqb"))], || {});
+        assert!(crate::link_prefix::context("zqa x").is_none());
+        assert_eq!(crate::link_prefix::context("zqb x").map(|f| f.owner), Some("ext448-letter".to_string()));
+        assert!(Arc::ptr_eq(&server, &searches.sources[0].1), "the same accounts keep what was read");
+        searches.clear();
+        assert!(crate::link_prefix::context("zqb x").is_none());
     }
 }

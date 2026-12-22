@@ -36,8 +36,10 @@ impl W {
     /// add-ons are kept for the whole run.
     fn new(addon: &str, made: Made) -> W {
         let tail = if made.source { "\n[link_source]\nname = \"Fixture\"\nicon = \"server\"\ncard_paths = [\"/dcim/devices/{id}/\"]\n" } else { "" };
-        let head = if made.source { "link_assist = \"fx\"" } else { "" };
-        let f = with_manifest(addon, addon, head, tail);
+        // (a letter after `[[` of its own, as the registry of link sources is one for the whole run)
+        let letter: String = addon.chars().filter(|c| *c != '-').rev().take(8).collect();
+        let head = if made.source { format!("link_assist = \"{letter}\"") } else { String::new() };
+        let f = with_manifest(addon, addon, &head, tail);
         if made.offers {
             f.script.features.lock().unwrap().push(shale_source_protocol::feature::LINK_SOURCE.to_string());
         }

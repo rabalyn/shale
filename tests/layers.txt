@@ -131,6 +131,7 @@ link_list shared
 link_prefix shared
 link_preview shared
 link_row shared
+link_search shared
 linkage shared
 lists shared
 logins base
