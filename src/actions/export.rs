@@ -133,6 +133,8 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         return Err(Failure::failed(format!("{} is not a folder or a note (.md)", from.display())));
     }
     let kind = if note { "note" } else { "folder" };
+    // (a folder through the LaTeX engine is no step of the folder export's flow)
+    let flow = (!note && engine != Engine::Latex).then(crate::pdf::book_export::folder_flow);
     let (bytes, warnings) = ctx.one_state(&root, || {
         if engine == Engine::Latex {
             let text = if note { Some(read_note(&from)?) } else { None };
@@ -148,11 +150,10 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             Ok((made.bytes, made.warnings))
         }
     })?;
-    // (a folder through the LaTeX engine is no step of the folder export's flow)
-    if note || engine == Engine::Latex {
-        crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
-    } else {
+    if flow.is_some() {
         crate::pdf::book_export::write_folder_file(&root, &file, &bytes, replace)?;
+    } else {
+        crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
     }
     if ctx.cancel.is_cancelled() {
         return Err(Failure::new(Exit::Interrupted, "interrupted"));
