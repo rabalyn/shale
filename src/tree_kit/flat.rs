@@ -1,7 +1,7 @@
 //! The visible rows of a tree, and the keyboard moves on them (EXT-122). Both are plain functions of the tree and of which branches are
 //! open, so a test needs no window.
 
-use super::model::{Child, Shape};
+use super::{Child, Shape};
 
 /// One visible row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

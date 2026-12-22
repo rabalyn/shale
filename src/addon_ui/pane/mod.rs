@@ -18,21 +18,15 @@ pub mod thread;
 use super::tree::draw::Choice;
 use crate::app::ShaleApp;
 use crate::registry::Key;
+use crate::tree_kit::{split, NARROW_BELOW};
 use crate::vault::{NoteIndex, Vault};
-use eframe::egui::{self, vec2, CornerRadius, Rect, Sense, Ui};
+#[cfg(test)]
+use eframe::egui::Rect;
+use eframe::egui::{self, Ui};
 use shale_source_protocol::NoteLayout;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thread::Thread;
-
-/// The least width of the tree.
-pub const MIN_TREE_W: f32 = 240.0;
-/// The least width of the pane.
-pub const MIN_PANE_W: f32 = 320.0;
-/// The width of the border between them, which is the handle that is dragged.
-pub const HANDLE_W: f32 = 8.0;
-/// A view narrower than this shows the tree or the pane, not both: the tree and the pane at their least width and the border between.
-pub const NARROW_BELOW: f32 = MIN_TREE_W + HANDLE_W + MIN_PANE_W;
 
 /// The thread of a note and what it was read from: the same note (the same `Arc` of the vault's index) is not read again.
 struct Cached {
@@ -64,13 +58,6 @@ pub struct PaneUi {
     /// Where the border between the tree and the pane was drawn in the last frame; none in a narrow view.
     #[cfg(test)]
     pub handle: Option<Rect>,
-}
-
-/// The width of the tree in a view `avail` wide: the width that was set (or about a third of the view), at least [`MIN_TREE_W`] and so
-/// that the pane keeps [`MIN_PANE_W`]. Only meant for a view that is not narrow.
-pub fn tree_width(avail: f32, wanted: Option<f32>) -> f32 {
-    let most = (avail - MIN_PANE_W - HANDLE_W).max(MIN_TREE_W);
-    wanted.unwrap_or((avail * 0.38).clamp(MIN_TREE_W, 420.0)).clamp(MIN_TREE_W, most)
 }
 
 /// What the pane reads of the window: the vault's index and the layout of the family the view stands for (none: the family is unknown).
@@ -121,93 +108,51 @@ pub struct Shown<'a> {
 /// (`addon_tree_width`). The caller hands over the pieces it draws from and keeps; nothing here takes the window (DEV-126).
 pub fn show_split(ui: &mut Ui, state: &mut PaneUi, saved_width: &mut Option<u32>, shown: Shown, tree: impl FnOnce(&mut Ui) -> Option<Choice>, pane: impl FnOnce(&mut Ui, &mut PaneUi, &draw::Place)) -> Option<Choice> {
     let Shown { source, key, open } = shown;
-    let (avail, height) = (ui.available_width(), ui.available_height());
+    let avail = ui.available_width();
     let thread = open.and_then(|rel| thread_for(state, source, rel));
     let gone = open.is_some() && thread.is_none();
     let word = key.name().to_string();
     let addon = crate::extension::app::page::name_of(key.addon());
+    let (mut tree, mut pane) = (Some(tree), Some(pane));
     if avail < NARROW_BELOW {
         return match (open, &thread) {
             (Some(rel), Some(thread)) if !state.tree_shown => {
-                pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
+                if let Some(draw_pane) = pane.take() {
+                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
+                }
                 None
             }
-            _ => tree(ui),
+            _ => tree.take().and_then(|draw_tree| draw_tree(ui)),
         };
     }
-    let wanted = state.dragging.or(saved_width.map(|w| w as f32));
-    let tree_w = tree_width(avail, wanted);
     let mut chosen = None;
-    let mut dragged: Option<(f32, bool)> = None;
-    #[cfg(test)]
-    let mut handle = None;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.allocate_ui_with_layout(vec2(tree_w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            chosen = tree(ui);
-        });
-        let (rect, resp) = ui.allocate_exact_size(vec2(HANDLE_W, height), Sense::drag());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        #[cfg(test)]
-        {
-            handle = Some(rect);
+    let mut dragging = state.dragging;
+    let _handle = split(ui, &mut dragging, saved_width, |ui, first| {
+        if first {
+            if let Some(draw_tree) = tree.take() {
+                chosen = draw_tree(ui);
+            }
+            return;
         }
-        let hot = resp.hovered() || resp.dragged();
-        let (line, colour) = if hot { (2.0, crate::theme::palette().accent) } else { (1.0, crate::theme::palette().border) };
-        ui.painter().rect_filled(Rect::from_center_size(rect.center(), vec2(line, rect.height())), CornerRadius::ZERO, colour);
-        if resp.dragged() {
-            dragged = Some((tree_w + resp.drag_delta().x, false));
-        } else if resp.drag_stopped() {
-            dragged = Some((tree_w, true));
-        }
-        let rest = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(rest, height), egui::Layout::top_down(egui::Align::Min), |ui| match (open, &thread) {
-            (Some(rel), Some(thread)) => pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false }),
+        match (open, &thread) {
+            (Some(rel), Some(thread)) => {
+                if let Some(draw_pane) = pane.take() {
+                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false });
+                }
+            }
             _ => {
                 let text = if gone { format!("This {word} is not there any more.") } else { format!("Choose a {word} to read it here.") };
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| crate::theme::hint(ui, text));
             }
-        });
+        }
     });
+    state.dragging = dragging;
     #[cfg(test)]
     {
-        state.handle = handle;
-    }
-    if let Some((w, done)) = dragged {
-        let w = tree_width(avail, Some(w));
-        if done {
-            state.dragging = None;
-            *saved_width = Some(w.round() as u32);
-        } else {
-            state.dragging = Some(w);
-        }
+        state.handle = Some(_handle);
     }
     chosen
 }
 
 #[cfg(test)]
 mod ui_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // spec: EXT-123
-    #[test]
-    fn ext_123_the_tree_is_given_its_width_and_the_pane_keeps_its_least_width() {
-        let wide = 1400.0;
-        assert_eq!(tree_width(wide, Some(300.0)), 300.0);
-        assert_eq!(tree_width(wide, Some(10.0)), MIN_TREE_W, "not narrower than the least width");
-        assert_eq!(tree_width(wide, Some(5000.0)), wide - MIN_PANE_W - HANDLE_W, "the pane keeps its least width");
-        let default = tree_width(wide, None);
-        assert!((MIN_TREE_W..=420.0).contains(&default));
-        // the least window that is not narrow has both at their least width, and nothing more
-        assert_eq!(tree_width(NARROW_BELOW, None), MIN_TREE_W);
-        assert_eq!(tree_width(NARROW_BELOW, Some(400.0)), MIN_TREE_W);
-        // a degenerate width never gives a width below the least or a NaN
-        for avail in [0.0, 1.0, 100.0, f32::MAX] {
-            let w = tree_width(avail, Some(f32::MAX));
-            assert!(w >= MIN_TREE_W && w.is_finite() || avail == f32::MAX, "{avail} -> {w}");
-        }
-    }
-}

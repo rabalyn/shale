@@ -227,6 +227,7 @@ thread feature
 time base
 today base
 trash shared
+tree_kit shared
 tree_rows shared
 typst_engine shell
 ui_text shared

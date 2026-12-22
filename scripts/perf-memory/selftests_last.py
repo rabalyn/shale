@@ -2,6 +2,7 @@
 
 Fakes only (no Shale, no container, no display, no clock): a fake `podman`, a folder of files for /proc and /sys, and stand-in functions for what starts a program.
 """
+import json
 import os
 import struct
 
@@ -20,17 +21,39 @@ def png(path, w, h):
         f.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h) + b"\x08\x02\x00\x00\x00")
 
 
-DUMP = 'script: "Notes" at 60,40\nscript: "Issues" at 70,30\nscript: "Memory forge (Forgejo)" at 1120,100\nscript: "Issues" at 1170,150\nscript: "Pull requests" at 1180,180\nscript: "Issues" at 1170,300\n'
+# The labels of a real start of Shale in script mode on the demo of the forge view (1360x840): `--view forge --keys 'waitfor:@Forges: browse|click:@Forges: browse|waitfor:@ada/docs|click:@ada/docs|waitfor:@Issues|dump'`,
+# cut to the tree, the header and the ribbon ("Forges" at 83,650 is a note of that vault).
+DUMP = """script: "git.home.example.test (Forgejo)" at 423,336
+script: "ada/notes-app" at 385,288
+script: "Commits" at 385,264
+script: "Actions" at 380,240
+script: "Pull requests" at 397,216
+script: "Issues" at 376,192
+script: "ada/docs" at 369,168
+script: "Favourites" at 357,144
+script: "Forges" at 401,57
+script: "Forges" at 339,21
+script: "Forges" at 83,650
+script: "Forges: browse the issues, pull requests, commits and CI run" at 22,640
+"""
+PLACES = [(22, 640), (369, 168), (376, 192)]
 
 
 # spec: DEV-214
 @test
-def the_issues_row_is_found_from_the_dump_of_a_script_start_and_refused_when_it_is_not_in_the_sidebar():
-    """issues_place: the first label \"Issues\" of the dump, right of the middle of the window; none, or one on the left, is refused with the reason; png_size reads a header"""
-    assert forgeview.issues_place(DUMP, (1360, 840)) == (1170, 150)  # the label at 70,30 is in the left half: not the sidebar of the run
-    for text, why in (("script: \"Notes\" at 60,40\n", "lists no label"), ('script: "Issues" at 90,60\n', "not in the sidebar"), ('script: "Issues" at 1170,900\n', "not in the sidebar")):
+def the_places_of_the_forge_click_are_found_from_the_dump_of_a_script_start_and_refused_when_they_are_not_in_the_tree():
+    """places: the Forges icon of the ribbon, the row of the first favourite and its "Issues" row, the last two in the left half of the window; a missing one, or one elsewhere, is refused with the reason; png_size reads a header"""
+    assert forgeview.places(DUMP, (1360, 840), "ada/docs") == PLACES
+    cases = (
+        (DUMP.replace("Forges: browse", "Elsewhere"), "no Forges icon"),
+        (DUMP.replace('"ada/docs"', '"ada/other"'), "no row of the repository ada/docs"),
+        (DUMP.replace('"Issues"', '"Other"'), 'no label "Issues"'),
+        (DUMP.replace("376,192", "976,192"), "not where it belongs"),
+        (DUMP.replace("376,192", "376,900"), "not where it belongs"),
+    )
+    for text, why in cases:
         try:
-            forgeview.issues_place(text, (1360, 840))
+            forgeview.places(text, (1360, 840), "ada/docs")
             raise AssertionError(why)
         except ValueError as e:
             assert why in str(e), str(e)
@@ -40,6 +63,23 @@ def the_issues_row_is_found_from_the_dump_of_a_script_start_and_refused_when_it_
         assert forgeview.png_size(os.path.join(tmp, "a.png")) == (1360, 840) and forgeview.png_size(os.path.join(tmp, "none.png")) is None
         write(tmp, "b.png", "not a png at all, not a png at all")
         assert forgeview.png_size(os.path.join(tmp, "b.png")) is None
+
+
+# spec: DEV-214
+@test
+def the_opened_rows_of_the_trees_are_forgotten_before_the_start_that_finds_them():
+    """forget_folds: `tree_folds` of the vault's state file goes (else a restart finds the repository open and its click closes it), the tabs stay; a missing or broken file is left alone"""
+    with Tmp() as tmp:
+        forgeview.forget_folds(tmp)
+        os.makedirs(os.path.join(tmp, ".shale"))
+        write(tmp, ".shale/state.json", '{"version": 2, "tabs": [{"view": "forge"}], "tree_folds": {"forge": ["x"]}}')
+        forgeview.forget_folds(tmp)
+        with open(os.path.join(tmp, ".shale", "state.json")) as f:
+            assert json.load(f) == {"version": 2, "tabs": [{"view": "forge"}]}
+        write(tmp, ".shale/state.json", "not json")
+        forgeview.forget_folds(tmp)
+        with open(os.path.join(tmp, ".shale", "state.json")) as f:
+            assert f.read() == "not json"
 
 
 class Proc:
@@ -62,6 +102,7 @@ class Fx:
 
 def locate_env(tmp, rc=0, dump=DUMP, size=(1360, 840)):
     acctrun, env = acct_env(tmp)
+    env.plan = {"repo": "ada/docs"}
     env.out = os.path.join(tmp, "out")
     os.makedirs(env.out)
     write(tmp, "ui.log", dump)
@@ -78,15 +119,15 @@ def locate_env(tmp, rc=0, dump=DUMP, size=(1360, 840)):
 # spec: DEV-214
 @test
 def the_forge_click_comes_from_an_unsampled_start_of_the_same_window_size_and_not_from_a_guess():
-    """locate: an unsampled script start with the window size of a normal start, `waitfor:@Issues|dump`, the settings kept; the picture must have the window's size (pixel ratio 1); a failed start or a missing row is a failure naming the reason; the container is taken away"""
+    """locate: an unsampled script start with the window size of a normal start, the two clicks that open the tree to the "Issues" row, `waitfor:@Issues|dump`, the settings kept; the picture must have the window's size (pixel ratio 1); a failed start or a missing row is a failure naming the reason; the container is taken away"""
     with Tmp() as tmp:
         env, launch, launched = locate_env(tmp)
-        assert forgeview.locate(env, True, launch, ["--env", "SHALE_KEEP_CONFIG=1"]) == (1170, 150)
+        assert forgeview.locate(env, True, launch, ["--env", "SHALE_KEEP_CONFIG=1"]) == PLACES
         first, args, sampled, extra = launched[0]
         assert first is True and sampled is False and extra == ["--env", "SHALE_KEEP_CONFIG=1"] and env.fence.stopped
-        assert args[args.index("--size") + 1] == "1360x840" == env.acct["window"] and "waitfor:@Issues|dump" in args[args.index("--keys") + 1] and args[args.index("--vault") + 1] == "/vault"
+        assert args[args.index("--size") + 1] == "1360x840" == env.acct["window"] and "click:@Forges: browse|waitfor:@ada/docs|click:@ada/docs|waitfor:@Issues|dump" in args[args.index("--keys") + 1] and args[args.index("--vault") + 1] == "/vault"
         assert args[:2] == ["--screenshot", "/out/locate.png"]
-    for kw, why in (({"rc": 4}, "exit code 4"), ({"rc": None}, "did not end in time"), ({"size": (2720, 1680)}, "pixel ratio"), ({"dump": 'script: "Notes" at 1,1\n'}, "no label")):
+    for kw, why in (({"rc": 4}, "exit code 4"), ({"rc": None}, "did not end in time"), ({"size": (2720, 1680)}, "pixel ratio"), ({"dump": 'script: "Notes" at 1,1\n'}, "no Forges icon")):
         with Tmp() as tmp:
             env, launch, _ = locate_env(tmp, **kw)
             env.acct["locate_timeout_s"] = -61  # no waiting for the process that does not end
@@ -115,7 +156,7 @@ def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_doe
         acctrun, env = acct_env(tmp)
         env.p = {**env.p, "kind": "forgejo"}
         env.expect = {"sign": "server-log", "count": 50, "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST, "project": "p", "service": "forgejo"}
-        env.win, env.forge_place = Win(), (70, 150)
+        env.win, env.forge_place = Win(), PLACES
         env.sampler = FakeSampler(lambda: None)
         seen = [0]
         asked = {1: [1], 2: [1, 2], 3: [1, 2, 3], 4: [1, 2, 3, 4]}
@@ -129,7 +170,7 @@ def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_doe
         syncwatch.log_seen = log_seen
         try:
             step = acctrun.forgeview.ForgeScroll(env, env.forge_place)
-            assert env.win.sent == [["1000 C 70 150"]]
+            assert env.win.sent == [["1000 C 22 640", "1500 C 369 168", "1500 C 376 192"]]
             acctrun.sync_loop(env, syncwatch.Watch(env.expect, 300, 0.1, proof_wait_s=300), step, 1.0)
         finally:
             syncwatch.log_seen = real
@@ -141,7 +182,7 @@ def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_doe
         d = env.rec["durations"]
         assert d["pages_seen"] == 4 and d["last_page"] == 4 and d["requests_seen"] == 5
         env.acct["forge_rounds"] = 2  # forge_rounds ends the scrolling too
-        s2 = acctrun.forgeview.ForgeScroll(env, (1, 1))
+        s2 = acctrun.forgeview.ForgeScroll(env, PLACES)
         for i in range(5):
             s2.round(None, [1, 2, 3, 4][: i + 1])
         assert s2.finished and len([x for x in env.win.sent if len(x) == 2]) == len(wheels) + 2
@@ -374,7 +415,7 @@ def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_
         pl = accounts.plan_joint(ALL6, copies, p, {"post_index_keep": 10000}, tmp, extra_addons=["xwiki", "dokuwiki", "typst", "latex"], root=tmp, token_of=lambda n: "fj-secret")
         cfg = tomllib.loads(pl["config"])
         assert cfg["enabled_addons"] == ["caldav", "dokuwiki", "forge", "latex", "matrix", "typst", "xwiki", "zammad"], cfg["enabled_addons"]
-        assert [a["id"] for a in cfg["mail_accounts"]] == ["mem-mail"] and cfg["social_accounts"][0]["id"].startswith("mastodon:anna") and cfg["sidebars"]["right"] == [{"icons": ["forge"], "active": "forge", "weight": 0}]
+        assert [a["id"] for a in cfg["mail_accounts"]] == ["mem-mail"] and cfg["social_accounts"][0]["id"].startswith("mastodon:anna") and "sidebars" not in cfg and pl["repo"] == "shale/mem-repo-00"
         assert cfg["addons"]["forge"]["accounts"][0]["id"] == "mem-forge" and cfg["addons"]["zammad"]["accounts"][0]["id"] == "mem-zammad" and cfg["addons"]["caldav"]["accounts"][0]["id"] == "mem-cal"
         assert len(pl["secrets"]) == 4 and all(x in "\n".join(pl["secrets"]) for x in ("fj-secret", "agt-secret", "shale-test-pw")) and "agt-secret" not in pl["config"]
         assert [e for e in pl["env"] if e.startswith(("SSL_CERT_FILE", "FAKE_SECRET"))] == ["SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"]
@@ -485,7 +526,7 @@ def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_fo
     with Tmp() as tmp:
         acctrun, env = acct_env(tmp)
         env.plan = {"parts": {"mastodon": {"sign": "posts-index", "count": 100}, "mail": {"sign": "mail-index", "count": 9}, "forgejo": {"sign": "server-log", "count": 50}}, "feeds": []}
-        env.win, env.forge_place, env.t_sync0 = Win(), (1170, 150), 0.0
+        env.win, env.forge_place, env.t_sync0 = Win(), PLACES, 0.0
         env.sampler = FakeSampler(lambda: None)
         env.expect = env.plan["parts"]["mastodon"]
         mastodon_done, pages_asked = [False], [[]]
@@ -517,7 +558,7 @@ def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_fo
             acctrun.observe = real
         a = env.acct
         wheels = [x for x in env.win.sent if len(x) == 2]
-        click = [i for i, x in enumerate(env.win.sent) if x == ["1000 C 1170 150"]]
+        click = [i for i, x in enumerate(env.win.sent) if x[0] == "1000 C 22 640"]
         assert len(click) == 1 and watches["forgejo"].armed is not None and watches["mail"].armed is None
         assert all(w == [f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[: click[0]]), "the feed is scrolled with its pointer before the click"
         assert all(w == [f"0 M {a['forge_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[click[0] :]) and len(wheels) > click[0]
@@ -962,7 +1003,7 @@ def the_joint_work_signs_in_first_finds_the_click_then_starts_sampled_and_ends_b
     saved = {n: getattr(jointrun, n) for n in ("prepare", "sync_phase", "idle", "run_book", "start_cap")} | {"cli_signin": jointrun.acctrun.cli_signin, "launch": jointrun.acctrun.launch, "locate": jointrun.forgeview.locate, "settle": runone.settle}
     jointrun.prepare = lambda e: steps.append("prepare")
     jointrun.acctrun.cli_signin = lambda e: steps.append("signin")
-    jointrun.forgeview.locate = lambda e, first, launch, extra: steps.append(f"locate first={first}") or (1170, 150)
+    jointrun.forgeview.locate = lambda e, first, launch, extra: steps.append(f"locate first={first}") or PLACES
     jointrun.acctrun.launch = lambda e, first, args, sampled=True, extra=(): steps.append(f"launch first={first} extra={list(extra)}")
     jointrun.start_cap = lambda e: steps.append("start_cap")
     jointrun.sync_phase = lambda e, restart, names: steps.append(f"sync restart={restart} {names[0]}") or 7.0

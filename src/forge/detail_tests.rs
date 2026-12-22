@@ -164,7 +164,7 @@ fn assert_split_layout(h: &H) -> egui::Rect {
     pane
 }
 
-fn drag_split(h: &mut H, dx: f32) {
+pub(super) fn drag_split(h: &mut H, dx: f32) {
     let pane = h.rect("forge:detail-pane").unwrap();
     let from = egui::pos2(pane.left() + 2.0, pane.center().y);
     let to = egui::pos2(pane.left() + dx, pane.center().y);

@@ -176,7 +176,7 @@ fn ext_123_a_narrow_window_shows_the_tree_or_the_pane_with_a_back_button_and_a_w
 // spec: EXT-123
 #[test]
 fn ext_123_the_width_of_the_tree_is_dragged_kept_and_never_leaves_the_pane_less_than_its_least_width() {
-    use crate::addon_ui::pane::{MIN_PANE_W, MIN_TREE_W};
+    use crate::tree_kit::{MIN_PANE_W, MIN_TREE_W};
     let _now = pin();
     let mut w = pane_window("panedrag", "uipanefour", &[]);
     w.click("Paper jam");

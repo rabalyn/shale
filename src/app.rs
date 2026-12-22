@@ -392,12 +392,12 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
-// built for the tests until step 2 of #1568 calls it
-#[cfg(test)]
 mod forge_favourite;
 mod forge_palette;
 #[cfg(test)]
 mod forge_tests;
+#[cfg(test)]
+mod forge_view_tests;
 mod idle;
 pub(crate) mod new_note_kept;
 mod open_program;
