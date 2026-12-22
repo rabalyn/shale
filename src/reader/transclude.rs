@@ -31,7 +31,7 @@ fn blocked(host: &Path, note: &Path) -> Option<&'static str> {
 fn placeholder(ui: &mut Ui, text: &str) {
     egui::Frame::new().fill(theme::palette().bg_secondary).stroke(Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(8)).inner_margin(8).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(egui::RichText::new(text).color(theme::palette().link_missing));
+        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(text).color(theme::palette().link_missing)));
     });
     ui.add_space(6.0);
 }
@@ -63,7 +63,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
         ui.set_width(ui.available_width());
         let name = vault.file(&rel).map(|f| f.display_name()).unwrap_or_default();
         let caption = format!("{name}{}", part.map(|p| format!(" › {}", p.trim())).unwrap_or_default());
-        let source = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link)));
+        let source = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link)));
         if source.on_hover_text("Open the source note").clicked() {
             *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
         }

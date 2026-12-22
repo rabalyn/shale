@@ -761,6 +761,13 @@ pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32,
 /// Paint a laid-out table with its top left corner at `origin`: a filled header, lines between
 /// all cells, the text clipped to its cell.
 pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
+    paint_with(painter, origin, laid, |painter, anchor, cell, _| {
+        painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+    });
+}
+
+/// [`paint`] with the text of each cell painted by `text` (the painter is clipped to the cell).
+pub(crate) fn paint_with(painter: &egui::Painter, origin: Pos2, laid: &Laid, mut text: impl FnMut(&egui::Painter, Pos2, &LaidCell, (usize, usize))) {
     let size = laid.size();
     let line = Stroke::new(1.0, theme::palette().faint.gamma_multiply(0.6));
     let head = Rect::from_min_size(origin, Vec2::new(size.x, laid.heights[0]));
@@ -772,7 +779,7 @@ pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
             let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(laid.widths[c], laid.heights[r]));
             let cell_painter = painter.with_clip_rect(rect);
             let anchor = laid.anchor(origin, r, c);
-            cell_painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+            text(&cell_painter, anchor, cell, (r, c));
             // the formulas and the pictures of the cell, in the room their hidden text has (EDIT-048, EDIT-114)
             for m in &cell.maths {
                 if let Ok(f) = &m.formula {

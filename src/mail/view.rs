@@ -56,8 +56,8 @@ const PANES_MIN_W: f32 = FOLDERS_MIN_W + LIST_MIN_W + DETAIL_MIN_W;
 fn head_line(ui: &mut Ui, label: &str, text: &str) {
     if !text.trim().is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(muted(format!("{label}:")));
-            ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).selectable(true));
+            crate::text_select::label(ui, egui::Label::new(muted(format!("{label}:"))));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(theme::palette().text)));
         });
     }
 }
@@ -70,17 +70,17 @@ fn people_line(ui: &mut Ui, label: &str, text: &str) {
         return head_line(ui, label, text);
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(muted(format!("{label}:")));
+        crate::text_select::label(ui, egui::Label::new(muted(format!("{label}:"))));
         for (n, a) in list.iter().enumerate() {
             if n > 0 {
-                ui.label(muted(",".to_string()));
+                crate::text_select::label(ui, egui::Label::new(muted(",".to_string())));
             }
             if let Some(s) = views::surface(&a.colour) {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                 paint::dot(ui.painter(), r.center(), 4.0, s);
             }
             let colour = views::text(&a.colour).unwrap_or(theme::palette().text);
-            ui.add(egui::Label::new(RichText::new(&a.shown).color(colour)).selectable(true));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(&a.shown).color(colour)));
         }
     });
 }
@@ -914,14 +914,14 @@ impl MailView {
             }
             Some(LocalView::Drafts(_)) => {
                 ui.add_space(30.0);
-                ui.label(muted("Open a draft to go on writing it. Drafts are saved by themselves while you write."));
+                crate::text_select::label(ui, egui::Label::new(muted("Open a draft to go on writing it. Drafts are saved by themselves while you write.")));
                 return;
             }
             None => {}
         }
         let Some(open) = self.open.as_ref() else {
             ui.add_space(30.0);
-            ui.label(muted("Select a message to read it (Enter opens the one under the cursor)."));
+            crate::text_select::label(ui, egui::Label::new(muted("Select a message to read it (Enter opens the one under the cursor).")));
             return;
         };
         let msg = open.msg.clone();
@@ -941,169 +941,166 @@ impl MailView {
         // the audio attachments are played from private temp copies; nothing plays by itself (MAIL-240)
         let audio = self.att_audio_files();
         let scroll = std::mem::take(&mut self.read_scroll);
+        // the open message is one thing that Select all and the menu are about (TXT-011)
+        let region = egui::Id::unique(("mail-text", &msg.account, &msg.folder, msg.uid));
         let read = egui::ScrollArea::vertical().id_salt("mail-read").auto_shrink([false, false]).show(ui, |ui| {
-            if scroll != 0.0 {
-                ui.scroll_with_delta(Vec2::new(0.0, -scroll));
-            }
-            ui.label(RichText::new(if msg.subject.trim().is_empty() { "(no subject)" } else { msg.subject.as_str() }).size(crate::fonts::px(19.0)).color(theme::palette().text_strong));
-            ui.add_space(4.0);
-            let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
-                Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
-                _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
-            };
-            people_line(ui, "From", &from);
-            people_line(ui, "To", &to);
-            people_line(ui, "Cc", &cc);
-            head_line(ui, "Date", &date);
-            head_line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                let can = msg.state == STATE_FULL;
-                let r = ui.add_enabled(can || !self.marked.is_empty(), egui::Button::new(self.mnemonic(ui, "Import to vault", KeyAction::MAIL_BTN_IMPORT)));
-                rec(rects, "mail:import", &r);
-                let r = if can {
-                    r.on_hover_text(self.tip("Make a note of this mail (or of the marked ones) in the Import dialog; nothing is written until you press Import there", KeyAction::MAIL_IMPORT))
-                } else {
-                    r.on_disabled_hover_text("Load the message first: it was not downloaded")
-                };
-                if r.clicked() {
-                    import = true;
+            crate::text_select::region(ui, region, |ui| {
+                if scroll != 0.0 {
+                    ui.scroll_with_delta(Vec2::new(0.0, -scroll));
                 }
-                if ui.button(self.mnemonic(ui, "Close", KeyAction::MAIL_BTN_CLOSE)).clicked() {
-                    close = true;
-                }
-                // answering needs the message text (MAIL-126)
-                let ready = msg.state == STATE_FULL;
-                for (key, label, kind, tip, a) in [
-                    ("mail:reply", "Reply", Kind::Reply, self.tip("Answer the sender", KeyAction::MAIL_REPLY), KeyAction::MAIL_BTN_REPLY),
-                    ("mail:reply-all", "Reply all", Kind::ReplyAll, self.tip("Answer everyone", KeyAction::MAIL_REPLY_ALL), KeyAction::MAIL_BTN_REPLY_ALL),
-                    ("mail:forward", "Forward", Kind::Forward, self.tip("Forward with the attachments", KeyAction::MAIL_FORWARD), KeyAction::MAIL_BTN_FORWARD),
-                ] {
-                    let r = ui.add_enabled(ready, egui::Button::new(self.mnemonic(ui, label, a)));
-                    rec(rects, key, &r);
-                    let r = if ready { r.on_hover_text(tip.as_str()) } else { r.on_disabled_hover_text("Load the message first") };
-                    if r.clicked() {
-                        answer = Some(kind);
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                let n = if self.marked.is_empty() { String::new() } else { format!(" {}", self.marked.len()) };
-                let live = !msg.gone_on_server;
-                let why = "This mail is gone from the server";
-                for (key, label, a, tip, btn) in [
-                    ("mail:read-toggle", if all_read { format!("Mark{n} unread") } else { format!("Mark{n} read") }, Act::Read, self.tip("Mark as read or unread on the server", KeyAction::MAIL_READ), KeyAction::MAIL_BTN_READ),
-                    ("mail:flag-toggle", if all_flagged { format!("Unflag{n}") } else { format!("Flag{n}") }, Act::Flag, self.tip("Set or clear the flag on the server", KeyAction::MAIL_FLAG), KeyAction::MAIL_BTN_FLAG),
-                    ("mail:move", format!("Move{n}…"), Act::Move, self.tip("Move to another folder: type to find it", KeyAction::MAIL_MOVE), KeyAction::MAIL_BTN_MOVE),
-                    (
-                        "mail:delete",
-                        if all_trash { format!("Delete{n} forever…") } else { format!("Delete{n}") },
-                        Act::Delete,
-                        self.tip(if all_trash { "Remove from Trash for good, after you confirm" } else { "Move to Trash" }, KeyAction::MAIL_DELETE),
-                        KeyAction::MAIL_BTN_DELETE,
-                    ),
-                ] {
-                    let r = ui.add_enabled(live, egui::Button::new(self.mnemonic(ui, &label, btn)));
-                    rec(rects, key, &r);
-                    let r = if live { r.on_hover_text(tip.as_str()) } else { r.on_disabled_hover_text(why) };
-                    if r.clicked() {
-                        act = Some(a);
-                    }
-                }
-                if msg.is_flagged() {
-                    ui.label(RichText::new("Flagged").size(crate::fonts::px(12.0)).color(theme::palette().link_missing));
-                }
-                if let Some(k) = &msg.pending {
-                    ui.label(muted(format!("{} waiting for the server", pending_word(k).trim_end_matches('…'))).size(crate::fonts::px(12.0)));
-                }
-            });
-            if msg.gone_on_server {
+                crate::text_select::label(ui, egui::Label::new(RichText::new(if msg.subject.trim().is_empty() { "(no subject)" } else { msg.subject.as_str() }).size(crate::fonts::px(19.0)).color(theme::palette().text_strong)));
                 ui.add_space(4.0);
-                ui.label(RichText::new("This mail was deleted on the server. This is the copy Shale kept.").color(theme::palette().link_missing).size(crate::fonts::px(12.5)));
-                let n = if self.marked.is_empty() { String::new() } else { format!(" {}", self.marked.len()) };
-                let r = ui.add_enabled(crate::mail::ops::local_deletable(&msg) || !self.marked.is_empty(), egui::Button::new(format!("Delete{n} local copy…")));
-                rec(rects, "mail:delete-local", &r);
-                if r.on_hover_text(self.tip("Remove this copy from Shale after you confirm; the server and notes imported from it are not touched", KeyAction::MAIL_DELETE_LOCAL)).clicked() {
-                    act = Some(Act::DeleteLocal);
-                }
-            }
-            ui.separator();
-            match &self.open.as_ref().map(|o| &o.body) {
-                Some(Body::Loading) => {
-                    ui.label(muted("Reading the message…"));
-                }
-                Some(Body::Fetching) => {
-                    ui.label(muted("Downloading the message from the server…"));
-                }
-                Some(Body::Failed(e)) => {
-                    ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
-                    if e.contains(NO_PASSWORD) {
-                        ui.label(muted("Type the password above, or save one in the account settings."));
-                    } else if crate::mail::oauth::needs_sign_in(e) {
-                        ui.label(muted("Open the account settings and sign in again."));
-                    }
-                }
-                Some(Body::NeedsDownload) | Some(Body::TooLarge) => {
-                    let why = if matches!(self.open.as_ref().map(|o| &o.body), Some(Body::TooLarge)) {
-                        format!("This message is {} and over the limit of {}, so it was not downloaded with the others.", size_text(msg.size), size_text(self.opts.limits.max_message))
+                let (from, to, cc, date) = match &self.open.as_ref().map(|o| &o.body) {
+                    Some(Body::Ready(l)) if !l.mail.from.is_empty() || !l.mail.to.is_empty() => (l.mail.from.clone(), l.mail.to.clone(), l.mail.cc.clone(), l.mail.date.map(crate::time::full_date).unwrap_or_else(|| l.mail.date_raw.clone())),
+                    _ => (msg.from.clone(), msg.to.clone(), msg.cc.clone(), msg.date.map(crate::time::full_date).unwrap_or_default()),
+                };
+                people_line(ui, "From", &from);
+                people_line(ui, "To", &to);
+                people_line(ui, "Cc", &cc);
+                head_line(ui, "Date", &date);
+                head_line(ui, "Folder", &format!("{} ({})", folder_label_of(&msg.folder), cfg.mail_accounts.iter().find(|a| a.id == msg.account).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| msg.account.clone())));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    let can = msg.state == STATE_FULL;
+                    let r = ui.add_enabled(can || !self.marked.is_empty(), egui::Button::new(self.mnemonic(ui, "Import to vault", KeyAction::MAIL_BTN_IMPORT)));
+                    rec(rects, "mail:import", &r);
+                    let r = if can {
+                        r.on_hover_text(self.tip("Make a note of this mail (or of the marked ones) in the Import dialog; nothing is written until you press Import there", KeyAction::MAIL_IMPORT))
                     } else {
-                        "Only the headers of this message are here: mail in Trash and Junk is not synced, a message is downloaded when you open it.".to_string()
+                        r.on_disabled_hover_text("Load the message first: it was not downloaded")
                     };
-                    ui.label(muted(why));
-                    ui.add_space(6.0);
-                    let r = ui.button("Load this message");
-                    rec(rects, "mail:load", &r);
-                    if r.on_hover_text(self.tip("Download this message from the server", KeyAction::MAIL_LOAD)).clicked() {
-                        load = true;
+                    if r.clicked() {
+                        import = true;
                     }
-                }
-                Some(Body::Ready(l)) => {
-                    let l = l.clone();
-                    security_strip(ui, &l.security, rects, &mut strip);
-                    if !l.mail.attachments.is_empty() {
-                        ui.label(muted(format!("{} attachment{}", l.mail.attachments.len(), if l.mail.attachments.len() == 1 { "" } else { "s" })).size(crate::fonts::px(12.5)));
-                        for (i, a) in l.mail.attachments.iter().enumerate() {
-                            ui.horizontal_wrapped(|ui| {
-                                // the attachment the keys o and Shift+O work on (MAIL-065)
-                                // the name as the system reads it: no invisible or direction-changing characters (SEC-034)
-                                let visible = crate::opener::clean_name(&a.name);
-                                let name = if visible.is_empty() { "(unnamed)" } else { visible.as_str() };
-                                if i == sel_att {
-                                    ui.label(RichText::new(format!("▸ {name}")).color(theme::palette().accent).strong());
-                                } else {
-                                    ui.label(RichText::new(name).color(theme::palette().text));
-                                }
-                                ui.label(muted(size_text(a.data.len() as u64)).size(crate::fonts::px(12.0)));
-                                let o = ui.small_button("Open");
-                                rec(rects, format!("mail:att-open:{i}"), &o);
-                                if o.on_hover_text(self.tip("Open a temporary copy with the default program", KeyAction::MAIL_ATT_OPEN)).clicked() {
-                                    open_att = Some(i);
-                                }
-                                let s = ui.small_button("Save to vault");
-                                rec(rects, format!("mail:att-save:{i}"), &s);
-                                if s.on_hover_text(self.tip("Save the attachment into the vault", KeyAction::MAIL_ATT_SAVE)).clicked() {
-                                    save_att = Some(i);
-                                }
-                            });
-                            // a sound gets the player of the notes (MEDIA-001), under its row (MAIL-240)
-                            if let Some(Some(file)) = audio.get(i) {
-                                let card = crate::media::widget::show(ui, &self.media, file, file, None);
-                                rec(rects, format!("mail:att-player:{i}"), &card);
-                            }
+                    if ui.button(self.mnemonic(ui, "Close", KeyAction::MAIL_BTN_CLOSE)).clicked() {
+                        close = true;
+                    }
+                    // answering needs the message text (MAIL-126)
+                    let ready = msg.state == STATE_FULL;
+                    for (key, label, kind, tip, a) in [
+                        ("mail:reply", "Reply", Kind::Reply, self.tip("Answer the sender", KeyAction::MAIL_REPLY), KeyAction::MAIL_BTN_REPLY),
+                        ("mail:reply-all", "Reply all", Kind::ReplyAll, self.tip("Answer everyone", KeyAction::MAIL_REPLY_ALL), KeyAction::MAIL_BTN_REPLY_ALL),
+                        ("mail:forward", "Forward", Kind::Forward, self.tip("Forward with the attachments", KeyAction::MAIL_FORWARD), KeyAction::MAIL_BTN_FORWARD),
+                    ] {
+                        let r = ui.add_enabled(ready, egui::Button::new(self.mnemonic(ui, label, a)));
+                        rec(rects, key, &r);
+                        let r = if ready { r.on_hover_text(tip.as_str()) } else { r.on_disabled_hover_text("Load the message first") };
+                        if r.clicked() {
+                            answer = Some(kind);
                         }
-                        ui.separator();
                     }
-                    ui.add(egui::Label::new(RichText::new(l.shown.as_str()).color(theme::palette().text)).selectable(true));
-                    if l.cut {
-                        ui.add_space(6.0);
-                        ui.label(muted("The text is very long and is cut here. Import the mail to get all of it."));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let n = if self.marked.is_empty() { String::new() } else { format!(" {}", self.marked.len()) };
+                    let live = !msg.gone_on_server;
+                    let why = "This mail is gone from the server";
+                    for (key, label, a, tip, btn) in [
+                        ("mail:read-toggle", if all_read { format!("Mark{n} unread") } else { format!("Mark{n} read") }, Act::Read, self.tip("Mark as read or unread on the server", KeyAction::MAIL_READ), KeyAction::MAIL_BTN_READ),
+                        ("mail:flag-toggle", if all_flagged { format!("Unflag{n}") } else { format!("Flag{n}") }, Act::Flag, self.tip("Set or clear the flag on the server", KeyAction::MAIL_FLAG), KeyAction::MAIL_BTN_FLAG),
+                        ("mail:move", format!("Move{n}…"), Act::Move, self.tip("Move to another folder: type to find it", KeyAction::MAIL_MOVE), KeyAction::MAIL_BTN_MOVE),
+                        (
+                            "mail:delete",
+                            if all_trash { format!("Delete{n} forever…") } else { format!("Delete{n}") },
+                            Act::Delete,
+                            self.tip(if all_trash { "Remove from Trash for good, after you confirm" } else { "Move to Trash" }, KeyAction::MAIL_DELETE),
+                            KeyAction::MAIL_BTN_DELETE,
+                        ),
+                    ] {
+                        let r = ui.add_enabled(live, egui::Button::new(self.mnemonic(ui, &label, btn)));
+                        rec(rects, key, &r);
+                        let r = if live { r.on_hover_text(tip.as_str()) } else { r.on_disabled_hover_text(why) };
+                        if r.clicked() {
+                            act = Some(a);
+                        }
                     }
-                    if !l.mail.attachments.is_empty() || l.shown.trim().is_empty() {
-                        // nothing more
+                    if msg.is_flagged() {
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("Flagged").size(crate::fonts::px(12.0)).color(theme::palette().link_missing)));
+                    }
+                    if let Some(k) = &msg.pending {
+                        crate::text_select::label(ui, egui::Label::new(muted(format!("{} waiting for the server", pending_word(k).trim_end_matches('…'))).size(crate::fonts::px(12.0))));
+                    }
+                });
+                if msg.gone_on_server {
+                    ui.add_space(4.0);
+                    crate::text_select::label(ui, egui::Label::new(RichText::new("This mail was deleted on the server. This is the copy Shale kept.").color(theme::palette().link_missing).size(crate::fonts::px(12.5))));
+                    let n = if self.marked.is_empty() { String::new() } else { format!(" {}", self.marked.len()) };
+                    let r = ui.add_enabled(crate::mail::ops::local_deletable(&msg) || !self.marked.is_empty(), egui::Button::new(format!("Delete{n} local copy…")));
+                    rec(rects, "mail:delete-local", &r);
+                    if r.on_hover_text(self.tip("Remove this copy from Shale after you confirm; the server and notes imported from it are not touched", KeyAction::MAIL_DELETE_LOCAL)).clicked() {
+                        act = Some(Act::DeleteLocal);
                     }
                 }
-                None => {}
-            }
+                ui.separator();
+                match &self.open.as_ref().map(|o| &o.body) {
+                    Some(Body::Loading) => {
+                        crate::text_select::label(ui, egui::Label::new(muted("Reading the message…")));
+                    }
+                    Some(Body::Fetching) => {
+                        crate::text_select::label(ui, egui::Label::new(muted("Downloading the message from the server…")));
+                    }
+                    Some(Body::Failed(e)) => {
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(e.as_str()).color(theme::palette().link_missing)));
+                        if e.contains(NO_PASSWORD) {
+                            crate::text_select::label(ui, egui::Label::new(muted("Type the password above, or save one in the account settings.")));
+                        } else if crate::mail::oauth::needs_sign_in(e) {
+                            crate::text_select::label(ui, egui::Label::new(muted("Open the account settings and sign in again.")));
+                        }
+                    }
+                    Some(Body::NeedsDownload) | Some(Body::TooLarge) => {
+                        let why = if matches!(self.open.as_ref().map(|o| &o.body), Some(Body::TooLarge)) {
+                            format!("This message is {} and over the limit of {}, so it was not downloaded with the others.", size_text(msg.size), size_text(self.opts.limits.max_message))
+                        } else {
+                            "Only the headers of this message are here: mail in Trash and Junk is not synced, a message is downloaded when you open it.".to_string()
+                        };
+                        crate::text_select::label(ui, egui::Label::new(muted(why)));
+                        ui.add_space(6.0);
+                        let r = ui.button("Load this message");
+                        rec(rects, "mail:load", &r);
+                        if r.on_hover_text(self.tip("Download this message from the server", KeyAction::MAIL_LOAD)).clicked() {
+                            load = true;
+                        }
+                    }
+                    Some(Body::Ready(l)) => {
+                        let l = l.clone();
+                        security_strip(ui, &l.security, rects, &mut strip);
+                        if !l.mail.attachments.is_empty() {
+                            crate::text_select::label(ui, egui::Label::new(muted(format!("{} attachment{}", l.mail.attachments.len(), if l.mail.attachments.len() == 1 { "" } else { "s" })).size(crate::fonts::px(12.5))));
+                            for (i, a) in l.mail.attachments.iter().enumerate() {
+                                ui.horizontal_wrapped(|ui| {
+                                    // the attachment the keys o and Shift+O work on (MAIL-065)
+                                    // the name as the system reads it: no invisible or direction-changing characters (SEC-034)
+                                    let visible = crate::opener::clean_name(&a.name);
+                                    let name = if visible.is_empty() { "(unnamed)" } else { visible.as_str() };
+                                    if i == sel_att {
+                                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("▸ {name}")).color(theme::palette().accent).strong()));
+                                    } else {
+                                        crate::text_select::label(ui, egui::Label::new(RichText::new(name).color(theme::palette().text)));
+                                    }
+                                    crate::text_select::label(ui, egui::Label::new(muted(size_text(a.data.len() as u64)).size(crate::fonts::px(12.0))));
+                                    let o = ui.small_button("Open");
+                                    rec(rects, format!("mail:att-open:{i}"), &o);
+                                    if o.on_hover_text(self.tip("Open a temporary copy with the default program", KeyAction::MAIL_ATT_OPEN)).clicked() {
+                                        open_att = Some(i);
+                                    }
+                                    let s = ui.small_button("Save to vault");
+                                    rec(rects, format!("mail:att-save:{i}"), &s);
+                                    if s.on_hover_text(self.tip("Save the attachment into the vault", KeyAction::MAIL_ATT_SAVE)).clicked() {
+                                        save_att = Some(i);
+                                    }
+                                });
+                                // a sound gets the player of the notes (MEDIA-001), under its row (MAIL-240)
+                                if let Some(Some(file)) = audio.get(i) {
+                                    let card = crate::media::widget::show(ui, &self.media, file, file, None);
+                                    rec(rects, format!("mail:att-player:{i}"), &card);
+                                }
+                            }
+                            ui.separator();
+                        }
+                        body_text(ui, &l.shown, l.cut);
+                    }
+                    None => {}
+                }
+            })
         });
         self.read_offset = read.state.clamped_offset().y;
         if std::mem::take(&mut self.att_open) {
@@ -1468,6 +1465,15 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
     resp
 }
 
+/// The text of the open message, and the note below a very long one.
+fn body_text(ui: &mut Ui, shown: &str, cut: bool) {
+    crate::text_select::label(ui, egui::Label::new(RichText::new(shown).color(theme::palette().text)));
+    if cut {
+        ui.add_space(6.0);
+        crate::text_select::label(ui, egui::Label::new(muted("The text is very long and is cut here. Import the mail to get all of it.")));
+    }
+}
+
 fn security_strip(ui: &mut Ui, sec: &crate::mail::crypto::Security, rects: &mut Vec<(String, Rect)>, out: &mut StripOut) {
     use crate::mail::crypto::{Encryption, Level};
     if sec.is_empty() {
@@ -1482,7 +1488,7 @@ fn security_strip(ui: &mut Ui, sec: &crate::mail::crypto::Security, rects: &mut 
         };
         let r = egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, color)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(text).color(color).size(crate::fonts::px(12.5)));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(color).size(crate::fonts::px(12.5))));
         });
         rects.push((format!("mail:sec:{i}"), r.response.rect));
         ui.add_space(3.0);

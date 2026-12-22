@@ -104,15 +104,20 @@ pub(crate) fn segments(md: &str) -> Vec<(String, Option<String>)> {
 
 /// A wrapped paragraph with clickable links. Returns the address that was clicked.
 pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
-    rich_text_with(ui, md, size, color, None)
+    rich_text_with(ui, md, size, color, None, false)
+}
+
+/// [`rich_text`] for a cell of a table that is not the last of its row: what is copied has a tab behind it (TXT-004).
+pub(crate) fn rich_text_cell(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+    rich_text_with(ui, md, size, color, None, true)
 }
 
 /// Like [`rich_text`], and while the pointer is on a link `hover` says where it goes (the words of a tooltip made from the address of the link).
 pub(crate) fn rich_text_hover(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: &dyn Fn(&str) -> String) -> Option<String> {
-    rich_text_with(ui, md, size, color, Some(hover))
+    rich_text_with(ui, md, size, color, Some(hover), false)
 }
 
-fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Option<&dyn Fn(&str) -> String>) -> Option<String> {
+fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Option<&dyn Fn(&str) -> String>, cell: bool) -> Option<String> {
     let parts = segments(md);
     let pal = theme::palette();
     let mut job = LayoutJob::default();
@@ -146,8 +151,10 @@ fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Optio
         }
         at += drawn;
     }
-    let (pos, galley, resp) = egui::Label::new(job).sense(Sense::click()).layout_in_ui(ui);
-    ui.painter().galley(pos, galley.clone(), color);
+    let sense = crate::text_select::sense(ui, Sense::click());
+    let (pos, galley, resp) = egui::Label::new(job).sense(sense).layout_in_ui(ui);
+    let shown = if cell { crate::text_select::cell_tail(&galley, ui.ctx()) } else { galley.clone() };
+    crate::text_select::paint(ui, &resp, pos, shown, color);
     let hit = |p: egui::Pos2| {
         let i = galley.cursor_from_pos(p - pos).index.0;
         ranges.iter().find(|(a, b, _)| i >= *a && i < *b).map(|r| r.2.clone())

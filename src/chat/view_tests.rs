@@ -35,6 +35,8 @@ struct H {
     entries: Vec<ChatAccountEntry>,
     chat: Option<ChatRef>,
     text: Vec<String>,
+    /// the texts of the last frame and where they are
+    painted: Vec<(String, Rect)>,
     /// the filled rectangles the last frame painted
     fills: Vec<(Rect, egui::Color32)>,
     dir: test_dir::TestDir,
@@ -77,6 +79,7 @@ impl H {
             entries,
             chat,
             text: vec![],
+            painted: vec![],
             fills: vec![],
             dir,
             copied: None,
@@ -117,6 +120,7 @@ impl H {
                 entries: vec![e],
                 chat,
                 text: vec![],
+                painted: vec![],
                 fills: vec![],
                 dir,
                 copied: None,
@@ -170,6 +174,7 @@ impl H {
                 self.copied = Some(t.clone());
             }
         }
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
         self.text.clear();
         self.fills.clear();
         for s in &out.shapes {
@@ -2792,4 +2797,43 @@ fn chat_537_the_hover_bar_of_a_message_in_the_thread_panel_reacts_on_the_thread_
     let sent = reactions_sent(&s);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!((sent[0].0.clone(), sent[0].1.as_str(), sent[0].2.as_str()), (TimelineId::thread("!a", "$theirs:x"), "$theirs:x", "👍"));
+}
+
+// spec: TXT-009
+#[test]
+fn txt_009_a_drag_over_a_chat_message_copies_it_and_its_menu_has_copy_and_select_all() {
+    const BODY: &str = "Agreed, the plan covers the migration too.";
+    let mut h = H::demo("chat-select", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let r = h.painted.iter().find(|(t, _)| t == BODY).expect("the message is painted").1;
+    let (from, to) = (r.left_center() + Vec2::new(0.5, 0.0), r.right_center() + Vec2::new(4.0, 0.0));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from.lerp(to, 0.5))], vec![Event::PointerMoved(to)], vec![button(to, false)], vec![], vec![Event::Copy], vec![]] {
+        h.frame(events);
+    }
+    assert_eq!(h.copied.as_deref(), Some(BODY));
+    h.click_at(r.center(), PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.has("Copy") && h.has("Select all"), "{:?}", h.text);
+}
+
+// spec: TXT-005, TXT-009
+#[test]
+fn txt_009_select_all_of_a_message_takes_the_quoted_reply_and_a_files_name() {
+    let mut h = H::demo("chat-select-all", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    for (shown, parts) in [("Agreed, the plan covers the migration too.", &["Ben Weber", "Release plan", "Agreed"][..]), ("📄 report.pdf", &["report.pdf", "2 MB"][..])] {
+        let at = h.painted.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown}: {:?}", h.text)).1.center();
+        h.click_at(at, PointerButton::Secondary, Modifiers::NONE);
+        let entry = h.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+        h.click_at(entry, PointerButton::Primary, Modifiers::NONE);
+        h.copied = None;
+        h.frame(vec![Event::Copy]);
+        h.frame(vec![]);
+        let copied = h.copied.clone().expect("copied");
+        for part in parts {
+            assert!(copied.contains(part), "{part}: {copied:?}");
+        }
+    }
 }

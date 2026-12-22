@@ -129,6 +129,9 @@ impl ShaleApp {
                             asked = Some(Do::Copy(v.clone()));
                             ui.close();
                         }
+                        if crate::text_select::more_entries(ui) {
+                            ui.close();
+                        }
                     });
                 }
             }

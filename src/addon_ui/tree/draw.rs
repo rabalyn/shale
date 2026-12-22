@@ -369,6 +369,9 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selec
                         *request = Some(Request::OnlyGroup(path.clone()));
                         ui.close();
                     }
+                    if crate::text_select::more_entries(ui) {
+                        ui.close();
+                    }
                 });
             }
             (br.label.clone(), br.counts.words(p.typed))
@@ -405,6 +408,9 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selec
                         *menu = Some(Menu::Source(url.clone()));
                         ui.close();
                     }
+                }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
                 }
             });
             (it.title.clone(), it.title.clone())

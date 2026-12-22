@@ -375,7 +375,9 @@ mod test_net;
 mod text_buffer;
 mod text_memo;
 mod text_menu;
+mod text_select;
 mod text_view;
+mod text_views;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;

@@ -202,7 +202,11 @@ fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<
             // (the list holds rooms and direct messages; a space is a heading and has no menu)
             favourite: Some(favourite),
         };
-        let Some(asked) = aui::list_menu(ui, &facts, &chat.room, rects) else { return };
+        let asked = aui::list_menu(ui, &facts, &chat.room, rects);
+        if crate::text_select::more_entries(ui) {
+            ui.close();
+        }
+        let Some(asked) = asked else { return };
         cx.asks.push(match asked {
             aui::ListMenu::ToggleAuto => Ask::Auto { chat: chat.clone(), on: !facts.auto_on },
             aui::ListMenu::Attachments(value) => Ask::Attachments { chat: chat.clone(), value },

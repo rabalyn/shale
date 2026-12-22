@@ -76,12 +76,12 @@ fn groups_row(ui: &mut Ui, vault: &Vault, rel: &Path, out: &mut Option<ReaderAct
 }
 
 fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::palette().muted));
+    crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(theme::palette().muted)));
 }
 
 /// A note of the vault as a link that opens it (a middle click or Ctrl opens it in a new tab).
 fn link(ui: &mut Ui, label: &str, target: &str, out: &mut Option<ReaderAction>) {
-    let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(label).color(theme::palette().link)));
+    let r = crate::text_select::link(ui, egui::Label::new(RichText::new(label).color(theme::palette().link)));
     if r.clicked() || r.middle_clicked() {
         *out = Some(ReaderAction::OpenLink { target: target.to_string(), heading: None, new_tab: r.middle_clicked() || ui.input(|i| i.modifiers.command), at: None });
     }

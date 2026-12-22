@@ -14,6 +14,12 @@ use eframe::egui::{CollapsingHeader, ComboBox, CornerRadius, CursorIcon, InnerRe
 pub fn clickable(ui: &mut Ui, label: Label) -> Response {
     let bg = ui.painter().add(Shape::Noop);
     let resp = ui.add(label.sense(Sense::click()).selectable(false));
+    marked(ui, bg, resp)
+}
+
+/// The look of a label that is clickable, on `resp`: its background under the pointer (in the shape `bg`, added before
+/// the text), the focus outline and the hand.
+pub fn marked(ui: &mut Ui, bg: eframe::egui::layers::ShapeIdx, resp: Response) -> Response {
     if resp.hovered() || resp.has_focus() {
         let v = ui.visuals();
         ui.painter().set(bg, Shape::rect_filled(resp.rect.expand(1.0), RADIUS, v.widgets.hovered.weak_bg_fill));

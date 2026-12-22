@@ -1219,88 +1219,98 @@ impl MailView {
     pub fn outbox_detail(&mut self, ui: &mut Ui, now: i64, rects: &mut Vec<(String, Rect)>, out: &mut LocalOut) {
         let Some(sel) = self.outbox_sel.clone() else {
             ui.add_space(30.0);
-            crate::theme::prose(ui, muted("Select a mail of the outbox to see what happened to it."));
+            crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted("Select a mail of the outbox to see what happened to it."))).wrap());
             return;
         };
         let Some(it) = self.local_items.iter().find(|i| (i.account.clone(), i.id.clone()) == sel).cloned() else {
             ui.add_space(30.0);
-            ui.label(muted("That mail is not in the outbox any more."));
+            crate::text_select::label(ui, egui::Label::new(muted("That mail is not in the outbox any more.")));
             return;
         };
+        let region = egui::Id::unique(("mail-outbox-text", &it.account, &it.id));
         egui::ScrollArea::vertical().id_salt("mail-outbox-detail").auto_shrink([false, false]).show(ui, |ui| {
-            let key = (it.account.clone(), it.id.clone());
-            ui.label(RichText::new(if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }).size(19.0).color(theme::palette().text_strong));
-            crate::theme::prose(ui, muted(format!("From {}  ·  to {}", it.from, it.recipients.join(", "))));
-            ui.add_space(6.0);
-            match it.state {
-                State::Queued => {
-                    if self.waits_for_person(&it) {
-                        ui.label(RichText::new("This mail waits for you.").size(15.0).color(theme::palette().link_missing));
-                        crate::theme::prose(ui, muted("It is not sent by itself: its mail account is not in Shale's settings, or Shale could not mark it as waiting yet. Take it back into the editor to change it."));
-                    } else {
-                        ui.label(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text));
+            crate::text_select::region(ui, region, |ui| {
+                let key = (it.account.clone(), it.id.clone());
+                crate::text_select::label(ui, egui::Label::new(RichText::new(if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }).size(19.0).color(theme::palette().text_strong)));
+                crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(format!("From {}  ·  to {}", it.from, it.recipients.join(", "))))).wrap());
+                ui.add_space(6.0);
+                match it.state {
+                    State::Queued => {
+                        if self.waits_for_person(&it) {
+                            crate::text_select::label(ui, egui::Label::new(RichText::new("This mail waits for you.").size(15.0).color(theme::palette().link_missing)));
+                            crate::text_select::label(
+                                ui,
+                                egui::Label::new(crate::theme::spaced(
+                                    ui,
+                                    muted("It is not sent by itself: its mail account is not in Shale's settings, or Shale could not mark it as waiting yet. Take it back into the editor to change it."),
+                                ))
+                                .wrap(),
+                            );
+                        } else {
+                            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Waiting: {}.", wait_text(it.send_after, now))).color(theme::palette().text)));
+                        }
+                        let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
+                        rec(rects, "mail:outbox:undo", &r);
+                        if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
+                            out.undo = Some(key.clone());
+                        }
                     }
-                    let r = self.key_button(ui, "Undo send", KeyAction::MAIL_UNDO_SEND);
-                    rec(rects, "mail:outbox:undo", &r);
-                    if r.on_hover_text(self.tip("Take the mail back into the editor", KeyAction::MAIL_UNDO_SEND)).clicked() {
-                        out.undo = Some(key.clone());
+                    State::Sending => {
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("Sending…").color(theme::palette().text)));
                     }
-                }
-                State::Sending => {
-                    ui.label(RichText::new("Sending…").color(theme::palette().text));
-                }
-                State::Sent => {
-                    ui.label(RichText::new("Sent.").color(theme::palette().text));
-                    let r = self.key_button(ui, "Dismiss", KeyAction::MAIL_DELETE);
-                    rec(rects, "mail:outbox:discard", &r);
-                    if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MAIL_DELETE)).clicked() {
-                        out.discard = Some(key.clone());
+                    State::Sent => {
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("Sent.").color(theme::palette().text)));
+                        let r = self.key_button(ui, "Dismiss", KeyAction::MAIL_DELETE);
+                        rec(rects, "mail:outbox:discard", &r);
+                        if r.on_hover_text(self.tip("Move this record to the mail trash folder; the mail itself is in Sent", KeyAction::MAIL_DELETE)).clicked() {
+                            out.discard = Some(key.clone());
+                        }
                     }
-                }
-                State::Failed => {
-                    ui.label(RichText::new("This mail was not sent.").size(15.0).color(theme::palette().link_missing));
-                    crate::theme::prose(ui, muted(it.error.clone().unwrap_or_default()));
-                    let away = self.is_away(&it.account);
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, label, slot, action, tip) in [
-                            ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
-                            ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
-                            ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
-                        ] {
-                            // Retry is off for an account that is not in the settings, with the reason (MAIL-255)
-                            let off = away && slot == 0;
-                            let r = self.key_button_on(ui, !off, label, action);
-                            rec(rects, k, &r);
-                            let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
-                            if r.clicked() {
-                                match slot {
-                                    0 => out.retry = Some(key.clone()),
-                                    1 => out.edit = Some(key.clone()),
-                                    _ => out.discard = Some(key.clone()),
+                    State::Failed => {
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail was not sent.").size(15.0).color(theme::palette().link_missing)));
+                        crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(it.error.clone().unwrap_or_default()))).wrap());
+                        let away = self.is_away(&it.account);
+                        ui.horizontal_wrapped(|ui| {
+                            for (k, label, slot, action, tip) in [
+                                ("mail:outbox:retry", "Retry", 0, KeyAction::MAIL_RETRY, self.tip("Send the mail again", KeyAction::MAIL_RETRY)),
+                                ("mail:outbox:edit", "Edit", 1, KeyAction::MAIL_EDIT, self.tip("Take the mail back into the editor", KeyAction::MAIL_EDIT)),
+                                ("mail:outbox:discard", "Discard", 2, KeyAction::MAIL_DELETE, self.tip("Remove this mail from the outbox", KeyAction::MAIL_DELETE)),
+                            ] {
+                                // Retry is off for an account that is not in the settings, with the reason (MAIL-255)
+                                let off = away && slot == 0;
+                                let r = self.key_button_on(ui, !off, label, action);
+                                rec(rects, k, &r);
+                                let r = if off { r.on_disabled_hover_text(crate::mail::ui::AWAY_NO_SEND) } else { r.on_hover_text(tip) };
+                                if r.clicked() {
+                                    match slot {
+                                        0 => out.retry = Some(key.clone()),
+                                        1 => out.edit = Some(key.clone()),
+                                        _ => out.discard = Some(key.clone()),
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
+                    }
+                    State::Unsure => {
+                        self.outbox_unsure(ui, &it, &key, rects, out);
+                    }
+                    State::Undone => {
+                        crate::text_select::label(ui, egui::Label::new(muted("Taken back.")));
+                    }
                 }
-                State::Unsure => {
-                    self.outbox_unsure(ui, &it, &key, rects, out);
-                }
-                State::Undone => {
-                    ui.label(muted("Taken back."));
-                }
-            }
-            ui.add_space(6.0);
-            ui.separator();
-            crate::theme::prose(ui, muted(it.draft.body.clone()).size(13.0));
+                ui.add_space(6.0);
+                ui.separator();
+                crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(it.draft.body.clone()).size(13.0))).wrap());
+            })
         });
     }
 
     /// The detail of an outbox entry whose sending ended without an answer: what is not known, and Send again, Edit and Discard.
     fn outbox_unsure(&self, ui: &mut Ui, it: &Item, key: &(String, String), rects: &mut Vec<(String, Rect)>, out: &mut LocalOut) {
-        ui.label(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing));
-        ui.label(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text));
+        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text)));
         if let Some(e) = &it.error {
-            crate::theme::hint(ui, e.clone());
+            crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, RichText::new(e.clone()).color(theme::palette().muted).size(12.0))).wrap());
         }
         let away = self.is_away(&it.account);
         ui.horizontal_wrapped(|ui| {

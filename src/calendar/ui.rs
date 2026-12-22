@@ -892,6 +892,9 @@ impl CalendarView {
                 self.import_asked = Some(o.clone());
                 ui.close();
             }
+            if crate::text_select::more_entries(ui) {
+                ui.close();
+            }
         });
         if let Some(r) = item {
             self.rec("menu-import", r);
@@ -921,137 +924,137 @@ impl CalendarView {
         let mut new_confirm = confirm;
         let mut rects: Vec<(String, Rect)> = Vec::new();
         let area = egui::Area::new(egui::Id::unique("cal-event-popup")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
+            // the open event is one thing that Select all and the menu are about (TXT-011)
+            let region = egui::Id::unique(("cal-event-text", &e.uid, occ.start));
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                ui.set_width(w - 24.0);
-                let (bar, _) = ui.allocate_exact_size(Vec2::new(w - 24.0, 4.0), Sense::hover());
-                ui.painter().rect_filled(bar, CornerRadius::same(2), col);
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(if e.summary.is_empty() { "(no title)" } else { &e.summary }).size(crate::fonts::px(17.0)).color(theme::palette().text_strong)).wrap());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        let b = ui.small_button("✕").on_hover_text("Close (Esc)");
-                        rects.push(("popup-x".into(), b.rect));
-                        if b.clicked() {
-                            close = true;
-                        }
-                    });
-                });
-                let row = |ui: &mut Ui, label: &str, value: &str| {
-                    ui.horizontal_top(|ui| {
-                        ui.add_sized([72.0, 16.0], egui::Label::new(egui::RichText::new(label).size(crate::fonts::px(11.5)).color(theme::palette().muted)));
-                        ui.add(egui::Label::new(egui::RichText::new(value).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
-                    });
-                };
-                row(ui, "When", &when_text(&occ));
-                if let Some(r) = &e.rrule {
-                    row(ui, "Repeats", &rrule_text(r));
-                }
-                ui.horizontal(|ui| {
-                    ui.add_sized([72.0, 16.0], egui::Label::new(egui::RichText::new("Calendar").size(crate::fonts::px(11.5)).color(theme::palette().muted)));
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 4.5, col);
-                    ui.label(egui::RichText::new(&src.name).size(crate::fonts::px(12.5)));
-                });
-                if !e.location.is_empty() {
-                    row(ui, "Where", &e.location);
-                }
-                if !e.organizer.is_empty() {
-                    row(ui, "Organizer", &e.organizer);
-                }
-                if !e.attendees.is_empty() {
-                    row(ui, "Attendees", &e.attendees.join("\n"));
-                }
-                if !e.status.is_empty() {
-                    row(ui, "Status", &e.status.to_lowercase());
-                }
-                if !e.categories.is_empty() {
-                    row(ui, "Categories", &e.categories.join(", "));
-                }
-                if !e.alarms.is_empty() {
-                    row(ui, "Reminders", &e.alarms.iter().map(reminder_text).collect::<Vec<_>>().join("\n"));
-                }
-                if !e.url.is_empty() {
+                crate::text_select::region(ui, region, |ui| {
+                    ui.set_width(w - 24.0);
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(w - 24.0, 4.0), Sense::hover());
+                    ui.painter().rect_filled(bar, CornerRadius::same(2), col);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.add_sized([72.0, 16.0], egui::Label::new(egui::RichText::new("Link").size(crate::fonts::px(11.5)).color(theme::palette().muted)));
-                        let l = ui.link(&e.url);
-                        rects.push(("popup-url".into(), l.rect));
-                        if l.clicked() {
-                            action = Some(CalAction::OpenUrl(e.url.clone()));
-                        }
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(if e.summary.is_empty() { "(no title)" } else { &e.summary }).size(crate::fonts::px(17.0)).color(theme::palette().text_strong)).wrap());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            let b = ui.small_button("✕").on_hover_text("Close (Esc)");
+                            rects.push(("popup-x".into(), b.rect));
+                            if b.clicked() {
+                                close = true;
+                            }
+                        });
                     });
-                }
-                if !e.description.is_empty() {
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&e.description).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
-                    });
-                }
-                ui.add_space(6.0);
-                if let Some(c) = confirm {
-                    let name = if e.summary.is_empty() { "(no title)" } else { e.summary.as_str() };
-                    let q = match c {
-                        Confirm::All if series => format!("Delete “{name}” with all its repeats?"),
-                        Confirm::All => format!("Delete “{name}”?"),
-                        Confirm::One => format!("Delete only {} of “{name}”?", when_text(&occ)),
+                    let row = |ui: &mut Ui, label: &str, value: &str| {
+                        ui.horizontal_top(|ui| {
+                            popup_key(ui, label);
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(value).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
+                        });
                     };
-                    ui.add(egui::Label::new(egui::RichText::new(q).size(crate::fonts::px(13.0)).color(theme::palette().text_strong)).wrap());
-                    ui.label(egui::RichText::new("A copy is kept, so it can be brought back by hand.").size(crate::fonts::px(11.5)).color(theme::palette().muted));
+                    row(ui, "When", &when_text(&occ));
+                    if let Some(r) = &e.rrule {
+                        row(ui, "Repeats", &rrule_text(r));
+                    }
                     ui.horizontal(|ui| {
-                        let b = ui.button(egui::RichText::new("Delete").color(theme::palette().link_missing));
-                        rects.push(("popup-confirm".into(), b.rect));
+                        popup_key(ui, "Calendar");
+                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 4.5, col);
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&src.name).size(crate::fonts::px(12.5))));
+                    });
+                    if !e.location.is_empty() {
+                        row(ui, "Where", &e.location);
+                    }
+                    if !e.organizer.is_empty() {
+                        row(ui, "Organizer", &e.organizer);
+                    }
+                    if !e.attendees.is_empty() {
+                        row(ui, "Attendees", &e.attendees.join("\n"));
+                    }
+                    if !e.status.is_empty() {
+                        row(ui, "Status", &e.status.to_lowercase());
+                    }
+                    if !e.categories.is_empty() {
+                        row(ui, "Categories", &e.categories.join(", "));
+                    }
+                    if !e.alarms.is_empty() {
+                        row(ui, "Reminders", &e.alarms.iter().map(reminder_text).collect::<Vec<_>>().join("\n"));
+                    }
+                    if !e.url.is_empty() {
+                        ui.horizontal(|ui| {
+                            popup_key(ui, "Link");
+                            let l = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(&e.url).color(theme::palette().link)).wrap());
+                            rects.push(("popup-url".into(), l.rect));
+                            if l.clicked() {
+                                action = Some(CalAction::OpenUrl(e.url.clone()));
+                            }
+                        });
+                    }
+                    if !e.description.is_empty() {
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&e.description).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
+                        });
+                    }
+                    ui.add_space(6.0);
+                    if let Some(c) = confirm {
+                        let name = if e.summary.is_empty() { "(no title)" } else { e.summary.as_str() };
+                        let q = match c {
+                            Confirm::All if series => format!("Delete “{name}” with all its repeats?"),
+                            Confirm::All => format!("Delete “{name}”?"),
+                            Confirm::One => format!("Delete only {} of “{name}”?", when_text(&occ)),
+                        };
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(q).size(crate::fonts::px(13.0)).color(theme::palette().text_strong)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new("A copy is kept, so it can be brought back by hand.").size(crate::fonts::px(11.5)).color(theme::palette().muted)));
+                        ui.horizontal(|ui| {
+                            let b = ui.button(egui::RichText::new("Delete").color(theme::palette().link_missing));
+                            rects.push(("popup-confirm".into(), b.rect));
+                            if b.clicked() {
+                                action = Some(if c == Confirm::One { CalAction::DeleteOne(occ.clone()) } else { CalAction::Delete(occ.clone()) });
+                                close = true;
+                            }
+                            let b = ui.button("Keep");
+                            rects.push(("popup-keep".into(), b.rect));
+                            if b.clicked() {
+                                new_confirm = None;
+                            }
+                        });
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        let b = ui.button("Close");
+                        rects.push(("popup-close".into(), b.rect));
                         if b.clicked() {
-                            action = Some(if c == Confirm::One { CalAction::DeleteOne(occ.clone()) } else { CalAction::Delete(occ.clone()) });
                             close = true;
                         }
-                        let b = ui.button("Keep");
-                        rects.push(("popup-keep".into(), b.rect));
+                        let b = ui.button("Import").on_hover_text("Import the event as a note");
+                        rects.push(("popup-import".into(), b.rect));
                         if b.clicked() {
-                            new_confirm = None;
+                            action = Some(CalAction::Import(occ.clone()));
+                            close = true;
+                        }
+                        meeting_note_button(ui, store, &e, &occ, &mut rects, &mut action, &mut close);
+                        if !series {
+                            let b = ui.button("Edit").on_hover_text("Change the event or move it to another calendar");
+                            rects.push(("popup-edit".into(), b.rect));
+                            if b.clicked() {
+                                action = Some(CalAction::Edit(occ.clone()));
+                                close = true;
+                            }
+                            let b = ui.button(egui::RichText::new("Delete event").color(theme::palette().link_missing)).on_hover_text(format!("Remove it from “{}”", src.name));
+                            rects.push(("popup-delete".into(), b.rect));
+                            if b.clicked() {
+                                new_confirm = Some(Confirm::All);
+                            }
                         }
                     });
-                    return;
-                }
-                ui.horizontal(|ui| {
-                    let b = ui.button("Close");
-                    rects.push(("popup-close".into(), b.rect));
-                    if b.clicked() {
-                        close = true;
+                    // a repeating event: this date only, or all of them (CAL-007)
+                    if series {
+                        series_buttons(ui, &occ, &src.name, &mut rects, &mut action, &mut close, &mut new_confirm);
                     }
-                    let b = ui.button("Import").on_hover_text("Import the event as a note");
-                    rects.push(("popup-import".into(), b.rect));
-                    if b.clicked() {
-                        action = Some(CalAction::Import(occ.clone()));
-                        close = true;
-                    }
-                    meeting_note_button(ui, store, &e, &occ, &mut rects, &mut action, &mut close);
-                    if !series {
-                        let b = ui.button("Edit").on_hover_text("Change the event or move it to another calendar");
-                        rects.push(("popup-edit".into(), b.rect));
-                        if b.clicked() {
-                            action = Some(CalAction::Edit(occ.clone()));
-                            close = true;
-                        }
-                        let b = ui.button(egui::RichText::new("Delete event").color(theme::palette().link_missing)).on_hover_text(format!("Remove it from “{}”", src.name));
-                        rects.push(("popup-delete".into(), b.rect));
-                        if b.clicked() {
-                            new_confirm = Some(Confirm::All);
-                        }
-                    }
-                });
-                // a repeating event: this date only, or all of them (CAL-007)
-                if series {
-                    series_buttons(ui, &occ, &src.name, &mut rects, &mut action, &mut close, &mut new_confirm);
-                }
+                })
             });
         });
         self.rects.extend(rects);
         let r = area.response.rect;
         self.popup_rect = Some(r);
-        // Esc, or a click somewhere else, closes it (not the click that opened it)
-        let (esc, pressed, ptr) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.any_pressed(), i.pointer.interact_pos()));
-        if esc || (pressed && opened != self.frame && ptr.map(|p| !r.contains(p)).unwrap_or(false)) {
-            close = true;
-        }
+        close |= popup_dismissed(ui.ctx(), r, opened == self.frame);
         if close {
             self.popup = None;
         } else if let Some(p) = &mut self.popup {
@@ -1059,6 +1062,18 @@ impl CalendarView {
         }
         action
     }
+}
+
+/// Esc, or a click somewhere else than `popup`, closes it (not the click that opened it). While a menu is open, Esc and a
+/// press are the menu's, also a press on an entry outside the popup.
+fn popup_dismissed(ctx: &egui::Context, popup: Rect, just_opened: bool) -> bool {
+    let (esc, pressed, ptr) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.any_pressed(), i.pointer.interact_pos()));
+    !egui::Popup::is_any_open(ctx) && (esc || (pressed && !just_opened && ptr.is_some_and(|p| !popup.contains(p))))
+}
+
+/// The word before a value of the event popup, in a column of one width.
+fn popup_key(ui: &mut Ui, label: &str) {
+    ui.add_sized([72.0, 16.0], |ui: &mut Ui| crate::text_select::label(ui, egui::Label::new(egui::RichText::new(label).size(crate::fonts::px(11.5)).color(theme::palette().muted))));
 }
 
 /// The buttons of a repeating event in the popup: change or delete this date only, or all repeats (CAL-007).

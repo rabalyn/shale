@@ -68,43 +68,49 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
             }
             return;
         };
-        header(ui, st, key, &data);
-        checks(ui, st, key, &data, asks);
-        buttons(ui, st, key, &data, asks);
-        super::composer::item_actions(ui, st, key, &data);
-        super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
-        ui.separator();
-        if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
-            ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
-        } else if let Some(url) = text::draw_body(ui, &data.detail.body, data.detail.body_truncated) {
-            open_checked(st, asks, &url);
-        }
-        comments(ui, st, key, &data, asks);
-        st.rects.push(("forge:detail-content".into(), ui.min_rect()));
+        // the open item (title, what it is, body, comments) is one thing that Select all and the menu are about (TXT-003)
+        let region = egui::Id::unique(("item-text", key.r.account.as_str(), key.r.repo.as_str(), key.id.as_str()));
+        crate::text_select::region(ui, region, |ui| item(ui, st, key, &data, asks));
         super::composer::comment_box(ui, st, key);
     });
+}
+
+fn item(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
+    header(ui, st, key, data);
+    checks(ui, st, key, data, asks);
+    buttons(ui, st, key, data, asks);
+    super::composer::item_actions(ui, st, key, data);
+    super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
+    ui.separator();
+    if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
+        crate::text_select::label(ui, egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
+    } else if let Some(url) = text::draw_body(ui, &data.detail.body, data.detail.body_truncated) {
+        open_checked(st, asks, &url);
+    }
+    comments(ui, st, key, data, asks);
+    st.rects.push(("forge:detail-content".into(), ui.min_rect()));
 }
 
 fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
     let pal = theme::palette();
     let d = &data.detail;
-    ui.add(egui::Label::new(RichText::new(&d.item.title).strong().size(18.0).color(pal.text_strong)).wrap());
+    crate::text_select::label(ui, egui::Label::new(RichText::new(&d.item.title).strong().size(18.0).color(pal.text_strong)).wrap());
     ui.horizontal_wrapped(|ui| {
         if matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull) {
-            ui.label(RichText::new(state_text(d.item.state)).strong());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(state_text(d.item.state)).strong()));
         }
         let name = match key.r.kind {
             ItemKind::Commit => format!("{}@{}", key.r.repo, d.item.id.chars().take(7).collect::<String>()),
             ItemKind::Run => format!("{} · {}", key.r.repo, d.item.id),
             _ => format!("{}#{}", key.r.repo, d.item.id),
         };
-        ui.label(RichText::new(name).color(pal.muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(name).color(pal.muted)));
         if data.fetched > 0 {
             let age = ago(st.now, data.fetched);
-            ui.label(RichText::new(crate::i18n::tr_args("forge-updated", &[("age", age.as_str())])).color(pal.muted).size(12.0));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-updated", &[("age", age.as_str())])).color(pal.muted).size(12.0)));
         }
         if data.stale {
-            ui.label(RichText::new(crate::i18n::tr("forge-stale")).color(pal.warn));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-stale")).color(pal.warn)));
         }
     });
     let opened = ago(st.now, d.created);
@@ -112,22 +118,22 @@ fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
         // (a run: what started it, the branch, how long it took, and when it started)
         let duration = d.item.duration_s.map(|secs| format!(" · {}", super::ci::duration_words(secs))).unwrap_or_default();
         let line = crate::i18n::tr_args("forge-run-line", &[("event", d.item.author.as_str()), ("branch", d.item.head.as_str()), ("duration", duration.as_str()), ("age", opened.as_str())]);
-        ui.label(RichText::new(line).color(pal.muted).size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(line).color(pal.muted).size(12.5)));
     } else {
-        ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5)));
     }
     if !d.item.labels.is_empty() {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
         label_chips(ui, rect, &d.item.labels);
     }
     if !d.item.assignees.is_empty() {
-        ui.label(RichText::new(crate::i18n::tr_args("forge-assigned", &[("names", d.item.assignees.join(", ").as_str())])).size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-assigned", &[("names", d.item.assignees.join(", ").as_str())])).size(12.5)));
     }
     if !d.milestone.is_empty() {
-        ui.label(RichText::new(crate::i18n::tr_args("forge-milestone", &[("name", d.milestone.as_str())])).size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-milestone", &[("name", d.milestone.as_str())])).size(12.5)));
     }
     if !d.item.head.is_empty() && key.r.kind == ItemKind::Pull {
-        ui.label(RichText::new(crate::i18n::tr_args("forge-branch", &[("name", d.item.head.as_str())])).size(12.5).monospace());
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-branch", &[("name", d.item.head.as_str())])).size(12.5).monospace()));
     }
 }
 
@@ -164,11 +170,11 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
     let pal = theme::palette();
     match (&row, &sha) {
         (Some(DetailRow::Loading), _) => {
-            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-loading"))).color(pal.muted).size(12.5));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-loading"))).color(pal.muted).size(12.5)));
         }
         (Some(DetailRow::NotKnown), Some(k)) => {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-not-known"))).color(pal.warn).size(12.5));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-not-known"))).color(pal.warn).size(12.5)));
                 let retry = ui.small_button(crate::i18n::tr("forge-retry"));
                 st.rects.push(("forge:ci-retry".into(), retry.rect));
                 if retry.clicked() {
@@ -177,7 +183,7 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
             });
         }
         (Some(DetailRow::Checks { state: Ci::None, checks }), _) if checks.is_empty() => {
-            ui.label(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-hover-none"))).color(pal.muted).size(12.5));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} {}", crate::i18n::tr("forge-ci"), crate::i18n::tr("forge-ci-hover-none"))).color(pal.muted).size(12.5)));
         }
         _ => {}
     }
@@ -185,12 +191,12 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(crate::i18n::tr("forge-ci")).strong().size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-ci")).strong().size(12.5)));
         for c in &shown {
             let Some((words, fg, _)) = ci_chip(c.ci) else { continue };
             let text = RichText::new(format!("{} · {words}", c.name)).color(fg).size(12.5);
             if c.url.is_empty() {
-                ui.label(text);
+                crate::text_select::label(ui, egui::Label::new(text));
             } else if crate::clickable::pointer(ui.add(egui::Button::new(text).small())).on_hover_text(c.url.as_str()).clicked() {
                 open_checked(st, asks, &c.url);
             }
@@ -268,7 +274,7 @@ fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, 
         return;
     }
     ui.add_space(6.0);
-    ui.label(RichText::new(crate::i18n::tr_count("forge-comments-title", data.detail.item.comments as usize)).strong());
+    crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_count("forge-comments-title", data.detail.item.comments as usize)).strong()));
     for c in data.comments.iter().chain(posted.iter()) {
         one_comment(ui, st, key, c, asks);
     }
@@ -286,7 +292,7 @@ fn one_comment(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, c: &Comment, ask
     let pal = theme::palette();
     ui.separator();
     let when = ago(st.now, c.created);
-    ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
+    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5)));
     if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
         open_checked(st, asks, &url);
     }

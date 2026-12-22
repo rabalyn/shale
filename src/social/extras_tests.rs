@@ -234,11 +234,17 @@ fn soc_063_a_post_with_a_time_is_scheduled_the_confirm_names_it_and_nothing_goes
     let mut w = W::new("schedule");
     open_box(&mut w, InstanceInfo::defaults(Network::Mastodon));
     type_text(&mut w, "Later");
+    // a fixed clock, 5 minutes after a quarter of an hour: the answer depends on where in the quarter "now" is (#1170)
+    let now = 1_812_000_000;
+    let _clock = crate::time::pin_now(now);
     w.click("compose:schedule");
-    // an hour ahead, in the local time zone
-    let at = compose(&w).schedule.as_ref().unwrap().parse(crate::time::now()).unwrap();
-    let now = crate::time::now();
-    assert!(at > now + 3600 && at <= now + 3600 + 900, "{}", at - now);
+    // an hour ahead, rounded up to a quarter, in the local time zone
+    let at = compose(&w).schedule.as_ref().unwrap().parse(now).unwrap();
+    assert_eq!(at - now, 3600 + 600);
+    // on a quarter it is one hour exactly: nothing to round
+    let quarter = now + 600;
+    let _on_the_quarter = crate::time::pin_now(quarter);
+    assert_eq!(ScheduleInput::soon().parse(quarter), Ok(quarter + 3600));
     // too soon, and not a time at all: named, and Send waits
     let set = |w: &mut W, d: &str, t: &str| w.app.social.compose.as_mut().unwrap().schedule = Some(ScheduleInput { date: d.into(), time: t.into() });
     let d = ScheduleInput::at(now + 60);
