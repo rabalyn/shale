@@ -39,7 +39,7 @@ fn frg_100_an_item_that_was_on_no_page_is_asked_for_by_itself_and_a_pull_request
     commit.validate().unwrap();
     let info = commit.detail.commit.as_ref().unwrap();
     assert_eq!((commit.detail.item.title.as_str(), commit.detail.body_markdown.as_str()), ("Change 60: adjust src.txt for measurement", "Body of commit 60. Refs #61"));
-    assert_eq!((info.additions, info.deletions, info.files_changed), (1, 0, 1));
+    assert_eq!((info.additions, info.deletions, info.files_changed), (1, 0, Some(1)));
     assert!(info.message.starts_with("Change 60") && commit.comments.is_empty());
     // a missing item is said in the forge's words, a malformed id is refused without a request
     let before = r.fake.count();

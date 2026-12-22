@@ -297,6 +297,18 @@ fn frg_133_a_page_that_has_not_come_says_loading_a_failed_one_says_why_and_try_a
     assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::List(_))).count(), 2, "try again asks again");
 }
 
+// spec: FRG-280
+#[test]
+fn frg_280_a_list_that_is_too_big_says_so_and_not_that_the_forge_did_not_answer() {
+    let (mut h, _log) = H::silent();
+    h.frame(vec![]);
+    let key = ListKey { r: main_ref(ItemKind::Issue), filter: Filter::default(), page: 1 };
+    h.extra.lock().unwrap().push(ForgeUpdate::TooBig(Failed::List(key)));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("The forge's answer is too big for Shale to show.") && !h.has("The forge did not answer"), "{:?}", h.text);
+}
+
 // spec: FRG-231
 #[test]
 fn frg_231_a_run_row_has_the_workflow_the_branch_the_event_the_state_and_how_long_it_took_and_a_running_one_has_no_duration() {

@@ -2,6 +2,7 @@
 //! error holds a token (the add-on has none), a body or a title.
 
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
+use shale_source_protocol::ANSWER_TOO_BIG;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub enum ForgeError {
     Network(String),
     /// An answer that is no answer of this kind of forge.
     Parse(String),
-    /// An answer bigger than the protocol carries (EXT-062).
+    /// An answer bigger than the add-on takes, or than the host hands on (FRG-280).
     TooLarge,
     /// A kind of forge or a call that is not built yet (FRG-027).
     NotBuilt(String),
@@ -51,7 +52,7 @@ impl fmt::Display for ForgeError {
             ForgeError::RateLimited { until, message } => with(f, &format!("The rate limit of this account is used up; Shale asks again after {until}."), message),
             ForgeError::Status { code, message } => with(f, &format!("The forge answered with status {code}."), message),
             ForgeError::Parse(m) => write!(f, "The answer does not look like the forge's ({m}). Check the address and the kind of forge."),
-            ForgeError::TooLarge => f.write_str("The forge's answer is bigger than Shale takes in one request."),
+            ForgeError::TooLarge => f.write_str("The forge's answer is too big for Shale to show."),
         }
     }
 }
@@ -61,7 +62,11 @@ impl std::error::Error for ForgeError {}
 impl ForgeError {
     /// The error as the protocol's: a setup problem is a bad request, anything else a failure of the add-on's work.
     pub fn rpc(&self) -> RpcError {
-        let code = if matches!(self, ForgeError::Setup(_)) { INVALID_PARAMS } else { INTERNAL_ERROR };
+        let code = match self {
+            ForgeError::Setup(_) => INVALID_PARAMS,
+            ForgeError::TooLarge => ANSWER_TOO_BIG,
+            _ => INTERNAL_ERROR,
+        };
         RpcError::new(code, self.to_string())
     }
 }

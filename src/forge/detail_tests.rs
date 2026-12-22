@@ -1,10 +1,11 @@
 //! The detail pane drawn headless over the fake source: the item, its CI chips, its body and comments, and the buttons (FRG-135, FRG-136, FRG-013, FRG-014).
 
 use super::fake::*;
-use super::testkit::H;
+use super::testkit::{Silent, H};
 use super::view::Ask;
 use super::*;
 use eframe::egui;
+use std::sync::{Arc, Mutex};
 
 /// The tab with the detail of `id` open, in a window tall enough to paint what is far down the pane.
 fn open(kind: ItemKind, id: &str) -> H {
@@ -225,4 +226,29 @@ fn frg_231_the_detail_of_a_run_says_what_started_it_the_branch_and_how_long_and_
     h.frame(vec![]);
     h.frame(vec![]);
     assert_eq!(items(&h), 2, "10 seconds after its answer it is asked again");
+}
+
+// spec: FRG-280
+#[test]
+fn frg_280_an_answer_that_is_too_big_is_said_so_with_the_browser_where_the_list_gave_the_address_and_no_try_again() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    let log: Arc<Mutex<Vec<ForgeCommand>>> = Arc::default();
+    h.st.set_source(Box::new(Silent { log: log.clone(), extra: h.extra.clone() }));
+    let r = h.r.clone().unwrap();
+    for (id, url) in [("1", Some(URL_1)), ("9999", None)] {
+        h.st.ui_of(&r).sel = Some(id.into());
+        h.frame(vec![]);
+        let key = ItemKey { r: r.clone(), id: id.into() };
+        h.extra.lock().unwrap().push(ForgeUpdate::TooBig(Failed::Item(key)));
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(h.has("The forge's answer is too big for Shale to show."), "{:?}", h.text);
+        assert!(!h.has("The forge did not answer") && h.rect("forge:retry").is_none(), "{:?}", h.text);
+        match url {
+            Some(url) => assert_eq!(h.click("forge:open-browser"), [Ask::OpenUrl(url.into())]),
+            None => assert!(h.rect("forge:open-browser").is_none(), "no address at hand"),
+        }
+    }
+    assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count(), 2, "each item is asked once");
 }

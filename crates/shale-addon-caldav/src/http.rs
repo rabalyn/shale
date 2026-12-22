@@ -7,10 +7,10 @@
 //! the calendar) and the words of an answer's status (CAL-019, CAL-020).
 
 use base64::Engine as _;
-use sha2::{Digest, Sha256};
-use shale_addon_sdk::Host;
+use shale_addon_sdk::large::{read_large, LargeError};
+use shale_addon_sdk::{Host, HostCalls};
 use shale_dav::clean_etag;
-use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
+use shale_source_protocol::{methods, Header, HttpRequest, HttpResponse};
 
 /// The biggest answer of a server, in bytes (EXT-084).
 pub const MAX_ANSWER: u64 = 52_428_800;
@@ -47,36 +47,6 @@ fn header<'a>(r: &'a HttpResponse, name: &str) -> Option<&'a str> {
     r.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
 }
 
-/// A big answer the host kept (EXT-110): read from the start in the host's chunks until `eof`, then the size and the SHA-256 the host
-/// announced are checked, so a body that is cut or changed on the way is an error and never half a calendar.
-fn read_large(host: &mut dyn Host, large: &LargeBody) -> Result<Vec<u8>, Failure> {
-    if large.size > MAX_ANSWER {
-        return Err(Failure::new("the answer is bigger than the limit"));
-    }
-    let mut body: Vec<u8> = Vec::with_capacity(large.size as usize);
-    loop {
-        let params = serde_json::to_value(HttpRead { handle: large.handle, offset: body.len() as u64 }).map_err(|e| Failure::new(e.to_string()))?;
-        let value = host.call(methods::HTTP_READ, params).map_err(|e| Failure::new(e.message))?;
-        let chunk: HttpChunk = serde_json::from_value(value).map_err(|e| Failure::new(format!("the host's answer is not a chunk ({e})")))?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(chunk.data_base64.as_bytes()).map_err(|_| Failure::new("a chunk is not base64"))?;
-        if bytes.is_empty() && !chunk.eof {
-            return Err(Failure::new("the host sent an empty chunk before the end of the answer"));
-        }
-        body.extend_from_slice(&bytes);
-        if body.len() as u64 > large.size {
-            return Err(Failure::new("the answer is longer than the host said"));
-        }
-        if chunk.eof {
-            break;
-        }
-    }
-    let hash: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
-    if body.len() as u64 != large.size || hash != large.sha256 {
-        return Err(Failure::new("the answer is not what the host announced (size or hash)"));
-    }
-    Ok(body)
-}
-
 /// The requests of one account.
 #[derive(Debug, Clone)]
 pub struct Dav {
@@ -98,7 +68,10 @@ impl Dav {
         let value = host.call(methods::HTTP_REQUEST, params).map_err(|e| Failure::new(e.message))?;
         let r: HttpResponse = serde_json::from_value(value).map_err(|e| Failure::new(format!("the host's answer is not an HTTP answer ({e})")))?;
         let bytes = match &r.large {
-            Some(large) => read_large(host, large)?,
+            Some(large) => read_large(large, MAX_ANSWER, |read| host.http_read(read).map_err(|e| e.message)).map_err(|e| match e {
+                LargeError::OverLimit => Failure::new("the answer is bigger than the limit"),
+                LargeError::Failed(words) => Failure::new(words),
+            })?,
             None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| Failure::new("the body is not base64"))?,
         };
         if bytes.len() as u64 > MAX_ANSWER {

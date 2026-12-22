@@ -12,13 +12,23 @@ use crate::backend::{Backend, Cx, Fetch, Listed};
 use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
-use crate::page::{count_of_one_per_page, next_page};
+use crate::page::{count_of_one_per_page, link_last_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
     ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams,
     ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
+
+/// The number of files of a commit that was asked with `per_page=1` (FRG-280): the number of the last page the `Link` header names; without a header the files of the
+/// answer. None where a header is there and does not say: the one file of the page is not the number.
+fn files_of_commit(link: Option<&str>, commit: &Value) -> Option<u32> {
+    let len = u32::try_from(commit.get("files")?.as_array()?.len()).ok()?;
+    match link {
+        Some(l) if len > 0 => link_last_page(l).filter(|last| *last >= len),
+        _ => Some(len),
+    }
+}
 
 /// The GitHub backend: no state, everything it needs is in the [`Cx`].
 pub struct Github;
@@ -249,14 +259,15 @@ impl Backend for Github {
         let (target, kind) = match p.kind {
             ForgeItemKind::Issue => (format!("/repos/{repo}/issues/{}", number_id(&p.id)?), ForgeItemKind::Issue),
             ForgeItemKind::Pull => (format!("/repos/{repo}/pulls/{}", number_id(&p.id)?), ForgeItemKind::Pull),
-            ForgeItemKind::Commit => (format!("/repos/{repo}/commits/{}", sha_id(&p.id)?), ForgeItemKind::Commit),
+            // one file is enough: the number of files is in `Link`, the sums are in `stats`, and the whole list of a big commit is megabytes (FRG-280)
+            ForgeItemKind::Commit => (format!("/repos/{repo}/commits/{}?per_page=1", sha_id(&p.id)?), ForgeItemKind::Commit),
             ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;
         fetched(&reply, || {
             let v = reply.json()?;
-            let detail = if kind == ForgeItemKind::Commit { map::commit_detail(ctx, &v) } else { map::detail(ctx, &v, kind) };
+            let detail = if kind == ForgeItemKind::Commit { map::commit_detail(ctx, &v, files_of_commit(reply.header("link"), &v)) } else { map::detail(ctx, &v, kind) };
             detail.map_err(ForgeError::Parse)
         })
     }

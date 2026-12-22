@@ -7,8 +7,9 @@ description = "The add-on SDK of Shale: the add-on side of the Shale Source Prot
 publish = false
 
 # The SDK is compiled into each add-on's own helper executable (EXT-250, ADR-0077 decision 2), never loaded at run time. It holds the
-# add-on side of the protocol only and depends on `shale-source-protocol` and the two crates the protocol crate uses already:
-# the guard test `boundary_tests.rs` checks this list.
+# add-on side of the protocol only and depends on `shale-source-protocol`, the two crates the protocol crate uses already, and the two
+# that reading a big answer needs (`large`: `base64` for its chunks, `sha2` for its check, EXT-110): the guard test
+# `boundary_tests.rs` checks this list.
 [lib]
 name = "shale_addon_sdk"
 path = "src/lib.rs"
@@ -21,3 +22,5 @@ testing = []
 shale-source-protocol = { path = "../shale-source-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"

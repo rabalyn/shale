@@ -23,7 +23,7 @@ fake = ["shale-addon-sdk/testing"]
 # Only `shale-source-protocol`, the add-on SDK (#1269, EXT-254), the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
 #  - serde, serde_json: the messages (the protocol crate uses them too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
-#  - sha2: the check of an answer that the host kept for `http/read` (EXT-110)
+#  - sha2: the fingerprint of the manifest in the hello (the check of a kept answer is the SDK's, `large`)
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }

@@ -5,13 +5,18 @@
 use serde_json::Value;
 use shale_addon_sdk::threaded::Outbox;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{methods, HttpRequest, HttpResponse, VaultPropose, VaultProposed};
+use shale_source_protocol::{methods, HttpChunk, HttpRead, HttpRequest, HttpResponse, VaultPropose, VaultProposed};
 use std::sync::Arc;
 use std::time::Duration;
 
 pub trait Net: Send + Sync {
     /// `http/request`: the host sends it with the credentials of the account and answers.
     fn http(&self, request: &HttpRequest) -> Result<HttpResponse, RpcError>;
+
+    /// `http/read` (EXT-110): a chunk of a big answer the host kept. A pretend host that keeps none says so.
+    fn read(&self, _read: &HttpRead) -> Result<HttpChunk, RpcError> {
+        Err(RpcError::new(INTERNAL_ERROR, "this host keeps no big answers"))
+    }
 
     /// A notification to the host (`forge/changed`).
     fn notify(&self, method: &str, params: Value);
@@ -33,6 +38,11 @@ impl Net for OutboxNet {
     fn http(&self, request: &HttpRequest) -> Result<HttpResponse, RpcError> {
         let answer = self.0.request(methods::HTTP_REQUEST, request)?;
         serde_json::from_value(answer).map_err(|e| RpcError::new(INTERNAL_ERROR, format!("the host's answer is not an HTTP answer ({e})")))
+    }
+
+    fn read(&self, read: &HttpRead) -> Result<HttpChunk, RpcError> {
+        let answer = self.0.request(methods::HTTP_READ, read)?;
+        serde_json::from_value(answer).map_err(|e| RpcError::new(INTERNAL_ERROR, format!("the host's answer is not a chunk ({e})")))
     }
 
     fn notify(&self, method: &str, params: Value) {

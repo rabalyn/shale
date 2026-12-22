@@ -15,6 +15,7 @@ use crate::parse;
 use crate::write::{refused, unsure, Fail, Wrote};
 use base64::Engine as _;
 use serde_json::Value;
+use shale_addon_sdk::large::{read_large, LargeError};
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
 use shale_source_protocol::framing::{RpcError, INVALID_PARAMS};
 use shale_source_protocol::{ForgeKind, Header, HttpRequest, HttpResponse};
@@ -102,18 +103,30 @@ fn request(account: &AccountConfig, target: &str, etag: Option<&str>) -> HttpReq
 /// The methods of a write. Nothing else is ever sent (FRG-180).
 const WRITE_METHODS: [&str; 4] = ["POST", "PATCH", "PUT", "DELETE"];
 
-/// The answer of the host as a [`Reply`]: the body decoded, a body the protocol did not carry whole refused (EXT-062).
-fn decode(response: HttpResponse) -> Result<Reply, ForgeError> {
-    if response.large.is_some() || response.blob.is_some() {
+/// The answer of the host as a [`Reply`]: the body decoded, or read in chunks when the host kept it (EXT-110, FRG-280).
+fn decode(net: &dyn Net, response: HttpResponse) -> Result<Reply, ForgeError> {
+    if response.blob.is_some() {
         return Err(ForgeError::TooLarge);
     }
-    let body = base64::engine::general_purpose::STANDARD.decode(response.body_base64.as_bytes()).map_err(|_| ForgeError::Parse("the body is not base64".into()))?;
+    let body = match &response.large {
+        Some(large) => read_large(large, parse::MAX_BODY as u64, |read| net.read(read).map_err(|e| e.message)).map_err(|e| match e {
+            LargeError::OverLimit => ForgeError::TooLarge,
+            LargeError::Failed(words) => ForgeError::Network(crate::sanitize::line(&words, 300)),
+        })?,
+        None => base64::engine::general_purpose::STANDARD.decode(response.body_base64.as_bytes()).map_err(|_| ForgeError::Parse("the body is not base64".into()))?,
+    };
     Ok(Reply { status: response.status, headers: response.headers, body })
 }
 
-/// A network error that another try may fix; a refusal of the address, a redirect to another server or a too big answer will not change.
+/// The words of the host's errors for a body it does not hand on (`src/http_curl.rs` `too_big`, `src/extension/net.rs`): the forge did
+/// answer (FRG-280). Copied here like [`BEFORE_SENDING`]; a stale phrase only brings back the plain words of the host.
+fn too_big(e: &str) -> bool {
+    e.contains("the answer is bigger than") || e.contains("the answer is more than")
+}
+
+/// A network error that another try may fix; a refusal of the address or a redirect to another server will not change.
 fn transient(e: &str) -> bool {
-    let refused = e.contains("may not connect") || e.contains("not on its list of servers") || e.contains("not allowed") || e.contains("certificate") || e.contains("bigger than") || e.contains("refusing");
+    let refused = e.contains("may not connect") || e.contains("not on its list of servers") || e.contains("not allowed") || e.contains("certificate") || e.contains("refusing");
     !refused
 }
 
@@ -253,7 +266,7 @@ impl Client {
             }
             let (retry_after, why) = match net.http(&request) {
                 Ok(response) => {
-                    let reply = decode(response)?;
+                    let reply = decode(net, response)?;
                     self.note_quota(&account.id, &reply);
                     match self.verdict(account, reply) {
                         Verdict::Done(reply) => return Ok(reply),
@@ -263,6 +276,9 @@ impl Client {
                 }
                 Err(e) => {
                     let words = crate::sanitize::line(&e.message, 300);
+                    if too_big(&words) {
+                        return Err(ForgeError::TooLarge);
+                    }
                     if !transient(&words) {
                         return Err(ForgeError::Network(words));
                     }
@@ -329,7 +345,7 @@ impl Client {
                 });
             }
         };
-        let reply = decode(response).map_err(|e| unsure(format!("The forge answered, but the answer cannot be read ({e}). The write may have been made.")))?;
+        let reply = decode(net, response).map_err(|e| unsure(format!("The forge answered, but the answer cannot be read ({e}). The write may have been made.")))?;
         self.note_quota(&account.id, &reply);
         if gone_ok && reply.status == 404 {
             return Ok(self.write_verdict(account, reply));

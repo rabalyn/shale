@@ -70,7 +70,7 @@ fn detail() -> ForgeItemDetail {
         merged: false,
         reactions: vec![ForgeReaction { content: "rocket".into(), count: 1, mine: false }],
         milestone: Some("0.10".into()),
-        commit: Some(ForgeCommitInfo { message: "Subject\n\nBody line".into(), additions: 10, deletions: 2, files_changed: 3 }),
+        commit: Some(ForgeCommitInfo { message: "Subject\n\nBody line".into(), additions: 10, deletions: 2, files_changed: Some(3) }),
     }
 }
 
