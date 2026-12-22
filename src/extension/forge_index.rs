@@ -191,8 +191,43 @@ pub fn index_changed(addon: &str, handle: &'static IndexHandle) {
     changed(handle);
 }
 
+/// The one state is the process's, and a process of Shale has one window. The tests run many windows in one process, and each frame of each of them says its own accounts (mostly none,
+/// which drops the snapshot): while a test holds the [`OnlyThisThread`] of its thread, only what comes from that thread is heard.
+#[cfg(test)]
+static ONLY: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+#[cfg(test)]
+struct OnlyThisThread;
+
+#[cfg(test)]
+impl OnlyThisThread {
+    fn new() -> OnlyThisThread {
+        *lock(&ONLY) = Some(std::thread::current().id());
+        OnlyThisThread
+    }
+}
+
+#[cfg(test)]
+impl Drop for OnlyThisThread {
+    fn drop(&mut self) {
+        *lock(&ONLY) = None;
+    }
+}
+
+/// Whether the caller may say what the state is (in the program always).
+fn heard() -> bool {
+    #[cfg(test)]
+    let heard = !lock(&ONLY).is_some_and(|only| only != std::thread::current().id());
+    #[cfg(not(test))]
+    let heard = true;
+    heard
+}
+
 /// [`index_changed`] for the reader of the forge add-on's index. While the add-on is off nothing is asked and nothing is kept but where to read: switching it on reads the index again.
 fn changed(handle: &'static dyn Reader) {
+    if !heard() {
+        return;
+    }
     let start = {
         let mut sh = lock(shared());
         sh.handle = Some(handle);
@@ -206,6 +241,9 @@ fn changed(handle: &'static dyn Reader) {
 /// The accounts of the window and whether the add-on is on, as of this frame: a change makes a new snapshot (an account that was removed takes its items out; a first account
 /// brings the snapshot), the add-on being off drops it. Nothing happens in a frame where they are what they were.
 pub fn sync_state(on: bool, accounts: &[AccountEntry]) {
+    if !heard() {
+        return;
+    }
     let on = on && !accounts.is_empty();
     let start = {
         let mut sh = lock(shared());
