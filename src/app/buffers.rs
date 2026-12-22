@@ -13,15 +13,6 @@ use std::path::{Path, PathBuf};
 /// The open texts to rescue (as bytes, by path) and the ones that could not be (by path, with the reason).
 pub(crate) type Rescue = (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>);
 
-/// The enum of the kinds and the list of all of them, from one list of names.
-macro_rules! buffer_kinds {
-    ($($kind:ident),+ $(,)?) => {
-        /// A kind of open buffer.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(crate) enum BufferKind {
-            $($kind),+
-        }
-
 /// What [`ShaleApp::flush_all`] could not save: these buffers hold text that is only in memory (DATA-039).
 #[derive(Debug)]
 pub(crate) struct Unsaved {
@@ -40,6 +31,15 @@ impl Unsaved {
         }
     }
 }
+
+/// The enum of the kinds and the list of all of them, from one list of names.
+macro_rules! buffer_kinds {
+    ($($kind:ident),+ $(,)?) => {
+        /// A kind of open buffer.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum BufferKind {
+            $($kind),+
+        }
 
         impl BufferKind {
             /// Every kind, in the order they are saved and asked about (notes first).
