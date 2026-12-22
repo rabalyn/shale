@@ -52,6 +52,8 @@ fn nbx_007_every_field_a_card_shows_is_asked_for() {
             let read = match f.key {
                 "manufacturer" | "type" => "type",
                 "cpu" => "vcpus",
+                // the VLAN field of a VLAN itself is its ID
+                "vlan" if k.path == "ipam/vlans" => "vid",
                 other => other,
             };
             assert!(k.card_fields.split(',').any(|c| c.ends_with(read)), "{} does not ask for {read}", k.path);
