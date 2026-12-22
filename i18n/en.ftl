@@ -906,6 +906,7 @@ link-download-incomplete = The picture may be incomplete.
 link-download-running = Downloading a picture…
 link-download-already = This file is being downloaded already.
 link-download-no-account = Not downloaded: the account of the add-on is not there any more.
+link-download-demo = This is a made-up account: nothing can be downloaded.
 link-consent-title = Save files from { $name } in this vault?
 link-consent-text = A file you pick for download from { $name } ({ $host }) is saved in the media folder of this vault ({ $folder }), and its web link in the note becomes the file.
 link-consent-hint = You are asked once for this vault on this computer. A link without a download needs no permission.

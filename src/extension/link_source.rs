@@ -11,6 +11,7 @@ use super::app::AddonsApp;
 use super::chat::link::AddonLink;
 use super::chat::ChatLink;
 use super::host::Pending;
+use super::link_demo;
 use crate::link_card::{Key, Source, Why};
 use crate::link_search::{self, Server};
 use crate::logins::Login;
@@ -101,18 +102,34 @@ impl AddonsApp {
         for (ask, result) in searches.asker.poll(now, |addon| self.negotiated_has(addon, feature::LINK_SOURCE)) {
             tick.answered |= searches.answered(ask, result, clock);
         }
+        let mut made_up = Vec::new();
         for (addon, server) in &searches.sources {
             let due = server.search().due(clock);
             for (account, query) in due {
+                let answer = self.link_demo.as_ref().map(|_| link_demo::search(addon, &query));
                 let ask = Ask::Search { addon: addon.clone(), account: account.id, query };
-                searches.asker.ask(link(addon), ask, &account.record, now);
-                tick.sent = true;
+                match answer {
+                    // (a screenshot run: nothing is sent)
+                    Some(answer) => made_up.push((ask, answer)),
+                    None => {
+                        searches.asker.ask(link(addon), ask, &account.record, now);
+                        tick.sent = true;
+                    }
+                }
             }
             tick.wake_in = [tick.wake_in, server.search().wake_in(clock)].into_iter().flatten().min();
+        }
+        for (ask, answer) in made_up {
+            tick.answered |= searches.answered(ask, Ok(answer), clock);
         }
         tick.waiting = searches.asker.waiting();
         self.link_searches = searches;
         tick
+    }
+
+    /// The made-up answer for the card of `key`, checked like a real one; none in every run but a screenshot run of the link sources.
+    pub fn made_up_card(&self, key: &Key) -> Option<Result<LinkCardAnswer, Why>> {
+        self.link_demo.as_ref().map(|_| checked(link_demo::card(&key.addon, &key.url)))
     }
 
     /// Asks for the card of `key` at `now` (Unix seconds); `link` is the one of its add-on and `record` the settings of its account.
@@ -415,6 +432,33 @@ mod tests {
     fn listed(id: &str, chosen: Option<&str>) -> Listed {
         let account = link_search::Account { id: "a1".into(), name: "Work".into(), record: AccountRecord::default() };
         Listed { id: id.into(), name: "Fixture".into(), icon: "server".into(), declared: "zqa".into(), chosen: chosen.map(str::to_string), accounts: vec![account], choice: Default::default(), insert: None }
+    }
+
+    // spec: DEV-007, EXT-430
+    #[test]
+    fn dev_007_the_demo_answers_a_search_and_a_card_and_sends_nothing() {
+        let mut f = crate::extension::app::testkit::plain("link-demo-tick");
+        let [netbox, _] = &link_demo::ACCOUNTS;
+        let record = AccountRecord { url: netbox.server.into(), ..Default::default() };
+        let account = link_search::Account { id: netbox.name.into(), name: netbox.name.into(), record };
+        let key = Key { addon: netbox.addon.into(), account: netbox.name.into(), url: format!("{}/dcim/devices/12/", netbox.server) };
+        for demo in [false, true] {
+            let server = Arc::new(Server::new("NetBox", vec![account.clone()], Box::new(|| {})));
+            let start = Instant::now();
+            server.search().typed("core", start);
+            f.app.link_demo = demo.then_some(link_demo::LinkDemo);
+            f.app.link_searches = Searches { sources: vec![(netbox.addon.to_string(), server.clone())], ..Default::default() };
+            let links = std::cell::Cell::new(0);
+            let tick = f.app.tick_link_searches(start + link_search::PAUSE, 0, |addon| {
+                links.set(links.get() + 1);
+                Arc::new(AddonLink::new(addon))
+            });
+            assert_eq!(links.get(), usize::from(!demo), "links asked for, demo {demo}");
+            assert_eq!((tick.sent, tick.waiting, tick.answered), (!demo, !demo, demo));
+            assert_eq!(server.search().rows().len(), if demo { 5 } else { 0 });
+            assert_eq!(f.app.made_up_card(&key).is_some(), demo);
+        }
+        assert!(matches!(f.app.made_up_card(&key), Some(Ok(LinkCardAnswer::Card(_)))));
     }
 
     // spec: EXT-448

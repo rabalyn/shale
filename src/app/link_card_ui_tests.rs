@@ -234,3 +234,30 @@ fn ext_437_an_account_with_a_shared_login_has_the_logins_address_and_a_changed_l
     assert!(w.app.link_preview.open.is_none());
     assert!(w.app.link_preview.cards.is_empty());
 }
+
+// spec: DEV-007
+#[test]
+fn dev_007_the_demo_view_of_the_link_sources_does_nothing_outside_a_screenshot_run() {
+    let mut w = W::new("card-no-demo", ALL);
+    let (enabled, accounts) = (w.app.cfg.enabled_addons.clone(), w.app.cfg.addons.clone());
+    for view in ["link-sources", "link-sources:A.md", "netbox-settings", "immich-settings"] {
+        w.app.show_start_view(Some(view));
+    }
+    assert!(w.app.addons_app.link_demo.is_none());
+    assert_eq!((w.app.cfg.enabled_addons.clone(), w.app.cfg.addons.clone()), (enabled, accounts));
+}
+
+// spec: DEV-007, EXT-441
+#[test]
+fn dev_007_a_download_with_made_up_link_sources_is_refused_before_the_consent() {
+    let mut w = W::new("card-demo-download", ALL);
+    let file = crate::link_file::Download { account: "a1".into(), url: address(1), title: "picture.jpg".into() };
+    let request = crate::link_file::Request { owner: "card-demo-download".into(), file, choice: Default::default(), placeholder: address(1) };
+    let ctx = w.hl.ctx().clone();
+    let (toasts, note) = (w.app.toasts.len(), w.app.notes[Path::new("A.md")].text.clone());
+    w.app.addons_app.link_demo = Some(crate::extension::link_demo::LinkDemo);
+    w.app.link_download(request, Path::new("A.md"), &ctx);
+    assert_eq!(w.app.toasts.len(), toasts + 1);
+    assert!(w.app.modal.is_none(), "no consent is asked for");
+    assert_eq!(w.app.notes[Path::new("A.md")].text, note);
+}

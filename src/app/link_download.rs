@@ -135,6 +135,11 @@ impl ShaleApp {
     /// add-on in a vault asks for consent first; a no leaves the link.
     pub(crate) fn link_download(&mut self, request: Request, note: &Path, ctx: &Context) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // (made-up link sources of a screenshot run: there is no file to fetch, and nothing is asked or written, DEV-007)
+        if self.addons_app.link_demo.is_some() {
+            self.toast(tr("link-download-demo"));
+            return;
+        }
         if crate::vault_consent::given(&consent_name(&request.owner), &root) {
             self.start_link_download(request, note, ctx);
         } else {

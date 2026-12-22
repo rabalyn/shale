@@ -222,6 +222,35 @@ impl ShaleApp {
         self.open_addon_page("zammad", None);
     }
 
+    /// `--view netbox-settings`, `immich-settings`, `link-sources` and `link-sources:<file>` (a screenshot run only, DEV-007): the NetBox
+    /// and Immich add-ons switched on, each with a made-up account whose answers are made up too. Then an add-on's page, or the file.
+    pub(crate) fn show_link_demo(&mut self, view: &str) {
+        use crate::extension::accounts::{model, Account};
+        use crate::extension::link_demo;
+        use std::path::Path;
+        if self.shot.path.is_none() {
+            return;
+        }
+        self.addons_app.link_demo = Some(link_demo::LinkDemo);
+        for made_up in &link_demo::ACCOUNTS {
+            if !self.cfg.enabled_addons.iter().any(|e| e == made_up.addon) {
+                self.cfg.enabled_addons.push(made_up.addon.to_string());
+            }
+            if let Some(schema) = self.addons_app.manifest(made_up.addon).and_then(|m| m.account_schema) {
+                let mut account = Account::new(&schema);
+                account.id = made_up.name.to_string();
+                account.name = made_up.name.to_string();
+                account.url = made_up.server.to_string();
+                model::upsert(&mut self.cfg.addons, made_up.addon, account);
+            }
+        }
+        if let Some(addon) = view.strip_suffix("-settings") {
+            self.open_addon_page(addon, None);
+        } else if let Some(file) = view.strip_prefix("link-sources:") {
+            self.open(Path::new(file), false);
+        }
+    }
+
     /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the
     /// add-on runs (USE-029, EXT-058), which the demo does not run.
     pub(crate) fn show_addon_cache_demo(&mut self) {
