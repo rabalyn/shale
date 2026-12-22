@@ -518,8 +518,7 @@ impl LinkAssist {
                     let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
                     // `Note|Alias` in a table row (LINK-085)
                     let name = markdown::fit_to_row(text, qstart_byte, &name).into_owned();
-                    let closes = text[cur_byte..].starts_with("]]");
-                    let insert = if closes { name.clone() } else { format!("{name}]]") };
+                    let insert = if text[cur_byte..].starts_with("]]") { name.clone() } else { format!("{name}]]") };
                     text.replace_range(qstart_byte..cur_byte, &insert);
                     let mut cursor_at = qstart_byte + name.len() + 2;
                     if let Some(nb) = new_block {
