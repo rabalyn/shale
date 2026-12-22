@@ -160,10 +160,12 @@ impl Drop for Exclusive {
 }
 
 impl Ctx<'_> {
-    /// The vault this command acts on (CLI-004); `source` is the path it reads, if it has one.
+    /// The vault this command acts on (CLI-004); `source` is the path it reads, if it has one. It comes in the stored form of its
+    /// path (`known_vaults::canonical`), as the window opens a vault: the lock on the vault's files is looked up and compared by it
+    /// (SYNC-145). A path inside the vault that the command was given is brought to it with [`crate::cli::vault::rebased`].
     pub fn vault(&self, source: Option<&str>) -> Result<PathBuf, Failure> {
         let explicit = self.global.vault.as_deref();
-        resolve(explicit, source.map(Path::new), &self.env.cwd, self.env.running_vault.as_deref()).map_err(|e| match e {
+        resolve(explicit, source.map(Path::new), &self.env.cwd, self.env.running_vault.as_deref()).map(|v| crate::known_vaults::canonical(&v)).map_err(|e| match e {
             crate::cli::vault::NoVault::NotAFolder(_) => Failure::failed(e.message()),
             crate::cli::vault::NoVault::None => Failure::usage(e.message()),
         })

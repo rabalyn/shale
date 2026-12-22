@@ -139,7 +139,8 @@ const F1: Modifiers = Modifiers::NONE;
 impl W {
     /// The guide is the small sample one, in the folder `data` of the test; its copy is the vault it opens.
     fn with_guide(&mut self) -> PathBuf {
-        let root = self.dir.join("data");
+        // the stored form, as the window holds the copy once it is open (DEV-049)
+        let root = crate::known_vaults::canonical(&self.dir).join("data");
         self.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
         root.join(format!("userguide-{}", env!("CARGO_PKG_VERSION")))
     }

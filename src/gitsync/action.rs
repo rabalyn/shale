@@ -108,6 +108,19 @@ mod tests {
         assert!(err.contains("git show refs/shale/staged/"), "{err}");
     }
 
+    // spec: CLI-004, SYNC-145 (unix: a link to a folder needs no right there; Windows asks for one)
+    #[cfg(unix)]
+    #[test]
+    fn cli_004_sync_now_works_for_a_vault_reached_through_a_link() {
+        let d = test_dir::TestDir::new("cli-sync-now-link");
+        let (v, _remote) = vault_with_remote(&d);
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&v, &link).unwrap();
+        let (code, out, err) = cli(&["sync", "now", "--vault", link.to_str().unwrap()], world(&d));
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(git(&hermetic_git(), &v, &["status", "--porcelain"]).is_empty(), "committed: {out}{err}");
+    }
+
     // spec: CLI-014, CLI-034
     #[test]
     fn cli_014_a_sync_from_the_command_line_does_not_need_the_instance_lock() {

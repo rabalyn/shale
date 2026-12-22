@@ -1202,7 +1202,7 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
 #[test]
 fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
     let mut p = P::new("userguide-help", &[]);
-    let root = p.dir.join("guide-data");
+    let root = crate::known_vaults::canonical(&p.dir).join("guide-data");
     p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     p.app.open_settings(SettingsTab::Help);
     let shown = p.look(Show::Modals);
@@ -1228,7 +1228,7 @@ fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
 #[test]
 fn dev_050_the_help_tab_has_restore_and_open_in_buttons() {
     let mut p = P::new("userguide-restore", &[]);
-    let root = p.dir.join("guide-data");
+    let root = crate::known_vaults::canonical(&p.dir).join("guide-data");
     p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     let copy = crate::userguide::install(crate::userguide::tests::SAMPLE, &root, env!("CARGO_PKG_VERSION")).unwrap();
     std::fs::write(copy.join("Other.md"), "edited\n").unwrap();
