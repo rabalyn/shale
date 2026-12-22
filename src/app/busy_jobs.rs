@@ -9,6 +9,10 @@ use super::ShaleApp;
 impl ShaleApp {
     /// What runs in the background (or is about to start with the next frame), by name.
     pub(crate) fn busy_jobs(&self) -> Vec<&'static str> {
+        // after the end of a session no frame looks at any job (DATA-038): a result that was not taken in by then never is, so there is nothing to wait for
+        if self.program_end.ended_by_system() {
+            return vec![];
+        }
         let jobs = [
             ("the tag learner", self.tag_learner.pending(self.vault.as_ref())),
             ("the count of the person colours", self.person_colours.pending(self.vault.as_ref(), self.vdata.settings.person_colours)),
