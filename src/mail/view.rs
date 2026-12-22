@@ -190,9 +190,7 @@ impl MailView {
                 });
             }
             StoreState::Ready(_) if self.compose.is_some() => {
-                // pasted files and pictures are copied into the vault and attached (MEDIA-033)
-                self.paste_attachments(ui.ctx(), body);
-                let out = self.compose_view(ui, cfg, body, &mut rects);
+                let out = self.compose_area(ui, cfg, body, &mut rects);
                 self.apply_compose_out(cfg, out);
             }
             StoreState::Ready(_) => {

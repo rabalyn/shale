@@ -598,10 +598,9 @@ fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>
 }
 
 impl MailView {
-    /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     /// Take what a paste offers: files and pictures are handed to the window, which copies them into the vault and attaches them. Files that
     /// cannot be attached for their size are refused before anything is copied.
-    pub(super) fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect) {
+    fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect) {
         use crate::media::clipboard::{claim, submit, Claim};
         use crate::media::paste_in::{Item, Request, To};
         // nothing is attached while the draft is asked about or encrypted
@@ -632,6 +631,13 @@ impl MailView {
         }
     }
 
+    /// The compose view, after what a paste offers was taken: files and pictures are copied into the vault and attached (MEDIA-033).
+    pub(super) fn compose_area(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
+        self.paste_attachments(ui.ctx(), body);
+        self.compose_view(ui, cfg, body, rects)
+    }
+
+    /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     pub fn compose_view(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
         let mut out = ComposeOut::default();
         let ctx = ui.ctx().clone();
