@@ -427,7 +427,7 @@ fn a_refused_name(tag: &str, name: &str, own: bool, says: &str) {
         write(&b, "mine.md", "mine\n");
     }
     for round in 0..2 {
-        let why = format!("{:?}", env.try_sync(&b).err().expect("the sync says that it could not"));
+        let why = format!("{:?}", env.try_sync(&b).expect_err("the sync says that it could not"));
         assert!(why.contains(says), "round {round}: {why}");
         assert_eq!(read(&b, "kept.md"), "old\n", "round {round}");
     }
