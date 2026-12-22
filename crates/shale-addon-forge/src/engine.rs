@@ -116,6 +116,31 @@ impl Drop for Serving<'_> {
     }
 }
 
+/// The most bytes of all the texts of one answer to the host (FRG-280): as JSON they are at most about twice that (quotes and line breaks), so the answer stays within one
+/// protocol line (EXT-062).
+pub const MAX_ANSWER_BODIES: usize = 384 * 1024;
+
+/// Cuts the longest texts, all to the same length, until together they are at most [`MAX_ANSWER_BODIES`]; a text that was cut has its flag set.
+fn fit_bodies(mut bodies: Vec<(&mut String, Option<&mut bool>)>) {
+    bodies.sort_by_key(|(text, _)| text.len());
+    let (mut left, count) = (MAX_ANSWER_BODIES, bodies.len());
+    for (i, (text, cut)) in bodies.into_iter().enumerate() {
+        // (the share of each text that is left; a shorter one leaves what it does not need to the longer ones after it)
+        let share = left / (count - i);
+        if text.len() > share {
+            let mut end = share;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            if let Some(cut) = cut {
+                *cut = true;
+            }
+        }
+        left -= text.len();
+    }
+}
+
 impl Engine {
     pub fn new(config: Config) -> Arc<Engine> {
         Arc::new(Engine {
@@ -416,7 +441,9 @@ impl Engine {
 
     pub fn comments(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeCommentsParams) -> Result<ForgeCommentsAnswer, ForgeError> {
         let served = self.serve(net, &Req::Comments(p))?;
-        Engine::stamped(served, |p| if let Payload::Comments(a) = p { Some(a) } else { None }, |a, stale, at| (a.stale, a.fetched_at) = (stale, at))
+        let mut answer: ForgeCommentsAnswer = Engine::stamped(served, |p| if let Payload::Comments(a) = p { Some(a) } else { None }, |a, stale, at| (a.stale, a.fetched_at) = (stale, at))?;
+        fit_bodies(answer.comments.iter_mut().map(|c| (&mut c.body_markdown, Some(&mut c.body_truncated))).collect());
+        Ok(answer)
     }
 
     pub fn runs(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeRunsParams) -> Result<ForgeRunsAnswer, ForgeError> {
@@ -440,7 +467,7 @@ impl Engine {
     pub fn item(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeItemParams) -> Result<ForgeItemAnswer, ForgeError> {
         let served = self.serve(net, &Req::Detail(p.clone()))?;
         let (mut stale, mut fetched) = (served.stale, served.fetched_ms);
-        let detail = Engine::stamped(served, |p| if let Payload::Detail(d) = p { Some(*d) } else { None }, |_, _, _| {})?;
+        let mut detail = Engine::stamped(served, |p| if let Payload::Detail(d) = p { Some(*d) } else { None }, |_, _, _| {})?;
         let counted = matches!(p.kind, ForgeItemKind::Issue | ForgeItemKind::Commit);
         let (mut comments, mut next) = (vec![], None);
         if !(counted && detail.item.comment_count == 0) && !matches!(p.kind, ForgeItemKind::Run) {
@@ -451,6 +478,10 @@ impl Engine {
             let page = Engine::stamped(served, |p| if let Payload::Comments(c) = p { Some(c) } else { None }, |_, _, _| {})?;
             (comments, next) = (page.comments, page.next_page);
         }
+        let mut bodies: Vec<(&mut String, Option<&mut bool>)> = comments.iter_mut().map(|c| (&mut c.body_markdown, Some(&mut c.body_truncated))).collect();
+        bodies.push((&mut detail.body_markdown, Some(&mut detail.body_truncated)));
+        bodies.extend(detail.commit.iter_mut().map(|c| (&mut c.message, None)));
+        fit_bodies(bodies);
         Ok(ForgeItemAnswer { detail, comments, comments_next_page: next, stale, fetched_at: rfc3339(fetched) })
     }
 

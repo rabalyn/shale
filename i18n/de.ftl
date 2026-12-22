@@ -779,6 +779,7 @@ forge-no-match = Nichts passt.
 forge-loading = Lädt…
 forge-retry = Noch einmal versuchen
 forge-failed = Der Forge hat nicht geantwortet: { $why }
+forge-too-big = Die Antwort des Forge ist zu groß, um in Shale angezeigt zu werden.
 forge-not-running = Das Forge-Add-on läuft nicht. Gezeigt wird, was geladen war.
 forge-footer-approx = { $shown } angezeigt. Die Anzahl ist ungenau, weil Shale die Ergebnisse zusammenführt oder filtert
 forge-footer-count = { $shown } von { $total }

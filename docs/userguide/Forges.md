@@ -45,6 +45,8 @@ Choosing an item shows it in a split on the right, or in the place of the list i
 - The text of the item and then its **comments**, thirty at a time: **More comments** loads the next ones.
 - **Open in browser**, **Copy link** and **Copy as Markdown link**.
 
+A forge can answer with more than Shale shows. Shale takes an answer of up to 8 MiB; above that it says **The forge's answer is too big for Shale to show** and offers **Open in browser** when the list has given the item's address. It does not ask again by itself. When the texts of an item and its comments are very long together, the longest are cut and marked as cut.
+
 Everything a forge sends is treated as **untrusted text**. Control characters and characters that turn text around are taken out of titles and names. A text is shown as plain text: `[[links]]` and `![[embeds]]` of your vault stay words, raw HTML is not drawn, and a link opens only if it is a web address; while the pointer is on a link, Shale says which host it really goes to, whatever the link's own words say, and says so when it will not open the address. `@name` and `#12` stay plain text. A picture that stands alone on a line follows the setting for pictures from the web (off by default): you see a box that says where the picture would come from, and a click loads that one; with the setting on, it loads when shown. Any other picture is only a link.
 
 # Writing

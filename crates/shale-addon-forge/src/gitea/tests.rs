@@ -149,7 +149,7 @@ fn frg_160_an_item_has_its_pull_request_or_commit_detail_and_the_comments_of_an_
         let commit = b.detail(ForgeItemKind::Commit, HEAD_SHA);
         commit.check().unwrap();
         let info = commit.commit.as_ref().unwrap();
-        assert_eq!((info.additions, info.deletions, info.files_changed), (1, 0, 1), "{flavour:?}");
+        assert_eq!((info.additions, info.deletions, info.files_changed), (1, 0, Some(1)), "{flavour:?}");
         assert_eq!(commit.item.title, "Change 60: adjust src.txt for measurement");
         assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/pulls/155"), format!("GET /repos/{REPO}/git/commits/{HEAD_SHA}?stat=true&files=true&verification=false")]);
         let c = ForgeCommentsParams { account: ACCOUNT.into(), repo: REPO.into(), kind: ForgeItemKind::Issue, id: "20".into(), page: 1 };

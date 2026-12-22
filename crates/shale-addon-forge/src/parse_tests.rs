@@ -5,7 +5,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn frg_015_json_nested_too_deep_or_over_512_kib_is_an_error_for_the_request() {
+fn frg_015_json_nested_too_deep_or_over_8_mib_is_an_error_for_the_request() {
     let ok = "[".repeat(MAX_DEPTH) + &"]".repeat(MAX_DEPTH);
     assert!(json(ok.as_bytes()).is_ok(), "the deepest allowed");
     let deep = "[".repeat(MAX_DEPTH + 1) + &"]".repeat(MAX_DEPTH + 1);

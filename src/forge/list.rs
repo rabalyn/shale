@@ -266,9 +266,9 @@ fn notices(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, have: bool) {
     if !st.running {
         ui.label(RichText::new(crate::i18n::tr("forge-not-running")).color(pal.warn));
     }
-    if let Some(why) = st.failure(&ForgeCommand::List(key.clone())).map(str::to_string) {
+    if let Some(line) = st.failure_line(&ForgeCommand::List(key.clone())) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr_args("forge-failed", &[("why", why.as_str())])).color(pal.link_missing));
+            ui.label(RichText::new(line).color(pal.link_missing));
             let retry = ui.button(crate::i18n::tr("forge-retry"));
             st.rects.push(("forge:retry".into(), retry.rect));
             if retry.clicked() {

@@ -458,6 +458,8 @@ pub enum ForgeUpdate {
         what: Failed,
         why: String,
     },
+    /// The forge answered, but with more than Shale takes (FRG-280): `what` names the request.
+    TooBig(Failed),
     /// The helper is running, or is not (the views show "not running" with what they have).
     Running(bool),
     /// What became of the write of press `send` (FRG-183, FRG-185): exactly one of done, refused (nothing changed) and not known.

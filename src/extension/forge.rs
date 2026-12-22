@@ -23,7 +23,7 @@ use shale_source_protocol::{
     ForgeRunsParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES,
     FORGE_VIEW,
 };
-use shale_source_protocol::{methods, AccountRecord, InvokeParams};
+use shale_source_protocol::{methods, AccountRecord, InvokeParams, ANSWER_TOO_BIG};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -458,11 +458,12 @@ impl ProtocolForgeSource {
                 }
                 self.flights.push(Flight { pending, what, seq: self.seq });
             }
-            Err(_) => self.fail(what, "The request could not be made.".into()),
+            Err(_) => self.fail(what, "The request could not be made.".into(), false),
         }
     }
 
-    fn fail(&mut self, what: What, why: String) {
+    /// `too_big`: the forge did answer, with more than the add-on takes (FRG-280); only a read is said so.
+    fn fail(&mut self, what: What, why: String, too_big: bool) {
         let failed = match what {
             What::Branches(account, repo, page) => Failed::Branches { account, repo, page },
             What::Repos(a) => Failed::Repos(a),
@@ -487,7 +488,7 @@ impl ProtocolForgeSource {
             }
             What::Quiet => return,
         };
-        self.out.push(ForgeUpdate::Failed { what: failed, why });
+        self.out.push(if too_big { ForgeUpdate::TooBig(failed) } else { ForgeUpdate::Failed { what: failed, why } });
     }
 
     /// Does what the window asked: one request, or an answer from what the source holds.
@@ -638,7 +639,7 @@ impl ProtocolForgeSource {
                 }
                 match result {
                     Ok(value) => self.answer(what, value),
-                    Err(e) => self.fail(what, failure(&e)),
+                    Err(e) => self.fail(what, failure(&e), e.code == ANSWER_TOO_BIG),
                 }
             }
         }
@@ -722,7 +723,7 @@ impl ProtocolForgeSource {
         };
         match update {
             Some(u) => self.out.push(u),
-            None => self.fail(what, unreadable()),
+            None => self.fail(what, unreadable(), false),
         }
     }
 

@@ -278,7 +278,7 @@ impl Backend for Gitea {
         fetched(&reply, || {
             let mut v = reply.json()?;
             map::hoist_pull_request(&mut v);
-            let detail = if p.kind == ForgeItemKind::Commit { shared::commit_detail(ctx, &v) } else { shared::detail(ctx, &v, p.kind) };
+            let detail = if p.kind == ForgeItemKind::Commit { shared::commit_detail(ctx, &v, v.get("files").and_then(Value::as_array).and_then(|files| u32::try_from(files.len()).ok())) } else { shared::detail(ctx, &v, p.kind) };
             detail.map_err(ForgeError::Parse)
         })
     }

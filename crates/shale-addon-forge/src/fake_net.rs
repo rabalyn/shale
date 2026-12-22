@@ -3,9 +3,11 @@
 
 use crate::fake_server::FakeGithub;
 use crate::net::Net;
+use base64::Engine as _;
 use serde_json::Value;
+use shale_addon_sdk::testing::KeptAnswers;
 use shale_source_protocol::framing::RpcError;
-use shale_source_protocol::{HttpRequest, HttpResponse, ProposeStatus, VaultPropose, VaultProposed};
+use shale_source_protocol::{HttpChunk, HttpRead, HttpRequest, HttpResponse, ProposeStatus, VaultPropose, VaultProposed, MAX_READ_CHUNK};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -28,6 +30,9 @@ pub struct FakeNet {
     max_in_flight: AtomicUsize,
     proposals: Mutex<Vec<VaultPropose>>,
     refuse_proposals: Mutex<bool>,
+    kept: Mutex<KeptAnswers>,
+    reads: Mutex<Vec<u64>>,
+    no_large: Mutex<bool>,
 }
 
 impl FakeNet {
@@ -55,6 +60,16 @@ impl FakeNet {
 
     pub fn waits(&self) -> Vec<Duration> {
         lock(&self.waits).clone()
+    }
+
+    /// The host has no `http-read`: a body over 512 KiB is its error.
+    pub fn without_large_answers(&self) {
+        *lock(&self.no_large) = true;
+    }
+
+    /// The offset of every `http/read` so far.
+    pub fn reads(&self) -> Vec<u64> {
+        lock(&self.reads).clone()
     }
 
     /// The notes proposed with `vault/propose` so far, in order.
@@ -104,7 +119,19 @@ impl Net for FakeNet {
         }
         let answer = self.server(|s| s.respond(request));
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        answer
+        let answer = answer?;
+        if base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).is_ok_and(|body| body.len() <= MAX_READ_CHUNK) {
+            return Ok(answer);
+        }
+        if *lock(&self.no_large) {
+            return Err(RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, format!("the answer is bigger than {MAX_READ_CHUNK} bytes")));
+        }
+        Ok(lock(&self.kept).keep(answer))
+    }
+
+    fn read(&self, read: &HttpRead) -> Result<HttpChunk, RpcError> {
+        lock(&self.reads).push(read.offset);
+        lock(&self.kept).read(read)
     }
 
     fn notify(&self, method: &str, params: Value) {
