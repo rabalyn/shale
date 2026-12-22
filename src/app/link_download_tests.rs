@@ -461,6 +461,88 @@ fn ext_441_after_a_cancel_nothing_is_written() {
 
 // spec: EXT-441
 #[test]
+fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_either() {
+    let mut w = W::new("dl-vault", "dqx").consent();
+    let second = test_dir::TestDir::new("link-download-second-vault");
+    std::fs::write(second.join("A.md"), BEFORE).unwrap();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    w.app.open_vault(&second);
+    drop(gate);
+    wait_for("the fetch to end", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.busy.kinds().iter().all(|(_, kind)| kind != "link-download")
+    });
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.saved().is_empty(), "{:?}", w.saved());
+    assert!(!second.join(crate::media::folder::DEFAULT_DIR).exists());
+    assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"));
+    assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE);
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_a_note_renamed_or_deleted_during_a_download_is_not_made_again_and_the_message_names_the_picture() {
+    for (addon, letter, renamed) in [("dl-renamed", "dqy", true), ("dl-deleted", "dqz", false)] {
+        let mut w = W::new(addon, letter).consent();
+        w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+        w.hit("Photo.jpg");
+        w.list("Photo.jpg");
+        let gate = w.hold();
+        w.pick_download();
+        if renamed {
+            w.app.rename(Path::new("A.md"), "C.md").unwrap();
+        } else {
+            w.app.trash(Path::new("A.md"));
+        }
+        assert!(!w.vault.join("A.md").exists());
+        drop(gate);
+        w.finished();
+        assert!(!w.vault.join("A.md").exists(), "renamed: {renamed}");
+        assert_eq!(w.saved().len(), 1);
+        assert!(w.painted("a.jpg") && w.painted("The note keeps its text"), "renamed: {renamed}");
+        if renamed {
+            assert_eq!(std::fs::read_to_string(w.vault.join("C.md")).unwrap(), W::placeholder("Photo.jpg"));
+        }
+    }
+}
+
+// spec: EXT-452, EXT-101
+#[test]
+fn ext_452_an_original_too_large_to_remake_is_dropped_and_the_server_picture_is_used() {
+    let mut w = W::new("dl-large-server", "dra").consent();
+    let lie = BlobHandle { size: crate::limits::MAX_REMADE_PICTURE_BYTES as u64 + 1, ..w.spool.put(b"small").unwrap() };
+    let full = json!({"blob": w.spool.put(&test_jpeg_with_a_place((8, 4))).unwrap(), "name": "a.jpg"});
+    w.script.answer(shale_source_protocol::LINK_FILE, vec![json!({"blob": lie, "name": "a.jpg"}), full]);
+    w.download("Photo.jpg");
+    w.finished();
+    assert_eq!(w.variants(), ["original", "full"]);
+    assert_eq!(w.saved().len(), 1);
+    assert_eq!(w.spool.size(), 0);
+}
+
+// spec: EXT-452, EXT-101
+#[test]
+fn ext_452_an_original_that_is_kept_as_it_came_may_be_as_large_as_a_file_of_an_add_on() {
+    use crate::extension::app::services::MAX_FILE_BYTES;
+    // (the handle lies about its size: a size that is taken fails only because the file is not what it says, one that is not fails as too large)
+    for (addon, letter, size, words) in [("dl-huge-kept", "drb", crate::limits::MAX_REMADE_PICTURE_BYTES as u64 + 1, "link-download-bad-answer"), ("dl-huge-over", "drc", MAX_FILE_BYTES + 1, "link-refusal-too-large")] {
+        let mut w = W::new(addon, letter).consent().setting("original", "keep");
+        let lie = BlobHandle { size, ..w.spool.put(b"small").unwrap() };
+        w.script.answer(shale_source_protocol::LINK_FILE, vec![json!({"blob": lie, "name": "a.jpg"})]);
+        w.download("Photo.jpg");
+        w.finished();
+        assert!(w.painted(&crate::i18n::tr(words)), "{words}");
+        assert_eq!(w.variants(), ["original"]);
+        w.nothing_saved("Photo.jpg");
+    }
+}
+
+// spec: EXT-441
+#[test]
 fn ext_441_a_note_that_is_no_longer_in_front_still_gets_the_embed() {
     let mut w = W::new("dl-away", "dqw").consent();
     w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
@@ -511,5 +593,5 @@ fn ext_445_insert_opens_the_list_with_download_chosen() {
 fn ext_445_the_palette_has_a_command_for_a_source_that_offers_an_insert() {
     let mut w = W::new("dl-palette", "dqv");
     w.app.register_link_palette();
-    assert!(w.app.palette.commands().any(|c| c.id == "linkinsert:dl-palette" && c.label.contains("Picture from Fixture")));
+    assert!(w.app.palette.commands().any(|c| c.id == "linkinsert:dl-palette" && c.label == "Insert Picture from Fixture (download into the vault)"));
 }

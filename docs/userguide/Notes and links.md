@@ -86,7 +86,7 @@ Back to [[Start here]].
   another, and one that the vault already has is linked. Where Shale cannot open a kind of file (HEIC, AVIF, RAW), a smaller copy without
   location is made from the server's own picture, the original with its location is saved as it is, and the other two choices are refused
   with a sentence saying why. If the note changed meanwhile, the file is saved and a message names it. An add-on that offers it also has
-  a palette command, for example **Insert Picture from …**, which opens the list with Download chosen.
+  a palette command, for example **Insert Picture from Immich (download into the vault)**, which opens the list with Download chosen.
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
   and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block, and then the paragraphs and list items that have no ID yet (marked with a plus): pick one and Shale writes a new short ID such as `^k3x9ab` at the end of that block, in that note, and completes the link.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.

@@ -1,5 +1,5 @@
 //! The yes that the person gives once per vault to something that writes into it: Paperless (DMS-043, ADR-0061) and the download of a link
-//! source (EXT-449). One file per asker, one vault path per line. The answer is device-local on purpose: a vault that arrives with a server
+//! source (EXT-441). One file per asker, one vault path per line. The answer is device-local on purpose: a vault that arrives with a server
 //! in its settings must not carry the consent with it. It is replaced by the per-extension consent of #810.
 
 use std::path::{Path, PathBuf};

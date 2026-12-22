@@ -250,7 +250,10 @@ impl ShaleApp {
         if crate::vault::kind_of(&r.note) != crate::vault::FileKind::Note {
             return Err(not_linked);
         }
-        let seen = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())).unwrap_or_default();
+        // (a note that was renamed or deleted meanwhile is not at this path any more: nothing is written there)
+        let Some(seen) = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())) else {
+            return Err(not_linked);
+        };
         let mut replaced = false;
         let placeholder = r.request.placeholder.as_str();
         self.edit_note_text_held(tree, &r.note, &seen, |t| {

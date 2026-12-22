@@ -717,13 +717,13 @@ impl LinkAssist {
         }
     }
 
-    /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.
     /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
     fn pressed_on_list(&self, ui: &Ui) -> bool {
         let pressed_on = |name: &str| ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with(name)))).is_some_and(|(p, r)| r.contains(p));
         (self.ac_active && pressed_on("ac")) || (self.ext.open && pressed_on("ext"))
     }
 
+    /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.
     fn take_ext_keys(&mut self, ui: &mut Ui) {
         self.ext_pick = None;
         if !self.ext.open {

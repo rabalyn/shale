@@ -3,6 +3,7 @@
 //! `link/file` requests. Every blob that is answered is taken or removed, also the one of an answer that nobody waits for any more. No vault file is
 //! touched here and no address or name is logged.
 
+use super::app::services::MAX_FILE_BYTES;
 use super::chat::link::AddonLink;
 use super::chat::ChatLink;
 use super::host::Pending;
@@ -106,6 +107,9 @@ fn remove_when_it_comes(pending: Pending, spool: Arc<Spool>) {
 
 /// The answer of one `link/file`: checked, read out of the spool and removed from it in every case.
 fn file(job: &FileJob, variant: LinkVariant, cancel: &Cancel) -> Result<Blob, Failed> {
+    // (an original that is kept as it came is not decoded: it may be as large as any file of an add-on)
+    let as_it_came = variant == LinkVariant::Original && job.request.choice.size == Size::Original && job.request.choice.location == Location::Keep;
+    let max = if as_it_came { MAX_FILE_BYTES } else { MAX_REMADE_PICTURE_BYTES as u64 };
     let params = LinkFileParams { account: job.request.file.account.clone(), url: job.request.file.url.clone(), variant };
     let params = serde_json::to_value(params).unwrap_or(Value::Null);
     let pending = ChatLink::request(job.link.as_ref(), LINK_FILE, params);
@@ -115,7 +119,6 @@ fn file(job: &FileJob, variant: LinkVariant, cancel: &Cancel) -> Result<Blob, Fa
         job.spool.remove(&answer.blob);
         return Err(Failed::BadAnswer);
     }
-    let max = MAX_REMADE_PICTURE_BYTES as u64;
     if answer.blob.size > max {
         job.spool.remove(&answer.blob);
         return Err(Failed::Refused(Refusal::TooLarge));
@@ -164,6 +167,8 @@ fn original(job: &FileJob, cancel: &Cancel) -> Result<Fetched, Failed> {
             Err(why) if why.server_picture_may_do(choice) => from_server(job, Failed::Refused(why), ServerWhy::CannotOpen, cancel),
             Err(why) => Err(Failed::Refused(why)),
         },
+        // (too large to be remade: the server's smaller picture may do)
+        Err(Failed::Refused(why)) if why.server_picture_may_do(choice) => from_server(job, Failed::Refused(why), ServerWhy::CannotOpen, cancel),
         Err(Failed::Forbidden) if choice.size != Size::Original && choice.location == Location::Remove => from_server(job, Failed::Forbidden, ServerWhy::Forbidden, cancel),
         Err(why) => Err(why),
     }
