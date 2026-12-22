@@ -270,7 +270,7 @@ and **⋯** (**More buttons**).
   `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
   [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
   and the reading view, a new page in the PDF, see [[PDF]]) and template.
-- **⋯** has plain `==` highlight, `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
+- **⋯** has **Plain highlight** (it writes Markdown's `==text==`; the highlighter button in the row writes a colour), `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
   (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
   not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
   you keep in the row only the ones you use.
