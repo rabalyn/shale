@@ -589,6 +589,55 @@ fn ext_441_after_a_cancel_nothing_is_written() {
 
 // spec: EXT-441
 #[test]
+fn ext_441_a_cancel_after_the_picture_arrived_and_before_it_is_saved_writes_nothing() {
+    let mut w = W::new("dl-cancel-late", "dsw").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    drop(gate);
+    // (no frame runs meanwhile, so the picture is fetched and not looked at)
+    wait_for("the fetch to end", || w.app.busy.kinds().iter().all(|(_, kind)| kind != "link-download"));
+    assert_eq!(w.variants(), ["original"], "the picture was fetched");
+    w.app.link_downloads.running[0].1.cancel();
+    w.nothing_saved("Photo.jpg");
+    assert!(w.told(&crate::i18n::tr("link-download-cancelled")), "{:?}", w.app.toasts);
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_a_picture_that_arrives_for_another_vault_than_the_open_one_is_written_in_neither() {
+    let mut w = W::new("dl-vault-late", "dsx").consent();
+    let second = test_dir::TestDir::new("link-download-late-vault");
+    let text = W::placeholder("Photo.jpg");
+    std::fs::write(second.join("A.md"), &text).unwrap();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    assert!(w.app.flush_all().is_ok());
+    let held = w.app.sync.tree.try_hold().expect("the files are free");
+    drop(gate);
+    wait_for("the answer to wait", || {
+        w.hl.frames(&mut w.app, 1);
+        !w.app.link_downloads.arrived.is_empty()
+    });
+    // (the change of the vault forgets what has arrived; it is put back, so that only the look at the vault is between it and the files)
+    let arrived = std::mem::take(&mut w.app.link_downloads.arrived);
+    w.app.open_vault(&second);
+    assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(crate::known_vaults::canonical(&second)));
+    w.app.link_downloads.arrived = arrived;
+    drop(held);
+    w.finished();
+    assert!(w.saved().is_empty() && saved_in(&second).is_empty());
+    assert_eq!(w.on_disk("A.md"), text);
+    assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), text);
+}
+
+// spec: EXT-441
+#[test]
 fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_either() {
     let mut w = W::new("dl-vault", "dqx").consent();
     let second = test_dir::TestDir::new("link-download-second-vault");
@@ -599,6 +648,7 @@ fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_eit
     let gate = w.hold();
     w.pick_download();
     w.app.open_vault(&second);
+    assert!(w.app.link_downloads.running.is_empty(), "the download is forgotten, also for a later return to its vault");
     drop(gate);
     wait_for("the fetch to end", || {
         w.hl.frames(&mut w.app, 1);
@@ -1124,9 +1174,9 @@ fn ext_441_closing_or_changing_the_vault_while_a_download_waits_for_the_files_wr
         } else {
             w.app.open_vault(&second);
         }
+        assert!(w.app.link_downloads.arrived.is_empty(), "{addon}: forgotten, also for a later return to its vault");
         drop(held);
         w.hl.frames(&mut w.app, 5);
-        assert!(w.app.link_downloads.arrived.is_empty(), "{addon}");
         assert!(w.saved().is_empty() && saved_in(&second).is_empty(), "{addon}");
         assert_eq!(w.on_disk("A.md"), W::placeholder("Photo.jpg"), "{addon}");
         assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE, "{addon}");

@@ -343,4 +343,9 @@ impl<T> Job<T> {
             c.cancel();
         }
     }
+
+    /// Whether the job was asked to stop, also when it had ended already: whoever writes its result looks here first.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(Cancel::is_cancelled)
+    }
 }

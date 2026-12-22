@@ -195,13 +195,10 @@ fn original(job: &FileJob, cancel: &Cancel) -> Result<Fetched, Failed> {
 }
 
 /// The picture of the download `job`, and a file of the vault with the same content if there is one. Takes as long as the requests do: never on the
-/// window's thread.
+/// window's thread. A cancel may come after the last look at it here: whoever saves the picture asks the job again.
 pub fn fetch(job: &FileJob, cancel: &Cancel) -> Result<Fetched, Failed> {
     tell_account(job, cancel)?;
     let mut fetched = original(job, cancel)?;
     fetched.held = dedup::check_held(&job.vault, vec![dedup::Wanted::Bytes(fetched.made.bytes.clone())], cancel, &|_| {});
-    if cancel.is_cancelled() {
-        return Err(Failed::Cancelled);
-    }
     Ok(fetched)
 }

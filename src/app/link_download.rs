@@ -225,6 +225,8 @@ impl ShaleApp {
         for (r, job) in std::mem::take(&mut self.link_downloads.running) {
             match job.try_recv() {
                 Err(TryRecvError::Empty) => waiting.push((r, job)),
+                // (also when the picture had arrived by the time of the cancel)
+                Ok(Ok(Ok(_))) if job.is_cancelled() => self.toast(tr_args("link-download-failed", &[("why", &failed_words(Failed::Cancelled))])),
                 Ok(Ok(Ok(fetched))) => self.link_arrived(r, fetched),
                 Ok(Ok(Err(why))) => self.toast(tr_args("link-download-failed", &[("why", &failed_words(why))])),
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.toast(tr_args("link-download-failed", &[("why", &tr("link-download-bad-answer"))])),
