@@ -106,6 +106,30 @@ fn workflows(dir: &str) -> Vec<(String, String)> {
     out
 }
 
+// spec: FORGE-026: a workflow that build.yml calls runs in the release too: it restores a cache only when its
+// caller says so, and build.yml says no
+#[test]
+fn forge_026_a_workflow_called_by_the_release_restores_no_cache() {
+    let all = workflows(".github/workflows");
+    let text = |n: &str| all.iter().find(|(f, _)| f == n).unwrap_or_else(|| panic!("no {n}")).1.clone();
+    let build: Value = serde_yaml::from_str(&text("build.yml")).unwrap();
+    let mut called = 0;
+    for (name, job) in jobs(&build) {
+        let Some(file) = get(job, "uses").and_then(Value::as_str) else { continue };
+        called += 1;
+        let file = file.strip_prefix("./.github/workflows/").unwrap_or_else(|| panic!("{name}: a local workflow"));
+        assert_eq!(get(job, "with").and_then(|w| get(w, "cache")).and_then(Value::as_bool), Some(false), "{name}: build.yml asks for no cache");
+        assert!(get(job, "secrets").is_none(), "{name}: no secrets are passed on");
+        let wf: Value = serde_yaml::from_str(&text(file)).unwrap();
+        for (inner, job) in jobs(&wf) {
+            for step in steps(job).into_iter().filter(|s| uses(s).starts_with("Swatinem/rust-cache@") || uses(s).starts_with("actions/cache")) {
+                assert_eq!(get(step, "if").and_then(Value::as_str), Some("${{ inputs.cache }}"), "{file}: {inner} restores a cache without being asked");
+            }
+        }
+    }
+    assert!(called > 0, "build.yml runs the tests through tests.yml");
+}
+
 // spec: FORGE-025, FORGE-026
 #[test]
 fn forge_024_the_workflows_keep_code_and_credentials_apart() {
