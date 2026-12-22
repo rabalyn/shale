@@ -340,6 +340,12 @@ fn ext_447_a_row_has_a_download_button_and_its_text_links() {
     w.click("Download Photo.jpg");
     w.finished();
     assert_eq!(w.saved().len(), 1);
+    w.hit("Other.jpg");
+    w.list("Other.jpg");
+    w.click("Other.jpg");
+    w.finished();
+    assert_eq!(w.saved().len(), 1, "a click on the text only links");
+    assert!(w.text().ends_with(&format!("[Other.jpg]({URL})")), "{}", w.text());
 }
 
 // spec: EXT-447

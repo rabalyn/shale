@@ -59,6 +59,8 @@ fn nbx_002_the_form_has_the_token_and_one_checkbox_for_each_type() {
     let schema = manifest().account_schema.expect("an account schema");
     let secret = &schema.fields[0];
     assert_eq!((secret.id.as_str(), &secret.kind), ("token", &FieldKind::Secret));
+    let help = secret.help.as_deref().unwrap_or_default();
+    assert!(help.contains("without write permission is enough") && help.contains("\"view\" permission"), "{help}");
     let boxes: Vec<(&str, bool)> = schema.fields[1..].iter().map(|f| (f.id.as_str(), f.default.as_ref().and_then(|d| d.as_bool()) == Some(true))).collect();
     assert_eq!(boxes, KINDS.iter().map(|k| (k.setting, k.on_by_default)).collect::<Vec<_>>());
     assert!(schema.fields[1..].iter().all(|f| f.kind == FieldKind::Checkbox));

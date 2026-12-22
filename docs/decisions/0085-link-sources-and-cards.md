@@ -1,6 +1,6 @@
 # ADR-0085: Link sources and link cards: an add-on answers a search after `[[x ` and says what an address leads to; NetBox and Immich are the first two
 
-- **Status**: Accepted (2026-12-22). The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
+- **Status**: Proposed (2026-12-22), built. The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
 - **Date**: 2026-12-22
 - **Specs**: EXT-430 to EXT-452 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-010 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-012 ([`docs/spec/immich.md`](../spec/immich.md)); the status of each row is in those files
 - **Issues**: #1584 (the shared part), #1585 (NetBox), #1586 (Immich); related: #1583 (menus that list the link sources), #1579, #1336
