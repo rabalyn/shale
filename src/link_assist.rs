@@ -98,6 +98,8 @@ pub struct LinkAssist {
     /// the text box only takes text (the capture window, a question of a template, #1205): no entry makes a note, a contact or a
     /// block ID, and the `[!` picker and the `[[d ` list stay shut, so no pick needs the app to do more than write its link
     pub links_only: bool,
+    /// the box shows a note, so a pick of the list of a link source may download the file into the vault (EXT-441); [`LinkAssist::after_or_at`] says so each frame
+    pub downloads: bool,
     pub(crate) ac_active: bool,
     /// byte where the `[[` of the open suggestions starts
     ac_start: Option<usize>,
@@ -204,6 +206,7 @@ impl LinkAssist {
             numbered_headings: true,
             outside: OutsideFiles::default(),
             links_only: false,
+            downloads: false,
             ac_active: false,
             ac_start: None,
             ac_dismissed: None,
@@ -463,7 +466,7 @@ impl LinkAssist {
         // A press on the open list takes the keyboard from the text box (egui gives up the focus
         // on a press elsewhere) and the list is only shown while the text box has it: keep the
         // list (at the cursor the text box had) and give the keyboard back, so the click can pick.
-        let on_list = self.ac_active && ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with("ac")))).is_some_and(|(p, r)| r.contains(p));
+        let on_list = self.pressed_on_list(ui);
         if on_list && !resp.has_focus() {
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             ui.ctx().request_repaint();
@@ -714,6 +717,12 @@ impl LinkAssist {
         }
     }
 
+    /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
+    fn pressed_on_list(&self, ui: &Ui) -> bool {
+        let pressed_on = |name: &str| ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with(name)))).is_some_and(|(p, r)| r.contains(p));
+        (self.ac_active && pressed_on("ac")) || (self.ext.open && pressed_on("ext"))
+    }
+
     /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.
     fn take_ext_keys(&mut self, ui: &mut Ui) {
         self.ext_pick = None;
@@ -721,7 +730,18 @@ impl LinkAssist {
             return;
         }
         let n = self.ext.rows().count();
+        let (switch, size, location) = (crate::keys::link_switch(ui.ctx()), crate::keys::link_size(ui.ctx()), crate::keys::link_location(ui.ctx()));
         ui.input_mut(|i| {
+            // (a key that the list has no use for is left to whoever else has it)
+            if self.ext.downloadable() && switch.take(i) {
+                self.ext.flip();
+            }
+            if self.ext.downloading() && size.take(i) {
+                self.ext.next_size();
+            }
+            if self.ext.downloading() && location.take(i) {
+                self.ext.other_location();
+            }
             if n > 0 {
                 if down_key(i) {
                     self.ext.sel = (self.ext.sel + 1) % n;
@@ -830,6 +850,7 @@ impl LinkAssist {
         // (a source that asks a server has the notes of the whole typed text below its hits, EXT-436)
         let whole = query.as_ref().map(|(_, q)| q.as_str()).unwrap_or_default();
         let names = &mut self.names;
+        self.ext.downloads = self.downloads;
         self.ext.update(&found, || if found.source.asks_server() { notes_beginning(vault, names.get(vault), whole) } else { Vec::new() });
         let (c, a) = self.external_list(ui, text, out, cursor, qstart_byte);
         *changed |= c;
@@ -844,29 +865,29 @@ impl LinkAssist {
         self.ext.open = true;
         // a key picks the row it was on by its link: when the rows were made again meanwhile and that row is gone, nothing is written in this frame
         let keyed = self.ext_pick.take();
-        let by_key = keyed.and_then(|link| self.ext.rows().find(|r| r.link == link).cloned());
-        let row = match by_key {
-            Some(row) => Some(row),
-            None => {
-                let c = cursor.unwrap_or(0);
-                let pos = out.below(c);
-                let (clicked, _) = self.ext.popup(ui, self.id.with("ext"), pos, None);
-                if clicked.is_some() {
-                    ui.ctx().memory_mut(|m| m.request_focus(self.id));
-                }
-                clicked.and_then(|i| self.ext.rows().nth(i).cloned())
+        let by_key = keyed.and_then(|link| self.ext.rows().position(|r| r.link == link));
+        let mut picked = by_key.and_then(|i| self.ext.pick(i, false));
+        if picked.is_none() {
+            let c = cursor.unwrap_or(0);
+            let pos = out.below(c);
+            let drawn = self.ext.popup(ui, self.id.with("ext"), pos, None);
+            if drawn.used || drawn.clicked.is_some() {
+                ui.ctx().memory_mut(|m| m.request_focus(self.id));
+                ui.ctx().request_repaint();
             }
-        };
-        let Some(row) = row else { return (false, None) };
+            picked = drawn.clicked.and_then(|c| self.ext.pick(c.row, c.download));
+        }
+        let Some(picked) = picked else { return (false, None) };
         let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        text.replace_range(start..end, &row.link);
-        self.set_cursor_byte(ui, text, start + row.link.len());
+        text.replace_range(start..end, &picked.link);
+        self.set_cursor_byte(ui, text, start + picked.link.len());
         self.ext.close();
         ui.ctx().request_repaint();
-        (true, None)
+        // (the link written is the placeholder of a download)
+        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(d))))
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,
@@ -1280,7 +1301,7 @@ fn notes_beginning(vault: &Vault, names: &Names, typed: &str) -> Vec<crate::link
     let mut found: Vec<(String, String)> = files.chain(titled).collect();
     found.sort_by_cached_key(|(label, link)| (crate::vault::name_key(label), link.clone()));
     found.dedup_by(|a, b| a.1 == b.1);
-    found.into_iter().take(MAX_NOTES_BELOW).map(|(label, link)| crate::link_prefix::Row { label, detail: String::new(), link: format!("[[{link}]]") }).collect()
+    found.into_iter().take(MAX_NOTES_BELOW).map(|(label, link)| crate::link_prefix::Row { label, detail: String::new(), link: format!("[[{link}]]"), download: None }).collect()
 }
 
 /// ↓ or Ctrl+J in an open list: take the key, say whether it was pressed (EDIT-001, EDIT-002).

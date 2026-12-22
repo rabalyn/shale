@@ -311,6 +311,10 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 | `addons.immich.picture_size` | `2048` (`original`, `1024`, `2048`, `4096`) | Settings → Add-ons → Immich → Size of a downloaded picture: the longest side of the saved picture, or the original; can be changed for one pick |
 | `addons.immich.picture_location` | `remove` (`keep`, `remove`) | Settings → Add-ons → Immich → Location of a downloaded picture: whether the saved picture keeps the place where it was taken; can be changed for one pick |
 
+A link source whose finds can be downloaded ([[Notes and links#Suggestions while you type]]) may also have the settings
+`addons.<name>.picture_size` (`original`, `1024`, `2048` or `4096`; `2048` when unset) and `addons.<name>.picture_location` (`keep` or
+`remove`; `remove` when unset), on its page in Settings → Add-ons: what a download starts with.
+
 ## Search ([[Search and pickers]])
 
 ![[settings-search.webp]]

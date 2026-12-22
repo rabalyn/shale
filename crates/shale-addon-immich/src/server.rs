@@ -110,7 +110,7 @@ impl ImmichService {
             }),
             LINK_FILE => typed(params, |p: LinkFileParams| {
                 let account = self.account(&p.account)?;
-                file::run(net, &account, &p.url, &p.variant).map_err(failed)
+                file::run(net, &account, &p.url, &p.variant)
             }),
             _ => return Handled::Unknown,
         })

@@ -862,6 +862,8 @@ fn file_name_of(abs: &std::path::Path) -> String {
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
     PaperlessPick { id: u64, title: String, flip: bool },
+    /// a file of a link source was picked for download and its web link written: fetch it (EXT-441)
+    LinkDownload(Box<crate::link_file::Request>),
     OpenLink {
         target: String,
         heading: Option<String>,
@@ -2238,6 +2240,11 @@ impl NoteEditor {
     /// untouched until the pick.
     pub fn open_link_list(&mut self, owner: &str) {
         self.assist.ask_at(owner);
+    }
+
+    /// [`NoteEditor::open_link_list`] with Download chosen: "insert from" a source that offers it (`insert` of its entry, EXT-445).
+    pub fn open_link_download(&mut self, owner: &str) {
+        self.assist.ask_download_at(owner);
     }
 
     /// Give the editor the settings of the window before it is drawn: the tab of a note and the

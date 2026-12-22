@@ -347,6 +347,7 @@ mod include_books_tests;
 mod latex_engine;
 mod lfs_convert;
 mod link_card;
+mod link_download;
 mod link_preview;
 mod mail;
 mod media_index;
@@ -549,6 +550,13 @@ pub enum Modal {
     OutsideFiles {
         text: String,
     },
+    /// the first download of an add-on's link source into this vault: allow it? (EXT-441)
+    LinkConsent {
+        request: Box<crate::link_file::Request>,
+        note: PathBuf,
+        /// the vault that is asked about
+        vault: PathBuf,
+    },
     /// the first Paperless document that is to be saved into this vault: allow it? (DMS-043)
     PaperlessConsent {
         id: u64,
@@ -614,6 +622,11 @@ pub enum Action {
         at: Option<usize>,
         from: Option<PathBuf>,
         new_tab: bool,
+    },
+    /// a file of a link source was picked for download into the note (EXT-441)
+    LinkDownload {
+        request: Box<crate::link_file::Request>,
+        note: PathBuf,
     },
     /// a Paperless document was picked into the note: link or download (DMS-039)
     PaperlessPick {
@@ -935,6 +948,8 @@ pub struct ShaleApp {
     pub process_notices: bool,
     /// what is drawn for the add-ons: filters, the form of an action, the panels, the requests that wait (EXT-017, EXT-090)
     pub addon_ui: crate::addon_ui::AddonUi,
+    /// The downloads picked in the list of a link source (EXT-441).
+    pub(crate) link_downloads: link_download::LinkDownloads,
     /// The Paperless settings of the vault being typed (DMS-025).
     pub dms: crate::dms::form::DmsState,
     /// the chat view (Matrix, read-only)
@@ -1492,15 +1507,9 @@ impl ShaleApp {
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
             #[cfg(test)]
             process_notices: false,
-            addons_app: {
-                let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
-                // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
-                if persist {
-                    crate::addon_settings::publish(addons.settings.registry());
-                }
-                addons
-            },
+            addons_app: addons::addons_of_the_window(persist),
             addon_ui: Default::default(),
+            link_downloads: Default::default(),
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
             forge: crate::forge::state::ForgeState::new(),
@@ -5158,6 +5167,7 @@ fn links_message(u: &crate::vault::LinkUpdate) -> String {
 pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from: &Path) {
     match a {
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
+        EditorAction::LinkDownload(request) => app_actions.push(Action::LinkDownload { request, note: from.to_path_buf() }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::Say(message) => app_actions.push(Action::Toast(message)),

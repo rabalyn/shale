@@ -105,7 +105,7 @@ const GROUPS: [Group; 17] = [
     // (`tokio`, `bytes`, `chrono`, `csv`, …) stay in the group they have without them, because they may be used
     // by something else any day. What Matrix or Typst really costs is in "Heavy dependencies" (BUILD-068).
     Group { name: "Matrix", color: "#0ea5e9", members: &["matrix_*", "ruma*", "vodozemac", "eyeball*", "growable_bloom_filter", "as_variant", "js_int", "js_option", "readlock*", "mime2ext"] },
-    Group { name: "Typst", color: "#d946ef", members: &["typst*", "krilla*", "comemo", "wasmi*", "hypher", "lipsum", "codex", "chinese_number", "chinese_variant", "xmp_writer", "unicode_math_class", "mutate_once"] },
+    Group { name: "Typst", color: "#d946ef", members: &["typst*", "krilla*", "comemo", "wasmi*", "hypher", "lipsum", "codex", "chinese_number", "chinese_variant", "xmp_writer", "unicode_math_class"] },
     Group {
         name: "UI",
         color: "#16a34a",
@@ -149,7 +149,7 @@ const GROUPS: [Group; 17] = [
     Group { name: "TLS and crypto", color: "#db2777", members: &["rustls*", "webpki*", "aws*", "untrusted", "subtle", "zeroize", "sha*", "hmac", "aes*", "chacha*", "x509*", "rcgen"] },
     Group { name: "D-Bus", color: "#4f46e5", members: &["zbus*", "zvariant*", "enumflags2*", "serde_repr", "event_listener*", "async_*", "futures_*"] },
     Group { name: "Syntax highlighting", color: "#65a30d", members: &["syntect", "two_face", "fancy_regex", "onig*", "plist", "yaml_rust2"] },
-    Group { name: "Images, audio and regex", color: "#0d9488", members: &["image*", "png", "zune*", "jpeg*", "gif", "webp*", "tiff", "symphonia*", "rubato", "regex*", "aho_corasick"] },
+    Group { name: "Images, audio and regex", color: "#0d9488", members: &["image*", "exif", "mutate_once", "png", "zune*", "jpeg*", "gif", "webp*", "tiff", "symphonia*", "rubato", "regex*", "aho_corasick"] },
     Group { name: "Embedded files", color: "#b45309", members: &[K_EMBEDDED] },
     Group { name: "Strings and unwind data", color: "#7c3aed", members: &[K_STRINGS, K_UNWIND] },
     Group { name: "Other", color: "#94a3b8", members: &[] },

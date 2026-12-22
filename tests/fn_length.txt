@@ -11,7 +11,7 @@ crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/sync.rs | run | 125
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
-src/app.rs | build_with | 243
+src/app.rs | build_with | 238
 src/app.rs | run_frame | 119
 src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
@@ -72,7 +72,7 @@ src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 562
+src/panels.rs | modals | 541
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 168
 src/pdf/book_export.rs | lay_out | 228

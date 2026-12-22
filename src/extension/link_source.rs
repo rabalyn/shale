@@ -14,6 +14,7 @@ use super::host::Pending;
 use crate::link_card::{Key, Source, Why};
 use crate::link_search::{self, Server};
 use crate::logins::Login;
+use crate::media::remake::Choice;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use shale_source_protocol::validate::Validate;
@@ -23,6 +24,9 @@ use std::time::{Duration, Instant};
 
 /// The setting of an add-on that holds the person's letter after `[[` (EXT-446).
 const PREFIX_SETTING: &str = "link_prefix";
+/// The settings of an add-on with a downloadable source for the size and location a download starts with (EXT-449).
+const SIZE_SETTING: &str = "picture_size";
+const LOCATION_SETTING: &str = "picture_location";
 
 /// After this long (seconds of the caller's clock, both steps together) a request is given up. The host's own limit for one web request
 /// of an add-on is curl's `--max-time` (`http_curl::request_hop`, reached from `send` in `extension/net.rs`): 30 s, and 300 s where the
@@ -63,7 +67,10 @@ impl AddonsApp {
             }
             let chosen = addons.get(&shipped.id).and_then(|v| v.get(PREFIX_SETTING)).and_then(Value::as_str).map(str::to_string);
             let declared = manifest.link_assist.clone().unwrap_or_default();
-            out.push(Listed { id: shipped.id, name: decl.name.clone(), icon: decl.icon.clone(), declared, chosen, accounts });
+            let setting = |key| addons.get(&shipped.id).and_then(|v| v.get(key)).and_then(Value::as_str);
+            let choice = crate::link_file::start_choice(setting(SIZE_SETTING), setting(LOCATION_SETTING));
+            let insert = decl.insert.as_ref().map(|i| (i.label.clone(), i.icon.clone()));
+            out.push(Listed { id: shipped.id.clone(), name: decl.name.clone(), icon: decl.icon.clone(), declared, chosen, accounts, choice, insert });
         }
         out
     }
@@ -135,6 +142,9 @@ struct Listed {
     declared: String,
     chosen: Option<String>,
     accounts: Vec<link_search::Account>,
+    choice: Choice,
+    /// `[link_source.insert]`: the label and icon under which it is offered as something to insert (EXT-445)
+    insert: Option<(String, String)>,
 }
 
 /// What the sources were listed for.
@@ -192,8 +202,10 @@ impl Searches {
                     Arc::new(Server::new(&new.name, new.accounts, Box::new(wake.clone())))
                 }
             };
+            server.set_start_choice(new.choice);
             let shown = crate::link_prefix::Shown { name: &new.name, icon: &new.icon };
             crate::link_prefix::register(&new.id, shown, &new.declared, new.chosen.as_deref(), server.clone());
+            crate::link_prefix::offer_insert(&new.id, new.insert.as_ref().map(|(label, icon)| crate::link_prefix::Shown { name: label, icon }));
             sources.push((new.id, server));
         }
         self.sources = sources;
@@ -402,7 +414,7 @@ mod tests {
 
     fn listed(id: &str, chosen: Option<&str>) -> Listed {
         let account = link_search::Account { id: "a1".into(), name: "Work".into(), record: AccountRecord::default() };
-        Listed { id: id.into(), name: "Fixture".into(), icon: "server".into(), declared: "zqa".into(), chosen: chosen.map(str::to_string), accounts: vec![account] }
+        Listed { id: id.into(), name: "Fixture".into(), icon: "server".into(), declared: "zqa".into(), chosen: chosen.map(str::to_string), accounts: vec![account], choice: Default::default(), insert: None }
     }
 
     // spec: EXT-448

@@ -106,6 +106,7 @@ impl ShaleApp {
 
     /// Every card and search goes: the vault is another one (EXT-440).
     pub(super) fn forget_link_cards(&mut self) {
+        self.link_downloads.cancel();
         self.addons_app.link_searches.clear();
         self.link_preview.cards = Default::default();
         self.addons_app.link_asker = Default::default();

@@ -1,8 +1,9 @@
 use super::*;
-use crate::fake_server::{filled, id, record, FakeImmich, ACCOUNT, URL};
+use crate::fake_server::{filled, id, record, FakeImmich, Fault, ACCOUNT, URL};
 use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
 use shale_addon_sdk::retry::RetryPolicy;
 use shale_source_protocol::Manifest;
+use shale_source_protocol::LINK_FILE_FORBIDDEN;
 
 fn call(service: &ImmichService, net: &FakeImmich, method: &str, params: Value) -> Result<Value, RpcError> {
     match service.dispatch(net, method, params) {
@@ -86,6 +87,27 @@ fn imm_001_other_requests_are_refused_or_not_the_add_ons() {
     invoke(&service, &net, "account", Some(URL)).unwrap();
     assert!(call(&service, &net, LINK_SEARCH, json!({"account": ACCOUNT, "query": "core", "limit": 0})).is_err());
     assert!(net.asked().is_empty());
+}
+
+// spec: IMM-008
+#[test]
+fn imm_008_a_key_without_the_download_permission_is_answered_with_the_code_that_lets_the_host_take_the_servers_picture() {
+    let (service, mut net) = (ImmichService::default(), filled(URL));
+    net.permissions = vec!["asset.read", "asset.view"];
+    invoke(&service, &net, "account", Some(URL)).unwrap();
+    let refused = file(&service, &net, "original").unwrap_err();
+    assert_eq!((refused.code, refused.message.as_str()), (LINK_FILE_FORBIDDEN, "This key lacks the permission asset.download."));
+    for variant in ["full", "preview"] {
+        assert_eq!(file(&service, &net, variant).unwrap()["name"], "beach.heic", "{variant}");
+    }
+    // without the permission to read the asset the code is the same
+    net.permissions = vec!["asset.view"];
+    assert_eq!(file(&service, &net, "full").unwrap_err().code, LINK_FILE_FORBIDDEN);
+    // every other failure keeps the code of an error
+    net.permissions = vec!["asset.read", "asset.view", "asset.download"];
+    net.faults.insert(format!("assets/{}/original", id(1)), Fault::Status(502));
+    assert_eq!(file(&service, &net, "original").unwrap_err().code, INTERNAL_ERROR);
+    assert_eq!(file(&service, &net, "huge").unwrap_err().code, INTERNAL_ERROR);
 }
 
 // spec: IMM-001
