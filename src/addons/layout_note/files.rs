@@ -10,6 +10,7 @@
 
 use super::section::{not_downloaded, Resolved};
 use crate::busy::Cancel;
+use crate::git::TreeGuard;
 use crate::media::dedup::{self, Reuse, Stamp, Wanted, Wrote};
 use shale_source_protocol::{FileRequest, HttpRequest, LayoutProposal};
 use std::collections::{HashMap, HashSet};
@@ -255,7 +256,8 @@ pub(super) fn put_picked(t: &Target, bytes: &[u8], mut pick: impl FnMut() -> (Pa
 /// Write what [`fetch`] gave for the sections `sections` into the item's files folder and link it (the caller holds the vault lock). The files
 /// of any other section are not looked at again. `reuse` is what [`prove`] made before the lock was taken: nothing is read here to look for a file
 /// of the vault (IMP-101).
-pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched, reuse: &Reuse) -> Result<Placed, String> {
+pub fn place(tree: &TreeGuard, t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched, reuse: &Reuse) -> Result<Placed, String> {
+    tree.covers(t.root).map_err(|e| e.to_string())?;
     let mut done = Done::default();
     let below = proposal.files.iter().filter(|f| sections.contains(&f.section)).filter_map(|f| f.skip_repeat_below).max().unwrap_or(0);
     let mut seen = if below > 0 { seen_in(t.dir, below) } else { HashSet::new() };

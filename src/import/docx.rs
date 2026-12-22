@@ -473,9 +473,9 @@ pub fn note_text(p: &Prepared, placed: &Placed, lift: bool, tags: &[String]) -> 
 }
 
 /// Make the note of a Word item (IMP-035): the files of its folder are put in place under the lock on the vault's files, then the note
-/// is written; when that fails the folder is taken out again. Returns the note's path. The lock is the caller's (`o.tree`); a caller
+/// is written; when that fails the folder is taken out again. Returns the note's path. The lock is the caller's (`tree`); a caller
 /// that has none (a test) tries it here: a lock that is busy is an error, and nothing is made.
-pub fn import_item(vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf, String> {
+pub fn import_item(tree: &crate::git::TreeGuard, vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf, String> {
     let Source::Docx { name, path, pandoc: Some(pandoc), lift, ready } = &it.source else { unreachable!("only Word items with pandoc come here") };
     let _flow = tracing::info_span!("flow.import_docx", peer = "import").entered();
     let prepared = match ready {
@@ -489,18 +489,10 @@ pub fn import_item(vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf,
     };
     let title = crate::fsutil::portable_name(&super::safe_title(&it.title), MAX_NAME - 3);
     let title = if title.is_empty() { "Imported".to_string() } else { title };
-    let own;
-    let tree = match o.tree {
-        Some(t) => t,
-        None => {
-            own = crate::git::TreeLock::for_vault(&vault.root).try_hold().ok_or_else(|| crate::i18n::tr("import-tree-busy"))?;
-            &own
-        }
-    };
     let placed = tracing::info_span!("flow.import_docx.commit", peer = "vault").in_scope(|| prepared.commit(tree, &vault.root))?;
     let text = note_text(&prepared, &placed, *lift, &o.tags);
     let rel = vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX);
-    match tracing::info_span!("flow.import_docx.write_note", peer = "vault").in_scope(|| vault.create_file(&rel, &text)) {
+    match tracing::info_span!("flow.import_docx.write_note", peer = "vault").in_scope(|| vault.create_file(tree, &rel, &text)) {
         Ok(r) => Ok(r),
         Err(e) => {
             if let Some(f) = &placed.folder {

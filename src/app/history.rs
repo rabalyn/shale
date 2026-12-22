@@ -16,6 +16,7 @@ use super::{unix_now, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::history::thin;
 use crate::git::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
+use crate::git::TreeGuard;
 use crate::git::{Git, Options};
 use crate::history::compare::Loaded;
 use crate::history::state::{Changes, Data, DeletedList, Panel};
@@ -712,7 +713,7 @@ impl ShaleApp {
     /// one undo step (EDIT-021), which is saved at once, or written like any save (DATA-003) when the
     /// note is not open; then a snapshot with reason `restore` names the version.
     fn history_apply_restore(&mut self, rel: &Path, commit: &str, text: String) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is, as for a text file (#1372, DATA-009)
         if self.is_dirty_at(rel) {
@@ -730,7 +731,7 @@ impl ShaleApp {
                 doc.dirty = true;
                 doc.last_edit = crate::scheduler::now();
             }
-            self.save_note(rel);
+            self.save_note(&tree, rel);
             self.notes.get(rel).is_some_and(|d| !d.dirty)
         } else if self.drawings.contains_key(rel) {
             let Some(old) = self.drawings.get(rel) else { return };
@@ -739,7 +740,7 @@ impl ShaleApp {
             doc.dirty = true;
             self.scenes.put(rel, doc.scene.clone());
             self.drawings.insert(rel.to_path_buf(), doc);
-            self.save_drawing(rel);
+            self.save_drawing(&tree, rel);
             self.drawings.get(rel).is_some_and(|d| !d.dirty)
         } else {
             if self.restore_target_gone(rel) {
@@ -747,7 +748,7 @@ impl ShaleApp {
             }
             // what is on disk now stays in the history first (or goes to the trash: a program may have written it after the last snapshot, or the history
             // leaves the path out); when it cannot be kept, nothing is replaced (#1372)
-            if let Err(why) = self.keep_original(rel, false) {
+            if let Err(why) = self.keep_original(&tree, rel, false) {
                 return self.toast(format!("{why}, so it is not restored to the version"));
             }
             let Some(v) = self.vault.as_mut() else { return };
@@ -757,7 +758,7 @@ impl ShaleApp {
             } else {
                 crate::fsutil::read(v.abs(rel)).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default()
             };
-            match v.save_checked(rel, &text, base) {
+            match v.save_checked(&tree, rel, &text, base) {
                 Ok(crate::vault::Saved::Written(_)) => true,
                 Ok(crate::vault::Saved::Conflict { .. }) => false,
                 Err(e) => {
@@ -792,7 +793,7 @@ impl ShaleApp {
     /// Put the bytes of an old version over the text file `rel` (SYNC-038, EDIT-315): written through the vault's safe write as they are, then the
     /// open tab reads the file again; a snapshot with reason `restore` names the version. What was on the screen was saved before (`flush_all`).
     fn history_apply_restore_text(&mut self, rel: &Path, commit: &str, bytes: &[u8]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
         if self.is_dirty_at(rel) {
@@ -803,13 +804,13 @@ impl ShaleApp {
         }
         // what is on disk now stays in the history first, or goes to the trash when the history leaves the file out, so that the restore loses nothing
         // (SYNC-038, #1403); when it cannot be kept, nothing is replaced
-        if let Err(why) = self.keep_original(rel, false) {
+        if let Err(why) = self.keep_original(&tree, rel, false) {
             return self.toast(format!("{why}, so it is not restored to the version"));
         }
         let Some(v) = self.vault.as_mut() else { return };
         let abs = v.abs(rel);
         let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
-        match v.save_bytes_checked(rel, bytes, base) {
+        match v.save_bytes_checked(&tree, rel, bytes, base) {
             Ok(crate::vault::Saved::Written(_)) => {}
             Ok(crate::vault::Saved::Conflict { .. }) => return self.toast(format!("“{name}” could not be saved yet; the old text stays in it until it is")),
             Err(e) => return self.toast(format!("Could not restore “{name}”: {e}")),
@@ -832,7 +833,7 @@ impl ShaleApp {
     /// history is off (the person's choice); [`Original::NotHeld`] when the snapshot found nothing to take but `HEAD` does not hold these bytes either (a file
     /// in a hidden folder, a skipped name, a held-back chat file, #1403); [`Original::Failed`] when the history could not take it now (busy, an error). The caller
     /// keeps the bytes some other way in the last two ([`ShaleApp::keep_original`]).
-    pub(crate) fn history_keep_original(&mut self, rel: &Path) -> Original {
+    pub(crate) fn history_keep_original(&mut self, tree: &TreeGuard, rel: &Path) -> Original {
         if !self.history_active() {
             return Original::Kept;
         }
@@ -846,14 +847,14 @@ impl ShaleApp {
             self.history.kept_under_lock.push((rel.to_path_buf(), held_by_the_caller));
         }
         let Some((git, root, hist, opts)) = self.history_job_data() else { return Original::Failed };
-        let repo = match history::locate(&git, &root, &hist) {
+        let repo = match history::locate_held(tree, &git, &root, &hist) {
             Ok(repo) => repo,
             Err(e) => {
                 self.toast(format!("Could not keep the history: {e}"));
                 return Original::Failed;
             }
         };
-        match history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])) {
+        match history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])) {
             Ok(Outcome::Committed(_)) => Original::Kept,
             // "unchanged" also answers for a path the history leaves out: only the very bytes in `HEAD` count as kept
             Ok(Outcome::Unchanged) if history_holds_disk(&repo, &root.join(rel), rel) => Original::Kept,
@@ -868,11 +869,11 @@ impl ShaleApp {
 
     /// Write a deleted note back (SYNC-040): at its path, or at a free name when that is taken.
     fn history_apply_restore_deleted(&mut self, d: &Deleted, original: &[u8]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         let target = if v.abs(&d.path).symlink_metadata().is_ok() { history::restored_name(&d.path, |p| v.abs(p).symlink_metadata().is_ok()) } else { d.path.clone() };
         let abs = v.abs(&target);
-        let written = abs.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::fsutil::create_new(&abs, original));
+        let written = tree.covers(&v.root).and_then(|()| abs.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| crate::fsutil::create_new(&abs, original));
         if let Err(e) = written {
             self.toast(format!("Could not restore “{}”: {e}", rel_to_string(&d.path)));
             return;
@@ -906,13 +907,13 @@ impl ShaleApp {
 
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
-    pub(crate) fn history_before_trash(&mut self, rel: &Path) {
+    pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
         let pending = self.history.sched.take_under(rel);
         if pending.is_empty() || !self.history_active() {
             return;
         }
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let result = history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, pending)));
+        let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, pending)));
         if let Err(e) = result {
             self.toast(format!("Could not keep the history: {e}"));
         }
@@ -920,8 +921,8 @@ impl ShaleApp {
 
     /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
     /// that no snapshot has yet is snapshotted, now, so the replaced text stays in the history.
-    pub(crate) fn history_before_overwrite(&mut self, rel: &Path) {
-        self.history_before_trash(rel);
+    pub(crate) fn history_before_overwrite(&mut self, tree: &TreeGuard, rel: &Path) {
+        self.history_before_trash(tree, rel);
     }
 
     /// A note or folder went to the trash: record the deletion (SYNC-046).

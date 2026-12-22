@@ -174,7 +174,7 @@ fn pal_003_recent_commands_come_first_with_an_empty_field() {
 #[test]
 fn pal_003_the_recent_list_is_device_local_and_drops_unknown_ids() {
     let (root, base) = (test_dir::TestDir::new("palette-recent-v"), test_dir::TestDir::new("palette-recent-b"));
-    assert_eq!(crate::device_local::place(&root, true, &base), None, "a vault that a sync client carries");
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None, "a vault that a sync client carries");
     let ctx = eframe::egui::Context::default();
     let mut p = Palette::default();
     p.set_source("t", vec![cmd("t", "a", "Alpha", "T")]);
@@ -197,7 +197,7 @@ fn pal_003_the_recent_list_is_device_local_and_drops_unknown_ids() {
     assert_eq!(again.recent_ids(), ["action:global.save"], "a source that goes takes its recent commands out of the list");
     // a vault that is not synced keeps it in .shale/ of the vault, which is the device-local folder of such a vault
     let plain = test_dir::TestDir::new("palette-recent-plain");
-    assert_eq!(crate::device_local::place(&plain, false, &base), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &plain, false, &base), None);
     assert_eq!(recent::file_of(&plain), plain.join(".shale").join("palette-recent.json"));
 }
 

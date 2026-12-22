@@ -230,14 +230,14 @@ pub(crate) fn png_bytes(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, Strin
 /// links it where it is (`how`, MEDIA-019, for a file from outside the vault).
 /// `Some((text to insert, message))` if the paste was media (the message names what was saved or
 /// linked, or what failed); None for a paste that is just text.
-pub fn paste_text_to_links(vault_root: &Path, libraries: &[outside::Library], text: &str, how: intake::Choice, date: (i32, u32, u32)) -> Option<(String, String)> {
+pub fn paste_text_to_links(tree: Option<&crate::git::TreeGuard>, vault_root: &Path, libraries: &[outside::Library], text: &str, how: intake::Choice, date: (i32, u32, u32)) -> Option<(String, String)> {
     let files = pasted_files(text)?;
     let mut links = Vec::new();
     let mut saved = 0;
     let mut linked = 0;
     let mut failed = Vec::new();
     for f in &files {
-        match intake::bring(vault_root, libraries, f, how, date) {
+        match intake::bring(tree, vault_root, libraries, f, how, date) {
             Ok(taken) => {
                 links.push(taken.link());
                 if matches!(taken, intake::Taken::Linked { .. }) {
@@ -300,9 +300,9 @@ pub fn clipboard_html() -> Option<String> {
 }
 
 /// Saves a pasted picture as PNG in the media folder; returns the link to insert.
-pub fn paste_image_to_link(vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
+pub fn paste_image_to_link(tree: &crate::git::TreeGuard, vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
     let png = png_bytes(img)?;
-    let rel = save_bytes(vault_root, "Pasted image.png", &png, date).map_err(|e| format!("could not save the picture: {e}"))?;
+    let rel = save_bytes(tree, vault_root, "Pasted image.png", &png, date).map_err(|e| format!("could not save the picture: {e}"))?;
     Ok(link_for(&rel))
 }
 
@@ -465,7 +465,8 @@ pub fn media_rel_path(folder: &MediaFolder, file_name: &str, date: (i32, u32, u3
 /// Bring a file into the vault. Files already inside the vault are linked where they are;
 /// files from elsewhere are copied to the media folder (a number is added if the name is taken).
 /// Returns the vault-relative path to link to.
-pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+pub fn import_file(tree: &crate::git::TreeGuard, vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    tree.covers(vault_root)?;
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     let src_c = src.canonicalize()?;
     if let Ok(rel) = src_c.strip_prefix(&root) {
@@ -492,12 +493,13 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
 /// is not copied again, its existing path comes back as [`dedup::Stored::Reused`]; a new file is copied as before
 /// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is. `reuse` says how the
 /// vault's files are looked for: the Import dialog on the window's thread holds what a worker proved (IMP-101).
-pub fn import_file_deduped(vault_root: &Path, src: &Path, date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+pub fn import_file_deduped(tree: &crate::git::TreeGuard, vault_root: &Path, src: &Path, date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+    tree.covers(vault_root)?;
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     if let Ok(rel) = src.canonicalize()?.strip_prefix(&root) {
         return Ok(dedup::Stored::New(rel.to_path_buf()));
     }
-    dedup::store_file(vault_root, src, reuse, || import_file(vault_root, src, date))
+    dedup::store_file(vault_root, src, reuse, || import_file(tree, vault_root, src, date))
 }
 
 /// The bytes of the `YYMMDD_` that starts the name of every saved file, in a dated folder or not (VAULT-053).
@@ -615,7 +617,8 @@ pub(crate) fn outside_file_name(name: &str) -> String {
 }
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
-pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+pub fn save_bytes(tree: &crate::git::TreeGuard, vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    tree.covers(vault_root)?;
     let clean = outside_file_name(name);
     let clean = clean.as_str();
     let folder = MediaFolder::load(vault_root);
@@ -636,8 +639,9 @@ pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u
 /// [`save_bytes`] for the Import dialog (IMP-104, IMP-102): bytes that the vault holds already are not written again,
 /// the existing path comes back as [`dedup::Stored::Reused`]; new bytes are saved as before and added to the index.
 /// `reuse` says how the vault's files are looked for (IMP-101).
-pub fn save_bytes_deduped(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
-    dedup::store(vault_root, data, reuse, || save_bytes(vault_root, name, data, date))
+pub fn save_bytes_deduped(tree: &crate::git::TreeGuard, vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+    tree.covers(vault_root)?;
+    dedup::store(vault_root, data, reuse, || save_bytes(tree, vault_root, name, data, date))
 }
 
 /// The markdown to insert: images, sounds and videos are embedded `![[…]]` (so they show a picture or
@@ -683,7 +687,7 @@ mod tests {
         let img = super::bitmap_to_image(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).expect("a small bitmap is accepted");
         assert_eq!(img.size, [2, 1]);
         let d = test_dir::TestDir::new("media-clip-bitmap");
-        let link = super::paste_image_to_link(&d, &img, (2026, 1, 2)).expect("pasted");
+        let link = super::paste_image_to_link(crate::git::TreeGuard::shared_test(), &d, &img, (2026, 1, 2)).expect("pasted");
         assert!(link.starts_with("![["), "{link}");
     }
 
@@ -706,7 +710,7 @@ mod tests {
             println!("sec_056: no link can be made here, skipped");
             return;
         }
-        let rel = super::save_bytes(&d, "pic.png", b"x", date).unwrap();
+        let rel = super::save_bytes(crate::git::TreeGuard::shared_test(), &d, "pic.png", b"x", date).unwrap();
         assert_ne!(rel, first, "the link's name is taken");
         assert!(!gone.exists(), "nothing was written behind the link");
         assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"x");
@@ -763,7 +767,7 @@ mod tests {
     #[test]
     fn saved_names_work_in_links() {
         let root = test_dir::TestDir::new("media-hash");
-        let rel = save_bytes(&root, "Your receipt from Shop, Limited #2583-3353.eml", b"x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "Your receipt from Shop, Limited #2583-3353.eml", b"x", (2026, 11, 12)).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261112_Your receipt from Shop, Limited 2583-3353.eml");
         let mut v = crate::vault::Vault::open(&root).unwrap();
         v.rescan();
@@ -827,15 +831,15 @@ mod tests {
         fs::write(home.join("cat.png"), b"meow").unwrap();
         let date = (2026, 11, 12);
         assert_eq!(media_rel_path(&MediaFolder::default(), "cat.png", date), PathBuf::from("z_media/2026/11/261112_cat.png"));
-        let rel = import_file(&vault, &home.join("cat.png"), date).unwrap();
+        let rel = import_file(crate::git::TreeGuard::shared_test(), &vault, &home.join("cat.png"), date).unwrap();
         assert_eq!(rel, PathBuf::from("z_media/2026/11/261112_cat.png"));
         assert_eq!(fs::read(vault.join(&rel)).unwrap(), b"meow");
         // same name again gets a number
-        let rel2 = import_file(&vault, &home.join("cat.png"), date).unwrap();
+        let rel2 = import_file(crate::git::TreeGuard::shared_test(), &vault, &home.join("cat.png"), date).unwrap();
         assert_eq!(rel2, PathBuf::from("z_media/2026/11/261112_cat 1.png"));
         // files already in the vault are linked in place
         fs::write(vault.join("in.pdf"), b"pdf").unwrap();
-        assert_eq!(import_file(&vault, &vault.join("in.pdf"), date).unwrap(), PathBuf::from("in.pdf"));
+        assert_eq!(import_file(crate::git::TreeGuard::shared_test(), &vault, &vault.join("in.pdf"), date).unwrap(), PathBuf::from("in.pdf"));
         assert_eq!(link_for(&rel), "![[z_media/2026/11/261112_cat.png]]");
         assert_eq!(link_for(Path::new("in.pdf")), "[[in.pdf]]");
         // spec: MEDIA-001
@@ -852,19 +856,19 @@ mod tests {
         fs::write(src.join("b b.mp4"), b"v").unwrap();
         let list = format!("{}\n{}", src.join("a.png").display(), src.join("b b.mp4").display());
         let date = (2026, 11, 22);
-        let (links, msg) = paste_text_to_links(&vault, &[], &list, intake::Choice::Copy, date).unwrap();
+        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &list, intake::Choice::Copy, date).unwrap();
         assert_eq!((links.as_str(), msg.as_str()), ("![[z_media/2026/11/261122_a.png]]\n![[z_media/2026/11/261122_b b.mp4]]", "Saved 2 files to the media folder"));
         let abs = crate::fsutil::plain_path(src.canonicalize().unwrap());
-        let (links, msg) = paste_text_to_links(&vault, &[], &list, intake::Choice::Link, date).unwrap();
+        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &list, intake::Choice::Link, date).unwrap();
         assert_eq!(links, format!("![](<{}>)\n![](<{}>)", intake::file_uri(&abs.join("a.png")), intake::file_uri(&abs.join("b b.mp4"))));
         assert_eq!(msg, "Linked 2 files where they are");
-        let (_, msg) = paste_text_to_links(&vault, &[], &src.join("a.png").to_string_lossy(), intake::Choice::Link, date).unwrap();
+        let (_, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &src.join("a.png").to_string_lossy(), intake::Choice::Link, date).unwrap();
         assert_eq!(msg, "Linked 1 file where it is");
         // a vault that cannot take a copy: the file is named; a link needs no copy
         let blocked = src.join("a.png");
-        let (links, msg) = paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Copy, date).unwrap();
+        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Copy, date).unwrap();
         assert!(links.is_empty() && msg.starts_with("could not copy “b b.mp4”: "), "{msg}");
-        assert!(paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Link, date).unwrap().1.starts_with("Linked 1 file"));
+        assert!(paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Link, date).unwrap().1.starts_with("Linked 1 file"));
     }
 
     // spec: EDIT-003, CAL-018
@@ -879,16 +883,16 @@ mod tests {
     fn saved_media_names_are_portable_within_127_bytes_and_the_link_has_the_real_name() {
         let root = tmp("portable");
         let date = (2026, 11, 17);
-        let rel = save_bytes(&root, "Plan: v2? <final>.pdf", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "Plan: v2? <final>.pdf", b"x", date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Plan- v2- -final-.pdf");
         assert!(link_for(&rel).contains("261117_Plan- v2- -final-.pdf"), "the link uses the name the file got");
-        let rel = save_bytes(&root, "NUL.txt", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "NUL.txt", b"x", date).unwrap();
         assert!(rel.ends_with("261117_NUL_.txt"), "a device name gets its underscore: {rel:?}");
-        let rel = save_bytes(&root, "name...", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "name...", b"x", date).unwrap();
         assert!(rel.ends_with("261117_name"), "{rel:?}");
         // long names keep their extension and a number fits as well
         let long = format!("{}.pdf", "ä".repeat(200));
-        let (a, b) = (save_bytes(&root, &long, b"1", date).unwrap(), save_bytes(&root, &long, b"2", date).unwrap());
+        let (a, b) = (save_bytes(crate::git::TreeGuard::shared_test(), &root, &long, b"1", date).unwrap(), save_bytes(crate::git::TreeGuard::shared_test(), &root, &long, b"2", date).unwrap());
         for r in [&a, &b] {
             let n = r.file_name().unwrap().to_string_lossy().into_owned();
             assert!(n.len() <= 127 && n.ends_with(".pdf"), "{n} is {} bytes", n.len());
@@ -899,7 +903,7 @@ mod tests {
         let src_dir = tmp("portable-src");
         let src = src_dir.join("Scan: 1?.png");
         fs::write(&src, b"png").unwrap();
-        let rel = import_file(&root, &src, date).unwrap();
+        let rel = import_file(crate::git::TreeGuard::shared_test(), &root, &src, date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Scan- 1-.png");
         assert!(root.join(&rel).exists());
     }
@@ -1032,15 +1036,15 @@ mod tests {
     #[test]
     fn a_saved_markdown_file_from_outside_is_a_file_and_not_a_note() {
         let d = test_dir::TestDir::new("media-md-attachment");
-        let rel = save_bytes(&d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
         assert!(rel.to_string_lossy().ends_with("plan.md.txt"), "{rel:?}");
         let kind = crate::vault::kind_of(&rel);
         assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
         assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
-        let rel = save_bytes(&d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
         let kind = crate::vault::kind_of(&rel);
         assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
         assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
-        assert!(save_bytes(&d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
+        assert!(save_bytes(crate::git::TreeGuard::shared_test(), &d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
     }
 }

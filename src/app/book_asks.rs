@@ -67,7 +67,7 @@ impl ShaleApp {
         let name = save.dir.file_name().or_else(|| v.root.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Vault".to_string());
         let rel: PathBuf = save.dir.join(format!("{name}.md"));
         let text = crate::properties::write("", ORDER, &value);
-        let saved = v.save_checked(&rel, &text, Stamp::of_bytes(&[]));
+        let saved = v.save_checked(&tree, &rel, &text, Stamp::of_bytes(&[]));
         drop(tree);
         match saved {
             Ok(crate::vault::Saved::Written(_)) => {

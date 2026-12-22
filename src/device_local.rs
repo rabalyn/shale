@@ -59,12 +59,19 @@ pub fn default_base() -> PathBuf {
 /// found synced (`synced`) gets an ID (`.shale/history-id`, SYNC-031) and its state goes to
 /// `<base>/<id>/`; what an earlier version left in the vault is moved there. Anything that fails
 /// leaves the state in the vault and is returned as a message.
-pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
+pub fn place(tree: Option<&crate::git::TreeGuard>, root: &Path, synced: bool, base: &Path) -> Option<String> {
     if !synced {
         register(root, None);
         return None;
     }
-    let id = match crate::git::history::ensure_vault_id(root) {
+    // the ID and the first move of the state files are writes in the vault: only under its lock
+    const BUSY: &str = "the files of the vault are busy; this is done when it is opened again";
+    let ensured = match (crate::git::history::vault_id(root), tree) {
+        (Some(i), _) => Ok(i),
+        (None, Some(tree)) => crate::git::history::ensure_vault_id_held(tree, root),
+        (None, None) => Err(BUSY.to_string()),
+    };
+    let id = match ensured {
         Ok(i) => i,
         Err(e) => {
             register(root, None);
@@ -78,14 +85,24 @@ pub fn place(root: &Path, synced: bool, base: &Path) -> Option<String> {
     }
     // only the first placement on this device moves: later, a state.json in the vault belongs to another device
     let marker = dir.join(MIGRATED);
-    let moved = if marker.exists() { Ok(()) } else { migrate(&root.join(".shale"), &dir).and_then(|()| crate::fsutil::write_atomic_follow(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))) };
+    if !marker.exists() && tree.is_none() {
+        // the state is still in the vault, and it is read from there until it is moved
+        register(root, None);
+        return Some(format!("Could not keep this vault's local state outside the synced folder: {BUSY}"));
+    }
+    let moved = match tree {
+        Some(tree) if !marker.exists() => migrate(tree, root, &dir).and_then(|()| crate::fsutil::write_atomic_follow(&marker, b"").map_err(|e| format!("could not write {}: {e}", marker.display()))),
+        _ => Ok(()),
+    };
     register(root, Some(dir));
     moved.err()
 }
 
 /// Move `state.json` and the undo histories from `from` (`<vault>/.shale`) to `to`. A file that
 /// `to` has already stays, and the copy in the vault is dropped; nothing else is touched.
-fn migrate(from: &Path, to: &Path) -> Result<(), String> {
+fn migrate(tree: &crate::git::TreeGuard, root: &Path, to: &Path) -> Result<(), String> {
+    tree.covers(root).map_err(|e| e.to_string())?;
+    let from = &root.join(".shale");
     let mut first_error = None;
     let mut one = |src: &Path, dst: &Path| {
         let r = if dst.exists() { Ok(()) } else { crate::fsutil::read(src).and_then(|b| crate::fsutil::write_atomic_follow(dst, &b)) };
@@ -231,42 +248,45 @@ pub fn take_notices() -> Vec<String> {
 /// a checkout of the sync; when the lock is busy, or a name is too young, `again` says to look once more later.
 pub fn sweep(root: &Path, now: SystemTime, tree: &crate::git::TreeLock) -> Swept {
     let mut out = Swept::default();
+    // the walk takes no lock (a large vault must not keep the saves waiting); what it found is removed under the hold below
+    let mut leftovers = Vec::new();
+    old_temp_files(root, now, &mut leftovers);
     match tree.try_hold() {
-        Some(_held) => {
-            let s = crate::vault::settle_hidden(root, now);
+        Some(held) => {
+            let s = crate::vault::settle_hidden(&held, root, now);
             out.renames = s.renames;
             out.told = s.told;
             out.told.extend(s.stuck.iter().map(|p| format!("“{}” is left under a hidden name and could not be given back. The sync of this vault stops until it is.", p.display())));
             out.again = s.young || s.young_swaps;
+            out.temp += leftovers.iter().filter(|p| std::fs::remove_file(p).is_ok()).count();
+            let local = local_dir(root);
+            let mut dirs = vec![root.join(".shale")];
+            if local != dirs[0] {
+                dirs.push(local);
+            }
+            for dir in dirs {
+                remove_conflicts(&dir, |stem| stem == "state", &mut out);
+                remove_conflicts(&dir.join("undo"), |_| true, &mut out);
+            }
         }
         None => out.again = true,
-    }
-    sweep_temp(root, now, &mut out);
-    let local = local_dir(root);
-    let mut dirs = vec![root.join(".shale")];
-    if local != dirs[0] {
-        dirs.push(local);
-    }
-    for dir in dirs {
-        remove_conflicts(&dir, |stem| stem == "state", &mut out);
-        remove_conflicts(&dir.join("undo"), |_| true, &mut out);
     }
     out
 }
 
-fn sweep_temp(dir: &Path, now: SystemTime, out: &mut Swept) {
+fn old_temp_files(dir: &Path, now: SystemTime, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let Ok(t) = e.file_type() else { continue };
         let name = e.file_name().to_string_lossy().into_owned();
         if t.is_dir() {
             if name != ".git" {
-                sweep_temp(&e.path(), now, out);
+                old_temp_files(&e.path(), now, out);
             }
         } else if t.is_file() && name.starts_with(TMP_PREFIX) {
             let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| now.duration_since(m).is_ok_and(|age| age >= STALE));
-            if old && std::fs::remove_file(e.path()).is_ok() {
-                out.temp += 1;
+            if old {
+                out.push(e.path());
             }
         }
     }
@@ -363,7 +383,7 @@ mod tests {
         assert_eq!(durability_notice(&two), None, "the other vault has no gap");
     }
 
-    // spec: DATA-013, DATA-022
+    // spec: DATA-013, DATA-022, SYNC-163
     #[test]
     fn data_013_the_sweep_waits_for_the_tree_lock_and_for_young_names_and_says_so() {
         let root = tmp("again");
@@ -376,9 +396,13 @@ mod tests {
         // the lock is held by a merge: nothing is touched, look again
         let old = root.join(format!("{}1-3-0-old.md", shale_fsio::CASE_PREFIX));
         put(&old, "o");
+        // and a conflict copy of the state (spec: SYNC-163)
+        let conflict = root.join(".shale").join("state.sync-conflict-1.json");
+        put(&conflict, "c");
         let held = tree.try_hold().unwrap();
         let s = sweep(&root, SystemTime::now(), &tree);
         assert!(s.again && old.exists() && s.renames == 0, "{s:?}");
+        assert!(conflict.exists() && s.conflicts == 0, "{s:?}");
         drop(held);
         let s = sweep(&root, SystemTime::now() + Duration::from_secs(600), &tree);
         assert!(!s.again && root.join("old.md").exists() && root.join("plan.md").exists(), "{s:?}");
@@ -388,7 +412,7 @@ mod tests {
     #[test]
     fn a_vault_that_is_not_synced_keeps_its_state_in_the_vault() {
         let (root, base) = (tmp("plain-v"), tmp("plain-b"));
-        assert_eq!(place(&root, false, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, false, &base), None);
         assert_eq!(local_dir(&root), root.join(".shale"));
         assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "nothing is made outside");
         assert!(!root.join(".shale").exists(), "and nothing in the vault");
@@ -398,7 +422,7 @@ mod tests {
     #[test]
     fn a_synced_vault_keeps_state_and_undo_outside_under_its_id_and_the_settings_stay() {
         let (root, base) = (tmp("synced-v"), tmp("synced-b"));
-        assert_eq!(place(&root, true, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         let id = crate::git::history::vault_id(&root).expect("the vault got an ID");
         assert_eq!(local_dir(&root), base.join(&id));
         assert_eq!(VaultData::state_path(&root), base.join(&id).join("state.json"));
@@ -411,7 +435,7 @@ mod tests {
         assert!(!root.join(".shale").join("state.json").exists(), "the state is not in the vault");
         assert!(root.join(".shale").join("settings.json").is_file(), "the settings travel with the vault");
         // a second open finds the same ID and the same folder
-        assert_eq!(place(&root, true, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         assert_eq!(local_dir(&root), base.join(&id));
         assert_eq!(VaultData::load(&root).0.state.recent_tags, ["t"]);
     }
@@ -428,7 +452,7 @@ mod tests {
         let id = crate::git::history::ensure_vault_id(&root).unwrap();
         // a file the outside folder has already wins, the one in the vault is dropped
         put(&base.join(&id).join("undo/bbbb.json"), "newer");
-        assert_eq!(place(&root, true, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         let out = base.join(&id);
         assert!(std::fs::read_to_string(out.join("state.json")).unwrap().contains("old"));
         assert_eq!(std::fs::read_to_string(out.join("undo/aaaa.json")).unwrap(), "u1");
@@ -441,7 +465,7 @@ mod tests {
         // later opens leave what appears in the vault alone: it belongs to another device
         put(&root.join(".shale/state.json"), r#"{"version":2,"recent_tags":["other-device"]}"#);
         put(&root.join(".shale/undo/cccc.json"), "u3");
-        assert_eq!(place(&root, true, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         assert!(std::fs::read_to_string(root.join(".shale/state.json")).unwrap().contains("other-device"));
         assert!(root.join(".shale/undo/cccc.json").is_file());
         assert_eq!(VaultData::load(&root).0.state.recent_tags, ["old"]);
@@ -452,10 +476,10 @@ mod tests {
     fn two_devices_with_the_same_vault_id_keep_separate_state() {
         let (a, b) = (tmp("two-a"), tmp("two-b"));
         let (base_a, base_b) = (tmp("two-base-a"), tmp("two-base-b"));
-        assert_eq!(place(&a, true, &base_a), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &a, true, &base_a), None);
         // the ID file is synced to the other device
         put(&b.join(crate::git::history::ID_FILE), &std::fs::read_to_string(a.join(crate::git::history::ID_FILE)).unwrap());
-        assert_eq!(place(&b, true, &base_b), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &b, true, &base_b), None);
         let (mut da, mut db) = (VaultData::load(&a).0, VaultData::load(&b).0);
         da.state.recent_tags = vec!["from-a".into()];
         db.state.recent_tags = vec!["from-b".into()];
@@ -471,12 +495,12 @@ mod tests {
         let (root, base) = (tmp("fail-v"), tmp("fail-b"));
         // the base is a file, so no folder can be made in it
         put(&base.join("file"), "x");
-        let msg = place(&root, true, &base.join("file")).expect("a message");
+        let msg = place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base.join("file")).expect("a message");
         assert!(msg.contains("Could not make"), "{msg}");
         assert_eq!(local_dir(&root), root.join(".shale"));
         // an ID that cannot be written (the vault is a file)
         let not_a_dir = base.join("file");
-        let msg = place(&not_a_dir, true, &base).expect("a message");
+        let msg = place(Some(crate::git::TreeGuard::shared_test()), &not_a_dir, true, &base).expect("a message");
         assert!(msg.contains("outside the synced folder"), "{msg}");
     }
 
@@ -521,7 +545,7 @@ mod tests {
     #[test]
     fn the_sweep_also_cleans_the_folder_outside_the_vault() {
         let (root, base) = (tmp("sweep-out-v"), tmp("sweep-out-b"));
-        assert_eq!(place(&root, true, &base), None);
+        assert_eq!(place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         let out = local_dir(&root);
         put(&out.join("state.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("undo/1.sync-conflict-20260101-000000-ABC.json"), "x");

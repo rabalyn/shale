@@ -73,7 +73,7 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::
         let taken: std::collections::HashSet<String> = std::fs::read_dir(vault.join(parent)).map(|d| d.flatten().map(|e| crate::vault::name_key(&e.file_name().to_string_lossy())).collect()).unwrap_or_default();
         let name = crate::vault_check::free_name(proposed, f.is_dir, |n| taken.contains(&crate::vault::name_key(n)));
         let to = parent.join(&name);
-        match v.rename(&f.rel, &to, ctx.env.config.update_links_on_rename) {
+        match v.rename(tree, &f.rel, &to, ctx.env.config.update_links_on_rename) {
             Ok(done) => {
                 // a path that was worked out before is not to be trusted any more (SYNC-145)
                 tree.moved();

@@ -307,7 +307,7 @@ fn chat_526_a_remembered_decision_does_not_skip_the_confirmation() {
     assert!(!found.is_empty());
     let mut memory = crate::personal_data::Memory::load(&root);
     memory.allow(crate::publish_rules::PERSONAL_SCOPE, &found);
-    memory.save(&root).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &root).unwrap();
     assert!(memory.open(crate::publish_rules::PERSONAL_SCOPE, found).is_empty(), "publishing would not ask again");
     // sending does: the dialog lists the finding and the step is needed, and the dialog itself comes
     h.click("composer-send");

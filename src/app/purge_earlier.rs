@@ -254,7 +254,7 @@ impl ShaleApp {
 
     /// Keep the state on the disk of the device; a failure is said, and the window goes on from its own memory.
     fn earlier_keep(&mut self, root: &Path, state: &State) {
-        let kept = purge::store_dir(root).and_then(|dir| earlier_state::write(&dir, state).map_err(|e| e.to_string()));
+        let kept = purge::try_store_dir(root).and_then(|dir| earlier_state::write(&dir, state).map_err(|e| e.to_string()));
         if let Err(e) = kept {
             self.sync.purge.status = Some(format!("The state of the search for messages deleted earlier could not be kept ({e}): it is asked again at the next start"));
         }
@@ -273,7 +273,7 @@ impl ShaleApp {
         if !found.something() {
             self.earlier_keep(root, &State::of(Phase::NothingFound, &found, now));
             if !found.remains.is_empty() {
-                if let Err(e) = purge::store_dir(root).and_then(|dir| purge::write_report(&dir, &found.remains, &[], now).map_err(|e| e.to_string())) {
+                if let Err(e) = purge::try_store_dir(root).and_then(|dir| purge::write_report(&dir, &found.remains, &[], now).map_err(|e| e.to_string())) {
                     self.toast(format!("The report of what could not be cleaned could not be kept ({e})"));
                 }
             }

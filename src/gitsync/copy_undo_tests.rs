@@ -187,7 +187,7 @@ fn sync_126_a_copy_of_our_side_that_an_earlier_try_made_is_used_again_and_report
     let ident = identity(&env.git, &b).unwrap();
     let mut report = Report::default();
     // the break: in `conflict_file::keep_ours` take the `same_copy` call out (a second copy of our side is made: `copies` has two entries)
-    resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+    resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
     assert_eq!(report.conflicts, vec![(PathBuf::from("Note.md"), PathBuf::from(old))], "the old copy is named like a new one");
     assert_eq!(copies(&b), vec![OURS.to_string()], "no second copy");
     assert_eq!(read(&b, "Note.md"), THEIRS);

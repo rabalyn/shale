@@ -30,7 +30,7 @@ pub(crate) const D17: &str = "Tue, 17 Nov 2026 12:00:00 +0000";
 pub(crate) const D18: &str = "Wed, 18 Nov 2026 12:00:00 +0000";
 pub(crate) const D19: &str = "Thu, 19 Nov 2026 12:00:00 +0000";
 
-fn options(folder: &str) -> Options<'static> {
+fn options(folder: &str) -> Options {
     Options {
         folder: PathBuf::new(),
         mail_free: folder.to_string(),
@@ -56,7 +56,7 @@ fn items(v: &Vault, raw: Vec<u8>) -> Vec<Item> {
 fn import_with(v: &mut Vault, raw: Vec<u8>, folder: &str, tweak: impl FnOnce(&mut Item)) -> (PathBuf, Imported) {
     let mut items = items(v, raw);
     tweak(&mut items[0]);
-    let done = import::import(v, &items, &options(folder));
+    let done = import::import(crate::git::TreeGuard::shared_test(), v, &items, &options(folder));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     (done.notes[0].clone(), done)
 }
@@ -273,11 +273,11 @@ fn imp_073_a_rename_of_a_note_keeps_the_chain_because_previous_and_next_are_link
     let (c, _) = import_mail(&mut v, eml("c@h", D18, "Re", Some("b@h"), &["a@h", "b@h"]), "Mail");
     // rename the middle note: its neighbours' links follow, and so does the overview
     let new = PathBuf::from("Mail/Renamed plan.md");
-    v.rename(&b, &new, true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), &b, &new, true).unwrap();
     assert!(prop(&text(&v, &a), "next").unwrap().contains("[[Renamed plan]]"), "{}", text(&v, &a));
     assert!(prop(&text(&v, &c), "previous").unwrap().contains("[[Renamed plan]]"), "{}", text(&v, &c));
     // and a move into another folder
-    let (moved, _) = v.move_into(&new, Path::new("")).unwrap();
+    let (moved, _) = v.move_into(crate::git::TreeGuard::shared_test(), &new, Path::new("")).unwrap();
     assert_eq!(moved, PathBuf::from("Renamed plan.md"));
     assert!(prop(&text(&v, &a), "next").unwrap().contains("Renamed plan"));
     let rows = Index::build(&v).thread_of(&a).unwrap();
@@ -288,7 +288,7 @@ fn imp_073_a_rename_of_a_note_keeps_the_chain_because_previous_and_next_are_link
 #[test]
 fn imp_073_an_old_note_with_only_a_message_id_is_still_the_parent_of_a_new_mail() {
     let (mut v, _d_v) = vault("old");
-    v.create_file(Path::new("Mail/2026-11-16 Old plan.md"), "---\ntype: email\nsubject: \"Old plan\"\ndate: 2026-11-16 12:00\nmessage-id: \"<a@h>\"\n---\n\n# Old plan\n").unwrap();
+    v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Mail/2026-11-16 Old plan.md"), "---\ntype: email\nsubject: \"Old plan\"\ndate: 2026-11-16 12:00\nmessage-id: \"<a@h>\"\n---\n\n# Old plan\n").unwrap();
     let old = PathBuf::from("Mail/2026-11-16 Old plan.md");
     let before = text(&v, &old);
     let (b, done) = import_mail(&mut v, eml("b@h", D17, "Re: Old plan", Some("a@h"), &["a@h"]), "Other");
@@ -308,7 +308,7 @@ fn nav_070_the_thread_of_a_note_is_its_notes_with_the_same_thread_id_oldest_firs
     let (b, _) = import_with(&mut v, eml("b@h", D17, "Second", Some("a@h"), &["a@h"]), "Other folder", |it| it.continues.as_mut().unwrap().update = false);
     // another thread, and a note without any
     let (x, _) = import_mail(&mut v, eml("x@h", D17, "Other", None, &[]), "Mail");
-    v.create_file(Path::new("Plain.md"), "# Plain\n").unwrap();
+    v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Plain.md"), "# Plain\n").unwrap();
     let idx = Index::build(&v);
     let rows = idx.thread_of(&c).unwrap();
     assert_eq!(rows.iter().map(|r| &r.rel).collect::<Vec<_>>(), vec![&a, &b, &c], "oldest first, wherever the notes are");
@@ -360,7 +360,7 @@ fn imp_070_a_property_line_is_replaced_in_place_or_added_and_nothing_else_change
 #[test]
 fn imp_068_a_post_is_matched_only_in_its_own_network_and_the_ident_names_the_root() {
     let (mut v, _d_v) = vault("network");
-    v.create_file(Path::new("P1.md"), "---\ntype: social-post\nnetwork: mastodon\npost-id: \"1\"\ndate: 2026-11-16 10:00\n---\n").unwrap();
+    v.create_file(crate::git::TreeGuard::shared_test(), Path::new("P1.md"), "---\ntype: social-post\nnetwork: mastodon\npost-id: \"1\"\ndate: 2026-11-16 10:00\n---\n").unwrap();
     let idx = Index::build(&v);
     let reply = |network: &str| Ident { id: "2".into(), in_reply_to: "1".into(), references: vec![], network: network.into(), date_key: "2026-11-16 11:00".into() };
     assert_eq!(idx.matches(&reply("mastodon")).len(), 1);
@@ -390,7 +390,7 @@ fn save_post(v: &mut Vault, saved: SavedPost, folder: &str, tweak: impl FnOnce(&
     let mut items = post_items(vec![saved]);
     import::find_continues(v, &mut items);
     tweak(&mut items[0]);
-    let done = import::import(v, &items, &options(folder));
+    let done = import::import(crate::git::TreeGuard::shared_test(), v, &items, &options(folder));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     (done.notes[0].clone(), done)
 }
@@ -477,7 +477,7 @@ fn soc_072_posts_are_chained_by_time_an_older_post_asks_and_only_the_two_neighbo
     import::find_continues(&v, &mut items);
     let plan = items[0].continues.as_ref().unwrap().plan().unwrap();
     assert!(plan.is_older() && import::older_questions(&items)[&items[0].continues.as_ref().unwrap().group].1 == 2, "{plan:?}");
-    let done = import::import(&mut v, &items, &options("Posts"));
+    let done = import::import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("Posts"));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let b = done.notes[0].clone();
     assert_eq!(done.touched.len(), 2, "the two neighbours");
@@ -521,7 +521,7 @@ fn import_batch(v: &mut Vault, raws: Vec<Vec<u8>>, folder: &str, tweak: impl FnO
     let mut items: Vec<Item> = raws.into_iter().map(|r| import::eml_item(r, None)).collect();
     import::find_continues(v, &mut items);
     tweak(&mut items);
-    let done = import::import(v, &items, &options(folder));
+    let done = import::import(crate::git::TreeGuard::shared_test(), v, &items, &options(folder));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     (items, done)
 }
@@ -637,7 +637,7 @@ fn imp_074_the_posts_of_one_conversation_dropped_at_once_are_chained_per_network
     let mut items = post_items(vec![saved_post("12", 18, Some("11"), Some("10")), saved_post("10", 16, None, None), saved_post("11", 17, Some("10"), Some("10"))]);
     items.push(import::social_item(other, "Bluesky", false));
     import::find_continues(&v, &mut items);
-    let done = import::import(&mut v, &items, &options("Posts"));
+    let done = import::import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("Posts"));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let [c, a, b, x] = [&done.notes[0], &done.notes[1], &done.notes[2], &done.notes[3]];
     let s = |p: &Path| Some(stem(p));

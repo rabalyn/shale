@@ -39,9 +39,9 @@ fn read(dir: &TestDir, rel: &Path) -> String {
 fn xwiki_148_a_new_note_in_the_home_folder_and_in_a_sub_folder_gets_the_property() {
     let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = vault_with_home("new-note-home", "/Work/");
-    let top = note_create::create(&dir, Path::new("Work"), Some("In")).unwrap();
-    let sub = note_create::create(&dir, &Path::new("Work").join("Sub"), Some("Deep")).unwrap();
-    let typed = note_create::create_path(&dir, Path::new(""), "Work/Typed", Some("body\n")).unwrap();
+    let top = note_create::create(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), Some("In")).unwrap();
+    let sub = note_create::create(crate::git::TreeGuard::shared_test(), &dir, &Path::new("Work").join("Sub"), Some("Deep")).unwrap();
+    let typed = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new(""), "Work/Typed", Some("body\n")).unwrap();
     assert_eq!(read(&dir, &top), "---\nwiki: true\n---\n");
     assert_eq!(read(&dir, &sub), "---\nwiki: true\n---\n");
     assert_eq!(read(&dir, &typed), "---\nwiki: true\n---\nbody\n", "a note made with a text and a typed folder too");
@@ -53,17 +53,17 @@ fn xwiki_148_a_note_elsewhere_or_with_the_home_at_the_top_gets_nothing() {
     let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = vault_with_home("new-note-elsewhere", "Work");
     for folder in ["", "Else", "Workshop"] {
-        let rel = note_create::create(&dir, Path::new(folder), Some("Out")).unwrap();
+        let rel = note_create::create(crate::git::TreeGuard::shared_test(), &dir, Path::new(folder), Some("Out")).unwrap();
         assert_eq!(read(&dir, &rel), "", "{folder:?}: not in the home");
     }
-    let drawing = note_create::create_path(&dir, Path::new("Work"), "Pic.excalidraw", Some("{}")).unwrap();
+    let drawing = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "Pic.excalidraw", Some("{}")).unwrap();
     assert_eq!(read(&dir, &drawing), "{}", "a drawing is no note");
     // the home at the top of the vault, and a sink that is off
     for (tag, home, on) in [("top", "", true), ("slash", "/", true), ("off", "Work", false)] {
         let dir = TestDir::new(&format!("new-note-nothing-{tag}"));
         std::fs::create_dir_all(dir.join(".shale")).unwrap();
         std::fs::write(VaultData::settings_path(&dir), vault_state::to_bytes(&sink_settings(home, on))).unwrap();
-        let rel = note_create::create(&dir, Path::new("Work"), Some("N")).unwrap();
+        let rel = note_create::create(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), Some("N")).unwrap();
         assert_eq!(read(&dir, &rel), "", "{tag}");
     }
     assert!(homes(&VaultSettings::default(), &known_one()).is_empty(), "no setting at all");
@@ -74,9 +74,9 @@ fn xwiki_148_a_note_elsewhere_or_with_the_home_at_the_top_gets_nothing() {
 fn xwiki_148_a_templates_front_matter_is_kept_and_its_xwiki_false_wins() {
     let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = vault_with_home("new-note-template", "Work");
-    let kept = note_create::create_path(&dir, Path::new("Work"), "A", Some("---\ntitle: T\n---\nb\n")).unwrap();
+    let kept = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some("---\ntitle: T\n---\nb\n")).unwrap();
     assert_eq!(read(&dir, &kept), "---\ntitle: T\nwiki: true\n---\nb\n", "added to what the note has");
-    let own = note_create::create_path(&dir, Path::new("Work"), "B", Some("---\nwiki: false\ntitle: T\n---\nb\n")).unwrap();
+    let own = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "B", Some("---\nwiki: false\ntitle: T\n---\nb\n")).unwrap();
     assert_eq!(read(&dir, &own), "---\nwiki: false\ntitle: T\n---\nb\n", "the template's false wins");
 }
 
@@ -157,7 +157,7 @@ mod race {
             // (plain: the note is made first, which is the first read-back; the replace of the hook is the second)
             // the break: in `mark_note` replace the `replace_file_bytes(...)` call by `fsutil::write_atomic_in(root, file, new.as_bytes())?` (the unchecked write): their text is overwritten
             let armed = their_moments(&dir.join("Work/A.md"), &[saves("---\ntitle: T\n---\nbody typed meanwhile\n")], plain, 1);
-            let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+            let rel = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some(MADE)).unwrap();
             drop(armed);
             assert_eq!(rel, Path::new("Work/A.md"));
             assert_eq!(read(&dir, &rel), "---\ntitle: T\nwiki: true\n---\nbody typed meanwhile\n", "their text, with the property, plain {plain}");
@@ -180,7 +180,7 @@ mod race {
                 // the first try is overtaken (the program saves with the mark), the second reads the marked bytes and replaces them with no race: that read is the case of a note that holds a mark already
                 // the break: in `mark_note` give `encode_note` the form `None` instead of `form` (the mark is lost), or `strip_mark` in `decode_note` (the property is put above the mark, in a block of its own)
                 let armed = their_moments(&dir.join("Work/A.md"), &[saves(theirs)], plain, 1);
-                let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+                let rel = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some(MADE)).unwrap();
                 drop(armed);
                 let bytes = std::fs::read(dir.join(&rel)).unwrap();
                 assert_eq!(String::from_utf8(bytes.clone()).unwrap(), *expected, "plain {plain}, case {i}");
@@ -203,7 +203,7 @@ mod race {
         let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!("---\ntitle: T\n---\nsaved {i}\n"))).collect();
         // the break: in `mark_note` read `for _ in 0..1` (the last text is not theirs), or remove the note when the hook fails
         let armed = their_moments(&dir.join("Work/A.md"), &theirs, false, 0);
-        let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+        let rel = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some(MADE)).unwrap();
         drop(armed);
         assert_eq!(read(&dir, &rel), format!("---\ntitle: T\n---\nsaved {}\n", crate::vault::NOTE_TRIES - 1), "the note stays, as saved");
     }
@@ -220,7 +220,7 @@ mod race {
             }
             // the break: in `mark_note` answer the `NotFound` of the replace with the unchecked write: the deleted note is back
             let armed = their_moments(&dir.join("Work/A.md"), &[None], plain, 1);
-            let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+            let rel = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some(MADE)).unwrap();
             drop(armed);
             assert!(!dir.join(&rel).exists(), "plain {plain}");
         }

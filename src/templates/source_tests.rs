@@ -104,7 +104,7 @@ fn tpl_022_a_copy_takes_the_place_of_its_original_under_the_same_name_and_record
     let dir = vault("copy");
     let root = dir.to_path_buf();
     let shipped = sources(Fake::new(&[("add/hello", "Add-on", HELLO)]));
-    let made = shipped[0].copy(&root, "add/hello").unwrap();
+    let made = shipped[0].copy(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
     assert_eq!(made, copy_rel("add/hello"));
     let text = on_disk(&root, "add/hello");
     let hash = crate::digest::sha256_hex(HELLO.as_bytes());
@@ -120,7 +120,7 @@ fn tpl_022_a_copy_takes_the_place_of_its_original_under_the_same_name_and_record
     assert!(!t.text.contains("template-origin") && t.text.contains("Hello {{title}}"));
     // a copy that is there stays: the person's edit is not replaced
     std::fs::write(root.join(copy_rel("add/hello")), format!("{text}my edit\n")).unwrap();
-    shipped[0].copy(&root, "add/hello").unwrap();
+    shipped[0].copy(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
     assert!(on_disk(&root, "add/hello").ends_with("my edit\n"));
     // a template of the vault with the same name is a separate entry
     write(&root, "Mine/Hello", "mine\n");
@@ -140,7 +140,7 @@ fn tpl_022_a_key_that_could_leave_the_folder_makes_no_copy() {
     for key in ["../escape", "a/../b", "plain", "a/.hidden", "a//b", "a/b c", "/abs/x"] {
         assert!(!valid_key(key), "{key}");
         let evil = Fake::new(&[(key, "G", HELLO)]);
-        assert!(evil.copy(&root, key).is_err(), "{key}");
+        assert!(evil.copy(crate::git::TreeGuard::shared_test(), &root, key).is_err(), "{key}");
     }
     assert!(valid_key("xwiki/minutes") && valid_key("add-on_1/a.b"));
     assert!(!root.join("escape.md").exists() && !root.join(NOTES_DIR).exists(), "nothing was written");
@@ -152,16 +152,16 @@ fn tpl_023_restore_original_puts_the_copy_in_the_trash_and_offers_the_original_a
     let dir = vault("restore");
     let root = dir.to_path_buf();
     let shipped = sources(Fake::new(&[("add/hello", "Add-on", HELLO)]));
-    shipped[0].copy(&root, "add/hello").unwrap();
-    let in_trash = shipped[0].restore(&root, "add/hello").unwrap();
+    shipped[0].copy(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
+    let in_trash = shipped[0].restore(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
     assert!(!root.join(copy_rel("add/hello")).exists(), "the copy is gone from the templates");
     assert!(root.join(&in_trash).is_file() && in_trash.starts_with(".trash"), "it is in the vault's trash: {}", in_trash.display());
     let list = List::build(&root, &shipped);
     assert_eq!(list.entries[0].state, State::Original);
     // nothing to restore, and a template that is the person's own is never put away
-    assert!(shipped[0].restore(&root, "add/hello").is_err());
+    assert!(shipped[0].restore(crate::git::TreeGuard::shared_test(), &root, "add/hello").is_err());
     write(&root, "add/hello", "mine, with no origin\n");
-    assert!(shipped[0].restore(&root, "add/hello").is_err());
+    assert!(shipped[0].restore(crate::git::TreeGuard::shared_test(), &root, "add/hello").is_err());
     assert!(root.join(copy_rel("add/hello")).exists(), "the person's own file stays");
 }
 
@@ -172,7 +172,7 @@ fn tpl_024_a_newer_original_is_found_when_its_hash_is_not_the_one_the_copy_was_m
     let root = dir.to_path_buf();
     let fake = Fake::new(&[("add/hello", "Add-on", HELLO)]);
     let copy = copy_rel("add/hello");
-    fake.copy(&root, "add/hello").unwrap();
+    fake.copy(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
     let text = on_disk(&root, "add/hello");
     let shipped = sources(fake);
     assert_eq!(newer_original(&shipped, &copy, &text), None, "the original is the one it was made from");
@@ -199,7 +199,7 @@ fn tpl_025_a_copy_stays_the_persons_own_template_when_its_source_is_gone() {
     let dir = vault("orphan");
     let root = dir.to_path_buf();
     let fake = Fake::new(&[("add/hello", "Add-on", HELLO)]);
-    fake.copy(&root, "add/hello").unwrap();
+    fake.copy(crate::git::TreeGuard::shared_test(), &root, "add/hello").unwrap();
     let text = on_disk(&root, "add/hello");
     // the add-on is disabled or removed
     let none = sources(Fake::new(&[]));
@@ -221,12 +221,12 @@ fn tpl_022_editing_a_template_opens_its_file_and_a_shipped_one_as_a_copy_made_th
     let root = dir.to_path_buf();
     let shipped = sources(Fake::new(&[("add/hello", "Add-on", HELLO)]));
     write(&root, "Mine", "m\n");
-    assert_eq!(edit_path(&root, &shipped, "Mine").unwrap(), PathBuf::from(NOTES_DIR).join("Mine.md"));
+    assert_eq!(edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &shipped, "Mine").unwrap(), PathBuf::from(NOTES_DIR).join("Mine.md"));
     assert!(!root.join(copy_rel("add/hello")).exists());
-    assert_eq!(edit_path(&root, &shipped, "add/hello").unwrap(), copy_rel("add/hello"));
+    assert_eq!(edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &shipped, "add/hello").unwrap(), copy_rel("add/hello"));
     assert!(root.join(copy_rel("add/hello")).is_file(), "the copy was made");
-    assert!(edit_path(&root, &shipped, "nothing/here").is_err());
-    assert!(edit_path(&root, &shipped, "../Mine").is_err());
+    assert!(edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &shipped, "nothing/here").is_err());
+    assert!(edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &shipped, "../Mine").is_err());
     assert_eq!(id_of(&copy_rel("add/hello")).as_deref(), Some("add/hello"));
     assert_eq!(id_of(Path::new("Other/add.md")), None);
 }

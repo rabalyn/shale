@@ -96,7 +96,7 @@ impl T {
         let doc = self.app.notes.get_mut(Path::new(rel)).unwrap();
         doc.text = text.into();
         doc.dirty = true;
-        self.app.save_note(Path::new(rel));
+        self.app.save_note(crate::git::TreeGuard::shared_test(), Path::new(rel));
     }
 
     pub(super) fn toasted(&self, part: &str) -> bool {
@@ -718,7 +718,7 @@ fn clip_012_the_clips_of_the_open_vault_are_known_to_it_at_once_and_are_one_impo
             crate::clip::Message::Clip(c) => c,
             other => panic!("{other:?}"),
         };
-        written.push(crate::clip::import::write_clip(&t.vault, "addons", "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
+        written.push(crate::clip::import::write_clip(crate::git::TreeGuard::shared_test(), &t.vault, "addons", "Clips", &clip, 1_790_000_000 + i as i64).unwrap());
     }
     assert!(written.iter().all(|w| !t.app.vault.as_ref().unwrap().notes.contains_key(&w.note)), "not indexed yet");
     // a clip that went to another vault is none of this window's business
@@ -884,7 +884,7 @@ fn type_text_file(t: &mut T, rel: &str, text: &str) {
     let doc = t.app.text_tabs.get_mut(Path::new(rel)).and_then(|tab| tab.doc.as_mut()).expect("the file is edited");
     doc.text = text.into();
     doc.dirty = true;
-    t.app.save_text(Path::new(rel));
+    t.app.save_text(crate::git::TreeGuard::shared_test(), Path::new(rel));
 }
 
 // spec: SYNC-033, SYNC-034, EDIT-315
@@ -1106,7 +1106,7 @@ fn the_flushes_of_keeping_a_conflict_copy_and_of_restoring_a_template_hold_the_t
     let mut t = setup("text-lock-flush", false);
     write(&t.vault, "One.txt", "one\n");
     write(&t.vault, "Two.txt", "two\n");
-    let copy = crate::vault::write_conflict_copy(&t.vault, Path::new("Note.md"), b"copy\n").unwrap();
+    let copy = crate::vault::write_conflict_copy(crate::git::TreeGuard::shared_test(), &t.vault, Path::new("Note.md"), b"copy\n").unwrap();
     t.app.vault.as_mut().unwrap().rescan();
     t.start();
     assert!(t.app.vault.as_ref().unwrap().conflict_of(&copy).is_some_and(|c| c.original.is_some()), "the copy is a conflict copy of the note");
@@ -1197,7 +1197,7 @@ fn an_import_that_rewrites_a_neighbour_keeps_the_unsaved_buffer_of_it_and_the_ne
     let doc = t.app.notes.get_mut(a_rel).unwrap();
     doc.text = fixed.clone().into();
     doc.dirty = true;
-    t.app.save_note(a_rel);
+    t.app.save_note(crate::git::TreeGuard::shared_test(), a_rel);
     let copies = conflict_copies(&t.vault.join("Mail"));
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read(t.vault.join("Mail").join(&copies[0])).unwrap(), Windows1252.encode_single(&fixed).unwrap(), "the edits are in the copy");
@@ -1227,7 +1227,7 @@ fn a_note_and_a_drawing_are_not_restored_over_unsaved_typing() {
     assert_eq!((t.app.notes[Path::new("Note.md")].text.to_string(), t.app.notes[Path::new("Note.md")].dirty), (typed.clone(), true), "and the buffer kept its text");
     assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
     // what comes next: the typing is saved as a note is saved
-    t.app.save_note(Path::new("Note.md"));
+    t.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Note.md"));
     assert!(crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap().contains("typed since"));
 
     // a drawing whose buffer has unsaved edits

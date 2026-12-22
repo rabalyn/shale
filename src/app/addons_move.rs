@@ -508,11 +508,11 @@ impl ShaleApp {
                 let tree = tree.hold();
                 marked.store(true, Ordering::SeqCst);
                 // a history that does not exist yet starts with the vault as it is *before* the move, so that the move is one entry of it (ADDON-023)
-                let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate(git, vault, history_root).ok());
+                let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate_held(&tree, git, vault, history_root).ok());
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
-                    let _ = history::snapshot_held(repo, opts, &Request::new(Reason::Initial, vec![]));
+                    let _ = history::snapshot_held(&tree, repo, opts, &Request::new(Reason::Initial, vec![]));
                 }
-                let ran = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
+                let ran = migrate::run(&tree, &job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
                 // folders may have moved even when the run ended with an error: a path worked out before this hold is not to be trusted (SYNC-145)
                 tree.moved();
                 let report = ran?;
@@ -523,7 +523,7 @@ impl ShaleApp {
                     // included, made before the next sync (ADDON-023)
                     (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(&tree, git, vault, opts, &paths),
                     // without git: one snapshot of the notes in the history of its own
-                    (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
+                    (Some(repo), Some((.., opts))) if !paths.is_empty() => history::snapshot_held(&tree, repo, opts, &Request::new(Reason::Move, paths)).map(|o| match o {
                         Outcome::Committed(id) => Some(id),
                         Outcome::Unchanged | Outcome::Busy(_) => None,
                     }),

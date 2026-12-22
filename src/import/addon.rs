@@ -14,6 +14,7 @@
 use super::{Item, Options, Source};
 use crate::addons::layout::{self, Month};
 use crate::addons::path::addon_path;
+use crate::git::TreeGuard;
 use crate::source_folders::Source as Addon;
 use crate::vault::Vault;
 use std::io;
@@ -62,7 +63,7 @@ pub fn source_dir(root: &Path, o: &Options, addon: Addon) -> Result<PathBuf, Str
 }
 
 /// The free subfolder the dialog's folder box holds for `addon` in `o`.
-fn free_of_options<'o>(o: &'o Options<'_>, addon: Addon) -> &'o str {
+fn free_of_options(o: &Options, addon: Addon) -> &str {
     match addon {
         Addon::SocialImport => &o.social_free,
         _ => &o.mail_free,
@@ -143,7 +144,8 @@ fn name_taken(dir: &Path, name: &str) -> bool {
 /// `save_again::save`, which replaces only a file that still holds what it looked at (#1433). The file comes from a server (a mail, a calendar, a
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
-pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+pub fn save(tree: &crate::git::TreeGuard, root: &Path, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     let abs = files_folder(root, dir)?;
     let portable = portable_of(name);
     for _ in 0..10_000 {
@@ -190,7 +192,7 @@ pub fn portable_of(name: &str) -> String {
 /// Before a re-import replaces anything of an item (ADDON-012, #1376, ADR-0003): a copy of the note `note` (when `keep_note`) and of **every** file of `files` (name and
 /// bytes as [`save`] gets them, saved in `dir`) that is there and differs goes to the trash. Only when all copies are made does the caller replace anything; the first
 /// failure is the error, and nothing was replaced. A file that cannot be read counts as differing.
-pub fn keep_before_replacing(root: &Path, note: &Path, dir: &Path, files: &[(String, &[u8])]) -> Result<(), String> {
+pub fn keep_before_replacing(tree: &TreeGuard, root: &Path, note: &Path, dir: &Path, files: &[(String, &[u8])]) -> Result<(), String> {
     let mut copies: Vec<PathBuf> = Vec::new();
     for (name, data) in files {
         let rel = dir.join(portable_of(name));
@@ -209,7 +211,7 @@ pub fn keep_before_replacing(root: &Path, note: &Path, dir: &Path, files: &[(Str
     }
     for rel in copies {
         let what = if rel == note { "the note".to_string() } else { rel_text(&rel) };
-        crate::vault::copy_to_trash(root, &rel).map_err(|e| format!("a copy of {what} could not be kept in the trash ({e}), so nothing was replaced"))?;
+        crate::vault::copy_to_trash(tree, root, &rel).map_err(|e| format!("a copy of {what} could not be kept in the trash ({e}), so nothing was replaced"))?;
     }
     Ok(())
 }

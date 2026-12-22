@@ -70,6 +70,8 @@ impl Recheck {
 
 /// What `resolve` has made so far: the files to add to the merge commit, the names taken by copies, the report, and the texts that an undo may overwrite.
 pub(super) struct Made<'a> {
+    /// the lock on the vault's files, held by the caller (SYNC-160)
+    pub tree: &'a crate::git::TreeGuard,
     pub vault: &'a Path,
     pub opts: &'a Options,
     /// the files (copies, the paths themselves) the merge commit gets
@@ -175,7 +177,7 @@ pub(super) fn settle(made: &mut Made, path: &Path, seen: Option<u64>, wanted: &W
         }
         let Some(want) = &wanted.bytes else { return Ok(()) };
         let done = match now {
-            Some(read) => match replace_file_bytes(made.vault, path, &read, want) {
+            Some(read) => match replace_file_bytes(made.tree, made.vault, path, &read, want) {
                 Ok(BytesWrite::Written) => true,
                 Ok(BytesWrite::Changed { copy }) => {
                     // their version is at the path, unread: the next round reads it (a third version that the replace kept is a copy already)

@@ -369,7 +369,7 @@ fn sync_140_such_a_file_that_looks_like_personal_data_is_held_approved_under_its
     assert!(!r.pushed && no_branch_on(&env, &remote), "nothing is pushed while the file waits for the check");
     // "Push anyway (I checked)"
     // the break: in `names::key` make the key of a name that is not text `names::show(path)` (the approval is stored under a name no file has, and the file is asked about for ever) or let `approve` skip such names
-    guard::approve(&a, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &a, &r.blocked).unwrap();
     let r = env.sync(&a);
     assert!(r.blocked.is_empty() && r.pushed, "{r:?}");
     assert!(on_remote(&env, &remote).contains(&name.to_vec()), "it is on the remote under its bytes");
@@ -390,11 +390,11 @@ fn sync_140_such_a_file_that_is_in_a_commit_already_is_held_and_goes_after_the_a
     put(&v, name, &format!("{PERSON}one\n"));
     assert_eq!(env.sync(&v).committed, 1, "a vault without a remote commits it");
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = env.sync(&v);
     assert!(r.blocked.len() == 1 && r.blocked[0].committed && !r.pushed, "{r:?}");
     // the break: in `names::key` return the same key for every name that is not text (or `names::show` of it)
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = env.sync(&v);
     assert!(r.pushed && r.blocked.is_empty(), "{r:?}");
     assert!(on_remote(&env, &remote).contains(&name.to_vec()));
@@ -410,7 +410,7 @@ fn sync_140_the_key_of_the_checked_files_is_the_name_for_text_and_the_bytes_for_
     assert!(names::key(&x).starts_with('\u{0}'), "no file name can start with NUL");
     let v = Env::new("nu-key").folder("vault");
     let finding = |at: &Path| guard::Finding { path: names::show(at), at: at.to_path_buf(), blob: "abc".into(), why: guard::Why::Linked, committed: false };
-    guard::approve(&v, &[finding(&x)]).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &[finding(&x)]).unwrap();
     let c = guard::Checked::load(&v);
     assert!(c.has(&x, "abc") && !c.has(&y, "abc") && !c.has(&x, "abd"), "approved for its own bytes only, at the version checked");
 }

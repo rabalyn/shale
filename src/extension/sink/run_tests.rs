@@ -157,6 +157,55 @@ fn ext_137_a_helper_that_ignores_cancel_is_ended_after_the_grace_and_its_output_
     assert_eq!(std::fs::read_to_string(state_path(&r.vault, ADDON, "push")).unwrap(), "{\"kept\": 1}");
 }
 
+// spec: SYNC-167
+#[test]
+fn sync_167_a_push_says_that_it_waits_for_the_files_and_goes_on_when_they_are_free() {
+    let r = rig("sink-run-waits");
+    let (launcher, _seen) = sink(Script { state: Some("{}".into()), ..Script::default() });
+    let lock = Mutex::new(Some(crate::git::TreeLock::for_vault(&r.vault).try_hold().unwrap()));
+    let said = Mutex::new(0);
+    let report = push(launcher, r.job(&[("A.md", "a")]), &Cancel::default(), &|p| {
+        if p.label == super::run::WAITING {
+            *said.lock().unwrap() += 1;
+            lock.lock().unwrap().take();
+        }
+    })
+    .unwrap();
+    assert_eq!(*said.lock().unwrap(), 1);
+    assert_eq!(report.result.outcome, SinkOutcome::Done, "{:?}", report.result);
+}
+
+// spec: SYNC-167
+#[test]
+fn sync_167_cancel_ends_the_wait_for_the_files_before_anything_is_sent() {
+    let r = rig("sink-run-wait-cancel");
+    let (launcher, seen) = sink(Script::default());
+    let _lock = crate::git::TreeLock::for_vault(&r.vault).try_hold().unwrap();
+    let cancel = Cancel::default();
+    let why = push(launcher, r.job(&[("A.md", "a")]), &cancel, &|_| cancel.cancel()).err().unwrap();
+    assert!(why.contains("nothing was sent"), "{why}");
+    assert!(seen.contents.lock().unwrap().is_empty());
+}
+
+// spec: SYNC-167
+#[test]
+fn sync_167_cancel_ends_the_wait_to_write_back_and_the_result_says_what_was_not_kept() {
+    let r = rig("sink-run-wait-take");
+    let (launcher, _seen) = sink(Script { wait_for_cancel_after: Some(1), state: Some("{}".into()), ..Script::default() });
+    let lock = Mutex::new(None);
+    let cancel = Cancel::default();
+    let report = push(launcher, r.job(&[("A.md", "a"), ("B.md", "b")]), &cancel, &|p| {
+        if p.label != super::run::WAITING && lock.lock().unwrap().is_none() {
+            *lock.lock().unwrap() = crate::git::TreeLock::for_vault(&r.vault).try_hold();
+            cancel.cancel();
+        }
+    })
+    .unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Partly);
+    assert!(report.result.lines.iter().any(|l| l.text.contains("was not kept")), "{:?}", report.result.lines);
+    assert!(!state_path(&r.vault, ADDON, "push").exists());
+}
+
 // spec: EXT-138
 #[test]
 fn ext_138_the_output_of_a_failed_run_is_taken_and_the_result_keeps_the_helpers_lines() {

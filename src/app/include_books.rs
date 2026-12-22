@@ -92,7 +92,7 @@ impl ShaleApp {
         if new == text {
             return Ok(());
         }
-        match v.save_checked(rel, &new, Stamp::of(&text)) {
+        match v.save_checked(tree, rel, &new, Stamp::of(&text)) {
             Ok(Saved::Written(_)) => Ok(()),
             Ok(Saved::Conflict { copy, .. }) => Err(format!("“{name}” was changed by another program, so it is not changed; the choice is in “{}”", rel_to_string(&copy))),
             Err(e) => Err(format!("Could not change “{name}”: {e}")),

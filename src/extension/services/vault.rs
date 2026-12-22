@@ -138,11 +138,11 @@ impl VaultService {
         }
         let tree = self.tree.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // (the whole carrying out, the keeping of shared files, the trash and the replace, is inside one hold: no save lands in between)
-        let _held = tree.hold_for(TREE_WAIT).ok_or_else(|| failed("the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
+        let held = tree.hold_for(TREE_WAIT).ok_or_else(|| failed("the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
         if self.number() != at {
             return Err(failed(STALE_REQUEST));
         }
-        self.with_retirer(&r.account, r.family.as_deref(), |ret| ret.retire(&r))?.map_err(failed)
+        self.with_retirer(&r.account, r.family.as_deref(), |ret| ret.retire(&held, &r))?.map_err(failed)
     }
 }
 

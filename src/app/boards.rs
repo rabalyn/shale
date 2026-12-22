@@ -389,9 +389,9 @@ impl ShaleApp {
         self.edit_note_text_held(&tree, rel, expected, f)
     }
 
-    /// [`Self::try_edit_note_text`] for a caller that has the lock on the vault's files already (`_tree` is the proof): it takes none, so a caller that holds it
+    /// [`Self::try_edit_note_text`] for a caller that has the lock on the vault's files already (`tree` is the proof): it takes none, so a caller that holds it
     /// across more than one step (a move, and what follows it) never waits for itself (#1540, SYNC-145).
-    pub(crate) fn edit_note_text_held(&mut self, _tree: &crate::git::TreeGuard, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
+    pub(crate) fn edit_note_text_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path, expected: &str, mut f: impl FnMut(&str) -> Option<String>) -> Result<(), String> {
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
                 return Err(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
@@ -409,12 +409,12 @@ impl ShaleApp {
                 v.set_note_text(rel, &text);
             }
             self.undo.of(rel).checkpoint(&text);
-            self.save_note(rel);
+            self.save_note(tree, rel);
             Ok(())
         } else if let Some(v) = self.vault.as_mut() {
             // `f` ran in an earlier try and a later try finds other text: its change was not written, which is no "nothing wanted" (#1373)
             let (mut ran, mut overtaken) = (false, false);
-            let r = v.edit_note(rel, |disk| {
+            let r = v.edit_note(tree, rel, |disk| {
                 if disk != expected {
                     overtaken |= ran;
                     return None;
@@ -438,7 +438,10 @@ impl ShaleApp {
         let name = self.with_date_prefix("Board");
         let folder = self.boards.current.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| self.current_folder());
         let text = starter("Board");
-        match self.write_note(|root| crate::note_create::create_path(root, &folder, &name, Some(text.as_str()))) {
+        let Some(tree) = self.hold_for_new_note() else { return };
+        let made = self.write_note(&tree, |root| crate::note_create::create_path(&tree, root, &folder, &name, Some(text.as_str())));
+        drop(tree);
+        match made {
             Ok(rel) => {
                 self.close_peek();
                 self.boards.current = Some(rel);
@@ -464,11 +467,19 @@ impl ShaleApp {
         self.boards.peek = Some(Peek::new(rel, anchor, size));
     }
 
+    /// Save what was typed in a peek that goes away. The window never waits: while the files are in use the buffer stays dirty and the autosave saves it
+    /// when they are free (SYNC-160).
+    fn save_peek(&mut self, rel: &Path) {
+        if let Some(tree) = self.try_hold_sync_tree() {
+            self.save_note(&tree, rel);
+        }
+    }
+
     /// Close the peek (Esc, BOARD-012); what was typed is saved.
     pub(crate) fn close_peek(&mut self) {
         if let Some(peek) = self.boards.peek.take() {
             self.boards.used_stale |= peek.uses.is_some();
-            self.save_note(&peek.rel);
+            self.save_peek(&peek.rel);
         }
     }
 
@@ -478,7 +489,7 @@ impl ShaleApp {
         let Some(rel) = used.embeds.get(at).map(|e| e.rel.clone()) else { return };
         let like = self.boards.peek.take();
         if let Some(old) = &like {
-            self.save_note(&old.rel);
+            self.save_peek(&old.rel);
         }
         if !self.vault.as_ref().is_some_and(|v| v.file(&rel).is_some_and(|f| f.kind == crate::vault::FileKind::Note)) {
             return;

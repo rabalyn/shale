@@ -216,7 +216,7 @@ fn edit_315_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_
         doc.text.push_str("@misc{two, title = {Two}, year = {2001}}\n");
         doc
     };
-    assert!(matches!(vault.save_bytes_checked(&rel, &doc.render().unwrap().bytes, doc.base).unwrap(), Saved::Written(_)));
+    assert!(matches!(vault.save_bytes_checked(crate::git::TreeGuard::shared_test(), &rel, &doc.render().unwrap().bytes, doc.base).unwrap(), Saved::Written(_)));
     assert_eq!(std::fs::read_to_string(d.join("refs.bib")).unwrap(), format!("{first}@misc{{two, title = {{Two}}, year = {{2001}}}}\n"), "exactly the buffer");
     bibs.tick(&vault, &busy, &[rel.as_path()], &|| {});
     assert!(bibs.running(), "the saved file is read again");
@@ -293,8 +293,8 @@ fn edit_315_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note
     reset_calls();
     let mut v = Vault::open(&plain).unwrap();
     let base = Stamp::of(&v.notes[rel].text);
-    assert!(matches!(v.save_checked(rel, "# Größe\n\nneu\n", base).unwrap(), Saved::Written(_)));
-    assert!(v.edit_note(rel, |t| Some(format!("{t}mehr\n"))).unwrap());
+    assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "# Größe\n\nneu\n", base).unwrap(), Saved::Written(_)));
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| Some(format!("{t}mehr\n"))).unwrap());
     assert_eq!(calls(), (0, 0), "a UTF-8 note is never detected and never encoded");
     // Windows-1252: one detection when it is read, one encode when it is saved
     reset_calls();
@@ -302,6 +302,6 @@ fn edit_315_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note
     let rel = Path::new("W.md");
     assert_eq!((calls(), v.note_charset(rel)), ((1, 0), Some(Charset::Windows1252)));
     let base = Stamp::of(&v.notes[rel].text);
-    assert!(matches!(v.save_checked(rel, "# Größe\n\nneu, Äpfel\n", base).unwrap(), Saved::Written(_)));
+    assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "# Größe\n\nneu, Äpfel\n", base).unwrap(), Saved::Written(_)));
     assert_eq!(calls(), (1, 1), "the save does not detect again and encodes once, the stamp included");
 }

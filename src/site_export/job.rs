@@ -139,9 +139,16 @@ impl ShaleApp {
             return;
         }
         // the address comes with the vault's settings: this computer confirms it once (SEC-030)
-        if let Some(target) = publish::unconfirmed_target(&root, &self.publish_base()) {
-            self.publishing.confirm = Some(target);
-            return;
+        match publish::unconfirmed_target(&root, &self.publish_base()) {
+            Ok(None) => {}
+            Ok(Some(target)) => {
+                self.publishing.confirm = Some(target);
+                return;
+            }
+            Err(busy) => {
+                self.toast(busy);
+                return;
+            }
         }
         self.publishing.takeover = None;
         self.publishing.personal = None;
@@ -201,7 +208,7 @@ impl ShaleApp {
         }
         self.publishing.looked_once = true;
         // an address that this computer has not confirmed is not contacted by itself (SEC-030)
-        if publish::unconfirmed_target(&root, &self.publish_base()).is_some() {
+        if !matches!(publish::unconfirmed_target(&root, &self.publish_base()), Ok(None)) {
             return;
         }
         let (git, base, facts, home, ctx) = (self.sync.git.clone(), self.publish_base(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone());
@@ -290,10 +297,13 @@ impl ShaleApp {
         }
         match answer {
             Some(true) => {
-                self.publishing.confirm = None;
                 let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
                 match publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
-                    Ok(()) => self.start_publish(false),
+                    Ok(()) => {
+                        self.publishing.confirm = None;
+                        self.start_publish(false);
+                    }
+                    // the question stays, so the person can say yes again (the files may be busy)
                     Err(e) => self.toast(e),
                 }
             }

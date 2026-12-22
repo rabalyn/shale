@@ -427,7 +427,7 @@ fn chat_411_a_note_that_is_open_is_changed_in_its_buffer_with_an_undo_step() {
     assert!(doc.dirty && doc.text.contains("Standup is at 10:30") && doc.text.contains("messages: 4\n"), "{}", doc.text);
     assert_eq!(s.archive_notes().len(), 1);
     // the autosave writes it like any edit
-    s.app.save_note(&rel);
+    s.app.save_note(crate::git::TreeGuard::shared_test(), &rel);
     assert!(!s.app.notes[&rel].dirty);
     assert!(std::fs::read_to_string(s._dir.join(&rel)).unwrap().contains("Standup is at 10:30"));
     // and the index sees the buffer: the same range again adds nothing
@@ -734,11 +734,15 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let entry = s.app.cfg.chat_accounts[0].clone();
     let events = fake::FakeData::demo(crate::chat::archive::render::tests::BASE).events[fake::DEV].clone();
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
     let room = crate::chat::archive::auto::Room { entry: &entry, room_id: fake::DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
     crate::chat::archive::auto::sync_room(&mut io, &room, &events).unwrap();
     let id = s.event("Release plan");
-    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo }).find(&entry.user_id, &id).unwrap().0.clone();
+    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) })
+        .find(&entry.user_id, &id)
+        .unwrap()
+        .0
+        .clone();
     s.app.open(&rel, false);
     assert!(s.app.notes[&rel].text.contains("Release plan"));
     s.app.undo.of(&rel).checkpoint("one");
@@ -746,7 +750,7 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let mut gone = crate::chat::archive::render::tests::demo_event("Release plan");
     gone.content = crate::chat::Content::Redacted;
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
     crate::chat::archive::follow::apply(&mut io, &entry, &[gone]).unwrap();
     let doc = &s.app.notes[&rel];
     assert!(doc.dirty && doc.text.contains("*Message deleted*") && !doc.text.contains("Release plan"), "the buffer: {}", doc.text);

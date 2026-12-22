@@ -595,7 +595,7 @@ mod tests {
     #[test]
     fn the_histories_of_a_synced_vault_are_written_outside_the_vault_and_read_back() {
         let (root, base) = (vault("outside-synced"), vault("outside-synced-base"));
-        assert_eq!(crate::device_local::place(&root, true, &base), None);
+        assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &root, true, &base), None);
         let mut a = session(&root, T0);
         typed(&mut a, "n.md", &["a", "ab"]);
         a.flush_all();

@@ -96,7 +96,7 @@ fn dms_052_the_paperless_link_comes_next_to_the_local_one_and_the_origin_is_reco
     let o = origin_of(Path::new("docs/Scan.pdf"), "https://p.example", 77, 1_795_000_000, "ab");
     assert_eq!((o.file.as_str(), o.id, o.base.as_str(), o.downloaded, o.sha256.as_str()), ("docs/Scan.pdf", 77, "https://p.example", 1_795_000_000, "ab"));
     let dir = test_dir::TestDir::new("dms-052");
-    crate::dms::origin::record(dir.path(), o.clone()).unwrap();
+    crate::dms::origin::record(crate::git::TreeGuard::shared_test(), dir.path(), o.clone()).unwrap();
     assert_eq!(crate::dms::origin::load(dir.path()), vec![o]);
 }
 

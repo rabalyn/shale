@@ -147,3 +147,289 @@ fn sec_056_a_raw_write_after_a_test_only_item_is_found() {
     assert_eq!(after("#[cfg(test)]\nmod tests {\n    fn t() { std::fs::write(p, b); }\n}\nfn f() { std::fs::write(p, b); }\n"), ["src/import/a.rs:5: fn f() { std::fs::write(p, b); }"], "after the test module, but not inside it");
     assert!(after("#![cfg(test)]\nfn f() { std::fs::write(p, b); }\n").is_empty(), "a file of tests as a whole");
 }
+
+/// Where the files of a vault are written (SYNC-160): a folder (below `src/`) or a file. Not listed, and so not scanned: the
+/// small files of the device that the other modules keep for themselves (the recent commands, the cache of the check for personal
+/// data, the recovery copies) and the files of other programs' folders.
+const LOCKED: &[&str] = &[
+    "actions",
+    "addons",
+    "app",
+    "app.rs",
+    "board",
+    "calendar",
+    "chat",
+    "clip",
+    "contacts",
+    "device_local.rs",
+    "dms",
+    "editor.rs",
+    "extension",
+    "git",
+    "git.rs",
+    "gitsync",
+    "gitsync.rs",
+    "graph",
+    "graph.rs",
+    "import",
+    "import.rs",
+    "media",
+    "note_create.rs",
+    "pdf",
+    "personal_data/memory.rs",
+    "sinks",
+    "social",
+    "templates",
+    "trash.rs",
+    "vault",
+    "vault.rs",
+    "vault_state.rs",
+];
+
+/// What makes, replaces, renames or removes a file.
+const WRITES: &[&str] = &["write_atomic", "create_new(", "create_new_private(", "copy_new(", "rename_noreplace(", "keep_beside(", "save_private(", "fs::write(", "fs::rename(", "fs::copy(", "remove_file(", "remove_dir(", "remove_dir_all("];
+
+/// What shows that a function runs under the vault's lock: the guard in its signature, or the lock
+/// taken or checked in its body.
+const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", "hold_in_steps(", "hold_for(", "tree.covers(", "held.covers(", "self.tree()", "io.tree()"];
+
+/// `(file, function, reason)`: functions that write without showing the lock. The reason says why
+/// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
+const UNLOCKED: &[(&str, &str, &str)] = &[
+    ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
+    ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
+    ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/addons/layout_note/files.rs", "put_picked", "only reached from functions that hold the guard: `files::place`"),
+    ("src/addons/migrate.rs", "remove_empty_folders", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate.rs", "remove_empty_parents", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate/journal.rs", "finish", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate/journal.rs", "open", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate/open_links.rs", "write", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate/retry.rs", "write", "only reached from functions that hold the guard: `migrate::run`"),
+    ("src/addons/migrate_zammad.rs", "move_data_files", "the target is in no vault: Shale's data folder"),
+    ("src/app.rs", "build_with", "the target is in no vault: the demo vault of a screenshot run, made in a temporary folder before a window opens it"),
+    ("src/app.rs", "seed_start_screen", "the target is in no vault: the demo vault of a screenshot run, made in a temporary folder before a window opens it"),
+    ("src/app.rs", "start_vault_path", "the target is in no vault: the demo vault of a screenshot run, made in a temporary folder before a window opens it"),
+    ("src/app/chat_archive.rs", "save_media", "only reached from functions that hold the guard: the archive writer, whose `tree` is the guard it was made with"),
+    ("src/app/clip_dialog.rs", "clip_dialog_done", "the target is in no vault: a spool of Shale's data folder (the taken clips)"),
+    ("src/app/clip_dialog.rs", "clip_dialog_tick", "the target is in no vault: a spool of Shale's data folder (the taken clips)"),
+    ("src/app/clip_import.rs", "clip_apply_request", "the target is in no vault: a spool of Shale's data folder (the taken clips)"),
+    ("src/app/events.rs", "start_input_log", "the target is in no vault: the log file the person named on the command line"),
+    ("src/app/screenshot.rs", "save_png", "the target is in no vault: the screenshot file the person named"),
+    ("src/app/screenshot.rs", "write_report", "the target is in no vault: the screenshot file the person named"),
+    ("src/calendar/store.rs", "keep_copy", "the target is in no vault: Shale's data folder (`.calendar-trash`)"),
+    ("src/chat/archive/purge.rs", "remove_file", "only reached from functions that hold the guard: the purge of a chat archive"),
+    ("src/chat/archive/questions.rs", "write", "the target is in no vault: Shale's data folder"),
+    ("src/chat/undelivered.rs", "clear_all", "the target is in no vault: Shale's data folder"),
+    ("src/chat/undelivered.rs", "write", "the target is in no vault: Shale's data folder"),
+    ("src/clip/import.rs", "quarantine", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/clip/manifest.rs", "install", "the target is in no vault: the browsers' folders for native messaging"),
+    ("src/clip/manifest.rs", "remove", "the target is in no vault: the browsers' folders for native messaging"),
+    ("src/clip/spool.rs", "receive", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/device_local.rs", "remove_conflicts", "only reached from functions that hold the guard: `sweep`"),
+    ("src/dms/consent.rs", "give_in", "the target is in no vault: Shale's data folder"),
+    ("src/dms/origin.rs", "read_record", "only reached from functions that hold the guard: `record`"),
+    ("src/dms/seam.rs", "discard", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/dms/transfer.rs", "download", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/dms/upload.rs", "drop", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/dms/upload.rs", "upload_file", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/extension/app/runs.rs", "drop", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/extension/app/services.rs", "new", "the target is in no vault: Shale's data folder"),
+    ("src/extension/app/wired.rs", "submit", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/extension/chat/accounts_file.rs", "set_homeserver", "the target is in no vault: Shale's data folder"),
+    ("src/extension/chat/migrate.rs", "move_account", "the target is in no vault: Shale's data folder"),
+    ("src/extension/chat/migrate.rs", "run_with", "the target is in no vault: Shale's data folder"),
+    ("src/extension/chat/migrate.rs", "write_list", "the target is in no vault: Shale's data folder"),
+    ("src/extension/engine/folder.rs", "drop", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
+    ("src/extension/engine/folder.rs", "put_file", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
+    ("src/extension/engine/templates.rs", "check_set", "the target is in no vault: Shale's data folder (a template set)"),
+    ("src/extension/package/file.rs", "delete", "the target is in no vault: Shale's data folder (add-on packages)"),
+    ("src/extension/package/file.rs", "verify_and_unpack", "the target is in no vault: Shale's data folder (add-on packages)"),
+    ("src/extension/package/store/install.rs", "clean", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/package/store/install.rs", "commit", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/package/store/install.rs", "discard", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/package/store/install.rs", "place", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/package/store/install.rs", "remove_other_versions", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/package/store/install.rs", "stage_checked", "the target is in no vault: Shale's data folder (the add-on store)"),
+    ("src/extension/services/index.rs", "forget_in_file", "the target is in no vault: Shale's data folder"),
+    ("src/extension/services/ledger.rs", "rewrite", "the target is in no vault: Shale's data folder"),
+    ("src/extension/services/spool.rs", "clean", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/extension/services/spool.rs", "put", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/extension/services/spool.rs", "remove", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/extension/services/spool.rs", "take", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/extension/sink/review.rs", "review", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/git.rs", "hooks_blocker", "the target is in no vault: Shale's data folder"),
+    ("src/git/askpass_channel.rs", "drop", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/git/history.rs", "ensure", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/history/thin.rs", "write_stamp", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/ignore.rs", "ignored_by", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/git/incoming.rs", "place_copy_except", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
+    ("src/git/incoming.rs", "restore_kept", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
+    ("src/git/incoming.rs", "shelve", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
+    ("src/git/install.rs", "build", "the target is in no vault: the git Shale installs for itself"),
+    ("src/git/install.rs", "put_in_place", "the target is in no vault: the git Shale installs for itself"),
+    ("src/git/install.rs", "remove", "the target is in no vault: the git Shale installs for itself"),
+    ("src/git/install.rs", "unpack", "the target is in no vault: the git Shale installs for itself"),
+    ("src/git/known.rs", "record", "the target is in no vault: Shale's data folder"),
+    ("src/git/purge.rs", "read_queue_to_write", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
+    ("src/git/purge.rs", "recover_synced", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/git/purge.rs", "synced", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/git/purge.rs", "write_json", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
+    ("src/git/purge.rs", "write_queue", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
+    ("src/git/purge/build.rs", "build", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/purge/earlier_state.rs", "write", "the target is in no vault: Shale's data folder"),
+    ("src/git/purge/open.rs", "write", "the target is in no vault: Shale's data folder"),
+    ("src/git/purge/recovery.rs", "remove_note", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/purge/recovery.rs", "write_recovery", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/purge/report.rs", "dismiss", "the target is in no vault: Shale's data folder"),
+    ("src/git/purge/report.rs", "read_to_write", "the target is in no vault: Shale's data folder"),
+    ("src/git/purge/report.rs", "write", "the target is in no vault: Shale's data folder"),
+    ("src/git/same_name.rs", "move_aside", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/git/same_name.rs", "probe", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/git/same_name.rs", "remove_after_move", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/git/taken_in.rs", "moved_on", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/taken_in.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/gitsync/conflict_file.rs", "create_again", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/gitsync/conflict_file.rs", "keep_copy", "only reached from functions that hold the guard: the cycle of the sync"),
+    ("src/gitsync/interrupted.rs", "begin", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/gitsync/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/gitsync/movein.rs", "copy_check_and_place", "only reached from functions that hold the guard: `move_in`"),
+    ("src/gitsync/movein.rs", "remove_dir", "only reached from functions that hold the guard: `move_in`"),
+    ("src/gitsync/moveout.rs", "copy_and_check", "only reached from functions that hold the guard: `move_out`; the target is Shale's history folder"),
+    ("src/gitsync/moveout.rs", "copy_dir", "only reached from functions that hold the guard: `move_out`; the target is Shale's history folder"),
+    ("src/graph/views.rs", "forget", "only reached from functions that hold the guard: `GraphViews::forget`"),
+    ("src/graph/views.rs", "keep_copy", "only reached from functions that hold the guard: the save of the views"),
+    ("src/import/docx.rs", "copy_folder", "only reached from functions that hold the guard: `Prepared::commit`"),
+    ("src/import/docx.rs", "move_folder", "only reached from functions that hold the guard: `Prepared::commit`"),
+    ("src/import/docx.rs", "prepare", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
+    ("src/import/docx.rs", "remove_empty_above", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
+    ("src/import/docx.rs", "remove_temp", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
+    ("src/import/docx_look.rs", "analyse", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/import/docx_look.rs", "write_zip", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/import/tagwords.rs", "save", "only reached from functions that hold the guard: `TagLearner::keep`"),
+    ("src/media/dedup/index.rs", "write_cache", "the cache of the duplicate check, which is rebuilt when it is lost and no sync carries; a writer flushes it after its own writes"),
+    ("src/pdf/tex/compile.rs", "keep_failed_log", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/pdf/tex/import.rs", "clean_up", "the target is in no vault: Shale's data folder (the template sets)"),
+    ("src/pdf/tex/import.rs", "write", "the target is in no vault: Shale's data folder (the template sets)"),
+    ("src/pdf/tex/install.rs", "install", "the target is in no vault: Shale's data folder (the TeX Shale installs)"),
+    ("src/pdf/tex/install.rs", "install_into", "the target is in no vault: Shale's data folder (the TeX Shale installs)"),
+    ("src/pdf/tex/install.rs", "remove", "the target is in no vault: Shale's data folder (the TeX Shale installs)"),
+    ("src/pdf/tex/sets.rs", "save_settings", "the target is in no vault: Shale's data folder"),
+    ("src/pdf/typst/packages.rs", "get", "the target is in no vault: Shale's data folder (the package cache)"),
+    ("src/pdf/typst/packages.rs", "unpack", "the target is in no vault: Shale's data folder (the package cache)"),
+    ("src/sinks/confirmed.rs", "save", "the target is in no vault: Shale's data folder"),
+    ("src/sinks/spool.rs", "finish", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/sinks/spool.rs", "open", "the target is in no vault: a spool of Shale's data folder"),
+    ("src/sinks/writeback.rs", "set_status_aside", "only reached from functions that hold the guard: `writeback::write`"),
+    ("src/social/actions.rs", "copy_of", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/actions.rs", "drop", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/actions.rs", "new", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/clips.rs", "fetch", "the target is in no vault: Shale's data folder (cache)"),
+    ("src/social/compose.rs", "attach_pasted", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/compose.rs", "forget_pasted", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/compose.rs", "remove_picture", "the target is in no vault: a temporary folder of Shale's own"),
+    ("src/social/draft_keep.rs", "copy_pasted", "the target is in no vault: Shale's data folder (the kept post)"),
+    ("src/social/draft_keep.rs", "prune_media", "the target is in no vault: Shale's data folder (the kept post)"),
+    ("src/social/draft_keep.rs", "release_newer", "the target is in no vault: Shale's data folder (the kept post)"),
+    ("src/social/draft_keep.rs", "remove", "the target is in no vault: Shale's data folder (the kept post)"),
+    ("src/social/draft_keep.rs", "store", "the target is in no vault: Shale's data folder (the kept post)"),
+    ("src/social/post_index.rs", "open", "the target is in no vault: Shale's data folder"),
+    ("src/trash.rs", "stored_state", "only reached from functions that hold the guard: `change_manifest`"),
+    ("src/vault.rs", "keep_as_conflict", "only reached from functions that hold the guard: `settle_hidden`"),
+    ("src/vault.rs", "settle_taken", "only reached from functions that hold the guard: `settle_hidden`"),
+    ("src/vault.rs", "settle_trash_copy", "only reached from functions that hold the guard: `Vault::trash`"),
+    ("src/vault_state.rs", "keep_copy", "the copy of the vault settings is made by their save, which holds the guard; other callers keep copies of Shale's own files"),
+    ("src/vault_state.rs", "set_aside_outside", "only for a file outside every `.shale` folder: settings and lists of the computer"),
+    ("src/vault_state.rs", "rescue_settings", "the target is in no vault: Shale's data folder (the rescue folder)"),
+    ("src/vault_state.rs", "save_as", "writes Shale's own files; a vault's settings are written by their save with the guard, or by `examples::create` under the lock"),
+    ("src/vault_state.rs", "set_aside_rescue", "the target is in no vault: Shale's data folder (the rescue folder)"),
+];
+
+fn is_ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// `(name, start, end of the signature, end of the body)` of every function with a body. `text` has
+/// no braces in comments or strings.
+fn functions(text: &str) -> Vec<(String, usize, usize, usize)> {
+    let b = text.as_bytes();
+    let mut found = Vec::new();
+    for (start, _) in text.match_indices("fn ") {
+        if start > 0 && is_ident(b[start - 1]) {
+            continue;
+        }
+        let name: String = text[start + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let (mut depth, mut at) = (0i32, start);
+        while at < b.len() && !(depth == 0 && matches!(b[at], b'{' | b';')) {
+            depth += match b[at] {
+                b'(' | b'[' => 1,
+                b')' | b']' => -1,
+                _ => 0,
+            };
+            at += 1;
+        }
+        if name.is_empty() || at >= b.len() || b[at] == b';' {
+            continue;
+        }
+        let (mut braces, mut end) = (0i32, at);
+        while end < b.len() {
+            braces += match b[end] {
+                b'{' => 1,
+                b'}' => -1,
+                _ => 0,
+            };
+            end += 1;
+            if braces == 0 {
+                break;
+            }
+        }
+        found.push((name, start, at, end));
+    }
+    found
+}
+
+/// `(file, function)` of every function that writes and shows no lock.
+fn unlocked_writes(files: &[(String, String)]) -> Vec<(String, String)> {
+    let mut bad = std::collections::BTreeSet::new();
+    for (rel, text) in files {
+        let inside = LOCKED.iter().any(|m| rel == &format!("src/{m}") || rel.starts_with(&format!("src/{m}/")));
+        if !inside || is_test_file(rel) || rel.contains("_tests/") || rel.ends_with("/testdata.rs") {
+            continue;
+        }
+        let code: String = cut::cut_tests(text, true).lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect::<Vec<_>>().join("\n");
+        let all = functions(&code);
+        for call in WRITES {
+            for (at, _) in code.match_indices(call) {
+                // the definition of a function with such a name is no call
+                if code[..at].ends_with("fn ") {
+                    continue;
+                }
+                let around: Vec<_> = all.iter().filter(|(_, start, _, end)| *start <= at && at < *end).collect();
+                let holds = around.iter().any(|(_, start, body, end)| ["TreeGuard", "ExportPlace"].iter().any(|g| code[*start..*body].contains(g)) || HOLDS.iter().any(|h| code[*body..*end].contains(h)));
+                if let Some((name, ..)) = around.iter().max_by_key(|(_, start, ..)| *start).filter(|_| !holds) {
+                    bad.insert((rel.clone(), name.clone()));
+                }
+            }
+        }
+    }
+    bad.into_iter().collect()
+}
+
+// spec: SYNC-160
+#[test]
+fn sync_160_a_function_that_writes_a_vault_file_takes_the_guard_or_the_lock() {
+    let found = unlocked_writes(&read_sources());
+    let listed = |f: &(String, String)| UNLOCKED.iter().any(|(file, name, _)| *file == f.0 && *name == f.1);
+    let new: Vec<String> = found.iter().filter(|f| !listed(f)).map(|(f, n)| format!("{f} {n}")).collect();
+    assert!(new.is_empty(), "a write inside a vault takes `&TreeGuard` (SYNC-160); a write outside every vault is listed in UNLOCKED with its reason:\n{}", new.join("\n"));
+    let stale: Vec<String> = UNLOCKED.iter().filter(|(file, name, _)| !found.iter().any(|f| f.0 == *file && f.1 == *name)).map(|(file, name, _)| format!("{file} {name}")).collect();
+    assert!(stale.is_empty(), "listed in UNLOCKED and no longer needed:\n{}", stale.join("\n"));
+}
+
+// spec: SYNC-160
+#[test]
+fn sync_160_the_scan_finds_a_write_without_the_guard_and_accepts_one_with_it() {
+    let code = "fn bare(p: &Path) { crate::fsutil::write_atomic(p, b\"}\"); }\nfn held(tree: &TreeGuard, p: &Path) { create_new(p, b); }\nfn takes(p: &Path) { let g = lock.try_hold(); create_new(p, b); }\nfn outer(tree: &TreeGuard) { fn inner(p: &Path) { remove_file(p); } }\n#[cfg(test)]\nfn t() { create_new(p, b); }\n";
+    let files = [("src/app/a.rs".to_string(), code.to_string()), ("src/other.rs".to_string(), code.to_string())];
+    assert_eq!(unlocked_writes(&files), [("src/app/a.rs".to_string(), "bare".to_string())]);
+}

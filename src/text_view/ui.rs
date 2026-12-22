@@ -411,8 +411,8 @@ impl crate::app::ShaleApp {
                 }
                 // written like the autosave writes: not while a sync has the files (SYNC-013); the buffer is dirty, so the autosave saves it when it is free
                 // and not at the old path while a move of the source folders has ended and is not followed yet (#1372)
-                if let Some(_held) = self.try_hold_sync_tree() {
-                    self.save_text(rel);
+                if let Some(held) = self.try_hold_sync_tree() {
+                    self.save_text(&held, rel);
                 }
             }
             Act::Convert(end) => {

@@ -63,7 +63,7 @@ fn data_009_a_rename_keeps_the_unsaved_note_whose_links_it_rewrote_and_the_next_
     // the person takes the Ł out: the next save finds the file changed, keeps the edits in a copy and leaves the file as the rename wrote it
     let fixed = "see [[Target]] café, typed\n";
     type_note(&mut app, "Old.md", fixed);
-    app.save_note(Path::new("Old.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Old.md"));
     let found = copies(&d);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(std::fs::read(d.join(&found[0])).unwrap(), cp(fixed), "the edits are in the copy");
@@ -88,7 +88,7 @@ fn data_009_a_drawing_that_could_not_be_saved_is_not_replaced_when_its_file_is_r
     doc.scene.elements.truncate(1);
     doc.dirty = true;
     // two notes show it: the save waits for the answer, so the buffer is unsaved
-    app.save_drawing(rel);
+    app.save_drawing(crate::git::TreeGuard::shared_test(), rel);
     assert!(app.shared_edit.asking.is_some(), "the question is open");
     // the file is rewritten (as the links of a rename are) and the move is followed
     std::fs::write(d.join("D.excalidraw"), scene(2)).unwrap();
@@ -151,7 +151,7 @@ fn data_009_fix_link_keeps_the_unsaved_note_and_the_next_save_is_a_conflict_copy
     let disk = std::fs::read(d.join("Moved.md")).unwrap();
     let fixed = "see [[Old/Target]] café, typed\n";
     type_note(&mut app, "Moved.md", fixed);
-    app.save_note(Path::new("Moved.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Moved.md"));
     let found = copies(&d);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(std::fs::read(d.join(&found[0])).unwrap(), cp(fixed), "the edits are in the copy");
@@ -193,7 +193,7 @@ fn data_009_a_failed_save_of_a_property_puts_the_text_back_and_the_buffer_is_uns
     assert_eq!(std::fs::read(d.join("N.md")).unwrap(), cp("café\n"), "nothing was written");
     // the person takes the Ł out: the next save writes the note (the file did not change, so no conflict)
     type_note(&mut app, "N.md", "café, typed\n");
-    app.save_note(Path::new("N.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
     assert!(copies(&d).is_empty() && !note_state(&app, "N.md").1, "saved in place");
     // a note without unsaved edits that cannot take the value: it stays saved and without the choice
     assert!(app.set_note_property_checked(Path::new("M.md"), "choice", Some("Ł")).is_err());

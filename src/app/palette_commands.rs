@@ -42,7 +42,7 @@ impl ShaleApp {
         self.register_forge_palette();
     }
 
-    fn run_shale_command(&mut self, flow: &Flow) {
+    pub(super) fn run_shale_command(&mut self, flow: &Flow) {
         match flow.key.as_str() {
             "note.rename" => self.palette_rename(flow),
             "note.update_from_event" => {
@@ -92,9 +92,8 @@ impl ShaleApp {
         if self.new_note_by_rule(folder, name) {
             return;
         }
-        if let Some(rel) = self.make_single_note(folder, name) {
-            self.open_new_note(&rel, false);
-        }
+        // busy, the typed name is kept in a dialog (SYNC-164)
+        self.make_or_keep_note(folder, super::new_note_kept::KeptWhat::Single { name: name.to_string() });
     }
 
     /// Rename the open note: ask the new name, with the old one selected; rename when it is answered.

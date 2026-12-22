@@ -208,12 +208,12 @@ impl super::ShaleApp {
             self.graphs.set_waiting(false);
             return;
         }
-        let Some(_tree) = self.try_hold_sync_tree_or_wake(self.ctx.clone()) else {
+        let Some(tree) = self.try_hold_sync_tree_or_wake(self.ctx.clone()) else {
             self.graphs.set_waiting(true);
             return;
         };
         self.graphs.set_waiting(false);
-        for problem in self.graphs.tick(crate::scheduler::now(), crate::scheduler::unix_now()) {
+        for problem in self.graphs.tick(&tree, crate::scheduler::now(), crate::scheduler::unix_now()) {
             self.toast(problem);
         }
     }

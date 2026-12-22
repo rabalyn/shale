@@ -63,3 +63,18 @@ fn sync_145_keep_the_original_takes_the_lock_once_and_changes_only_the_copys_pla
     assert_eq!(app.sync.tree.takes() - takes, 1);
     assert_eq!(app.sync.tree.waits(), 0);
 }
+
+// spec: SYNC-161
+#[test]
+fn sync_161_keep_this_copy_changes_nothing_while_the_files_are_busy() {
+    let (mut app, root) = window("busy");
+    let lock = app.sync.tree.try_hold().expect("the files are free");
+    app.conflict_keep_this(Path::new(COPY));
+    assert_eq!(std::fs::read_to_string(root.join("Plan.md")).unwrap(), ORIGINAL_TEXT);
+    assert_eq!(std::fs::read_to_string(root.join(COPY)).unwrap(), COPY_TEXT);
+    assert!(!in_trash(&root, "Plan"), "nothing was trashed");
+    drop(lock);
+    app.conflict_keep_this(Path::new(COPY));
+    let kept = std::fs::read_to_string(root.join("Plan.md")).unwrap();
+    assert!(kept.ends_with(COPY_TEXT), "{kept}");
+}

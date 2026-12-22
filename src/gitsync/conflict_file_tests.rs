@@ -59,7 +59,7 @@ fn sync_126_a_text_saved_between_the_read_and_the_replace_of_a_conflicted_file_i
         // the break: in `conflict_file::settle` replace the `replace_file_bytes(...)` call by `crate::fsutil::write_atomic_in(made.vault, &abs, want)` (answer `true`, the unchecked write):
         // their text is overwritten and no copy of it is made, so `copies` lacks it
         let armed = their_moments(&b.join("Note.md"), &[saves("typed meanwhile\n")], plain, 0);
-        resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+        resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
         drop(armed);
         assert_eq!(read(&b, "Note.md"), THEIRS, "the remote's text is at the path, plain {plain}");
         assert_eq!(copies(&b), vec![OURS.to_string(), "typed meanwhile\n".to_string()], "both the typed text and our side, plain {plain}");
@@ -84,7 +84,7 @@ fn sync_126_a_conflicted_file_that_another_program_keeps_changing_is_reported_af
     // the break: in `conflict_file::settle` read `for _ in 0..1` instead of `for _ in 0..NOTE_TRIES` (one try: no copy of "saved 0" is made, and the error says the same), or end the loop
     // with `Ok(())` instead of the error
     let armed = their_moments(&b.join("Note.md"), &saved, false, 0);
-    let e = resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
+    let e = resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
     drop(armed);
     assert!(e.message.contains("again and again"), "{}", e.message);
     assert_eq!(e.unkept.as_deref(), Some(Path::new("Note.md")), "the newest text is only in the file");
@@ -108,7 +108,7 @@ fn sync_126_a_conflicted_file_that_another_program_deletes_between_the_read_and_
         let mut report = Report::default();
         // the break: in `conflict_file::settle` treat the `NotFound` of the replace as success (`Err(e) if … => true`): the file stays deleted and `git add` fails, or the remote's text is missing
         let armed = their_moments(&b.join("Note.md"), &[None], plain, 0);
-        resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+        resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
         drop(armed);
         assert_eq!(read(&b, "Note.md"), THEIRS, "a changed version beats a deletion, plain {plain}");
         assert_eq!(copies(&b), vec![OURS.to_string()], "our side is kept, plain {plain}");
@@ -130,7 +130,7 @@ fn sync_126_the_name_of_the_copy_of_our_side_that_another_program_takes_meanwhil
     // the break: in `conflict_file::keep_copy` treat `AlreadyExists` as an error (`Err(e) => return Err(…)` for every kind) or write the copy with `write_atomic_in`: the other
     // program's text is lost or the resolution fails
     let armed = fault::arm(Step::OpenTemp, 1, Fault::Run(Box::new(move || fs::write(&their, "someone else's\n").unwrap())));
-    resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+    resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
     drop(armed);
     assert_eq!(fs::read_to_string(&taken).unwrap(), "someone else's\n", "their file is untouched");
     assert_eq!(read(&b, "Note (conflict 2026-11-14 1200 2).md"), OURS, "ours is in the next free name");
@@ -146,7 +146,7 @@ fn sync_126_an_edit_that_cannot_be_copied_stays_in_its_file_and_the_error_says_t
     let ident = identity(&env.git, &b).unwrap();
     let mut report = Report::default();
     let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
-    let e = resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
+    let e = resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap_err();
     drop(armed);
     // the break: in `conflict_file::first_unkept` return `None` (or let `overwritable` answer `true` for a plain file of another text): `integrate` would undo the merge and
     // the typed text would go

@@ -39,11 +39,11 @@ fn make_md() -> (World, Expect) {
 }
 
 fn save_json(w: &mut World) {
-    w.app.save_drawing(Path::new("D.excalidraw"));
+    w.app.save_drawing(crate::git::TreeGuard::shared_test(), Path::new("D.excalidraw"));
 }
 
 fn save_md(w: &mut World) {
-    w.app.save_drawing(Path::new("D.excalidraw.md"));
+    w.app.save_drawing(crate::git::TreeGuard::shared_test(), Path::new("D.excalidraw.md"));
 }
 
 // spec: DATA-035
@@ -141,7 +141,7 @@ fn data_035_a_canvas_is_never_written_whatever_the_buffer_says() {
     d.dirty = true;
     d.last_edit = Instant::now() - Duration::from_secs(5);
     let armed = fault::arm(Step::OpenTemp, usize::MAX, Fault::Error);
-    w.app.save_drawing(Path::new("Plan.canvas"));
+    w.app.save_drawing(crate::git::TreeGuard::shared_test(), Path::new("Plan.canvas"));
     let steps = fault::seen();
     drop(armed);
     assert!(steps.is_empty(), "no write was even tried: {steps:?}");

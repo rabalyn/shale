@@ -163,7 +163,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return Err("No vault is open.".to_string()) };
         // a formula SVG is a file in the vault: the window tries the lock once (SYNC-149); busy, the dialog stays open with the typed formula and says why
         let tree = if req.how == crate::formula_builder::How::Svg { Some(self.try_hold_sync_tree().ok_or_else(|| crate::i18n::tr("formula-tree-busy"))?) } else { None };
-        let written = crate::formula_builder::insert(&root, rel, place, req, crate::media::local_date())?;
+        let written = crate::formula_builder::insert(tree.as_ref(), &root, rel, place, req, crate::media::local_date())?;
         drop(tree);
         if let Some(e) = written.edit {
             if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if r == rel)) {

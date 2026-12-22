@@ -136,13 +136,14 @@ const LONGEST_PICTURE: usize = 64 + ".png".len();
 /// ADDON-017, ADDON-018): `addons` is the vault's addons folder setting, `folder` the clip folder setting. The
 /// images are written first and the note last, so a note that exists has all of its images. `now` is the capture
 /// time, seconds since 1970.
-pub fn write_clip(root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64) -> Result<Written, Cannot> {
-    write_clip_limited(root, addons, folder, clip, now, layout::platform_limit())
+pub fn write_clip(tree: &crate::git::TreeGuard, root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64) -> Result<Written, Cannot> {
+    write_clip_limited(tree, root, addons, folder, clip, now, layout::platform_limit())
 }
 
 /// [`write_clip`] with the path limit of the system as a parameter, so the rule of Windows is tested everywhere
 /// (ADDON-026).
-pub fn write_clip_limited(root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64, limit: Option<usize>) -> Result<Written, Cannot> {
+pub fn write_clip_limited(tree: &crate::git::TreeGuard, root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64, limit: Option<usize>) -> Result<Written, Cannot> {
+    tree.covers(&crate::known_vaults::canonical(root))?;
     let place = Place::new(root, addons, folder, now)?;
     let dir = place.notes_rel(root)?;
     let data = place.data_rel(root)?;
@@ -154,7 +155,7 @@ pub fn write_clip_limited(root: &Path, addons: &str, folder: &str, clip: &Clip, 
     for _ in 0..1000 {
         let name = layout::free_name(&root.join(&dir), &fitted, false);
         let files = place.files_rel(root, &name)?;
-        let (text, images) = prepare(root, clip, now, &[], &files, &Reuse::Read)?;
+        let (text, images) = prepare(tree, root, clip, now, &[], &files, &Reuse::Read)?;
         // a note that holds a NUL is never written (#1487)
         crate::vault::check_note_text(&text).map_err(|e| Cannot::Io(e.to_string()))?;
         match crate::fsutil::create_new(&root.join(&dir).join(&name), text.as_bytes()) {
@@ -192,8 +193,8 @@ fn stem_parts(clip: &Clip, now: i64) -> (String, String) {
 /// is the caller's: the importer writes it at once, the Import dialog after the person confirmed (CLIP-073). `reuse` says
 /// how a picture the vault holds already is looked for (IMP-101): the spool's worker reads, the dialog holds what its
 /// job proved.
-pub fn prepare(root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path, reuse: &Reuse) -> Result<(String, Vec<PathBuf>), Cannot> {
-    let (body, images) = render_body(root, clip, files, reuse)?;
+pub fn prepare(tree: &crate::git::TreeGuard, root: &Path, clip: &Clip, now: i64, tags: &[String], files: &Path, reuse: &Reuse) -> Result<(String, Vec<PathBuf>), Cannot> {
+    let (body, images) = render_body(Some(tree), root, clip, files, reuse)?;
     let (day, secs) = t::utc_to_local(now);
     let date = t::civil_from_days(day);
     let title: String = clip.title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -233,7 +234,8 @@ pub fn reencoded(image: &super::Image) -> Option<Vec<u8>> {
 /// program written it. A file that holds other bytes (compared by size first, and read at most as far as a clip's picture may be) is left
 /// as it is and the picture takes the next free name `<hash>-2.png`, `<hash>-3.png` … (the hash cut so that the name stays as short as the
 /// longest one that the path limit reserves room for).
-fn put_picture(root: &Path, own: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+fn put_picture(tree: &crate::git::TreeGuard, root: &Path, own: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     let dir = own.parent().unwrap_or_else(|| Path::new(""));
     std::fs::create_dir_all(root.join(dir))?;
     let stem = own.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -262,7 +264,7 @@ fn same_picture(path: &Path, bytes: &[u8]) -> bool {
 /// The Markdown of the clip's HTML, with its pictures written into the vault folder `media_dir` below `root`
 /// (CLIP-046): what a note and a pasted web page (CLIP-056) have in common. `reuse` says how a picture the vault holds
 /// already is looked for (IMP-101); a paste on the window's thread passes [`Reuse::Never`] and reads no file of the vault.
-pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path, reuse: &Reuse) -> Result<(String, Vec<PathBuf>), Cannot> {
+pub fn render_body(tree: Option<&crate::git::TreeGuard>, root: &Path, clip: &Clip, media_dir: &Path, reuse: &Reuse) -> Result<(String, Vec<PathBuf>), Cannot> {
     // the images: each of the page's addresses is its picture, or a link (CLIP-048)
     let mut used = 0;
     // the picture of each address: its path, and whether the vault held it already (CLIP-090)
@@ -282,7 +284,8 @@ pub fn render_body(root: &Path, clip: &Clip, media_dir: &Path, reuse: &Reuse) ->
         };
         // the bytes anywhere in the vault are linked, not written again; a new picture goes to the clip's own folder (CLIP-090, CLIP-091)
         let own = media_dir.join(&stored.name);
-        let put = crate::media::dedup::store(root, &stored.bytes, reuse, || put_picture(root, &own, &stored.bytes))?;
+        let Some(tree) = tree else { return Err(Cannot::Io(crate::i18n::tr("paste-tree-busy"))) };
+        let put = crate::media::dedup::store(root, &stored.bytes, reuse, || put_picture(tree, root, &own, &stored.bytes))?;
         let reused = matches!(put, crate::media::dedup::Stored::Reused(_));
         let rel = put.rel().to_path_buf();
         if !reused && !images.contains(&rel) {
@@ -426,11 +429,11 @@ pub fn import_spool(spool: &Path, target: &dyn Fn() -> Option<Target>, now: i64,
             (Action::Save, Some(false)) => {}
         }
         // the lock of this vault, whether the window has it open or not; the folder is worked out again by `write_clip` under it
-        let Some(_tree) = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&target.root)).hold_in_steps(stop) else {
+        let Some(tree) = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&target.root)).hold_in_steps(stop) else {
             report.waiting = Some(crate::i18n::tr("clip-tree-busy"));
             break;
         };
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&target.root, &target.addons, &target.folder, &clip, now)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write_clip(&tree, &target.root, &target.addons, &target.folder, &clip, now)));
         match run {
             Ok(Ok(written)) => {
                 if std::fs::remove_file(&file).is_ok() {

@@ -79,7 +79,7 @@ pub fn marked(root: &Path, rel: &Path, board: &Board) -> Vec<bool> {
             // time; one try, #1433)
             if let (true, Ok(name)) = (crate::fsutil::ensure_no_links(base, &path).is_ok(), path.strip_prefix(base)) {
                 let _ = std::fs::create_dir_all(dir);
-                let _ = crate::vault::write_file_bytes(base, name, read.as_deref(), text.as_bytes());
+                let _ = crate::vault::write_unlocked_bytes(Some(root), base, name, read.as_deref(), text.as_bytes());
             }
         }
     }

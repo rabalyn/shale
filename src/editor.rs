@@ -1815,7 +1815,7 @@ impl NoteEditor {
         if html.contains("data:") && !crate::media::take_tree(&mut tree, &vault.root) {
             return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
         }
-        match crate::clip::paste_markdown(&html, &vault.root, crate::time::now()) {
+        match crate::clip::paste_markdown(tree.as_ref(), &html, &vault.root, crate::time::now()) {
             Ok(md) if md.is_empty() => Some(EditorAction::Pasted("The clipboard's web page has no text to paste".into())),
             Ok(md) => {
                 ui.input_mut(|i| i.events.push(egui::Event::Paste(md)));
@@ -1859,7 +1859,7 @@ impl NoteEditor {
                         busy = true;
                         return false;
                     }
-                    egui::Event::PasteImage(img) => match crate::media::paste_image_to_link(&vault.root, img, date) {
+                    egui::Event::PasteImage(img) => match crate::media::paste_image_to_link(tree.as_ref().expect("taken in the arm above"), &vault.root, img, date) {
                         Ok(link) => {
                             messages.push("Saved the pasted picture to the media folder".into());
                             Some(link)
@@ -1879,7 +1879,7 @@ impl NoteEditor {
                             busy = true;
                             return false;
                         }
-                        crate::media::paste_text_to_links(&vault.root, vault.libraries(), t, how.unwrap_or_default(), date).map(|(links, msg)| {
+                        crate::media::paste_text_to_links(tree.as_ref(), &vault.root, vault.libraries(), t, how.unwrap_or_default(), date).map(|(links, msg)| {
                             messages.push(msg);
                             links
                         })
@@ -1909,10 +1909,10 @@ impl NoteEditor {
     fn paste_files_chosen(&mut self, ui: &mut Ui, vault: &Vault) -> Option<EditorAction> {
         let (text, how) = self.pending_files.take()?;
         let mut tree = None;
-        if how == crate::media::intake::Choice::Copy && !crate::media::take_tree(&mut tree, &vault.root) {
+        if crate::media::pasted_files(&text).is_some_and(|f| f.iter().any(|f| crate::media::intake::copies(how, f))) && !crate::media::take_tree(&mut tree, &vault.root) {
             return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
         }
-        let (mut links, msg) = crate::media::paste_text_to_links(&vault.root, vault.libraries(), &text, how, crate::media::local_date())?;
+        let (mut links, msg) = crate::media::paste_text_to_links(tree.as_ref(), &vault.root, vault.libraries(), &text, how, crate::media::local_date())?;
         if self.vim_enabled && self.vim.paste_pending {
             links.push('\n');
         }
