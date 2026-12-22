@@ -282,6 +282,8 @@ mod dms_upload;
 mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
+mod drops_prove_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod engine_check;
 mod events;
@@ -305,6 +307,9 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod paperless_token;
+#[cfg(test)]
+mod paperless_token_tests;
 mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;
@@ -1785,6 +1790,8 @@ impl ShaleApp {
         if let Err(e) = self.vdata.save_settings_final(&dir, self.tree_wait) {
             self.toast(e);
         }
+        // the token of a Paperless server that was given up goes when the file holds the settings; else it stays and the note is dropped (#1549)
+        self.settle_paperless_tokens_at_leaving();
     }
 
     pub fn save_config(&mut self) {
@@ -2408,6 +2415,8 @@ impl ShaleApp {
         for notice in std::mem::take(&mut self.vdata.notices) {
             self.toast(notice);
         }
+        // (whatever saved the settings, the file holds them now or not: asked here every look, and nothing is done while no note waits, #1549)
+        self.settle_paperless_tokens();
         self.state_tick.2 = changed || waiting || ctx.input(|i| !i.events.is_empty());
     }
 
@@ -4501,7 +4510,7 @@ impl ShaleApp {
         }
         // the Alt keys of the ribbon (KEY-015): what a click on the item or the sidebar toggle does
         if self.modal.is_none() {
-            if let Some(&item) = action.and_then(KeyAction::ribbon_slot).and_then(|n| self.side.layout.ribbon.get(n)) {
+            if let Some(item) = action.and_then(KeyAction::ribbon_slot).and_then(|n| self.side.drawn_ribbon().nth(n)) {
                 self.ribbon_click(item);
             } else if is(KeyAction::SidebarLeft) {
                 self.toggle_left_sidebar();

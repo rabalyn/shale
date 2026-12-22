@@ -42,9 +42,20 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>
     egui::ScrollArea::vertical().id_salt(("forge-detail", key.r.account.as_str(), key.r.repo.as_str(), key.r.kind)).auto_shrink([false, false]).show(ui, |ui| {
         let Some(data) = data else {
             let cmd = ForgeCommand::Item(key.clone());
-            match st.failure(&cmd).map(str::to_string) {
-                Some(why) => {
-                    ui.label(RichText::new(crate::i18n::tr_args("forge-failed", &[("why", why.as_str())])).color(pal.link_missing));
+            match st.failure_line(&cmd) {
+                // (asking again would get the same answer: the way on is the browser, when a list has said where)
+                Some(line) if st.answered_too_big(&cmd) => {
+                    ui.label(RichText::new(line).color(pal.link_missing));
+                    if let Some(url) = st.listed_url(key).and_then(|url| crate::opener::check_url(&url).ok()) {
+                        let open = ui.button(crate::i18n::tr("forge-open-browser"));
+                        st.rects.push(("forge:open-browser".into(), open.rect));
+                        if open.clicked() {
+                            asks.push(Ask::OpenUrl(url));
+                        }
+                    }
+                }
+                Some(line) => {
+                    ui.label(RichText::new(line).color(pal.link_missing));
                     let retry = ui.button(crate::i18n::tr("forge-retry"));
                     st.rects.push(("forge:retry".into(), retry.rect));
                     if retry.clicked() {

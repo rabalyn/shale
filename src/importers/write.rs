@@ -3,7 +3,8 @@
 //!
 //! [`plan`] needs only the vault's path: it checks the new folder and every name the helper sent (the check is the host's, none of it
 //! is trusted to the helper: ADDON-003, VAULT-026), names the media (the media folder as it is set, `-` for `:`, ` 2`, ` 3` on a clash,
-//! never replaced), and builds the text of every note. It reads and writes nothing. [`write`] puts the notes and files into a hidden folder
+//! never replaced), and builds the text of every note. It writes nothing; it reads a file of the vault only to prove a copy of a media file that is
+//! linked instead of written (IMP-101). [`write`] puts the notes and files into a hidden folder
 //! of the vault (`.shale/import-stage/`), renames the folder of the notes into place and then each media file, removes what it put in
 //! place when a step fails, and removes the staging folder in every case.
 
@@ -11,6 +12,7 @@ use super::inert::inert_text;
 use super::refs::{resolve, MediaTarget, Targets};
 use super::run::Collected;
 use crate::fsutil::{portable_name, portable_problems, MADE_NAME_MAX};
+use crate::media::dedup::Reuse;
 use crate::remote_text::plain_name;
 use crate::vault::rel_to_string;
 use shale_source_protocol::{ImporterSummary, Property, PropertyValue};
@@ -109,7 +111,7 @@ fn note_path(path: &str) -> Result<&str, String> {
 
 /// The names of the media files: the media folder as it is set, the media id with `-` for `:`, ` 2`, ` 3` on a clash with another file of the
 /// import or one that is there (VAULT-053, IMP-094).
-fn name_media(c: &Collected, vault_root: &Path) -> (Vec<PlannedMedia>, HashMap<String, MediaTarget>) {
+fn name_media(c: &Collected, vault_root: &Path, reuse: &Reuse) -> (Vec<PlannedMedia>, HashMap<String, MediaTarget>) {
     let today = crate::time::civil_from_days(crate::time::today());
     let media_dir = crate::media::MediaFolder::load(vault_root).rel_dir(today);
     let media_rel = rel_to_string(&media_dir);
@@ -117,7 +119,7 @@ fn name_media(c: &Collected, vault_root: &Path) -> (Vec<PlannedMedia>, HashMap<S
     let (mut planned, mut targets) = (Vec::new(), HashMap::new());
     for f in &c.files {
         // a file the vault holds already is linked, not written again (IMP-099 to IMP-103): the link says the source's own name
-        if let Some(existing) = crate::media::dedup::find(vault_root, &f.sha256, f.size) {
+        if let Some(existing) = crate::media::dedup::find(vault_root, &f.sha256, f.size, reuse) {
             let source_name = portable_name(f.media_id.rsplit(':').next().unwrap_or(&f.media_id), MADE_NAME_MAX);
             targets.insert(f.media_id.clone(), MediaTarget { path: rel_to_string(&existing), image: crate::media::is_image(&existing), name: source_name });
             continue;
@@ -149,8 +151,10 @@ fn plain_summary(s: &ImporterSummary, notes: &[String]) -> ImporterSummary {
 }
 
 /// Everything a run proposed as a plan for the new folder `folder` of the vault at `vault_root`: every check, every name, every text. Fails
-/// when the folder is not new or a name is not one a platform can hold. Reads nothing and writes nothing.
-pub fn plan(c: &Collected, vault_root: &Path, folder: &Path) -> Result<Plan, String> {
+/// when the folder is not new or a name is not one a platform can hold. Writes nothing. A media file whose bytes the vault holds already is
+/// linked, not written again (IMP-102) only after the file of the vault was read and gave the hash (IMP-101): `reuse` says how it is looked for. The
+/// command line and the importer's job read (`Reuse::Read`, neither is the window's thread); with `Reuse::Never` nothing of the vault is read.
+pub fn plan(c: &Collected, vault_root: &Path, folder: &Path, reuse: &Reuse) -> Result<Plan, String> {
     if folder.as_os_str().is_empty() {
         return Err("the import needs a folder of its own (name a new folder, not the vault itself)".into());
     }
@@ -176,7 +180,7 @@ pub fn plan(c: &Collected, vault_root: &Path, folder: &Path) -> Result<Plan, Str
         paths.insert(bare.to_string(), format!("{folder_rel}/{bare}"));
         rels.push(format!("{folder_rel}/{}", n.path));
     }
-    let (media, targets) = name_media(c, vault_root);
+    let (media, targets) = name_media(c, vault_root, reuse);
     let t = Targets { notes: &paths, media: &targets };
     let notes: Vec<PlannedNote> = c.notes.iter().zip(rels).map(|(n, rel)| PlannedNote { rel, text: format!("{}{}", front_matter(&n.properties), resolve(&inert_text(&n.text), &t)) }).collect();
     let summary = plain_summary(&c.summary, &c.notes.iter().map(|n| n.path.clone()).collect::<Vec<_>>());

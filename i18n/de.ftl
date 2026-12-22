@@ -232,6 +232,11 @@ addon-link-tip = Add-on { $name }
 addon-links-more = und { $count } weitere…
 addon-links-more-tip = Es gibt mehr Links von Add-ons, als hier Platz haben: siehe Einstellungen → Add-ons
 
+# der Import sucht vor dem Schreiben im Tresor nach Dateien, die er verlinken darf #1531
+import-prove-task = Suche nach Dateien, die der Tresor schon hat …
+import-prove-running = Suche nach Dateien, die der Tresor schon hat … Abbrechen beendet die Suche.
+import-prove-cancelled = Die Suche nach Dateien, die der Tresor schon hat, wurde abgebrochen: es wurde nichts importiert.
+
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
 clipper-page-extension-title = Browser-Erweiterung
@@ -774,6 +779,7 @@ forge-no-match = Nichts passt.
 forge-loading = Lädt…
 forge-retry = Noch einmal versuchen
 forge-failed = Der Forge hat nicht geantwortet: { $why }
+forge-too-big = Die Antwort des Forge ist zu groß, um in Shale angezeigt zu werden.
 forge-not-running = Das Forge-Add-on läuft nicht. Gezeigt wird, was geladen war.
 forge-footer-approx = { $shown } angezeigt. Die Anzahl ist ungenau, weil Shale die Ergebnisse zusammenführt oder filtert
 forge-footer-count = { $shown } von { $total }
@@ -1035,3 +1041,9 @@ tex-tree-busy = Das Dokument wurde nicht angelegt: Die Dateien des Vaults sind g
 tex-folder-gone = Das Dokument wurde nicht angelegt: Sein Ordner wurde inzwischen verschoben oder umbenannt. Schließe dieses Fenster und beginne noch einmal im Ordner
 formula-tree-busy = Es wurde nichts geschrieben: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Deine Formel bleibt erhalten; drücke gleich noch einmal auf Einfügen
 export-tree-busy = Es wurde nichts geschrieben: Die Datei liegt im Vault, dessen Dateien gerade von einer Synchronisierung oder einem Speichern in Benutzung sind. Exportiere oder speichere gleich noch einmal
+paperless-remove-hover = Vergisst die Adresse, und das Token, sobald die Einstellungen gespeichert sind (es bleibt im Schlüsselbund, solange ein anderer Vault denselben Server nutzt). Links und heruntergeladene Dateien in Notizen bleiben.
+paperless-token-kept-uses = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } nutzt denselben Server.
+paperless-token-kept-missing = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } konnte nicht geprüft werden (sein Ordner ist nicht da), er nutzt vielleicht denselben Server.
+paperless-token-kept-unreadable = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } konnte nicht geprüft werden (seine Einstellungen sind nicht lesbar), er nutzt vielleicht denselben Server.
+paperless-token-kept-pending = Das Paperless-Token bleibt im System-Schlüsselbund: Einstellungen des Vaults { $vault } warten darauf, gespeichert zu werden, er nutzt vielleicht denselben Server.
+paperless-token-not-removed = Das Paperless-Token von { $server } liegt noch im System-Schlüsselbund: Es konnte nicht entfernt werden. Lösche den Eintrag dort selbst, wenn er weg soll.

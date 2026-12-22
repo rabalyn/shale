@@ -367,7 +367,7 @@ pub fn notice_of(update: &ChatUpdate) -> Option<ChatNotice> {
         ChatUpdate::Error(message) => ChatNotice::Error { message: message.clone() },
         // the number is the caller's to put on the notice (`service::on_update`)
         ChatUpdate::Outcome { update, .. } => return notice_of(update),
-        ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Media { .. } | ChatUpdate::ArchiveFile { .. } | ChatUpdate::ArchiveEvents { .. } | ChatUpdate::Restarted => return None,
+        ChatUpdate::Rooms(_) | ChatUpdate::Timeline { .. } | ChatUpdate::Media { .. } | ChatUpdate::ArchiveFile { .. } | ChatUpdate::ArchiveEvents { .. } | ChatUpdate::Stored { .. } | ChatUpdate::Restarted => return None,
     })
 }
 

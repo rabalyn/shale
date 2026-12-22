@@ -1650,7 +1650,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
     assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
 }
 
-// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030, DMS-064
 #[cfg(unix)]
 #[test]
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
@@ -1707,11 +1707,18 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     p.click(Show::Modals, "Save");
     assert!(p.shows(Show::Modals, "is used by another completion"));
     assert_eq!(p.app.vdata.settings.paperless.prefix, "x", "the saved prefix stays");
-    // removing the server forgets it and its token
+    // removing the server forgets it at once; its token goes when the vault's settings file holds the settings without it, and no other vault uses it (DMS-030, DMS-011, #1549)
+    p.app.cfg.vaults = Default::default();
+    let started = crate::settings_file::deletions_started();
     p.click(Show::Modals, "Remove the server");
     assert!(p.app.vdata.settings.paperless.is_default());
-    assert!(crate::secrets::paperless_secret("https://paperless.example").is_none());
     assert!(!p.shows(Show::Modals, "Remove the server"));
+    assert!(crate::secrets::paperless_secret("https://paperless.example").is_some(), "the token waits for the file");
+    assert!(p.app.leaving.has_vault_notes() && crate::settings_file::deletions_started() == started);
+    p.app.vdata.save_settings().unwrap();
+    p.app.settle_paperless_tokens();
+    assert_eq!(crate::settings_file::deletions_started(), started + 1);
+    crate::ui_test_support::poll_until("the token is deleted", || crate::secrets::paperless_secret("https://paperless.example").is_none());
     // the settings are found by the search (CFG-072)
     assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
 }

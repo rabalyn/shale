@@ -307,3 +307,12 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
   ends when the trampoline ends. The fallback of 5.11 and the "no network on Windows" of 2026-12-13 end for https; git
   over **ssh** has no network on Windows still (Git's ssh is an msys program, which an AppContainer cannot start), and git
   **LFS** keeps the named exception as on Linux and macOS.
+
+## Amendment 2026-12-16: what of `/etc` a confined curl and git read (#1246)
+
+Section 1 says no resolver file is readable. `curl` and `git` also read `/etc` whole until now, which holds
+`shadow`, `ssl/private` and the host keys. A run of `curl` or `git` now reads only the entries of `/etc` it uses
+(the loader's and the clock's files; the certificate stores for TLS; `gitconfig` and `gitattributes`; the system
+`ssh_config` and the account files for ssh), the resolver files only for the named exception of a git LFS transfer
+(`resolv.conf`, `hosts`, `nsswitch.conf`, `host.conf`, `gai.conf`, `services`). The lists, the rules for links and the
+message for a missing certificate store are SEC-101. The broker's own policy is unchanged.

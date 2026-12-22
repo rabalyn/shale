@@ -93,7 +93,8 @@ fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: In
             let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() };
             Ok((answer, location))
         }
-        Ending::Exited(_) => Err(format!("the download of {} failed: {}", hop.url, run.tail_text())),
+        // a failed certificate check on a system with no certificate store of the known places says where Shale looked (SEC-101)
+        Ending::Exited(code) => Err(crate::sandbox::policies::etc::with_store_hint(code.unwrap_or(0), format!("the download of {} failed: {}", hop.url, run.tail_text()))),
     }
 }
 

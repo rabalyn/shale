@@ -363,6 +363,24 @@ fn chat_528_the_file_goes_through_the_send_queue_after_the_text_and_one_failing_
     assert!(h.st.messages.iter().any(|m| m.contains("A.txt was not sent: The file is 60 MB, and the server takes 50 MB at most.")), "{:?}", h.st.messages);
 }
 
+// spec: EXT-414, CHAT-528
+#[test]
+fn ext_414_an_earlier_connections_unanswered_file_does_not_end_the_upload_of_the_same_name() {
+    // To fail: call `files.not_sent` for an `earlier` one in `outcome_by_id`.
+    let (mut h, s) = attaching("ext-414-upload", Encryption::Encrypted, &[("A.txt", b"alpha")], "[[A.txt]]");
+    let chat = h.chat.clone().unwrap();
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file is given", |h| sent_files(&s).len() == 1 && h.st.files.uploads.len() == 1);
+    let id = "a".repeat(32);
+    h.st.unconfirmed.gave_file(&id, &chat, "A.txt");
+    let lost = ChatUpdate::FileNotSent { room: "!a".into(), name: "A.txt".into(), why: "the add-on stopped".into() };
+    s.push(ChatUpdate::Earlier(Box::new(ChatUpdate::Unanswered(Box::new(ChatUpdate::Identified { send_id: id, update: Box::new(lost) })))));
+    h.frame(vec![]);
+    assert_eq!(h.st.files.uploads.len(), 1, "the upload of this connection goes on");
+}
+
 // spec: CHAT-509, CHAT-528
 #[test]
 fn chat_509_a_file_that_was_handed_over_is_waited_for_with_its_account_only() {

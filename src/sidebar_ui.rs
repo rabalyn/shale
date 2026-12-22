@@ -1,8 +1,9 @@
 //! Drawing and dragging of the menubars (LAY-001…LAY-011). The model is in `sidebar.rs`, the
 //! decision in ADR-0014.
 
+use crate::addon_ui::ribbon::{AddonIcon, AddonIcons};
 use crate::app::{muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
-use crate::layout::{icon_button_sense, paint_icon};
+use crate::layout::{icon_button_sense, paint_icon, Icon};
 use crate::sidebar::{drag_border, Dest, Item, Layout, Mode, Side, EQUAL};
 use crate::theme;
 use eframe::egui::{self, Align, CornerRadius, FontId, Id, LayerId, Layout as UiLayout, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
@@ -52,6 +53,8 @@ pub struct SideState {
     pub(crate) ask_buttons: AskButtons,
     /// the view state of the compact panes of the main views, one per place (LAY-031)
     pub(crate) panes: PaneStates,
+    /// the icons of the add-ons that are in use (EXT-417)
+    pub(crate) addons: AddonIcons,
 }
 
 /// The state of the views of the right sidebar that are companions of a main view: the account,
@@ -133,6 +136,35 @@ impl SideState {
         self.menu = IconMenu::default();
     }
 
+    /// Is the icon drawn: an add-on's only while the add-on is in use in the vault (EXT-417).
+    pub(crate) fn shows(&self, item: Item) -> bool {
+        !matches!(item, Item::Addon(id) if !self.addons.in_use.contains_key(id))
+    }
+
+    /// The icons of the ribbon that are drawn, in order.
+    pub(crate) fn drawn_ribbon(&self) -> impl Iterator<Item = Item> + '_ {
+        self.layout.ribbon.iter().copied().filter(|i| self.shows(*i))
+    }
+
+    fn addon(&self, item: Item) -> Option<&AddonIcon> {
+        match item {
+            Item::Addon(id) => self.addons.in_use.get(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn icon_of(&self, item: Item) -> Icon {
+        self.addon(item).map_or_else(|| item.icon(), |a| a.icon)
+    }
+
+    pub(crate) fn name_of(&self, item: Item) -> &'static str {
+        self.addon(item).map_or_else(|| item.name(), |a| a.name)
+    }
+
+    pub(crate) fn tip_of(&self, item: Item) -> &'static str {
+        self.addon(item).map_or_else(|| item.tip(), |a| a.name)
+    }
+
     /// What dropping `item` at `pos` would do.
     fn cue_at(&self, item: Item, pos: Pos2) -> Cue {
         if let Some(r) = self.ribbon_rect.filter(|r| r.contains(pos)) {
@@ -208,7 +240,8 @@ impl ShaleApp {
         self.side.ribbon_rect = Some(ui.max_rect().expand2(Vec2::new(6.0, 8.0)));
         let cur = self.tabbar.tabs.get(self.tabbar.active).map(|t| t.view.clone());
         let badges = crate::key_badges::Badges::of_frame(&self.keymap, ui);
-        for (slot, item) in self.side.layout.ribbon.clone().into_iter().enumerate() {
+        let drawn: Vec<Item> = self.side.drawn_ribbon().collect();
+        for (slot, item) in drawn.into_iter().enumerate() {
             let active = match item {
                 Item::Files => self.cfg.show_left && self.side.left == LeftPanel::Files,
                 Item::Search => self.cfg.show_left && self.side.left == LeftPanel::Search,
@@ -222,9 +255,10 @@ impl ShaleApp {
                 Item::Source(s) => s.shows(cur.as_ref()),
                 Item::Import => matches!(self.modal, Some(Modal::Import(_))),
                 Item::Panel(p) => self.cfg.show_right && self.side.peek == Some(p),
+                Item::Addon(id) => self.side.addons.in_use.get(id).is_some_and(|a| a.shows(cur.as_ref())),
                 Item::Switcher | Item::Drawing | Item::NewNote => false,
             };
-            let resp = icon_button_sense(ui, item.icon(), 30.0, active, item.tip(), Sense::click_and_drag());
+            let resp = icon_button_sense(ui, self.side.icon_of(item), 30.0, active, self.side.tip_of(item), Sense::click_and_drag());
             self.side.ribbon_icons.push((item, resp.rect));
             if let Some(&key) = crate::keys::RIBBON_SLOTS.get(slot) {
                 badges.paint(ui, resp.rect, key);
@@ -243,18 +277,19 @@ impl ShaleApp {
 
     /// A middle click on the Mail, Feeds or Calendar icon opens that view in a new tab (LAY-017).
     fn ribbon_middle_click(&mut self, item: Item) {
-        let Item::Source(source) = item else {
-            return;
+        let view = match item {
+            Item::Source(source) => Some(source.view()),
+            Item::Addon(id) => self.side.addons.in_use.get(id).and_then(AddonIcon::open),
+            _ => None,
         };
-        let view = source.view();
-        self.actions.push(Action::ShowViewInNewTab(view));
+        self.actions.extend(view.map(Action::ShowViewInNewTab));
     }
 
     /// The right-click menu of an icon: remove it, restore removed ones, reset the layout
     /// (LAY-013, LAY-014).
     fn icon_menu(&mut self, ui: &mut Ui, item: Item, in_view: bool) {
         // the last icon of the ribbon stays, so that this menu can always be opened
-        let removable = in_view || self.side.layout.ribbon.len() > 1;
+        let removable = in_view || self.side.drawn_ribbon().count() > 1;
         let remove = ui.add_enabled(removable, egui::Button::new(if in_view { "Remove from this view" } else { "Remove from the ribbon" }));
         self.side.menu.remove = Some(remove.rect);
         if remove.clicked() {
@@ -267,7 +302,10 @@ impl ShaleApp {
         }
         self.movable_menu(ui, item, in_view);
         for hidden in self.side.layout.hidden.clone() {
-            let entry = ui.button(format!("Restore {}", hidden.name()));
+            if !self.side.shows(hidden) {
+                continue;
+            }
+            let entry = ui.button(format!("Restore {}", self.side.name_of(hidden)));
             self.side.menu.restore.push((hidden, entry.rect));
             if entry.clicked() {
                 self.side.layout.restore(hidden);
@@ -467,7 +505,7 @@ impl ShaleApp {
     }
 
     /// The layout changed: keep it in the settings.
-    fn layout_changed(&mut self) {
+    pub(crate) fn layout_changed(&mut self) {
         self.side.layout.store(&mut self.cfg);
         self.save_config();
     }
@@ -489,7 +527,8 @@ impl ShaleApp {
         if released {
             self.side.drag = None;
             let dest = match self.side.cue {
-                Cue::Ribbon { at, .. } => Some(Dest::Ribbon(at)),
+                // (`at` counts the drawn icons; the layout also holds those of add-ons that are not in use, EXT-417)
+                Cue::Ribbon { at, .. } => Some(Dest::Ribbon(self.side.layout.ribbon.iter().enumerate().filter(|(_, i)| self.side.shows(**i)).nth(at).map_or(self.side.layout.ribbon.len(), |(k, _)| k))),
                 Cue::Bar { view, at, .. } => Some(Dest::Bar { view, at }),
                 Cue::Zone { at, .. } => Some(Dest::NewView { at }),
                 Cue::Refused | Cue::None => None,
@@ -524,7 +563,7 @@ impl ShaleApp {
             let refused = self.side.cue == Cue::Refused;
             let r = Rect::from_center_size(p + Vec2::new(16.0, 16.0), Vec2::splat(26.0));
             painter.rect_filled(r, CornerRadius::same(5), theme::palette().bg_active);
-            paint_icon(&painter, r.shrink(5.0), item.icon(), if refused { theme::palette().link_missing } else { theme::palette().accent });
+            paint_icon(&painter, r.shrink(5.0), self.side.icon_of(item), if refused { theme::palette().link_missing } else { theme::palette().accent });
             if refused {
                 painter.circle_stroke(r.center(), 13.0, Stroke::new(2.0, theme::palette().link_missing));
                 painter.line_segment([r.center() + Vec2::new(-9.0, 9.0), r.center() + Vec2::new(9.0, -9.0)], Stroke::new(2.0, theme::palette().link_missing));

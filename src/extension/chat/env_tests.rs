@@ -400,6 +400,7 @@ struct Watch {
 impl Watch {
     fn take(&mut self, update: ChatUpdate) {
         match update {
+            ChatUpdate::Identified { update, .. } => self.take(*update),
             ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
             ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
             ChatUpdate::ArchiveEvents { events, failed, .. } => self.answers.push((events, failed)),
@@ -429,7 +430,7 @@ impl Watch {
             // a notice of an earlier connection, and a command the add-on stopped before it answered: what the inside says
             ChatUpdate::Earlier(inner) | ChatUpdate::Unanswered(inner) => self.take(*inner),
             // the end of a connection says nothing of what the account holds; the tests that restart the add-on look at the notices that follow it
-            ChatUpdate::ConnectionOver { .. } => {}
+            ChatUpdate::ConnectionOver { .. } | ChatUpdate::StoredIds { .. } => {}
         }
     }
 

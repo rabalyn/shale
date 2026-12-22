@@ -10,6 +10,7 @@ use crate::chat::{ChatCommand, ChatSource, ChatUpdate, Encryption, Outgoing, Roo
 use std::sync::{Arc, Mutex};
 use test_dir::TestDir;
 
+mod ids;
 mod waiting;
 
 /// A source the test drives: the messages it was given (each with whether the file was on disk at that moment), and the updates to give back.
@@ -642,6 +643,7 @@ fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {
         user: None,
         room_name: None,
         withheld: false,
+        send_id: None,
         body: String::new(),
         frozen: false,
     };

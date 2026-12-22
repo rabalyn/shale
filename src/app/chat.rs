@@ -150,6 +150,12 @@ impl ShaleApp {
         if !self.chat.hold.is_empty() || !self.chat.files.idle() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // the messages and files that wait for the add-on's answer about their ID (EXT-414): asked now and then, and settled at the limit; the frame wakes for the next
+        // question or the limit and never repaints all the time
+        self.chat.tick_unconfirmed();
+        if let Some(after) = self.chat.unconfirmed_wake_in() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(after.max(0.1)));
+        }
         // the dialog of the file that is first in line; a note that the person wants to look at opens in a tab (CHAT-526)
         if let Some(rel) = crate::chat::composer::confirm_ui::dialog(ctx, &mut self.chat) {
             self.actions.push(super::Action::Open { rel: std::path::PathBuf::from(rel), new_tab: true });

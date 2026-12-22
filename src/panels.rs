@@ -1440,13 +1440,13 @@ impl ShaleApp {
                 |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers, &links).or(out.take()),
             );
             let close_asked = resp.should_close();
-            // the Word files are converted: go on with the import (IMP-035)
+            // the Word files are converted and the files the import may link are read: go on with the import (IMP-035, IMP-101)
             let asked = st.1;
             // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
             if self.take_import_picks(d) {
                 keep = false;
             }
-            let action = asked.or_else(|| d.poll_conversion().then_some(crate::import::dialog::ImportAction::Import));
+            let action = asked.or_else(|| d.poll_jobs().then_some(crate::import::dialog::ImportAction::Import));
             if let Some(a) = action {
                 if self.import_action(d, a) {
                     keep = false;

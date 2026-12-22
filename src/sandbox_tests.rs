@@ -78,10 +78,21 @@ fn attempt(policy: &Policy, what: &str) -> (bool, bool) {
 }
 
 fn attempt_status(policy: &Policy, what: &str) -> (std::process::ExitStatus, bool) {
+    attempt_status_with(policy, what, true)
+}
+
+/// [`attempt`] with only what the policy names of `/etc` (SEC-101): the test program itself and its libraries are added, not `/etc`
+/// (its loader finds the libraries without `ld.so.cache`, and the entries a policy lists are the ones under test).
+fn attempt_narrow(policy: &Policy, what: &str) -> bool {
+    attempt_status_with(policy, what, false).0.success()
+}
+
+fn attempt_status_with(policy: &Policy, what: &str, with_etc: bool) -> (std::process::ExitStatus, bool) {
     let exe = std::env::current_exe().unwrap();
     let mut policy = policy.clone();
     // the program itself, with the libraries it stands on
-    policy.read.extend([exe.clone(), "/usr".into(), "/lib".into(), "/lib64".into(), "/etc".into(), "/proc/self".into()]);
+    policy.read.extend([exe.clone(), "/usr".into(), "/lib".into(), "/lib64".into(), "/proc/self".into()]);
+    policy.read.extend(with_etc.then(|| PathBuf::from("/etc")));
     let mut cmd = crate::program::confined(&exe, &policy);
     cmd.args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, what);
     let confined = support().files;
@@ -449,33 +460,51 @@ fn sec_060_an_abstract_socket_is_refused_to_a_program_that_may_use_a_unix_socket
     assert!(!attempt(&offline, &what).0, "an offline policy with a socket: refused by the namespace");
 }
 
-// spec: SEC-060
+/// The policy of a git LFS transfer over https, the one run of curl and git that looks up names itself (SEC-071, SEC-101): the remote's policy
+/// and the files of the name lookup.
+fn lfs_policy(dir: &Path) -> Policy {
+    use crate::sandbox::policies::git::{self, GitRun, Remote};
+    let none = |_: &str| -> Option<std::ffi::OsString> { None };
+    let (vault, tmp) = (dir.join("vault"), dir.join("tmp"));
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
+    let mut policy = git::remote(&run, &Remote::Web(443));
+    git::lfs_transfer(&mut policy, &run);
+    policy
+}
+
+// spec: SEC-060, SEC-101
 #[test]
-fn sec_060_names_are_still_resolved_and_the_resolver_files_read_under_the_curl_policy_with_the_roots_hidden() {
+fn sec_060_names_are_resolved_and_the_resolver_files_read_under_the_lfs_policy_with_the_roots_hidden_and_not_under_curls() {
     if !can_hide() {
         return;
     }
     use crate::sandbox::curl::{curl, Fetch};
     let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
-    let policy = curl(&fetch);
     let d = desktop("sandbox-resolve");
+    let policy = lfs_policy(&d.dir);
     if !free("resolve:localhost") {
         eprintln!("skipping the lookup: this system cannot resolve localhost at all");
     } else {
-        assert!(attempt(&policy, "resolve:localhost").0, "localhost is resolved under {:?}", policy.unix_sockets);
+        assert!(attempt_narrow(&policy, "resolve:localhost"), "localhost is resolved under {:?}", policy.unix_sockets);
     }
-    // the resolver's files: /etc/resolv.conf is a link into /run/systemd/resolve on a system with systemd-resolved, and `/run` is a hidden root
+    // the resolver's files are the LFS transfer's alone: curl and the other git runs have the broker, which resolves for them
+    if std::fs::read("/etc/hosts").is_ok() {
+        assert!(attempt_narrow(&policy, "read:/etc/hosts"), "the lookup's own files are read");
+        assert!(!attempt_narrow(&curl(&fetch), "read:/etc/hosts"), "a curl run has no resolver file");
+    }
+    // /etc/resolv.conf is a link into /run/systemd/resolve on a system with systemd-resolved, and `/run` is a hidden root
     if std::fs::read("/etc/resolv.conf").is_ok() {
-        assert!(attempt(&policy, "read:/etc/resolv.conf").0, "the resolver's file is read ({:?})", std::fs::read_link("/etc/resolv.conf"));
+        assert!(attempt_narrow(&policy, "read:/etc/resolv.conf"), "the resolver's file is read ({:?})", std::fs::read_link("/etc/resolv.conf"));
+        assert!(!attempt_narrow(&curl(&fetch), "read:/etc/resolv.conf"), "a curl run cannot read the resolver's file");
     }
     // and in the same run the desktop's sockets are not reached
     let got = reached(&policy, &d.others);
     assert!(got.iter().all(|r| !r), "{got:?}");
 }
 
-// spec: SEC-060
+// spec: SEC-060, SEC-101
 #[test]
-fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden() {
+fn sec_060_a_public_name_is_resolved_under_the_lfs_policy_with_the_roots_hidden() {
     if !can_hide() {
         eprintln!("SKIPPED: no Landlock, or no user and mount namespaces (see the line above)");
         return;
@@ -484,11 +513,9 @@ fn sec_060_a_public_name_is_resolved_under_the_curl_policy_with_the_roots_hidden
         eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
         return;
     }
-    use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://github.com/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
-    let policy = curl(&fetch);
-    let _d = desktop("sandbox-resolve-public");
-    assert!(attempt(&policy, "resolve:github.com").0, "github.com is resolved under {:?}", policy.unix_sockets);
+    let d = desktop("sandbox-resolve-public");
+    let policy = lfs_policy(&d.dir);
+    assert!(attempt_narrow(&policy, "resolve:github.com"), "github.com is resolved under {:?}", policy.unix_sockets);
 }
 
 // spec: SEC-060
@@ -661,6 +688,70 @@ fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_
     let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(out.status.success(), "ssh -G with the real /etc/ssh: {}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+/// A regular file of `/etc` (not a link into a folder the policy reads) that anyone may read and that no policy of curl or git lists (SEC-101), if this system has one.
+fn unlisted_etc_file() -> Option<PathBuf> {
+    ["/etc/hostname", "/etc/fstab", "/etc/shells", "/etc/profile", "/etc/issue"].iter().map(PathBuf::from).find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) && std::fs::read(p).is_ok())
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_the_curl_policy_cannot_open_an_unlisted_file_of_etc_and_opens_what_it_lists() {
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    use crate::sandbox::curl::{curl, Fetch};
+    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
+    let policy = curl(&fetch);
+    let Some(file) = unlisted_etc_file() else {
+        eprintln!("skipping: no readable, unlisted file in /etc to try");
+        return;
+    };
+    let read = |f: &Path| attempt_narrow(&policy, &format!("read:{}", f.display()));
+    assert!(attempt(&Policy::default(), &format!("read:{}", file.display())).0, "with /etc whole the file opens (the test's own control)");
+    assert!(!read(&file), "{} is not one of the entries of curl, so it does not open", file.display());
+    // what the policy lists opens (the program started at all, and the certificates are there for curl)
+    if Path::new("/etc/ld.so.cache").is_file() {
+        assert!(read(Path::new("/etc/ld.so.cache")), "the loader's cache is read by every run");
+    }
+    let store = ["/etc/ssl/certs", "/etc/pki/tls/certs", "/etc/ssl/cert.pem", "/etc/pki/ca-trust"].iter().map(Path::new).find(|p| p.exists());
+    match store {
+        Some(store) if store.is_dir() => assert!(attempt_narrow(&policy, &format!("list:{}", store.display())), "the certificate folder {} is listed", store.display()),
+        Some(store) => assert!(read(store), "the certificate file {} is read", store.display()),
+        None => eprintln!("no certificate store in /etc on this system: only the half that refuses is checked"),
+    }
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_a_local_git_run_writes_the_local_time_zone_with_only_the_entries_of_its_policy() {
+    use crate::sandbox::policies::git::{self, GitRun};
+    if !available() {
+        eprintln!("skipping: this kernel has no Landlock");
+        return;
+    }
+    let Some(program) = crate::program::find_in("git", &crate::program::search_dirs(&[])) else {
+        eprintln!("skipping: git is not installed");
+        return;
+    };
+    let dir = test_dir::TestDir::new("etc-git-zone");
+    let (vault, tmp) = (dir.join("vault"), dir.join("tmp"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let env = |name: &str| -> Option<std::ffi::OsString> { matches!(name, "GIT_CONFIG_SYSTEM" | "GIT_CONFIG_GLOBAL").then(|| "/dev/null".into()) };
+    let policy = git::local(&GitRun { program: &program, dir: &vault, git_dirs: &[], temp: &tmp, env: &env });
+    // the time zone that `git var` puts after the time of an identity: it comes from `/etc/localtime` (or `TZ`)
+    let zone = |confined: bool| -> Option<String> {
+        let mut cmd = if confined { crate::program::confined(&program, &policy) } else { crate::program::unconfined(&program, crate::program::Why::TestOnly) };
+        cmd.args(["var", "GIT_COMMITTER_IDENT"]).current_dir(&vault).env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null");
+        let out = cmd.output().ok().filter(|o| o.status.success())?;
+        String::from_utf8_lossy(&out.stdout).split_whitespace().last().map(str::to_string)
+    };
+    let (free_zone, kept) = (zone(false), zone(true));
+    assert!(free_zone.is_some() && kept.is_some(), "git var ran: {free_zone:?} {kept:?}");
+    assert_eq!(kept, free_zone, "a confined git writes the zone of this computer, not UTC");
 }
 
 const NODUMP: &str = "SHALE_SANDBOX_NODUMP";

@@ -35,7 +35,7 @@ fn link_031_a_mail_an_event_a_clip_and_a_chat_note_are_on_the_day_their_own_writ
     let clip: crate::clip::Clip = serde_json::from_str(r#"{"version":1,"scope":"page","url":"https://example.org/a","title":"A page","html":"<p>x</p>"}"#).unwrap();
     let dir = test_dir::TestDir::new("clip-day");
     let now = noon(2023, 9, 20);
-    let (note, _) = crate::clip::import::prepare(&dir, &clip, now, &[], Path::new("A page files")).unwrap();
+    let (note, _) = crate::clip::import::prepare(&dir, &clip, now, &[], Path::new("A page files"), &crate::media::dedup::Reuse::Never).unwrap();
     assert_eq!(created_day(Path::new("A page.md"), &note), day(2023, 9, 20), "a web clip is of the day it was clipped:\n{note}");
 
     let head = crate::chat::archive::notes::Head { kind: crate::chat::archive::notes::Kind::Archive, user_id: "@ada:x", room_id: "!r:x", room_name: "Room", thread_root: None, day: Some((2024, 2, 29)) };

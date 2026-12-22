@@ -233,6 +233,11 @@ addon-link-tip = { $name } add-on
 addon-links-more = and { $count } more…
 addon-links-more-tip = There are more links of add-ons than fit here: see Settings → Add-ons
 
+# the import looks in the vault for files it may link, before it writes #1531
+import-prove-task = Looking for files the vault has already…
+import-prove-running = Looking for files the vault has already… Cancel stops it.
+import-prove-cancelled = Looking for files the vault has already was cancelled: nothing was imported.
+
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper
 clipper-page-extension-title = Browser extension
@@ -775,6 +780,7 @@ forge-no-match = Nothing matches.
 forge-loading = Loading…
 forge-retry = Try again
 forge-failed = The forge did not answer: { $why }
+forge-too-big = The forge's answer is too big for Shale to show.
 forge-not-running = The forge add-on is not running. What was loaded is shown.
 forge-footer-approx = { $shown } shown. The count is not exact because Shale combines or filters the results
 forge-footer-count = { $shown } of { $total }
@@ -1036,3 +1042,9 @@ tex-tree-busy = The document was not made: the vault's files are in use by a syn
 tex-folder-gone = The document was not made: its folder was moved or renamed meanwhile. Close this window and start again in the folder
 formula-tree-busy = Nothing was written: the vault's files are in use by a sync or a save. Your formula is kept; press Insert again in a moment
 export-tree-busy = Nothing was written: the file is in the vault, whose files are in use by a sync or a save. Export or save again in a moment
+paperless-remove-hover = Forgets the address, and the token once the settings are saved (it stays in the keyring while another vault uses the same server). Links and downloaded files in notes stay.
+paperless-token-kept-uses = The Paperless token stays in the system keyring: the vault { $vault } uses the same server.
+paperless-token-kept-missing = The Paperless token stays in the system keyring: the vault { $vault } could not be looked at (its folder is not there), so it may use the same server.
+paperless-token-kept-unreadable = The Paperless token stays in the system keyring: the vault { $vault } could not be looked at (its settings cannot be read), so it may use the same server.
+paperless-token-kept-pending = The Paperless token stays in the system keyring: settings of the vault { $vault } are waiting to be saved, so it may use the same server.
+paperless-token-not-removed = The Paperless token of { $server } is still in the system keyring: it could not be removed. Delete the entry there by hand if you want it gone.

@@ -5,6 +5,7 @@ use super::run::{Collected, Note, Stop};
 use super::start::{start, Request};
 use super::testkit::{file, note, read, Kit, Quiet};
 use super::write::plan;
+use crate::media::dedup::Reuse;
 use shale_source_protocol::{ImporterSummary, Property, PropertyValue, Proposal};
 use std::path::Path;
 
@@ -60,20 +61,20 @@ fn ext_147_a_write_outside_the_chosen_folder_and_the_media_folder_is_refused_and
     let kit = Kit::new("outside");
     // names that climb, are absolute, hidden, or that a platform cannot hold refuse the whole import
     for bad in ["../x.md", "/abs.md", "a/../../b.md", ".shale/x.md", ".hidden.md", "a//b.md", "con.md", "a:b.md", "x\\y.md", "trailing .md", "dot./x.md", "no-extension", "x.txt"] {
-        let got = plan(&collected(&[("Fine.md", "x"), (bad, "y")]), &kit.vault, Path::new("Wiki"));
+        let got = plan(&collected(&[("Fine.md", "x"), (bad, "y")]), &kit.vault, Path::new("Wiki"), &Reuse::Never);
         assert!(got.is_err(), "{bad:?} was accepted");
         assert!(!kit.vault.join("Wiki").exists());
     }
     // a name twice, also with other capitals
-    assert!(plan(&collected(&[("A.md", "x"), ("a.md", "y")]), &kit.vault, Path::new("Wiki")).unwrap_err().contains("twice"));
+    assert!(plan(&collected(&[("A.md", "x"), ("a.md", "y")]), &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap_err().contains("twice"));
     // a folder that exists is refused, and nothing in it is touched
     std::fs::create_dir_all(kit.vault.join("Taken")).unwrap();
     std::fs::write(kit.vault.join("Taken/Mine.md"), "mine").unwrap();
-    let e = plan(&collected(&[("A.md", "x")]), &kit.vault, Path::new("Taken")).unwrap_err();
+    let e = plan(&collected(&[("A.md", "x")]), &kit.vault, Path::new("Taken"), &Reuse::Never).unwrap_err();
     assert!(e.contains("in the vault already"), "{e}");
     // the folder itself must be a name that works everywhere and is not hidden
     for folder in ["a/.hidden", ".shale", "x/con", "q:r"] {
-        assert!(plan(&collected(&[("A.md", "x")]), &kit.vault, Path::new(folder)).is_err(), "{folder}");
+        assert!(plan(&collected(&[("A.md", "x")]), &kit.vault, Path::new(folder), &Reuse::Never).is_err(), "{folder}");
     }
     assert_eq!(read(kit.vault.join("Taken/Mine.md")), "mine");
 }
@@ -94,7 +95,7 @@ fn ext_147_an_existing_folder_or_a_name_that_escapes_is_refused_and_no_file_is_r
     assert!(read(kit.vault.join("Office/Page.md")).contains("[[") && read(kit.vault.join("Office/Page.md")).contains("manual 2.pdf|manual 2.pdf]]"));
     // a media id that would climb is a name, never a path
     let c = Collected { files: vec![super::run::File { media_id: "../../evil:..\\x.png".into(), path: kit.dir.join("none"), size: 0, sha256: String::new() }], ..collected(&[("A.md", "x")]) };
-    let got = plan(&c, &kit.vault, Path::new("Other")).unwrap();
+    let got = plan(&c, &kit.vault, Path::new("Other"), &Reuse::Never).unwrap();
     let paths = got.media_paths();
     assert!(paths[0].starts_with(&format!("{media_dir}/")) && !paths[0][media_dir.len() + 1..].contains(['/', '\\', ':']), "{paths:?}");
 }

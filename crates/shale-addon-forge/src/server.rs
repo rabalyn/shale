@@ -34,7 +34,7 @@ use std::sync::Arc;
 /// Our `ssp/hello`: protocol 1.0 to 1.3 and the features the add-on needs of the host: the stored credential, the account's record, the forge itself, the layout notes of Follow and the counts of a sync (EXT-004).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE, feature::VAULT_LAYOUT, feature::SYNC_CONFIRM])
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::SYNC_CONFIRM])
 }
 
 /// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.

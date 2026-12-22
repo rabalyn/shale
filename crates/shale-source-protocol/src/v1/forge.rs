@@ -6,6 +6,10 @@
 use crate::validate::{check_id, check_len, fail, ValidationError};
 use serde::{Deserialize, Serialize};
 
+/// The error code of a forge request whose answer is too big for the add-on to take (FRG-280): the forge did answer, so the host says
+/// that, and not that it did not.
+pub const ANSWER_TOO_BIG: i64 = -32011;
+
 /// The longest title of an issue, a pull request or a milestone, in characters.
 pub const MAX_FORGE_TITLE: usize = 512;
 /// The longest label, in characters.
@@ -379,8 +383,9 @@ pub struct ForgeCommitInfo {
     pub additions: u32,
     #[serde(default)]
     pub deletions: u32,
-    #[serde(default)]
-    pub files_changed: u32,
+    /// How many files the commit changes; none when the forge does not say (it is never a guess, FRG-280).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_changed: Option<u32>,
 }
 
 /// One item with everything of its first view.

@@ -39,15 +39,72 @@ pub use shale_fsio::Replaced;
 /// a new one. None if it cannot be read.
 #[cfg(windows)]
 pub fn file_identity(path: &Path) -> Option<(u32, u64)> {
+    volume_and_index(&File::open(path).ok()?)
+}
+
+#[cfg(windows)]
+fn volume_and_index(file: &File) -> Option<(u32, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
-    let f = File::open(path).ok()?;
-    // SAFETY: the handle is open for as long as `f` lives and the struct is filled by the call.
+    // SAFETY: the handle is open for as long as `file` lives and the struct is filled by the call.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return None;
     }
     Some((info.dwVolumeSerialNumber, (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
+}
+
+/// Windows: which file an open handle is (IMP-101). The two kinds are never equal to each other.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileId {
+    /// the volume serial number and the 128-bit file ID (`FileIdInfo`)
+    Wide(u64, [u8; 16]),
+    /// the volume serial number and the 64-bit file index, where the file system has no `FileIdInfo`
+    Index(u32, u64),
+}
+
+/// Windows: what of a file's state the standard library does not give (IMP-101): which file it is and when it was
+/// last changed (the counterpart of the device, inode and `ctime` of Unix).
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ChangeStamp {
+    pub(crate) file: FileId,
+    /// `FILE_BASIC_INFO::ChangeTime`, 100 ns since 1601
+    pub(crate) changed: i64,
+}
+
+/// Windows: the [`ChangeStamp`] of an open file. None when any part cannot be read, and when the file system keeps
+/// no change time or gives no file number (0): a caller then has no stamp, never a weaker one.
+#[cfg(windows)]
+pub(crate) fn change_stamp(file: &File) -> Option<ChangeStamp> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_ID_INFO};
+    // SAFETY: the handle is open for as long as `file` lives; the struct is plain numbers and its size is passed.
+    let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileBasicInfo, (&raw mut basic).cast(), size_of::<FILE_BASIC_INFO>() as u32) } == 0 || basic.ChangeTime <= 0 {
+        return None;
+    }
+    // SAFETY: as above.
+    let mut id: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    let wide = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileIdInfo, (&raw mut id).cast(), size_of::<FILE_ID_INFO>() as u32) } != 0 && id.FileId.Identifier != [0; 16];
+    let file = if wide {
+        FileId::Wide(id.VolumeSerialNumber, id.FileId.Identifier)
+    } else {
+        // FAT and some network shares
+        let (volume, index) = volume_and_index(file).filter(|(_, index)| *index != 0)?;
+        FileId::Index(volume, index)
+    };
+    Some(ChangeStamp { file, changed: basic.ChangeTime })
+}
+
+/// Windows: open the file at `path` to ask what it is, never to read it: a link (or another name surrogate reparse
+/// point) is opened itself, not followed (SEC-047), and no other program's share mode stands in the way.
+#[cfg(windows)]
+pub(crate) fn open_attributes(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+    std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)
 }
 
 /// Make a folder (and its parents) that only the owner can enter (mode 0700; on Windows a

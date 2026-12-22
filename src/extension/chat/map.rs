@@ -357,7 +357,8 @@ pub fn chat_cmd(cmd: &ChatCommand) -> Option<ChatCmd> {
         | ChatCommand::ArchiveFile(..)
         | ChatCommand::ArchiveRefresh { .. }
         | ChatCommand::ArchiveCatchUp { .. }
-        | ChatCommand::Trust(_) => return None,
+        | ChatCommand::Trust(_)
+        | ChatCommand::StoredIds { .. } => return None,
     })
 }
 
@@ -401,6 +402,7 @@ pub fn failure(cmd: &ChatCommand, why: &str) -> ChatUpdate {
         | ChatCommand::Paginate(_)
         | ChatCommand::ArchiveCatchUp { .. }
         | ChatCommand::Trust(_)
+        | ChatCommand::StoredIds { .. }
         | ChatCommand::UploadLimit
         | ChatCommand::Cancel { .. }
         | ChatCommand::Retry { .. }

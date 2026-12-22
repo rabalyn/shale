@@ -66,6 +66,8 @@ pub struct FakeGithub {
     pub failure: Option<(u16, String)>,
     /// How many open pull requests a list of them asked one a page (`per_page=1`) has, when it is not the fixtures' five.
     pub open_pulls: Option<usize>,
+    /// The newest commit changes this many files, each with a patch of 4 KiB, when it is not the fixture's own.
+    pub commit_files: Option<usize>,
 }
 
 /// A weak validator of a body, like GitHub's `W/"…"`.
@@ -101,6 +103,17 @@ impl FakeGithub {
         FakeGithub::default()
     }
 
+    /// The newest commit with [`FakeGithub::commit_files`] files, as GitHub answers it: at most 300 of them in one answer and no `Link`; asked with `per_page=1`, one file and
+    /// a `Link` whose last page is the number of files.
+    fn big_commit(&self, files: usize, query: &str, path: &str) -> (String, Option<String>) {
+        let mut commit: Value = serde_json::from_str(COMMIT_HEAD).unwrap_or_default();
+        let one = query_of(query, "per_page").as_deref() == Some("1");
+        let patch = "+a line of a patch\n".repeat(216);
+        commit["files"] = (0..files.min(if one { 1 } else { 300 })).map(|i| json!({"filename": format!("src/file{i}.rs"), "patch": patch})).collect();
+        let link = (one && files > 1).then(|| format!("<{HOST}{path}?per_page=1&page=2>; rel=\"next\", <{HOST}{path}?per_page=1&page={files}>; rel=\"last\""));
+        (commit.to_string(), link)
+    }
+
     /// How many requests started with `prefix` (`GET /repos/...`).
     pub fn count(&self, prefix: &str) -> usize {
         self.requests.iter().filter(|r| r.starts_with(prefix)).count()
@@ -126,7 +139,10 @@ impl FakeGithub {
             (_, true, ["pulls"]) => (PULLS.to_string(), None),
             (_, true, ["pulls", "155"]) => (PULL_155.to_string(), None),
             (_, true, ["commits"]) => (page_of(&COMMITS, page), linked(COMMITS.len())),
-            (_, true, ["commits", sha]) if *sha == HEAD_SHA => (COMMIT_HEAD.to_string(), None),
+            (_, true, ["commits", sha]) if *sha == HEAD_SHA => match self.commit_files {
+                Some(files) => self.big_commit(files, query, path),
+                None => (COMMIT_HEAD.to_string(), None),
+            },
             (_, true, ["commits", sha, "status"]) if *sha == HEAD_SHA => (STATUS_HEAD.to_string(), None),
             (_, true, ["commits", sha, "check-runs"]) if *sha == HEAD_SHA => (CHECKS_HEAD.to_string(), None),
             (_, true, ["commits", _, "comments"]) => ("[]".to_string(), None),

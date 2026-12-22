@@ -6,7 +6,7 @@ use crate::app::RightPanel;
 use crate::config::{Config, RightViewCfg, SidebarCfg};
 use crate::layout::Icon;
 use crate::panel_sources::PanelSource;
-use crate::registry::Registry;
+use crate::registry::{leak_str, Key, Registry};
 use crate::sidebar_sources::{sources, stored_id, SidebarSource, SidebarSourceDesc};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -35,6 +35,9 @@ pub enum Item {
     NewNote,
     /// something the right sidebar shows; in the ribbon it is a shortcut to that
     Panel(RightPanel),
+    /// the icon of an add-on, by its stored id `<addon>/view` (EXT-417), and any stored key that nothing here registers. It is
+    /// drawn while the add-on is in use in the vault (`SideState::shows`) and keeps its place while it is not.
+    Addon(&'static str),
 }
 
 impl Item {
@@ -102,12 +105,18 @@ impl Item {
             Item::Panel(RightPanel::History) => "panel:history",
             Item::Panel(RightPanel::Thread) => "panel:thread",
             Item::Panel(RightPanel::FocusTimer) => "panel:focus-timer",
+            Item::Addon(id) => id,
         }
     }
 
-    /// The item a stored id names: a core item, or a registered source (EXT-047).
+    /// The item a stored id names: a core item, a registered source (EXT-047), or else the key of an add-on (`<addon>/<name>`,
+    /// never `shale/…`), which is kept as it is (EXT-417).
     pub fn from_id(id: &str) -> Option<Item> {
-        CORE.into_iter().find(|i| i.id() == id).or_else(|| SidebarSource::from_id(id).map(Item::Source)).or_else(|| PanelSource::from_stored(id).map(|p| Item::Panel(RightPanel::Source(p))))
+        CORE.into_iter()
+            .find(|i| i.id() == id)
+            .or_else(|| SidebarSource::from_id(id).map(Item::Source))
+            .or_else(|| PanelSource::from_stored(id).map(|p| Item::Panel(RightPanel::Source(p))))
+            .or_else(|| Key::parse(id).ok().filter(|k| !k.is_core()).map(|_| Item::Addon(leak_str(id))))
     }
 
     /// Does the icon start hidden, until its source asks for it (CHAT-109).
@@ -139,6 +148,7 @@ impl Item {
             Item::Panel(RightPanel::History) => Icon::History,
             Item::Panel(RightPanel::Thread) => Icon::Thread,
             Item::Panel(RightPanel::FocusTimer) => Icon::FocusTimer,
+            Item::Addon(_) => Icon::Addon,
         }
     }
 
@@ -167,6 +177,8 @@ impl Item {
             Item::Panel(RightPanel::History) => "History panel",
             Item::Panel(RightPanel::Thread) => "Thread panel",
             Item::Panel(RightPanel::FocusTimer) => "Focus timer panel",
+            // (the window shows the name of the manifest, `SideState::name_of`)
+            Item::Addon(id) => id,
         }
     }
 
@@ -193,6 +205,7 @@ impl Item {
             Item::Panel(RightPanel::Source(p)) => p.descriptor().tip,
             Item::Panel(RightPanel::History) => "File history of the note",
             Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first",
+            Item::Addon(id) => id,
             Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Alt+P starts or pauses it; no default key on Windows)",
         }
     }
@@ -502,6 +515,20 @@ impl Layout {
             (true, None) => self.views.push(View::new(vec![item], item)),
         }
         true
+    }
+
+    /// The icons of the add-ons that are in use (EXT-417): one that is in no menubar and is not hidden joins the end of the
+    /// ribbon. Whether the layout changed. One whose add-on is not in use stays where it is.
+    pub fn place_addon_icons(&mut self, in_use: &[&'static str]) -> bool {
+        let mut changed = false;
+        for id in in_use {
+            let item = Item::Addon(id);
+            if !self.on_left(item) && !self.hidden.contains(&item) {
+                self.ribbon.push(item);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The panels of add-ons, which come and go while the app runs (EXT-090): a panel in `live` that is in no menubar and is not

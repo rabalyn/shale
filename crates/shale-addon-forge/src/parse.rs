@@ -1,4 +1,4 @@
-//! A forge's answer is checked before it is used (FRG-015, DEV-061): JSON nested deeper than [`MAX_DEPTH`] or an answer over 512 KiB is an error for that request; a
+//! A forge's answer is checked before it is used (FRG-015, DEV-061): JSON nested deeper than [`MAX_DEPTH`] or an answer over [`MAX_BODY`] is an error for that request; a
 //! field that is missing or of the wrong type makes that one item an "unreadable item" row (see `github::map`), never the whole page.
 
 use crate::error::ForgeError;
@@ -6,8 +6,9 @@ use serde_json::Value;
 
 /// The deepest nesting of arrays and objects a forge's answer may have (forge JSON is 4 or 5 deep).
 pub const MAX_DEPTH: usize = 32;
-/// The biggest answer, in bytes: one protocol line (EXT-062).
-pub const MAX_BODY: usize = 512 * 1024;
+/// The biggest answer, in bytes (FRG-280): over one protocol line the host keeps it and the add-on reads it in chunks (`http-read`,
+/// EXT-110). The host runs at most 8 requests of an add-on at once, so the bodies held in memory stay under 64 MiB.
+pub const MAX_BODY: usize = 8 * 1024 * 1024;
 
 /// How deep the arrays and objects of `bytes` nest, counted without parsing (a string and its escapes are skipped).
 fn depth(bytes: &[u8]) -> usize {

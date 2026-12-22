@@ -107,5 +107,10 @@ The address, the aliases, the prefix and the choice of a pick are **settings of 
 travel with it, so every computer that opens the vault knows the server. The token does not. **Remove the server** forgets the settings
 and the token of this computer; notes, links and files stay as they are.
 
+The token is removed only after the vault's settings are saved without the server, so a save that fails leaves you with a server and a token that work.
+The same goes when you save another address. The token is kept by server, not by vault: while another vault you have opened uses the same server, or cannot be
+looked at (its folder is not there, or its settings cannot be read), the token stays in the keyring and Shale tells you because of which vault. If the keyring
+does not let the token be removed, Shale says so; you can then delete the entry there yourself.
+
 A Paperless link is a plain Markdown link, `[Title](https://paperless.example/documents/12/details)`, so it also works in Obsidian and in
 the browser.

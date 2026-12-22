@@ -38,7 +38,7 @@ fn set_mtime(root: &Path, rel: &Path, secs: u64) {
 }
 
 fn find_bytes(root: &Path, data: &[u8]) -> Option<PathBuf> {
-    find(root, &sha256_hex(data), data.len() as u64)
+    find(root, &sha256_hex(data), data.len() as u64, &Reuse::Read)
 }
 
 // spec: IMP-099, IMP-100, IMP-105
@@ -86,13 +86,13 @@ fn imp_100_an_import_with_no_index_writes_the_file_and_lists_it_and_the_next_imp
     let d = vault("missing");
     let data = big(5);
     assert!(!file_in(d.path()).exists());
-    let first = crate::media::save_bytes_deduped(d.path(), "report.pdf", &data, DATE).unwrap();
+    let first = crate::media::save_bytes_deduped(d.path(), "report.pdf", &data, DATE, &Reuse::Read).unwrap();
     assert_eq!(first, Stored::New(PathBuf::from("z_media/2026/11/261112_report.pdf")), "IMP-004's naming");
-    let second = crate::media::save_bytes_deduped(d.path(), "Bericht Q4.pdf", &data, DATE).unwrap();
+    let second = crate::media::save_bytes_deduped(d.path(), "Bericht Q4.pdf", &data, DATE, &Reuse::Read).unwrap();
     assert_eq!(second, Stored::Reused(PathBuf::from("z_media/2026/11/261112_report.pdf")));
     assert_eq!(fs::read_dir(d.path().join("z_media/2026/11")).unwrap().count(), 1, "no second copy");
     // other bytes of the same name are a new file
-    let other = crate::media::save_bytes_deduped(d.path(), "report.pdf", &big(6), DATE).unwrap();
+    let other = crate::media::save_bytes_deduped(d.path(), "report.pdf", &big(6), DATE, &Reuse::Read).unwrap();
     assert!(matches!(other, Stored::New(_)));
 }
 
@@ -103,9 +103,9 @@ fn imp_102_a_file_that_is_copied_is_hashed_in_pieces_and_not_copied_when_the_vau
     let outside = vault("copy-src");
     let data = big(7);
     let src = put(outside.path(), "Bericht.pdf", &data);
-    let first = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE).unwrap();
+    let first = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
     assert!(matches!(first, Stored::New(_)));
-    let again = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE).unwrap();
+    let again = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
     assert_eq!(again.rel(), first.rel());
     assert!(matches!(again, Stored::Reused(_)));
     assert_eq!(hash_file(&outside.path().join(&src)).unwrap(), (sha256_hex(&data), data.len() as u64));
@@ -128,19 +128,285 @@ fn imp_101_bytes_that_changed_between_the_index_and_the_import_are_not_linked() 
 
 // spec: IMP-101
 #[test]
-fn imp_101_size_and_time_decide_first_and_a_new_time_makes_a_new_hash() {
+fn imp_101_other_bytes_with_the_same_size_and_time_are_not_linked_and_the_import_writes_its_own_file() {
     let d = vault("mtime");
     let (a, b) = (big(1), big(2));
     let rel = put(d.path(), "z_media/x.bin", &a);
     set_mtime(d.path(), &rel, 1_700_000_000);
     record(d.path(), &rel);
     age_entry(d.path(), &rel);
-    // size and time as listed: the entry is taken without reading the file
-    assert_eq!(find_bytes(d.path(), &a), Some(rel.clone()));
-    // other bytes, same size, another time: read again, not linked
+    // another program (a restore, a sync client) puts other bytes of the same size and time in its place (#1531)
+    fs::write(d.path().join(&rel), &b).unwrap();
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    // the break: in `index::lookup` take a candidate whose size and time the entry names as proved without the `read_proved` call (the old `Check::Same` by `trusted`): the old bytes are linked to the replaced file
+    let stored = store(d.path(), &a, &Reuse::Read, || Ok(put(d.path(), "z_media/own.bin", &a))).unwrap();
+    assert_eq!(stored, Stored::New(PathBuf::from("z_media/own.bin")), "the import wrote its own file");
+    assert_eq!(fs::read(d.path().join("z_media/own.bin")).unwrap(), a);
+    assert_eq!(find_bytes(d.path(), &a), Some(PathBuf::from("z_media/own.bin")), "and that is the file the old bytes are found in now");
+    assert_eq!(find_bytes(d.path(), &b), Some(rel), "the entry of the replaced file says what it holds");
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_the_build_still_skips_a_file_with_the_size_and_time_it_listed_but_a_reuse_always_reads() {
+    let d = vault("build-skips");
+    let (a, b) = (big(1), big(2));
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    assert_eq!(read_all(d.path()).hashed, 1);
+    // nothing changed: nothing is read again
+    assert_eq!(read_all(d.path()).hashed, 0);
+    // other bytes, same size and time: the build trusts what it listed (a missed reuse at most) ...
+    fs::write(d.path().join(&rel), &b).unwrap();
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    // the break: drop the `trusted` check from `build` (hash every file again): this build reads the file
+    assert_eq!(read_all(d.path()).hashed, 0);
+    // ... but a reuse reads the file and does not link it
+    assert_eq!(find_bytes(d.path(), &a), None);
+    // a new time: the build reads it
+    set_mtime(d.path(), &rel, 1_700_000_500);
+    assert_eq!(read_all(d.path()).hashed, 1);
+    assert_eq!(find_bytes(d.path(), &b), Some(rel));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_candidate_of_another_size_or_a_folder_or_a_link_in_its_place_is_not_read_and_the_index_wants_an_update() {
+    let d = vault("unreadable");
+    let a = big(1);
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    record(d.path(), &rel);
+    read_all(d.path());
+    assert!(!wants_build(d.path()));
+    // the file grew since the entry: another size than the wanted one, so nothing is read, the entry goes and the index wants an update
+    let mut more = a.clone();
+    more.extend_from_slice(&[7u8; 1000]);
+    fs::write(d.path().join(&rel), &more).unwrap();
+    hooks::reset();
+    // the break: in `read_proved` drop the check `meta.len() != len` before the open: the whole grown file is read (7000 bytes) and counted
+    assert_eq!(find_bytes(d.path(), &a), None);
+    assert_eq!(hooks::read_so_far(), (0, 0), "a size other than the wanted one is not read at all");
+    assert_eq!(counts(d.path()), (0, 0));
+    assert!(wants_build(d.path()), "the file is there: the build finds it again");
+    // a folder in its place (an unreadable file: permissions would not hold for a test run as root)
+    let again = put(d.path(), "z_media/y.bin", &a);
+    record(d.path(), &again);
+    fs::remove_file(d.path().join(&again)).unwrap();
+    fs::create_dir(d.path().join(&again)).unwrap();
+    // the break: in `read_proved` drop the `is_file` check: the open or the read of a folder fails or is taken as a file
+    assert_eq!(find_bytes(d.path(), &a), None);
+    assert_eq!(hooks::read_so_far(), (0, 0));
+    assert_eq!(counts(d.path()), (0, 0), "the entry of the folder is gone");
+}
+
+// spec: IMP-101, SEC-047
+#[cfg(unix)]
+#[test]
+fn imp_101_a_link_in_place_of_the_candidate_is_never_read_through() {
+    let d = vault("link");
+    let a = big(1);
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    let elsewhere = vault("link-target");
+    let target = put(elsewhere.path(), "same.bin", &a);
+    record(d.path(), &rel);
+    fs::remove_file(d.path().join(&rel)).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path().join(&target), d.path().join(&rel)).unwrap();
+    hooks::reset();
+    // the break: in `read_proved` use `fs::metadata` (follows the link) instead of `fs::symlink_metadata`: the link is read and linked
+    assert_eq!(find_bytes(d.path(), &a), None);
+    assert_eq!(hooks::read_so_far(), (0, 0));
+    assert_eq!(counts(d.path()), (0, 0));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_file_that_changes_while_it_is_read_is_not_linked_and_is_found_again_by_the_next_build() {
+    let d = vault("during");
+    let a = big(1);
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    record(d.path(), &rel);
+    hooks::reset();
+    // another program touches the file (a new modification time) while it is read
+    hooks::during_read(|p| {
+        let f = fs::OpenOptions::new().write(true).open(p).unwrap();
+        f.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_900)).unwrap();
+    });
+    // the break: in `read_proved` leave out the comparison of the stamp after the read (`after != before`, `handle != before`): the changed file is linked
+    assert_eq!(find_bytes(d.path(), &a), None);
+    assert_eq!(hooks::read_so_far().0, a.len() as u64, "the file was read");
+    assert_eq!(counts(d.path()), (0, 0), "the entry is dropped");
+    assert!(wants_build(d.path()), "the file is there: the index wants an update");
+    hooks::reset();
+    assert!(read_all(d.path()).hashed == 1 && !wants_build(d.path()));
+    assert_eq!(find_bytes(d.path(), &a), Some(rel), "found again");
+    // a file that grows while it is read is no proof either
+    let big_one = put(d.path(), "z_media/g.bin", &big(3));
+    record(d.path(), &big_one);
+    hooks::during_read(|p| {
+        let mut f = fs::OpenOptions::new().append(true).open(p).unwrap();
+        std::io::Write::write_all(&mut f, b"more").unwrap();
+    });
+    assert_eq!(find_bytes(d.path(), &big(3)), None);
+    hooks::reset();
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_look_that_is_stopped_links_nothing_and_leaves_the_index_as_it_is() {
+    let d = vault("stopped");
+    let a = big(1);
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    record(d.path(), &rel);
+    read_all(d.path());
+    // the break: in `index::lookup` drop the arm `Read::Unproved if stop()`: the entry of a good file is dropped by a Cancel
+    assert!(super::index::lookup(d.path(), &sha256_hex(&a), a.len() as u64, &|_| true, &|| true).is_none());
+    assert_eq!(counts(d.path()), (1, 1));
+    assert!(!wants_build(d.path()));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_file_larger_than_one_piece_is_read_in_pieces_and_a_small_one_is_read_whole() {
+    let d = vault("pieces");
+    let data: Vec<u8> = (0..200_000u32).map(|i| i.wrapping_mul(7) as u8).collect();
+    let rel = put(d.path(), "z_media/large.bin", &data);
+    record(d.path(), &rel);
+    hooks::reset();
+    // the break: in `hash_pieces` read the file with one `read_to_end` into a buffer of the whole size: one piece
+    assert_eq!(find_bytes(d.path(), &data), Some(rel));
+    let (bytes, pieces) = hooks::read_so_far();
+    assert_eq!(bytes, 200_000);
+    assert!(pieces >= 4, "pieces of 64 KiB: {pieces}");
+    hooks::reset();
+    let small = put(d.path(), "z_media/small.bin", &big(1));
+    record(d.path(), &small);
+    hooks::reset();
+    assert_eq!(find_bytes(d.path(), &big(1)), Some(small));
+    assert_eq!(hooks::read_so_far(), (6000, 1));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_file_that_a_worker_proved_is_linked_after_a_stat_that_shows_its_stamp_and_never_otherwise() {
+    let d = vault("held");
+    let (a, b) = (big(1), big(2));
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    record(d.path(), &rel);
+    let (hash, len) = (sha256_hex(&a), a.len() as u64);
+    // a worker proves it (a cancelled one proves nothing and says so)
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert!(check_held(d.path(), vec![Wanted::Bytes(a.clone())], &cancelled, &|_| {}).is_none());
+    let held = check_held(d.path(), vec![Wanted::Bytes(a.clone()), Wanted::Bytes(b.clone()), Wanted::Bytes(vec![1; 10])], &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(held.len(), 1, "only what the vault holds, and no file below the size that is looked up");
+    let reuse = Reuse::Held(held);
+    hooks::reset();
+    // the window's thread: one stat, no read
+    // the break: in `Held::link` link without the comparison with the stamp (`Stamp::of(&meta) == stamp`)
+    assert_eq!(find(d.path(), &hash, len, &reuse), Some(rel.clone()));
+    assert_eq!(hooks::read_so_far(), (0, 0));
+    // no Held: the import's own file
+    assert_eq!(find(d.path(), &hash, len, &Reuse::Never), None);
+    assert!(matches!(store(d.path(), &a, &Reuse::Never, || Ok(put(d.path(), "z_media/own.bin", &a))).unwrap(), Stored::New(_)));
+    assert!(matches!(store_file(d.path(), &d.path().join(&rel), &Reuse::Never, || Ok(put(d.path(), "z_media/own2.bin", &a))).unwrap(), Stored::New(_)));
+    // changed since: other bytes of the same size and another time
     fs::write(d.path().join(&rel), &b).unwrap();
     set_mtime(d.path(), &rel, 1_700_000_500);
+    assert_eq!(find(d.path(), &hash, len, &reuse), None);
+    // bytes the worker did not look for are not linked either
+    assert_eq!(find(d.path(), &sha256_hex(&b), len, &reuse), None);
+    assert_eq!(hooks::read_so_far(), (0, 0), "nothing of this was read on this thread");
+}
+
+/// A worker proves the file `x.bin` with the bytes of `big(1)`, whose modification time is in the past.
+fn proved(d: &Path) -> (PathBuf, Reuse) {
+    let a = big(1);
+    let rel = put(d, "z_media/x.bin", &a);
+    set_mtime(d, &rel, 1_700_000_000);
+    record(d, &rel);
+    let held = check_held(d, vec![Wanted::Bytes(a)], &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(held.len(), 1);
+    (rel, Reuse::Held(held))
+}
+
+/// The import of `big(1)` with `reuse` links nothing and writes its own file.
+fn writes_its_own(d: &Path, reuse: &Reuse) {
+    let a = big(1);
+    assert_eq!(find(d, &sha256_hex(&a), a.len() as u64, reuse), None);
+    assert!(matches!(store(d, &a, reuse, || Ok(put(d, "z_media/own.bin", &a))).unwrap(), Stored::New(_)));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_proved_file_replaced_by_one_of_the_same_size_and_time_is_not_linked() {
+    let d = vault("replaced");
+    let (rel, reuse) = proved(d.path());
+    // another file (made while the first is there, so it is another one to the file system) takes its name
+    let other = put(d.path(), "z_media/x.new", &big(2));
+    set_mtime(d.path(), &other, 1_700_000_000);
+    fs::rename(d.path().join(other), d.path().join(&rel)).unwrap();
+    writes_its_own(d.path(), &reuse);
+}
+
+/// Windows: the same file, rewritten in place: only the change time tells (IMP-101).
+// spec: IMP-101
+#[cfg(windows)]
+#[test]
+fn imp_101_a_proved_file_rewritten_with_the_same_size_and_time_is_not_linked() {
+    let changed = |p: &Path| crate::fsutil::change_stamp(&fs::File::open(p).unwrap()).expect("the test folder keeps change times").changed;
+    let d = vault("rewritten");
+    let (rel, reuse) = proved(d.path());
+    let (file, probe) = (d.path().join(&rel), d.path().join("probe"));
+    let before = changed(&file);
+    // the file system's clock moves in steps: wait for the next one, or the rewrite could get the same change time
+    while {
+        fs::write(&probe, b"x").unwrap();
+        changed(&probe) <= before
+    } {
+        std::thread::yield_now();
+    }
+    fs::write(&file, big(2)).unwrap();
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    writes_its_own(d.path(), &reuse);
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_file_whose_stamp_cannot_be_read_is_not_linked() {
+    let d = vault("no-stamp");
+    let (_, reuse) = proved(d.path());
+    let a = big(1);
+    hooks::reset();
+    hooks::without_stamps();
+    // a proof made before no longer links, and no new one is made, by a worker or by a read here
+    assert_eq!(check_held(d.path(), vec![Wanted::Bytes(a.clone())], &Cancel::default(), &|_| {}).unwrap().len(), 0);
     assert_eq!(find_bytes(d.path(), &a), None);
+    writes_its_own(d.path(), &reuse);
+    hooks::reset();
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_the_worker_looks_at_the_files_it_is_asked_for_and_the_sizes_of_the_index_tell_whether_to_start_it() {
+    let d = vault("sizes");
+    let src = vault("sizes-src");
+    let a = big(1);
+    assert!(Sizes::of(d.path()).is_empty(), "an index that lists nothing: no job");
+    let rel = put(d.path(), "z_media/x.bin", &a);
+    record(d.path(), &rel);
+    put(d.path(), "Projekte/p.bin", &big(2));
+    read_all(d.path());
+    let sizes = Sizes::of(d.path());
+    assert!(!sizes.is_empty() && sizes.lists(6000) && !sizes.lists(6001) && !sizes.lists(10), "{}", sizes.lists(6000));
+    let file = put(src.path(), "in.bin", &a);
+    let made = Wanted::Make(Box::new({
+        let a = a.clone();
+        move || Some(a)
+    }));
+    let held = check_held(d.path(), vec![Wanted::File(src.path().join(file)), made, Wanted::File(src.path().join("gone.bin"))], &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(held.len(), 1, "a file, bytes that are made, and a file that cannot be read (left out)");
 }
 
 // spec: IMP-101
@@ -198,7 +464,7 @@ fn imp_106_a_file_below_4_kib_is_written_as_its_source_says_and_is_not_listed() 
     let d = vault("small");
     let small = vec![9u8; 4095];
     for _ in 0..2 {
-        let stored = crate::media::save_bytes_deduped(d.path(), "icon.png", &small, DATE).unwrap();
+        let stored = crate::media::save_bytes_deduped(d.path(), "icon.png", &small, DATE, &Reuse::Read).unwrap();
         assert!(matches!(stored, Stored::New(_)), "never looked up");
     }
     assert_eq!(fs::read_dir(d.path().join("z_media/2026/11")).unwrap().count(), 2, "two files");
@@ -207,8 +473,8 @@ fn imp_106_a_file_below_4_kib_is_written_as_its_source_says_and_is_not_listed() 
     assert_eq!(counts(d.path()), (0, 0), "not read by the build either");
     // 4096 bytes is the first size that is shared
     let exact = vec![8u8; 4096];
-    crate::media::save_bytes_deduped(d.path(), "a.bin", &exact, DATE).unwrap();
-    assert!(matches!(crate::media::save_bytes_deduped(d.path(), "b.bin", &exact, DATE).unwrap(), Stored::Reused(_)));
+    crate::media::save_bytes_deduped(d.path(), "a.bin", &exact, DATE, &Reuse::Read).unwrap();
+    assert!(matches!(crate::media::save_bytes_deduped(d.path(), "b.bin", &exact, DATE, &Reuse::Read).unwrap(), Stored::Reused(_)));
 }
 
 // spec: IMP-107
@@ -220,7 +486,7 @@ fn imp_107_only_a_file_below_the_media_folder_or_the_addons_folder_is_linked() {
     read_all(d.path());
     assert_eq!(counts(d.path()), (1, 1), "the index lists it");
     let mut wrote = false;
-    let stored = store(d.path(), &a, || {
+    let stored = store(d.path(), &a, &Reuse::Read, || {
         wrote = true;
         Ok(put(d.path(), "z_media/own.pdf", &a))
     })

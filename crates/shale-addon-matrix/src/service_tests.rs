@@ -116,14 +116,14 @@ fn ext_163_the_room_list_and_the_notices_go_out_as_their_own_notifications_with_
     assert_eq!(update.method, CHAT_UPDATE);
     let note: ChatNotification = serde_json::from_value(update.params).unwrap();
     note.validate().unwrap();
-    assert_eq!(note, ChatNotification { account: "acct1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None });
+    assert_eq!(note, ChatNotification { account: "acct1".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None });
     service.shutdown();
 }
 
 // spec: EXT-308, EXT-165, #1532
 #[test]
 fn ext_165_the_number_of_a_command_comes_back_on_its_outcome_and_other_notices_have_none() {
-    // to fail: put `connection: None` in the `Outcome` arm of `Service::on_update`, or give the `other` arm a number
+    // to fail: put `connection: None` in the `Outcome` arm of `Service::on_update` (or `send_id: None`), or give the `other` arm a number or an ID
     let (_dir, _out, service, mut host) = started();
     let outcomes = [
         ChatUpdate::Queued { room: "!r:x".into() },
@@ -132,7 +132,10 @@ fn ext_165_the_number_of_a_command_comes_back_on_its_outcome_and_other_notices_h
         ChatUpdate::FileNotSent { room: "!r:x".into(), name: "a.png".into(), why: "no".into() },
     ];
     for (n, update) in outcomes.into_iter().enumerate() {
-        service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Outcome { connection: 40 + n as u64, update: Box::new(update) }) });
+        service.on_event(Event::Chat {
+            account: "acct1".into(),
+            update: Box::new(ChatUpdate::Outcome { tag: Tag { connection: Some(40 + n as u64), send_id: (n == 1).then(|| "0123456789abcdef0123456789abcdef".to_string()) }, update: Box::new(update) }),
+        });
     }
     service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Queued { room: "!r:x".into() }) });
     service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Error("x".into())) });
@@ -145,6 +148,7 @@ fn ext_165_the_number_of_a_command_comes_back_on_its_outcome_and_other_notices_h
         seen.push(note);
     }
     assert_eq!(seen.iter().map(|n| n.connection).collect::<Vec<_>>(), [Some(40), Some(41), Some(42), Some(43), None, None]);
+    assert_eq!(seen.iter().map(|n| n.send_id.as_deref()).collect::<Vec<_>>(), [None, Some("0123456789abcdef0123456789abcdef"), None, None, None, None], "the ID comes back on its own outcome only");
     assert!(matches!(seen[1].notice, ChatNotice::NotSent { .. }) && matches!(seen[3].notice, ChatNotice::FileNotSent { .. }));
     service.shutdown();
 }
@@ -385,5 +389,25 @@ fn ext_309_a_room_list_that_is_too_big_goes_out_in_parts_and_the_room_that_had_t
         }
         other => panic!("{other:?}"),
     }
+    service.shutdown();
+}
+
+// spec: EXT-414
+#[test]
+fn ext_414_two_overlapping_stored_requests_each_get_their_own_answer_and_a_late_one_is_ignored() {
+    // to fail: key the waiter by the account alone, or deliver one answer to every waiter
+    let (_dir, _out, service, _host) = started();
+    let (first, second) = (channel(), channel());
+    {
+        let mut waiters = lock(&service.waiters);
+        waiters.stored.insert(("acct1".to_string(), 5), first.0);
+        waiters.stored.insert(("acct1".to_string(), 6), second.0);
+    }
+    let answer = |request, answer| service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Stored { request, answer }) });
+    answer(6, Ok(vec![]));
+    answer(5, Ok(vec!["0123456789abcdef0123456789abcdef".to_string()]));
+    answer(5, Err("late".into()));
+    assert_eq!((first.1.recv().unwrap(), second.1.recv().unwrap()), (Ok(vec!["0123456789abcdef0123456789abcdef".to_string()]), Ok(vec![])));
+    assert!(lock(&service.waiters).stored.is_empty(), "an answered waiter is taken out");
     service.shutdown();
 }

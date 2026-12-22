@@ -130,6 +130,8 @@ impl ChatState {
     /// stays in memory. Call it while the account is still in `accounts`.
     pub(super) fn drop_out(&mut self, id: &str) {
         let Some(user) = self.account(id).map(|a| a.entry.user_id.clone()) else { return };
+        // (what waited for the add-on's answer about its ID is not asked about any more: the entries wait for their account as for any other, EXT-414)
+        self.unconfirmed.forget_account(id);
         let taken = self.hold.take_account(id);
         let held: Vec<Entry> = taken.iter().map(|h| Entry::from_held(h, false).named(self.who(&h.chat))).collect();
         let n = self.undelivered.account_gone(id, held);

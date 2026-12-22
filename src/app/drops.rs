@@ -99,6 +99,15 @@ impl DragState {
     }
 }
 
+/// What one import made.
+struct ImportResult<'a> {
+    made: &'a [PathBuf],
+    files: &'a [PathBuf],
+    linked: &'a [import::Linked],
+    reused: &'a [import::Reused],
+    errors: Vec<String>,
+}
+
 impl ShaleApp {
     /// The vault's folders for the folder picker (without the media folder and hidden ones).
     pub fn import_folders(&self) -> Vec<String> {
@@ -344,6 +353,8 @@ impl ShaleApp {
                 false
             }
             ImportAction::Import => {
+                // what a job proved counts for this attempt only: one that ends early (a busy lock) forgets it, and the next reads again (IMP-101)
+                let proved = d.proved.take();
                 // the box is the free subfolder of a source folder when every ticked item is a mail, event or post, else a vault folder
                 let mode = import::addon::of_items(&d.items);
                 let folder = match import_folder(&d.folder, mode) {
@@ -374,6 +385,7 @@ impl ShaleApp {
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
                     tree: None,
+                    ..Default::default()
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
@@ -396,18 +408,18 @@ impl ShaleApp {
                     self.history_before_overwrite(p);
                 }
                 let Some(v) = &mut self.vault else { return true };
-                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and
-                // the dialog calls this again when it is done
-                if d.converting.is_none() {
-                    match d.start_conversion(v.root.clone()) {
-                        Ok(true) => return false,
-                        Ok(false) => {}
-                        Err(e) => {
-                            d.error = Some(e);
-                            return false;
-                        }
+                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and the files of the vault the import may link are read in
+                // another (IMP-101), never on this thread; the dialog calls this again when they are done
+                d.proved = proved;
+                match d.start_jobs(v.root.clone()) {
+                    Ok(true) => return false,
+                    Ok(false) => {}
+                    Err(e) => {
+                        d.error = Some(e);
+                        return false;
                     }
                 }
+                let opts = import::Options { reuse: d.proved.take().unwrap_or_default(), ..opts };
                 let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
                 // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
@@ -454,62 +466,66 @@ impl ShaleApp {
                 self.save_config();
                 // a mail, event or post is in the dated folders below its source folder (and the free subfolder)
                 let place_folder = if mode.is_some() { PathBuf::from(source_dir).join(&folder) } else { folder.clone() };
-                let place = if place_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&place_folder)) };
-                let note_text = match made.len() {
-                    0 => String::new(),
-                    1 => format!("Imported 1 note into {place}"),
-                    n => format!("Imported {n} notes into {place}"),
-                };
-                let file_text = match files.len() {
-                    0 => String::new(),
-                    1 => "Saved 1 file to the media folder".to_string(),
-                    n => format!("Saved {n} files to the media folder"),
-                };
-                let linked_text = match linked.len() {
-                    0 => String::new(),
-                    1 => "Linked 1 file where it is".to_string(),
-                    n => format!("Linked {n} files where they are"),
-                };
-                let reused_text = match reused.len() {
-                    0 => String::new(),
-                    1 => "Linked 1 file the vault has already".to_string(),
-                    n => format!("Linked {n} files the vault has already"),
-                };
-                self.toast([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
-                // two or more results: a window says what was made (IMP-056); else the one is opened
-                let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
-                let mut errors = errors;
-                if !summary {
-                    for e in errors.drain(..) {
-                        self.toast(e);
-                    }
-                }
-                // the folder of the notes, or the folder of the first file (none for files that stay outside)
-                let shown = if let Some(first) = made.first() {
-                    Some(if mode.is_some() { first.parent().unwrap_or(Path::new("")).to_path_buf() } else { folder.clone() })
-                } else {
-                    files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf())
-                };
-                if let Some(shown) = shown {
-                    self.tree.expanded.insert(shown.clone());
-                    let mut p = shown.parent();
-                    while let Some(x) = p {
-                        if !x.as_os_str().is_empty() {
-                            self.tree.expanded.insert(x.to_path_buf());
-                        }
-                        p = x.parent();
-                    }
-                }
-                self.actions.push(Action::Rescan);
-                if summary {
-                    if let Some(v) = &self.vault {
-                        self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, &made, &files, &linked, errors, place))));
-                    }
-                } else if let Some(rel) = made.first().or(files.first()) {
-                    self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
-                }
+                // the folder of the notes; none when there are only files (the first file says where they are)
+                let notes_folder = made.first().map(|first| if mode.is_some() { first.parent().unwrap_or(Path::new("")).to_path_buf() } else { folder.clone() });
+                self.show_imported(&place_folder, notes_folder, ImportResult { made: &made, files: &files, linked: &linked, reused: &reused, errors });
                 true
             }
+        }
+    }
+
+    /// Say what an import made: the toasts, the folder opened in the tree, and the summary window or the one note.
+    fn show_imported(&mut self, place_folder: &Path, notes_folder: Option<PathBuf>, result: ImportResult) {
+        let ImportResult { made, files, linked, reused, errors } = result;
+        let place = if place_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(place_folder)) };
+        let note_text = match made.len() {
+            0 => String::new(),
+            1 => format!("Imported 1 note into {place}"),
+            n => format!("Imported {n} notes into {place}"),
+        };
+        let file_text = match files.len() {
+            0 => String::new(),
+            1 => "Saved 1 file to the media folder".to_string(),
+            n => format!("Saved {n} files to the media folder"),
+        };
+        let linked_text = match linked.len() {
+            0 => String::new(),
+            1 => "Linked 1 file where it is".to_string(),
+            n => format!("Linked {n} files where they are"),
+        };
+        let reused_text = match reused.len() {
+            0 => String::new(),
+            1 => "Linked 1 file the vault has already".to_string(),
+            n => format!("Linked {n} files the vault has already"),
+        };
+        self.toast([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
+        // two or more results: a window says what was made (IMP-056); else the one is opened
+        let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
+        let mut errors = errors;
+        if !summary {
+            for e in errors.drain(..) {
+                self.toast(e);
+            }
+        }
+        // the folder of the notes, or the folder of the first file (none for files that stay outside)
+        let shown = notes_folder.or_else(|| files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
+        if let Some(shown) = shown {
+            self.tree.expanded.insert(shown.clone());
+            let mut p = shown.parent();
+            while let Some(x) = p {
+                if !x.as_os_str().is_empty() {
+                    self.tree.expanded.insert(x.to_path_buf());
+                }
+                p = x.parent();
+            }
+        }
+        self.actions.push(Action::Rescan);
+        if summary {
+            if let Some(v) = &self.vault {
+                self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, made, files, linked, errors, place))));
+            }
+        } else if let Some(rel) = made.first().or(files.first()) {
+            self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
         }
     }
 

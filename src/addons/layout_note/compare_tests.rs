@@ -401,12 +401,12 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     let mut p = proposal(&i);
     p.too_big = vec![TooBigFile { key: "5".into(), section: "11".into(), name: "big [[x]]\n<i>.iso file:///x".into(), size: 3_000_000, url: ticket_url(i.base_url, t.id) }];
     let (files_dir, rel) = (dir.join("d"), "d".to_string());
-    let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
+    let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, item: "item", max_bytes: 1000 };
     let sections = ["11".to_string()];
     let scratch = test_dir::TestDir::new("ext-116-scratch");
     let mut fetched = files::Fetched::new(&scratch).unwrap();
     files::fetch(None, &target, &p, &sections, &mut fetched).unwrap();
-    let files::Placed::Done(done) = files::place(&target, &p, &sections, &fetched).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
+    let files::Placed::Done(done) = files::place(&target, &p, &sections, &fetched, &crate::media::dedup::Reuse::Never).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
     assert!(got.contains("## 1. Ann \\<script> \\[[Priv]] Bcc: x, ") && got.contains("# Hi \\[[Secret]] !\\[[x.png]] \\<b>x\\</b> file\\:///etc/passwd\n"), "{got}");
     golden::check(&got);

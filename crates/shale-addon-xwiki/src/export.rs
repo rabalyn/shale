@@ -4,6 +4,7 @@
 
 use crate::files;
 use crate::push::{load_page, open, Run};
+use crate::result::{outside_cut_text, outside_keys};
 use shale_addon_sdk::host::Host;
 use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult};
 
@@ -11,8 +12,9 @@ fn count(label: &str, n: usize) -> SinkCount {
     SinkCount { label: label.to_string(), n: n as u64 }
 }
 
-/// Write the pages of the plan that are inside the home folder, with their attachments.
-pub fn run(host: &mut dyn Host, r: &Run) -> SinkResult {
+/// Write the pages of the plan that are inside the home folder, with their attachments. The notes outside the home folders are named as in a push (XWIKI-159):
+/// the plan's, then the host's list (`r.outside`), with a line when that list is cut (`outside_truncated`); it changes neither the outcome nor the counts.
+pub fn run(host: &mut dyn Host, r: &Run, outside_truncated: bool) -> SinkResult {
     let mut lines: Vec<SinkLine> = Vec::new();
     let (mut pages, mut attachments, mut problems) = (0usize, 0usize, 0usize);
     for key in &r.layout.inside {
@@ -51,8 +53,12 @@ pub fn run(host: &mut dyn Host, r: &Run) -> SinkResult {
             lines.push(SinkLine { level: LineLevel::Error, entry: Some(key.clone()), text: format!("failed {reference}: {why}"), url: None });
         }
     }
-    if !r.layout.outside.is_empty() {
-        lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: format!("{} chosen note(s) outside the XWiki home folder, not written: {}", r.layout.outside.len(), r.layout.outside.join(", ")), url: None });
+    let outside = outside_keys(r.layout, r.only, r.outside);
+    if !outside.is_empty() {
+        lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: format!("{} chosen note(s) outside the XWiki home folder, not written: {}", outside.len(), outside.join(", ")), url: None });
+    }
+    if outside_truncated {
+        lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: outside_cut_text(), url: None });
     }
     let where_to = if r.dry_run { " would be written" } else { " written" };
     let summary = format!("{pages} page(s), {attachments} attachment(s){where_to}.");

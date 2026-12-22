@@ -106,15 +106,16 @@ impl Taken {
 /// it is when `how` says so and it is a picture, PDF, sound or video; any other file is copied to
 /// the media folder (a number is added if the name is taken).
 pub fn bring(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
-    bring_with(vault_root, libraries, src, how, date, false)
+    bring_with(vault_root, libraries, src, how, date, None)
 }
 
-/// [`bring`] for the Import dialog: a file whose bytes the vault holds already is not copied (IMP-104, IMP-102).
-pub fn bring_deduped(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
-    bring_with(vault_root, libraries, src, how, date, true)
+/// [`bring`] for the Import dialog: a file whose bytes the vault holds already is not copied (IMP-104, IMP-102), as `reuse`
+/// finds it (IMP-101).
+pub fn bring_deduped(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), reuse: &super::dedup::Reuse) -> io::Result<Taken> {
+    bring_with(vault_root, libraries, src, how, date, Some(reuse))
 }
 
-fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), deduped: bool) -> io::Result<Taken> {
+fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), deduped: Option<&super::dedup::Reuse>) -> io::Result<Taken> {
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     let file = src.canonicalize()?;
     if let Ok(rel) = file.strip_prefix(&root) {
@@ -125,9 +126,9 @@ fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice,
         let file = crate::fsutil::plain_path(file);
         return Ok(Taken::Linked { link: link_text(&file, &libraries), path: file });
     }
-    if deduped {
+    if let Some(reuse) = deduped {
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        return super::import_file_deduped(vault_root, src, date).map(|s| match s {
+        return super::import_file_deduped(vault_root, src, date, reuse).map(|s| match s {
             super::dedup::Stored::New(rel) => Taken::Copied(rel),
             super::dedup::Stored::Reused(rel) => Taken::Reused { rel, name },
         });

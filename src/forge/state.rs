@@ -152,6 +152,8 @@ pub struct ForgeState {
     asked: HashSet<String>,
     /// Why a request failed, by its text; a new answer or a refresh clears it.
     pub failed: HashMap<String, String>,
+    /// The requests of `failed` whose answer was too big to show (FRG-280).
+    too_big: HashSet<String>,
     pub ui: HashMap<ForgeRef, ListUi>,
     /// The controls drawn in the last frame, by name (the UI tests find them here).
     pub rects: Vec<(String, eframe::egui::Rect)>,
@@ -241,6 +243,7 @@ impl ForgeState {
             wake_in: None,
             asked: HashSet::new(),
             failed: HashMap::new(),
+            too_big: HashSet::new(),
             ui: HashMap::new(),
             rects: Vec::new(),
             now: 0,
@@ -557,6 +560,23 @@ impl ForgeState {
         self.failed.get(&req_id(cmd)).map(String::as_str)
     }
 
+    /// Whether the request failed because the forge's answer was too big to show.
+    pub fn answered_too_big(&self, cmd: &ForgeCommand) -> bool {
+        let id = req_id(cmd);
+        self.failed.contains_key(&id) && self.too_big.contains(&id)
+    }
+
+    /// The line a view shows for a failed request: the forge did not answer, or it did and the answer is too big (FRG-280).
+    pub fn failure_line(&self, cmd: &ForgeCommand) -> Option<String> {
+        let why = self.failure(cmd)?;
+        Some(if self.answered_too_big(cmd) { crate::i18n::tr("forge-too-big") } else { crate::i18n::tr_args("forge-failed", &[("why", why)]) })
+    }
+
+    /// The address of an item that a list on screen or in memory holds, for an item whose detail did not come.
+    pub fn listed_url(&self, key: &ItemKey) -> Option<String> {
+        self.lists.iter().filter(|(list, _)| list.r == key.r).flat_map(|(_, data)| &data.items).find(|item| item.id == key.id).map(|item| item.url.clone())
+    }
+
     /// The tab of `r`: its memory, made when it is first drawn (the number of tabs is capped).
     pub fn ui_of(&mut self, r: &ForgeRef) -> &mut ListUi {
         if !self.ui.contains_key(r) && self.ui.len() >= MAX_KEPT {
@@ -714,7 +734,8 @@ impl ForgeState {
                 self.book.arrived(&key, state, checks);
             }
             ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
-            ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why)),
+            ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why), false),
+            ForgeUpdate::TooBig(what) => self.fail(what, crate::i18n::tr("forge-too-big"), true),
             ForgeUpdate::Acted { send, outcome } => {
                 if let Some(a) = self.composer.on_acted(send, outcome) {
                     self.applied(a);
@@ -855,7 +876,7 @@ impl ForgeState {
         }
     }
 
-    fn fail(&mut self, what: Failed, why: String) {
+    fn fail(&mut self, what: Failed, why: String, too_big: bool) {
         let cmd = match what {
             Failed::Repos(account) => ForgeCommand::Repos { account, page: 1 },
             Failed::Branches { account, repo, page } => ForgeCommand::Branches { account, repo, page },
@@ -884,6 +905,11 @@ impl ForgeState {
         self.asked.remove(&id);
         self.polls.failed(&id, crate::scheduler::now());
         self.failed.insert(id.clone(), why);
+        if too_big {
+            self.too_big.insert(id.clone());
+        } else {
+            self.too_big.remove(&id);
+        }
         if let ForgeCommand::Repos { account, .. } = &cmd {
             if self.repos_dirty.contains(account) {
                 self.failed.remove(&id);
