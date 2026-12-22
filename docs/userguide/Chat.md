@@ -224,11 +224,16 @@ that you know who can read it.
   (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
 - **A message that could not leave when Shale closed**: when Shale ends (a shutdown, a logout, an error, or a close after
   **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
-  in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
-  names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
-  If the chat program stops **while Shale waits for its answer** about a message, an edit or a file, Shale does not know
-  whether it was sent: it says that the message **may have been sent**, and you should look in the room first. The text
-  comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
+  in time, Shale keeps it in a file in its data folder. With Matrix chat storage checks, it asks the account whether the
+  message was stored when the account comes back; older chat programs that do not support this check follow the recovery
+  path at once. It is **never sent by itself**. If the recovery notice says it **may have been sent**, look in the room first.
+  If the chat program stops **while Shale waits for its answer** about a message, an edit or a file, Shale checks with
+  the account whether it stored that send. For up to 60 seconds a line beside the box says it is checking; the message
+  stays in the recovery file. If the account confirms the ID, Shale removes the entry without a warning: this means it
+  is queued, not delivered, and a later send failure still appears as usual. If the account
+  does not know the ID, does not come back, or does not answer in time, Shale says that the message **may have been sent**,
+  and you should look in the room first. Should the account confirm the send after all, later, Shale says so: do not send it
+  again. The text comes back into the box only when the box is empty, and then a note beside it says the same until you send or clear
   the text. If the box holds other text, nothing in it is touched: the message is shown above the box with **Put in the
   box**, **Copy** and **Delete…**, and it never goes into the box by itself. **Put in the box** is greyed out while you edit or answer a message (an edited or answered message goes only into an empty box). The note beside the text goes when you send or clear it. It is also kept in the file at once.
   Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.

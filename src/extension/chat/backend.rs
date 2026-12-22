@@ -317,7 +317,7 @@ impl RealBackend for ProtocolChatBackend {
                 *lock(&self.inner.policy) = Some(policy);
                 let accounts: Vec<String> = lock(&self.inner.connected).iter().cloned().collect();
                 for account in accounts {
-                    let params = ChatCommandParams { account, command: super::map::policy_cmd(policy), connection: None };
+                    let params = ChatCommandParams { account, command: super::map::policy_cmd(policy), connection: None, send_id: None };
                     if let Ok(params) = serde_json::to_value(&params) {
                         // (no answer is waited for: an account that is not open takes the settings when it is opened)
                         let _ = self.inner.env.link.request(CHAT_COMMAND, params);

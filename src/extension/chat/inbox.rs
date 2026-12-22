@@ -145,7 +145,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn notice(account: &str) -> Inbound {
-        Inbound::Notice(ChatNotification { account: account.into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None })
+        Inbound::Notice(ChatNotification { account: account.into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None })
     }
 
     // spec: EXT-170, CHAT-156

@@ -35,13 +35,17 @@ fn ext_285_the_other_states_keep_their_words() {
 // spec: EXT-165, #1532
 #[test]
 fn ext_165_an_outcome_carries_the_number_of_its_command_and_one_without_a_number_is_bare() {
-    // to fail: return `update` unchanged for `Some(_)` in `numbered`
+    // to fail: return `update` unchanged for a tag with a number or an ID in `numbered`
     use crate::chat_rt::numbered;
-    use crate::model::ChatUpdate;
+    use crate::model::{ChatUpdate, Tag};
     let queued = || ChatUpdate::Queued { room: "!r:x".into() };
-    assert_eq!(format!("{:?}", numbered(None, queued())), format!("{:?}", queued()));
-    match numbered(Some(9), queued()) {
-        ChatUpdate::Outcome { connection, update } => assert_eq!((connection, format!("{update:?}")), (9, format!("{:?}", queued()))),
+    assert_eq!(format!("{:?}", numbered(Tag::default(), queued())), format!("{:?}", queued()));
+    match numbered(Tag::connection(9), queued()) {
+        ChatUpdate::Outcome { tag, update } => assert_eq!((tag, format!("{update:?}")), (Tag::connection(9), format!("{:?}", queued()))),
         other => panic!("{other:?}"),
     }
+    // the ID of the message (EXT-414) alone makes an outcome too, and comes back with the number
+    let both = Tag { connection: Some(2), send_id: Some("0123456789abcdef0123456789abcdef".into()) };
+    assert!(matches!(numbered(Tag { connection: None, send_id: both.send_id.clone() }, queued()), ChatUpdate::Outcome { tag, .. } if tag.send_id == both.send_id && tag.connection.is_none()));
+    assert!(matches!(numbered(both.clone(), queued()), ChatUpdate::Outcome { tag, .. } if tag == both));
 }
