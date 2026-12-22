@@ -10,7 +10,7 @@ use crate::http_redirect::{self, HttpError};
 use zeroize::Zeroizing;
 
 /// Headers that carry a login: the host adds them, a caller may not (case does not matter).
-const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
+const CREDENTIAL_HEADERS: [&str; 4] = ["authorization", "cookie", "proxy-authorization", "x-api-key"];
 
 /// The biggest answer the host returns when the caller names no limit.
 const MAX_REPLY: u64 = 50 * 1024 * 1024;
@@ -36,6 +36,27 @@ pub struct HttpRequest {
     /// Keep only this many bytes of the end of the body (EXT-418): the answer's `tail_of` is the length of the whole body and `max_bytes` still ends a longer one.
     /// Only for a `GET` without a body.
     pub tail: Option<usize>,
+    /// The request is of an add-on that only reads (EXT-442): the paths below the account's address that it may `POST` to. None: every method may be sent.
+    pub read_only: Option<Vec<String>>,
+}
+
+/// The headers that make a server take a request for another method than the one it was sent with.
+const METHOD_OVERRIDE_HEADERS: [&str; 3] = ["x-http-method-override", "x-http-method", "x-method-override"];
+
+/// Whether a request of an add-on that only reads may go (EXT-442): `GET` and `HEAD`, and `POST` to the account's own server at a listed path below the account's
+/// address. The address is compared as it is written: one that needs any normalisation (`..`, `%2e`, a query) is not equal to a listed one, so it is refused.
+fn read_only_allows(posts: &[String], method: &str, url: &str, own: bool, base: &str) -> Result<(), String> {
+    match method {
+        "GET" | "HEAD" => Ok(()),
+        "POST" if own && is_listed(posts, url, base) => Ok(()),
+        _ => Err("this add-on only reads: the request was not sent (it may use GET and HEAD, and POST only to the addresses its manifest lists)".into()),
+    }
+}
+
+fn is_listed(posts: &[String], url: &str, base: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else { return false };
+    let Some(path) = rest.find(['/', '?', '#']).and_then(|at| rest[at..].strip_prefix(base)) else { return false };
+    posts.iter().any(|p| p == path)
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -46,7 +67,7 @@ impl std::fmt::Debug for HttpRequest {
 
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
-        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None, tail: None }
+        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None, tail: None, read_only: None }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> HttpRequest {
@@ -97,12 +118,19 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
         if let Some(why) = refused_header(name) {
             return Err(why);
         }
+        if req.read_only.is_some() && METHOD_OVERRIDE_HEADERS.iter().any(|h| name.trim().eq_ignore_ascii_case(h)) {
+            return Err(format!("this add-on only reads: it may not set the header {}", name.trim()));
+        }
         if value.chars().any(char::is_control) {
             return Err(format!("the header {} holds a line break or control character", name.trim()));
         }
     }
     let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: req.upload.as_deref().map(|path| http_curl::Upload::Raw { path }), grant: &account.grant, follow: req.follow };
     let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
+        // before anything is sent, and again for every address a redirect leads to
+        if let Some(posts) = &req.read_only {
+            read_only_allows(posts, hop.method, hop.url, hop.credentials, account.grant.base_path())?;
+        }
         let (login, bearer) = login_for(account, hop.credentials)?;
         let mut lines: Vec<Zeroizing<String>> = req.headers.iter().map(|(k, v)| crate::secret::concat(&[k.trim(), ": ", v])).collect();
         let jar = req.session_cookies.as_ref().filter(|_| hop.credentials);
@@ -122,7 +150,7 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
     Ok(reply(r, &url, location))
 }
 
-/// The user name and password for curl's own input (Basic) and the `Authorization` line (Bearer) the host adds, for a
+/// The user name and password for curl's own input (Basic) and the login line (`Authorization`, `Cookie` or `x-api-key`) the host adds, for a
 /// server that is the account's own; nothing for any other.
 fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zeroizing<String>>), String> {
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
@@ -135,10 +163,16 @@ fn login_for(account: &ConnectAccount, own: bool) -> Result<(Account, Option<Zer
         Credentials::Bearer(token) => Ok((none, Some(authorization("Authorization: Bearer ", &token()?)?))),
         Credentials::Token(token) => Ok((none, Some(authorization("Authorization: Token token=", &token()?)?))),
         Credentials::Cookie(cookies) => Ok((none, Some(authorization("Cookie: ", &cookies()?)?))),
+        Credentials::ApiKey(key) => Ok((none, Some(authorization("x-api-key: ", &key()?)?))),
+        Credentials::AuthToken { secret, bearer_prefix } => {
+            let value = secret()?;
+            let bearer = bearer_prefix.as_deref().is_some_and(|p| !p.is_empty() && value.starts_with(p));
+            Ok((none, Some(authorization(if bearer { "Authorization: Bearer " } else { "Authorization: Token " }, &value)?)))
+        }
     }
 }
 
-/// The `Authorization` line for `token`, which may not hold a line break.
+/// The login line for `token`, which may not hold a line break.
 fn authorization(prefix: &str, token: &str) -> Result<Zeroizing<String>, String> {
     if token.chars().any(char::is_control) {
         return Err("the access token contains line breaks or control characters".into());

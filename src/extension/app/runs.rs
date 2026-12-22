@@ -194,6 +194,7 @@ impl Runner {
         let told = logins::resolve(&account, &registry);
         let record = super::target::record_of(&told, Some(&installed.manifest));
         let net = Arc::new(NetService::new());
+        net.limit_to_reads(&installed.manifest);
         net.set_built(HashMap::from([(account.id.clone(), credential::run_builder(addon, decl, &told, login, secret))]));
         let launcher = launch(addon, installed.helper, installed.manifest.capabilities.clone()).map_err(|e| format!("{name} could not be started: {e}"))?;
         // an answer over one line of the add-on's request is kept in a folder of this call and read by the add-on in chunks (EXT-110)
