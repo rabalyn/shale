@@ -39,6 +39,11 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         r#"std::fs::create_dir_all(path).map_err(|e| format!("could not make {}: {e}", path.display()))"#,
         "the folder of a conflict copy (the path went through `vault::write_path` just before) or of the kept text in the git folder; the file itself is made with `create_new` or `write_atomic`",
     ),
+    (
+        "src/git/partial.rs",
+        "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
+        "the folder of a file that comes back after a pull that did not finish, whose path went through `vault::write_path` just before; the file itself is made with `create_new`",
+    ),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
@@ -187,7 +192,22 @@ const LOCKED: &[&str] = &[
 ];
 
 /// What makes, replaces, renames or removes a file.
-const WRITES: &[&str] = &["write_atomic", "create_new(", "create_new_private(", "copy_new(", "rename_noreplace(", "keep_beside(", "save_private(", "fs::write(", "fs::rename(", "fs::copy(", "remove_file(", "remove_dir(", "remove_dir_all("];
+const WRITES: &[&str] = &[
+    "write_atomic",
+    "create_new(",
+    "create_new_private(",
+    "replace_unchanged_with(",
+    "copy_new(",
+    "rename_noreplace(",
+    "keep_beside(",
+    "save_private(",
+    "fs::write(",
+    "fs::rename(",
+    "fs::copy(",
+    "remove_file(",
+    "remove_dir(",
+    "remove_dir_all(",
+];
 
 /// What shows that a function runs under the vault's lock: the guard in its signature, or the lock
 /// taken or checked in its body.
@@ -291,7 +311,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/taken_in.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/conflict_file.rs", "create_again", "only reached from functions that hold the guard: the cycle of the sync"),
     ("src/gitsync/conflict_file.rs", "keep_copy", "only reached from functions that hold the guard: the cycle of the sync"),
-    ("src/gitsync/interrupted.rs", "begin", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/gitsync/interrupted.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/movein.rs", "copy_check_and_place", "only reached from functions that hold the guard: `move_in`"),
     ("src/gitsync/movein.rs", "remove_dir", "only reached from functions that hold the guard: `move_in`"),

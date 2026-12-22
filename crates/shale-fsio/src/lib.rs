@@ -1580,6 +1580,24 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8])
     Ok(())
 }
 
+/// Put what `fill` writes in the place of the file at `path`, **only while that file still holds exactly `expected`** (read just
+/// before the rename): a temporary file next to it, flushed, then renamed over it, so `path` never holds a half. `false`: the file
+/// is gone or holds something else, and nothing was changed. The permissions are those of the old file; a link below `root`, and a
+/// read-only file, are refused.
+pub fn replace_unchanged_with(root: &Path, path: &Path, expected: &[u8], fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<bool> {
+    ensure_no_links(root, path)?;
+    let Ok(meta) = fs::metadata(path) else { return Ok(false) };
+    refuse_read_only(path, Some(&meta.permissions()))?;
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, Some(&meta.permissions()), Some(path), true, None, fill)?;
+    if !matches!(fs::read(path), Ok(now) if now == expected) {
+        return Ok(false);
+    }
+    rename_replace(&tmp, path).map_err(|e| named(path, e))?;
+    guard.disarm();
+    sync_dir(path.parent().unwrap_or(Path::new(".")));
+    Ok(true)
+}
+
 /// The start of the name of a file that an exchange (`replace_if_unchanged_in`) put aside: it holds the new text before the exchange and
 /// the file that was replaced after it. The sweep of old temporary files (`.shale-tmp-`) never touches such a file: after a crash it may
 /// hold the only copy of what another program wrote (#1398).

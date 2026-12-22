@@ -46,6 +46,16 @@ pub struct Saved {
     pub shelved: Vec<PathBuf>,
 }
 
+impl Saved {
+    /// `error`, with where the texts with markers went: what was put away is told also when the rest failed.
+    pub(crate) fn told(&self, error: String) -> String {
+        match self.shelved.first() {
+            Some(first) => format!("{error}; a text with conflict markers was kept in {}", first.display()),
+            None => error,
+        }
+    }
+}
+
 fn tracked(git: &Git, vault: &Path, path: &Path) -> Result<bool, String> {
     Ok(!git.ok(vault, args!["ls-files", "-z", "--", names::literal(path)])?.stdout.is_empty())
 }
@@ -313,7 +323,7 @@ pub fn keep_edited(git: &Git, vault: &Path, stamp: &str) -> Result<Vec<(PathBuf,
 }
 
 /// The text of `spec` (`HEAD:path`, `<commit>:path`, `:0:path`), None when git has none.
-fn blob(git: &Git, vault: &Path, spec: &OsStr) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn blob(git: &Git, vault: &Path, spec: &OsStr) -> Result<Option<Vec<u8>>, String> {
     let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", spec])?;
     if !o.ok {
         return Ok(None);
@@ -322,7 +332,7 @@ fn blob(git: &Git, vault: &Path, spec: &OsStr) -> Result<Option<Vec<u8>>, String
 }
 
 /// A file of the git folder's `shale-recovered/<stamp>/` for text with conflict markers.
-fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text()).join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
     let first = dir.join(rel);
     if let Some(parent) = first.parent() {
@@ -353,7 +363,7 @@ fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Res
 
 /// The tree git's own merge of `ours` and `theirs` gives (what a merge without our person's hand would have written, conflict text with markers
 /// included), None when this git cannot say (`merge-tree --write-tree` needs git 2.40).
-fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
+pub(crate) fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
     let o = git.run(vault, args!["merge-tree", "--write-tree", "--allow-unrelated-histories", "-X", "no-renames", ours, theirs])?;
     // (exit 1 is a merge with conflicts: the tree is still the first line)
     let first = o.text().lines().next().unwrap_or("").trim().to_string();
@@ -443,27 +453,34 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
 /// A crash while git wrote the files of a merge, before it was a merge: a file with git's conflict markers that `HEAD`'s version does not
 /// have goes to the git folder (`shelve`, reported) and is restored from `HEAD`; nothing else is touched (SYNC-124). The caller holds the tree lock.
 /// The file is replaced only while it still holds the text that was shelved (#1432, [`restore_marked`]).
+#[cfg(test)]
 pub fn restore_marker_files(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
     let mut saved = Saved::default();
+    restore_marker_files_where(tree, git, vault, stamp, &|_| Ok(true), &mut saved)?;
+    Ok(saved)
+}
+
+/// [`restore_marker_files`] for the files that `ours` says the call may have marked (SYNC-200), into `saved`.
+pub(crate) fn restore_marker_files_where(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str, ours: &dyn Fn(&Path) -> Result<bool, String>, saved: &mut Saved) -> Result<(), String> {
     for rel in names::paths(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout)? {
         if matches!(std::fs::symlink_metadata(vault.join(&rel)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
             continue;
         }
         let now = read_plain(vault, &rel)?;
         let Some(head) = blob(git, vault, &names::rev_path("HEAD", &rel))? else { continue };
-        if !has_markers(&now) || has_markers(&head) {
+        if !has_markers(&now) || has_markers(&head) || !ours(&rel)? {
             continue;
         }
-        restore_marked(tree, git, vault, stamp, &rel, (now, &head), &mut saved)?;
+        restore_marked(tree, git, vault, stamp, &rel, (now, &head), saved)?;
     }
-    Ok(saved)
+    Ok(())
 }
 
 /// The file `rel`, which holds `now` (a text with markers), gets `head`'s text, **only if it still holds the text that was shelved** (`vault::replace_file_bytes`).
 /// Another program or the person may save it in between (#1432): then the file is read again; a text without markers is the person's resolution and is left
 /// alone, a file that was deleted stays deleted, a text with markers is shelved too and the replace is tried again, at most `NOTE_TRIES` times in all, then it is an
 /// error (the caller does not end the note of the merge, so the next sync tries again). A third version that the replace kept is a conflict copy in `saved`.
-fn restore_marked(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str, rel: &Path, (mut now, head): (Vec<u8>, &[u8]), saved: &mut Saved) -> Result<(), String> {
+pub(crate) fn restore_marked(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str, rel: &Path, (mut now, head): (Vec<u8>, &[u8]), saved: &mut Saved) -> Result<(), String> {
     for _ in 0..crate::vault::NOTE_TRIES {
         saved.shelved.push(shelve(git, vault, stamp, rel, &now)?);
         match crate::vault::replace_file_bytes(tree, vault, rel, &now, head) {
