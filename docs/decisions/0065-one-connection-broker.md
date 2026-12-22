@@ -316,3 +316,9 @@ Section 1 says no resolver file is readable. `curl` and `git` also read `/etc` w
 `ssh_config` and the account files for ssh), the resolver files only for the named exception of a git LFS transfer
 (`resolv.conf`, `hosts`, `nsswitch.conf`, `host.conf`, `gai.conf`, `services`). The lists, the rules for links and the
 message for a missing certificate store are SEC-101. The broker's own policy is unchanged.
+- **2026-12-22, the endpoint path may hold any name (#1575, SEC-103).** Shale refused every endpoint whose path held more
+  than ASCII letters, digits and `._-`, so that no consumer needed quoting. A temporary folder below `RUNNER~1` or below a
+  user name with a space or an umlaut had no network at all. The path is now quoted per consumer: percent-encoded in the
+  proxy URL of curl and git (both decode it once, so the statement of 2026-12-13 that git passes it as it is holds only
+  for paths without `%`), and in double quotes in ssh's `ProxyCommand`. On Windows the endpoint's folder name is at most
+  five bytes, so that user names up to about 30 bytes fit the 104 bytes of the path.

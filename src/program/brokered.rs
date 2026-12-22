@@ -125,16 +125,42 @@ fn make_dir_in(bases: &[PathBuf]) -> Result<PathBuf, String> {
     Err(format!("the folder of the connection broker's endpoint cannot be made: {why}"))
 }
 
-/// Whether curl and git can take `path` unchanged inside a proxy address: plain letters, digits and `/ . _ -`; on Windows a path
-/// on a drive with a letter (`C:\…`) of letters, digits and `\ . _ -`.
-pub fn is_plain(path: &Path) -> bool {
-    let Some(t) = path.to_str() else { return false };
-    let plain = |rest: &str, sep: char| rest.chars().all(|c| c.is_ascii_alphanumeric() || c == sep || matches!(c, '.' | '_' | '-'));
-    if cfg!(windows) {
+/// Whether `path` can be named to the programs that connect to it (SEC-103): text without control characters, absolute; on Windows
+/// on a drive with a letter (`C:\…`; no share and no device path) and without a character no file name there has. Every other
+/// character is allowed, because each program gets the path quoted for it: curl and git percent-encoded
+/// ([`crate::sandbox::curl::socket_url_path`]), ssh's shell in quotes ([`crate::sandbox::policies::git::relay_ssh_command`]); the
+/// sandboxes take a path as data.
+pub fn is_usable(path: &Path) -> bool {
+    path.to_str().is_some_and(|t| usable_text(t, cfg!(windows)))
+}
+
+/// [`is_usable`] for the text of a path of Windows or of Unix.
+fn usable_text(t: &str, windows: bool) -> bool {
+    if t.chars().any(char::is_control) {
+        return false;
+    }
+    if windows {
         let b = t.as_bytes();
-        b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && plain(&t[3..], '\\')
+        b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && !t[3..].contains([':', '"', '*', '?', '<', '>', '|', '/'])
     } else {
-        t.starts_with('/') && plain(t, '/')
+        t.starts_with('/')
+    }
+}
+
+/// Whether `endpoint` is below the run's folder `dir`, by names alone (no `..`). The broker makes its path from the text of `dir`
+/// that it was told, so both have the same form (a short Windows name stays short, `/var` stays `/var`).
+fn is_inside(endpoint: &Path, dir: &Path) -> bool {
+    endpoint.strip_prefix(dir).is_ok_and(|rest| rest.components().next().is_some() && rest.components().all(|c| matches!(c, std::path::Component::Normal(_))))
+}
+
+/// Why the endpoint the broker names is not used, if it is not.
+fn refuse_endpoint(endpoint: &Path, dir: &Path) -> Option<String> {
+    if !is_inside(endpoint, dir) {
+        Some(format!("its endpoint {} is not inside its own folder {}", endpoint.display(), dir.display()))
+    } else if !is_usable(endpoint) {
+        Some(format!("the path of its endpoint, {}, cannot be given to a program", endpoint.display()))
+    } else {
+        None
     }
 }
 
@@ -201,8 +227,8 @@ fn start_in(exe: &Path, link: &Link, dir: &Path) -> Result<Arc<Run>, String> {
         Ok(path) => path,
         Err(e) => return Err(fail(&mut child, &mut stderr, e)),
     };
-    if !endpoint.starts_with(dir) || !is_plain(&endpoint) {
-        return Err(fail(&mut child, &mut stderr, "its endpoint is not a plain path inside its own folder".into()));
+    if let Some(why) = refuse_endpoint(&endpoint, dir) {
+        return Err(fail(&mut child, &mut stderr, why));
     }
     #[cfg(unix)]
     let peer_fd = stdin.as_raw_fd();
