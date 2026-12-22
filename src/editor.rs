@@ -2227,8 +2227,10 @@ impl NoteEditor {
     /// Show the editor. Returns (text changed, action).
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
+        let (painted, rel) = (crate::editor::menu::preview::begin(ui), note.rel);
         let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
+        self.paint_menu_preview(ui, painted, (rel, text), fonts);
         shown
     }
 

@@ -1122,6 +1122,7 @@ menu-label = Label…
 menu-heading-normal = Normaler Text
 menu-heading-level = Überschrift { $level }
 menu-heading-section = dieser Abschnitt
+menu-preview = Vorschau
 menu-heading-one-deeper = eine tiefer
 menu-heading-one-higher = eine höher
 menu-bold = Fett

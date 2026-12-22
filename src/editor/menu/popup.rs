@@ -78,6 +78,72 @@ struct State {
     armed: bool,
     /// the pass in which another menu drew these entries below its own
     hosted: Option<u64>,
+    /// the entry under the pointer or reached by the keys, whose outcome the note shows (EDIT-327)
+    hover: Option<Entry>,
+    /// the first button, where the arrow keys enter the menu
+    first: Option<egui::Id>,
+    /// the keys are in the menu: the text gets them back when it closes
+    keyboard: bool,
+}
+
+/// What the buttons drawn in a pass said of themselves.
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    pass: u64,
+    hover: Option<Entry>,
+    first: Option<egui::Id>,
+}
+
+fn drawn_id() -> egui::Id {
+    egui::Id::unique("editor-menu-drawn")
+}
+
+fn drawn(ctx: &egui::Context) -> Drawn {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Drawn>(drawn_id())).filter(|d| d.pass == pass).unwrap_or(Drawn { pass, ..Drawn::default() })
+}
+
+/// Note a button of the menu: where the keys may go, and whether it is the one whose outcome is to be shown.
+fn seen(ui: &Ui, response: &egui::Response, preview: Option<Entry>) {
+    let mut now = drawn(ui.ctx());
+    if response.enabled() {
+        now.first = now.first.or(Some(response.id));
+        if response.hovered() || response.has_focus() {
+            now.hover = preview.filter(|e| super::preview::has_one(*e));
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(drawn_id(), now));
+}
+
+/// Take what the buttons of this pass said into the state, and draw again when the preview is another one.
+fn sync(ctx: &egui::Context, s: &mut State) {
+    let now = drawn(ctx);
+    if now.hover != s.hover {
+        s.hover = now.hover;
+        ctx.request_repaint();
+    }
+    s.first = now.first.or(s.first);
+}
+
+/// The entry to preview in the editor `editor`, and the selection it would work on; only for the text the menu was
+/// opened on.
+pub(super) fn previewed(ctx: &egui::Context, editor: egui::Id, rel: &Path, text: &str) -> Option<(Entry, Range<usize>, Arc<String>)> {
+    let s = state(ctx)?;
+    let here = s.at.editor == editor && s.at.rel == rel && text == s.at.text.as_str();
+    s.hover.filter(|_| here).map(|e| (e, s.at.sel, s.at.text))
+}
+
+/// The arrow keys go into the open menu of `editor`, not into its text: called before the text box sees the keys.
+pub(crate) fn take_keys(ui: &mut Ui, editor: egui::Id) {
+    let Some(mut s) = state(ui.ctx()).filter(|s| s.at.editor == editor) else { return };
+    let Some(first) = s.first.filter(|_| ui.memory(|m| m.has_focus(editor))) else { return };
+    let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) | i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+    if pressed {
+        ui.memory_mut(|m| m.request_focus(first));
+        s.keyboard = true;
+        store(ui.ctx(), Some(s));
+        ui.ctx().request_repaint();
+    }
 }
 
 fn state_id() -> egui::Id {
@@ -93,7 +159,7 @@ fn store(ctx: &egui::Context, s: Option<State>) {
 }
 
 pub fn open(ctx: &egui::Context, pos: Pos2, at: Target) {
-    store(ctx, Some(State { pos, at, armed: false, hosted: None }));
+    store(ctx, Some(State { pos, at, armed: false, hosted: None, hover: None, first: None, keyboard: false }));
     ctx.request_repaint();
 }
 
@@ -144,11 +210,14 @@ pub fn show(ctx: &egui::Context, env: Env, now: Option<(&Path, egui::Id, &str)>)
     let mut s = state(ctx)?;
     let same = now.is_some_and(|(rel, editor, text)| rel == s.at.rel && editor == s.at.editor && text == s.at.text.as_str());
     let host_gone = s.hosted.is_some_and(|pass| pass != ctx.cumulative_pass_nr());
-    if picked.is_some() || !same || host_gone {
+    let left = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
+    if picked.is_some() || !same || host_gone || left {
         close(ctx);
         return picked.filter(|_| same);
     }
     if s.hosted.is_some() {
+        sync(ctx, &mut s);
+        store(ctx, Some(s));
         return None;
     }
     let (down, idle) = ctx.input(|i| (i.pointer.any_down(), !i.pointer.any_down() && !i.pointer.any_released()));
@@ -171,11 +240,17 @@ pub fn show(ctx: &egui::Context, env: Env, now: Option<(&Path, egui::Id, &str)>)
         });
     if what.is_some() || (!open && s.armed) {
         close(ctx);
-    } else if !s.armed && idle {
-        s.armed = true;
+        if s.keyboard {
+            ctx.memory_mut(|m| m.request_focus(s.at.editor));
+        }
+    } else {
+        if !s.armed && idle {
+            s.armed = true;
+        } else if !s.armed {
+            ctx.request_repaint();
+        }
+        sync(ctx, &mut s);
         store(ctx, Some(s.clone()));
-    } else if !s.armed {
-        ctx.request_repaint();
     }
     what.map(|what| Pick { what, at: s.at })
 }
@@ -196,12 +271,18 @@ fn hint(env: &Env, action: Option<Action>) -> String {
 }
 
 fn button(ui: &mut Ui, label: String, keys: String, why: Option<String>) -> bool {
+    stated(ui, label, keys, why, None)
+}
+
+/// [`button`] of an entry whose outcome `preview` the note can show.
+fn stated(ui: &mut Ui, label: String, keys: String, why: Option<String>, preview: Option<Entry>) -> bool {
     let button = egui::Button::new(label).shortcut_text(keys);
     let response = ui.add_enabled(why.is_none(), button);
     let response = match why {
         Some(why) => response.on_disabled_hover_text(why),
         None => response,
     };
+    seen(ui, &response, preview);
     response.clicked()
 }
 
@@ -212,7 +293,7 @@ fn entry(ui: &mut Ui, at: &Target, env: &Env, e: Entry, label: String, out: &mut
         _ => None,
     };
     let why = off(e, &at.text, at.sel.clone()).map(reason);
-    if button(ui, label, hint(env, action), why) {
+    if stated(ui, label, hint(env, action), why, Some(e)) {
         *out = Some(What::Entry(e));
     }
 }
@@ -271,8 +352,10 @@ fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
         }
     }
     ui.separator();
-    ui.menu_button(tr("menu-insert"), |ui| insert(ui, at, env, &mut out));
-    ui.menu_button(tr("menu-format"), |ui| format(ui, at, env, &mut out));
+    let response = ui.menu_button(tr("menu-insert"), |ui| insert(ui, at, env, &mut out)).response;
+    seen(ui, &response, None);
+    let response = ui.menu_button(tr("menu-format"), |ui| format(ui, at, env, &mut out)).response;
+    seen(ui, &response, None);
     if out.is_some() {
         ui.close();
     }
@@ -352,6 +435,7 @@ fn headings(ui: &mut Ui, at: &Target, out: &mut Option<What>) {
         };
         let why = off(e, &at.text, at.sel.clone()).filter(|w| *w != Why::Nothing).map(reason);
         let response = ui.add_enabled(why.is_none(), egui::Button::new(text).shortcut_text(note));
+        seen(ui, &response, Some(e));
         if response.clicked() {
             *out = Some(What::Entry(e));
         }

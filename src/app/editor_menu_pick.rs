@@ -61,3 +61,65 @@ impl ShaleApp {
         self.thesis_request(&rel, request);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::data_tests::{app_in, type_text};
+    use crate::editor::menu::popup::Target;
+    use std::path::Path;
+
+    fn frame(app: &mut ShaleApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.run_frame(ui));
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+        texts
+    }
+
+    // spec: EDIT-327, DATA-001
+    #[test]
+    fn edit_327_an_autosave_with_a_preview_shown_writes_only_the_note() {
+        let (mut app, d) = app_in("edit-327-autosave", &[("N.md", b"- one\n")]);
+        app.open(Path::new("N.md"), false);
+        let ctx = egui::Context::default();
+        app.ctx = Some(ctx.clone());
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        type_text(&mut app, "N.md", "- one two\n");
+        // the first frame saves it and stamps its properties
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let editor = app.tabbar.tabs[app.tabbar.active].editor.id;
+        let text = app.notes[Path::new("N.md")].text.to_string();
+        // typed just now: the autosave is not due yet
+        let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
+        (doc.dirty, doc.last_edit) = (true, std::time::Instant::now());
+        let at = text.find("two").unwrap();
+        popup::open(&ctx, egui::pos2(500.0, 200.0), Target { editor, rel: "N.md".into(), text: Arc::new(text.clone()), sel: at..at, grid: false });
+        let entry = crate::i18n::tr("menu-another-item");
+        let at = (0..4).map(|_| frame(&mut app, &ctx, vec![])).last().unwrap().into_iter().find(|(t, _)| *t == entry).expect("the menu is shown").1.center();
+        let mut shown = Vec::new();
+        for _ in 0..4 {
+            shown = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        assert!(shown.iter().any(|(t, _)| *t == crate::i18n::tr("menu-preview")), "the preview is shown: {shown:?}");
+        // now it is due, while the preview is shown
+        app.notes.get_mut(Path::new("N.md")).unwrap().last_edit = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        app.autosave();
+        let written = crate::fsutil::read_to_string(d.join("N.md")).unwrap();
+        assert_eq!(crate::note_props::unstamped(&written), "- one two\n", "the preview is not written");
+        let doc = &app.notes[Path::new("N.md")];
+        assert_eq!((crate::note_props::unstamped(&doc.text).as_ref(), doc.dirty), ("- one two\n", false));
+    }
+}

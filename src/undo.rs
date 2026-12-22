@@ -130,6 +130,12 @@ impl History {
         self.undo.is_empty() && self.redo.is_empty()
     }
 
+    /// How many steps there are to undo and to redo.
+    #[cfg(test)]
+    pub(crate) fn steps(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+
     /// Record what changed since the last checkpoint as one step.
     pub fn checkpoint(&mut self, text: &str) {
         match &self.known {

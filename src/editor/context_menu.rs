@@ -63,6 +63,7 @@ impl NoteEditor {
         if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary)) {
             self.menu_before = self.selection(ui.ctx());
         }
+        popup::take_keys(ui, self.id);
         let Some(Pick { what, at }) = self.menu_request.take() else { return false };
         if *text != *at.text {
             return false;
