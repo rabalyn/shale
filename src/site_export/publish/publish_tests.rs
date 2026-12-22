@@ -65,7 +65,7 @@ impl Stack {
     }
 
     fn request<'a>(&'a self, device: &'a str, take_over: bool) -> Request<'a> {
-        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false }
+        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false, side: crate::one_state::Side::Window }
     }
 
     fn publish_as(&self, device: &str, take_over: bool) -> Result<Published, Failure> {
@@ -415,7 +415,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -437,8 +437,8 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false };
-    assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
+    let args = PublishArgs { data_dir: None, vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false };
+    assert!(run_publish(&args, &st.git, &[], &st.base, &Default::default(), &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
 }
 
 // spec: SITE-075, SITE-064, SITE-052
@@ -503,7 +503,7 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
+    let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
     let why = r.unwrap_err().to_string();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
@@ -539,7 +539,7 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
     let st = Stack::new("confirm", false, &[("A.md", "a\n")]).unwrap();
     let go = |confirm_target: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err)
+        run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err)
     };
     assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
     let why = go(false).unwrap_err().to_string();
@@ -627,7 +627,7 @@ fn site_094_the_command_refuses_and_lists_the_findings_unless_the_flag_says_they
     let st = Stack::new("personal-cli", false, &[("Plan.md", "line one\nWrite to ada@example.org\n")]).unwrap();
     let go = |checked: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
         (r, String::from_utf8(out).unwrap())
     };
     let (r, out) = go(false);
@@ -725,4 +725,62 @@ fn site_101_a_dry_run_changes_no_file_of_the_vault() {
     assert!(out.contains("1 not checked yet"), "{out}");
     assert!(snapshot(&st.f.dir) == before, "a dry run wrote or changed a file of the vault");
     assert!(!st.f.dir.join(".shale/personal-scan.json").exists());
+}
+
+// spec: DATA-040
+#[test]
+fn data_040_a_publish_while_a_holder_replaces_files_reads_again_and_removes_no_page() {
+    let Some(st) = Stack::new("publish-one-state", false, &[("A.md", "a\n"), ("B.md", "b\n")]) else { return };
+    st.publish().unwrap();
+    let before = st.remote_files();
+    st.f.file("A.md", "a, changed\n");
+    let reads = crate::one_state::holder_in_the_middle(&st.f.dir, "B.md");
+    st.publish().unwrap();
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(st.remote_files(), before, "the page of B is still published");
+}
+
+// spec: DATA-040
+#[test]
+fn data_040_a_publish_sends_nothing_while_the_files_stay_busy_and_holds_no_lock_while_it_sends() {
+    let Some(st) = Stack::new("publish-one-state-busy", false, &[("A.md", "a\n")]) else { return };
+    st.publish().unwrap();
+    let tip = st.remote_tip();
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&st.f.dir));
+    st.f.file("A.md", "a, changed\n");
+    tree.set_reader_wait(std::time::Duration::from_millis(20));
+    let held = tree.try_hold().unwrap();
+    assert_eq!(st.publish().unwrap_err().words(), crate::one_state::busy_words());
+    assert_eq!(st.remote_tip(), tip, "nothing was sent");
+    drop(held);
+    let sending = std::cell::Cell::new(false);
+    publish(&st.git, &st.request("laptop", false), &Cancel::default(), &|step| {
+        if step == "Publishing…" {
+            sending.set(true);
+            assert!(tree.try_hold().is_some(), "a note can be saved while the site is sent");
+        }
+    })
+    .unwrap();
+    assert!(sending.get() && st.remote_tip() != tip);
+}
+
+// spec: DATA-040, SEC-030
+#[test]
+fn data_040_an_address_that_changes_while_the_site_is_worked_out_gets_nothing() {
+    let Some(st) = Stack::new("publish-one-state-target", false, &[("A.md", "a\n")]) else { return };
+    st.publish().unwrap();
+    let tip = st.remote_tip();
+    st.f.file("A.md", "a, changed\n");
+    let settings = crate::vault_state::VaultData::settings_path(&st.f.dir);
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&st.f.dir));
+    tree.on_reading(move |at| {
+        if at == crate::git::Reading::Begins {
+            let text = std::fs::read_to_string(&settings).unwrap();
+            assert!(text.contains("remote.git"), "{text}");
+            std::fs::write(&settings, text.replace("remote.git", "other.git")).unwrap();
+        }
+    });
+    let words = st.publish().unwrap_err().words();
+    assert!(words.contains("publish settings changed"), "{words}");
+    assert_eq!(st.remote_tip(), tip, "nothing was sent");
 }

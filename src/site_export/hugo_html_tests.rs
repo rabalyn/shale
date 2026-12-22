@@ -52,7 +52,7 @@ fn pic() -> Vec<u8> {
 
 /// Export `f` and build it with `hugo` and these more arguments, into `public-more` (no check of what Hugo says, which `build` makes).
 fn built_with(f: &Fixture, more: &[&str]) -> PathBuf {
-    export(&Args { vault: f.dir.clone(), out: f.out(), dry_run: false }, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    export(&Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false }, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public-more");
     let mut hugo = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
     hugo.arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));

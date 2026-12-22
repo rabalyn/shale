@@ -570,6 +570,25 @@ fn a_managed_tex_live_that_misses_packages_says_so_with_an_install_button_and_a_
     assert!(!has(&t, "install-packages") && !t.shows("The managed TeX Live misses"), "{:?}", t.painted());
 }
 
+// spec: DATA-040, TEX-052
+#[test]
+fn data_040_no_latex_document_is_made_while_somebody_changes_the_files() {
+    let mut t = T::new("dlg-one-state", managed_missing(&[]));
+    put_set(&t);
+    open_on(&mut t, "Plan.md", "# Plan\n");
+    click(&mut t, "engine:latex");
+    let mut d = match t.app.modal.take() {
+        Some(Modal::Export(d)) => d,
+        _ => panic!("the dialog"),
+    };
+    t.app.sync.tree_wait = Some(std::time::Duration::from_millis(20));
+    let held = t.app.sync.tree.try_hold().expect("the files are free");
+    let why = t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap_err();
+    assert_eq!(why, crate::one_state::busy_words());
+    assert!(d.tex.as_ref().unwrap().job.is_none());
+    drop(held);
+}
+
 // spec: TEX-052
 #[test]
 fn a_board_export_waits_for_a_package_the_managed_tex_live_lacks_and_starts_no_compile() {

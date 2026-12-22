@@ -133,19 +133,23 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
             return Err(Failure::new(exit, why));
         }
     }
-    let vault = Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
-    (ctx.say)("Choosing the notes…");
-    let built =
-        choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version(), overlay: None }, &mut HashCache::default()).map_err(Failure::failed)?;
-    // XWIKI-185: the command line cannot ask: the links that would be plain text are warnings, and only what the rules choose is published
-    let only_keys: Vec<String> = inv.opts.iter().filter(|(k, _)| *k == "only").filter_map(|(_, v)| v.clone()).collect();
-    let mut built = built;
-    if export_to.is_none() {
-        if let Some(finder) = Finder::new(&vault, &vault_settings, &mine, &decl) {
-            let roots = if only_keys.is_empty() { finder.chosen_keys() } else { only_keys };
-            built.warnings.extend(finder.plain_text_warnings(&vault, &roots));
+    // the notes and the settings are read as one state of the vault (DATA-040); nothing is sent or written before that is proven
+    let (built, mine) = ctx.one_state(&root, || {
+        let vault_settings = rules::read_settings(&root)?;
+        let mine = settings::read(&vault_settings, addon, sink_id);
+        let vault = Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+        (ctx.say)("Choosing the notes…");
+        let mut built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version(), overlay: None }, &mut HashCache::default())?;
+        // XWIKI-185: the command line cannot ask: the links that would be plain text are warnings, and only what the rules choose is published
+        let only_keys: Vec<String> = inv.opts.iter().filter(|(k, _)| *k == "only").filter_map(|(_, v)| v.clone()).collect();
+        if export_to.is_none() {
+            if let Some(finder) = Finder::new(&vault, &vault_settings, &mine, &decl) {
+                let roots = if only_keys.is_empty() { finder.chosen_keys() } else { only_keys };
+                built.warnings.extend(finder.plain_text_warnings(&vault, &roots));
+            }
         }
-    }
+        Ok((built, mine))
+    })?;
     let (run_id, dirs) = run::RunDirs::new(data_root, addon, sink_id);
     let state = writeback::state_path(&root, addon, sink_id);
     let launcher = addons.sink_launcher(addon, helper, caps, vec![dirs.input(), state], vec![dirs.output()]).map_err(|e| Failure::failed(format!("the add-on cannot be started: {e}")))?;

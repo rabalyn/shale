@@ -49,8 +49,8 @@ pub(super) fn unpack(path: &Path) -> Vec<u8> {
 
 /// Export `f` to its `out/` and build it; the folder `public/` and Hugo's messages.
 pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
-    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
     let run = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
@@ -365,8 +365,8 @@ fn site_088_the_version_switcher_is_off_by_default_and_has_plain_links_when_aske
         return;
     }
     let f = Fixture::with("hugo-s088", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
-    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let hugo = |env: &[(&str, &str)], dest: &str| {
         let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
         c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/1.2.3/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
@@ -396,8 +396,8 @@ fn site_098_the_preview_parameter_adds_noindex_and_a_note_and_nothing_else() {
         return;
     }
     let f = Fixture::with("hugo-s098", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
-    let args = Args { vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
+    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let hugo = |env: &[(&str, &str)], dest: &str| {
         let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
         c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/dev/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));

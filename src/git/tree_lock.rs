@@ -22,6 +22,14 @@ struct Shared {
     scope: Scope,
     /// How many renames, moves, trashings and restores were made under this lock (SYNC-145).
     moves: AtomicU64,
+    /// How often a holder let the lock go whose hold may have changed files (DATA-040): every hold but those marked [`TreeGuard::own_save`].
+    changes: AtomicU64,
+    /// What a test does at the two ends of a reading ([`crate::one_state`]).
+    #[cfg(test)]
+    read_hook: Mutex<Option<ReadHook>>,
+    /// How long a reader waits for the files in a test.
+    #[cfg(test)]
+    reader_wait: Mutex<Option<Duration>>,
     /// How often a caller had to wait in [`TreeLock::hold_for`] because the lock was held (the tests of the window count its waits).
     #[cfg(test)]
     waits: AtomicU64,
@@ -29,6 +37,19 @@ struct Shared {
     #[cfg(test)]
     takes: AtomicU64,
 }
+
+/// The two ends of a reading of the vault, for the hook of a test.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reading {
+    /// The proof is noted, nothing is read yet.
+    Begins,
+    /// Everything is read, the proof is not yet checked.
+    Ends,
+}
+
+#[cfg(test)]
+type ReadHook = Box<dyn FnMut(Reading) + Send>;
 
 /// Which files a lock stands for.
 enum Scope {
@@ -55,7 +76,7 @@ const HOLD_STEP: Duration = Duration::from_millis(250);
 static LOCKS: Mutex<Vec<(PathBuf, Weak<Shared>)>> = Mutex::new(Vec::new());
 
 /// Releases the lock when dropped, also when the holder panics.
-pub struct TreeGuard(TreeLock);
+pub struct TreeGuard(TreeLock, AtomicBool);
 
 #[cfg(test)]
 impl Default for TreeLock {
@@ -72,6 +93,11 @@ impl TreeLock {
             freed: Condvar::new(),
             scope,
             moves: AtomicU64::new(0),
+            changes: AtomicU64::new(0),
+            #[cfg(test)]
+            read_hook: Mutex::new(None),
+            #[cfg(test)]
+            reader_wait: Mutex::new(None),
             #[cfg(test)]
             waits: AtomicU64::new(0),
             #[cfg(test)]
@@ -134,7 +160,37 @@ impl TreeLock {
         state.held = true;
         #[cfg(test)]
         self.0.takes.fetch_add(1, Ordering::SeqCst);
-        TreeGuard(self.clone())
+        TreeGuard(self.clone(), AtomicBool::new(false))
+    }
+
+    /// How often a holder that may have changed files let the lock go (DATA-040). A reader notes it, reads without the lock and compares.
+    pub fn changes(&self) -> u64 {
+        self.0.changes.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_reading(&self, hook: impl FnMut(Reading) + Send + 'static) {
+        *self.0.read_hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reading(&self, at: Reading) {
+        // taken out while it runs: the hook takes the lock itself
+        let taken = self.0.read_hook.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut hook) = taken {
+            hook(at);
+            self.0.read_hook.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(hook);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_reader_wait(&self, wait: Duration) {
+        *self.0.reader_wait.lock().unwrap_or_else(PoisonError::into_inner) = Some(wait);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reader_wait(&self) -> Option<Duration> {
+        *self.0.reader_wait.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(test)]
@@ -276,6 +332,11 @@ impl TreeGuard {
         self.0.moves()
     }
 
+    /// This hold only writes the person's own open texts, each file whole: a reader that reads meanwhile keeps what it read (DATA-040).
+    pub fn own_save(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
     /// Say that a rename, a move, a trashing or a restore worked: a path that was worked out before is not to be trusted any more (SYNC-145).
     pub fn moved(&self) {
         self.0 .0.moves.fetch_add(1, Ordering::SeqCst);
@@ -286,6 +347,10 @@ impl Drop for TreeGuard {
     fn drop(&mut self) {
         let wake = {
             let mut state = self.0.state();
+            // before the lock is free, so that the next holder sees it
+            if !self.1.load(Ordering::SeqCst) {
+                self.0 .0.changes.fetch_add(1, Ordering::SeqCst);
+            }
             state.held = false;
             state.wake.take()
         };

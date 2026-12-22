@@ -177,7 +177,7 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!t.shows("Hidden.md"));
     // the same notes, in the same order, as the dry run of the command
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::site_export::cli::export(&crate::site_export::cli::Args { vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &mut out, &mut err).unwrap();
+    crate::site_export::cli::export(&crate::site_export::cli::Args { data_dir: None, vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &Default::default(), &mut out, &mut err).unwrap();
     let dry: Vec<String> = String::from_utf8(out).unwrap().lines().filter_map(|l| l.strip_prefix("note ")).map(|l| l.split(" -> ").next().unwrap().to_string()).collect();
     let listed: Vec<String> = t.app.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
     assert_eq!(listed, dry);
@@ -376,7 +376,13 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     let other = Fixture::with("takeover-other", "\"all_notes\": true, \"url\": \"x\"", &[("Z.md", "from the other vault\n")]);
     other.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{\"enabled\": true, \"all_notes\": true, \"url\": {}, \"branch\": \"site\"}}}}", serde_json::to_string(&t.remote.to_string_lossy()).unwrap()));
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
-    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false }, &Cancel::default(), &|_| {}).unwrap();
+    let theirs = publish::publish(
+        &hermetic(false),
+        &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false, side: crate::one_state::Side::Window },
+        &Cancel::default(),
+        &|_| {},
+    )
+    .unwrap();
     // who is there is read from the server
     t.click("Check the target");
     t.wait();
