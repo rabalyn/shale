@@ -30,7 +30,8 @@ fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
 #[test]
 fn dev_020_f1_copies_the_guide_once_and_opens_it_as_the_vault_at_its_start_note() {
     let (mut app, mut hl, dir) = window("f1");
-    let root = dir.join("data");
+    // the stored form, as the window holds the copy once it is open (DEV-049)
+    let root = crate::known_vaults::canonical(&dir).join("data");
     app.guide = Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     hl.frames(&mut app, 3);
     f1(&mut hl, &mut app);
@@ -56,7 +57,8 @@ fn dev_020_f1_without_a_data_folder_keeps_the_vault_and_says_why() {
 /// A window whose guide is the small `SAMPLE` one, in the folder `data` of the test.
 fn guide_window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir, PathBuf) {
     let (mut app, mut hl, dir) = window(tag);
-    let root = dir.join("data");
+    // the stored form, as the window holds the copy once it is open (DEV-049)
+    let root = crate::known_vaults::canonical(&dir).join("data");
     app.guide = Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     hl.frames(&mut app, 3);
     let copy = copy_dir(&root, env!("CARGO_PKG_VERSION"));
@@ -121,12 +123,12 @@ fn dev_050_restore_the_original_sets_the_copy_aside_unpacks_the_original_and_ope
     assert!(matches!(&app.modal, Some(Modal::UserGuide(_))), "the edited copy asks, also when it is the open vault");
     click_text(&mut hl, &mut app, "Restore the original");
     hl.settle(&mut app);
-    let aside = dir.join("data").join(format!("userguide-{}.edited-{}", env!("CARGO_PKG_VERSION"), crate::panels::today().unwrap()));
+    let aside = crate::known_vaults::canonical(&dir).join("data").join(format!("userguide-{}.edited-{}", env!("CARGO_PKG_VERSION"), crate::panels::today().unwrap()));
     assert_eq!(std::fs::read_to_string(aside.join("Start here.md")).unwrap(), "# My start\n", "the edits are kept, whole");
     assert_eq!(std::fs::read(copy.join("Start here.md")).unwrap(), crate::userguide::tests::SAMPLE[0].1, "the original is back");
     assert_eq!(open_root(&app), Some(copy.clone()), "the restored guide is open");
     assert!(app.toasts.iter().any(|(m, _)| m.contains("edited copy") && m.contains(&aside.display().to_string())), "{:?}", app.toasts);
-    assert!(!app.cfg.vaults.entries().iter().any(|e| e.path.starts_with(dir.join("data"))), "none of them is a known vault");
+    assert!(!app.cfg.vaults.entries().iter().any(|e| e.path.starts_with(crate::known_vaults::canonical(&dir).join("data"))), "none of them is a known vault");
 }
 
 // spec: DEV-050
