@@ -420,7 +420,7 @@ fn close_menu(ctx: &egui::Context) {
 /// Draw the menu if it is open; the item that was chosen closes it and is returned. A click elsewhere or Escape closes it.
 pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     let open = ctx.data(|d| d.get_temp::<Option<Open>>(menu_id()).flatten())?;
-    let mut choice = None;
+    let (mut choice, mut chose_text) = (None, false);
     let area = egui::Area::new(menu_id().with("area")).order(egui::Order::Foreground).fixed_pos(open.pos).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(180.0);
@@ -434,12 +434,13 @@ pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
                 if ui.button(COPY_ADDRESS).clicked() {
                     choice = Some(Choice::CopyAddress);
                 }
+                chose_text = crate::text_select::more_entries(ui);
             });
         });
     });
     let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    if choice.is_some() || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
+    if choice.is_some() || chose_text || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close_menu(ctx);
     }
     choice.map(|choice| Pick { choice, rel: open.rel, url: open.url })

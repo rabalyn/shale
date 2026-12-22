@@ -218,7 +218,9 @@ templates feature
 text_buffer shared
 text_memo base
 text_menu shared
+text_select shared
 text_view feature
+text_views shell
 theme shared
 themes shared
 thesis feature

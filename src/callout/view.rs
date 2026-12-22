@@ -40,9 +40,10 @@ pub fn show(ui: &mut Ui, id: Id, c: &Callout, (lang, base): (Lang, f32), body: i
             job.sections[0].format = TextFormat { extra_letter_spacing: 0.3, ..job.sections[0].format.clone() };
         }
         let galley = ui.painter().layout_job(job);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), galley.size().y.max(icon)), Sense::hover());
+        let sense = crate::text_select::sense(ui, Sense::hover());
+        let (rect, room) = ui.allocate_exact_size(Vec2::new(ui.available_width(), galley.size().y.max(icon)), sense);
         paint_icon(ui.painter(), Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - icon / 2.0), Vec2::splat(icon)), Icon::Callout(c.drawn_kind()), t.bar);
-        ui.painter().galley(Pos2::new(rect.left() + icon + gap, rect.center().y - galley.size().y / 2.0), galley, t.title);
+        crate::text_select::paint(ui, &room, Pos2::new(rect.left() + icon + gap, rect.center().y - galley.size().y / 2.0), galley, t.title);
         if c.foldable() {
             let resp = crate::clickable::button_like(ui, ui.interact(rect, id.with("title"), Sense::click()));
             resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, &title));

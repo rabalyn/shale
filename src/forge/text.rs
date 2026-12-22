@@ -158,18 +158,18 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
     for block in &parts {
         let hit = match block {
             Block::Heading(t) => {
-                ui.add(egui::Label::new(RichText::new(strip_marks(t)).strong().size(15.0).color(pal.heading)).wrap());
+                crate::text_select::label(ui, egui::Label::new(RichText::new(strip_marks(t)).strong().size(15.0).color(pal.heading)).wrap());
                 None
             }
             Block::Para(t) => crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover),
-            Block::Quote(t) => hanging(ui, RichText::new("▎").color(pal.quote), t, pal.quote),
-            Block::Bullet(t) => hanging(ui, RichText::new("•"), t, pal.text),
+            Block::Quote(t) => hanging(ui, egui::Label::new(RichText::new("▎").color(pal.quote)).selectable(false), t, pal.quote),
+            Block::Bullet(t) => hanging(ui, egui::Label::new("•"), t, pal.text),
             Block::Image { alt, url } => {
                 draw_picture(ui, alt, url);
                 None
             }
             Block::Code(t) => {
-                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).monospace().size(13.0).color(pal.code)).wrap()));
+                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| crate::text_select::label(ui, egui::Label::new(RichText::new(t).monospace().size(13.0).color(pal.code)).wrap()));
                 None
             }
             Block::Rule => {
@@ -181,15 +181,16 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
         ui.add_space(2.0);
     }
     if truncated || cut {
-        ui.label(RichText::new(crate::i18n::tr("forge-shortened")).italics().color(pal.warn));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-shortened")).italics().color(pal.warn)));
     }
     clicked
 }
 
 /// Place the marker beside a vertical layout so the text wraps within the remaining width.
-fn hanging(ui: &mut Ui, marker: RichText, text: &str, color: egui::Color32) -> Option<String> {
+fn hanging(ui: &mut Ui, marker: egui::Label, text: &str, color: egui::Color32) -> Option<String> {
     ui.horizontal_top(|ui| {
-        ui.label(marker);
+        // (the bar of a quote is a drawing; a bullet is text of the list and is copied with it)
+        ui.add(marker);
         ui.vertical(|ui| crate::ui_text::rich_text_hover(ui, text, 14.0, color, &link_hover)).inner
     })
     .inner

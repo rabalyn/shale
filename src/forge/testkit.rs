@@ -60,6 +60,8 @@ pub struct H {
     pub tree_width: Option<u32>,
     pub r: Option<ForgeRef>,
     pub text: Vec<String>,
+    /// The texts of the last frame and where they are.
+    pub painted: Vec<(String, Rect)>,
     pub width: f32,
     pub height: f32,
     /// The last text a frame put on the clipboard.
@@ -87,7 +89,7 @@ impl H {
         let extra: Arc<Mutex<Vec<ForgeUpdate>>> = Arc::default();
         st.set_source(Box::new(Scripted { inner, extra: extra.clone() }));
         let r = Some(ForgeRef::new(fake::FORGEJO, fake::MAIN_REPO, kind));
-        H { ctx, t: 0.0, st, folds: Default::default(), tree_width: None, r, text: vec![], width: 1500.0, height: 700.0, copied: None, log, extra, plan }
+        H { ctx, t: 0.0, st, folds: Default::default(), tree_width: None, r, text: vec![], painted: vec![], width: 1500.0, height: 700.0, copied: None, log, extra, plan }
     }
 
     /// The same window with a file of drafts in a folder of its own (the folder goes when the returned guard is dropped).
@@ -153,6 +155,7 @@ impl H {
                 self.copied = Some(t.clone());
             }
         }
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
         self.text.clear();
         for s in &out.shapes {
             collect_text(&s.shape, &mut self.text);

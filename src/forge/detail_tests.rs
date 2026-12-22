@@ -252,3 +252,21 @@ fn frg_280_an_answer_that_is_too_big_is_said_so_with_the_browser_where_the_list_
     }
     assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count(), 2, "each item is asked once");
 }
+
+// spec: TXT-008
+#[test]
+fn txt_008_a_drag_in_the_forge_detail_selects_the_body_and_the_comments_and_ctrl_c_copies_them() {
+    let mut h = open(ItemKind::Issue, "1");
+    let at = |h: &H, shown: &str| h.painted.iter().find(|(t, _)| t.contains(shown)).unwrap_or_else(|| panic!("`{shown}`: {:?}", h.text)).1;
+    let (from, to) = (at(&h, "The body of 1.").left_center() + egui::vec2(0.5, 0.0), at(&h, "Comment 1 on 1.").right_center() + egui::vec2(4.0, 0.0));
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(from)], vec![button(from, true)], vec![egui::Event::PointerMoved(from.lerp(to, 0.5))], vec![egui::Event::PointerMoved(to)], vec![button(to, false)], vec![], vec![egui::Event::Copy], vec![]]
+    {
+        h.frame(events);
+    }
+    let copied = h.copied.clone().expect("something is copied");
+    for part in ["The body of 1.", "a list item", "Comment 1 on 1."] {
+        assert!(copied.contains(part), "{part}: {copied:?}");
+    }
+    assert!(!copied.contains("**"), "no mark-up: {copied:?}");
+}

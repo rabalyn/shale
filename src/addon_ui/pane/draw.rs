@@ -94,7 +94,7 @@ fn header(ui: &mut Ui, env: &mut Env, thread: &Thread, key: &str) {
     }
     egui::Grid::new(("addon-pane-header", key)).num_columns(2).spacing(vec2(12.0, 4.0)).show(ui, |ui| {
         for field in &thread.header {
-            ui.label(muted(field.label.clone()));
+            crate::text_select::label(ui, egui::Label::new(muted(field.label.clone())));
             ui.horizontal_wrapped(|ui| {
                 if let Some(ty) = field.state {
                     // the mark of the tree: the type is not told by colour alone
@@ -117,7 +117,7 @@ fn part(ui: &mut Ui, env: &mut Env, thread: &Thread, i: usize) {
     match thread.parts.get(i) {
         Some(Part::Article { heading, body }) => {
             ui.separator();
-            ui.add(egui::Label::new(RichText::new(heading).strong().color(theme::palette().text_strong)).wrap());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(heading).strong().color(theme::palette().text_strong)).wrap());
             if !body.is_empty() {
                 env.markdown(ui, body);
             }
@@ -127,12 +127,12 @@ fn part(ui: &mut Ui, env: &mut Env, thread: &Thread, i: usize) {
             ui.separator();
             theme::hint(ui, why);
             // plain text: no Markdown, so nothing in it is a link, an embed or a picture
-            ui.add(egui::Label::new(RichText::new(text)).wrap());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(text)).wrap());
         }
         None => {
             if let Some(mine) = &thread.mine {
                 ui.separator();
-                ui.add(egui::Label::new(RichText::new(&mine.heading).strong().color(theme::palette().text_strong)).wrap());
+                crate::text_select::label(ui, egui::Label::new(RichText::new(&mine.heading).strong().color(theme::palette().text_strong)).wrap());
                 env.markdown(ui, &mine.text);
             }
         }
@@ -142,7 +142,7 @@ fn part(ui: &mut Ui, env: &mut Env, thread: &Thread, i: usize) {
 /// The title, the header and the parts that are near the visible part; the number of parts that were laid out.
 fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>, key: &str, heights: &mut Heights) -> usize {
     let top = ui.cursor().min.y;
-    ui.add(egui::Label::new(RichText::new(&thread.title).size(env.look.0 * 1.3).strong().color(theme::palette().text_strong)).wrap());
+    crate::text_select::label(ui, egui::Label::new(RichText::new(&thread.title).size(env.look.0 * 1.3).strong().color(theme::palette().text_strong)).wrap());
     if let Some(why) = &thread.unreadable {
         theme::hint(ui, format!("This note could not be read ({why}). Shale will not change the file."));
         return 0;
@@ -156,7 +156,8 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
         let y = ui.cursor().min.y - top;
         let lines = thread.parts.get(i).map_or_else(|| thread.mine.as_ref().map_or(1, |m| m.text.lines().count() + 1), Part::lines);
         let h = (*slot).unwrap_or_else(|| guess(lines, env.look.0));
-        if y + h < viewport.min.y - MARGIN || y > viewport.max.y + MARGIN {
+        // (while Select all holds every part is drawn, so that all of the item is copied, TXT-005)
+        if (y + h < viewport.min.y - MARGIN || y > viewport.max.y + MARGIN) && !crate::text_select::all_of_region(ui.ctx()) {
             ui.allocate_space(vec2(width, h));
             continue;
         }
@@ -230,7 +231,15 @@ fn pane_inside(ui: &mut Ui, env: &mut PaneEnv, state: &mut PaneUi, place: &Place
         state.heights = Heights::default();
     }
     let heights = &mut state.heights;
-    let drawn = area.show_viewport(ui, |ui, viewport| crate::fonts::with_area(ui, &env.fonts.rendered, |ui| thread_body(ui, viewport, &mut drawing, place.thread, place.key, heights))).inner;
+    let drawn = area
+        .show_viewport(ui, |ui, viewport| {
+            crate::fonts::with_area(ui, &env.fonts.rendered, |ui| {
+                // the open item is one thing that Select all and the right-click menu are about (TXT-003)
+                let region = egui::Id::unique(("item-text", place.rel));
+                crate::text_select::region(ui, region, |ui| thread_body(ui, viewport, &mut drawing, place.thread, place.key, heights))
+            })
+        })
+        .inner;
     #[cfg(test)]
     {
         state.drawn = drawn;

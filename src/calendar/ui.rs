@@ -892,6 +892,9 @@ impl CalendarView {
                 self.import_asked = Some(o.clone());
                 ui.close();
             }
+            if crate::text_select::more_entries(ui) {
+                ui.close();
+            }
         });
         if let Some(r) = item {
             self.rec("menu-import", r);

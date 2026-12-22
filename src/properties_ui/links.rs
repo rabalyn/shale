@@ -37,12 +37,13 @@ pub fn show(ui: &mut Ui, segments: &[Segment], text: Color32, vault: &Vault, fro
     for s in segments {
         match s {
             Segment::Text(t) => {
-                ui.label(RichText::new(t).color(text));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(t).color(text)));
             }
             Segment::Note { label, target, heading } => {
                 let ok = vault.exists(target, Some(from));
                 let colour = if ok { theme::palette().link } else { theme::palette().link_missing };
                 let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(label).color(colour)));
+                crate::text_select::gather(ui.ctx(), r.rect, None, label);
                 let tip = if ok { format!("Open “{target}”") } else { format!("Create note “{target}”") };
                 let r = r.on_hover_ui(|ui| {
                     ui.label(RichText::new(tip).color(colour));
@@ -57,6 +58,7 @@ pub fn show(ui: &mut Ui, segments: &[Segment], text: Color32, vault: &Vault, fro
             }
             Segment::Url { label, url } => {
                 let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(label).color(theme::palette().link)));
+                crate::text_select::gather(ui.ctx(), r.rect, None, label);
                 let r = r.on_hover_ui(|ui| {
                     ui.label(RichText::new(url).color(theme::palette().link));
                     ui.label(RichText::new("Opens in your browser").small().color(theme::palette().muted));

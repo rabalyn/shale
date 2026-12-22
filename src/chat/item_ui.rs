@@ -7,7 +7,7 @@ use super::*;
 use crate::people::colour::{paint, views, Surface};
 use crate::theme;
 use crate::time as t;
-use crate::ui_text::{open_web, rich_text};
+use crate::ui_text::{open_web, rich_text, rich_text_cell};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The widest a picture is drawn, and the highest.
@@ -199,6 +199,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     let pal = theme::palette();
     let top = ui.cursor().min.y;
     let selected = cx.selected.contains(&e.event_id) || cx.start == Some(e.event_id.as_str());
+    let text_region = egui::Id::unique(("chat-message", &e.event_id, cx.in_thread));
     // anywhere on the message, also on its text and its buttons: a Shift-click selects, a right click opens its menu
     let row = ui.scope(|ui| {
         egui::Frame::new().fill(if selected { pal.highlight_bg } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(2, 1)).show(ui, |ui| {
@@ -221,7 +222,8 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     if let Some(r) = &e.in_reply_to {
                         reply_quote(ui, r);
                     }
-                    body(ui, e, cx);
+                    // the message's own text is what Select all covers (TXT-003)
+                    crate::text_select::scope(ui, text_region, |ui| body(ui, e, cx));
                     if cx.deleting.contains_key(&e.event_id) && !matches!(e.content, Content::Redacted) {
                         let l = ui.label(RichText::new("Deleting…").size(12.0).color(pal.faint));
                         cx.out.rects.push((format!("deleting:{}", e.event_id), l.rect));
@@ -272,9 +274,14 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         hover_bar(ui, e, resp.rect, cx);
     }
     resp.container_context_menu(|ui| {
+        // Copy and Select all for the text of the message (TXT-003, TXT-009)
+        if crate::text_select::entries(ui, text_region) {
+            ui.close();
+        }
         if e.send.is_some() {
             return;
         }
+        ui.separator();
         // Reply, Reply in thread and React… (CHAT-535, CHAT-536, CHAT-537)
         if super::composer::reply::menu(ui, e, cx.timeline, &mut cx.out.asked, &mut cx.out.rects) {
             if reactable(e) {
@@ -498,7 +505,7 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
             }
         }
         Content::State(text) => {
-            ui.label(RichText::new(text).color(pal.faint));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(pal.faint)));
         }
         Content::Message(m) => {
             match (&m.attachment, m.kind) {
@@ -510,11 +517,11 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     file_controls(ui, cx, a, &e.event_id);
                 }
                 (Some(a), _) => {
-                    ui.label(RichText::new(format!("📄 {}", a.name)).color(pal.text_strong));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("📄 {}", a.name)).color(pal.text_strong)));
                     file_controls(ui, cx, a, &e.event_id);
                 }
                 (None, MsgKind::Emote) => {
-                    ui.add(egui::Label::new(RichText::new(format!("* {} {}", e.sender.name, m.body)).italics().color(pal.text)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("* {} {}", e.sender.name, m.body)).italics().color(pal.text)).wrap());
                 }
                 (None, MsgKind::Notice) => text(ui, m, pal.muted),
                 (None, _) => text(ui, m, pal.text),
@@ -645,10 +652,10 @@ fn table(ui: &mut Ui, rows: &[Vec<Cell>], size: f32, color: Color32) -> Option<S
     let mut clicked = None;
     egui::Grid::new(ui.next_auto_id()).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
         for row in rows {
-            for cell in row {
+            for (at, cell) in row.iter().enumerate() {
                 let md = crate::html_markdown::html_to_markdown_blocks(cell.html);
                 let md = if cell.header && !md.trim().is_empty() { format!("**{}**", md.trim()) } else { md };
-                let hit = rich_text(ui, &md, size, color);
+                let hit = if at + 1 < row.len() { rich_text_cell(ui, &md, size, color) } else { rich_text(ui, &md, size, color) };
                 clicked = clicked.take().or(hit);
             }
             ui.end_row();

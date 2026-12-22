@@ -44,7 +44,7 @@ pub(super) fn merge(mut links: Vec<(LinkSpan, bool)>, spans: Vec<(LinkSpan, bool
 
 /// Draw a caption line.
 pub(super) fn caption(ui: &mut Ui, entry: &Entry, view: &View, base: f32) {
-    ui.label(egui::RichText::new(view.caption_text(entry)).size(crate::caption::size(base)).color(theme::palette().muted));
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(view.caption_text(entry)).size(crate::caption::size(base)).color(theme::palette().muted)));
 }
 
 /// Draw the bibliography: an unnumbered heading in the language of the document, and the entries as
@@ -52,14 +52,14 @@ pub(super) fn caption(ui: &mut Ui, entry: &Entry, view: &View, base: f32) {
 pub(super) fn bibliography(ui: &mut Ui, view: &View, base: f32) {
     let Some(f) = view.formatted.as_ref().filter(|f| !f.references.is_empty()) else { return };
     ui.add_space(base * 0.5);
-    ui.label(egui::RichText::new(view.lang.bibliography_heading()).size(base * heading_scale(1)).color(theme::palette().heading));
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(view.lang.bibliography_heading()).size(base * heading_scale(1)).color(theme::palette().heading)));
     ui.add_space(base * 0.4);
     for r in &f.references {
         ui.horizontal_top(|ui| {
             if let Some(label) = &r.label {
-                ui.label(egui::RichText::new(label).size(base).color(theme::palette().muted));
+                crate::text_select::label(ui, egui::Label::new(egui::RichText::new(label).size(base).color(theme::palette().muted)));
             }
-            ui.add(egui::Label::new(egui::RichText::new(&r.text).size(base).color(theme::palette().text)).wrap());
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&r.text).size(base).color(theme::palette().text)).wrap());
         });
         ui.add_space(base * 0.3);
     }

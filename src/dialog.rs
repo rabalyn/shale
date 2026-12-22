@@ -204,7 +204,8 @@ impl Dialog {
                 (room, [false, false])
             };
             let scope = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-                let out = ScrollArea::vertical().id_salt("dialog-body").auto_shrink(shrink).show(ui, |ui| content(ui, &mut *state));
+                // what a dialog says can be selected and copied, such as an error (TXT-006)
+                let out = ScrollArea::vertical().id_salt("dialog-body").auto_shrink(shrink).show(ui, |ui| crate::text_select::view(ui, id.with("text"), |ui| content(ui, &mut *state)));
                 overflow = out.content_size.y > out.inner_rect.height() + 1.0;
                 spare = out.inner_rect.height() - out.content_size.y;
             });
