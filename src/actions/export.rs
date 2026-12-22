@@ -120,6 +120,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     // the Typst add-on compiles it; without it there is a hint and exit 1, and nothing is written (EXT-227)
     let slot = if typst.is_some() { Some(typst_engine(ctx)?) } else { None };
     let root = ctx.vault(Some(source))?;
+    let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
     // no window gives the colours of the people here (PPL-019); the LaTeX export sets them where it opens the vault
@@ -177,6 +178,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     refuse_existing(inv, &file)?;
     let replace = inv.flag("replace");
     let root = ctx.vault(Some(source))?;
+    let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
     let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
@@ -281,6 +283,22 @@ mod tests {
         assert_eq!(code, 1);
         assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
         assert_eq!(std::fs::read(d.join("w.docx")).unwrap(), b"annotated word");
+    }
+
+    // spec: CLI-004, CLI-031, CLI-037 (unix: a link to a folder needs no right there; Windows asks for one)
+    #[cfg(unix)]
+    #[test]
+    fn cli_004_export_pdf_and_docx_take_a_note_reached_through_a_link_to_the_vault() {
+        let d = vault("cli-export-link");
+        std::os::unix::fs::symlink(d.join("v"), d.join("link")).unwrap();
+        let mut world = env(&d);
+        world.cwd = d.join("link");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf"], world);
+        assert_eq!(code, 0, "{err}");
+        let mut world = env(&d);
+        world.cwd = d.join("link");
+        let (_, _, err) = cli(&["export", "docx", "Sub/C.md", "-o", "../c.docx"], world);
+        assert!(!err.contains("is not in the vault"), "{err}");
     }
 
     // spec: CLI-021, BOOK-011

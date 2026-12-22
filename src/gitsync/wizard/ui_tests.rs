@@ -371,7 +371,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
     use super::diagnose::{Agent, Facts};
     use super::test_sync::Problem;
     let mut t = T::new("diagnosis");
-    let guide = t.root.join("guide-data");
+    let guide = crate::known_vaults::canonical(&t.root).join("guide-data");
     const FILES: crate::userguide::Files = &[("Start here.md", b"# Start\n"), ("Git sync sign-in problems.md", b"# The key is locked: add it to the ssh-agent\n\nsteps\n"), (".shale/settings.json", b"{}")];
     t.app.guide = crate::userguide::Places { files: FILES, root: Some(guide.clone()) };
     // the line under Sync now: the diagnosis instead of git's text, and a link; git's own message for anything else

@@ -302,3 +302,64 @@ fn txt_010_a_row_with_a_menu_of_its_own_keeps_it_and_has_the_copy_entries_below(
     s.choose("Copy line");
     assert_eq!(s.copied.as_deref(), Some("a row"));
 }
+
+/// The texts painted inside `within` that Select all did not copy, but for those in `drawn` (buttons, badges and other
+/// things that are no text of the content, TXT-005): a label that a later change forgets to gather shows up here.
+pub(crate) fn not_copied(painted: &[(String, Rect)], within: Rect, copied: &str, drawn: &[&str]) -> Vec<String> {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let copied = flat(copied);
+    painted.iter().filter(|(t, r)| within.contains(r.center()) && !t.trim().is_empty()).map(|(t, _)| flat(t)).filter(|t| !copied.contains(t.as_str()) && !drawn.contains(&t.as_str())).collect()
+}
+
+// spec: TXT-005, TXT-007
+#[test]
+fn txt_005_every_text_the_reading_view_paints_is_in_what_select_all_copies() {
+    let (_d, v) = note_vault();
+    let text = "---\ntags: [alpha, beta]\nowner: Ada\nstatus: open\n---\n\n# A heading\n\nplain words\n\n- one item\n- [ ] a task\n\n> quoted words\n\n> [!note] A title\n> inside the callout\n\n```\nlet x = 1;\n```\n\n| Name | Age |\n|---|---|\n| Ada | 36 |\n\n![[No such note]]\n\n![[Other]]\n\n```mermaid\nnot a diagram at all\n```\n\nthe last words\n";
+    let acts = Default::default();
+    let mut s = reading(&v, text, &acts);
+    let at = s.rect("A heading").center();
+    s.right_click(at);
+    s.choose("Select all");
+    let copied = s.copy().expect("copied");
+    let missing = not_copied(&s.painted, Rect::EVERYTHING, &copied, &["▸", "▾", "Edit", "Copy", "code"]);
+    assert!(missing.is_empty(), "painted but not copied: {missing:?}\n{copied:?}");
+}
+
+// spec: TXT-005
+#[test]
+fn txt_005_a_selection_dragged_over_a_very_long_note_keeps_what_was_scrolled_past() {
+    let (_d, v) = note_vault();
+    let text: String = (0..2500).map(|i| format!("line number {i}\n\n")).collect();
+    let acts = Default::default();
+    let mut s = reading(&v, &text, &acts);
+    // how many lines a frame lays out: only those near the view, all of them while a selection is made (EDIT-102)
+    let laid_out = |s: &Screen| s.painted.iter().filter(|(t, _)| t.starts_with("line number")).count();
+    let before = laid_out(&s);
+    assert!(before < 200, "{before} lines of 2500 are laid out without a selection");
+    let from = s.rect("line number 1").left_center() + Vec2::new(0.5, 0.0);
+    s.time += 1.0;
+    s.frame(vec![Event::PointerMoved(from)]);
+    s.frame(vec![Screen::button(from, PointerButton::Primary, true)]);
+    s.frame(vec![Event::PointerMoved(from + Vec2::new(30.0, 40.0))]);
+    // the wheel scrolls far while the button is held
+    let at = Pos2::new(from.x + 30.0, 250.0);
+    s.frame(vec![Event::PointerMoved(at)]);
+    s.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -20_000.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel }]);
+    for _ in 0..60 {
+        s.frame(Vec::new());
+    }
+    let end = s.painted.iter().filter(|(t, r)| t.starts_with("line number") && r.center().y > 200.0 && r.center().y < 450.0).map(|(t, r)| (t.clone(), *r)).next().expect("a line in view");
+    let number: usize = end.0.trim_start_matches("line number ").trim().parse().expect("its number");
+    assert!(number > 200, "scrolled far: {number}");
+    let to = end.1.right_center() + Vec2::new(4.0, 0.0);
+    s.frame(vec![Event::PointerMoved(to)]);
+    s.frame(vec![Screen::button(to, PointerButton::Primary, false)]);
+    s.settle();
+    assert_eq!(laid_out(&s), 2500, "the selection stands: nothing is left out");
+    let copied = s.copy().expect("copied");
+    let lines: Vec<&str> = copied.lines().filter(|l| !l.is_empty()).collect();
+    for i in 2..number {
+        assert!(lines.contains(&format!("line number {i}").as_str()), "line {i} is missing of {number}");
+    }
+}

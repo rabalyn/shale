@@ -542,11 +542,11 @@ fn sync_141_a_note_bigger_than_4_kib_keeps_its_type_in_the_front_matter_and_a_nu
     // the type is read from the decoded text and not only from the first 4 KiB: a front matter with a long first key
     write(&v, "Mail/Long.md", &format!("---\nnote: {}\ntype: email\n---\nHello\n", "x".repeat(6000)));
     // needs `decode_note` to refuse every NUL (#1487)
-    write_bytes(&v, "Nul.md", b"valid\0utf8\n");
+    write_bytes(&v, "Binary.md", b"valid\0utf8\n");
     let r = sync_with(&env, &v, &opts(&env));
     let why = |p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| f.why.clone());
     assert_eq!(why("Mail/Long.md"), Some(guard::Why::Kind("email".into())));
-    assert_eq!(why("Nul.md"), Some(guard::Why::Found(Kind::Unread, 0)));
+    assert_eq!(why("Binary.md"), Some(guard::Why::Found(Kind::Unread, 0)));
 }
 
 const DAMAGED: &[u8] = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n";

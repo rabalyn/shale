@@ -83,7 +83,7 @@ fn item(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks
     super::composer::reactions_row(ui, st, key, None, &data.detail.reactions);
     ui.separator();
     if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
-        ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
+        crate::text_select::label(ui, egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
     } else if let Some(url) = text::draw_body(ui, &data.detail.body, data.detail.body_truncated) {
         open_checked(st, asks, &url);
     }

@@ -84,6 +84,6 @@ pub fn code_block(ui: &mut Ui, code: &Code, size: f32, id: egui::Id) {
         });
     });
     if let Some(note) = &code.note {
-        ui.label(egui::RichText::new(note).small().color(theme::palette().muted));
+        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(note).small().color(theme::palette().muted)));
     }
 }

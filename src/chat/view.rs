@@ -542,6 +542,7 @@ fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
 fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, width: f32, key: &(String, TimelineId)) -> bool {
     let clip = ui.clip_rect();
     let mut scrolled = false;
+    let whole = crate::text_select::keeps_all(ui);
     for item in &tl.items {
         let TimelineItem::Event(e) = item else {
             item_ui::show(ui, item, cx);
@@ -550,7 +551,7 @@ fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, w
         let target = mem.scroll_to.get(key).is_some_and(|t| *t == e.event_id);
         let top = ui.cursor().min.y;
         if let Some((w, h)) = mem.heights.get(&e.event_id).copied().filter(|(w, _)| (w - width).abs() < 0.5) {
-            if !target && (top + h < clip.min.y - FAR || top > clip.max.y + FAR) {
+            if !target && !whole && (top + h < clip.min.y - FAR || top > clip.max.y + FAR) {
                 ui.allocate_space(Vec2::new(w, h));
                 continue;
             }

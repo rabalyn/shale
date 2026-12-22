@@ -2816,3 +2816,24 @@ fn txt_009_a_drag_over_a_chat_message_copies_it_and_its_menu_has_copy_and_select
     h.click_at(r.center(), PointerButton::Secondary, Modifiers::NONE);
     assert!(h.has("Copy") && h.has("Select all"), "{:?}", h.text);
 }
+
+// spec: TXT-005, TXT-009
+#[test]
+fn txt_009_select_all_of_a_message_takes_the_quoted_reply_and_a_files_name() {
+    let mut h = H::demo("chat-select-all", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    for (shown, parts) in [("Agreed, the plan covers the migration too.", &["Ben Weber", "Release plan", "Agreed"][..]), ("📄 report.pdf", &["report.pdf", "2 MB"][..])] {
+        let at = h.painted.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown}: {:?}", h.text)).1.center();
+        h.click_at(at, PointerButton::Secondary, Modifiers::NONE);
+        let entry = h.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+        h.click_at(entry, PointerButton::Primary, Modifiers::NONE);
+        h.copied = None;
+        h.frame(vec![Event::Copy]);
+        h.frame(vec![]);
+        let copied = h.copied.clone().expect("copied");
+        for part in parts {
+            assert!(copied.contains(part), "{part}: {copied:?}");
+        }
+    }
+}

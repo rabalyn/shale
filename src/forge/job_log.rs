@@ -201,7 +201,7 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
     ui.add_space(4.0);
     ui.group(|ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(crate::i18n::tr_args("forge-log-title", &[("name", open.name.as_str())])).strong().size(12.5));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-title", &[("name", open.name.as_str())])).strong().size(12.5)));
             let hide = ui.small_button(crate::i18n::tr("forge-log-hide"));
             rects.push(("forge:log-hide".into(), hide.rect));
             if hide.clicked() {
@@ -210,10 +210,10 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
         });
         match &open.body {
             Body::Loading => {
-                ui.label(RichText::new(crate::i18n::tr("forge-log-loading")).color(pal.muted).size(12.5));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-loading")).color(pal.muted).size(12.5)));
             }
             Body::Failed(why) => {
-                ui.label(RichText::new(crate::i18n::tr_args("forge-log-failed", &[("why", why.as_str())])).color(pal.link_missing).size(12.5));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-failed", &[("why", why.as_str())])).color(pal.link_missing).size(12.5)));
                 let again = ui.small_button(crate::i18n::tr("forge-retry"));
                 rects.push(("forge:log-retry".into(), again.rect));
                 if again.clicked() {
@@ -222,7 +222,7 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
             }
             Body::Lines(log) => lines(ui, open, log),
         }
-        ui.label(RichText::new(crate::i18n::tr("forge-log-memory")).color(pal.muted).size(11.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-memory")).color(pal.muted).size(11.5)));
     });
     action
 }
@@ -231,22 +231,25 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
 fn lines(ui: &mut Ui, open: &Open, log: &JobLog) {
     let pal = theme::palette();
     if log.cut {
-        ui.label(RichText::new(crate::i18n::tr("forge-log-cut")).color(pal.muted).size(12.0));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-cut")).color(pal.muted).size(12.0)));
     }
     if log.lines.is_empty() {
-        ui.label(RichText::new(crate::i18n::tr("forge-log-empty")).color(pal.muted).size(12.5));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-empty")).color(pal.muted).size(12.5)));
         return;
     }
     let row = ui.text_style_height(&egui::TextStyle::Monospace);
-    egui::ScrollArea::both().id_salt(("forge-job-log", open.key.r.account.as_str(), open.key.r.repo.as_str(), open.key.id.as_str(), open.job.as_str())).auto_shrink([false, false]).max_height(BOX_HEIGHT).stick_to_bottom(true).show_rows(
-        ui,
-        row,
-        log.lines.len(),
-        |ui, range| {
-            for line in &log.lines[range] {
-                // (a plain label: the text is never read as Markdown, an address or a link in it is only text)
-                ui.add(egui::Label::new(RichText::new(line.as_str()).monospace().size(12.0)).extend());
-            }
-        },
-    );
+    // (all lines are drawn while something is selected, so that a copy lacks none of them, TXT-005)
+    let whole = crate::text_select::keeps_all(ui);
+    let area = egui::ScrollArea::both().id_salt(("forge-job-log", open.key.r.account.as_str(), open.key.r.repo.as_str(), open.key.id.as_str(), open.job.as_str())).auto_shrink([false, false]).max_height(BOX_HEIGHT).stick_to_bottom(true);
+    let draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
+        for line in &log.lines[range] {
+            // (a plain label: the text is never read as Markdown, an address or a link in it is only text)
+            crate::text_select::label(ui, egui::Label::new(RichText::new(line.as_str()).monospace().size(12.0)).extend());
+        }
+    };
+    if whole {
+        area.show(ui, |ui| draw(ui, 0..log.lines.len()));
+    } else {
+        area.show_rows(ui, row, log.lines.len(), draw);
+    }
 }

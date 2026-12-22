@@ -125,7 +125,7 @@ fn part(ui: &mut Ui, env: &mut Env, thread: &Thread, i: usize) {
         Some(Part::Text(text)) => env.markdown(ui, text),
         Some(Part::Plain { text, why }) => {
             ui.separator();
-            theme::hint(ui, why);
+            crate::text_select::label(ui, egui::Label::new(RichText::new(why).color(theme::palette().muted).size(12.0)).wrap());
             // plain text: no Markdown, so nothing in it is a link, an embed or a picture
             crate::text_select::label(ui, egui::Label::new(RichText::new(text)).wrap());
         }
@@ -144,7 +144,7 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
     let top = ui.cursor().min.y;
     crate::text_select::label(ui, egui::Label::new(RichText::new(&thread.title).size(env.look.0 * 1.3).strong().color(theme::palette().text_strong)).wrap());
     if let Some(why) = &thread.unreadable {
-        theme::hint(ui, format!("This note could not be read ({why}). Shale will not change the file."));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("This note could not be read ({why}). Shale will not change the file.")).color(theme::palette().muted).size(12.0)).wrap());
         return 0;
     }
     header(ui, env, thread, key);
@@ -156,8 +156,8 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
         let y = ui.cursor().min.y - top;
         let lines = thread.parts.get(i).map_or_else(|| thread.mine.as_ref().map_or(1, |m| m.text.lines().count() + 1), Part::lines);
         let h = (*slot).unwrap_or_else(|| guess(lines, env.look.0));
-        // (while Select all holds every part is drawn, so that all of the item is copied, TXT-005)
-        if (y + h < viewport.min.y - MARGIN || y > viewport.max.y + MARGIN) && !crate::text_select::all_of_region(ui.ctx()) {
+        // (while Select all holds, or a selection is made in the item, every part is drawn, so that a copy lacks nothing, TXT-005)
+        if (y + h < viewport.min.y - MARGIN || y > viewport.max.y + MARGIN) && !crate::text_select::keeps_all(ui) {
             ui.allocate_space(vec2(width, h));
             continue;
         }
