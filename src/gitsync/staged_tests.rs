@@ -344,6 +344,31 @@ fn sync_153_before_the_repository_moves_out_the_staged_version_is_kept_and_moves
     assert_eq!(repo.run_for_test(&["show", &format!("{}:Note.md", told[0].reference)]), STAGED_TEXT);
 }
 
+// spec: SYNC-153, SYNC-063
+#[test]
+fn sync_153_a_move_that_fails_still_says_what_it_kept_in_the_vault_s_repository() {
+    let env = Env::new("staged-moveout-fails");
+    let v = vault(&env);
+    stage_then_edit(&env, &v, "Note.md");
+    let root = env.folder("history");
+    // a file where the copy has to be made
+    let target = history::local_git_dir(&v, &root).unwrap();
+    fs::write(format!("{}.moving", target.display()), "in the way\n").unwrap();
+    let index = index_of(&env, &v);
+    let head = env.git(&v, &["rev-parse", "HEAD"]);
+    super::moveout::move_out(&env.git, &v, &root, &TreeLock::default(), Duration::from_secs(30)).unwrap_err();
+    assert!(!target.exists());
+    assert_eq!(index_of(&env, &v), index);
+    assert_eq!(env.git(&v, &["rev-parse", "HEAD"]), head);
+    assert_eq!(read(&v, "Note.md"), LATER);
+    let told = take_for(&v);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].git_dir, None);
+    let words = told[0].words();
+    assert!(words.contains("git show refs/shale/staged/") && !words.contains("--git-dir"), "{words}");
+    assert_eq!(env.git(&v, &["show", &format!("{}:Note.md", told[0].reference)]), STAGED_TEXT.trim_end());
+}
+
 /// A repository whose history holds `Note.md` twice, one of them on a branch `side` that conflicts.
 fn two_branches(env: &Env) -> (PathBuf, String, String) {
     let v = vault(env);
