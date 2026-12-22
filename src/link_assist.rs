@@ -7,6 +7,8 @@
 //! 2. [`LinkAssist::arm`] right before the text box (after any other change to the text),
 //! 3. [`LinkAssist::after`] with the text box's output (popups, picking, safety net).
 
+mod at;
+
 use crate::editor::EditorAction;
 use crate::link_list;
 use crate::markdown;
@@ -122,6 +124,8 @@ pub struct LinkAssist {
     pub(crate) ext: crate::link_prefix::Open,
     /// this frame: the row of that list picked by keyboard, by its link (the rows may be made again before the pick is written, and a row that is gone is not written)
     ext_pick: Option<String>,
+    /// a list opened at a place (EXT-444)
+    at: Option<at::At>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -215,6 +219,7 @@ impl LinkAssist {
             dms_pick: None,
             ext: Default::default(),
             ext_pick: None,
+            at: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -235,7 +240,17 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.ext.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
+        self.at.is_some()
+            || self.media.active
+            || self.ac_active
+            || self.dms.open
+            || self.ext.open
+            || self.tags.active
+            || self.cites.is_open()
+            || self.callouts.is_open()
+            || self.bang.is_open()
+            || self.template.is_open()
+            || self.front.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -303,6 +318,7 @@ impl LinkAssist {
             });
         }
         self.dms_pick = None;
+        let switch = crate::keys::link_switch(ui.ctx());
         if self.dms.open {
             let n = self.dms.rows.len();
             ui.input_mut(|i| {
@@ -313,11 +329,9 @@ impl LinkAssist {
                     if up_key(i) {
                         self.dms.sel = (self.dms.sel + n - 1) % n;
                     }
-                    // Alt+Shift+L: this pick does the other one of link and download (DMS-039)
-                    if i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+                    // this pick does the other one of link and download (DMS-039, EXT-447)
+                    if switch.take(i) {
                         self.dms.flip = !self.dms.flip;
-                        // Option+Shift+L is a letter on a Mac: not typed
-                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
                     }
                     if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
                         self.dms_pick = Some(self.dms.sel.min(n - 1));
@@ -381,15 +395,8 @@ impl LinkAssist {
         if self.media.active {
             if let Some((cb, start, typed)) = self.media_context(ui, text) {
                 let n = self.media.items.len();
-                // Alt+Shift+L: for this pick, files from outside the vault are linked where they are, or copied (MEDIA-019)
-                let toggle = ui.input_mut(|i| {
-                    let pressed = i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L);
-                    if pressed {
-                        // Option+Shift+L is a letter on a Mac: not typed
-                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
-                    }
-                    pressed
-                });
+                // for this pick, files from outside the vault are linked where they are, or copied (MEDIA-019, EXT-447)
+                let toggle = ui.input_mut(|i| switch.take(i));
                 if toggle {
                     self.media.how = Some(self.media.how.or(self.outside.choice()).map_or(Choice::Link, Choice::toggled));
                 }
@@ -782,7 +789,7 @@ impl LinkAssist {
             None => {
                 let c = cursor.unwrap_or(0);
                 let pos = out.below(c);
-                let clicked = self.dms.popup(ui, self.id.with("dms"), pos);
+                let (clicked, _) = self.dms.popup(ui, self.id.with("dms"), pos, None);
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
@@ -832,7 +839,7 @@ impl LinkAssist {
             None => {
                 let c = cursor.unwrap_or(0);
                 let pos = out.below(c);
-                let clicked = self.ext.popup(ui, self.id.with("ext"), pos);
+                let (clicked, _) = self.ext.popup(ui, self.id.with("ext"), pos, None);
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
@@ -1029,11 +1036,15 @@ impl LinkAssist {
 
     /// What the footer of the `[!` picker says about files from outside the vault (MEDIA-019): what
     /// a pick does with them now, and the key that changes it for this pick.
-    fn outside_hint(&self) -> String {
-        match self.media.how.or(self.outside.choice()) {
-            Some(Choice::Copy) => "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead".into(),
-            Some(Choice::Link) => "Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied · Alt+Shift+L: copy them instead".into(),
-            None => "Files from outside the vault: you are asked to copy or link them · Alt+Shift+L: link them".into(),
+    fn outside_hint(&self, ctx: &egui::Context) -> String {
+        let (now, other) = match self.media.how.or(self.outside.choice()) {
+            Some(Choice::Copy) => ("Files from outside the vault are copied to the media folder", "link them instead"),
+            Some(Choice::Link) => ("Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied", "copy them instead"),
+            None => ("Files from outside the vault: you are asked to copy or link them", "link them"),
+        };
+        match crate::keys::link_switch(ctx).hint() {
+            Some(key) => format!("{now} · {key}: {other}"),
+            None => now.to_string(),
         }
     }
 
@@ -1098,7 +1109,7 @@ impl LinkAssist {
                     ui.colored_label(theme::palette().link_missing, err);
                 }
                 ui.label(egui::RichText::new("Tab completes the path · ↑↓ or Ctrl+J/K choose · Enter picks · Esc closes").small().color(theme::palette().faint));
-                ui.label(egui::RichText::new(self.outside_hint()).small().color(theme::palette().faint));
+                ui.label(egui::RichText::new(self.outside_hint(ui.ctx())).small().color(theme::palette().faint));
             });
         });
         (clicked, close, answer)

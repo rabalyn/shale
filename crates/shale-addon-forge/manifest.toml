@@ -79,7 +79,7 @@ order = ["link_prefix", "link_label"]
 [settings_schema.properties.link_prefix]
 type = "string"
 title = "Prefix after [["
-description = "What you type after [[ to complete the items of your forges, for example g in [[g shale. Empty: g. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
+description = "What you type after [[ to complete the items of your forges, for example {prefix} in [[{prefix} shale. Left empty, it is the add-on's own prefix. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
 default = ""
 
 [settings_schema.properties.link_label]
