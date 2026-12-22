@@ -256,13 +256,14 @@ impl Insert {
     pub fn place(&self, now: &str, cursor: usize) -> Placed {
         let found = place(&self.before, now, self.at.clone());
         let elsewhere = found.is_none();
-        let mut at = found.unwrap_or(cursor..cursor);
-        let mut text = self.links.join("\n");
+        let at = found.unwrap_or(cursor..cursor);
         if self.line {
             let end = now[at.start..].find('\n').map_or(now.len(), |i| at.start + i);
-            at = end..end;
-            text.insert(0, '\n');
+            let text = format!("\n{}", self.links.join("\n"));
+            return Placed { at: end..end, text, elsewhere };
         }
+        // in a table row the links stay in their one cell, their bar escaped (LINK-085); (vim's line below the cursor is no row)
+        let text = if crate::markdown::in_table_row(now, at.start) { crate::markdown::escape_bars(&self.links.join(" ")) } else { self.links.join("\n") };
         Placed { at, text, elsewhere }
     }
 }

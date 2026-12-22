@@ -48,7 +48,7 @@ pub fn saved_link(line: &str, media: &MediaFolder) -> Option<std::path::PathBuf>
     if inner.contains("[[") || inner.contains("]]") {
         return None;
     }
-    let target = inner.split(['|', '#']).next().unwrap_or("").trim();
+    let target = crate::markdown::wiki_split(inner).0.split('#').next().unwrap_or("").trim();
     let parts: Vec<&str> = target.split('/').collect();
     if target.contains(['\\', '\0']) || parts.iter().any(|p| p.is_empty() || *p == ".." || *p == ".") {
         return None;

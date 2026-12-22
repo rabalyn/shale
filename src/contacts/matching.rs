@@ -39,7 +39,8 @@ pub(crate) fn link_to(path: &str) -> String {
 /// The path and the name of a link `[[path|name]]` or `[[path]]`; None for a text that is no link.
 pub(crate) fn parse_link(v: &str) -> Option<(String, String)> {
     let inner = v.trim().strip_prefix("[[")?.strip_suffix("]]")?;
-    let (target, name) = inner.split_once('|').unwrap_or((inner, ""));
+    let (target, name) = crate::markdown::wiki_split(inner);
+    let name = name.unwrap_or("");
     let target = target.split('#').next().unwrap_or("").trim().trim_end_matches(".md");
     if target.is_empty() {
         return None;

@@ -1573,7 +1573,8 @@ impl NoteEditor {
     fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
         let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
-        let Some(new) = crate::file_drag::links::insert_at(text, byte, links) else { return false };
+        let links = markdown::fit_to_row(text, byte, links);
+        let Some(new) = crate::file_drag::links::insert_at(text, byte, &links) else { return false };
         let end = byte + new.len() - text.len();
         let before = text.clone();
         self.commit(ui, text, new, end..end, hist);
@@ -1825,14 +1826,14 @@ impl NoteEditor {
     /// Pasted files are copied into the vault by the window (MEDIA-033); a pasted picture becomes a link to the file saved in the media folder
     /// (EDIT-019): the paste event is turned into a paste of the link, so the text box (or vim's `p`) puts it in as any other paste. Other pastes
     /// are left alone.
-    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path) -> Option<EditorAction> {
+    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path, in_row: &dyn Fn() -> bool) -> Option<EditorAction> {
         let said = if std::mem::take(&mut self.paste_markdown) { self.paste_markdown_now(ui, vault, crate::media::clipboard_html) } else { None };
         if ui.ctx().memory(|m| m.has_focus(self.id)) {
             if let Some(files) = crate::media::clipboard::claim_files(ui.ctx()) {
                 self.paste_files(ui, text, rel, files);
             }
         }
-        self.paste_media_with(ui, vault, text, rel, crate::media::clipboard_image).or(said)
+        self.paste_media_with(ui, vault, text, rel, in_row, crate::media::clipboard_image).or(said)
     }
 
     /// Hand the pasted files to the window, which copies them and puts their links where the cursor is now.
@@ -1875,7 +1876,7 @@ impl NoteEditor {
 
     /// `paste_media` with the clipboard's picture given: a pasted text that is only an `<img>` tag
     /// (a picture copied in a browser) is replaced by that picture if the clipboard has one.
-    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
+    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path, in_row: &dyn Fn() -> bool, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
         if !ui.ctx().memory(|m| m.has_focus(self.id)) {
             return None;
         }
@@ -1927,6 +1928,10 @@ impl NoteEditor {
                     _ => None,
                 };
                 if let Some(mut link) = link {
+                    // (vim's own line below the cursor is no row)
+                    if !linewise && in_row() {
+                        link = markdown::escape_bars(&link);
+                    }
                     if linewise {
                         link.push('\n');
                     }
@@ -2405,7 +2410,11 @@ impl NoteEditor {
             action = keys.action.take();
         }
         let media_handled = keys.handled;
-        if let Some(a) = self.paste_media(ui, vault, text, rel) {
+        // the links a paste makes are written for the place: in a table row their bar is escaped (LINK-085); looked up only when there is a link to write
+        let at = self.selection_chars(ui.ctx()).map(|(p, s)| p.min(s));
+        let note: &str = text;
+        let in_row = || markdown::in_table_row(note, at.and_then(|c| note.char_indices().nth(c)).map_or(note.len(), |(b, _)| b));
+        if let Some(a) = self.paste_media(ui, vault, note, rel, &in_row) {
             action = Some(a);
         }
         if let Some(a) = self.hold_paste_without_h1(ui) {
@@ -4373,6 +4382,25 @@ mod tests {
         assert_eq!(click_100_percent_with((2, 2)).1, (2, 2), "the cursor before the link stays");
         assert_eq!(click_100_percent_with((4, 1)).1, (4, 1), "a selection before the link stays");
         assert_eq!(click_100_percent_with((26, 23)).1, (27, 24), "a selection behind the link moves as a whole");
+    }
+
+    // spec: LINK-085
+    #[test]
+    fn link_085_links_dropped_into_a_table_row_get_an_escaped_bar() {
+        let (v, _d) = vault_for_tests("drop-row");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("| a |\n|---|\n| x |\n\nplain");
+        let mut ed = NoteEditor::new(egui::Id::unique("drop-row"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let at = text.find("x |").unwrap() + 1;
+        ed.insert_links(Some(at), "[[Plan|words]]".into());
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert!(text.contains("[[Plan\\|words]]"), "{text:?}");
+        let end = text.chars().count();
+        ed.insert_links(Some(end), "[[Plan|words]]".into());
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert!(text.ends_with("[[Plan|words]]"), "outside a table the bar stays as it is: {text:?}");
     }
 
     // spec: EDIT-052
@@ -6518,7 +6546,7 @@ mod tests {
             let _ = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.memory_mut(|m| m.request_focus(ed.id));
-                    action = ed.paste_media_with(ui, &v, "", Path::new("Start here.md"), || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
+                    action = ed.paste_media_with(ui, &v, "", Path::new("Start here.md"), &|| false, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
                 });
             });
             action

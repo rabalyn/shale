@@ -120,7 +120,7 @@ pub(super) fn repoint(text: &str, typed: &str, written: &str, person: &str) -> O
     let mut changed = false;
     for link in markdown::find_links(text).into_iter().rev().filter(|l| l.target.eq_ignore_ascii_case(want)) {
         if !link.markdown_style && link.alias.is_none() && !link.embed && link.target.trim() != person {
-            out.insert_str(link.range.end - 2, &format!("|{}", link.display()));
+            out.insert_str(link.range.end - 2, &format!("{}{}", markdown::bar_at(text, link.range.start), link.display()));
         }
         let old = markdown::written_target(text, &link);
         let had_md = link.markdown_style && old.len() > 3 && old.is_char_boundary(old.len() - 3) && old[old.len() - 3..].eq_ignore_ascii_case(".md");

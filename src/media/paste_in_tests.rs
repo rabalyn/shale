@@ -199,6 +199,22 @@ fn media_033_links_go_to_the_place_of_the_paste_also_after_edits_around_it() {
     assert_eq!(apply(&insert("x\ny", 0..0, true), "x\ny", 0).0, "x\n[[a]]\n[[b]]\ny");
 }
 
+// spec: MEDIA-033, LINK-085
+#[test]
+fn media_033_a_paste_into_a_table_row_stays_in_its_cell_and_escapes_the_bar_of_a_link_with_words() {
+    let table = "| a | b |\n|---|---|\n| x |  |\n";
+    let at = table.len() - 3;
+    let links = vec!["![[p.png|photo.png]]".into(), "[[y]]".into()];
+    let i = Insert { before: table.into(), at: at..at, line: false, links: links.clone() };
+    assert_eq!(apply(&i, table, 0), ("| a | b |\n|---|---|\n| x | ![[p.png\\|photo.png]] [[y]] |\n".into(), false));
+    // outside a table the same links are one a line, the bar as it is
+    let i = Insert { before: "x".into(), at: 1..1, line: false, links: links.clone() };
+    assert_eq!(apply(&i, "x", 0).0, "x![[p.png|photo.png]]\n[[y]]");
+    // vim's `p` makes a line of its own, which is no row
+    let i = Insert { before: table.into(), at: at..at, line: true, links };
+    assert!(apply(&i, table, 0).0.ends_with("|  |\n![[p.png|photo.png]]\n[[y]]\n"));
+}
+
 #[test]
 fn media_033_places_in_text_of_several_bytes_stay_on_character_boundaries() {
     for (before, now) in [("äöü", "äxöü"), ("ää", "a"), ("aä", "aö"), ("€€", "€")] {

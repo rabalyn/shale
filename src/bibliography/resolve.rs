@@ -19,7 +19,7 @@ pub struct Wanted {
 pub fn target_of(value: &str) -> String {
     let v = value.trim().trim_start_matches('!');
     let inner = v.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")).or_else(|| v.strip_prefix('[').and_then(|r| r.strip_suffix(']'))).unwrap_or(v);
-    inner.split('|').next().unwrap_or(inner).trim().to_string()
+    crate::markdown::wiki_split(inner).0.trim().to_string()
 }
 
 /// The names that the property `bibliography:` of a note lists; empty when it has none.
