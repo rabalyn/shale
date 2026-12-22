@@ -927,6 +927,9 @@ pub struct ShaleApp {
     pub social: crate::social::state::SocialState,
     /// The add-ons: which are installed or ship, which are on, the hosts that were started (EXT-086).
     pub addons_app: crate::extension::app::AddonsApp,
+    /// Tests: this window shows what is told for the process as a whole ([`ShaleApp::takes_process_notices`]).
+    #[cfg(test)]
+    pub process_notices: bool,
     /// what is drawn for the add-ons: filters, the form of an action, the panels, the requests that wait (EXT-017, EXT-090)
     pub addon_ui: crate::addon_ui::AddonUi,
     /// The Paperless settings of the vault being typed (DMS-025).
@@ -1483,6 +1486,8 @@ impl ShaleApp {
                 s
             },
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
+            #[cfg(test)]
+            process_notices: false,
             addons_app: {
                 let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
                 // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
@@ -1838,19 +1843,34 @@ impl ShaleApp {
         self.persist_config || self.config_kept
     }
 
+    /// What is told for the process as a whole is this window's: a process of Shale has one window.
+    #[cfg(not(test))]
+    fn takes_process_notices(&self) -> bool {
+        true
+    }
+
+    /// A test process runs many windows, and one would take what another test waits for, or show it where a test counts
+    /// the frames of a resting window: only a window whose test asks for it takes them.
+    #[cfg(test)]
+    fn takes_process_notices(&self) -> bool {
+        self.process_notices
+    }
+
     /// What the person has to be told each frame by the keyring (SEC-011) and by the safe file functions: an interrupted save that the sweep settled, the look at hidden names
     /// that were too young, and what the file system cannot promise (DATA-013, DATA-022, DATA-025).
     fn file_safety_tick(&mut self, ctx: &egui::Context) {
-        // secrets the keyring refused to keep (SEC-011)
-        for m in crate::secrets::take_notices() {
-            self.toast(m);
-        }
-        // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
-        for m in crate::device_local::take_notices() {
-            self.toast(m);
+        if self.takes_process_notices() {
+            // secrets the keyring refused to keep (SEC-011)
+            for m in crate::secrets::take_notices() {
+                self.toast(m);
+            }
+            // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
+            for m in crate::device_local::take_notices() {
+                self.toast(m);
+            }
         }
         // a staged version that was kept before Shale replaced it (SYNC-153)
-        for k in crate::git::staged::take() {
+        for k in crate::git::staged::take(self.vault.as_ref().map(|v| v.root.as_path())) {
             self.toast(k.words());
         }
         if let Some(vault) = &self.vault {
