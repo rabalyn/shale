@@ -66,7 +66,7 @@ src/mail/sidebar_pane.rs | show | 109
 src/mail/ui.rs | handle | 257
 src/mail/view.rs | handle_keys | 126
 src/mail/view.rs | list_pane | 167
-src/mail/view.rs | reading_pane | 247
+src/mail/view.rs | reading_pane | 244
 src/mail/view.rs | show | 119
 src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214

@@ -270,3 +270,31 @@ fn txt_008_a_drag_in_the_forge_detail_selects_the_body_and_the_comments_and_ctrl
     }
     assert!(!copied.contains("**"), "no mark-up: {copied:?}");
 }
+
+// spec: TXT-005, TXT-008
+#[test]
+fn txt_008_select_all_takes_every_text_of_the_open_item_also_a_commits_message() {
+    use crate::text_select::ui_tests::not_copied;
+    let commit = commit_sha(1);
+    for (kind, id, part) in [(ItemKind::Commit, commit.as_str(), "with a second paragraph."), (ItemKind::Issue, "1", "Comment 1 on 1."), (ItemKind::Pull, "103", "The body of 103.")] {
+        let mut h = open(kind, id);
+        let at = h.painted.iter().find(|(t, _)| t.contains("opened by") || t.contains(part)).expect("a text of the item").1.center();
+        let button = |button, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![button(egui::PointerButton::Secondary, true)]);
+        h.frame(vec![button(egui::PointerButton::Secondary, false)]);
+        h.frame(vec![]);
+        let entry = h.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+        let press = |pressed| egui::Event::PointerButton { pos: entry, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(entry)], vec![press(true)], vec![press(false)], vec![], vec![], vec![egui::Event::Copy], vec![]] {
+            h.frame(events);
+        }
+        let copied = h.copied.clone().expect("something is copied");
+        assert!(copied.contains(part), "{part}: {copied:?}");
+        let pane = h.rect("forge:detail-content").expect("the pane");
+        // buttons and the badges of the item (state, labels, checks chips) are no text of it
+        let drawn = ["Open in browser", "Copy link", "Copy as Markdown link", "addons", "search", "build · ✓ passed", "＋", "Follow", "Close", "Labels…", "👍 2", "❤ 1", "🚀 1", "review", "lint · × failed", "build · ✓ passed"];
+        let missing = not_copied(&h.painted, pane, &copied, &drawn);
+        assert!(missing.is_empty(), "{kind:?}: painted but not copied: {missing:?}\n{copied:?}");
+    }
+}

@@ -17,7 +17,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, look: 
         };
         let caption = format!("{name}{}", part.map(|p| format!(" › {p}")).unwrap_or_default());
         ui.horizontal(|ui| {
-            if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link))).on_hover_text("Open the file in a tab").clicked() {
+            if crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link))).on_hover_text("Open the file in a tab").clicked() {
                 *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
             }
             // the source is shown, never run: a page or a script is opened by the system's program from here (EDIT-205)
@@ -32,7 +32,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, look: 
         match &embed {
             Embed::Code(c) => crate::text_view::paint::code_block(ui, c, look.0 * 0.9, id),
             Embed::Notice(words) => {
-                ui.label(egui::RichText::new(words).color(theme::palette().link_missing));
+                crate::text_select::label(ui, egui::Label::new(egui::RichText::new(words).color(theme::palette().link_missing)));
             }
         }
     });

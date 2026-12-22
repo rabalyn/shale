@@ -8,6 +8,9 @@ struct H {
     ctx: egui::Context,
     t: f64,
     actions: Vec<String>,
+    /// The texts of the last frame and where they are, and what was put on the clipboard last.
+    painted: Vec<(String, Rect)>,
+    copied: Option<String>,
 }
 
 impl H {
@@ -23,6 +26,12 @@ impl H {
             });
         });
         out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
         if let Some(a) = act {
             self.actions.push(match a {
                 CalAction::Settings => "settings".into(),
@@ -88,7 +97,7 @@ fn store_with_samples(tag: &str) -> (CalendarStore, String, test_dir::TestDir) {
 fn view_buttons_switch_modes_sizes_and_dates() {
     let (store, _, _dir) = store_with_samples("modes");
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     for (key, mode) in [("mode:Week", Mode::Week), ("mode:Day", Mode::Day), ("mode:Month", Mode::Month)] {
         h.click(&mut v, &store, false, key);
@@ -128,7 +137,7 @@ fn view_buttons_switch_modes_sizes_and_dates() {
 fn small_month_lists_the_selected_day_and_opens_details() {
     let (store, _, _dir) = store_with_samples("small");
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     h.frame(&mut v, &store, false, vec![]);
     assert!(v.rects.iter().any(|r| r.0 == "agenda:Design review"), "today's events are listed under the grid");
@@ -158,7 +167,7 @@ fn small_month_lists_the_selected_day_and_opens_details() {
 fn cal_034_the_popup_of_a_clicked_event_has_an_import_button() {
     let (store, _, _dir) = store_with_samples("import-popup");
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     h.frame(&mut v, &store, false, vec![]);
     h.click(&mut v, &store, false, "agenda:Design review");
@@ -175,7 +184,7 @@ fn cal_046_an_event_with_a_note_shows_meeting_note_and_opens_it() {
     let (mut store, _, _dir) = store_with_samples("meeting-note");
     let uid = store.events.values().flatten().find(|e| e.summary == "Design review").map(|e| e.uid.clone()).unwrap();
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     h.frame(&mut v, &store, false, vec![]);
     h.click(&mut v, &store, false, "agenda:Design review");
@@ -193,7 +202,7 @@ fn cal_046_an_event_with_a_note_shows_meeting_note_and_opens_it() {
 fn cal_034_the_right_click_menu_of_an_event_has_an_import_entry_in_every_view() {
     let (store, _, _dir) = store_with_samples("import-menu");
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     h.frame(&mut v, &store, false, vec![]);
     // the list under the small grid
@@ -223,7 +232,7 @@ fn cal_034_the_right_click_menu_of_an_event_has_an_import_entry_in_every_view() 
 fn bigger_month_shows_event_chips_and_more() {
     let (store, _, _dir) = store_with_samples("big");
     let mut v = CalendarView::new(Size::Medium);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     let busy = t::today() + 2;
     let busy_month = civil_from_days(busy).1 == civil_from_days(t::today()).1;
@@ -249,7 +258,7 @@ fn week_view_blocks_and_delete_from_popup() {
     let (store, _, _dir) = store_with_samples("week");
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     let today = t::today();
@@ -288,7 +297,7 @@ fn a_repeating_event_offers_this_date_or_all_repeats() {
     let (store, _, _dir) = store_with_samples("series");
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     for (key, action) in [("popup-edit-one", "edit-one:Book club:"), ("popup-delete-one", "delete-one:sample-book"), ("popup-edit", "edit:Book club"), ("popup-delete", "delete:sample-book")] {
@@ -328,12 +337,12 @@ fn next_half_hour_rounds_up() {
 #[test]
 fn double_click_creates_events_in_every_view() {
     let (store, _, _dir) = store_with_samples("dbl");
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     let day = t::today() + 3;
     let local = |s: &str| -> (i64, i64) { t::utc_to_local(s.strip_prefix("new:").unwrap().parse().unwrap()) };
     // month, all sizes: that day, at the next half hour of the current time
     for size in [Size::Small, Size::Medium, Size::Large] {
-        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
         let mut v = CalendarView::new(size);
         v.anchor = day;
         h.actions.clear();
@@ -360,7 +369,7 @@ fn double_click_creates_events_in_every_view() {
     assert_eq!(h.actions.len(), 1, "{:?}", h.actions);
     assert_eq!(local(&h.actions[0]), (day, 9 * 3600 + 30 * 60));
     // week view: the column decides the day
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
     v.anchor = day;
@@ -383,7 +392,7 @@ fn empty_store_offers_to_add_a_calendar() {
     let dir = test_dir::TestDir::new("calui-empty");
     let store = CalendarStore::new(vec![], dir.to_path_buf());
     let mut v = CalendarView::new(Size::Small);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, false, vec![]);
     h.click(&mut v, &store, false, "add-calendar");
     assert_eq!(h.actions, vec!["settings".to_string()]);
@@ -450,4 +459,28 @@ fn lay_019_the_header_is_one_line_when_wide_and_the_buttons_go_below_the_title_w
             assert!(get(&narrow, k).min.y >= title.max.y - 0.5, "{k} is below the title at width {w}");
         }
     }
+}
+
+// spec: TXT-011
+#[test]
+fn txt_011_select_all_of_the_open_event_copies_it_and_the_popup_stays_open_under_the_menu() {
+    let (store, _, _dir) = store_with_samples("select");
+    let mut v = CalendarView::new(Size::Small);
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
+    h.frame(&mut v, &store, false, vec![]);
+    h.frame(&mut v, &store, false, vec![]);
+    h.click(&mut v, &store, false, "agenda:Design review");
+    h.frame(&mut v, &store, false, vec![]);
+    let at = |h: &H, shown: &str| h.painted.iter().rev().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("`{shown}`: {:?}", h.painted)).1.center();
+    let title = at(&h, "Design review");
+    h.right_click_at(&mut v, &store, false, title);
+    h.frame(&mut v, &store, false, vec![]);
+    let entry = at(&h, "Select all");
+    h.click_at(&mut v, &store, false, entry);
+    assert!(v.popup.is_some(), "the click on the menu does not close the event");
+    h.frame(&mut v, &store, false, vec![Event::Copy]);
+    h.frame(&mut v, &store, false, vec![]);
+    let copied = h.copied.clone().expect("copied");
+    assert!(copied.starts_with("Design review\n"), "{copied:?}");
+    assert!(!copied.contains("Retro"), "nothing of the list beside it: {copied:?}");
 }

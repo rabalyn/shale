@@ -301,7 +301,7 @@ pub fn show_not_downloaded(ui: &mut Ui, media: &MediaPlayer, abs: &Path) -> Opti
     let mut clicked = false;
     let r = ui
         .horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("{name}: {}", n.line())).color(if failed { theme::palette().link_missing } else { theme::palette().muted }));
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{name}: {}", n.line())).color(if failed { theme::palette().link_missing } else { theme::palette().muted })));
             if n.running {
                 ui.spinner();
             } else {
@@ -321,13 +321,13 @@ pub fn show_not_downloaded(ui: &mut Ui, media: &MediaPlayer, abs: &Path) -> Opti
 /// What stands in place of an embed while its file is looked up or its picture decoded on a worker
 /// (MEDIA-024): quiet, one line, cut to the width it has. The file's name is the text.
 pub fn show_loading(ui: &mut Ui, name: &str) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(format!("Loading {name}…")).color(theme::palette().muted)).truncate())
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("Loading {name}…")).color(theme::palette().muted)).truncate())
 }
 
 /// What stands in place of an outside file that cannot be shown (MEDIA-016): where it should be, or
 /// that its library is not set up here. Cut to the width it has; the whole text is in the tooltip.
 pub fn show_notice(ui: &mut Ui, text: &str) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(text).color(theme::palette().link_missing)).truncate()).on_hover_text(text)
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(text).color(theme::palette().link_missing)).truncate()).on_hover_text(text)
 }
 
 fn paint_art(painter: &Painter, art: Rect, v: &View) {

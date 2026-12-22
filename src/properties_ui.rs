@@ -71,7 +71,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
                 scrolling(ui, height, rel, |ui| if editing { edit::rows(ui, c, text, vault, rel, out) } else { card_body(ui, c, vault, rel, out) });
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
-                    ui.label(RichText::new("All properties").small().color(theme::palette().muted));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new("All properties").small().color(theme::palette().muted)));
                     edit_toggled = edit::toggle(ui, editing);
                 });
             }
@@ -154,9 +154,9 @@ fn toggle(ui: &mut Ui, open: bool) -> bool {
 }
 
 fn raw_lines(ui: &mut Ui, raw: &[&str]) {
-    ui.label(RichText::new("Properties").small().color(theme::palette().muted));
+    crate::text_select::label(ui, egui::Label::new(RichText::new("Properties").small().color(theme::palette().muted)));
     for l in raw {
-        ui.label(RichText::new(*l).monospace().color(theme::palette().text));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(*l).monospace().color(theme::palette().text)));
     }
 }
 
@@ -165,7 +165,7 @@ fn people(ui: &mut Ui, value: &str, strong: bool, vault: &Vault, rel: &Path, out
     let list = properties::people_in(value);
     for (i, p) in list.iter().enumerate() {
         if i > 0 {
-            ui.label(RichText::new(",").color(theme::palette().muted));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(",").color(theme::palette().muted)));
         }
         person(ui, p, strong, vault, rel, out);
     }
@@ -208,7 +208,7 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
     if let Some(s) = views::surface(&colour) {
         person_dot(ui, s);
     }
-    let mut r = crate::clickable::clickable_if(ui, egui::Label::new(t), known);
+    let mut r = if known { crate::text_select::link(ui, egui::Label::new(t)) } else { crate::text_select::label(ui, egui::Label::new(t)) };
     if !p.email.is_empty() {
         r = r.on_hover_text(&p.email);
     }
@@ -222,21 +222,21 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
 fn date(ui: &mut Ui, text: &str, stamp: &str, strong: bool, out: &mut Option<ReaderAction>) {
     let Some(day) = crate::time::parse_ymd(properties::date_part(stamp)) else {
         let t = RichText::new(text);
-        ui.label(if strong { t.strong().color(theme::palette().text_strong) } else { t.color(theme::palette().muted) });
+        crate::text_select::label(ui, egui::Label::new(if strong { t.strong().color(theme::palette().text_strong) } else { t.color(theme::palette().muted) }));
         return;
     };
     let mut t = RichText::new(text).color(theme::palette().link);
     if strong {
         t = t.strong();
     }
-    let r = crate::clickable::clickable(ui, egui::Label::new(t)).on_hover_text("Show this day in the calendar");
+    let r = crate::text_select::link(ui, egui::Label::new(t)).on_hover_text("Show this day in the calendar");
     if r.clicked() {
         *out = Some(ReaderAction::OpenDay(day));
     }
 }
 
 fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::palette().muted));
+    crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(theme::palette().muted)));
 }
 
 /// A row of people after a muted word: `to Bob, Carol`.
@@ -270,7 +270,7 @@ fn email(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
 /// A small rounded badge.
 fn chip(ui: &mut Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
     egui::Frame::new().fill(bg).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(7, 1)).show(ui, |ui| {
-        ui.label(RichText::new(text).small().color(fg));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(text).small().color(fg)));
     });
 }
 
@@ -309,7 +309,7 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
         }
     }
     if let Some(cal) = c.get("calendar") {
-        ui.label(RichText::new(cal).small().color(theme::palette().muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(cal).small().color(theme::palette().muted)));
     }
 }
 
@@ -349,7 +349,7 @@ const PERSON_KEYS: [&str; 8] = ["from", "to", "cc", "organizer", "attendees", "c
 /// A `key: value` row; links in the value are links (EDIT-218).
 fn row(ui: &mut Ui, key: &str, value: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(format!("{key}:")).color(theme::palette().muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{key}:")).color(theme::palette().muted)));
         out_click(out, links::show(ui, &properties::segments(value), theme::palette().text, vault, rel));
     });
 }
@@ -358,7 +358,7 @@ fn row(ui: &mut Ui, key: &str, value: &str, vault: &Vault, rel: &Path, out: &mut
 fn text_value(ui: &mut Ui, value: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     let segments = properties::segments(value);
     if segments.iter().all(|s| matches!(s, properties::Segment::Text(_))) {
-        ui.label(RichText::new(value).color(theme::palette().text));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(value).color(theme::palette().text)));
     } else {
         ui.horizontal_wrapped(|ui| out_click(out, links::show(ui, &segments, theme::palette().text, vault, rel)));
     }

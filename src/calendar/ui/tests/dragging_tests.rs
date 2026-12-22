@@ -63,7 +63,7 @@ fn week() -> (CalendarStore, CalendarView, H, (test_dir::TestDir, t::PinGuard)) 
     let (store, _, dir) = store_with_samples("drag-week");
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     (store, v, h, (dir, pin))
@@ -177,7 +177,7 @@ fn cal_036_a_chip_dragged_in_the_month_goes_to_the_day_with_its_time_of_day() {
     let _pin = wednesday();
     let (store, _, _dir) = store_with_samples("drag-month");
     let mut v = CalendarView::new(Size::Large);
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     let today = t::today();
@@ -260,7 +260,7 @@ fn cal_039_an_event_of_a_read_only_calendar_is_not_moved_and_says_why() {
     store.read_only.insert(id);
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     let today = t::today();
@@ -295,7 +295,7 @@ fn cal_040_the_header_undo_button_and_ctrl_z_over_the_calendar_ask_for_an_undo()
     let (mut store, id, _dir) = store_with_samples("drag-undo");
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     assert!(!v.rects.iter().any(|r| r.0 == "undo"), "nothing to undo yet");
     h.frame(&mut v, &store, true, vec![key(egui::Key::Z, Modifiers::COMMAND)]);
@@ -333,7 +333,7 @@ fn week_with_trip() -> (CalendarStore, CalendarView, H, (test_dir::TestDir, t::P
     store.set_sources(vec![src]);
     let mut v = CalendarView::new(Size::Medium);
     v.mode = Mode::Week;
-    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![] };
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
     h.frame(&mut v, &store, true, vec![]);
     h.frame(&mut v, &store, true, vec![]);
     (store, v, h, (dir, pin))

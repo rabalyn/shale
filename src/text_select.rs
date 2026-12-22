@@ -42,6 +42,8 @@ struct State {
     claimed: bool,
     /// the row under the pointer at the last right click on a view, for its "Copy line"
     line: Option<(Id, String)>,
+    /// where the primary button was pressed last: a selection that was dragged from there belongs to that view
+    press: Option<(egui::LayerId, Pos2)>,
     /// a menu that a text has of its own (a formula, an archived page) was drawn with [`more_entries`] in this pass,
     /// and in the one before
     own_menu: bool,
@@ -84,8 +86,11 @@ impl egui::Plugin for TextSelect {
         s.claimed = false;
         s.own_menu_before = std::mem::take(&mut s.own_menu);
         // (a press on a menu is no press beside the selection)
-        let in_menu = pointer.and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order == egui::Order::Foreground);
+        // (a view in a popup of its own, like the event of the calendar, is in the foreground too: only an open menu counts)
+        let menu_open = egui::Popup::is_any_open(&ctx) || s.own_menu_before;
+        let in_menu = menu_open && pointer.and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order == egui::Order::Foreground);
         if pressed && !in_menu {
+            s.press = pointer.and_then(|p| ctx.layer_id_at(p).map(|l| (l, p)));
             s.frozen = false;
             s.all = None;
             s.selected = None;
@@ -163,6 +168,18 @@ pub(crate) fn all_of_region(ctx: &egui::Context) -> bool {
     with(ctx, |s| s.all.as_ref().is_some_and(|a| s.drawing.contains(&a.region)))
 }
 
+/// Whether `ui`, which leaves out what is far from the visible part, has to draw all of it: Select all holds for the
+/// region that is being drawn, or a selection is being made or exists that was started in it. A block that is not drawn
+/// gives no text to a copy, so it would be missing without a word (TXT-005).
+pub(crate) fn keeps_all(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    if all_of_region(ctx) {
+        return true;
+    }
+    let Some((layer, at)) = with(ctx, |s| s.press) else { return false };
+    layer == ui.layer_id() && ui.clip_rect().contains(at) && ctx.plugin::<LabelSelectionState>().lock().has_selection()
+}
+
 /// Add `text`, shown at `rect`, to what Select all of the region that is being drawn copies; whether Select all holds
 /// for it. For what is shown but not a text of its own (a typeset formula: its source).
 pub(crate) fn gather(ctx: &egui::Context, rect: Rect, row_height: Option<f32>, text: &str) -> bool {
@@ -229,6 +246,19 @@ pub(crate) fn label(ui: &mut Ui, label: egui::Label) -> Response {
     let sense = sense(ui, Sense::hover());
     let (pos, galley, response) = label.sense(sense).layout_in_ui(ui);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text()));
+    let colour = ui.visuals().text_color();
+    paint(ui, &response, pos, galley, colour);
+    response
+}
+
+/// A clickable label (`crate::clickable::clickable`) whose text can also be selected: a click does what it did, a drag
+/// selects, and the text is part of its region's Select all.
+pub(crate) fn link(ui: &mut Ui, label: egui::Label) -> Response {
+    let sense = sense(ui, Sense::click());
+    let hover = ui.painter().add(egui::Shape::Noop);
+    let (pos, galley, response) = label.sense(sense).layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), galley.text()));
+    let response = crate::clickable::marked(ui, hover, response);
     let colour = ui.visuals().text_color();
     paint(ui, &response, pos, galley, colour);
     response

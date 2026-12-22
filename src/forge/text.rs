@@ -162,8 +162,8 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
                 None
             }
             Block::Para(t) => crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover),
-            Block::Quote(t) => hanging(ui, egui::Label::new(RichText::new("▎").color(pal.quote)).selectable(false), t, pal.quote),
-            Block::Bullet(t) => hanging(ui, egui::Label::new("•"), t, pal.text),
+            Block::Quote(t) => hanging(ui, Marker::Bar, t, pal.quote),
+            Block::Bullet(t) => hanging(ui, Marker::Bullet, t, pal.text),
             Block::Image { alt, url } => {
                 draw_picture(ui, alt, url);
                 None
@@ -186,11 +186,20 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
     clicked
 }
 
+/// What stands before a block that hangs: the bar of a quote or the bullet of a list item.
+enum Marker {
+    Bar,
+    Bullet,
+}
+
 /// Place the marker beside a vertical layout so the text wraps within the remaining width.
-fn hanging(ui: &mut Ui, marker: egui::Label, text: &str, color: egui::Color32) -> Option<String> {
+fn hanging(ui: &mut Ui, marker: Marker, text: &str, color: egui::Color32) -> Option<String> {
     ui.horizontal_top(|ui| {
         // (the bar of a quote is a drawing; a bullet is text of the list and is copied with it)
-        ui.add(marker);
+        match marker {
+            Marker::Bar => drop(ui.add(egui::Label::new(RichText::new("▎").color(color)).selectable(false))),
+            Marker::Bullet => drop(crate::text_select::label(ui, egui::Label::new("•"))),
+        }
         ui.vertical(|ui| crate::ui_text::rich_text_hover(ui, text, 14.0, color, &link_hover)).inner
     })
     .inner
@@ -218,10 +227,10 @@ fn draw_picture(ui: &mut Ui, alt: &str, url: &str) {
             }
         }
         crate::web_images::Web::Loading => {
-            ui.label(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted)));
         }
         crate::web_images::Web::Failed(why) => {
-            ui.label(RichText::new(why).color(pal.warn));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(why).color(pal.warn)));
         }
         crate::web_images::Web::Ready(file) => match crate::media::picture(ui.ctx(), &file) {
             crate::media::look::Pic::Ready(tex) => {
@@ -229,10 +238,10 @@ fn draw_picture(ui: &mut Ui, alt: &str, url: &str) {
                 ui.add(egui::Image::new((tex.id(), size)));
             }
             crate::media::look::Pic::Loading(_) => {
-                ui.label(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-picture-loading", &[("host", host.as_str())])).color(pal.muted)));
             }
             crate::media::look::Pic::Broken => {
-                ui.label(RichText::new(crate::i18n::tr("forge-picture-broken")).color(pal.warn));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-picture-broken")).color(pal.warn)));
             }
         },
     }

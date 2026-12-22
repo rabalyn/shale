@@ -123,9 +123,16 @@ pub fn height(shown: &Shown, base: f32, hint: bool, folded: &HashSet<PathBuf>) -
     2.0 * PAD + rows(shown, hint, folded) as f32 * row_height(base)
 }
 
+/// Paint `g`; its text is part of what Select all of the note copies (TXT-005): the rows of a result are clickable,
+/// so they are not dragged over.
+fn put(ui: &Ui, clip: Rect, at: Pos2, g: std::sync::Arc<egui::Galley>, colour: egui::Color32) {
+    crate::text_select::gather(ui.ctx(), g.rect.translate(at.to_vec2()), None, g.text());
+    ui.painter().with_clip_rect(clip).galley(at, g, colour);
+}
+
 fn text(ui: &Ui, at: Pos2, clip: Rect, s: &str, size: f32, colour: egui::Color32) {
     let g = ui.painter().layout_no_wrap(s.to_string(), FontId::proportional(size), colour);
-    ui.painter().with_clip_rect(clip).galley(Pos2::new(at.x, at.y - g.size().y / 2.0), g, colour);
+    put(ui, clip, Pos2::new(at.x, at.y - g.size().y / 2.0), g, colour);
 }
 
 /// Draw the result `shown` in the width the space has; `id` tells it from other blocks.
@@ -258,7 +265,7 @@ fn line_row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), l: &MatchLine, base: f32
     job.append(&l.text[at..], 0.0, egui::TextFormat { font_id: FontId::proportional(size), color: palette.muted, ..Default::default() });
     let g = ui.painter().layout_job(job);
     let x = r.left() + FOLD_W;
-    ui.painter().with_clip_rect(r).galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, palette.muted);
+    put(ui, r, Pos2::new(x, r.center().y - g.size().y / 2.0), g, palette.muted);
     let new_tab = resp.middle_clicked() || ui.input(|input| input.modifiers.command);
     if resp.double_clicked() || resp.middle_clicked() {
         drawn.opened = Some((i, new_tab));

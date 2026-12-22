@@ -756,10 +756,11 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Ctrl+C (macOS: Cmd+C) copies the selection. It never takes the key from a text field or the editor that has the
   keyboard.
 - The right-click menu has **Copy** and **Select all**. Select all takes the whole note, the one chat message, the open
-  item with its comments, or what a list or panel shows; rows and cards also have **Copy line**. A menu that a thing
+  item with its comments, the open mail message, post or event, or what a list or panel shows; rows and cards also have **Copy line**. A menu that a thing
   already had keeps its entries and gets these in a group below them.
 - The text is copied as it is shown: table cells are separated by tabs, a formula is its source. Drawings and graphs
-  have no text to select, and hidden passwords and keys stay hidden.
+  have no text to select, and hidden passwords and keys stay hidden. Nothing that was marked is left
+  out of the copy because it was scrolled out of sight.
 
 ## Find and replace in a note
 

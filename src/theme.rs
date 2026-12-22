@@ -334,7 +334,7 @@ pub fn dialog_spacing(ui: &mut egui::Ui) {
 /// ([`dialog_spacing`] sets it) reaches the text of buttons, checkboxes and text edits, but not
 /// a `Label`'s, so a paragraph that wraps gets its line gap through this (or [`prose`],
 /// [`paragraph`], [`hint`]).
-pub fn spaced(ui: &egui::Ui, rich: egui::RichText) -> egui::RichText {
+pub(crate) fn spaced(ui: &egui::Ui, rich: egui::RichText) -> egui::RichText {
     let row = ui.ctx().fonts_mut(|f| rich.font_height(f, ui.style()));
     rich.line_height(Some(row + LINE_GAP))
 }

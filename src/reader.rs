@@ -1251,8 +1251,8 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
     // a very large note: what is far from the visible part is not drawn, a space of the height it had is left (EDIT-102)
-    // (while Select all holds everything is drawn, so that all of the note is copied, TXT-005)
-    let heights = (nested.is_none() && lines.len() >= CULL_LINES && !crate::text_select::all_of_region(ui.ctx())).then(|| {
+    // (while Select all holds, or a selection is made in the note, everything is drawn, so that a copy lacks nothing, TXT-005)
+    let heights = (nested.is_none() && lines.len() >= CULL_LINES && !crate::text_select::keeps_all(ui)).then(|| {
         let key = HeightsKey { text: crate::fold_ui::hash_of(text), width: ui.available_width().to_bits(), base: base.to_bits(), badges: frame.as_ref().map(|f| f.view.badges.clone()).unwrap_or_default() };
         let id = ui.scope_id().with(("reader-heights", rel));
         let shared = ui.data_mut(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Heights>>>(id)).unwrap_or_default();
@@ -1332,7 +1332,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
-                        ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing)));
                     }
                 });
                 i = c.lines.end;
@@ -1694,7 +1694,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
 
 /// The line under a Mermaid block that stays code, with the reason (MERM-003).
 fn mermaid_not_drawn(ui: &mut Ui, why: &str, base: f32) {
-    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint)));
 }
 
 /// How far one level of a quote is from the next in the reading view.
@@ -2036,7 +2036,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let label = ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            let label = crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().muted).small()));
             if outside.is_some() {
                 label.on_hover_text(crate::media::outside::NOT_SYNCED);
             }
@@ -2069,7 +2069,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             FileKind::Note => {
                 // a note on a slide of a carousel: its name, which opens it (a note embedded on a line of its own is drawn by `transclude`, LINK-019)
                 let name = vault.file(target).map(|f| f.display_name()).unwrap_or_default();
-                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
+                if crate::text_select::link(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
                     *out = Some(open());
                 }
             }
@@ -2095,18 +2095,18 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                         if total > pages.len() && ask.page.is_none() {
                             // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
                             let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
-                            ui.label(egui::RichText::new(words).color(theme::palette().muted));
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(words).color(theme::palette().muted)));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(egui::RichText::new("Rendering PDF…").color(theme::palette().muted));
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new("Rendering PDF…").color(theme::palette().muted)));
                         });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
                     crate::pdf::view::PdfState::Failed(e) => {
-                        ui.label(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted)));
                     }
                 }
             }

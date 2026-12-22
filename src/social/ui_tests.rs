@@ -157,6 +157,9 @@ pub(crate) struct W {
     pub ctx: egui::Context,
     t: f64,
     pub dir: test_dir::TestDir,
+    /// The texts of the last frame and where they are, and what was put on the clipboard last.
+    pub painted: Vec<(String, Rect)>,
+    pub copied: Option<String>,
 }
 
 pub(crate) fn feed_posts(prefix: &str, n: usize) -> Vec<Post> {
@@ -189,7 +192,7 @@ impl W {
         crate::theme::apply(&ctx);
         let script = Arc::new(Script::default());
         app.social.source = Some(script.clone());
-        let mut w = W { script, app, ctx, t: 0.0, dir };
+        let mut w = W { script, app, ctx, t: 0.0, dir, painted: Vec::new(), copied: None };
         // the window starts with the Feeds tab only (the Feeds button would add one to the note tab)
         w.app.tabbar.tabs.clear();
         w.app.show_view(View::social(None), false);
@@ -209,6 +212,12 @@ impl W {
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
     }
 
     pub fn frames(&mut self, n: usize) {
