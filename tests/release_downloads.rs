@@ -30,7 +30,7 @@ fn job(text: &str, name: &str) -> String {
 
 // spec: BUILD-024
 #[test]
-fn build_024_windows_packs_its_zip_after_the_tests_and_checks_it() {
+fn build_024_windows_packs_its_zip_and_checks_it() {
     let wf = workflow();
     let j = job(&wf, "windows");
     assert!(j.contains("ASSET=\"shale-${LABEL}-windows-x86_64.zip\""));
@@ -40,14 +40,15 @@ fn build_024_windows_packs_its_zip_after_the_tests_and_checks_it() {
     assert!(!j.contains("codesign") && !j.contains("notar"), "unsigned");
     assert!(j.contains("shell: bash"), "the packing runs in bash");
     assert!(j.contains("name: shale-windows-x86_64\n          path: release/"), "the artifact");
-    assert!(j.find("cargo test --release --locked").unwrap() < j.find("name: Package").unwrap(), "packed before the tests");
+    // BUILD-082: the tests run beside the build, in `*-tests`; the release job waits for them
+    assert!(!j.contains("cargo test"), "the download job runs no tests");
     assert!(j.contains("permissions:\n      contents: read"), "read-only");
     assert!(j.contains("7z a -tzip") && j.contains("7z t"), "the zip is made and tested with 7z");
 }
 
 // spec: BUILD-024
 #[test]
-fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_after_the_tests_and_checks_it() {
+fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_and_checks_it() {
     let wf = workflow();
     let j = job(&wf, "macos");
     assert!(j.contains("ASSET=\"shale-${LABEL}-macos-arm64.dmg\""), "the file is a dmg");
@@ -72,7 +73,8 @@ fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_after_the_tests_and_check
     assert!(j.contains("shasum -a 256 -c \"$ASSET.sha256\""), "the checksum is not checked");
     assert!(j.contains("shell: bash"));
     assert!(j.contains("name: shale-macos-arm64\n          path: release/"), "the artifact");
-    assert!(j.find("cargo test --release --locked").unwrap() < j.find("name: Package").unwrap(), "packed before the tests");
+    // BUILD-082: the tests run beside the build, in `*-tests`; the release job waits for them
+    assert!(!j.contains("cargo test"), "the download job runs no tests");
     assert!(j.contains("permissions:\n      contents: read"), "read-only");
 }
 
@@ -151,10 +153,10 @@ fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
 
 // spec: BUILD-024
 #[test]
-fn build_024_the_release_job_needs_all_three_attests_everything_and_alone_may_write() {
+fn build_024_the_release_job_needs_the_builds_and_the_tests_attests_everything_and_alone_may_write() {
     let wf = workflow();
     let rel = job(&wf, "release");
-    assert!(rel.contains("needs: [linux, macos, windows]"));
+    assert!(rel.contains("needs: [linux, macos, windows, macos-tests, windows-tests]"));
     assert!(rel.contains("actions/download-artifact@") && rel.contains("merge-multiple: true"));
     for subject in ["linux", "macos", "windows"] {
         assert!(rel.contains(&format!("release/${{{{ steps.files.outputs.{subject} }}}}\n")), "{subject}: file not attested");
@@ -263,86 +265,114 @@ fn build_039_main_check_tests_macos_and_windows_on_pushes_of_main() {
     assert!(!code.contains("contents: write") && !code.contains("id-token") && !code.contains("upload-artifact"), "publishes nothing");
     assert!(!code.contains("cargo clippy") && !code.contains("cargo fmt"), "land.sh runs these");
     let build = workflow();
-    for name in ["macos", "windows"] {
-        let (m, b) = (job(&mc, name), job(&build, name));
-        for cmd in ["cargo test --release --locked", "RUSTFLAGS: -D warnings", "toolchain: 1.100.0"] {
-            assert!(m.contains(cmd) && b.contains(cmd), "{name}: `{cmd}` differs between main-check.yml and build.yml");
-        }
-        // main-check builds the plain release profile, the shipped build is the dist profile (BUILD-044)
-        assert!(m.contains("cargo build --release --locked") && b.contains("cargo build --profile dist --locked"), "{name}: the builds");
-        assert!(m.contains("permissions:\n      contents: read"), "{name}: read-only");
+    // both call the same tests.yml (BUILD-081): the check keeps a cache, the release none
+    for (name, runner, total) in [("macos", "macos-latest", 3), ("windows", "windows-latest", 4)] {
+        let shards = (1..=total).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+        let call = |cache: bool| format!("    permissions:\n      contents: read\n    uses: ./.github/workflows/tests.yml\n    with:\n      runner: {runner}\n      shards: '[{shards}]'\n      total: {total}\n      cache: {cache}\n");
+        assert!(job(&mc, name).contains(&call(true)), "{name}: main-check.yml calls tests.yml");
+        assert!(job(&build, &format!("{name}-tests")).contains(&call(false)), "{name}: build.yml calls tests.yml");
+        assert!(job(&build, name).contains("cargo build --profile dist --locked"), "{name}: the shipped build is the dist profile (BUILD-044)");
     }
-    assert!(job(&mc, "macos").contains("brew install ffmpeg") && job(&mc, "windows").contains("choco install ffmpeg"), "the video tests run");
+    assert!(!code.contains("--profile dist"), "no dist build in the daily check (BUILD-083)");
     let linux = job(&mc, "linux");
     assert!(linux.contains("cargo build --release --locked") && linux.contains("cargo test --release --locked --no-run"), "Linux builds and warms its cache");
     assert!(linux.contains("runs-on: ubuntu-22.04"), "the runner of build.yml's linux job");
     assert!(!linux.contains("cargo test --release --locked\n"), "Linux tests ran on Forgejo");
 }
 
-// spec: BUILD-039, BUILD-018 (#666): the macOS and Windows jobs install the same pinned Hugo and
-// Pagefind as Forgejo (the scripts pick the asset of the system, and hold each version and checksum
-// once), so the site export tests run there instead of skipping
+// spec: BUILD-081, BUILD-082: the tests are compiled once into a nextest archive and run in parts on other runners;
+// every failure is reported, a hanging test is ended, and the doctests (which nextest does not run) run too
 #[test]
-fn build_039_main_check_installs_the_pinned_hugo_and_pagefind_on_macos_and_windows() {
-    let mc = read(".github/workflows/main-check.yml");
-    let scripts = [read("scripts/install-hugo.sh"), read("scripts/install-pagefind.sh")];
-    for name in ["macos", "windows"] {
-        let j = job(&mc, name);
-        let step = j.split("- name: Hugo and Pagefind").nth(1).unwrap_or_else(|| panic!("{name}: no Hugo and Pagefind step")).split("- name: Test").next().unwrap();
-        assert!(step.contains("shell: bash"), "{name}: the scripts are shell scripts (Git Bash on Windows)");
-        assert!(step.contains("sh scripts/install-hugo.sh \"$bin\"") && step.contains("sh scripts/install-pagefind.sh \"$bin\""), "{name}: both installed");
-        assert!(step.contains(">> \"$GITHUB_PATH\""), "{name}: the folder is on the path of the test step");
-        // before the tests, so they find the programs
-        assert!(j.find("- name: Hugo and Pagefind").unwrap() < j.find("cargo test --release --locked").unwrap(), "{name}: installed before the tests");
+fn build_081_the_tests_run_from_one_archive_in_parts_and_report_every_failure() {
+    let wf = read(".github/workflows/tests.yml");
+    let (archive, run) = (job(&wf, "archive"), job(&wf, "run"));
+    for j in [&archive, &run] {
+        assert!(j.contains("permissions:\n      contents: read") && j.contains("RUSTFLAGS: -D warnings") && j.contains("toolchain: 1.100.0"), "{j}");
+        assert!(j.contains("timeout-minutes:"), "a backstop");
     }
+    assert!(archive.contains("cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst"), "the whole workspace (default-members)");
+    assert!(!archive.contains(" -p ") && !archive.contains("--package") && !archive.contains("-E "), "nothing is filtered out");
+    assert!(archive.contains("cargo test --release --locked --doc --no-fail-fast"), "doctests");
+    assert!(archive.find("name: Keep the tests").unwrap() < archive.find("name: Doctests").unwrap(), "a failed doctest does not stop the other tests");
+    assert!(run.contains("needs: archive") && run.contains("!cancelled() && needs.archive.outputs.archived == 'true'"));
+    assert!(run.contains("fail-fast: false") && run.contains("--no-fail-fast") && run.contains("--profile github"));
+    assert!(run.contains("--archive-file tests.tar.zst --extract-to \"$GITHUB_WORKSPACE\""), "the paths compiled into the tests exist on the runner");
+    assert!(run.contains("--partition \"slice:${{ matrix.shard }}/${{ inputs.total }}\""), "each job takes its part");
+    let profile = read(".config/nextest.toml");
+    let profile = profile.split("[profile.github]").nth(1).expect("the profile of GitHub");
+    assert!(profile.contains("fail-fast = false") && profile.contains("slow-timeout = { period = \"300s\", terminate-after = 6 }"), "30 minutes");
+    // what the host reads beside a helper is in the archive, for every add-on
+    for dir in fs::read_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates")).unwrap() {
+        let manifest = dir.unwrap().path().join("manifest.toml");
+        if let Ok(text) = fs::read_to_string(&manifest) {
+            let id = text.lines().find_map(|l| l.strip_prefix("id = ")).expect("an id").trim().trim_matches('"').to_string();
+            assert!(profile.contains(&format!("path = \"release/shale-source-{id}.toml\"")), "{id}: its manifest is not in the archive (.config/nextest.toml)");
+        }
+    }
+    assert!(profile.contains("path = \"release/shale-source-latex.sets\""), "the template sets");
+}
+
+// spec: BUILD-018, BUILD-039, BUILD-082 (#666, #73): every part of the tests installs the same pinned Hugo,
+// Pagefind and cargo-nextest as Forgejo does (the scripts pick the asset of the system and hold each version and
+// checksum once), a native GnuPG, ffmpeg and git-lfs, so no test skips on one runner and not on another. On Windows
+// the folder of GnuPG (the installer unpacked, because running it hangs) goes first on the path, before the gpg of
+// the Git install (an MSYS build that cannot take a Windows GNUPGHOME).
+#[test]
+fn build_018_every_part_of_the_tests_has_the_tools_the_tests_need() {
+    let wf = read(".github/workflows/tests.yml");
+    let run = job(&wf, "run");
+    let test_at = run.find("cargo nextest run").unwrap();
+    for needed in ["brew install git-lfs", "brew install ffmpeg", "choco install ffmpeg", "brew install gnupg", "choco install gnupg --version ", "--skip-powershell", "7z x $setup", "gnupg\\bin", "$env:GITHUB_PATH"] {
+        assert!(run.find(needed).is_some_and(|at| at < test_at), "{needed}");
+    }
+    for step in run.split("\n      - name: GnuPG").skip(1) {
+        assert!(step.split("\n      - ").next().unwrap().contains("continue-on-error: true"), "a failed install only lets the tests skip");
+    }
+    let tools = run.split("- name: Hugo, Pagefind and cargo-nextest").nth(1).expect("the step").split("\n      - ").next().unwrap();
+    assert!(tools.contains("shell: bash"), "the scripts are shell scripts (Git Bash on Windows)");
+    for script in ["install-hugo.sh", "install-pagefind.sh", "install-nextest.sh"] {
+        assert!(tools.contains(&format!("sh scripts/{script} \"$bin\"")), "{script}");
+    }
+    assert!(tools.contains(">> \"$GITHUB_PATH\""), "the folder is on the path of the test step");
     // the scripts carry the pinned versions and a SHA-256 for every asset; the workflow names no version
-    assert!(!mc.contains("0.170") && !mc.contains("1.6.0"), "the versions live in the scripts only");
-    let hugo = &scripts[0];
-    assert!(hugo.contains("VERSION=0.170.1") && scripts[1].contains("VERSION=1.6.0"));
+    let scripts = [read("scripts/install-hugo.sh"), read("scripts/install-pagefind.sh"), read("scripts/install-nextest.sh")];
+    assert!(!wf.contains("0.170") && !wf.contains("1.6.0") && !wf.contains("0.9.152"), "the versions live in the scripts only");
+    assert!(scripts[0].contains("VERSION=0.170.1") && scripts[1].contains("VERSION=1.6.0") && scripts[2].contains("VERSION=0.9.152"));
     for asset in ["linux-amd64.tar.gz", "linux-arm64.tar.gz", "darwin-universal.pkg", "windows-amd64.zip"] {
-        assert!(hugo.contains(asset), "install-hugo.sh: {asset}");
+        assert!(scripts[0].contains(asset), "install-hugo.sh: {asset}");
     }
     for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"] {
         assert!(scripts[1].contains(target), "install-pagefind.sh: {target}");
     }
-    assert_eq!(hugo.matches("sha256=").count(), 4, "a pinned hash per Hugo asset");
-    assert_eq!(scripts[1].matches("sha256=").count(), 5, "a pinned hash per Pagefind asset");
-    for l in scripts.iter().flat_map(|s| s.lines()).filter(|l| l.trim_start().starts_with("sha256=")) {
-        let h = l.trim_start().trim_start_matches("sha256=");
-        assert!(h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()), "not a SHA-256: {l}");
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "universal-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        assert!(scripts[2].contains(target), "install-nextest.sh: {target}");
     }
-}
-
-// spec: BUILD-039, BUILD-018 (#73): the macOS and Windows jobs install a native GnuPG before the tests, so the
-// mail crypto tests run instead of skipping; on Windows its folder (the installer unpacked, because running it hangs) goes first on the path, before the gpg of
-// the Windows Git install (an MSYS build that cannot take a Windows GNUPGHOME)
-#[test]
-fn build_039_main_check_installs_gnupg_on_macos_and_windows() {
-    let mc = read(".github/workflows/main-check.yml");
-    let (mac, win) = (job(&mc, "macos"), job(&mc, "windows"));
-    assert!(mac.contains("brew install gnupg"), "macos: GnuPG from Homebrew");
-    assert!(win.contains("choco install gnupg --version ") && win.contains("--skip-powershell"), "windows: GnuPG's installer, pinned and not run");
-    assert!(win.contains("7z x $setup") && win.contains("gnupg\\bin") && win.contains("$env:GITHUB_PATH"), "windows: its folder goes on the path of the later steps");
-    for (name, j) in [("macos", mac), ("windows", win)] {
-        let step = j.split("- name: GnuPG").nth(1).unwrap_or_else(|| panic!("{name}: no GnuPG step")).split("- name:").next().unwrap();
-        assert!(step.contains("continue-on-error: true"), "{name}: a failed install only lets the tests skip");
-        assert!(j.find("- name: GnuPG").unwrap() < j.find("cargo test --release --locked").unwrap(), "{name}: installed before the tests");
+    for (script, hashes) in scripts.iter().zip([4, 5, 5]) {
+        assert_eq!(script.matches("sha256=").count(), hashes, "a pinned hash per asset");
+        for l in script.lines().filter(|l| l.trim_start().starts_with("sha256=")) {
+            let h = l.trim_start().trim_start_matches("sha256=");
+            assert!(h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()), "not a SHA-256: {l}");
+        }
     }
 }
 
 // spec: BUILD-039
 #[test]
 fn build_039_the_check_keeps_its_cache_and_the_release_restores_none() {
-    let (mc, build) = (read(".github/workflows/main-check.yml"), workflow());
+    let (mc, build, tests) = (read(".github/workflows/main-check.yml"), workflow(), read(".github/workflows/tests.yml"));
     let pinned = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2";
-    for name in ["linux", "macos", "windows"] {
-        let j = job(&mc, name);
-        assert!(j.contains(pinned), "main-check.yml {name}: the pinned cache action");
-        assert!(j.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "main-check.yml {name}: only main saves");
-    }
-    assert_eq!(mc.matches("rust-cache@").count(), 3);
-    // FORGE-026: what a push to main saved is not built into a release
-    assert_eq!(build.matches("rust-cache@").count(), 0);
+    let linux = job(&mc, "linux");
+    assert!(linux.contains(pinned) && linux.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "linux: only main saves");
+    // the tests of macOS and Windows keep a cache only when the caller asks: main saves it, and a run by hand on
+    // the trial branch saves into its own scope
+    let archive = job(&tests, "archive");
+    assert!(archive.contains(&format!("- uses: {pinned}\n        if: ${{{{ inputs.cache }}}}")), "only with `cache`");
+    assert!(archive.contains("save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trial/batch-0.9.0') }}"));
+    assert_eq!((mc.matches("rust-cache@").count(), tests.matches("rust-cache@").count()), (1, 1));
+    assert!(!job(&tests, "run").contains("cache"), "a part restores nothing but the archive");
+    // FORGE-026: what a run saved is not built into a release
+    assert_eq!(build.matches("rust-cache@").count() + build.matches("actions/cache").count(), 0);
+    assert!(!build.contains("cache: true"));
 }
 
 // spec: BUILD-039

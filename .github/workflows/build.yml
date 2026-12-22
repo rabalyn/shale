@@ -1,30 +1,35 @@
 # GitHub builds releases here (ADR-0017): this workflow runs for version tags and by hand, never
 # for a push to `main` (which reaches GitHub from Forgejo's mirror job, BUILD-016) or a pull
 # request, so the public runners are not used for day-to-day work. The one other GitHub workflow is
-# main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag. The
+# main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag and, by hand, of the
+# trial branch. The
 # jobs below restore no cache (FORGE-026: a cache saved from `main` must not reach a release). Day-to-day CI for Linux and the
 # daily dependency audit run on the homelab Forgejo instead: .forgejo/workflows/ci.yml and
 # security.yml.
 # 1. Releases (BUILD-012): GitHub gets the release tags that scripts/make-release.sh pushes to
 #    Forgejo, from Forgejo's `mirror` job once they passed CI there (BUILD-016).
 #    - every version tag (v0.2.0, ...): the job `linux` builds and packages it, the jobs `macos`
-#      and `windows` build and test it on their system, and each packages its download
-#      (BUILD-010, BUILD-024; macOS and Windows after their tests passed) and uploads it as a
-#      workflow artifact; then the job `release` attests all
+#      and `windows` build and package it on their system (BUILD-010, BUILD-024) while the jobs
+#      `macos-tests` and `windows-tests` test it (tests.yml), and each build job uploads its download as a
+#      workflow artifact; then, only if all of them passed, the job `release` attests all
 #      the files at once and publishes a release page named after the version, with that version's
 #      notes from CHANGELOG.md (the tag must match the version in Cargo.toml), the three
 #      downloads (Linux tarball, macOS arm64 tarball, Windows zip, all unsigned), the zip of the
 #      user guide (DEV-020), the guide as a PDF (BUILD-023) and the interactive keymap as one
-#      HTML file (BUILD-047), the user guide as a website (BUILD-050; Pages serves it, BUILD-051), the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build attestation. A red macOS or Windows job stops the release.
+#      HTML file (BUILD-047), the user guide as a website (BUILD-050; Pages serves it, BUILD-051), the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build attestation. A red macOS or Windows build or test job stops the release; the artifacts of a red run stay
+#      workflow artifacts and are published nowhere.
 #    - workflow_dispatch: the same builds and attestation without publishing, to try the
-#      workflow (the files are workflow artifacts). It is not a test run for Linux: see below.
+#      workflow (the files are workflow artifacts). It is not a test run for Linux: see below. It is also the
+#      weekly rehearsal of the `dist` build on macOS and Windows (BUILD-083): the owner's scheduler starts
+#      it on the trial branch once a week, so no `schedule:` trigger is needed (GitHub would only run one
+#      from the default branch).
 #    - after the release page is up, the job `bench` (BUILD-041) runs the `full` benchmark profile
 #      on each system and compares it with the previous release's result of that system; statistics
 #      in the job summary, never a gate, and nothing waits for it.
 #    The attestation (BUILD-014) is keyless: GitHub signs it through Sigstore with a short-lived
 #    certificate naming this repository, this workflow and the tag, so there is no key to keep.
 # 2. macOS and Windows (BUILD-005, BUILD-017, BUILD-024): the homelab cannot run those systems, so
-#    the jobs `macos` and `windows` build, test and package Shale there. They publish
+#    the jobs `macos` and `windows` build and package Shale there and the jobs `*-tests` test it. They publish
 #    nothing themselves (the job `release` does), and the downloads are not signed or notarised.
 # 3. What is not repeated here (BUILD-012): clippy and `cargo fmt --check` (scripts/land.sh runs
 #    them on every landing, and scripts/cross-check.sh clippy for macOS and Windows, which fails
@@ -180,8 +185,9 @@ jobs:
           name: shale-linux-x86_64
           path: release/
 
-  # Shale on macOS and on Windows (BUILD-017): each lints the code of its own system (the `cfg`
-  # parts), builds and tests it. Same pinned actions and compiler as the Linux job.
+  # Shale on macOS and on Windows (BUILD-017): the jobs `macos` and `windows` build the `dist` program and
+  # pack the download; `macos-tests` and `windows-tests` (tests.yml) run the tests side by side with them.
+  # Nothing is published unless all four passed (the job `release`). No cache is restored (FORGE-026).
   macos:
     permissions:
       contents: read
@@ -193,10 +199,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
-      - name: Git LFS
-        run: command -v git-lfs >/dev/null || brew install git-lfs
-
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
@@ -204,15 +206,7 @@ jobs:
       - name: Build
         run: cargo build --profile dist --locked
 
-      # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
-      - name: ffmpeg
-        run: brew install ffmpeg
-
-      - name: Test
-        run: cargo test --release --locked
-
-      # BUILD-024: the download, a dmg with Shale.app and a link to Applications, after the tests
-      # passed; ad-hoc signed (so Gatekeeper offers "Open Anyway", not "damaged"), not notarised
+      # BUILD-024: the download, a dmg with Shale.app and a link to Applications, ad-hoc signed (so Gatekeeper offers "Open Anyway", not "damaged"), not notarised
       - name: Package
         shell: bash
         run: |
@@ -308,16 +302,7 @@ jobs:
       - name: Build
         run: cargo build --profile dist --locked
 
-      # ffmpeg for the video tests (MEDIA-009); if Chocolatey cannot get it the tests skip with a note
-      - name: ffmpeg
-        continue-on-error: true
-        run: choco install ffmpeg -y --no-progress
-
-      - name: Test
-        run: cargo test --release --locked
-
-      # BUILD-024: the download, packed like the Linux one (same files, no desktop file) after the
-      # tests passed, as a zip (7-Zip is on the runner); not signed (SmartScreen warns once)
+      # BUILD-024: the download, packed like the Linux one (same files, no desktop file), as a zip (7-Zip is on the runner); not signed (SmartScreen warns once)
       - name: Package
         shell: bash
         run: |
@@ -348,12 +333,33 @@ jobs:
           name: shale-windows-x86_64
           path: release/
 
+  macos-tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: macos-latest
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: false
+
+  windows-tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: windows-latest
+      shards: '[1, 2, 3, 4]'
+      total: 4
+      cache: false
+
   # The release (BUILD-014, BUILD-024): one attestation for every file of the three systems, checked
-  # the way a downloader checks it, and on a tag the release page. It runs only when `linux`,
-  # `macos` and `windows` all passed, so a red job on any system stops the release. This is the
-  # only job that may write.
+  # the way a downloader checks it, and on a tag the release page. It runs only when `linux`, `macos`,
+  # `windows` and the tests (`macos-tests`, `windows-tests`) all passed (no `if:` here: a failed, cancelled
+  # or skipped one skips this job), so a red job on any system stops the release. This is the only job
+  # that may write.
   release:
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, macos-tests, windows-tests]
     permissions:
       contents: write # the release page
       id-token: write # the OIDC token that Sigstore turns into the signing certificate
