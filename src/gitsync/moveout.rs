@@ -113,6 +113,8 @@ pub fn move_out(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, w
     if let Some(parent) = moving.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
     }
+    // SYNC-153: later snapshots write the moved index; the kept commit moves with the repository
+    let kept = crate::git::staged::make(git, vault, &[])?;
     let copied = copy_and_check(git, vault, &moving);
     if let Err(e) = copied {
         let _ = std::fs::remove_dir_all(&moving);
@@ -124,6 +126,10 @@ pub fn move_out(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, w
     }
     // the copy is in place and checked: now the vault's own repository can go. A rename first, so a
     // removal that fails halfway never leaves a vault with a broken `.git`
+    if let Some(mut k) = kept {
+        k.git_dir = Some(target.clone());
+        crate::git::staged::tell(k);
+    }
     let dot_git = vault.join(".git");
     let removing = vault.join(".git.shale-removing");
     let _ = std::fs::remove_dir_all(&removing);

@@ -589,6 +589,12 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
         return Ok(Outcome::Unchanged);
     }
     let in_vault = repo.git_dir.is_none();
+    if in_vault {
+        // SYNC-153: what only the person's staging area holds, of the paths that are taken now
+        let mut groups: Vec<&[OsString]> = plan.globs.iter().map(Vec::as_slice).collect();
+        groups.push(&plan.literal);
+        super::staged::keep(&repo.git, &repo.vault, &groups)?;
+    }
     if !plan.literal.is_empty() {
         let mut a = osv!["add", "-A", "--"].to_vec();
         a.extend(plan.literal.iter().cloned());

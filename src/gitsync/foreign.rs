@@ -11,7 +11,7 @@
 //!   more, and then the push goes on. A file that cannot be written does not keep the others away.
 
 use super::cycle::Report;
-use crate::git::{commit, history, lfs, names, rev, Git, Options, TreeLock};
+use crate::git::{commit, history, lfs, names, rev, staged, Git, Options, TreeLock};
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -246,6 +246,10 @@ fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing
         }
     }
     if !ready.is_empty() {
+        let specs: Vec<OsString> = ready.iter().map(|p| names::literal(p)).collect();
+        for chunk in specs.chunks(CHUNK) {
+            staged::keep(git, vault, &[chunk])?;
+        }
         for chunk in ready.chunks(CHUNK) {
             let mut a: Vec<OsString> = ["add", "--force", "--"].iter().map(OsString::from).collect();
             a.extend(chunk.iter().map(|p| names::literal(p)));

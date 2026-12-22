@@ -180,6 +180,18 @@ On Windows git is not confined yet.
 - The sync tells you what it did even when it fails after the merge (files that came in, conflict
   copies), and when an undo it tried did not work.
 
+# A version that only git's staging area holds
+
+This concerns you only when you use git yourself in the vault's folder. If you run `git add` on a note and then edit it again, the version you added is in git's staging area and nowhere else: in no commit and no longer in the file. The next sync (or the next automatic save into the [[File history]]) adds the newer text over it.
+
+Before it does, Shale **keeps the staged version** as a commit of its own, `refs/shale/staged/<date>-<time>`, and tells you once. Your staging area and your files are not changed by this, and a part you staged with `git add -p` is kept too. If Shale cannot keep it (for example a full disk), that sync or save into the history stops and says why.
+
+In the vault's folder:
+
+- `git for-each-ref refs/shale/staged` lists what was kept.
+- `git show refs/shale/staged/<name>:Folder/Note.md` shows the kept text of a note; add `> Note-kept.md` to write it into a new file.
+- `git update-ref -d refs/shale/staged/<name>` deletes one you no longer need. Shale never deletes them by itself, never pushes them and never fetches them. The purge of deleted chat messages ([[Chat]]) removes a purged message from them too.
+
 # Media with Git LFS
 
 Sounds, videos, PDFs and pictures are big and do not merge, so Shale can keep them in Git LFS: the

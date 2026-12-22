@@ -101,6 +101,8 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         let _tree = tree.hold();
         // 1. everything the person may have written is on disk as a copy, and checked, before anything is undone
         let saved = incoming::save_edits(git, vault, &opts.stamp, &[note.theirs.as_str()], Some((note.ours.as_str(), note.theirs.as_str())))?;
+        // (and what only the staging area holds as a commit, SYNC-153)
+        crate::git::staged::keep(git, vault, &[])?;
         // 2. then the tree goes back to the local commit
         let undo = git.run(vault, args!["reset", "--hard", "--quiet", note.ours])?;
         if !undo.ok || merge_head.exists() {

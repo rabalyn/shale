@@ -1842,6 +1842,10 @@ impl ShaleApp {
         for m in crate::device_local::take_notices() {
             self.toast(m);
         }
+        // a staged version that was kept before Shale replaced it (SYNC-153)
+        for k in crate::git::staged::take() {
+            self.toast(k.words());
+        }
         if let Some(vault) = &self.vault {
             match self.sweep_retry.due(Instant::now()) {
                 crate::device_local::Due::Now => self.start_sweep(&vault.root),

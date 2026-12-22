@@ -213,6 +213,8 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
     }
     let ident = identity(git, vault)?;
     tracing::info_span!("flow.git_lfs_setup.install", peer = "git").in_scope(|| install_local(git, vault))?;
+    // SYNC-153: before the attributes are written, so that what is staged is compared with the person's files
+    super::staged::keep(git, vault, &[])?;
     tracing::info_span!("flow.git_lfs_setup.attributes", peer = "vault").in_scope(|| write_block(vault, Routes::Vault))?;
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
@@ -328,6 +330,7 @@ pub fn convert_documents(git: &Git, vault: &Path, opts: &Options, tree: &TreeLoc
     }
     let ident = identity(git, vault)?;
     install_local(git, vault)?;
+    super::staged::keep(git, vault, &[])?;
     // an older Shale's block has no line for the pictures and PDFs: without it the filter would not turn them into pointers
     refresh_block(&held, vault)?;
     let current = read_attributes(vault)?;

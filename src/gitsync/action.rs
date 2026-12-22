@@ -28,7 +28,12 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
         failed: Default::default(),
     };
     (ctx.say)(&format!("syncing {}", vault.display()));
-    let report = super::sync(&ctx.env.git, &vault, &opts, &lock.tree_lock()).map_err(Failure::failed)?;
+    let report = super::sync(&ctx.env.git, &vault, &opts, &lock.tree_lock());
+    // SYNC-153: said also when the sync failed afterwards
+    for kept in git::staged::take_for(&vault) {
+        (ctx.say)(&kept.words());
+    }
+    let report = report.map_err(Failure::failed)?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }
@@ -88,6 +93,19 @@ mod tests {
         // it takes no dry run
         let (code, _, err) = cli(&["sync", "now", "--dry-run", "--vault", v.to_str().unwrap()], world(&d));
         assert_eq!(code, 2, "{err}");
+    }
+
+    // spec: SYNC-153, CLI-034
+    #[test]
+    fn sync_153_sync_now_says_what_it_kept_of_the_staging_area() {
+        let d = test_dir::TestDir::new("cli-sync-now-staged");
+        let (v, _remote) = vault_with_remote(&d);
+        std::fs::write(v.join("A.md"), "staged\n").unwrap();
+        git(&hermetic_git(), &v, &["add", "A.md"]);
+        std::fs::write(v.join("A.md"), "later\n").unwrap();
+        let (code, _, err) = cli(&["sync", "now", "--vault", v.to_str().unwrap()], world(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("git show refs/shale/staged/"), "{err}");
     }
 
     // spec: CLI-014, CLI-034
