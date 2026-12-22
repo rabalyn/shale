@@ -415,7 +415,7 @@ fn ppl_046_an_open_note_gets_its_markers_in_the_same_flush_that_saves_the_group_
     w.app.tree_wait = Duration::from_millis(50);
     w.dirty_edit(Path::new("Adressbuch/Team A.md"), swapped);
     // the flush holds the tree lock, which is not re-entrant: the update of the open note must not ask for it again
-    w.app.flush_all();
+    let _ = w.app.flush_all();
     // break: in `groups_edit_buffer` change the buffer with `self.change_note(..)` again (it waits for the lock it is under and changes nothing)
     let buffer = w.buffer("Meeting.md");
     assert!(buffer.contains(&w.removed("Ben")) && buffer.contains(&w.added("Cara")), "{buffer}");

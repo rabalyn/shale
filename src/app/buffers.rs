@@ -22,6 +22,25 @@ macro_rules! buffer_kinds {
             $($kind),+
         }
 
+/// What [`ShaleApp::flush_all`] could not save: these buffers hold text that is only in memory (DATA-039).
+#[derive(Debug)]
+pub(crate) struct Unsaved {
+    /// The lock of the vault's files was not free within the wait limit, so nothing was saved.
+    pub busy: bool,
+    /// The buffers that are still unsaved, at least one.
+    pub files: Vec<PathBuf>,
+}
+
+impl Unsaved {
+    /// What the person is told by the action that did not run.
+    pub fn message(&self) -> String {
+        match self.files.first() {
+            Some(first) if !self.busy => crate::i18n::tr_args("flush-failed", &[("name", &rel_to_string(first))]),
+            _ => crate::i18n::tr("flush-busy"),
+        }
+    }
+}
+
         impl BufferKind {
             /// Every kind, in the order they are saved and asked about (notes first).
             pub(crate) const ALL: &'static [BufferKind] = &[$(BufferKind::$kind),+];

@@ -88,7 +88,14 @@ impl ShaleApp {
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         self.sync.last_start = Some(Instant::now());
-        self.flush_all();
+        // the sync changes files: not while text is only in memory because the files are busy (DATA-039). A save that failed does not stop it: that text is
+        // kept in its buffer and saved as a conflict copy next to what the sync brought (SYNC-013), and one such file must not stop every sync
+        if let Err(unsaved) = self.flush_all() {
+            if unsaved.busy {
+                self.toast(unsaved.message());
+                return false;
+            }
+        }
         self.remember_open_files();
         self.save_config();
         let opts = self.sync_options();

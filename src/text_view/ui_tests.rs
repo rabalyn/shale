@@ -596,7 +596,7 @@ fn data_008_a_utf8_note_with_a_stray_byte_stays_unreadable_and_is_never_written(
     assert!(doc.unreadable.as_deref().is_some_and(|why| why.contains("damaged UTF-8")), "{:?}", doc.unreadable);
     assert!(!w.painted("Convert to UTF-8"), "no banner: it would turn “Ã¤” into text");
     type_text(&mut w, "Dam.md", "# Changed\n");
-    w.app.flush_all();
+    let _ = w.app.flush_all();
     w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Dam.md"));
     assert_eq!(w.on_disk("Dam.md"), bytes, "never written");
 }

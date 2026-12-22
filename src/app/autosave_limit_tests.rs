@@ -157,7 +157,7 @@ fn perf_021_autosave_due_names_the_rest_before_a_buffer_was_looked_at_and_the_li
         scheduler::advance(limit * 9 / 10);
         (k.edit)(&mut w.app, &k.rel);
         assert_eq!(w.app.autosave_due(), Some(first + limit), "the limit counts from the first edit");
-        w.app.flush_all();
+        let _ = w.app.flush_all();
     }
 }
 

@@ -103,7 +103,7 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     // a keystroke that got into the buffer anyway, then autosave, then every other way to save
     type_text(&mut app, "Bad.md", "x");
     app.autosave();
-    app.flush_all();
+    let _ = app.flush_all();
     app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
     app.rescan();
     assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad, "the original bytes are untouched");
@@ -696,7 +696,7 @@ fn data_034_a_note_that_fails_to_read_opens_as_unreadable_is_told_once_and_its_f
     doc.dirty = true;
     doc.last_edit = Instant::now() - Duration::from_secs(5);
     app.autosave();
-    app.flush_all();
+    let _ = app.flush_all();
     app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
     app.rescan();
     assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad.as_bytes(), "the file is untouched");
@@ -868,7 +868,7 @@ fn data_008_an_open_note_that_becomes_unreadable_keeps_its_text_read_only_and_ta
     assert_eq!(doc.kept.as_deref(), Some("words to keep\n"));
     assert_eq!(doc.text, "", "the buffer's own text is empty, so nothing saves or indexes the kept text");
     app.autosave();
-    app.flush_all();
+    let _ = app.flush_all();
     app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
     assert_eq!(std::fs::read(d.join("N.md")).unwrap(), utf16, "the file is never touched");
     // a reload that leaves it unreadable, for another reason, keeps the text too

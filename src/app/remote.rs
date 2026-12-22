@@ -47,6 +47,9 @@ impl RemoteState {
     }
 }
 
+/// The commands that read, send or change the notes of the vault (DATA-039). `sync.now` is the window's own sync and has its own rule.
+const ON_THE_NOTES: [&str; 9] = ["export.site", "export.addon", "export.pdf", "export.docx", "publish.site", "publish.addon", "push", "import.files", "import.addon"];
+
 /// What the person is told when MCP is off (CLI-029).
 const MCP_OFF: &str = "MCP is off in Shale: turn on “Let AI tools use Shale (MCP)” in Settings → Vault.";
 
@@ -58,7 +61,8 @@ impl ShaleApp {
         let calls = handover.take_calls();
         if !calls.is_empty() {
             // unsaved typing is on disk before a command reads or changes the vault (CLI-035)
-            self.flush_all();
+            // (each command that works on the notes looks again when it runs, `run_remote`)
+            let _ = self.flush_all();
         }
         for call in calls {
             self.accept_remote(call);
@@ -145,6 +149,15 @@ impl ShaleApp {
     fn run_remote(&mut self, call: Call) {
         let env = self.remote_env(call.request.cwd.clone());
         let id = call.request.id.clone();
+        // a command that reads, sends or changes notes does not run while text is only in memory (DATA-039)
+        if ON_THE_NOTES.contains(&id.as_str()) && !self.dirty_buffers().is_empty() {
+            if self.unsaved_while_busy() {
+                return call.done(Err(Failure::new(Exit::Busy, crate::i18n::tr("flush-busy"))));
+            }
+            if let Err(unsaved) = self.flush_all() {
+                return call.done(Err(Failure::new(if unsaved.busy { Exit::Busy } else { Exit::Failed }, unsaved.message())));
+            }
+        }
         if id == "sync.now" {
             return self.remote_sync(call, env);
         }

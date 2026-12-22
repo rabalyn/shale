@@ -93,7 +93,7 @@ fn make_utf16() -> (World, Expect) {
 }
 
 fn save_text_file(w: &mut World) {
-    w.app.flush_all();
+    let _ = w.app.flush_all();
 }
 
 // spec: DATA-035

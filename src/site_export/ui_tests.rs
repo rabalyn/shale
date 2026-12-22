@@ -114,6 +114,30 @@ fn sync_165_publishing_says_that_the_files_are_busy_and_starts_nothing_without_t
     drop(lock);
 }
 
+// spec: DATA-039, SITE-065
+#[test]
+fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
+    let mut t = T::new("unsaved", ON, &[("A.md", "a note\n")]);
+    // the save before a publish gives up at once: a test never waits out the time limit (DEV-130)
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("A.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "a newer note\n".to_string().into();
+    doc.dirty = true;
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.toasts.clear();
+    t.app.start_publish(false);
+    assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && t.tip().is_empty());
+    assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("flush-busy")), "{:?}", t.app.toasts);
+    assert!(t.app.notes[note].dirty, "the text is still to be saved");
+    drop(lock);
+    t.app.start_publish(false);
+    t.wait();
+    assert!(!t.tip().is_empty(), "the site is published once the files are free: {:?}", t.app.toasts);
+    assert!(!t.app.notes[note].dirty);
+}
+
 // spec: SITE-051, SITE-071, CFG-020
 #[test]
 fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_switch_is_on() {

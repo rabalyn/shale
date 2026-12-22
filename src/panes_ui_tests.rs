@@ -333,7 +333,7 @@ impl W {
             doc.text = (0..150).map(|i| format!("line number {i}\n")).collect::<String>().into();
             doc.dirty = true;
         }
-        self.app.flush_all();
+        let _ = self.app.flush_all();
         self.frames(3);
     }
 

@@ -154,7 +154,9 @@ fn addon_023_nothing_is_saved_at_the_old_path_between_the_end_of_the_move_and_it
         }
         match how {
             "autosave" => app.autosave(),
-            "save all" => app.flush_all(),
+            "save all" => {
+                let _ = app.flush_all();
+            }
             // every edit that saves at once takes the lock the same way
             _ => {
                 app.change_note(mail, &|t| {
@@ -166,7 +168,7 @@ fn addon_023_nothing_is_saved_at_the_old_path_between_the_end_of_the_move_and_it
         assert!(!d.join(mail).exists(), "{how}: the save did not make the old file again");
         // the move is followed and the buffer is saved where the note is now: in the note, or in a conflict copy next to it
         settle(&mut app, &ctx);
-        app.flush_all();
+        let _ = app.flush_all();
         assert!(!d.join(mail).exists(), "{how}: and still not after the move was followed");
         assert!(holds(&d.join("addons"), "typed here"), "{how}: the typed text is saved in the addons folder");
     }
@@ -205,7 +207,7 @@ fn addon_023_save_all_after_a_move_that_ended_follows_it_and_saves_the_buffer_at
     let (mut app, d) = typed_window("flush-ended", true);
     let _gates = move_of_n_ended(&mut app, &d);
     assert!(app.addons_move.running(), "the window has not followed the move");
-    app.flush_all();
+    let _ = app.flush_all();
     assert!(!app.addons_move.running(), "the move was followed");
     assert!(!d.join("N.md").exists(), "nothing was saved at the old path");
     assert_eq!(unstamped(&std::fs::read_to_string(d.join("addons/N.md")).unwrap()), "base\ntyped\n", "the buffer was saved at the new path");
@@ -220,7 +222,7 @@ fn addon_023_save_all_while_the_move_has_not_begun_saves_at_the_present_path() {
     // the job is there but has not taken the lock: it reads the vault only after it has it
     let _gates = app.addons_move_test_job(Report::default());
     assert!(!app.addons_move.ended_unfollowed());
-    app.flush_all();
+    let _ = app.flush_all();
     assert!(app.addons_move.running(), "the move is still to come");
     assert_eq!(unstamped(&std::fs::read_to_string(d.join("N.md")).unwrap()), "base\ntyped\n", "saved where the note is");
 }
@@ -319,6 +321,28 @@ fn addon_023_a_move_that_ends_in_an_error_after_the_files_moved_is_followed_and_
     assert!(!journal::interrupted(&d) && !d.join(mail).exists());
     assert_eq!(count_holding(&d.join("addons"), "typed here"), 1);
     assert!(d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file(), "the note is in the addons folder");
+}
+
+// spec: DATA-039, ADDON-023
+#[test]
+fn data_039_the_move_of_the_source_folders_waits_while_text_is_unsaved_and_the_files_are_busy() {
+    let _cfg = crate::config::testing::TestConfig::new("buffers-outside-move-busy");
+    let d = old_vault("buffers-outside-move-busy");
+    let mut app = app_on(&d);
+    app.sync.tree_wait = Some(Duration::from_millis(50));
+    let home = Path::new("Home.md");
+    app.open(home, false);
+    let doc = app.notes.get_mut(home).unwrap();
+    doc.text = format!("{}typed here\n", doc.text).into();
+    doc.dirty = true;
+    let lock = app.sync.tree.try_hold().expect("the files are free");
+    assert!(!app.addons_move_start(true));
+    assert!(!app.addons_move.running() && app.notes[home].dirty);
+    drop(lock);
+    assert!(app.addons_move_start(true));
+    settle(&mut app, &egui::Context::default());
+    assert!(!d.join(MAIL_REL).exists());
+    assert!(holds(&d, "typed here"));
 }
 
 // spec: ADDON-023, DATA-003
