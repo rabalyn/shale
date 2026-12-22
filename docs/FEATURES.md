@@ -2088,6 +2088,15 @@ The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) search
 - **Card** (NBX-007): the fields of the object that have a value, its status and tags; no comments or custom fields.
 - **Accounts** (NBX-002, NBX-003, NBX-009): several servers, also below a path; a token without write permission is enough, both kinds of token; **Check the account** names the version and what may be viewed. The token is in the system keyring, and the add-on never sees it.
 
+## Immich: pictures of your photo library
+
+The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds the pictures of your Immich servers, links to them, downloads them and describes them. It only reads.
+
+- **`[[i ` search** (IMM-003, IMM-004, IMM-006): by file name, by description and, when the account has it on and the server has smart search, by what is in the picture; a row has a small picture, the day taken and the city. A link is a plain Markdown link to the picture's page. The letter is a default (setting `link_prefix`).
+- **Download** (IMM-005, IMM-008, IMM-009): a row of a picture can be saved into the vault instead, in the chosen size and with or without its location (`picture_size`, `picture_location`, EXT-449 to EXT-452); a video is only linked. **Picture from Immich** is among the things to insert.
+- **Card** (IMM-007): file name, date, place, camera, lens, exposure, size, albums, people, tags and description. Coordinates are never shown.
+- **Accounts** (IMM-002, IMM-010): several servers, also below a path; an API key with `asset.read`, `asset.view` and, for originals, `asset.download`; **Check the account** names the version and what the key may do. The key is in the system keyring, and the add-on never sees it.
+
 ## Paperless-ngx: the server of a vault
 
 ![Settings, Paperless](userguide/z_media/screenshots/settings-paperless.webp)
