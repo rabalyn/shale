@@ -205,11 +205,7 @@ impl ShaleApp {
         });
         let has_folders = manifest.as_ref().is_some_and(|m| !addons::renamable(m).is_empty());
         // the chat keeps the accounts of Matrix itself, so its own page draws them instead of the generic form (EXT-284)
-        let (accounts, account_changed) = if id == addon_tabs::MATRIX.id() {
-            (true, anchor(ui, &section_anchor(id, "accounts"), |ui| self.chat_tab(ui)))
-        } else {
-            self.addon_accounts_ui(ui, id)
-        };
+        let (accounts, account_changed) = if id == addon_tabs::MATRIX.id() { (true, anchor(ui, &section_anchor(id, "accounts"), |ui| self.chat_tab(ui))) } else { self.addon_accounts_ui(ui, id) };
         changed |= account_changed;
         // the person's other addresses of each CalDAV account (CAL-047)
         if id == addon_tabs::CALDAV.id() {

@@ -3,9 +3,9 @@
 //! a click goes to the setting: its tab is shown, the page scrolls to it and a box pulses around
 //! it (`anchor`). Ctrl+F, or `/` while no text field has the keyboard, focuses the field.
 
+use super::addon_tabs::AddonKey;
 use super::anchor;
 use super::registry::{self, Hit};
-use super::addon_tabs::AddonKey;
 use super::SettingsTab;
 use crate::keys::Keymap;
 use crate::keys_ui::KeyDialog;

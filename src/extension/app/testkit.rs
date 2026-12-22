@@ -444,11 +444,8 @@ pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> F
 }
 
 /// The manifests of the first-party add-ons whose pages hold settings that once were tabs of their own.
-const FIRST_PARTY: [(&str, &str); 3] = [
-    ("matrix", include_str!("../../../crates/shale-addon-matrix/manifest.toml")),
-    ("latex", include_str!("../../../crates/shale-addon-latex/manifest.toml")),
-    ("caldav", include_str!("../../../crates/shale-addon-caldav/manifest.toml")),
-];
+const FIRST_PARTY: [(&str, &str); 3] =
+    [("matrix", include_str!("../../../crates/shale-addon-matrix/manifest.toml")), ("latex", include_str!("../../../crates/shale-addon-latex/manifest.toml")), ("caldav", include_str!("../../../crates/shale-addon-caldav/manifest.toml"))];
 
 /// The fixture with the Matrix, LaTeX and CalDAV add-ons shipped beside the app, with their real manifests, so that their pages are listed.
 pub(crate) fn first_party(tag: &str) -> Fixture {

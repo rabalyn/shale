@@ -534,13 +534,13 @@ fn ext_235_the_openers_of_the_former_tabs_open_the_add_on_page_and_say_so_when_t
     let f = crate::extension::app::testkit::first_party("pages-235-open");
     let mut w = W::new("openers", f, &["matrix"], SettingsTab::Vault);
     w.app.modal = None;
-    w.app.chat_ask(crate::chat::Ask::Accounts);
+    w.app.chat_ask(crate::chat::view::Ask::Accounts);
     w.hl.frames(&mut w.app, 3);
     assert_eq!(w.current(), Some(SettingsTab::Addon(addon_tabs::MATRIX)));
     // a build without the add-on
     let mut none = W::new("openers-none", with_manifest("pages-235-none", "paper", "", ""), &[], SettingsTab::Vault);
     none.app.modal = None;
-    none.app.chat_ask(crate::chat::Ask::Accounts);
+    none.app.chat_ask(crate::chat::view::Ask::Accounts);
     assert!(none.shows("is not installed"), "{:?}", none.hl.text);
     assert_eq!(none.current(), Some(SettingsTab::Addons));
     // and the search finds no setting of a page that is not listed
@@ -560,10 +560,7 @@ fn ext_235_the_openers_of_the_former_tabs_open_the_add_on_page_and_say_so_when_t
 fn ext_235_no_text_names_a_tab_that_moved_below_add_ons() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut folders = vec![root.join("src"), root.join("i18n"), root.join("crates"), root.join("docs").join("userguide")];
-    let old: Vec<String> = ["→", "->"]
-        .iter()
-        .flat_map(|arrow| ["Sync", "Publishing", "Mail", "Feeds", "Matrix", "Chat", "Paperless", "LaTeX"].iter().map(move |tab| format!("Settings {arrow} {tab}")))
-        .collect();
+    let old: Vec<String> = ["→", "->"].iter().flat_map(|arrow| ["Sync", "Publishing", "Mail", "Feeds", "Matrix", "Chat", "Paperless", "LaTeX"].iter().map(move |tab| format!("Settings {arrow} {tab}"))).collect();
     let mut wrong = Vec::new();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).expect("a folder of the repository") {

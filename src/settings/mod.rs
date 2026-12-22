@@ -172,7 +172,9 @@ impl SettingsTab {
             SettingsTab::Appearance => "How notes, drawings and media look",
             SettingsTab::Fonts => "The font and text size of the editor, dialogs, mail, calendar and feeds",
             SettingsTab::Calendar => "Calendars and the week",
-            SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs. Each add-on's settings are on its own page below, and the pages below also hold services built into Shale",
+            SettingsTab::Addons => {
+                "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs. Each add-on's settings are on its own page below, and the pages below also hold services built into Shale"
+            }
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::Graph => "The colour of each note type in the graph, and the numbers of the graph that are settings",
