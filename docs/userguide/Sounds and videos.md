@@ -139,10 +139,11 @@ shows how many outside files the vault links and how big they are, and how many 
 ## Linking instead of copying
 
 **Settings → Import → Files from outside the vault** says what happens to a picture, PDF, sound or
-video that is not in the vault when you pick it with `[!`, paste it or import it:
+video that is not in the vault when you pick it with `[!` or import it (a paste never asks: it copies, unless the
+setting is **Link where they are**, [[Editor#Pasting files and pictures]]):
 
 - **Ask** (the start value): a small question each time, "Copy into the vault" or "Link where they
-  are". In the Import dialog every such file has the choice itself, starting at Copy.
+  are". A paste copies. In the Import dialog every such file has the choice itself, starting at Copy.
 - **Copy into the vault**: a copy goes to `z_media/` as always, and is synced with the vault.
 - **Link where they are**: nothing is copied; the note gets a link to the file.
 

@@ -3,9 +3,10 @@
 
 use super::actions::tests::png;
 use super::compose::Compose;
-use super::compose_pictures::{take_pasted, Picker};
+use super::compose_pictures::Picker;
 use super::ui_tests::{wait_for, W};
 use crate::app::Modal;
+use crate::media::clipboard::{claim, Claim};
 use eframe::egui::{self, Event, Pos2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -188,28 +189,50 @@ fn soc_058_files_dropped_from_another_program_are_queued_for_the_box_and_added()
     assert!(w.app.social.intake.queued.is_empty());
 }
 
-// spec: SOC-058
+// spec: SOC-058, MEDIA-033
 #[test]
-fn soc_058_a_pasted_picture_becomes_a_private_temporary_file_that_goes_with_the_picture() {
+fn soc_058_a_pasted_picture_is_stored_in_the_vault_and_stays_there() {
     let mut w = W::new("paste-image");
     w.click("new-post");
     w.frame(vec![Event::PasteImage(Arc::new(tiny_image()))]);
-    w.frames(2);
-    assert_eq!(compose(&w).pictures.len(), 1);
+    wait_for(&mut w, |w| compose(w).pictures.len() == 1);
     let file = compose(&w).pictures[0].path.clone();
-    assert!(file.starts_with(crate::fsutil::private_temp_root("shale-compose").unwrap()), "{file:?}");
+    assert!(file.starts_with(&*w.dir) && file.to_string_lossy().ends_with("_Pasted image.png"), "{file:?}");
     assert_eq!(image::guess_format(&std::fs::read(&file).unwrap()).unwrap(), image::ImageFormat::Png);
     assert_eq!(compose(&w).problem(super::Network::Mastodon, &super::actions::InstanceInfo::defaults(super::Network::Mastodon)), None, "a picture alone is a post");
-    // removed: the file is gone
+    // removed from the post: the vault keeps the file
     w.click("compose:remove:0");
-    assert!(compose(&w).pictures.is_empty() && !file.exists());
-    // pasted again and the box closed with Cancel: the file is gone too
-    w.frame(vec![Event::PasteImage(Arc::new(tiny_image()))]);
+    assert!(compose(&w).pictures.is_empty() && file.exists());
+}
+
+// spec: SOC-058, MEDIA-033
+#[test]
+fn soc_058_pasted_files_join_the_post_from_the_vault_and_other_files_are_refused() {
+    let mut w = W::new("paste-files");
+    w.click("new-post");
+    let other = w.dir.join("x.pdf");
+    std::fs::write(&other, b"%PDF").unwrap();
+    let outside = test_dir::TestDir::new("social-paste-out");
+    let photo = outside.join("p.png");
+    std::fs::write(&photo, png(20, 20, false)).unwrap();
+    crate::media::clipboard::offer(&w.ctx, vec![other], false);
     w.frames(2);
+    assert!(compose(&w).pictures.is_empty() && compose(&w).error.as_deref().is_some_and(|e| e.contains("nothing was added")));
+    crate::media::clipboard::offer(&w.ctx, vec![photo.clone()], false);
+    wait_for(&mut w, |w| compose(w).pictures.len() == 1);
     let file = compose(&w).pictures[0].path.clone();
-    assert!(file.exists());
-    w.click("compose:cancel");
-    assert!(w.app.social.compose.is_none() && !file.exists());
+    assert!(file.starts_with(&*w.dir) && file != photo && photo.exists(), "{file:?}");
+}
+
+// spec: SOC-058
+#[test]
+fn soc_058_without_a_vault_a_pasted_picture_is_a_private_temporary_file_that_goes_with_it() {
+    let mut c = Compose::new(1, "a", "home");
+    c.attach_pasted(&tiny_image(), &super::actions::InstanceInfo::defaults(super::Network::Mastodon)).unwrap();
+    let file = c.pictures[0].path.clone();
+    assert!(file.starts_with(crate::fsutil::private_temp_root("shale-compose").unwrap()), "{file:?}");
+    c.remove_picture(0);
+    assert!(c.pictures.is_empty() && !file.exists());
 }
 
 // spec: SOC-058
@@ -217,20 +240,15 @@ fn soc_058_a_pasted_picture_becomes_a_private_temporary_file_that_goes_with_the_
 fn soc_058_a_pasted_picture_counts_against_the_limit_of_four() {
     let mut w = W::new("paste-limit");
     w.click("new-post");
-    for _ in 0..4 {
+    for i in 1..=4 {
         w.frame(vec![Event::PasteImage(Arc::new(tiny_image()))]);
-        w.frames(2);
+        wait_for(&mut w, |w| compose(w).pictures.len() == i);
     }
-    assert_eq!((compose(&w).pictures.len(), compose(&w).error.clone()), (4, None));
-    let files: Vec<PathBuf> = compose(&w).pictures.iter().map(|p| p.path.clone()).collect();
+    assert_eq!(compose(&w).error, None);
     w.frame(vec![Event::PasteImage(Arc::new(tiny_image()))]);
-    w.frames(2);
+    wait_for(&mut w, |w| compose(w).error.is_some());
     assert_eq!(compose(&w).pictures.len(), 4);
     assert!(compose(&w).error.as_deref().is_some_and(|e| e.contains("at most 4 pictures")));
-    // nothing is left over from the refused one but the four
-    let dir = crate::fsutil::private_temp_root("shale-compose").unwrap();
-    let ours = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| files.contains(p)).count();
-    assert_eq!(ours, 4);
 }
 
 // spec: SOC-058
@@ -243,7 +261,10 @@ fn soc_058_an_img_tag_pasted_as_text_is_the_clipboards_picture_when_it_has_one()
         let mut kept = 0;
         let raw = egui::RawInput { events: vec![Event::Paste(tag.into()), Event::Paste("plain words".into())], ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
-            taken = take_pasted(ui.ctx(), || has_picture.then(|| Ok(tiny_image()))).len();
+            taken = match claim(ui.ctx(), || has_picture.then(|| Ok(tiny_image()))) {
+                Some(Claim::Pictures(p)) => p.len(),
+                _ => 0,
+            };
             kept = ui.ctx().input(|i| i.events.len());
         });
         out.textures_delta.clear();

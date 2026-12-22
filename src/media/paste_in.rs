@@ -1,0 +1,272 @@
+//! Bringing pasted files and pictures into the vault (MEDIA-033): what is refused, and the copy that runs in a background job. All writing goes
+//! through [`intake::bring`](super::intake::bring) and [`save_bytes`](super::save_bytes), under the lock on the vault's files.
+
+use super::intake::{self, Choice, Taken};
+use super::outside::Library;
+use crate::busy::Cancel;
+use eframe::egui::ColorImage;
+use std::io::Read;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// More files than this are not copied by one paste.
+pub const MAX_FILES: usize = 50;
+
+/// What was pasted.
+#[derive(Clone, Debug)]
+pub enum Item {
+    Files(Vec<PathBuf>),
+    Picture(Arc<ColorImage>),
+}
+
+/// Where the links go when the copy is done.
+#[derive(Clone, Debug)]
+pub enum To {
+    /// `text` is the note as it was at the paste and `at` the place (bytes) in it: the cursor, or the selection that the paste replaces
+    Note {
+        rel: PathBuf,
+        text: String,
+        at: Range<usize>,
+        line: bool,
+    },
+    Mail {
+        draft: String,
+    },
+    /// the box of a room (no other chat box takes files)
+    Chat {
+        account: String,
+        room: String,
+    },
+    /// the post written in this tab
+    Social {
+        tab: u64,
+        account: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub item: Item,
+    pub to: To,
+}
+
+/// One file that is in the vault now (`rel`), or linked where it is (`rel` None).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Put {
+    pub rel: Option<PathBuf>,
+    pub link: String,
+}
+
+/// What one paste did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    pub put: Vec<Put>,
+    /// files newly written into the vault
+    pub copied: usize,
+    pub linked: usize,
+    /// refused or failed, each with its name and why
+    pub failed: Vec<String>,
+    /// Cancel or a lock that could not be had ended it before the last file
+    pub stopped: bool,
+}
+
+impl Done {
+    /// The message of the toast.
+    pub fn message(&self) -> String {
+        let mut parts = vec![];
+        match self.copied {
+            0 => {}
+            1 => parts.push("Saved 1 file to the media folder".to_string()),
+            n => parts.push(format!("Saved {n} files to the media folder")),
+        }
+        match self.linked {
+            0 => {}
+            1 => parts.push("Linked 1 file where it is".to_string()),
+            n => parts.push(format!("Linked {n} files where they are")),
+        }
+        if self.put.len() > self.copied + self.linked {
+            parts.push("Some files were in the vault already".into());
+        }
+        if !self.failed.is_empty() {
+            parts.push(format!("could not copy {}", self.failed.join(", ")));
+        }
+        if self.stopped {
+            parts.push("stopped before the last file".into());
+        }
+        parts.join("; ")
+    }
+}
+
+/// Why `path` is not copied: it must be an ordinary file with an absolute path on this computer. Only looks at the file, never reads it.
+pub fn refusal(path: &Path) -> Option<&'static str> {
+    let text = path.to_string_lossy();
+    if text.starts_with("\\\\") || text.starts_with("//") {
+        return Some("it is on the network or a device");
+    }
+    if !path.is_absolute() {
+        return Some("it has no full path on this computer");
+    }
+    match std::fs::symlink_metadata(path) {
+        Err(_) => Some("it cannot be read"),
+        Ok(m) if m.file_type().is_symlink() => Some("it is a symbolic link"),
+        Ok(m) if m.is_dir() => Some("it is a folder"),
+        Ok(m) if !m.is_file() => Some("it is not an ordinary file"),
+        Ok(_) => None,
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
+}
+
+/// Whether two small files hold the same bytes.
+fn same_small(a: &Path, b: &Path) -> bool {
+    let read = |p: &Path| {
+        let mut out = vec![];
+        std::fs::File::open(p).and_then(|f| f.take(super::dedup::MIN_SIZE).read_to_end(&mut out)).ok().map(|_| out)
+    };
+    matches!((read(a), read(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// The file of `small` (vault-relative paths below the media folder) that is a copy of `src` by its name and bytes. The index of equal files
+/// (IMP-101) does not list files under [`super::dedup::MIN_SIZE`].
+fn small_copy(root: &Path, small: &[PathBuf], src: &Path) -> Option<PathBuf> {
+    let len = std::fs::metadata(src).ok()?.len();
+    if len >= super::dedup::MIN_SIZE {
+        return None;
+    }
+    let suffix = format!("_{}", name_of(src));
+    small.iter().find(|rel| name_of(rel).ends_with(&suffix) && std::fs::metadata(root.join(rel)).is_ok_and(|m| m.len() == len) && same_small(src, &root.join(rel))).cloned()
+}
+
+/// Copy (or link, for `how` = Link) what was pasted. `small` are the files of the media folder, for [`small_copy`]. Runs in a job.
+pub fn bring_in(root: &Path, libraries: &[Library], item: &Item, how: Choice, date: (i32, u32, u32), small: &[PathBuf], cancel: &Cancel) -> Done {
+    let mut done = Done::default();
+    let tree = crate::git::TreeLock::for_vault(root);
+    match item {
+        Item::Picture(img) => {
+            let saved = super::png_bytes(img).and_then(|png| {
+                let held = tree.hold_in_steps(&cancel.flag()).ok_or_else(|| crate::i18n::tr("paste-tree-busy"))?;
+                super::save_bytes(&held, root, "Pasted image.png", &png, date).map_err(|e| e.to_string())
+            });
+            match saved {
+                Ok(rel) => {
+                    done.copied = 1;
+                    done.put.push(Put { link: super::link_for(&rel), rel: Some(rel) });
+                }
+                Err(e) => done.failed.push(format!("the pasted picture: {e}")),
+            }
+        }
+        Item::Files(files) if files.len() > MAX_FILES => done.failed.push(format!("{} files: at most {MAX_FILES} can be pasted at once", files.len())),
+        Item::Files(files) => {
+            let mut small = small.to_vec();
+            for file in files {
+                if cancel.is_cancelled() {
+                    done.stopped = true;
+                    break;
+                }
+                if let Some(why) = refusal(file) {
+                    done.failed.push(format!("“{}”: {why}", name_of(file)));
+                    continue;
+                }
+                let held = if intake::copies(how, file) {
+                    let Some(held) = tree.hold_in_steps(&cancel.flag()) else {
+                        done.stopped = true;
+                        break;
+                    };
+                    Some(held)
+                } else {
+                    None
+                };
+                if let Some(rel) = held.as_ref().and_then(|_| small_copy(root, &small, file)) {
+                    done.put.push(Put { link: super::link_for(&rel), rel: Some(rel) });
+                    continue;
+                }
+                match intake::bring_deduped(held.as_ref(), root, libraries, file, how, date, &super::dedup::Reuse::Read) {
+                    Ok(taken) => {
+                        let link = taken.link();
+                        let rel = match taken {
+                            Taken::Copied(rel) => {
+                                done.copied += 1;
+                                small.push(rel.clone());
+                                Some(rel)
+                            }
+                            Taken::InVault(rel) | Taken::Reused { rel, .. } => Some(rel),
+                            Taken::Linked { .. } => {
+                                done.linked += 1;
+                                None
+                            }
+                        };
+                        done.put.push(Put { rel, link });
+                    }
+                    Err(e) => done.failed.push(format!("“{}”: {e}", name_of(file))),
+                }
+            }
+        }
+    }
+    done
+}
+
+/// Where the links go in `now`, when the paste was made at `at` in `before`: the same place in a text that was only changed before or behind it;
+/// None when the text around it changed.
+pub fn place(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> {
+    if before == now {
+        return Some(at);
+    }
+    let (a, b) = (before.as_bytes(), now.as_bytes());
+    let mut start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    while !before.is_char_boundary(start) || !now.is_char_boundary(start) {
+        start -= 1;
+    }
+    if at.end <= start {
+        return Some(at);
+    }
+    let mut end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+    while !before.is_char_boundary(a.len() - end) || !now.is_char_boundary(b.len() - end) {
+        end -= 1;
+    }
+    (at.start >= a.len() - end).then(|| at.start + b.len() - a.len()..at.end + b.len() - a.len())
+}
+
+/// A note's part of a paste: what it was at the paste and the links to put there.
+#[derive(Clone, Debug)]
+pub struct Insert {
+    pub before: String,
+    pub at: Range<usize>,
+    /// vim's `p`: on a line of its own below the cursor's line
+    pub line: bool,
+    pub links: Vec<String>,
+}
+
+/// Where the links of an [`Insert`] go in the text as it is now.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub at: Range<usize>,
+    pub text: String,
+    /// the text around the place of the paste changed: the links are not where they were pasted
+    pub elsewhere: bool,
+}
+
+/// What a person is told when [`Placed::elsewhere`].
+pub const MOVED: &str = "The note changed where you pasted, so the link was put at the cursor";
+
+impl Insert {
+    /// `cursor`: the byte of `now` that the links go to when the place of the paste is gone.
+    pub fn place(&self, now: &str, cursor: usize) -> Placed {
+        let found = place(&self.before, now, self.at.clone());
+        let elsewhere = found.is_none();
+        let mut at = found.unwrap_or(cursor..cursor);
+        let mut text = self.links.join("\n");
+        if self.line {
+            let end = now[at.start..].find('\n').map_or(now.len(), |i| at.start + i);
+            at = end..end;
+            text.insert(0, '\n');
+        }
+        Placed { at, text, elsewhere }
+    }
+}
+
+#[cfg(test)]
+#[path = "paste_in_tests.rs"]
+mod tests;

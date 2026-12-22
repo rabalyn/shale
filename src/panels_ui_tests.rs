@@ -8,11 +8,11 @@ use crate::app::{Options, SettingsTab};
 use eframe::egui::{Event, PointerButton, RawInput};
 use egui::accesskit::Role;
 
-pub(super) struct P {
+pub(crate) struct P {
     ctx: egui::Context,
     t: f64,
-    pub(super) app: ShaleApp,
-    pub(super) dir: test_dir::TestDir,
+    pub(crate) app: ShaleApp,
+    pub(crate) dir: test_dir::TestDir,
     /// the text painted in the last frame, and where
     pub(super) painted: Vec<(String, Pos2)>,
     /// the window size (tall, so that a dialog shows whole; a test of a short window sets it)
@@ -28,10 +28,10 @@ fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
 }
 
 /// What is on screen: role, label and place of every widget.
-pub(super) type Seen = Vec<(Role, String, Rect)>;
+pub(crate) type Seen = Vec<(Role, String, Rect)>;
 
 #[derive(Clone, Copy)]
-pub(super) enum Show {
+pub(crate) enum Show {
     Modals,
     Tasks,
     Files,
@@ -44,7 +44,7 @@ impl P {
     }
 
     /// A vault with only these files.
-    pub(super) fn with_files(tag: &str, files: &[(&str, &str)]) -> P {
+    pub(crate) fn with_files(tag: &str, files: &[(&str, &str)]) -> P {
         Self::build(tag, files, false)
     }
 
@@ -93,7 +93,7 @@ impl P {
         seen.iter().any(|(_, l, _)| l.contains(text)) || self.painted.iter().any(|(t, _)| t.contains(text))
     }
 
-    pub(super) fn frame(&mut self, show: Show, events: Vec<Event>) -> Seen {
+    pub(crate) fn frame(&mut self, show: Show, events: Vec<Event>) -> Seen {
         self.t += 0.05;
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
@@ -1531,64 +1531,6 @@ fn media_019_library_folders_are_added_renamed_and_removed_in_settings_and_a_bad
     assert_eq!(removes.len(), 2);
     p.click_rect(Show::Modals, removes[0], PointerButton::Primary);
     assert_eq!(p.app.cfg.media_libraries.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Pics"]);
-}
-
-// spec: MEDIA-019, EDIT-019
-#[test]
-fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answer_reaches_the_editor() {
-    use crate::media::intake::Choice;
-    let mut p = P::new("outside-ask", &[]);
-    let out = test_dir::TestDir::new("ask");
-    for f in ["a.mp4", "b.pdf"] {
-        std::fs::write(out.join(f), f).unwrap();
-    }
-    let one = out.join("a.mp4").to_string_lossy().into_owned();
-    let two = format!("{one}\n{}", out.join("b.pdf").to_string_lossy());
-    let answers = |a: Vec<Action>| match a.as_slice() {
-        [] => None,
-        [Action::PasteFiles(t, how)] => Some((t.clone(), *how)),
-        other => panic!("{} actions", other.len()),
-    };
-    // the editor's question reaches the app and opens the dialog, which names the files
-    p.app.actions.push(Action::AskOutsideFiles(one.clone()));
-    p.app.process_actions();
-    assert!(matches!(&p.app.modal, Some(Modal::OutsideFiles { text }) if *text == one));
-    assert!(p.shows(Show::Modals, "“a.mp4” is outside the vault."));
-    for l in ["Copy into the vault", "Link where they are", "Cancel", "C copy · L link · Esc cancel"] {
-        assert!(p.shows(Show::Modals, l), "{l:?}");
-    }
-    p.click(Show::Modals, "Copy into the vault");
-    assert!(p.app.modal.is_none());
-    assert_eq!(answers(p.actions()), Some((one.clone(), Choice::Copy)));
-    // several files, each answer on its own
-    for (how, press) in [(Choice::Link, "button"), (Choice::Link, "key"), (Choice::Copy, "key"), (Choice::Copy, "enter")] {
-        p.app.modal = Some(Modal::OutsideFiles { text: two.clone() });
-        assert!(p.shows(Show::Modals, "2 files outside the vault: a.mp4, b.pdf."));
-        match (how, press) {
-            (Choice::Link, "button") => p.click(Show::Modals, "Link where they are"),
-            (Choice::Link, _) => p.key(Show::Modals, Key::L),
-            (Choice::Copy, "enter") => p.key(Show::Modals, Key::Enter),
-            _ => p.key(Show::Modals, Key::C),
-        }
-        assert!(p.app.modal.is_none(), "{how:?} {press}");
-        assert_eq!(answers(p.actions()), Some((two.clone(), how)));
-    }
-    // Esc and Cancel: nothing happens
-    p.app.modal = Some(Modal::OutsideFiles { text: one.clone() });
-    p.look(Show::Modals);
-    p.key(Show::Modals, Key::Escape);
-    assert!(p.app.modal.is_none() && p.actions().is_empty(), "Esc");
-    p.app.modal = Some(Modal::OutsideFiles { text: one.clone() });
-    p.click(Show::Modals, "Cancel");
-    assert!(p.app.modal.is_none() && p.actions().is_empty(), "Cancel");
-    // the editor's question becomes the app's action; the answer is handed to the editor of the open note
-    let mut asked = vec![];
-    crate::app::handle_editor_action(&mut asked, crate::editor::EditorAction::AskOutsideFiles(one.clone()), Path::new("Start here.md"));
-    assert!(matches!(asked.as_slice(), [Action::AskOutsideFiles(t)] if *t == one));
-    p.app.open(Path::new("Start here.md"), false);
-    p.app.actions.push(Action::PasteFiles(one.clone(), Choice::Link));
-    p.app.process_actions();
-    assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_files, Some((one, Choice::Link)));
 }
 
 // spec: VAULT-050
