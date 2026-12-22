@@ -47,6 +47,12 @@ impl ShaleApp {
     }
 
     fn send_card_request(&mut self, ctx: &egui::Context, key: &Key) {
+        // (a screenshot run with made-up link sources answers at once and sends nothing, DEV-007)
+        if let Some(answer) = self.addons_app.made_up_card(key) {
+            self.link_preview.cards.answered(key, answer, crate::time::now());
+            ctx.request_repaint();
+            return;
+        }
         let Some(source) = self.link_preview.cards.source(key) else { return };
         let link = link_for(&key.addon);
         let c = ctx.clone();

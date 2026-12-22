@@ -1693,6 +1693,8 @@ impl ShaleApp {
             Some(v @ ("forge" | "forge-hostile" | "forge-pulls" | "forge-commits")) => self.show_forge_demo(v),
             // Settings → Add-ons with the Zammad add-on switched on and a made-up account, as the page lists it (EXT-104)
             Some("zammad-settings") => self.show_zammad_demo(),
+            // the made-up NetBox and Immich accounts (a screenshot run only): their settings pages, or their answers over the vault's notes
+            Some(v) if matches!(v, "netbox-settings" | "immich-settings" | "link-sources") || v.starts_with("link-sources:") => self.show_link_demo(v),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
             Some(v @ ("focus-timer" | "focus-break" | "focus-settings")) => self.show_focus_demo(v),
             // made-up notifications (a screenshot run only): the list opened, or the newest as a banner
