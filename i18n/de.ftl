@@ -1104,6 +1104,9 @@ menu-caption = Bildunterschrift hinzufügen
 menu-make-carousel = Daraus ein Karussell machen
 menu-another-slide = Weiteres Bild
 menu-note-link = Link zu einer Notiz
+menu-link-note = Notiz
+menu-link-person = Person
+menu-link-to = Verlinken mit
 menu-web-link = Weblink
 menu-file = Datei oder Bild
 menu-carousel = Bilderkarussell
@@ -1151,3 +1154,17 @@ menu-off-exists = Die Notiz hat das schon
 menu-off-nothing = Hier gibt es nichts zu tun
 menu-off-no-selection = Nichts ist ausgewählt
 menu-off-grid = Zum Einfügen in die Zelle klicken
+
+# The formatting toolbar (EDIT-026).
+toolbar-link = Link
+toolbar-more = Weitere Knöpfe
+toolbar-choose = Knöpfe wählen
+toolbar-highlight-colours = Markierfarben…
+toolbar-font-colours = Schriftfarben…
+toolbar-custom-colour = Eigene Farbe…
+toolbar-custom-colour-open = Eigene Farbe ▴
+toolbar-apply = Übernehmen
+toolbar-preset-remove = Diese Farbe entfernen
+toolbar-preset-add = Farbe hinzufügen
+toolbar-preset-defaults = Standard
+toolbar-preset-defaults-tip = Zurück zu den Standardfarben

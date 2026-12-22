@@ -166,6 +166,7 @@ base and shared, never another feature.
 - `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.
 - `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
 - `format_bar` the formatting toolbar above a note; it returns the command of a click.
+- `note_entries` the one list of what can be put into a note: name, what is typed for it, and the action whose key does it (EDIT-328); a menu or button that offers an entry takes it from here.
 - `heading_levels` the bar that warns when headings skip levels and moves them.
 
 ## The note editor and reading view

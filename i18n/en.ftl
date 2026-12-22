@@ -1106,6 +1106,9 @@ menu-caption = Add a caption
 menu-make-carousel = Make a carousel of it
 menu-another-slide = Another picture
 menu-note-link = Link to a note
+menu-link-note = Note
+menu-link-person = Person
+menu-link-to = Link to
 menu-web-link = Web link
 menu-file = File or picture
 menu-carousel = Image carousel
@@ -1153,3 +1156,17 @@ menu-off-exists = The note has this already
 menu-off-nothing = Nothing to do here
 menu-off-no-selection = Nothing is selected
 menu-off-grid = Click into the cell to paste there
+
+# The formatting toolbar (EDIT-026).
+toolbar-link = Link
+toolbar-more = More buttons
+toolbar-choose = Choose buttons
+toolbar-highlight-colours = Highlight colours…
+toolbar-font-colours = Font colours…
+toolbar-custom-colour = Custom colour…
+toolbar-custom-colour-open = Custom colour ▴
+toolbar-apply = Apply
+toolbar-preset-remove = Take this colour out
+toolbar-preset-add = Add a colour
+toolbar-preset-defaults = Defaults
+toolbar-preset-defaults-tip = Back to the standard colours

@@ -1211,12 +1211,32 @@ impl ShaleApp {
         if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
             if let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) {
                 let badges = self.key_badges(ui);
-                let palettes =
-                    crate::format_bar::Palettes { badges: &badges, highlight: &self.cfg.highlight_colours, font: &self.cfg.font_colours, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0, text: self.tabbar.tabs[active].editor.id };
+                let (keys, vault) = (self.entry_keys(), self.vault.as_ref());
+                // the templates are read only while their list is open
+                let templates = move |ui: &mut Ui| {
+                    let list = crate::templates::cached(ui.ctx(), vault?);
+                    match crate::templates::insert_menu(ui, &list) {
+                        Some(crate::templates::Pick::Insert(id)) => Some(id),
+                        _ => None,
+                    }
+                };
+                let palettes = crate::format_bar::Palettes {
+                    badges: &badges,
+                    highlight: &self.cfg.highlight_colours,
+                    font: &self.cfg.font_colours,
+                    scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0,
+                    text: self.tabbar.tabs[active].editor.id,
+                    keys: &keys,
+                    chosen: self.cfg.toolbar_buttons.as_deref(),
+                    templates: &templates,
+                };
                 ui.add_space(4.0);
                 let mut colours = self.vdata.state.toolbar_colours();
-                self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
+                let act = self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
                 self.vdata.state.set_toolbar_colours(colours);
+                if let Some(act) = act {
+                    self.toolbar_act(ui.ctx(), rel, act);
+                }
                 ui.add_space(2.0);
             }
             // the thesis bar, a second row under it (EDIT-130)

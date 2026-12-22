@@ -247,6 +247,7 @@ mod note_blocks;
 #[cfg(test)]
 mod note_blocks_tests;
 mod note_create;
+mod note_entries;
 mod note_props;
 mod note_rules;
 mod note_types;

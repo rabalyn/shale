@@ -263,6 +263,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("show_left", "the left panel is toggled in the window"),
     ("show_right", "the right sidebar is toggled in the window"),
     ("forge_icon_placed", "set by Shale when the Forges icon is first brought to the ribbon (FRG-301)"),
+    ("toolbar_buttons", "chosen in the formatting toolbar: its menu of further buttons"),
     ("sidebars", "arranged in the window: the context menu of the ribbon and the sidebar"),
     ("file_sort", "chosen in the file tree"),
     ("settings_tab_width", "dragged: the border of the tab list"),

@@ -590,7 +590,7 @@ pub const RIBBON_SLOTS: [Action; 10] =
 pub struct LinkSwitch(Vec<Binding>);
 
 fn link_switch_id() -> eframe::egui::Id {
-    eframe::egui::Id::new("key-link-download")
+    eframe::egui::Id::unique("key-link-download")
 }
 
 pub fn link_switch(ctx: &eframe::egui::Context) -> LinkSwitch {

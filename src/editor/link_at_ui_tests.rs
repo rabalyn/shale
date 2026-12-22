@@ -151,3 +151,66 @@ fn ext_446_after_the_prefix_changed_the_new_one_opens_the_list_and_the_old_one_d
     assert!(b.open_list(), "the new one does");
     link_prefix::unregister("lpat-d");
 }
+
+// spec: EDIT-330
+#[test]
+fn edit_330_the_list_of_notes_writes_nothing_until_the_pick_and_one_undo_takes_it_back() {
+    let mut b = Rig::new("lpat-n", "tqkn", (5, 5));
+    let steps = b.undo.of(Path::new(REL)).steps();
+    b.open(crate::link_assist::NOTES);
+    assert!(b.open_list(), "the list is open without [[ having been typed");
+    assert_eq!(b.text, BEFORE);
+    b.press(Key::Escape, Modifiers::NONE);
+    b.frame(vec![]);
+    assert!(!b.ed.assist.is_open(), "Esc closes it");
+    assert_eq!((b.text.as_str(), b.undo.of(Path::new(REL)).steps()), (BEFORE, steps), "and leaves text and undo as they were");
+    b.open(crate::link_assist::NOTES);
+    let first = b.ed.assist.ext.listing.rows[0].link.clone();
+    b.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(b.text, format!("alpha[[{first}]] beta gamma"));
+    b.frame(vec![]);
+    b.press(Key::Z, Modifiers::COMMAND);
+    b.frame(vec![]);
+    assert_eq!(b.text, BEFORE, "one step of undo");
+    link_prefix::unregister("lpat-n");
+}
+
+// spec: EDIT-330
+#[test]
+fn edit_330_selected_words_become_the_words_of_the_link_and_cannot_end_it() {
+    for (words, label) in [("a]b", "a)b"), ("a|b", "a¦b"), ("a\nb", "a b"), ("a[[b", "a((b")] {
+        let mut b = Rig::new("lpat-l", "tqkl", (0, 0));
+        b.text = format!("x {words} y");
+        b.frame(vec![]);
+        b.ed.set_selection(&b.h.ctx, CCursorRange::two(CCursor::new(2), CCursor::new(2 + words.chars().count())));
+        b.frame(vec![]);
+        b.open(crate::link_assist::NOTES);
+        // whatever the words match, the first row is picked; with no match it is the row that makes a note of that name
+        let Some(name) = b.ed.assist.ext.listing.rows.first().map(|r| r.link.clone()) else {
+            panic!("no row for {words:?}");
+        };
+        b.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(b.text, format!("x [[{name}|{label}]] y"), "{words:?}");
+        let links = markdown::find_links(&b.text);
+        assert_eq!(links.len(), 1, "{:?}", b.text);
+        assert_eq!(links[0].alias.as_deref(), Some(label));
+    }
+    link_prefix::unregister("lpat-l");
+}
+
+// spec: EDIT-330
+#[test]
+fn edit_330_in_a_line_of_a_table_the_bar_of_the_link_does_not_end_the_cell() {
+    let mut b = Rig::new("lpat-t", "tqkt", (0, 0));
+    b.text = "| a | b |\n|---|---|\n| Welcome | 2 |\n".to_string();
+    b.frame(vec![]);
+    let at = b.text.find("Welcome").expect("the cell");
+    b.ed.set_selection(&b.h.ctx, CCursorRange::two(CCursor::new(at), CCursor::new(at + 7)));
+    b.frame(vec![]);
+    b.open(crate::link_assist::NOTES);
+    b.press(Key::Enter, Modifiers::NONE);
+    let row = b.text.lines().nth(2).expect("the row");
+    assert_eq!(crate::table::split_cells(row).len(), 2, "{:?}", b.text);
+    assert!(row.contains("\\|Welcome]]"), "{:?}", b.text);
+    link_prefix::unregister("lpat-t");
+}

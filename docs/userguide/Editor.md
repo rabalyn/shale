@@ -252,12 +252,29 @@ warned about: the button moves all headings by the same amount, and if a gap is 
 
 ![[editor-colours.webp]]
 
-A row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
-~~S~~trikethrough, `==` highlight, `<>` inline code; the highlight colour and font colour
-split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
-task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
-view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The image carousel button has the key Alt+Shift+M (none on macOS); the callout button has no key until you give it one (Settings → Keybindings, "Note: Callout button", which opens the menu). Everything here is also in [[#The right-click menu]].
+One row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
+~~S~~trikethrough, the highlight colour and font colour split buttons (apply the current colour, ▾ for the palette);
+a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list, task, quote; **Link**, **Insert**
+and **⋯** (**More buttons**).
+
+- **Link** offers a link to a note, a person or a web address, and below a line every source of links the vault has in
+  use (for example Paperless documents or a forge), each with what you can type instead, such as `[[d `. Choosing a
+  note, a person or a source opens a search box where the cursor is; selected words are searched for first and become
+  the words of the link. Nothing changes until you choose a row; Esc leaves the note as it was, and one Ctrl+Z takes
+  the link back.
+- **Insert** has file or picture (it opens the `[!` file picker of [[Notes and links]]), image carousel (a carousel
+  callout with an empty embed to fill, see [[Callouts]]), table, **callout** (the 13 types: it writes the head
+  `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
+  [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
+  and the reading view, a new page in the PDF, see [[PDF]]) and template.
+- **⋯** has plain `==` highlight, `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
+  (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
+  not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
+  you keep in the row only the ones you use.
+
+Every menu row and every tooltip shows what you can type for the same thing and the key bound to it now.
+The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has no key until you give it one
+(Settings → Keybindings, "Note: Callout button"). Everything here is also in [[#The right-click menu]].
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.
@@ -281,8 +298,8 @@ embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** butt
 
 # The right-click menu
 
-A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Insert ▸** and
-**Format ▸**.
+A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
+**Insert ▸** and **Format ▸**.
 
 ![[editor-menu.webp]]
 
@@ -293,11 +310,14 @@ A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and *
 A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
 selection. Paste does what Ctrl+V does, with pictures, files and links.
 
-- **Insert**: a link to a note, a web link, a file or picture, an image carousel, a heading, a list, a quote, a
-  callout, a table, a code block, a formula, a horizontal rule, a page break, a template, and, while the thesis bar
-  is shown, the entries of [[#The thesis bar]].
+- **Link to**: the same as the toolbar's **Link** button. The search box opens where you clicked. In a table cell
+  only the note link (around the words) and the web link can be chosen.
+- **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
+  carousel, table, callout, code block, formula, horizontal rule, page break, template), and, while the thesis bar is
+  shown, the entries of [[#The thesis bar]].
 - **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
-  formatting. Each entry does what the toolbar button does and shows its key.
+  formatting. Each entry does what the toolbar button does and shows
+  what you can type for it and its key.
 - It all happens **where you clicked**: a link goes between those two characters, a table or a rule splits the line
   there. One Ctrl+Z takes it back. A quote, callout or list item is never cut in two: a block goes behind it.
 - **Preview**: rest the pointer on an entry, or go through the menu with the arrow keys, and the note shows how
