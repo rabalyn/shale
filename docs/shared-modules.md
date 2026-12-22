@@ -190,6 +190,7 @@ base and shared, never another feature.
 - `undo` the undo history of notes, kept per note and stored as small edits, and its files in the vault.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
+- `link_card` the card of a web link that an add-on knows: which addresses have one (`source_for`: server, path and the manifest's forms), the cards kept in memory (`Cards`, the time given by the caller) and their drawing; it asks nobody.
 - `link_chip` the chips of web addresses that an add-on knows (the state and the title in place of a bare address, a hover card): a registry of decorators that answer from what the host holds; use it to draw such an address, never a lookup of your own, and note that it changes only the look. `active` says whether anything can be asked at all and `generation` moves when the answers may have changed (the reading view and the editor's rendered lines, FRG-217, use them).
 - `link_prefix` the `[[x ` completions of add-ons (`p` and `d` are Shale's): a registry of prefixes with the source that lists rows from the host's own data, the open list, and `markdown_link`, which makes the `[label](address)` of a pick safe for a label and an address from outside; use it for any link that text from a forge, a mail or a server goes into.
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.

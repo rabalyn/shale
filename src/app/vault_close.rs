@@ -157,6 +157,7 @@ impl ShaleApp {
         self.media_index.stop();
         self.outside_opens.clear();
         self.link_preview.open = None;
+        self.forget_link_cards();
         self.mail.restore = None;
         self.mail.vault = None;
         self.usage.places.vault = None;

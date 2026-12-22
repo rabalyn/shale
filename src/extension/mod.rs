@@ -35,6 +35,7 @@ pub mod helper_log;
 pub mod host;
 pub mod jar;
 pub mod launch;
+pub mod link_source;
 pub mod net;
 pub mod package;
 pub mod sandbox;

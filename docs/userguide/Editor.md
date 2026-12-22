@@ -719,8 +719,17 @@ mode): you can give it, for example, **Space P**.
 below the link, in a note, in the [[Reading view]] and on the mark of a link in a drawing. The preview closes by itself when the
 pointer has left both the link and the preview for a moment, on **Esc** or on a click elsewhere; a click
 inside it, or **Shift+K** (in the editor), makes it stay like one opened by the keyboard. Links to a note that does not
-exist and web links show no hover preview. Settings → Editor → "Preview a link on
+exist show no hover preview, nor do web links, except one with a card (below). Settings → Editor → "Preview a link on
 hover" sets the time in milliseconds; 0 turns it off.
+
+**The command.** **Preview the link at the cursor** (in the command palette; it has no key of its own until you
+give it one) opens the same preview with or without the vim-style keys.
+
+**Cards of add-ons.** An add-on that declares a link source knows the pages of its server. A web link to one of them
+(below the address of one of the add-on's accounts) shows a card in the preview: what the thing is, its state, some
+fields and tags. It opens when the pointer rests on the link, with **Shift+K** or with the command; **Enter** opens
+the browser. Shale asks the add-on only then, and keeps the cards in memory only: a card older than five minutes is
+shown with its time while it is asked again. When there is no card, the preview says why.
 
 The preview's size can be changed: drag one of its four edges or four corners (the mouse pointer
 turns into a resize arrow). The preview stays open while you drag, and the editor's cursor stays where

@@ -1,0 +1,213 @@
+//! The card of a link in the whole window (#1584, EXT-437 to EXT-440), with a fixture add-on of the add-on test kit whose fake helper answers
+//! `link/card`. What is counted is what the helper was asked.
+
+use super::super::Options;
+use super::*;
+use crate::extension::app::testkit::{wait_for, with_manifest, Script};
+use crate::ui_test_support::Headless;
+use eframe::egui::{text::CCursor, text::CCursorRange, Event, Key, Modifiers, Pos2};
+use serde_json::{json, Value};
+use std::path::Path;
+
+/// An address of the fixture's server that has a card.
+fn address(n: usize) -> String {
+    format!("https://box.example.org/dcim/devices/{n}/")
+}
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    script: Arc<Script>,
+    _dirs: [test_dir::TestDir; 2],
+}
+
+/// What the fixture is: whether its manifest has `[link_source]`, its helper lists `link-source`, and it is switched on.
+#[derive(Clone, Copy)]
+struct Made {
+    source: bool,
+    offers: bool,
+    on: bool,
+}
+
+const ALL: Made = Made { source: true, offers: true, on: true };
+
+impl W {
+    /// A window on a note with the links 1 to 10, one a line, in vim's normal mode. `addon` is different in every test: the links of the
+    /// add-ons are kept for the whole run.
+    fn new(addon: &str, made: Made) -> W {
+        let tail = if made.source { "\n[link_source]\nname = \"Fixture\"\nicon = \"server\"\ncard_paths = [\"/dcim/devices/{id}/\"]\n" } else { "" };
+        let head = if made.source { "link_assist = \"fx\"" } else { "" };
+        let f = with_manifest(addon, addon, head, tail);
+        if made.offers {
+            f.script.features.lock().unwrap().push(shale_source_protocol::feature::LINK_SOURCE.to_string());
+        }
+        let vault = test_dir::TestDir::new(&format!("link-card-{addon}"));
+        let note: String = std::iter::once("plain words\n\n".to_string()).chain((1..=10).map(|n| format!("{}\n\n", address(n)))).collect();
+        std::fs::write(vault.join("A.md"), note).unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault.to_path_buf()), view: None, keys: None }, false);
+        app.addons_app = f.app;
+        app.cfg.vim_mode = true;
+        app.cfg.enabled_addons = if made.on { vec![addon.to_string()] } else { Vec::new() };
+        let account = json!({"accounts": [{"id": "a1", "name": "Work", "url": "https://box.example.org", "sync_on_start": false}]});
+        app.cfg.addons.insert(addon.to_string(), account);
+        app.open(Path::new("A.md"), false);
+        app.focus_editor();
+        let mut w = W { app, hl: Headless::new(), script: f.script, _dirs: [vault, f.dir] };
+        w.settle();
+        w
+    }
+
+    fn settle(&mut self) {
+        self.hl.frames(&mut self.app, 4);
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.script.seen(shale_source_protocol::LINK_CARD).iter().filter_map(|p| p.get("url").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+
+    fn painted(&self, what: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(what))
+    }
+
+    /// Frames until `what` is on screen.
+    fn until(&mut self, what: &str) {
+        wait_for(what, || {
+            self.hl.frames(&mut self.app, 1);
+            self.painted(what)
+        });
+    }
+
+    /// Put the text box's cursor on the link `n`, as a click would.
+    fn cursor_on(&mut self, n: usize) {
+        let text = &self.app.notes[Path::new("A.md")].text;
+        let at = text[..text.find(&address(n)).expect("the link is in the note")].chars().count() + 1;
+        let id = self.app.tabbar.tabs[self.app.tabbar.active].editor.id;
+        let mut state = egui::text_edit::TextEditState::load(self.hl.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+        state.store(self.hl.ctx(), id);
+        self.settle();
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers, text: &str) {
+        let event = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        let mut down = vec![event(true)];
+        if !text.is_empty() {
+            down.push(Event::Text(text.to_string()));
+        }
+        self.hl.frame(&mut self.app, down);
+        self.hl.frame(&mut self.app, vec![event(false)]);
+        self.settle();
+    }
+
+    fn shift_k(&mut self) {
+        self.key(Key::K, Modifiers::SHIFT, "K");
+    }
+
+    fn row_of(&mut self, n: usize) -> Pos2 {
+        self.cursor_on(n);
+        self.app.tabbar.tabs[self.app.tabbar.active].editor.vim_cursor_rect.expect("the cursor row is known").center()
+    }
+
+    fn pointer(&mut self, at: Pos2) {
+        self.hl.frame(&mut self.app, vec![Event::PointerMoved(at)]);
+    }
+
+    fn is_card(&self) -> bool {
+        self.app.link_preview.open.as_ref().is_some_and(|o| matches!(o.content, Content::Card(_)))
+    }
+}
+
+// spec: EXT-438
+#[test]
+fn ext_438_moving_over_ten_links_asks_only_for_the_one_that_is_rested_on() {
+    let mut w = W::new("card-hover", ALL);
+    let rows: Vec<Pos2> = (1..=10).map(|n| w.row_of(n)).collect();
+    for at in &rows {
+        w.pointer(*at);
+    }
+    assert!(w.asked().is_empty(), "passing over asks nothing");
+    w.until("Card of");
+    assert!(w.is_card());
+    w.hl.frames(&mut w.app, 40);
+    assert_eq!(w.asked(), vec![address(10)]);
+}
+
+// spec: EXT-438, EXT-440
+#[test]
+fn ext_438_shift_k_shows_the_card_and_a_fresh_one_is_not_asked_again() {
+    let mut w = W::new("card-keys", ALL);
+    w.cursor_on(1);
+    w.shift_k();
+    w.until("Card of");
+    w.key(Key::Escape, Modifiers::NONE, "");
+    assert!(w.app.link_preview.open.is_none());
+    w.shift_k();
+    assert!(w.is_card() && w.painted("Card of"), "shown from memory");
+    assert_eq!(w.asked(), vec![address(1)]);
+}
+
+// spec: EXT-438
+#[test]
+fn ext_438_the_command_opens_the_card_without_vim_keys() {
+    let mut w = W::new("card-command", ALL);
+    w.app.cfg.vim_mode = false;
+    w.settle();
+    w.cursor_on(2);
+    let ctx = w.hl.ctx().clone();
+    w.app.link_preview_key(&ctx);
+    w.until("Card of");
+    w.settle();
+    assert!(w.is_card(), "it stays while the cursor and the text do");
+    assert_eq!(w.asked(), vec![address(2)]);
+}
+
+// spec: EXT-430, EXT-439
+#[test]
+fn ext_430_an_add_on_that_does_not_list_the_feature_is_never_asked_for_a_card() {
+    let mut w = W::new("card-no-feature", Made { offers: false, ..ALL });
+    w.cursor_on(1);
+    w.shift_k();
+    w.until("did not answer");
+    assert!(w.asked().is_empty());
+}
+
+// spec: EXT-437
+#[test]
+fn ext_437_an_add_on_without_a_link_source_makes_no_card_and_is_never_asked() {
+    let mut w = W::new("card-no-source", Made { source: false, ..ALL });
+    let at = w.row_of(1);
+    w.pointer(at);
+    w.hl.frames(&mut w.app, 40);
+    assert!(w.app.link_preview.open.is_none(), "a web link without a card does as before");
+    assert!(w.asked().is_empty());
+}
+
+// spec: EXT-439
+#[test]
+fn ext_439_a_switched_off_add_on_says_so_and_a_refused_answer_is_not_shown() {
+    let mut off = W::new("card-off", Made { on: false, ..ALL });
+    off.cursor_on(1);
+    off.shift_k();
+    off.until("is switched off");
+    assert!(off.asked().is_empty());
+
+    let mut bad = W::new("card-refused", ALL);
+    bad.script.answer(shale_source_protocol::LINK_CARD, vec![json!({"card": {"title": "", "kind": "Secret kind"}})]);
+    bad.cursor_on(1);
+    bad.shift_k();
+    bad.until("is not one that Shale accepts");
+    assert!(!bad.painted("Secret kind"));
+}
+
+// spec: EXT-440
+#[test]
+fn ext_440_removing_the_account_closes_its_card_and_forgets_it() {
+    let mut w = W::new("card-removed", ALL);
+    w.cursor_on(1);
+    w.shift_k();
+    w.until("Card of");
+    w.app.cfg.addons.remove("card-removed");
+    w.settle();
+    assert!(w.app.link_preview.open.is_none());
+    assert!(w.app.link_preview.cards.is_empty());
+}

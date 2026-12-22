@@ -9,6 +9,7 @@
 
 use crate::editor::EditorAction;
 use crate::http_curl;
+use crate::link_card;
 use crate::lists;
 use crate::markdown;
 use crate::media::outside::Outside;
@@ -100,6 +101,8 @@ pub enum Target {
     Link { target: String, heading: Option<String>, from: PathBuf },
     /// `[text](url)` or a bare address
     Web { url: String },
+    /// a web link that an add-on has a card of (EXT-438)
+    Card { key: link_card::Key },
 }
 
 impl Target {
@@ -108,6 +111,7 @@ impl Target {
         match self {
             Target::Link { target, heading, .. } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab, at: None },
             Target::Web { url } => EditorAction::OpenUrl(url.clone()),
+            Target::Card { key } => EditorAction::OpenUrl(key.url.clone()),
         }
     }
 }
@@ -175,6 +179,24 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 
 pub fn set_open(ctx: &egui::Context, open: bool) {
     ctx.data_mut(|d| d.insert_temp::<bool>(open_id(), open));
+}
+
+fn card_id() -> egui::Id {
+    egui::Id::new("link-preview-card")
+}
+
+/// Whether the card of the address `url` is open (as of the last frame): the tooltip of its link gives way to it.
+pub fn card_is_open(ctx: &egui::Context, url: &str) -> bool {
+    ctx.data(|d| d.get_temp::<String>(card_id())).is_some_and(|u| u == url)
+}
+
+/// Tells the links which card is open, if one is.
+pub fn set_card_open(ctx: &egui::Context, open: Option<&Open>) {
+    let url = match open.map(|o| &o.target) {
+        Some(Target::Card { key }) => key.url.clone(),
+        _ => String::new(),
+    };
+    ctx.data_mut(|d| d.insert_temp::<String>(card_id(), url));
 }
 
 /// How long the pointer has been on one link: after the delay the preview opens, once for each stay.
@@ -498,6 +520,8 @@ pub enum Content {
     },
     /// a link that has nothing to preview, in words
     Plain(String),
+    /// the card of an add-on, as [`LinkPreview::cards`] has it
+    Card(link_card::Key),
 }
 
 /// The content for a link of the note `from`; `note_text` gives the text of a note (the open buffer
@@ -506,6 +530,7 @@ pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_tex
     let (link, heading, from) = match target {
         Target::Web { url } if url.to_ascii_lowercase().starts_with("mailto:") => return Content::Plain(format!("A mail to {}. Enter opens your mail program.", url[7..].split('?').next().unwrap_or(""))),
         Target::Web { url } => return Content::Web { url: fetchable(url) },
+        Target::Card { key } => return Content::Card(key.clone()),
         Target::Link { target, heading, from } => (target, heading, from),
     };
     let rel = match vault.look_media(ctx, link, Some(from)) {
@@ -601,6 +626,8 @@ pub struct Open {
     pub tab: u64,
     pub cursor: usize,
     pub text_hash: u64,
+    /// opened at the cursor of the text box and not of vim's normal mode (EXT-438)
+    pub boxed: bool,
     /// opened by the pointer resting on the link (EDIT-168): it closes when the pointer has left the link and the frame
     pub by_hover: bool,
     /// since when the pointer is away from the link and the frame (hover-opened only)
@@ -635,6 +662,7 @@ impl Open {
             tab,
             cursor,
             text_hash,
+            boxed: false,
             by_hover: false,
             away_since: None,
             anchor,
@@ -729,6 +757,8 @@ pub struct LinkPreview {
     pub hover: HoverTrack,
     /// the pages read so far this session, by address (EDIT-034)
     pub pages: HashMap<String, Result<WebPage, String>>,
+    /// the cards of add-ons (EXT-440)
+    pub cards: link_card::Cards,
     loading: Option<(String, Receiver<JobResult>)>,
 }
 
@@ -802,6 +832,7 @@ impl LinkPreview {
                 Content::Plain(m) => {
                     ui.label(egui::RichText::new(m.as_str()).color(theme::palette().text));
                 }
+                Content::Card(key) => self.cards.show(ui, key, crate::time::now(), base),
                 Content::Web { url } => match self.pages.get(url) {
                     None => {
                         ui.horizontal(|ui| {
