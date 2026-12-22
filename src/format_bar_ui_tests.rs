@@ -2354,3 +2354,15 @@ fn edit_328_a_new_key_and_a_new_prefix_show_in_the_toolbar_and_the_right_click_m
     }
     crate::link_prefix::unregister(owner);
 }
+
+// spec: EDIT-328
+#[test]
+fn edit_328_the_name_and_what_is_typed_stand_on_one_line() {
+    let mut fx = Fx::new("columns", "one two three\n");
+    fx.click("Insert");
+    let drawn = painted(&mut fx);
+    let middle = |text: &str| drawn.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("no {text}")).1.center().y;
+    let (name, typed) = (middle("Table"), middle("| --- |"));
+    // the two fonts differ by a few points at most, a column that hangs is half a line below
+    assert!((name - typed).abs() < 5.0, "name at {name}, what is typed at {typed}");
+}

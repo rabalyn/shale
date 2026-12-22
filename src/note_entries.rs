@@ -187,12 +187,14 @@ pub fn inserts() -> Vec<Item> {
 }
 
 /// The columns of a menu row: the name, what is typed (monospace) and the key bound now.
-pub fn row(name: impl Into<egui::RichText>, syntax: &str, key: &str) -> egui::Atoms<'static> {
+pub fn row(ui: &egui::Ui, name: impl Into<egui::RichText>, syntax: &str, key: &str) -> egui::Atoms<'static> {
     use egui::{Align2, Atom, AtomExt as _, RichText, Vec2};
+    // a column of a fixed width needs the height of its line too, or its text hangs below the name
+    let height = ui.text_style_height(&egui::TextStyle::Monospace);
     let mut atoms = egui::Atoms::new(name.into());
     atoms.push_right(Atom::grow());
     for (text, width) in [(RichText::new(syntax).monospace().weak(), SYNTAX_WIDTH), (RichText::new(key).weak(), KEY_WIDTH)] {
-        atoms.push_right(text.atom_size(Vec2::new(width, 0.0)).atom_align(Align2::LEFT_CENTER));
+        atoms.push_right(text.atom_size(Vec2::new(width, height)).atom_align(Align2::LEFT_CENTER));
     }
     atoms
 }

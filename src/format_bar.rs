@@ -472,7 +472,7 @@ fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a
 /// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false.
 fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool) -> bool {
     let key = note_entries::key_of(keys, item.action);
-    let button = egui::Button::new(note_entries::row(item.name.clone(), &item.syntax, &key)).selected(on);
+    let button = egui::Button::new(note_entries::row(ui, item.name.clone(), &item.syntax, &key)).selected(on);
     let response = ui.add_enabled(enabled, button).on_disabled_hover_text(tr("menu-off-table-cell"));
     let tip = item.tooltip(keys);
     crate::script::hint(ui.ctx(), &tip, response.rect);
@@ -488,7 +488,7 @@ fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool) -> b
 fn submenu(ui: &mut Ui, keys: &Keys, item: &Item, enabled: bool, content: impl FnOnce(&mut Ui)) {
     let key = note_entries::key_of(keys, item.action);
     ui.add_enabled_ui(enabled, |ui| {
-        let response = ui.menu_button(note_entries::row(item.name.clone(), &item.syntax, &key), content).response;
+        let response = ui.menu_button(note_entries::row(ui, item.name.clone(), &item.syntax, &key), content).response;
         let tip = if enabled { item.tooltip(keys) } else { format!("{}: {}", item.name, tr("menu-off-table-cell")) };
         crate::script::hint(ui.ctx(), &tip, response.rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
@@ -529,7 +529,7 @@ fn callout_list(ui: &mut Ui, cell: bool, keys: &Keys) -> Option<Act> {
         let item = note_entries::of(Cmd::Callout(kind));
         let key = note_entries::key_of(keys, item.action);
         let pal = theme::palette();
-        let response = ui.add_enabled(!cell, egui::Button::new(note_entries::row(format!("      {}", item.name), &item.syntax, &key)));
+        let response = ui.add_enabled(!cell, egui::Button::new(note_entries::row(ui, format!("      {}", item.name), &item.syntax, &key)));
         let icon = Rect::from_min_size(response.rect.left_center() + Vec2::new(6.0, -8.0), Vec2::splat(16.0));
         crate::callout::icons::paint(ui.painter(), icon, kind, crate::callout::palette::tokens(&pal, kind).bar);
         let label = format!("{}: {}", tr("menu-callout"), item.name);
@@ -551,7 +551,7 @@ fn heading_list(ui: &mut Ui, keys: &Keys, level: u8) -> Option<Act> {
         let size = 13.0 + (crate::editor::heading_scale(n) - 1.0) * 6.0;
         let colour = if n == level { theme::palette().accent } else { theme::palette().text };
         let key = note_entries::key_of(keys, item.action);
-        let response = ui.add(egui::Button::new(note_entries::row(egui::RichText::new(&item.name).size(size).color(colour), &item.syntax, &key)));
+        let response = ui.add(egui::Button::new(note_entries::row(ui, egui::RichText::new(&item.name).size(size).color(colour), &item.syntax, &key)));
         crate::script::hint(ui.ctx(), &item.name, response.rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &item.name));
         if response.clicked() {

@@ -290,7 +290,7 @@ section of Settings → Keybindings that holds them.
 
   ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)
 
-  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.webp)
+  ![The Insert menu of the toolbar with its list of the 13 callout types](userguide/z_media/screenshots/editor-callout-menu.webp)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
   (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
   pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside

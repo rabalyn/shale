@@ -262,6 +262,9 @@ and **⋯** (**More buttons**).
   note, a person or a source opens a search box where the cursor is; selected words are searched for first and become
   the words of the link. Nothing changes until you choose a row; Esc leaves the note as it was, and one Ctrl+Z takes
   the link back.
+
+![[editor-link-menu.webp]]
+
 - **Insert** has file or picture (it opens the `[!` file picker of [[Notes and links]]), image carousel (a carousel
   callout with an empty embed to fill, see [[Callouts]]), table, **callout** (the 13 types: it writes the head
   `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
@@ -271,6 +274,8 @@ and **⋯** (**More buttons**).
   (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
   not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
   you keep in the row only the ones you use.
+
+![[editor-toolbar-narrow.webp]]
 
 Every menu row and every tooltip shows what you can type for the same thing and the key bound to it now.
 The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has no key until you give it one

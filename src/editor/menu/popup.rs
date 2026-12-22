@@ -310,8 +310,8 @@ fn stated(ui: &mut Ui, button: egui::Button, why: Option<String>, preview: Optio
 }
 
 /// A row of the list of `item`: its name, what is typed and the key.
-fn item_button(env: &Env, name: impl Into<egui::RichText>, item: &Item) -> egui::Button<'static> {
-    egui::Button::new(note_entries::row(name, &item.syntax, &hint(env, item.action)))
+fn item_button(ui: &Ui, env: &Env, name: impl Into<egui::RichText>, item: &Item) -> egui::Button<'static> {
+    egui::Button::new(note_entries::row(ui, name, &item.syntax, &hint(env, item.action)))
 }
 
 /// One entry that changes the text: off with its reason, with what is typed for it and the key bound to it now.
@@ -321,8 +321,8 @@ fn entry(ui: &mut Ui, at: &Target, env: &Env, e: Entry, label: String, out: &mut
         _ => None,
     };
     let button = match &item {
-        Some(item) => item_button(env, label, item),
-        None => egui::Button::new(note_entries::row(label, &context_syntax(&at.text, at.sel.start, e), "")),
+        Some(item) => item_button(ui, env, label, item),
+        None => egui::Button::new(note_entries::row(ui, label, &context_syntax(&at.text, at.sel.start, e), "")),
     };
     if stated(ui, button, off(e, &at.text, at.sel.clone()).map(reason), Some(e)) {
         *out = Some(What::Entry(e));
@@ -333,7 +333,7 @@ fn entry(ui: &mut Ui, at: &Target, env: &Env, e: Entry, label: String, out: &mut
 fn ask(ui: &mut Ui, at: &Target, env: &Env, (what, item, cell_off): (What, Item, bool), out: &mut Option<What>) {
     let (a, b) = (super::Place::of(&at.text, at.sel.start), super::Place::of(&at.text, at.sel.end));
     let why = a.closed().or_else(|| b.closed()).or_else(|| (cell_off && (a.table || b.table)).then_some(Why::TableCell)).map(reason);
-    if stated(ui, item_button(env, item.name.clone(), &item), why, None) {
+    if stated(ui, item_button(ui, env, item.name.clone(), &item), why, None) {
         *out = Some(what);
     }
 }
@@ -372,8 +372,8 @@ fn context_syntax(text: &str, at: usize, e: Entry) -> String {
 }
 
 /// The button that opens a list below the menu, with what is typed for what the list holds and the key that opens it.
-fn list(env: &Env, item: &Item) -> egui::Atoms<'static> {
-    note_entries::row(item.name.clone(), &item.syntax, &hint(env, item.action))
+fn list(ui: &Ui, env: &Env, item: &Item) -> egui::Atoms<'static> {
+    note_entries::row(ui, item.name.clone(), &item.syntax, &hint(env, item.action))
 }
 
 fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
@@ -448,14 +448,14 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
             entry(ui, at, env, Entry::Cmd(*c), note_entries::of(*c).name, out);
         }
     };
-    ui.menu_button(list(env, &note_entries::headings()), |ui| headings(ui, at, out));
+    ui.menu_button(list(ui, env, &note_entries::headings()), |ui| headings(ui, at, out));
     ui.menu_button(tr("menu-list"), |ui| cmds(ui, &super::LISTS, out));
     cmds(ui, &[Cmd::Quote], out);
     ui.separator();
     for item in note_entries::inserts() {
         match item.what {
             note_entries::What::Cmd(Cmd::Callout(_)) => {
-                ui.menu_button(list(env, &item), |ui| {
+                ui.menu_button(list(ui, env, &item), |ui| {
                     for kind in crate::callout::Kind::BUILTIN {
                         entry(ui, at, env, Entry::Cmd(Cmd::Callout(kind)), note_entries::of(Cmd::Callout(kind)).name, out);
                     }
@@ -518,7 +518,7 @@ fn headings(ui: &mut Ui, at: &Target, out: &mut Option<What>) {
             None => String::new(),
         };
         let why = off(e, &at.text, at.sel.clone()).filter(|w| *w != Why::Nothing).map(reason);
-        let response = ui.add_enabled(why.is_none(), egui::Button::new(note_entries::row(text, &note_entries::of(Cmd::Heading(level)).syntax, &note)));
+        let response = ui.add_enabled(why.is_none(), egui::Button::new(note_entries::row(ui, text, &note_entries::of(Cmd::Heading(level)).syntax, &note)));
         seen(ui, &response, Some(e));
         if response.clicked() {
             *out = Some(What::Entry(e));
