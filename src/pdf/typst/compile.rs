@@ -64,18 +64,50 @@ pub trait Engine: Send {
     fn compile(self: Box<Self>, input: &Input<'_>, cancel: &Cancel) -> Result<Compiled, Vec<String>>;
 }
 
-/// An engine on its way to the worker that compiles: the options of an export are cloned and the compile is made once, so the first to [`Slot::take`] it gets it.
+/// An engine on its way to the worker that compiles: the options of an export are cloned and each engine compiles once, so the first to [`Slot::take`] it gets it. A reading that
+/// is made again (DATA-040) asks for [`Slot::ready`] at the start of each try.
 #[derive(Clone)]
-pub struct Slot(Arc<Mutex<Option<Box<dyn Engine>>>>);
+pub struct Slot(Arc<Mutex<Held>>);
+
+struct Held {
+    engine: Option<Box<dyn Engine>>,
+    /// how the engine of a further try is made; none: there is only the one
+    again: Option<Make>,
+}
+
+type Make = Box<dyn FnMut() -> Result<Box<dyn Engine>, String> + Send>;
 
 impl Slot {
+    /// The one engine, for one compile (a benchmark or a test; the exports use [`Slot::renewed`]).
+    #[cfg(any(test, feature = "bench"))]
     pub fn new(engine: impl Engine + 'static) -> Slot {
-        Slot(Arc::new(Mutex::new(Some(Box::new(engine)))))
+        Slot(Arc::new(Mutex::new(Held { engine: Some(Box::new(engine)), again: None })))
+    }
+
+    /// `first`, and `again` for the engine of each further try of the export.
+    pub fn renewed<E: Engine + 'static>(first: E, mut again: impl FnMut() -> Result<E, String> + Send + 'static) -> Slot {
+        let again: Make = Box::new(move || again().map(|e| Box::new(e) as Box<dyn Engine>));
+        Slot(Arc::new(Mutex::new(Held { engine: Some(Box::new(first)), again: Some(again) })))
+    }
+
+    /// An engine for the next compile: a new one when the last was taken. `Err` says why none could be made.
+    pub fn ready(&self) -> Result<(), String> {
+        let mut held = self.held();
+        if held.engine.is_none() {
+            if let Some(make) = held.again.as_mut() {
+                held.engine = Some(make()?);
+            }
+        }
+        Ok(())
     }
 
     /// The engine, once; none when it was taken.
     pub fn take(&self) -> Option<Box<dyn Engine>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        self.held().engine.take()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

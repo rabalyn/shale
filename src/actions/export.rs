@@ -136,6 +136,10 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     // (a folder through the LaTeX engine is no step of the folder export's flow)
     let flow = (!note && engine != Engine::Latex).then(crate::pdf::book_export::folder_flow);
     let (bytes, warnings) = ctx.one_state(&root, || {
+        // each try compiles with a ticket of its own (DATA-040, #1593)
+        if let Some(slot) = &slot {
+            slot.ready().map_err(|e| Failure::failed(format!("the Typst add-on could not be started: {e}")))?;
+        }
         if engine == Engine::Latex {
             let text = if note { Some(read_note(&from)?) } else { None };
             let made = export_tex::export(ctx, &root, &rel, text.as_deref(), web_images, template)?;
@@ -493,6 +497,27 @@ mod tests {
         let data = d.join("engine-data");
         e.typst_engine = Some(std::sync::Arc::new(move || Ok(crate::pdf::typst::test_engine::slot(&data))));
         e
+    }
+
+    // spec: DATA-040, CLI-037, EXT-221
+    #[test]
+    fn data_040_a_typst_export_of_the_command_line_compiles_again_after_a_holder() {
+        let d = vault("cli-typst-one-state");
+        std::fs::write(d.join("v/Plain.md"), "# Plain\n").unwrap();
+        for (source, out) in [("Sub/C.md", "note.pdf"), ("Sub", "folder.pdf")] {
+            // (a file the export does not need: the holder ends the first try only when it is proven, so the engine was used)
+            let reads = crate::one_state::holder_in_the_middle(&d.join("v"), "Plain.md");
+            let file = format!("../{out}");
+            let mut env = at(&d);
+            let (slot, runs) = crate::pdf::typst::test_engine::recorded(&d.join("engine-data"));
+            env.typst_engine = Some(std::sync::Arc::new(move || Ok(slot.clone())));
+            let (code, _, err) = cli(&["export", "pdf", source, "-o", &file, "--engine", "typst"], env);
+            assert_eq!((code, reads.load(std::sync::atomic::Ordering::SeqCst)), (0, 2), "{source}: {err}");
+            // the file is what the second compile made
+            let runs = runs.lock().unwrap();
+            assert_eq!(runs.len(), 2, "{source}");
+            assert_eq!(std::fs::read(d.join(out)).unwrap(), runs[1].1, "{source}");
+        }
     }
 
     // spec: CLI-037, TYP-005, BOOK-028

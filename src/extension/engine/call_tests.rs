@@ -1,6 +1,6 @@
 //! The one call of the compile service against the add-ons the host knows (EXT-221, EXT-227): with no engine to use nothing is started and nothing is left behind.
 
-use super::call::{check_job, latex_source, ticket, today_option};
+use super::call::{check_job, latex_source, ticket_source, today_option};
 use super::run::EngineError;
 use crate::extension::app::testkit::{strings, with_manifest, with_settings};
 use crate::extension::engine::catalog::Missing;
@@ -9,6 +9,11 @@ use shale_source_protocol::{EngineAccepts, LatexOptions};
 const ENGINE: &str = "\n[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }\n";
 
 const LATEX_ENGINE: &str = "programs = true\n\n[[engines]]\nid = \"latex\"\nname = \"LaTeX\"\noutput = \"pdf\"\naccepts = \"latex\"\nlimits = { wall_seconds = 600, max_pages = 2000, max_bytes = 536870912 }\n";
+
+/// One ticket of the engine that does `accepts`, as an export makes it.
+fn ticket(addons: &crate::extension::app::AddonsApp, enabled: &[String], accepts: &EngineAccepts) -> Result<super::call::Ticket, EngineError> {
+    ticket_source(addons, enabled, accepts).and_then(|source| source.ticket())
+}
 
 // spec: EXT-227
 #[test]
