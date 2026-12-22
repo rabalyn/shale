@@ -1231,3 +1231,60 @@ fn perf_076_a_note_without_fence_or_angle_bracket_has_no_fenced_line_and_no_wrap
     assert_eq!(fenced.iter().filter(|f| **f).count(), 10 * 6);
     assert_eq!(align_blocks(&mixed).len(), 10);
 }
+
+// spec: LINK-085
+#[test]
+fn link_085_a_backslash_before_the_bar_is_no_part_of_the_target_or_the_heading() {
+    let t = "| [[Plan\\|the plan]] | [[Plan#Head\\|x]] ![[a.png\\|300]] ![[b.png\\|words\\|200]] [[ Plan \\|y]] |";
+    let l = find_links(t);
+    assert_eq!(l.iter().map(|l| l.target.as_str()).collect::<Vec<_>>(), ["Plan", "Plan", "a.png", "b.png", "Plan"]);
+    assert_eq!(l.iter().map(|l| &t[l.target_range.clone()]).collect::<Vec<_>>(), ["Plan", "Plan", "a.png", "b.png", "Plan"]);
+    assert_eq!(l[1].heading.as_deref(), Some("Head"));
+    assert_eq!(l[0].alias.as_deref(), Some("the plan"));
+    assert_eq!(l[2].embed_width(), Some(300.0));
+    assert_eq!(l[3].embed_width(), Some(200.0));
+    assert_eq!(crate::caption::text(&l[3]), "words");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_a_link_given_words_in_a_table_row_gets_an_escaped_bar() {
+    let t = "| a |\r\n|---|\r\n| [[Plan]] |\r\n\r\n> | a | b |\r\n> | - | - |\r\n> | [[Plan]] | x |\r\n\r\n[[Plan]]\r\n";
+    let want = "| a |\r\n|---|\r\n| [[New\\|Plan]] |\r\n\r\n> | a | b |\r\n> | - | - |\r\n> | [[New\\|Plan]] | x |\r\n\r\n[[New|Plan]]\r\n";
+    assert_eq!(relink_to(t, "Plan", "New").as_deref(), Some(want));
+}
+
+// spec: LINK-085, ADDON-033
+#[test]
+fn link_085_a_move_that_adds_the_name_to_a_link_in_a_table_row_escapes_the_bar() {
+    let shown = |t: &str| {
+        let l = find_links(t).remove(0);
+        let (range, new) = replace_target_showing(t, &l, "h", "old.png");
+        format!("{}{new}{}", &t[..range.start], &t[range.end..])
+    };
+    assert_eq!(shown("a | b\n--|--\n[[old.png]] | x"), "a | b\n--|--\n[[h\\|old.png]] | x");
+    assert_eq!(shown("| ![[old.png\\|300]] |"), "| ![[h\\|old.png\\|300]] |");
+    assert_eq!(shown("![[old.png|300]]"), "![[h|old.png|300]]");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_a_row_of_a_table_is_told_from_other_lines() {
+    let t = "a | b\n:-|-:\n1 | [[x]]\n\n[[a|b]] no table\n\n| head |\n|------|\n";
+    let row = |needle: &str| in_table_row(t, t.find(needle).unwrap());
+    assert!(row("a | b") && row("1 |") && row("| head"));
+    assert!(!row("[[a|b]]"));
+    assert_eq!(fit_to_row(t, t.find("1 |").unwrap(), "![[p|w\\|300]]"), "![[p\\|w\\|300]]");
+    assert_eq!(fit_to_row(t, t.find("[[a").unwrap(), "[[p|w]]"), "[[p|w]]");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_every_part_that_takes_a_link_apart_reads_the_escaped_bar() {
+    let value = "[[Folder/Plan\\|the plan]]";
+    assert_eq!(crate::bibliography::resolve::target_of("[[refs.bib\\|x]]"), "refs.bib");
+    assert_eq!(crate::contacts::matching::parse_link(value), Some(("Folder/Plan".to_string(), "the plan".to_string())));
+    assert_eq!(crate::chat::composer::markdown::link_target("Plan\\|x"), "Plan");
+    assert_eq!(crate::search_all::deps::link_key("Folder/Plan\\|x"), "plan");
+    assert_eq!(crate::query_block::base_embed("![[a.base#View\\|300]]"), Some(("a.base".to_string(), Some("View".to_string()))));
+}

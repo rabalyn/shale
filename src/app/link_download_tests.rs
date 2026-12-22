@@ -587,10 +587,26 @@ fn ext_441_after_a_cancel_nothing_is_written() {
     assert!(w.variants().is_empty(), "a cancelled download asks for no file");
 }
 
+// spec: EXT-441, LINK-085
+#[test]
+fn ext_441_a_picture_with_a_bar_in_its_title_picked_in_a_table_row_becomes_its_embed_there() {
+    let mut w = W::new("dl-row", "duc").consent();
+    let row = "| a |\n|---|\n| ";
+    w.app.notes.get_mut(Path::new("A.md")).unwrap().text = row.into();
+    w.hl.frames(&mut w.app, 2);
+    w.cursor_at_end();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Left|Right.jpg");
+    w.list("Left");
+    w.pick_download();
+    w.finished();
+    assert_eq!(w.text(), format!("{row}{}", embed_of(&w.vault, &w.saved()[0])));
+}
+
 // spec: EXT-441
 #[test]
 fn ext_441_a_cancel_after_the_picture_arrived_and_before_it_is_saved_writes_nothing() {
-    let mut w = W::new("dl-cancel-late", "dsw").consent();
+    let mut w = W::new("dl-cancel-late", "dua").consent();
     w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
     w.hit("Photo.jpg");
     w.list("Photo.jpg");
@@ -608,7 +624,7 @@ fn ext_441_a_cancel_after_the_picture_arrived_and_before_it_is_saved_writes_noth
 // spec: EXT-441
 #[test]
 fn ext_441_a_picture_that_arrives_for_another_vault_than_the_open_one_is_written_in_neither() {
-    let mut w = W::new("dl-vault-late", "dsx").consent();
+    let mut w = W::new("dl-vault-late", "dub").consent();
     let second = test_dir::TestDir::new("link-download-late-vault");
     let text = W::placeholder("Photo.jpg");
     std::fs::write(second.join("A.md"), &text).unwrap();

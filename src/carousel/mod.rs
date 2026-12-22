@@ -88,7 +88,7 @@ fn parts(l: &LinkSpan, source: &str) -> (Option<String>, Option<f32>, String) {
         };
         Some(words.trim().to_string()).filter(|w| !w.is_empty())
     });
-    let name = source.trim_start_matches("![[").split(['|', ']']).next().unwrap_or("");
+    let name = markdown::wiki_split(source.trim_start_matches("![[")).0.split(']').next().unwrap_or("");
     let bare = match width {
         Some(w) => format!("![[{name}|{}]]", w as u32),
         None => format!("![[{name}]]"),

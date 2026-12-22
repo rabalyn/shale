@@ -112,7 +112,7 @@ fn cover_target(text: &str) -> String {
     if t.starts_with("http://") || t.starts_with("https://") {
         return t.to_string();
     }
-    t.split(['|', '#']).next().unwrap_or("").trim().to_string()
+    crate::markdown::wiki_split(t).0.split('#').next().unwrap_or("").trim().to_string()
 }
 
 /// The cover of the card of a note: the plan's image property, a picture of the vault or an address.

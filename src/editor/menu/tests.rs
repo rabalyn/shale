@@ -242,3 +242,16 @@ fn edit_323_a_block_goes_behind_a_quote_callout_or_list_item_and_no_word_leaves_
         }
     }
 }
+
+// spec: LINK-085, EDIT-324
+#[test]
+fn link_085_the_caption_entry_in_a_table_row_writes_escaped_bars() {
+    let row = |cell: &str| format!("| a |\n|---|\n| {cell} |\n");
+    for (before, after) in [("![[a.png]]", "![[a.png\\|]]"), ("![[a.png\\|300]]", "![[a.png\\|\\|300]]")] {
+        let text = row(before);
+        let out = apply(Entry::Caption, &text, text.find("a.png").unwrap()..text.find("a.png").unwrap()).unwrap();
+        assert_eq!(out.0, row(after));
+        // the cursor stands where the words go, between the bars
+        assert!(out.0[..out.1.start].ends_with("a.png\\|"), "{:?}", &out.0[..out.1.start]);
+    }
+}

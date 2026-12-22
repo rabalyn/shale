@@ -234,6 +234,7 @@ impl LinkAssist {
             }
         };
         let before = text.clone();
+        let link = markdown::fit_to_row(text, place.range.start, &link).into_owned();
         text.replace_range(place.range.clone(), &link);
         let end = markdown::byte_to_char(text, place.range.start + link.len());
         // what has to be made is made after the link is written, as with a pick in the typed list

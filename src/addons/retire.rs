@@ -294,7 +294,8 @@ fn drop_file_links(line: &str, names: &BTreeSet<String>) -> String {
         let after = &rest[at + 2..];
         let Some(end) = after.find("]]") else { break };
         let target = &after[..end];
-        let (path, alias) = target.split_once('|').map_or((target, None), |(p, a)| (p, Some(a.trim())));
+        let (path, alias) = crate::markdown::wiki_split(target);
+        let alias = alias.map(str::trim);
         if (path.contains("/data/") && path.contains(" files/")) || path.contains("shared/data/") || alias.is_some_and(|a| names.contains(a)) {
             let from = if rest[..at].ends_with('!') { at - 1 } else { at };
             out.push_str(&rest[..from]);

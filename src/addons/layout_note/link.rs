@@ -89,7 +89,7 @@ pub fn unlink(text: &str, folders: &[String]) -> String {
         let after = &rest[at + 2..];
         let Some(end) = after.find("]]") else { break };
         let inner = &after[..end];
-        let (target, label) = inner.split_once('|').map_or((inner, None), |(t, l)| (t, Some(l)));
+        let (target, label) = crate::markdown::wiki_split(inner);
         let path = target.split('#').next().unwrap_or("").trim();
         let embed = rest[..at].ends_with('!');
         if !embed && !path.contains("/data/") && folders.iter().any(|f| path.strip_prefix(f.as_str()).is_some_and(|r| r.starts_with('/'))) {
