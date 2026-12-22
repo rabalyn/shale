@@ -447,3 +447,19 @@ fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of
     assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
     assert_eq!(unbrokered_exit(7, ""), 7);
 }
+
+// spec: SEC-103
+#[test]
+fn sec_103_the_socket_path_is_percent_encoded_and_decodes_to_itself() {
+    let tail = r"\AppData\Local\Temp\shale-broker-user\12-0\e1\broker.sock";
+    let encoded = "AppData/Local/Temp/shale-broker-user/12-0/e1/broker.sock";
+    for (name, as_url) in [("RUNNER~1", "RUNNER~1"), ("Jane Doe", "Jane%20Doe"), ("Jürgen", "J%C3%BCrgen"), ("o'Brien \"x\"", "o%27Brien%20%22x%22"), ("100%", "100%25"), ("a&b#c?d", "a%26b%23c%3Fd"), ("x:y", "x%3Ay")] {
+        let socket = format!(r"C:\Users\{name}{tail}");
+        // curl: `\?` encoded too. git: it and the drive as they are, what follows the drive's `:` encoded
+        assert_eq!(url_path_of(&socket, true, true), format!("/%5C%3F/C:/Users/{as_url}/{encoded}"), "{name}");
+        assert_eq!(url_path_of(&socket, false, true), format!(r"/\?/C:/Users/{as_url}/{encoded}"), "{name}");
+        for url in [true, false] {
+            assert_eq!(url_path_of(&format!("/home/{name}/s.sock"), url, false), format!("/home/{as_url}/s.sock"), "{name}");
+        }
+    }
+}

@@ -154,10 +154,21 @@ fn shell_plain(path: &Path) -> bool {
 
 /// The ssh command of a run that goes through the broker (SEC-076, ADR-0065 5.10): `base` (the ssh command that would have been used)
 /// with `ProxyCommand` set to `<shale> --relay <socket> %h %p`, which runs inside the sandbox and talks only to the broker's socket, and
-/// no `ProxyJump` of the person's configuration. ssh still checks the host key against the real name (`%h`). `None` when `exe` or `socket`
+/// no `ProxyJump` of the person's configuration. ssh still checks the host key against the real name (`%h`). A socket path with anything
+/// but plain characters is in double quotes (SEC-103), so that the shell ssh starts takes it as one word. `None` when `exe` or `socket`
 /// cannot be written into a command line safely.
 pub fn relay_ssh_command(base: &str, exe: &Path, socket: &Path) -> Option<String> {
-    (shell_plain(exe) && shell_plain(socket)).then(|| format!("{base} -o ProxyJump=none -o 'ProxyCommand=\"{}\" --relay {} %h %p'", exe.display(), socket.display()))
+    (shell_plain(exe) && shell_plain(socket)).then(|| format!("{base} -o ProxyJump=none -o 'ProxyCommand=\"{}\" --relay {} %h %p'", exe.display(), shell_word(socket)))
+}
+
+/// `path`, which is [`shell_plain`], as one word of a shell command line: bare when nothing in it means anything to a shell.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-')) {
+        text
+    } else {
+        format!("\"{text}\"")
+    }
 }
 
 /// The arguments of `-c http.proxy=…` that send git over http through the broker's socket (SEC-071).
