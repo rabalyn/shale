@@ -74,6 +74,37 @@ fn app_of(id: &str, data: &Path) -> AddonsApp {
     })
 }
 
+/// An add-on that runs with one account of a server.
+struct Started {
+    app: AddonsApp,
+    account: String,
+    /// the settings of the add-ons, with the account
+    addons: Map<String, Value>,
+    enabled: Vec<String>,
+}
+
+/// Starts the add-on `id` in the vault `vault`, with one account of the server at `url` whose key is `secret`.
+fn started(id: &str, data: &Path, vault: &Path, url: &str, field: &str, secret: &str, values: &[(&str, bool)]) -> Started {
+    let mut app = app_of(id, data);
+    let schema = app.manifest(id).and_then(|m| m.account_schema).expect("the manifest has an account schema");
+    let mut account = Account::new(&schema);
+    account.name = "Env".to_string();
+    account.url = url.to_string();
+    for (key, value) in values {
+        account.values.insert((*key).to_string(), json!(value));
+    }
+    let account_id = account.id.clone();
+    let mut addons = Map::new();
+    model::upsert(&mut addons, id, account);
+    assert!(crate::secrets::set_addon_secret(id, &account_id, field, secret), "the secret is kept");
+    let enabled = vec![id.to_string()];
+    app.bind_vault(Some(vault), "addons");
+    app.tick(&enabled);
+    app.start(id, &enabled, &waker()).expect("the helper starts");
+    app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
+    Started { app, account: account_id, addons, enabled }
+}
+
 /// A row of the list after `[[`.
 #[derive(Debug)]
 struct Row {
@@ -111,25 +142,9 @@ impl Rig {
         let dir = TestDir::new(&format!("link-env-{id}"));
         let (data, vault) = (dir.join("data"), dir.join("vault"));
         std::fs::create_dir_all(&vault).expect("the vault folder");
-        let mut app = app_of(id, &data);
-        let schema = app.manifest(id).and_then(|m| m.account_schema).expect("the manifest has an account schema");
-        let mut account = Account::new(&schema);
-        account.name = "Env".to_string();
-        account.url = url.to_string();
-        for (key, value) in values {
-            account.values.insert((*key).to_string(), json!(value));
-        }
-        let account_id = account.id.clone();
-        let mut addons = Map::new();
-        model::upsert(&mut addons, id, account);
-        assert!(crate::secrets::set_addon_secret(id, &account_id, field, secret), "the secret is kept");
-        let enabled = vec![id.to_string()];
-        app.bind_vault(Some(&vault), "addons");
-        app.tick(&enabled);
-        app.start(id, &enabled, &waker()).expect("the helper starts");
-        app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
+        let Started { mut app, account, addons, enabled } = started(id, &data, &vault, url, field, secret, values);
         app.follow_link_searches(&addons, &[], &enabled, || {});
-        Rig { app, link: Arc::new(AddonLink::new(id)), id, account: account_id, addons, enabled, vault, data, _dir: dir }
+        Rig { app, link: Arc::new(AddonLink::new(id)), id, account, addons, enabled, vault, data, _dir: dir }
     }
 
     fn pump(&mut self) {

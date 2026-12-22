@@ -1,6 +1,8 @@
 //! The real helper `shale-source-immich` against the real Immich 4.0 of `tests/immich-env/` (IMM-001 to IMM-010, EXT-449 to EXT-452). The
 //! pictures are the files of `tests/immich-env/fixtures/`, uploaded by `seed_immich.py`.
 
+mod note;
+
 use super::proxy::{Length, Proxy};
 use super::{field, server, tokens, turn, Rig, Row};
 use crate::extension::link_fetch::{Failed, ServerWhy};
