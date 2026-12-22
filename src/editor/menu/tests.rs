@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::callout::Kind;
+use crate::markdown::Align;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn every_entry() -> Vec<Entry> {
@@ -81,10 +82,12 @@ fn edit_323_no_entry_splits_a_character_or_a_line_end_or_loses_text_at_any_place
         }
     }
     for entry in every_entry() {
-        // colours that are taken off need a colour first
-        let off_only = matches!(entry, Entry::Cmd(Cmd::HighlightColour(None) | Cmd::FontColour(None)));
+        // colours and alignment that are taken off need them first
+        let off_only = matches!(entry, Entry::Cmd(Cmd::HighlightColour(None) | Cmd::FontColour(None) | Cmd::Align(Align::Left)));
         assert!(off_only || done.contains(&format!("{entry:?}")), "{entry:?} was never on");
     }
+    let (centred, sel) = apply(Entry::Cmd(Cmd::Align(Align::Center)), "a line\n", 2..2).unwrap();
+    assert_eq!(apply(Entry::Cmd(Cmd::Align(Align::Left)), &centred, sel).unwrap().0, "a line\n");
 }
 
 /// An entry that puts its marks into a word, so that the word is no longer found as it was.
