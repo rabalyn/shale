@@ -182,7 +182,7 @@ pub fn set_open(ctx: &egui::Context, open: bool) {
 }
 
 fn card_id() -> egui::Id {
-    egui::Id::new("link-preview-card")
+    egui::Id::unique("link-preview-card")
 }
 
 /// Whether the card of the address `url` is open (as of the last frame): the tooltip of its link gives way to it.

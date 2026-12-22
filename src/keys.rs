@@ -594,7 +594,7 @@ pub const RIBBON_SLOTS: [Action; 10] =
 pub struct LinkKey(Vec<Binding>);
 
 fn link_key(ctx: &eframe::egui::Context, a: Action) -> LinkKey {
-    ctx.data(|d| d.get_temp::<LinkKey>(eframe::egui::Id::new(("key-of-a-link-list", a.def().id)))).unwrap_or_else(|| LinkKey(Keymap::from_overrides(&Default::default()).bindings(a)))
+    ctx.data(|d| d.get_temp::<LinkKey>(eframe::egui::Id::unique(("key-of-a-link-list", a.def().id)))).unwrap_or_else(|| LinkKey(Keymap::from_overrides(&Default::default()).bindings(a)))
 }
 
 /// The key that turns a pick between link and download ([`Action::LinkDownload`]).
@@ -827,7 +827,7 @@ impl Keymap {
     pub fn publish_link_switch(&self, ctx: &eframe::egui::Context) {
         for a in [Action::LinkDownload, Action::LinkSize, Action::LinkLocation] {
             let keys = LinkKey(self.bindings(a));
-            ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(("key-of-a-link-list", a.def().id)), keys));
+            ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::unique(("key-of-a-link-list", a.def().id)), keys));
         }
     }
 

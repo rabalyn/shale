@@ -722,6 +722,8 @@ fn ext_441_a_note_changed_on_disk_by_another_program_keeps_that_text_and_the_pic
         assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), theirs, "{addon}");
         assert_eq!(w.saved().len(), 1, "{addon}");
         assert!(w.told("a.jpg"), "{addon}: {:?}", w.app.toasts);
+        let in_copy = crate::i18n::tr("link-download-in-copy");
+        assert_eq!(w.app.toasts.iter().any(|(t, _)| t.contains("a.jpg") && t.contains(&in_copy)), open, "{addon}: {:?}", w.app.toasts);
         if open {
             // (the person's text with the embed is in a copy of the note, next to the other program's)
             let embed = embed_of(&w.vault, &w.saved()[0]);
@@ -815,19 +817,22 @@ fn ext_452_a_truncated_original_gives_way_to_the_whole_picture_of_the_server() {
     assert!(image::open(&w.saved()[0]).is_ok());
 }
 
-/// What happens today with *original, location kept*: nothing of the file is checked, so a picture that the source holds or sends cut off (with a
-/// handle that fits the bytes) is saved as it came. The message only says that the size and the location are unknown.
+/// With *original, location kept* the file is kept as it came also when it is cut off, and the message says that it may be incomplete. A
+/// whole picture gets no such word.
 // spec: EXT-452
 #[test]
-fn ext_452_a_truncated_original_that_is_kept_as_it_came_is_saved_with_its_size_unknown() {
-    let mut w = W::new("dl-cut-kept", "dsq").consent().setting("original", "keep");
+fn ext_452_a_truncated_original_that_is_kept_as_it_came_is_saved_and_said_to_be_maybe_incomplete() {
     let whole = noise_jpeg();
-    let cut = &whole[..whole.len() / 2];
-    w.files(&[("a.jpg", cut)]);
-    w.download("Photo.jpg");
-    w.finished();
-    assert_eq!(std::fs::read(&w.saved()[0]).unwrap(), cut);
-    assert!(w.told(&crate::i18n::tr("link-download-size-unknown")), "{:?}", w.app.toasts);
+    let cases = [("dl-cut-kept", "dsq", &whole[..whole.len() / 2], true), ("dl-whole-kept", "dsw", &whole[..], false)];
+    for (addon, letter, bytes, incomplete) in cases {
+        let mut w = W::new(addon, letter).consent().setting("original", "keep");
+        w.files(&[("a.jpg", bytes)]);
+        w.download("Photo.jpg");
+        w.finished();
+        assert_eq!(std::fs::read(&w.saved()[0]).unwrap(), bytes, "{addon}");
+        assert_eq!(w.told(&crate::i18n::tr("link-download-incomplete")), incomplete, "{addon}: {:?}", w.app.toasts);
+        assert_eq!(w.told(&crate::i18n::tr("link-download-size-unknown")), incomplete, "{addon}: {:?}", w.app.toasts);
+    }
 }
 
 /// One download that has arrived, and what it needs to be saved again in another vault.
@@ -968,6 +973,35 @@ fn ext_441_a_download_waits_while_the_files_are_in_use_and_is_saved_once_after()
     let saved = w.saved();
     assert_eq!(saved.len(), 1, "{saved:?}");
     assert_eq!(w.text(), format!("{BEFORE}{}", embed_of(&w.vault, &saved[0])));
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_picking_a_file_again_while_it_waits_for_the_files_is_refused() {
+    let mut w = W::new("dl-busy-again", "dsx").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    assert!(w.app.flush_all().is_ok());
+    let held = w.app.sync.tree.try_hold().expect("the files are free");
+    drop(gate);
+    wait_for("the answer to wait", || {
+        w.hl.frames(&mut w.app, 1);
+        !w.app.link_downloads.arrived.is_empty()
+    });
+    // (the same address under another name: `Photo.jpg` is painted in the note already)
+    w.download("Again.jpg");
+    assert!(w.told(&crate::i18n::tr("link-download-already")), "{:?}", w.app.toasts);
+    assert!(w.app.link_downloads.running.is_empty());
+    assert_eq!(w.app.link_downloads.arrived.len(), 1);
+    drop(held);
+    w.finished();
+    assert_eq!(w.variants().len(), 1, "fetched once");
+    let saved = w.saved();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(w.text().starts_with(&format!("{BEFORE}{}", embed_of(&w.vault, &saved[0]))), "{}", w.text());
 }
 
 // spec: EXT-441, SYNC-145

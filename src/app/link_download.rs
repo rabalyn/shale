@@ -54,6 +54,14 @@ fn consent_name(owner: &str) -> String {
     format!("link-consent-{owner}")
 }
 
+impl LinkDownloads {
+    /// Whether this file is on its way into this note: still fetched, or arrived and waiting for the lock on the vault's files.
+    fn has(&self, request: &Request, vault: &Path, note: &Path) -> bool {
+        let running = self.running.iter().map(|(r, _)| r);
+        running.chain(self.arrived.iter().map(|(r, _)| r)).any(|r| r.vault == vault && r.note == note && r.request.owner == request.owner && r.request.file.account == request.file.account && r.request.file.url == request.file.url)
+    }
+}
+
 /// The host of an address, for the question; the whole address when it has none.
 fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -99,6 +107,10 @@ fn saved_words(file: &str, fetched: &Fetched, reused: bool) -> String {
     if let Some(server) = server {
         words.push(' ');
         words.push_str(&server);
+    }
+    if fetched.made.incomplete {
+        words.push(' ');
+        words.push_str(&tr("link-download-incomplete"));
     }
     words
 }
@@ -174,6 +186,10 @@ impl ShaleApp {
             self.toast(tr("link-download-no-account"));
             return;
         };
+        if self.link_downloads.has(&request, &root, note) {
+            self.toast(tr("link-download-already"));
+            return;
+        }
         let link = link_for(&request.owner);
         let waker = ctx.clone();
         link.set_waker(Arc::new(move || waker.request_repaint()));
@@ -260,11 +276,14 @@ impl ShaleApp {
             replaced = t.matches(placeholder).count() == 1;
             replaced.then(|| t.replacen(placeholder, embed, 1))
         })?;
-        if replaced {
-            Ok(())
-        } else {
-            Err(not_linked)
+        if !replaced {
+            return Err(not_linked);
         }
+        // the save of an open note that another program changed keeps the edit in a copy, and the buffer takes the other version (DATA-003)
+        if self.notes.get(&r.note).is_some_and(|d| !d.text.contains(embed)) {
+            return Err(tr("link-download-in-copy"));
+        }
+        Ok(())
     }
 }
 

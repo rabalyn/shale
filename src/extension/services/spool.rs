@@ -177,6 +177,29 @@ mod tests {
         assert_eq!(s.take(&h, 100).unwrap(), b"abc", "the blob itself is still there after the refused handles");
     }
 
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_full_disk_at_any_write_step_leaves_no_partial_blob() {
+        use shale_fsio::fault::{self, Fault, Step};
+        // (a fault that never fires, to learn the steps)
+        let (s, _d) = spool("full-steps", 1 << 20);
+        let armed = fault::arm(Step::MoveRemove, usize::MAX, Fault::Error);
+        s.put(b"hello").unwrap();
+        let steps = fault::seen();
+        drop(armed);
+        assert!(steps.contains(&Step::Write) && steps.contains(&Step::Rename), "{steps:?}");
+        for (i, step) in steps.iter().enumerate() {
+            let (s, _d) = spool("full", 1 << 20);
+            let armed = fault::arm(*step, steps[..i].iter().filter(|s| *s == step).count(), Fault::NoSpace);
+            let result = s.put(b"hello");
+            drop(armed);
+            match result {
+                Ok(h) => assert_eq!(s.take(&h, 100).unwrap(), b"hello", "{step:?}"),
+                Err(_) => assert!(files_below(s.dir()).is_empty(), "{step:?}: a part of a blob is left"),
+            }
+        }
+    }
+
     // spec: EXT-110
     #[test]
     fn ext_110_a_range_of_a_blob_is_read_and_the_blob_stays_until_it_is_removed() {

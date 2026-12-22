@@ -195,6 +195,8 @@ pub struct Made {
     /// Width and height as shown (turned upright); `None` when a file saved as it came can't be measured.
     pub pixels: Option<(u32, u32)>,
     pub location: Told,
+    /// A file saved as it came whose kind Shale reads but whose content it can't read to the end: it may be cut off (EXT-452).
+    pub incomplete: bool,
 }
 
 /// Why nothing is saved. [`Display`](std::fmt::Display) gives the sentence to show.
@@ -315,7 +317,10 @@ pub fn remake(bytes: &[u8], source: Source, choice: Choice) -> Result<Made, Refu
 /// *Original, location kept*: the bytes as they came, with what can be told about them.
 fn unchanged(bytes: &[u8]) -> Made {
     let format = Format::of(bytes);
-    let meta = format.filter(|_| bytes.len() <= MAX_REMADE_PICTURE_BYTES).and_then(|f| inspect(f, bytes).ok());
+    let read = format.filter(|_| bytes.len() <= MAX_REMADE_PICTURE_BYTES).map(|f| inspect(f, bytes));
+    // (`Broken` is only said of a kind that is read: a HEIC, AVIF or TIFF is `CannotOpen`)
+    let incomplete = matches!(read, Some(Err(Refusal::Broken)));
+    let meta = read.and_then(Result::ok);
     let location = match (&meta, format) {
         // the XMP of a GIF is not read
         (Some(meta), Some(f)) if f != Format::Gif => match place::find(meta) {
@@ -326,7 +331,7 @@ fn unchanged(bytes: &[u8]) -> Made {
         _ => Told::Unknown,
     };
     let pixels = meta.map(|m| upright(m.width, m.height, tags::facts(&m.exif).orientation));
-    Made { bytes: bytes.to_vec(), extension: format.map(Format::extension), pixels, location }
+    Made { bytes: bytes.to_vec(), extension: format.map(Format::extension), pixels, location, incomplete }
 }
 
 fn upright(width: u32, height: u32, orientation: Option<u16>) -> (u32, u32) {
@@ -352,7 +357,7 @@ fn strip(bytes: &[u8], format: Format, meta: &Meta) -> Result<Made, Refusal> {
         return Err(Refusal::NotCertain);
     }
     let pixels = Some(upright(meta.width, meta.height, facts.orientation));
-    Ok(Made { bytes: out, extension: Some(format.extension()), pixels, location: Told::Removed })
+    Ok(Made { bytes: out, extension: Some(format.extension()), pixels, location: Told::Removed, incomplete: false })
 }
 
 /// *Reduced*: decoded, turned upright, scaled (never enlarged) and encoded anew.
@@ -379,7 +384,7 @@ fn reduce(bytes: &[u8], format: Format, meta: &Meta, side: u32, location: Locati
         (Location::Keep, false) => Told::Kept,
         (Location::Keep, true) => Told::NoneFound,
     };
-    Ok(Made { bytes: out, extension: Some(made_as.extension()), pixels: Some((img.width(), img.height())), location: told })
+    Ok(Made { bytes: out, extension: Some(made_as.extension()), pixels: Some((img.width(), img.height())), location: told, incomplete: false })
 }
 
 fn decode_upright(bytes: &[u8], orientation: Option<u16>, side: u32) -> Result<DynamicImage, Refusal> {
