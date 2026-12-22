@@ -244,3 +244,18 @@ fn data_040_a_push_of_the_command_line_and_of_the_window_reads_again_after_a_hol
     crate::ui_test_support::poll_until("the push of the window", || made.lock().unwrap().first().is_some_and(|seen| seen.contents.lock().unwrap().len() == 2));
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+// spec: DATA-040, SYNC-200
+#[test]
+fn data_040_a_push_is_refused_while_a_pull_is_not_finished_and_sends_nothing() {
+    let w = world("pendingpull", Script::default(), ENABLED);
+    store_password(&w, "pw-pending-pull");
+    std::fs::create_dir_all(w.vault.join(".git")).unwrap();
+    let note = w.vault.join(".git").join(crate::git::REBASE_NOTE);
+    std::fs::write(&note, "{}").unwrap();
+    let Err(Failure { message: refused, .. }) = run(&w, &[], &[ADDON]) else { panic!("the push is refused") };
+    assert!(refused.contains(&crate::i18n::tr("pull-pending")), "{refused}");
+    assert!(w.made.lock().unwrap().iter().all(|seen| seen.contents.lock().unwrap().is_empty()), "nothing was sent");
+    std::fs::remove_file(note).unwrap();
+    assert!(run(&w, &[], &[ADDON]).unwrap().text.contains("Sent 2 note(s)"));
+}

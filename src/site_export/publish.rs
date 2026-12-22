@@ -407,6 +407,8 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     if !settings.publish.enabled {
         return Err(Failure::Error("Publishing is off for this vault (Settings → Publishing).".into()));
     }
+    // before anything is written, the vault's ID included (DATA-040)
+    one_state::refuse_pending_put_back(req.vault)?;
     let (url, branch) = target(&settings.publish)?;
     refuse_the_sync_remote(git, req.vault, &url)?;
     let id = history::ensure_vault_id(req.vault)?;

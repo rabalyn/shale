@@ -1062,6 +1062,7 @@ new-note-kept-title = The note is not made yet
 new-note-kept-text = The vault's files are in use by a sync or a save, so “{ $name }” was not made. What you entered is kept: press Create again in a moment.
 new-note-kept-create = Create
 templates-tree-busy = Nothing was changed: the vault's files are in use by a sync or a save. Try again in a moment
+pull-pending = Nothing was sent or written: a pull of the sync did not finish, so some files of the vault may be missing. Sync once, then try again
 read-busy = Nothing was sent or written: the files of the vault are busy (a sync, a restore, a move or an import is changing them). Try again in a moment
 flush-busy = The open notes could not be saved, so nothing was done: the files of the vault are busy, try again in a moment
 flush-failed = “{ $name }” has changes that could not be saved, so nothing was done

@@ -62,7 +62,7 @@ impl Mark {
         let root = crate::known_vaults::canonical(root);
         let lock = TreeLock::for_vault(&root);
         let guard = lock.try_hold().ok_or_else(busy_words)?;
-        let changes = seen(&lock, guard)?;
+        let changes = seen(&root, &lock, guard)?;
         Ok(Mark { root, data_dir: None, lock, changes, files: 0 })
     }
 
@@ -105,16 +105,29 @@ impl Mark {
                 self.lock.hold_for_until(limit, stop).ok_or_else(stopped)?
             }
         };
-        seen(&self.lock, guard)
+        seen(&self.root, &self.lock, guard)
     }
 }
 
 /// What every reading does with the files in hand, at both ends: how often they may have changed so far.
-// Every start and end of a reading, and `Mark::now`, comes through here: the one place where a put-back of an interrupted pull that is still
-// pending (#1582) has to refuse the reading.
-fn seen(lock: &TreeLock, held: TreeGuard) -> Result<u64, String> {
+// Every start and end of a reading, and `Mark::now`, comes through here.
+fn seen(root: &Path, lock: &TreeLock, held: TreeGuard) -> Result<u64, String> {
     held.own_save();
+    refuse_pending_put_back(root)?;
     Ok(lock.changes())
+}
+
+/// Refuses while a pull of the sync has not finished: the files are as the pull left them, some may be missing, until a sync puts them right
+/// (SYNC-200). Only looks for the note in the git folder of the vault (a linked worktree has its own, which is where `git rev-parse --git-path`
+/// puts it): no git runs and nothing is written. A repository above the vault is not the vault's (the sync does not use it).
+pub fn refuse_pending_put_back(root: &Path) -> Result<(), String> {
+    let Some(git_dir) = crate::git::known::git_dir(root) else { return Ok(()) };
+    // a note that cannot be looked at counts as there
+    let there = |note: &str| !matches!(git_dir.join(note).try_exists(), Ok(false));
+    if there(crate::git::MERGE_NOTE) || there(crate::git::REBASE_NOTE) {
+        return Err(crate::i18n::tr("pull-pending"));
+    }
+    Ok(())
 }
 
 /// Run `read` until what it read is one state of the vault; an error of `read` counts only when the state held. `waiting` is told when the files are
@@ -218,6 +231,15 @@ mod tests {
         (got, reads)
     }
 
+    fn there_in(dir: &Path, side: Side) -> (Result<bool, String>, usize) {
+        let mut reads = 0;
+        let got = read::<_, String>(dir, side, &|| false, &|| {}, || {
+            reads += 1;
+            Ok(dir.join("A.md").exists())
+        });
+        (got, reads)
+    }
+
     // spec: DATA-040
     #[test]
     fn data_040_what_is_read_while_a_holder_replaces_files_is_read_again() {
@@ -296,5 +318,36 @@ mod tests {
         let root = crate::known_vaults::canonical(&d);
         let _sync = VaultLock::acquire(&data, &root, false, None).unwrap().unwrap();
         assert_eq!(there(&d, Side::Command(&data), false), (Err(busy_words()), 0));
+    }
+
+    // spec: DATA-040, SYNC-200
+    #[test]
+    fn data_040_a_pending_put_back_in_the_git_folder_of_a_linked_worktree_refuses_at_once() {
+        let d = vault("one-state-worktree");
+        let (main, linked) = (d.join("main"), d.join("linked"));
+        std::fs::create_dir_all(&main).unwrap();
+        // git itself, without Shale's sandbox: under it a git folder outside the vault cannot be reached
+        let env = crate::site_export::publish::publish_tests::hermetic(false).env;
+        let run = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).envs(env.iter().cloned()).output().unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        run(&main, &["init", "--quiet"]);
+        run(&main, &["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "--quiet", "--allow-empty", "-m", "start"]);
+        run(&main, &["worktree", "add", "--quiet", "-b", "other", "../linked"]);
+        std::fs::write(linked.join("A.md"), "a\n").unwrap();
+        for note in [crate::git::MERGE_NOTE, crate::git::REBASE_NOTE] {
+            // where git itself puts the note of a worktree
+            let path = linked.join(run(&linked, &["rev-parse", "--git-path", note]));
+            std::fs::write(&path, "{}").unwrap();
+            let (got, reads) = there_in(&linked, Side::Window);
+            assert_eq!((got, reads), (Err(crate::i18n::tr("pull-pending")), 0), "{note}");
+            assert_eq!(Mark::now(&linked).err(), Some(crate::i18n::tr("pull-pending")));
+            // the other worktree of the repository is not touched by it
+            assert_eq!(refuse_pending_put_back(&main), Ok(()));
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(there_in(&linked, Side::Window), (Ok(true), 1));
+        }
     }
 }

@@ -784,3 +784,18 @@ fn data_040_an_address_that_changes_while_the_site_is_worked_out_gets_nothing() 
     assert!(words.contains("publish settings changed"), "{words}");
     assert_eq!(st.remote_tip(), tip, "nothing was sent");
 }
+
+// spec: DATA-040, SYNC-200
+#[test]
+fn data_040_a_publish_is_refused_while_a_pull_is_not_finished_and_writes_nothing() {
+    let Some(st) = Stack::new("publish-pending-pull", false, &[("A.md", "a\n")]) else { return };
+    run(&st.git, &st.f.dir, &["init", "--quiet"]);
+    let note = st.f.dir.join(".git").join(crate::git::MERGE_NOTE);
+    std::fs::write(&note, "{}").unwrap();
+    assert_eq!(st.publish().unwrap_err().words(), crate::i18n::tr("pull-pending"));
+    assert_eq!(st.remote(&["for-each-ref"]), "", "nothing was sent");
+    assert_eq!(crate::git::history::vault_id(&st.f.dir), None, "nothing was written");
+    std::fs::remove_file(note).unwrap();
+    st.publish().unwrap();
+    assert_ne!(st.remote(&["for-each-ref"]), "");
+}
