@@ -29,10 +29,11 @@ pub(crate) use eligible::display_text;
 pub use eligible::LinkStyle;
 #[cfg(test)]
 pub(crate) use index::is_complete;
-pub(crate) use index::{build, file_in, flush, observe, record, reset, wants_build, Built};
+pub(crate) use index::{build, file_in, flush, observe, record, reset, set_written, wants_build, written, Built, Wrote};
 #[cfg(test)]
 pub(crate) use proof::hooks;
 pub use proof::{check_held, Held, Reuse, Sizes, Wanted};
+pub(crate) use proof::{prove_file, still, Stamp};
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

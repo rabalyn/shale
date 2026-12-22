@@ -69,7 +69,7 @@ fn imp_101_the_writer_reads_the_files_of_the_vault_before_it_takes_the_lock_and_
 fn data_013_a_name_that_another_program_takes_between_the_choice_and_the_write_is_not_taken_for_the_file() {
     let root = TestDir::new("layout-put-race");
     let dir = root.join("files");
-    let t = Target { root: &root, dir: &dir, rel_dir: "files", max_bytes: 100_000 };
+    let t = Target { root: &root, dir: &dir, rel_dir: "files", item: "item", max_bytes: 100_000 };
     let mut picks = 0;
     // the first choice is a free name, which another program takes before the write
     let got = put_picked(&t, b"the download", || {

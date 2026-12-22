@@ -88,6 +88,9 @@ inside a quote keeps its levels (see [[Notes and links]]), a signature starts wi
 `<number> <title> files` (named like the note) in `addons/Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
 pasted into the mail stands in the text where it was pasted, and is not listed below again; a file over the limit (25 MB by default)
 is not downloaded and the note links back to the ticket; a tiny signature logo that came before is not saved again.
+A file is not downloaded a second time while Shale knows that it wrote it for that attachment and the file still holds the
+same content. If you changed the file, yours stays as it is and the attachment is saved next to it under a new name (`…-2`);
+it is never overwritten.
 
 **Your own text is yours.** Everything below `## My notes`, other properties and your own tags are kept byte
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,

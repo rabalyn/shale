@@ -42,12 +42,27 @@ pub(super) struct Entry {
 #[derive(Serialize, Deserialize)]
 struct Row(String, u64, u64, String, u64);
 
+/// The file Shale wrote for an attachment of an add-on's note (EXT-415): its vault-relative path and what it held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Wrote {
+    pub rel: PathBuf,
+    pub size: u64,
+    pub hash: String,
+}
+
+/// One [`Wrote`] in the file: the attachment, path (with `/`), size, hash.
+#[derive(Serialize, Deserialize)]
+struct WroteRow(String, String, u64, String);
+
 #[derive(Serialize, Deserialize)]
 struct Disk {
     version: u32,
     /// the whole vault was read (a cancelled or unfinished build leaves it false)
     complete: bool,
     entries: Vec<Row>,
+    /// by attachment (absent in a file of before)
+    #[serde(default)]
+    written: Vec<WroteRow>,
 }
 
 /// The index of one vault.
@@ -59,6 +74,7 @@ pub(super) struct State {
     pending: bool,
     entries: HashMap<PathBuf, Entry>,
     by_hash: HashMap<String, Vec<PathBuf>>,
+    written: HashMap<String, Wrote>,
     dirty: bool,
     flushed: Option<Instant>,
     /// the files (and their modification times) the vault's last scan listed
@@ -101,9 +117,14 @@ impl State {
         for Row(path, size, mtime, hash, at) in disk.entries {
             let rel: PathBuf = path.split('/').collect();
             // a cache file that someone edited: a path that leaves the vault or a hash that is none is no entry
-            let plain = !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
-            if plain && is_hash(&hash) {
+            if is_plain(&rel) && is_hash(&hash) {
                 self.insert(rel, Entry { size, mtime, hash, at });
+            }
+        }
+        for WroteRow(attachment, path, size, hash) in disk.written {
+            let rel: PathBuf = path.split('/').collect();
+            if is_plain(&rel) && is_hash(&hash) {
+                self.written.insert(attachment, Wrote { rel, size, hash });
             }
         }
         self.complete = disk.complete;
@@ -112,13 +133,20 @@ impl State {
 
     /// The cache file's bytes; None while the index holds nothing (an empty index is not written).
     fn to_bytes(&self) -> Option<Vec<u8>> {
-        if self.entries.is_empty() {
+        if self.entries.is_empty() && self.written.is_empty() {
             return None;
         }
         let mut rows: Vec<Row> = self.entries.iter().map(|(p, e)| Row(crate::vault::rel_to_string(p), e.size, e.mtime, e.hash.clone(), e.at)).collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
-        serde_json::to_vec(&Disk { version: VERSION, complete: self.complete, entries: rows }).ok()
+        let mut written: Vec<WroteRow> = self.written.iter().map(|(a, w)| WroteRow(a.clone(), crate::vault::rel_to_string(&w.rel), w.size, w.hash.clone())).collect();
+        written.sort_by(|a, b| a.0.cmp(&b.0));
+        serde_json::to_vec(&Disk { version: VERSION, complete: self.complete, entries: rows, written }).ok()
     }
+}
+
+/// A path that stays in the vault.
+fn is_plain(rel: &Path) -> bool {
+    !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 fn is_hash(s: &str) -> bool {
@@ -233,6 +261,21 @@ pub(super) fn lookup(root: &Path, hash: &str, len: u64, reusable: &dyn Fn(&Path)
         }
     }
     None
+}
+
+/// What [`set_written`] recorded for `attachment`.
+pub(crate) fn written(root: &Path, attachment: &str) -> Option<Wrote> {
+    with(root, |s| s.written.get(attachment).cloned())
+}
+
+/// Record the file Shale wrote for `attachment` (EXT-415); it is in the cache file at the next [`flush`].
+pub(crate) fn set_written(root: &Path, attachment: String, wrote: Wrote) {
+    with(root, |s| {
+        if s.written.get(&attachment) != Some(&wrote) {
+            s.written.insert(attachment, wrote);
+            s.dirty = true;
+        }
+    });
 }
 
 /// The sizes of the files the index lists that `reusable` accepts: for a look that reads no file.
