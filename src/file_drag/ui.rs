@@ -7,7 +7,6 @@ use crate::app::{Action, ShaleApp, View};
 use crate::mail::compose_ui::{Compose, Field};
 use crate::panels::TreeDrag;
 use crate::theme;
-use crate::vault::rel_to_string;
 use eframe::egui::{self, CornerRadius, Key, Modifiers, Pos2, Rect, Stroke, Ui};
 use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
@@ -108,8 +107,8 @@ impl ShaleApp {
                 }
             }
         }
-        for rel in &decision.attach {
-            self.mail.attach_from_vault(&rel_to_string(rel));
+        if !decision.attach.is_empty() {
+            self.attach_vault_files(&decision.attach);
         }
     }
 
@@ -154,9 +153,7 @@ impl ShaleApp {
         let d = decide(vault, &[rel.to_path_buf()], Target::Mail, None);
         match d.hint {
             Some(hint) => self.toast(hint),
-            None => d.attach.iter().for_each(|a| {
-                self.mail.attach_from_vault(&rel_to_string(a));
-            }),
+            None => self.attach_vault_files(&d.attach),
         }
     }
 }

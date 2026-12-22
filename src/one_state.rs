@@ -130,6 +130,18 @@ pub fn refuse_pending_put_back(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// [`read`] for the window's own thread, which must not wait: `read` runs with the files in hand, so nothing replaces them meanwhile. `Err` when they are
+/// busy right now or a pull has not finished (DATA-041).
+pub fn at_once<T, E: From<String>>(root: &Path, read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let root = crate::known_vaults::canonical(root);
+    let lock = TreeLock::for_vault(&root);
+    let held = lock.try_hold().ok_or_else(busy_words)?;
+    // nothing is changed: no other reading has to start again for it
+    held.own_save();
+    refuse_pending_put_back(&root)?;
+    read()
+}
+
 /// Run `read` until what it read is one state of the vault; an error of `read` counts only when the state held. `waiting` is told when the files are
 /// busy. Whatever `read` writes outside the vault must be redone by a later run of it: nothing leaves the computer before this returns.
 pub fn read<T, E: From<String>>(root: &Path, side: Side, stop: &dyn Fn() -> bool, waiting: &dyn Fn(), mut read: impl FnMut() -> Result<T, E>) -> Result<T, E> {
