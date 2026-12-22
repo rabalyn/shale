@@ -6,7 +6,6 @@
 //! The same framing rules as [`crate::serve`]: a line that cannot be read is skipped; the host closing the connection ends the loop. A handler that
 //! panics answers its request with an error instead of leaving the host waiting.
 
-use crate::error::internal;
 use crate::hello::answer_host_hello;
 use crate::long;
 use serde_json::{json, Value};
