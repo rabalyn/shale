@@ -35,7 +35,8 @@ pub fn account(url: &str, values: Value) -> AccountConfig {
 
 /// An asset as Immich answers it; `kind` is IMAGE, VIDEO, AUDIO or OTHER.
 pub fn asset(n: u32, name: &str, mime: &str, kind: &str) -> Value {
-    json!({"id": id(n), "type": kind, "originalFileName": name, "originalMimeType": mime, "localDateTime": "2026-05-04T14:03:00.000Z", "isTrashed": false,
+    // (the checksum is the base64 SHA-1 of "abc"; `libraryId` is null for a file that was uploaded)
+    json!({"id": id(n), "checksum": "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=", "libraryId": null, "type": kind, "originalFileName": name, "originalMimeType": mime, "localDateTime": "2026-05-04T14:03:00.000Z", "isTrashed": false,
         "width": 4032, "height": 3024, "tags": [], "people": [], "exifInfo": {"city": "Harbor", "description": ""}})
 }
 

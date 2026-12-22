@@ -22,8 +22,25 @@ fn failed(failure: Failure) -> RpcError {
     RpcError::new(code, failure.words())
 }
 
-/// What follows `assets/<id>/`, the permission it needs and the name of the file.
-fn wanted(net: &dyn Net, account: &AccountConfig, id: &str, variant: &LinkVariant) -> Result<(&'static str, &'static str, String), RpcError> {
+/// What one variant of an asset needs.
+struct Wanted {
+    /// what follows `assets/<id>/`
+    tail: &'static str,
+    permission: &'static str,
+    /// the name of the file
+    name: String,
+    /// what Immich says about the file, only for the original
+    sha1: Option<String>,
+    size: Option<u64>,
+}
+
+impl Wanted {
+    fn picture(tail: &'static str, permission: &'static str, name: String) -> Wanted {
+        Wanted { tail, permission, name, sha1: None, size: None }
+    }
+}
+
+fn wanted(net: &dyn Net, account: &AccountConfig, id: &str, variant: &LinkVariant) -> Result<Wanted, RpcError> {
     let small = match variant {
         LinkVariant::Thumb => Some("thumbnail?size=thumbnail"),
         LinkVariant::Preview => Some("thumbnail?size=preview"),
@@ -36,25 +53,25 @@ fn wanted(net: &dyn Net, account: &AccountConfig, id: &str, variant: &LinkVarian
             Some(name) => name,
             None => read(net, account, id).map_err(failed)?.file_name(),
         };
-        return Ok((tail, VIEW, name));
+        return Ok(Wanted::picture(tail, VIEW, name));
     }
     let asset = read(net, account, id).map_err(failed)?;
     if asset.media != Media::Picture {
         return Err(refused("Only a picture can be downloaded; a video is only linked."));
     }
-    let (tail, permission) = match variant {
-        LinkVariant::Original => ("original", DOWNLOAD),
-        _ if asset.converted() => ("thumbnail?size=fullsize", VIEW),
-        _ => ("thumbnail?size=preview", VIEW),
-    };
-    Ok((tail, permission, asset.file_name()))
+    let name = asset.file_name();
+    Ok(match variant {
+        LinkVariant::Original => Wanted { sha1: asset.sha1_hex(), size: asset.size(), ..Wanted::picture("original", DOWNLOAD, name) },
+        _ if asset.converted() => Wanted::picture("thumbnail?size=fullsize", VIEW, name),
+        _ => Wanted::picture("thumbnail?size=preview", VIEW, name),
+    })
 }
 
 pub fn run(net: &dyn Net, account: &AccountConfig, url: &str, variant: &LinkVariant) -> Result<LinkFileAnswer, RpcError> {
     let id = asset_of(&account.base, url).ok_or_else(|| refused("This address is not a page of a picture of this Immich."))?;
-    let (tail, permission, name) = wanted(net, account, id, variant)?;
+    let Wanted { tail, permission, name, sha1, size } = wanted(net, account, id, variant)?;
     let blob = file(net, &account.id, account.base.api(&format!("assets/{id}/{tail}")), permission).map_err(failed)?;
-    Ok(LinkFileAnswer { blob, name })
+    Ok(LinkFileAnswer { blob, name, sha1, size })
 }
 
 #[cfg(test)]

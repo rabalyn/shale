@@ -103,3 +103,62 @@ fn imm_006_a_file_of_another_address_is_not_asked() {
     assert!(run(&f, &account(URL, json!({})), &other, &LinkVariant::Original).is_err());
     assert!(f.asked().is_empty());
 }
+
+const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+
+fn said(f: &FakeImmich, variant: LinkVariant) -> (Option<String>, Option<u64>) {
+    let answer = ask(f, variant).unwrap();
+    answer.validate().unwrap();
+    (answer.sha1, answer.size)
+}
+
+fn sized(name: &str) -> FakeImmich {
+    let mut f = one(name, "image/jpeg", "IMAGE");
+    f.assets[0]["exifInfo"]["fileSizeInByte"] = json!(3);
+    f
+}
+
+// spec: IMM-008, IMM-009
+#[test]
+fn imm_009_only_the_original_says_its_sha1_and_size() {
+    let f = sized("a.jpg");
+    assert_eq!(said(&f, LinkVariant::Original), (Some(SHA1.to_string()), Some(3)));
+    for variant in [LinkVariant::Thumb, LinkVariant::Preview, LinkVariant::Full] {
+        assert_eq!(said(&f, variant.clone()), (None, None), "{variant:?}");
+    }
+}
+
+// spec: IMM-009
+#[test]
+fn imm_009_a_file_of_an_external_library_gives_no_sha1() {
+    let mut f = sized("a.jpg");
+    f.assets[0]["libraryId"] = json!(id(9));
+    assert_eq!(said(&f, LinkVariant::Original), (None, Some(3)));
+}
+
+// spec: IMM-009
+#[test]
+fn imm_009_a_hidden_or_malformed_checksum_or_size_is_left_out() {
+    // missing, no base64, 19 and 21 bytes, not a text
+    for checksum in [json!(null), json!("not base64!"), json!("qZk+NkcGgWq6PiVxeFDCbJzQ2A=="), json!("qZk+NkcGgWq6PiVxeFDCbJzQ2J0A"), json!(7)] {
+        let mut f = sized("a.jpg");
+        f.assets[0]["checksum"] = checksum.clone();
+        assert_eq!(said(&f, LinkVariant::Original), (None, Some(3)), "{checksum}");
+    }
+    for size in [json!(null), json!(0), json!(-3), json!("3")] {
+        let mut f = sized("a.jpg");
+        f.assets[0]["exifInfo"]["fileSizeInByte"] = size.clone();
+        assert_eq!(said(&f, LinkVariant::Original), (Some(SHA1.to_string()), None), "{size}");
+    }
+}
+
+// spec: IMM-008
+#[test]
+fn imm_008_the_original_is_never_asked_as_edited() {
+    let f = sized("a.jpg");
+    for variant in [LinkVariant::Thumb, LinkVariant::Preview, LinkVariant::Full, LinkVariant::Original] {
+        ask(&f, variant).unwrap();
+    }
+    assert!(f.asked().iter().all(|a| !a.contains("edited")), "{:?}", f.asked());
+    assert_eq!(last(&f), format!("assets/{}/original", id(1)));
+}

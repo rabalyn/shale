@@ -892,6 +892,7 @@ link-download-timeout = das Add-on hat nicht rechtzeitig geantwortet.
 link-download-not-fetched = das Add-on konnte die Datei nicht holen.
 link-download-forbidden = der Schlüssel darf das Original nicht lesen. Wähle eine kleinere Größe ohne Standort.
 link-download-bad-answer = die Antwort des Add-ons konnte nicht gelesen werden.
+link-download-arrived-incomplete = der Download kam unvollständig an, versuche es noch einmal.
 link-download-size-unknown = Größe unbekannt
 link-download-saved = { $file } gespeichert: { $pixels }, { $location }.
 link-download-reused = { $file } ist schon im Vault: { $pixels }, { $location }.

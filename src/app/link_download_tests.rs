@@ -89,6 +89,15 @@ impl W {
         self.script.answer(shale_source_protocol::LINK_FILE, answers);
     }
 
+    /// Like [`Self::files`], with what the server says about the first one, the original.
+    fn files_said(&self, said: Value, files: &[(&str, &[u8])]) {
+        let mut answers: Vec<Value> = files.iter().map(|(name, bytes)| json!({"blob": self.spool.put(bytes).unwrap(), "name": name})).collect();
+        if let (Some(first), Value::Object(said)) = (answers.first_mut().and_then(Value::as_object_mut), said) {
+            first.extend(said);
+        }
+        self.script.answer(shale_source_protocol::LINK_FILE, answers);
+    }
+
     fn variants(&self) -> Vec<String> {
         self.script.seen(shale_source_protocol::LINK_FILE).iter().filter_map(|p| p.get("variant").and_then(Value::as_str).map(str::to_string)).collect()
     }
@@ -192,6 +201,36 @@ fn noise_jpeg() -> Vec<u8> {
     let jpeg = jpeg.into_inner();
     assert!(jpeg.len() as u64 >= crate::media::dedup::MIN_SIZE);
     jpeg
+}
+
+/// The server says the SHA-1 of `bytes`.
+fn sha1_of(bytes: &[u8]) -> Value {
+    json!({"sha1": crate::digest::transfer_sha1_hex(bytes)})
+}
+
+/// The server says the size of `bytes`.
+fn size_of_file(bytes: &[u8]) -> Value {
+    json!({"size": bytes.len()})
+}
+
+/// A small picture in this format.
+fn picture(format: image::ImageFormat) -> Vec<u8> {
+    let pixels = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([(x * 17) as u8, (y * 13) as u8, 7, 255]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    let img = image::DynamicImage::ImageRgba8(pixels);
+    if format == image::ImageFormat::Jpeg {
+        img.to_rgb8().write_to(&mut out, format).unwrap();
+    } else {
+        img.write_to(&mut out, format).unwrap();
+    }
+    out.into_inner()
+}
+
+fn animated_gif() -> Vec<u8> {
+    let frame = |v| image::Frame::new(image::RgbaImage::from_pixel(4, 4, image::Rgba([v, 0, 0, 255])));
+    let mut out = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut out).encode_frames([frame(0), frame(200)]).unwrap();
+    out
 }
 
 /// The names of the files in the top folder of the vault.
@@ -335,7 +374,7 @@ fn ext_441_the_first_download_of_an_add_on_asks_once_and_no_writes_nothing() {
 fn ext_452_the_server_picture_is_used_for_a_reduced_copy_when_shale_cannot_open_the_original() {
     let mut w = W::new("dl-heic", "dqi").consent();
     let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
-    w.files(&[("a.heic", &heic), ("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.files_said(size_of_file(&heic), &[("a.heic", &heic), ("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
     w.download("IMG.heic");
     w.finished();
     assert_eq!(w.variants(), ["original", "full"]);
@@ -351,7 +390,7 @@ fn ext_452_the_server_picture_is_used_for_a_reduced_copy_when_shale_cannot_open_
 fn ext_452_a_heic_original_with_its_location_is_saved_as_it_came() {
     let mut w = W::new("dl-heic-original", "dqj").consent().setting("original", "keep");
     let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
-    w.files(&[("a.jpg", &heic)]);
+    w.files_said(size_of_file(&heic), &[("a.jpg", &heic)]);
     w.download("IMG.heic");
     w.finished();
     let saved = w.saved();
@@ -388,7 +427,8 @@ fn ext_433_a_key_that_may_not_read_the_original_gets_the_server_picture_and_at_m
 #[test]
 fn ext_441_content_that_is_no_picture_is_saved_nowhere_whatever_its_name() {
     let mut w = W::new("dl-html", "dqn").consent().setting("original", "keep");
-    w.files(&[("a.jpg", b"<!DOCTYPE html><html></html>")]);
+    let html = b"<!DOCTYPE html><html></html>";
+    w.files_said(size_of_file(html), &[("a.jpg", html)]);
     w.download("Photo.jpg");
     w.nothing_saved("Photo.jpg");
 }
@@ -796,7 +836,8 @@ fn ext_452_a_truncated_picture_is_never_saved_as_a_reduced_copy() {
     let cut = &whole[..whole.len() / 2];
     for (addon, letter, location, asked) in [("dl-cut", "dsn", "remove", 3), ("dl-cut-located", "dso", "keep", 1)] {
         let mut w = W::new(addon, letter).consent().setting("2048", location);
-        w.files(&[("a.jpg", cut); 3][..asked]);
+        // (the server's file is the cut one: it arrives whole)
+        w.files_said(sha1_of(cut), &[("a.jpg", cut); 3][..asked]);
         w.download("Photo.jpg");
         w.finished();
         assert_eq!(w.variants().len(), asked, "{addon}");
@@ -809,7 +850,7 @@ fn ext_452_a_truncated_picture_is_never_saved_as_a_reduced_copy() {
 fn ext_452_a_truncated_original_gives_way_to_the_whole_picture_of_the_server() {
     let mut w = W::new("dl-cut-server", "dsp").consent();
     let whole = noise_jpeg();
-    w.files(&[("a.jpg", &whole[..whole.len() / 2]), ("a.jpg", &whole)]);
+    w.files_said(sha1_of(&whole[..whole.len() / 2]), &[("a.jpg", &whole[..whole.len() / 2]), ("a.jpg", &whole)]);
     w.download("Photo.jpg");
     w.finished();
     assert_eq!(w.variants(), ["original", "full"]);
@@ -826,7 +867,10 @@ fn ext_452_a_truncated_original_that_is_kept_as_it_came_is_saved_and_said_to_be_
     let cases = [("dl-cut-kept", "dsq", &whole[..whole.len() / 2], true), ("dl-whole-kept", "dsw", &whole[..], false)];
     for (addon, letter, bytes, incomplete) in cases {
         let mut w = W::new(addon, letter).consent().setting("original", "keep");
-        w.files(&[("a.jpg", bytes)]);
+        // (the server's file is like this: its SHA-1 decides, not the size it says)
+        let mut said = sha1_of(bytes);
+        said["size"] = json!(bytes.len() + 1);
+        w.files_said(said, &[("a.jpg", bytes)]);
         w.download("Photo.jpg");
         w.finished();
         assert_eq!(std::fs::read(&w.saved()[0]).unwrap(), bytes, "{addon}");
@@ -1034,5 +1078,100 @@ fn ext_441_closing_or_changing_the_vault_while_a_download_waits_for_the_files_wr
         assert!(w.saved().is_empty() && saved_in(&second).is_empty(), "{addon}");
         assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"), "{addon}");
         assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE, "{addon}");
+    }
+}
+
+/// Picks the file and finds it refused as not arrived whole: nothing is saved, the note keeps the web link, one request was made.
+fn refused_as_incomplete(w: &mut W, what: &str) {
+    w.download("Photo.jpg");
+    w.finished();
+    assert!(w.told(&crate::i18n::tr("link-download-arrived-incomplete")), "{what}: {:?}", w.app.toasts);
+    assert_eq!(w.variants(), ["original"], "{what}: the server's picture is no way out");
+    w.nothing_saved("Photo.jpg");
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_an_original_with_the_sha1_of_the_server_is_saved_also_when_shale_cannot_read_it() {
+    let mut w = W::new("dl-sha-same", "dta").consent().setting("original", "keep");
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
+    w.files_said(sha1_of(&heic), &[("a.heic", &heic)]);
+    w.download("IMG.heic");
+    w.finished();
+    assert_eq!(std::fs::read(&w.saved()[0]).unwrap(), heic);
+    assert!(!w.told(&crate::i18n::tr("link-download-incomplete")), "{:?}", w.app.toasts);
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_an_original_with_another_sha1_is_refused_and_can_be_picked_again() {
+    let cases = [("dl-sha-reduced", "dtb", "2048", "remove"), ("dl-sha-kept", "dtc", "original", "keep")];
+    for (addon, letter, size, location) in cases {
+        let mut w = W::new(addon, letter).consent().setting(size, location);
+        let whole = noise_jpeg();
+        // (the size is right and the picture whole: only the SHA-1 tells)
+        let mut said = sha1_of(b"the file of the server");
+        said["size"] = json!(whole.len());
+        w.files_said(said, &[("a.jpg", &whole)]);
+        refused_as_incomplete(&mut w, addon);
+        w.files_said(sha1_of(&whole), &[("a.jpg", &whole)]);
+        w.cursor_at_end();
+        w.download("Again.jpg");
+        w.finished();
+        let saved = w.saved();
+        assert_eq!(saved.len(), 1, "{addon}: {saved:?}");
+        assert_eq!(w.text(), format!("{}{}", W::placeholder("Photo.jpg"), embed_of(&w.vault, &saved[0])), "{addon}");
+    }
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_an_original_with_another_size_is_refused_when_the_server_says_no_sha1() {
+    let mut w = W::new("dl-size-other", "dtd").consent();
+    let whole = noise_jpeg();
+    w.files_said(json!({"size": whole.len() + 1}), &[("a.jpg", &whole)]);
+    refused_as_incomplete(&mut w, "size");
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_a_cut_off_original_is_refused_when_the_server_says_nothing_about_it() {
+    let jpeg = picture(image::ImageFormat::Jpeg);
+    let png = picture(image::ImageFormat::Png);
+    let webp = picture(image::ImageFormat::WebP);
+    let gif = picture(image::ImageFormat::Gif);
+    let moving = animated_gif();
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
+    let cases = [
+        ("dl-none-jpeg", "dte", &jpeg[..jpeg.len() / 2]),
+        ("dl-none-png", "dtf", &png[..png.len() / 2]),
+        ("dl-none-webp", "dtg", &webp[..webp.len() / 2]),
+        ("dl-none-gif", "dth", &gif[..gif.len() - 1]),
+        ("dl-none-moving", "dti", &moving[..moving.len() - 1]),
+        // (nothing tells whether Shale's can't-read is whole)
+        ("dl-none-heic", "dtj", &heic[..]),
+    ];
+    for (addon, letter, bytes) in cases {
+        let mut w = W::new(addon, letter).consent().setting("original", "keep");
+        w.files(&[("a.jpg", bytes)]);
+        refused_as_incomplete(&mut w, addon);
+    }
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_a_cut_off_picture_of_the_server_is_never_saved() {
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0heicmif1".to_vec();
+    let formats = [("dl-srv-jpeg", "dtk", image::ImageFormat::Jpeg), ("dl-srv-png", "dtl", image::ImageFormat::Png), ("dl-srv-webp", "dtm", image::ImageFormat::WebP), ("dl-srv-gif", "dtn", image::ImageFormat::Gif)];
+    for (addon, letter, format) in formats {
+        let mut w = W::new(addon, letter).consent();
+        let whole = picture(format);
+        // (a GIF loses only its trailer: all its pixels are there)
+        let cut = &whole[..if format == image::ImageFormat::Gif { whole.len() - 1 } else { whole.len() / 2 }];
+        w.files_said(size_of_file(&heic), &[("a.heic", &heic), ("a.jpg", cut), ("a.jpg", cut)]);
+        w.download("Photo.jpg");
+        w.finished();
+        assert_eq!(w.variants(), ["original", "full", "preview"], "{addon}");
+        w.nothing_saved("Photo.jpg");
     }
 }
