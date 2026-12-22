@@ -7,7 +7,6 @@
 //! file changes.
 
 mod clean;
-pub(crate) use clean::FILE as CLEAN_FILE;
 mod detect;
 mod known;
 mod memory;

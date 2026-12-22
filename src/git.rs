@@ -812,6 +812,7 @@ pub mod ignore;
 pub mod incoming;
 pub mod install;
 pub mod install_ui;
+pub(crate) mod interrupted;
 pub mod known;
 pub mod lfs;
 pub mod managed;

@@ -7,10 +7,9 @@
 use super::conflict_file::{self, Failed, Made, Recheck, Wanted};
 use super::copy_undo;
 use super::foreign;
-use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, names, purge, rev, same_name, staged, taken_in, Git, Options, TreeLock, REMOTE};
+use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, interrupted, known, lfs, literal_exclude, names, purge, rev, same_name, staged, taken_in, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
