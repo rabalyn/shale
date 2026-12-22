@@ -552,7 +552,7 @@ pub(super) fn place(tree: &TreeGuard, vault: &Path, media: &Path, rel: &Path) ->
     let Some(p) = pointer_of(&abs) else { return Ok(false) };
     let shown = super::names::show(rel);
     let pointer = crate::fsutil::read(&abs).map_err(|e| format!("could not read “{shown}”: {e}"))?;
-    let object = match std::fs::File::open(object_of(media, &p)) {
+    let object = match crate::fsutil::open_read(object_of(media, &p)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("Git LFS did not bring the file “{shown}”: it is still a pointer. Has the other computer synced it, so it is uploaded to the remote?")),
         Err(e) => return Err(format!("could not read the download of “{shown}”: {e}")),

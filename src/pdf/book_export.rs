@@ -715,8 +715,13 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 #[cfg(test)]
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
     let made = export_folder_made(root, dir, web_images, typst, engine)?;
-    write_file(root, file, &made.bytes)?;
+    write_folder_file(root, file, &made.bytes, true)?;
     Ok(made.warnings)
+}
+
+/// The file of a folder export, written ([`write_file_as`]) under the step of the flow that says so (DEV-029).
+pub fn write_folder_file(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file_as(root, file, bytes, replace))
 }
 
 /// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`

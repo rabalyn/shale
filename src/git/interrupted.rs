@@ -1,4 +1,4 @@
-//! A merge of the sync that was cut off (#1381, SYNC-124): the window was closed or the program died between git's merge
+//! A merge of the sync that was cut off (#1381, SYNC-124; in the core git service because the history snapshot puts right what a call left too): the window was closed or the program died between git's merge
 //! and the commit that settles it, so the notes show `<<<<<<<` and every later sync refused ("git is in the middle of a merge").
 //!
 //! Before the sync merges it writes a note into the git folder (`shale-merge.json`: the two commits and the copies of ignored files it made);
@@ -70,12 +70,12 @@ fn write(path: &Path, note: &Note) -> Result<(), String> {
 }
 
 /// Before the sync's merge or fast-forward of `theirs` into `ours`. `released` are the names of the files the sync is about to remove for the merge (SYNC-143): written down first, so a cut-off puts them back.
-pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> Result<(), String> {
     note_call(git, vault, (ours, theirs), Call::Merge, kept, released)
 }
 
 /// The note of a fast-forward (SYNC-200): it writes the incoming files as they are.
-pub(super) fn begin_ff(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+pub(crate) fn begin_ff(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     note_call(git, vault, (ours, theirs), Call::Exact, kept, &[])
 }
 
@@ -90,7 +90,7 @@ fn note_call(git: &Git, vault: &Path, (ours, theirs): (&str, &str), call: Call, 
 
 /// The merge or fast-forward failed and no merge is going: what git changed is put back at once (SYNC-200). The note goes only when all is right; else it stays
 /// (no commit until it has been done) and the error says which file. Texts with markers that were put away are in `saved`, also when it fails.
-pub(super) fn put_right(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str, saved: &mut Saved) -> Result<(), String> {
+pub(crate) fn put_right(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str, saved: &mut Saved) -> Result<(), String> {
     let path = note_path(git, vault)?;
     let bytes = crate::fsutil::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let mut note = serde_json::from_slice::<Note>(&bytes).map_err(|e| format!("could not read {}: {e}", path.display()))?;
@@ -130,7 +130,7 @@ fn settle(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str, note: &mut Not
 
 /// [`settle`] for a caller that holds the tree lock and runs without a sync (the history snapshot, SYNC-200): only what never became a merge; a merge that is going,
 /// or a `HEAD` that moved on, is left to the sync.
-pub(super) fn unstarted(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
+fn unstarted(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
     let path = note_path(git, vault)?;
     let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Saved::default()) };
     let Ok(mut note) = serde_json::from_slice::<Note>(&bytes) else { return Ok(Saved::default()) };
@@ -141,8 +141,19 @@ pub(super) fn unstarted(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str) 
     settle(tree, git, vault, stamp, &mut note, &path)
 }
 
+/// What a call of the sync that did not finish left is put right without a sync (SYNC-200): for the history snapshot, which may be the only thing that runs (sync switched
+/// off). It needs no network. A merge or a rebase that is going is left to the sync. The caller holds the tree lock.
+pub(crate) fn put_right_left_over(tree: &TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
+    let mut saved = unstarted(tree, git, vault, stamp)?;
+    let repo = crate::git::history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+    let more = crate::git::purge::unstarted(&repo, tree, stamp)?;
+    saved.copies.extend(more.copies);
+    saved.shelved.extend(more.shelved);
+    Ok(saved)
+}
+
 /// The merge is committed or undone.
-pub(super) fn end(git: &Git, vault: &Path) -> Result<(), String> {
+pub(crate) fn end(git: &Git, vault: &Path) -> Result<(), String> {
     let path = note_path(git, vault)?;
     match std::fs::remove_file(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not remove {}: {e}", path.display())),
@@ -151,7 +162,7 @@ pub(super) fn end(git: &Git, vault: &Path) -> Result<(), String> {
 }
 
 /// Undo a merge of the sync that was cut off, if there is one (see the module). The tree lock is taken here, only when there is something to undo.
-pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Saved, String> {
+pub(crate) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Saved, String> {
     let path = note_path(git, vault)?;
     let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Saved::default()) };
     let Ok(mut note) = serde_json::from_slice::<Note>(&bytes) else {

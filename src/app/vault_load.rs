@@ -5,9 +5,9 @@
 //! arrived. The switch of the open vault (VAULT-037) uses the same state.
 
 use super::ShaleApp;
-use crate::actions::lock::VaultLock;
 use crate::busy::{Busy, Cancel, Key, Task};
 use crate::vault::Vault;
+use crate::vault_lock::VaultLock;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};

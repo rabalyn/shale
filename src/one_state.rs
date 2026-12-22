@@ -6,12 +6,14 @@
 //! A command that runs in a process of its own cannot see the holders of a window: it also looks at both ends that no other process has the vault for
 //! itself (a sync, an import; CLI-013) and that no file changed in between.
 
-use crate::actions::lock::VaultLock;
 use crate::git::{TreeGuard, TreeLock};
+use crate::vault_lock::VaultLock;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// The cache file of the personal-data check in `.shale/`, which a reading itself writes: it says nothing about the files read.
+pub(crate) const SCAN_CACHE_FILE: &str = "personal-scan.json";
 /// How often a reading is tried before it gives up.
 const TRIES: usize = 3;
 /// How long one end of a reading waits for the files.
@@ -161,7 +163,7 @@ fn stamp(root: &Path) -> u64 {
             let Ok(meta) = entry.metadata() else { continue };
             let path = entry.path();
             // what the personal data check remembers about the files is written by the reading itself (SITE-099)
-            if path.ends_with(Path::new(".shale").join(crate::personal_data::CLEAN_FILE)) {
+            if path.ends_with(Path::new(".shale").join(SCAN_CACHE_FILE)) {
                 continue;
             }
             let mut h = DefaultHasher::new();

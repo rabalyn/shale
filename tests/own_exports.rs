@@ -102,7 +102,7 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
 /// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
 /// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::gate` or `sink_doc::build` (which strip), or is no note.
 const RAW_READS: [(&str, usize, &str); 24] = [
-    ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
+    ("src/actions/export.rs", 1, "the command line reads the file (`read_note`, for the PDF and the Word file) and gives the text to the export, whose `expand` strips it before anything else reads it"),
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
     ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
     ("src/docx_export/html_warnings.rs", 1, "the report of Shale's own Word filter (names of tags), not a note"),

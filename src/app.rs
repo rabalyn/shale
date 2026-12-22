@@ -868,7 +868,7 @@ pub struct ShaleApp {
     /// the vault being read on a worker thread, behind the start screen's spinner (NET-019)
     pub vault_load: vault_load::VaultLoad,
     /// the lock the window holds on the open vault, shared (CLI-013): a sync from the command line waits for it
-    pub vault_lock: Option<crate::actions::lock::VaultLock>,
+    pub vault_lock: Option<crate::vault_lock::VaultLock>,
     /// whether Shale starts at login, read from the system when the setting is first drawn (CFG-090)
     pub autostart: Option<bool>,
     /// which known vaults have their folder (VAULT-038), looked up off the UI thread

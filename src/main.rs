@@ -418,6 +418,7 @@ mod utf8_tests;
 mod vault;
 mod vault_cache;
 mod vault_check;
+mod vault_lock;
 mod vault_menu;
 #[cfg(test)]
 mod vault_menu_tests;

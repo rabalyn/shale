@@ -207,8 +207,8 @@ fn plural_things(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env};
+    use crate::vault_lock::VaultLock;
 
     const MAIL: &str = "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Plan\r\nDate: Thu, 20 Nov 2025 10:00:00 +0000\r\nMessage-ID: <plan-1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello there.\r\n";
 

@@ -148,7 +148,12 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             Ok((made.bytes, made.warnings))
         }
     })?;
-    crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
+    // (a folder through the LaTeX engine is no step of the folder export's flow)
+    if note || engine == Engine::Latex {
+        crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
+    } else {
+        crate::pdf::book_export::write_folder_file(&root, &file, &bytes, replace)?;
+    }
     if ctx.cancel.is_cancelled() {
         return Err(Failure::new(Exit::Interrupted, "interrupted"));
     }

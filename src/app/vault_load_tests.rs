@@ -409,7 +409,7 @@ fn vault_029_the_user_guide_is_not_added_to_the_known_vaults() {
 // spec: CLI-013
 #[test]
 fn cli_013_the_window_holds_the_vault_lock_while_the_vault_is_open_and_waits_for_a_sync_from_the_command_line() {
-    use crate::actions::lock::VaultLock;
+    use crate::vault_lock::VaultLock;
     let mut w = W::new("lock");
     let data = w.dir("data");
     w.app.vault_load.with_locks(data.clone());

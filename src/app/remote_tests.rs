@@ -2,12 +2,12 @@
 //! socket and the protocol are tested in `instance.rs` and `cli/instance.rs`.
 
 use super::{Options, ShaleApp};
-use crate::actions::lock::VaultLock;
 use crate::actions::remote::Request;
 use crate::actions::test_support::{git, hermetic_git};
 use crate::actions::{Failure, Outcome};
 use crate::instance::{self, CallError};
 use crate::ui_test_support::{poll_until, Headless};
+use crate::vault_lock::VaultLock;
 use std::path::{Path, PathBuf};
 
 struct W {

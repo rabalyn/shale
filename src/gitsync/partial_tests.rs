@@ -313,7 +313,7 @@ fn sync_200_a_fast_forward_and_a_reset_leave_a_text_with_markers_alone() {
         }
         write(&t.b, "m.md", ABOUT_CONFLICTS);
         let held = TreeLock::default();
-        let saved = super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+        let saved = super::interrupted::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
         assert_eq!((read(&t.b, "m.md"), saved.shelved.len()), (ABOUT_CONFLICTS.into(), 0), "reset: {reset}");
     }
 }
@@ -364,7 +364,7 @@ fn sync_200_a_submodule_is_left_alone_and_does_not_keep_the_note() {
             std::fs::remove_dir_all(t.b.join("sub")).unwrap();
         }
         let held = TreeLock::default();
-        super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+        super::interrupted::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
         assert!(!note(&t), "the note is gone, folder there: {there}");
         assert_eq!(t.b.join("sub").join("kept.md").exists(), there);
     }
@@ -400,7 +400,7 @@ fn sync_200_a_file_saved_while_an_added_one_is_taken_back_stays() {
     let p = t.b.join("new.md");
     let armed = shale_fsio::fault::arm(shale_fsio::fault::Step::Rename, 0, shale_fsio::fault::Fault::Run(Box::new(move || std::fs::write(p, "typed\n").unwrap())));
     let held = TreeLock::default();
-    super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+    super::interrupted::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
     drop(armed);
     assert_eq!(read(&t.b, "new.md"), "typed\n");
 }

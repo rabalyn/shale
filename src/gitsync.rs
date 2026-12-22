@@ -3,6 +3,8 @@
 //! dialog), and the move of a vault's history into and out of the vault's own `.git` (SYNC-063,
 //! SYNC-072, SYNC-073). It uses the core's git API only (EXT-093) and no other add-on.
 
+#[cfg(test)]
+use crate::git::interrupted;
 use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
@@ -11,18 +13,6 @@ mod conflict_file;
 mod copy_undo;
 mod cycle;
 mod foreign;
-mod interrupted;
-
-/// What a call of the sync that did not finish left is put right without a sync (SYNC-200): for the history snapshot, which may be the only thing that runs (sync switched
-/// off). It needs no network. A merge or a rebase that is going is left to the sync. The caller holds the tree lock.
-pub(crate) fn put_right_left_over(tree: &crate::git::TreeGuard, git: &crate::git::Git, vault: &std::path::Path, stamp: &str) -> Result<crate::git::incoming::Saved, String> {
-    let mut saved = interrupted::unstarted(tree, git, vault, stamp)?;
-    let repo = crate::git::history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-    let more = crate::git::purge::unstarted(&repo, tree, stamp)?;
-    saved.copies.extend(more.copies);
-    saved.shelved.extend(more.shelved);
-    Ok(saved)
-}
 pub mod movein;
 pub mod moveout;
 mod own_merge;

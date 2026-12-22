@@ -1217,7 +1217,7 @@ mod tests {
     // spec: CLI-013
     #[test]
     fn cli_013_the_windows_sync_converts_its_vault_lock_and_gives_it_back() {
-        use crate::actions::lock::VaultLock;
+        use crate::vault_lock::VaultLock;
         let root = test_dir::TestDir::new("app-sync-vault-lock");
         let git = hermetic();
         let remote = root.join("remote.git");

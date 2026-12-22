@@ -2,9 +2,9 @@
 //! alias of the DokuWiki add-on (EXT-143, EXT-144).
 
 use super::kit::system_in;
-use crate::actions::lock::VaultLock;
 use crate::actions::test_support::{cli, env};
 use crate::actions::Env;
+use crate::vault_lock::VaultLock;
 use test_dir::TestDir;
 
 fn world(tag: &str) -> (TestDir, std::path::PathBuf) {
