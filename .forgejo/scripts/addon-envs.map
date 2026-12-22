@@ -11,3 +11,7 @@ xwiki tests/xwiki-env/ xwiki_env package(shale) & test(/^addon_xwiki::/)
 caldav tests/caldav-env/ addon_caldav::env_tests package(shale) & test(/^addon_caldav::/)
 # Forge accounts (#1338): the suite `forge_env` of `tests/forge-env/` (Forgejo, Forgejo LTS and Gitea in a podman stack); the contract cases are the integration test `env` of the crate itself (`crates/shale-addon-forge/tests/env.rs`, `#[ignore]`, in process); the host-side tests of the add-on (the real add-on behind the window's host, EXT-413) are the module `addon_forge` of the `shale` crate. The suite `forge_gitlab_env` (GitLab CE, by name only) is no line of this map: a change never names it.
 forge tests/forge-env/ forge_env package(shale) & test(/^addon_forge::/)
+# NetBox and Immich (#1585, #1586): the suites `netbox_env` and `immich_env` of `tests/netbox-env/` and `tests/immich-env/`; the real helpers
+# behind the real host against the real servers are the modules of `src/link_env_tests/`, which env-tests.sh selects with them; it builds the helper first.
+netbox tests/netbox-env/ netbox_env package(shale) & binary(netbox_env_files)
+immich tests/immich-env/ immich_env package(shale) & binary(immich_env_files)

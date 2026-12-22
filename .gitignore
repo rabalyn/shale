@@ -10,6 +10,8 @@ notes/
 /tests/matrix-env/certs/
 /tests/matrix-env/.work/
 /tests/zammad-env/.work/
+/tests/netbox-env/.work/
+/tests/immich-env/.work/
 /tests/forge-env/.work/
 /tests/xwiki-env/.work/
 lcov.info

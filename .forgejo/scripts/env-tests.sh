@@ -29,7 +29,7 @@
 #       `forge_env` for `crates/shale-addon-forge/`, `src/extension/forge` and `tests/forge-env/` (the contract cases of the forge add-on, FRG-221, FRG-222, against real Forgejo, Forgejo LTS and Gitea in a podman stack,
 #       the helper in process: `cargo test -- --ignored forge_env`; about 1 GB of memory; not in the tag CI, the runner has not been tried with it, #1522); `forge_gitlab_env` (the same cases against GitLab CE, about 5 GB of memory and minutes to start) is **never named
 #       by a change** and not in the "all" of `run` either: only a manual run of the CI job (`env_suites`) or a person who sets SHALE_ENV_TESTS_SUITES names it (FRG-220),
-#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all eleven when
+#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it), `netbox_env` for `crates/shale-addon-netbox/`, `src/link_env_tests/` and `tests/netbox-env/` (the real add-on helper against a real NetBox 4.7, DEV-223) and `immich_env` for `crates/shale-addon-immich/`, `src/link_env_tests/` and `tests/immich-env/` (the same against a real Immich 4.0, DEV-224; neither is in the tag CI); all of them when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh packages <base> <head>
@@ -59,9 +59,9 @@
 #       prints "podman", "docker" or "none": which container engine the job container can use
 #   env-tests.sh run [podman|docker]
 #       uses the given engine (the one the detect step found; detected again when left out),
-#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all eleven (the tag CI sets its own list, ci.yml; `forge_gitlab_env` is in no default list);
+#       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all of them (the tag CI sets its own list, ci.yml; `forge_gitlab_env` is in no default list);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
+#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, NetBox for `netbox_env` and Immich for `immich_env` (both build their helper first), the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
 #       `cargo test --locked --no-fail-fast -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
@@ -226,7 +226,7 @@ matrix_settings() {
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
 # scripts/test-env-tests.sh checks that every suite of that `case` is in this list, but `forge_gitlab_env` (by name only, FRG-220).
-all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env forge_env ui_env"
+all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests netbox_env immich_env xwiki_env forge_env ui_env"
 
 # the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
 addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
@@ -382,6 +382,8 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-matrix/|src/extension/chat/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-netbox/|src/link_env_tests/|tests/netbox-env/)'; then out="$out netbox_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-immich/|src/link_env_tests/|tests/immich-env/)'; then out="$out immich_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-xwiki/|src/addon_xwiki/|src/addons/migrate_xwiki|src/xwiki_env_tests|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-forge/|src/extension/forge|tests/forge-env/)'; then out="$out forge_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
@@ -509,7 +511,7 @@ EOF
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
-    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no; need_forge=no; need_gitlab=no
+    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_netbox=no; need_immich=no; need_ui=no; need_forge=no; need_gitlab=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -522,6 +524,8 @@ EOF
         zammad::env_tests) need_zammad=yes ;;
         xwiki_env) need_xwiki=yes ;;
         dms::env_tests) need_paperless=yes ;;
+        netbox_env) need_netbox=yes ;;
+        immich_env) need_immich=yes ;;
         ui_env) need_ui=yes ;;
         forge_env) need_forge=yes ;;
         forge_gitlab_env) need_gitlab=yes ;;
@@ -549,6 +553,8 @@ EOF
     zammad_sh=${SHALE_ZAMMAD_ENV_SH:-tests/zammad-env/zammad-env.sh}
     xwiki_sh=${SHALE_XWIKI_ENV_SH:-tests/xwiki-env/xwiki-env.sh}
     paperless_sh=${SHALE_PAPERLESS_ENV_SH:-tests/paperless-env/paperless-env.sh}
+    netbox_sh=${SHALE_NETBOX_ENV_SH:-tests/netbox-env/netbox-env.sh}
+    immich_sh=${SHALE_IMMICH_ENV_SH:-tests/immich-env/immich-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
     ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
@@ -577,6 +583,9 @@ EOF
           SHALE_FORGE_ENV_ENGINE=docker
           export SHALE_FORGE_ENV_COMPOSE SHALE_FORGE_ENV_ENGINE
           SHALE_PAPERLESS_ENV_COMPOSE=${SHALE_PAPERLESS_ENV_COMPOSE:-docker-compose}
+          SHALE_NETBOX_ENV_COMPOSE=${SHALE_NETBOX_ENV_COMPOSE:-docker-compose}
+          SHALE_IMMICH_ENV_COMPOSE=${SHALE_IMMICH_ENV_COMPOSE:-docker-compose}
+          export SHALE_NETBOX_ENV_COMPOSE SHALE_IMMICH_ENV_COMPOSE
           SHALE_MAIL_ENV_ENGINE=docker
           SHALE_TEX_ENV_ENGINE=docker
           SHALE_SMB_ENV_ENGINE=docker
@@ -657,6 +666,8 @@ EOF
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_paperless" = yes ]; then sh "$paperless_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_netbox" = yes ]; then sh "$netbox_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_immich" = yes ]; then sh "$immich_sh" reset >/dev/null 2>&1 || true; fi
       # one stack serves both forge suites (FRG-220)
       if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" reset >/dev/null 2>&1 || true; fi
       # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
@@ -759,6 +770,24 @@ EOF
       fi
     fi
 
+    # the NetBox and Immich suites run their helpers as the real programs too
+    if [ "$need_netbox" = yes ]; then
+      echo "Building the NetBox helper: cargo build --locked -p shale-addon-netbox"
+      if ! cargo build --locked -p shale-addon-netbox > "$wd/netbox-helper-build.log" 2>&1; then
+        cat "$wd/netbox-helper-build.log"
+        echo "the build of the helper shale-source-netbox failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+    if [ "$need_immich" = yes ]; then
+      echo "Building the Immich helper: cargo build --locked -p shale-addon-immich"
+      if ! cargo build --locked -p shale-addon-immich > "$wd/immich-helper-build.log" 2>&1; then
+        cat "$wd/immich-helper-build.log"
+        echo "the build of the helper shale-source-immich failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+
     # the CalDAV suite does the same with `shale-source-caldav` (EXT-198)
     if [ "$need_caldav_helper" = yes ]; then
       echo "Building the CalDAV helper: cargo build --locked -p shale-addon-caldav"
@@ -784,6 +813,8 @@ EOF
     if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
     if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
     if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
+    if [ "$need_netbox" = yes ]; then start_job up-netbox sh "$netbox_sh" up; stacks="$stacks up-netbox"; fi
+    if [ "$need_immich" = yes ]; then start_job up-immich sh "$immich_sh" up; stacks="$stacks up-immich"; fi
     # the three small forges for `forge_env`, GitLab CE too for `forge_gitlab_env`: one `up` for both (they share the project and the tokens file)
     forge_names=""
     if [ "$need_forge" = yes ]; then forge_names="forgejo lts gitea"; fi
@@ -817,6 +848,8 @@ EOF
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi
       if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
+      if [ "$need_netbox" = yes ]; then sh "$netbox_sh" status || true; fi
+      if [ "$need_immich" = yes ]; then sh "$immich_sh" status || true; fi
       if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" status || true; fi
       exit 1
     fi
