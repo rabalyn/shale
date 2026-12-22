@@ -172,6 +172,22 @@ pub fn target(ctx: &egui::Context) -> Option<Target> {
     state(ctx).map(|s| s.at)
 }
 
+/// Bring `at` to the note's text `now`; false when it does not fit it any more. A save stamps the properties of a note
+/// while its menu may be open: a change that lies wholly in them moves the place with the text behind them (EDIT-327).
+pub(crate) fn carry(at: &mut Target, now: &str) -> bool {
+    if now == at.text.as_str() {
+        return true;
+    }
+    let head = |text: &str| text.len() - crate::editor::front_matter_extent(text).1;
+    let (old, new) = (head(&at.text), head(now));
+    if at.sel.start < old || at.text[old..] != now[new..] {
+        return false;
+    }
+    at.sel = at.sel.start - old + new..at.sel.end - old + new;
+    at.text = Arc::new(now.to_string());
+    true
+}
+
 /// Whether `p` is on a popup, such as a submenu of these entries: a press there is not one outside the menu below.
 pub fn on_popup(ctx: &egui::Context, p: Pos2) -> bool {
     ctx.layer_id_at(p).is_some_and(|l| matches!(l.order, egui::Order::Foreground | egui::Order::Tooltip))
@@ -208,12 +224,17 @@ pub fn show(ctx: &egui::Context, env: Env, now: Option<(&Path, egui::Id, &str)>)
     ctx.data_mut(|d| d.insert_temp(env_id(), env.clone()));
     let picked = ctx.data_mut(|d| d.remove_temp::<Option<Pick>>(chosen_id())).flatten();
     let mut s = state(ctx)?;
-    let same = now.is_some_and(|(rel, editor, text)| rel == s.at.rel && editor == s.at.editor && text == s.at.text.as_str());
+    let now = now.filter(|(rel, editor, _)| *rel == s.at.rel && *editor == s.at.editor).map(|n| n.2);
+    let before = Arc::clone(&s.at.text);
+    let same = now.is_some_and(|text| carry(&mut s.at, text));
+    if same && !Arc::ptr_eq(&before, &s.at.text) {
+        ctx.request_repaint();
+    }
     let host_gone = s.hosted.is_some_and(|pass| pass != ctx.cumulative_pass_nr());
     let left = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
     if picked.is_some() || !same || host_gone || left {
         close(ctx);
-        return picked.filter(|_| same);
+        return picked.and_then(|mut p| now.is_some_and(|text| carry(&mut p.at, text)).then_some(p));
     }
     if s.hosted.is_some() {
         sync(ctx, &mut s);

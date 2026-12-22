@@ -44,7 +44,9 @@ fn change(before: &str, after: &str) -> Option<Change> {
 /// What was laid out for the entry shown, kept while it stays the same.
 #[derive(Clone)]
 struct Kept {
-    of: (Entry, Range<usize>, usize, u32),
+    of: (Entry, Range<usize>, u32),
+    /// the text the entry was applied to; holding it keeps its address from being given to another text
+    text: Arc<String>,
     change: Option<(Change, Arc<Galley>)>,
     /// how often lines were laid out since the editor began
     layouts: usize,
@@ -72,10 +74,10 @@ impl NoteEditor {
         let Some((entry, sel, opened_on)) = popup::previewed(ui.ctx(), self.id, rel, text) else { return };
         let Some(view) = self.view.as_ref() else { return };
         let wrap = view.galley().job.wrap.max_width;
-        let of = (entry, sel.clone(), Arc::as_ptr(&opened_on) as usize, wrap.to_bits());
+        let of = (entry, sel.clone(), wrap.to_bits());
         let kept = ui.ctx().data(|d| d.get_temp::<Kept>(kept_id(self.id)));
         let layouts = kept.as_ref().map_or(0, |k| k.layouts);
-        let kept = kept.filter(|k| k.of == of).unwrap_or_else(|| {
+        let kept = kept.filter(|k| k.of == of && Arc::ptr_eq(&k.text, &opened_on)).unwrap_or_else(|| {
             let change = apply(entry, text, sel).and_then(|(after, _)| change(text, &after)).map(|change| {
                 let mut job = highlight_preview(&change.new, &[], fonts, &[], None);
                 job.wrap.max_width = wrap;
@@ -83,7 +85,7 @@ impl NoteEditor {
                 (change, galley)
             });
             let layouts = layouts + usize::from(change.is_some());
-            let kept = Kept { of, change, layouts };
+            let kept = Kept { of, text: opened_on, change, layouts };
             ui.ctx().data_mut(|d| d.insert_temp(kept_id(self.id), kept.clone()));
             kept
         });

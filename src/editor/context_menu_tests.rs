@@ -355,3 +355,21 @@ fn edit_327_in_a_large_note_only_the_lines_of_the_change_are_laid_out_and_only_o
     assert_eq!(crate::editor::menu::preview::work(&r.h.ctx, r.ed.id), (1, 1), "one layout, of one line");
     assert!(std::sync::Arc::ptr_eq(&whole, &r.ed.last_layout().expect("laid out").0), "the note was not laid out again");
 }
+
+// spec: EDIT-327
+#[test]
+fn edit_327_the_kept_preview_holds_the_text_it_was_made_from() {
+    let mut r = Rig::new("m327e", "- one two\n");
+    let text = std::sync::Arc::new(r.text.clone());
+    let made_from = std::sync::Arc::downgrade(&text);
+    popup::open(&r.h.ctx, Pos2::new(400.0, 200.0), Target { editor: r.ed.id, rel: REL.into(), text, sel: 5..5, grid: false });
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.hover(&label("menu-another-item"));
+    assert!(r.shown(&label("menu-preview")), "{:?}", r.h.texts);
+    popup::close(&r.h.ctx);
+    r.frame(vec![]);
+    // or a later text could get its address and be taken for it
+    assert!(made_from.upgrade().is_some(), "the text is still held");
+}
