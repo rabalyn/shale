@@ -286,3 +286,25 @@ fn dms_060_a_note_that_another_program_saves_while_the_rewrite_is_written_is_ski
     assert_eq!(std::fs::read_to_string(&b).unwrap(), theirs, "their text stays whole, with its old link");
     assert!(w.toasted("rewrote 0 links in 0 notes; not rewritten because they changed meanwhile: 1 note"), "{:?}", w.app.toasts);
 }
+
+// spec: EXT-447, DMS-039
+#[test]
+fn ext_447_the_switch_key_reaches_the_open_paperless_list_through_the_whole_window() {
+    let mut w = W::with("switch-key", false, "", &[]);
+    w.app.focus_editor();
+    w.hl.frames(&mut w.app, 4);
+    let active = w.app.tabbar.active;
+    let row = crate::dms::completion::Row { id: 11, title: "Rechnung".into(), detail: String::new() };
+    w.app.tabbar.tabs[active].editor.assist.dms.set_server(BASE, "d", std::sync::Arc::new(move |_| Ok(vec![row.clone()])));
+    w.hl.frame(&mut w.app, vec![egui::Event::Text("[[d rech".into())]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while w.app.tabbar.tabs[active].editor.assist.dms.rows.is_empty() {
+        assert!(std::time::Instant::now() < end, "the list did not come");
+        w.hl.frames(&mut w.app, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let chord = |pressed| egui::Event::Key { key: egui::Key::L, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::ALT | egui::Modifiers::SHIFT };
+    w.hl.frame(&mut w.app, vec![chord(true)]);
+    w.hl.frame(&mut w.app, vec![chord(false)]);
+    assert!(w.app.tabbar.tabs[active].editor.assist.dms.flip, "the pick does the other one of link and download");
+}
