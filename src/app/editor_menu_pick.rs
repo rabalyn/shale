@@ -181,7 +181,7 @@ mod tests {
         let old = "---\na: 1\n---\nbody\n";
         let mut t = at(old, 15..17);
         assert!(popup::carry(&mut t, "---\na: 1234\n---\nbody\n"));
-        assert_eq!((t.sel.clone(), &t.text[t.sel.clone()]), (18..20, "od"));
+        assert_eq!((t.sel.clone(), &t.text[t.sel.clone()]), (18..20, "dy"));
         let mut t = at("body\n", 0..0);
         assert!(popup::carry(&mut t, "---\na: 1\n---\nbody\n"));
         assert_eq!(t.sel, 13..13);
