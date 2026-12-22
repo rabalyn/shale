@@ -33,6 +33,12 @@ pub const MAX_TEXTURE_SIDE: usize = 4096;
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 /// Largest picture file the Typst export reads into its compile (SEC-087); a larger one is left out with a warning.
 pub const MAX_TYPST_PICTURE_BYTES: u64 = 64 << 20;
+/// Largest picture a download remakes (EXT-452): a larger one is only saved as it came.
+pub const MAX_REMADE_PICTURE_BYTES: usize = 128 << 20;
+/// Most bytes of the colour profile, or of the XMP, that are read from one picture.
+pub const MAX_PICTURE_METADATA_BYTES: usize = 8 << 20;
+/// Most segments or chunks of one picture file that are walked.
+pub const MAX_PICTURE_BLOCKS: usize = 100_000;
 /// Largest PDF file opened for viewing or export.
 pub const MAX_PDF_FILE_BYTES: u64 = 256 << 20;
 /// Longest side of a PDF page in points that is rendered (a 200 inch page).

@@ -7229,6 +7229,7 @@ dependencies = [
  "idna",
  "image",
  "jiff-tzdb",
+ "kamadak-exif",
  "lettre",
  "libc",
  "log",
