@@ -27,6 +27,8 @@ pub struct Palettes<'a> {
     pub chosen: Option<&'a [String]>,
     /// draws the list of templates in the Insert menu and returns the picked one
     pub templates: &'a dyn Fn(&mut Ui) -> Option<String>,
+    /// paints the icon that a link source names
+    pub icon: &'a dyn Fn(&egui::Painter, Rect, &str, egui::Color32),
 }
 
 /// What a click in the toolbar or in one of its menus asks for.
@@ -470,11 +472,17 @@ fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a
 }
 
 /// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false.
-fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool) -> bool {
+fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool, icon: Option<&dyn Fn(&egui::Painter, Rect, &str, egui::Color32)>) -> bool {
     let key = note_entries::key_of(keys, item.action);
-    let button = egui::Button::new(note_entries::row(ui, item.name.clone(), &item.syntax, &key)).selected(on);
+    // room for the icon in front of the name, as in the list of callouts
+    let name = if icon.is_some() { format!("      {}", item.name) } else { item.name.clone() };
+    let button = egui::Button::new(note_entries::row(ui, name, &item.syntax, &key)).selected(on);
     let response = ui.add_enabled(enabled, button).on_disabled_hover_text(tr("menu-off-table-cell"));
     let tip = item.tooltip(keys);
+    if let Some(paint) = icon {
+        let at = Rect::from_min_size(response.rect.left_center() + Vec2::new(6.0, -8.0), Vec2::splat(16.0));
+        paint(ui.painter(), at, &item.icon, ui.visuals().text_color());
+    }
     crate::script::hint(ui.ctx(), &tip, response.rect);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
     let clicked = response.clicked();
@@ -514,7 +522,8 @@ fn link_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
             ui.separator();
         }
         for item in items {
-            if item_row(ui, palettes.keys, item, false, enabled_entry(item, cell)) {
+            let enabled = enabled_entry(item, cell);
+            if item_row(ui, palettes.keys, item, false, enabled, (!item.icon.is_empty()).then_some(palettes.icon)) {
                 out = Some(Act::Do(item.what.clone()));
             }
         }
@@ -575,7 +584,7 @@ fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
                 }
             }),
             _ => {
-                if item_row(ui, palettes.keys, &item, false, enabled) {
+                if item_row(ui, palettes.keys, &item, false, enabled, None) {
                     out = Some(Act::Do(item.what.clone()));
                 }
             }
@@ -770,7 +779,7 @@ impl FormatBar {
                 }
                 _ => {
                     let Some(cmd) = t.cmd() else { continue };
-                    if item_row(ui, palettes.keys, &note_entries::of(cmd), false, enabled_in(cmd, cell)) {
+                    if item_row(ui, palettes.keys, &note_entries::of(cmd), false, enabled_in(cmd, cell), None) {
                         out = Some(Act::Do(What::Cmd(cmd)));
                     }
                 }
@@ -790,7 +799,7 @@ impl FormatBar {
         let (apply_key, palette_key) = if mark { (Action::NoteHighlightColour, Action::NoteHighlightPalette) } else { (Action::NoteFontColour, Action::NoteFontPalette) };
         let last = if mark { self.last_mark } else { self.last_font };
         let sc = palettes.scale;
-        let item = Item { name: tip.clone(), syntax: crate::colour_tags::hex(last), action: Some(apply_key), what: What::Cmd(Cmd::Clear) };
+        let item = Item { name: tip.clone(), icon: String::new(), syntax: crate::colour_tags::hex(last), action: Some(apply_key), what: What::Cmd(Cmd::Clear) };
         let main_tip = item.tooltip(palettes.keys);
         // the two parts of the split button sit side by side without a gap, with a divider between them
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);

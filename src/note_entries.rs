@@ -65,6 +65,8 @@ pub struct Item {
     pub syntax: String,
     pub action: Option<Action>,
     pub what: What,
+    /// the icon of a link source, by the name the registry has for it; empty for every other entry
+    pub icon: String,
 }
 
 /// The keys bound now, of the actions that have one.
@@ -88,7 +90,7 @@ pub fn key_of(keys: &Keys, action: Option<Action>) -> String {
 
 impl Item {
     fn new(name: String, syntax: impl Into<String>, action: Option<Action>, what: What) -> Item {
-        Item { name, syntax: syntax.into(), action, what }
+        Item { name, syntax: syntax.into(), action, what, icon: String::new() }
     }
 
     /// The tooltip of a button for the entry: its name, what is typed and the key, each when there is one.
@@ -170,7 +172,7 @@ pub fn sources() -> Vec<Item> {
         .into_iter()
         .map(|e| {
             let syntax = e.prefix.as_ref().map_or_else(String::new, |p| format!("[[{p} "));
-            Item::new(e.name.clone(), syntax, None, What::Source(e.owner.clone()))
+            Item { icon: e.icon.to_string(), ..Item::new(e.name.clone(), syntax, None, What::Source(e.owner.clone())) }
         })
         .collect()
 }

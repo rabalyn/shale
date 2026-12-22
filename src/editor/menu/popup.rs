@@ -338,6 +338,24 @@ fn ask(ui: &mut Ui, at: &Target, env: &Env, (what, item, cell_off): (What, Item,
     }
 }
 
+/// [`ask`] for a link source: its icon in front of the name. Off in a table cell of the grid.
+fn source(ui: &mut Ui, at: &Target, env: &Env, (what, item): (What, &Item), out: &mut Option<What>) {
+    let (a, b) = (super::Place::of(&at.text, at.sel.start), super::Place::of(&at.text, at.sel.end));
+    let why = a.closed().or_else(|| b.closed()).or_else(|| (at.grid && (a.table || b.table)).then_some(Why::TableCell)).map(reason);
+    let response = ui.add_enabled(why.is_none(), item_button(ui, env, format!("      {}", item.name), item));
+    let response = match why {
+        Some(why) => response.on_disabled_hover_text(why),
+        None => response,
+    };
+    let room = egui::Rect::from_min_size(response.rect.left_center() + egui::vec2(6.0, -8.0), egui::Vec2::splat(16.0));
+    crate::layout::paint_named(ui.painter(), room, &item.icon, ui.visuals().text_color());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), &item.name));
+    seen(ui, &response, None);
+    if response.clicked() {
+        *out = Some(what);
+    }
+}
+
 fn context_label(e: Entry) -> String {
     match e {
         Entry::RowAbove => tr("menu-row-above"),
@@ -433,7 +451,7 @@ fn link_to(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
     }
     for item in sources {
         if let note_entries::What::Source(owner) = &item.what {
-            ask(ui, at, env, (What::LinkList(owner.clone()), item.clone(), at.grid), out);
+            source(ui, at, env, (What::LinkList(owner.clone()), &item), out);
         }
     }
     if out.is_some() {
@@ -485,9 +503,9 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
 }
 
 fn thesis(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
-    ask(ui, at, env, (What::Cite, Item { name: tr("menu-citation"), syntax: "[@".into(), action: Some(Action::NoteCite), what: note_entries::What::Formula }, true), out);
-    ask(ui, at, env, (What::Reference, Item { name: tr("menu-reference"), syntax: "[@".into(), action: Some(Action::NoteReference), what: note_entries::What::Formula }, true), out);
-    ask(ui, at, env, (What::Label, Item { name: tr("menu-label"), syntax: "{#".into(), action: Some(Action::NoteLabel), what: note_entries::What::Formula }, true), out);
+    ask(ui, at, env, (What::Cite, Item { name: tr("menu-citation"), syntax: "[@".into(), icon: String::new(), action: Some(Action::NoteCite), what: note_entries::What::Formula }, true), out);
+    ask(ui, at, env, (What::Reference, Item { name: tr("menu-reference"), syntax: "[@".into(), icon: String::new(), action: Some(Action::NoteReference), what: note_entries::What::Formula }, true), out);
+    ask(ui, at, env, (What::Label, Item { name: tr("menu-label"), syntax: "{#".into(), icon: String::new(), action: Some(Action::NoteLabel), what: note_entries::What::Formula }, true), out);
     ui.separator();
     for m in Marker::ALL {
         entry(ui, at, env, Entry::Marker(m), m.label().to_string(), out);

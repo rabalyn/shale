@@ -66,7 +66,7 @@ impl crate::link_prefix::Source for Nothing {
     }
 }
 
-// spec: EDIT-328
+// spec: EDIT-328, EDIT-330
 #[test]
 fn edit_328_what_is_shown_for_a_link_source_opens_its_list_and_follows_a_new_prefix() {
     let owner = "edit-328-source";
@@ -75,6 +75,7 @@ fn edit_328_what_is_shown_for_a_link_source_opens_its_list_and_follows_a_new_pre
         crate::link_prefix::register(owner, shown, "tqne", chosen, std::sync::Arc::new(Nothing));
         let item = sources().into_iter().find(|i| i.what == What::Source(owner.to_string())).expect("the source is listed");
         assert_eq!(item.syntax, syntax);
+        assert_eq!(item.icon, "link", "the icon the source is registered with is drawn beside its name");
         let (_, typed) = crate::link_assist::link_query(&item.syntax, item.syntax.chars().count()).expect("a link is being typed");
         assert_eq!(crate::link_prefix::context(&typed).map(|f| f.owner), Some(owner.to_string()));
     }

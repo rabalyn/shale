@@ -112,6 +112,11 @@ fn paint_puzzle(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
     p.circle_stroke(Pos2::new(body.max.x + w * 0.09, body.center().y), w * 0.1, s);
 }
 
+/// The icon that a name of a link source or of an add-on means, painted into `r` (EDIT-330).
+pub(crate) fn paint_named(p: &egui::Painter, r: Rect, name: &str, c: Color32) {
+    paint_icon(p, r, crate::addon_ui::ribbon::icon_named(Some(name)), c);
+}
+
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let s = Stroke::new(1.5, c);
     let cx = r.center();
@@ -1229,6 +1234,7 @@ impl ShaleApp {
                     keys: &keys,
                     chosen: self.cfg.toolbar_buttons.as_deref(),
                     templates: &templates,
+                    icon: &paint_named,
                 };
                 ui.add_space(4.0);
                 let mut colours = self.vdata.state.toolbar_colours();

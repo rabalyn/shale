@@ -460,7 +460,7 @@ fn bar_ends(width: f32, scale: f32) -> (egui::Rect, egui::Rect) {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut bar = crate::format_bar::FormatBar::default();
-    let palettes = crate::format_bar::Palettes { badges: &Default::default(), highlight: &[[255, 255, 0]], font: &[[255, 0, 0]], scale, text: egui::Id::NULL, keys: &[], chosen: None, templates: &|_| None };
+    let palettes = crate::format_bar::Palettes { badges: &Default::default(), highlight: &[[255, 255, 0]], font: &[[255, 0, 0]], scale, text: egui::Id::NULL, keys: &[], chosen: None, templates: &|_| None, icon: &|_, _, _, _| {} };
     let mut nodes = vec![];
     for _ in 0..3 {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), ..Default::default() };
