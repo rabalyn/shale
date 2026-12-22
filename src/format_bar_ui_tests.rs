@@ -2522,6 +2522,8 @@ fn edit_331_the_right_click_menu_offers_what_a_source_inserts_and_the_pick_is_at
     fx.press(egui::Key::Enter, egui::Modifiers::NONE);
     let link = crate::link_prefix::markdown_link("a.jpg", FILE_URL);
     assert_eq!(fx.text(), format!("one {link}two three\n"));
+    // the first download in a vault asks (EXT-441); after a no the keyboard is the note's again
+    fx.click(&crate::i18n::tr("link-consent-no"));
     fx.press(egui::Key::Z, egui::Modifiers::COMMAND);
     assert_eq!(fx.text(), "one two three\n", "one undo step");
     crate::link_prefix::unregister(owner);

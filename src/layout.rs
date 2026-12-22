@@ -134,6 +134,16 @@ fn paint_puzzle(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
     p.circle_stroke(Pos2::new(body.max.x + w * 0.09, body.center().y), w * 0.1, s);
 }
 
+/// The icons that only an add-on names (EXT-417, EXT-434); any other is the puzzle piece.
+fn paint_of_an_addon(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, icon: Icon) {
+    match icon {
+        Icon::Ticket => paint_ticket(p, cx, w, s),
+        Icon::Server => paint_server(p, cx, w, s, s.color),
+        Icon::Picture => paint_picture(p, cx, w, s, s.color),
+        _ => paint_puzzle(p, cx, w, s),
+    }
+}
+
 /// The icon that a name of a link source or of an add-on means, painted into `r` (EDIT-330).
 pub(crate) fn paint_named(p: &egui::Painter, r: Rect, name: &str, c: Color32) {
     paint_icon(p, r, crate::addon_ui::ribbon::icon_named(Some(name)), c);
@@ -388,10 +398,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.line_segment([Pos2::new(cx.x - w * 0.31 + w * x, y), Pos2::new(cx.x - w * 0.31 + w * (x + len), y)], s);
             }
         }
-        Icon::Ticket => paint_ticket(p, cx, w, s),
-        Icon::Server => paint_server(p, cx, w, s, c),
-        Icon::Picture => paint_picture(p, cx, w, s, c),
-        Icon::Addon => paint_puzzle(p, cx, w, s),
+        Icon::Ticket | Icon::Server | Icon::Picture | Icon::Addon => paint_of_an_addon(p, cx, w, s, icon),
         Icon::History => paint_history(p, cx, w, s),
         Icon::Thread => {
             // a line through three dots: the mails of a thread

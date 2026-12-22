@@ -53,7 +53,7 @@ src/import/tb_store.rs | mork_rows | 103
 src/keymap_view/ui.rs | show | 101
 src/keys_ui.rs | show | 157
 src/layout.rs | note_view | 151
-src/layout.rs | paint_icon | 264
+src/layout.rs | paint_icon | 263
 src/layout.rs | tab_bar | 121
 src/layout.rs | view_header | 142
 src/link_assist.rs | after | 229
