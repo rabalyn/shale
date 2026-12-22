@@ -598,15 +598,10 @@ fn ext_234_the_search_field_finds_no_setting_of_a_page_that_is_not_listed() {
     for (tag, fixture, listed) in [("field-listed", with, true), ("field-unlisted", without, false)] {
         let mut w = W::new(tag, fixture, &[], SettingsTab::Vault);
         let key = |pressed, key, modifiers| eframe::egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
-        for event in [
-            key(true, egui::Key::F, egui::Modifiers::COMMAND),
-            key(false, egui::Key::F, egui::Modifiers::COMMAND),
-            eframe::egui::Event::Text("Matrix accounts and saving chats".to_string()),
-            key(true, egui::Key::Enter, egui::Modifiers::NONE),
-        ] {
+        for event in [key(true, egui::Key::F, egui::Modifiers::COMMAND), key(false, egui::Key::F, egui::Modifiers::COMMAND), eframe::egui::Event::Text("matrix element rooms demo".to_string())] {
             w.hl.frame(&mut w.app, vec![event]);
             w.hl.frames(&mut w.app, 2);
         }
-        assert_eq!(w.current() == Some(SettingsTab::Addon(addon_tabs::MATRIX)), listed, "{tag}: {:?}", w.current());
+        assert_eq!(w.shows("Matrix accounts and saving chats"), listed, "{tag}: {:?}", w.hl.text);
     }
 }
