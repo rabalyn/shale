@@ -302,6 +302,15 @@ The state of a sync (which query is seeded, the cursor of a seed that stopped, t
 | `addons.netbox.accounts` | empty | Settings → Add-ons → NetBox (its own page): the accounts, one table `[[addons.netbox.accounts]]` each: `id`, `name`, `url` (`https`, or `http` for a server on this computer; a path below the host is kept) and the types to search, `search_devices`, `search_virtual_machines`, `search_ip_addresses`, `search_prefixes`, `search_vlans`, `search_sites` (on) and `search_racks`, `search_circuits`, `search_clusters`, `search_tenants` (off). The token is **never** in the file: it is in the system keyring |
 | `addons.netbox.link_prefix` | empty (`n`) | Settings → Add-ons → NetBox → Prefix after [[: one to eight letters or digits; a prefix that Shale or another add-on has is not used |
 
+## Immich ([[Immich]])
+
+| Key | Default | Where |
+|---|---|---|
+| `addons.immich.accounts` | empty | Settings → Add-ons → Immich (its own page): the accounts, one table `[[addons.immich.accounts]]` each: `id`, `name`, `url` (`https`, or `http` for a server on this computer; a path below the host is kept) and `search_content` (on: also search by what is in the picture). The API key is **never** in the file: it is in the system keyring |
+| `addons.immich.link_prefix` | empty (`i`) | Settings → Add-ons → Immich → Prefix after [[: one to eight letters or digits; a prefix that Shale or another add-on has is not used |
+| `addons.immich.picture_size` | `2048` (`original`, `1024`, `2048`, `4096`) | Settings → Add-ons → Immich → Size of a downloaded picture: the longest side of the saved picture, or the original; can be changed for one pick |
+| `addons.immich.picture_location` | `remove` (`keep`, `remove`) | Settings → Add-ons → Immich → Location of a downloaded picture: whether the saved picture keeps the place where it was taken; can be changed for one pick |
+
 A link source whose finds can be downloaded ([[Notes and links#Suggestions while you type]]) may also have the settings
 `addons.<name>.picture_size` (`original`, `1024`, `2048` or `4096`; `2048` when unset) and `addons.<name>.picture_location` (`keep` or
 `remove`; `remove` when unset), on its page in Settings → Add-ons: what a download starts with.
