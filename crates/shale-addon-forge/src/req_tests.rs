@@ -36,8 +36,8 @@ fn frg_111_items_comments_statuses_runs_repos_and_searches_have_their_keys_and_t
     assert_eq!((Req::Statuses(statuses.clone()).key().as_str(), Req::Statuses(statuses).public_key().as_str()), ("gh/o/n/commit/abc/statuses", "gh/o/n/commit/abc"));
     let runs = ForgeRunsParams { account: "gh".into(), repo: "o/n".into(), branch: Some("main".into()), page: 1 };
     assert_eq!((Req::Runs(runs.clone()).key().as_str(), Req::Runs(runs).public_key().as_str()), ("gh/o/n/run/?branch=main&p=1", "gh/o/n/run/"));
-    let repos = ForgeReposParams { account: "gh".into(), page: 3 };
-    assert_eq!((Req::Repos(repos.clone()).key().as_str(), Req::Repos(repos).public_key().as_str()), ("gh//repos?p=3", "gh//repos"));
+    let repos = ForgeReposParams { account: "gh".into(), page: 3, names: Vec::new() };
+    assert_eq!((Req::Repos(repos.clone()).key().as_str(), Req::Repos(repos).public_key().as_str()), ("gh//repos?p=3&n=", "gh//repos"));
     let search = ForgeSearchParams { account: "gh".into(), query: "a b&c".into(), kind: None, page: 1 };
     assert!(Req::Search(search.clone()).key().starts_with("gh//search?q=a%20b%26c") && Req::Search(search).public_key() == "gh//search");
     let counts = CountsParams { account: "gh".into(), repo: "o/n".into() };
@@ -51,7 +51,7 @@ fn frg_101_lists_runs_statuses_and_searches_are_fresh_for_60_s_and_details_comme
     let item = ForgeItemParams { account: "gh".into(), repo: "o/n".into(), kind: ForgeItemKind::Issue, id: "1".into() };
     assert_eq!(Req::List(list("gh", 1)).ttl_ms(), 60_000);
     assert_eq!(Req::Detail(item).ttl_ms(), 300_000);
-    assert_eq!(Req::Repos(ForgeReposParams { account: "gh".into(), page: 1 }).ttl_ms(), 300_000);
+    assert_eq!(Req::Repos(ForgeReposParams { account: "gh".into(), page: 1, names: Vec::new() }).ttl_ms(), 300_000);
     assert_eq!(Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "a".into() }).ttl_ms(), 60_000);
 }
 

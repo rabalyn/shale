@@ -39,6 +39,8 @@ mod drafts_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+#[cfg(test)]
+mod favourite_tests;
 pub mod follow;
 #[cfg(test)]
 mod follow_tests;
@@ -61,11 +63,14 @@ mod sidebar_tests;
 #[cfg(test)]
 mod source_tests;
 pub mod state;
+// built for the tests until step 2 of #1568 draws it
 #[cfg(test)]
 mod testkit;
 pub mod text;
 #[cfg(test)]
 mod text_tests;
+#[cfg(test)]
+pub mod tree;
 pub mod view;
 
 use std::collections::HashMap;
@@ -373,6 +378,11 @@ pub enum ForgeCommand {
         account: String,
         page: u32,
     },
+    /// Repositories of an account by name: its favourites (FRG-292).
+    Favourites {
+        account: String,
+        names: Vec<String>,
+    },
     List(ListKey),
     Item(ItemKey),
     /// The next page of the comments of an item.
@@ -436,7 +446,16 @@ pub enum ForgeUpdate {
     },
     Repos {
         account: String,
+        page: u32,
         repos: Vec<Repo>,
+        next_page: Option<u32>,
+    },
+    /// The answer to [`ForgeCommand::Favourites`]: the repositories that are there, and the ones that are not, with why (FRG-292). A name in neither was not answered.
+    Favourites {
+        account: String,
+        names: Vec<String>,
+        repos: Vec<Repo>,
+        missing: Vec<(String, String)>,
     },
     List {
         key: ListKey,
@@ -632,7 +651,14 @@ pub enum Failed {
         repo: String,
         page: u32,
     },
-    Repos(String),
+    Repos {
+        account: String,
+        page: u32,
+    },
+    Favourites {
+        account: String,
+        names: Vec<String>,
+    },
     List(ListKey),
     Item(ItemKey),
     Comments(ItemKey),

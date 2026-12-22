@@ -5,7 +5,7 @@ id = "forge"
 # the name the host shows
 name = "Forges"
 version = "0.9.0"
-# The prefix of the search over everything (`g:`) and of the completion after `[[` (`[[g `): the issues, pull requests, commits and repositories of the followed repositories,
+# The prefix of the search over everything (`g:`) and of the completion after `[[` (`[[g `): the issues, pull requests, commits and repositories of the favourite repositories,
 # read from the host's index (FRG-202, FRG-204).
 search_prefix = "g"
 link_assist = "g"
@@ -52,10 +52,10 @@ help = "github, gitea, forgejo or gitlab. Codeberg is a Forgejo."
 
 [[account_schema.fields]]
 id = "repos"
-label = "Repositories to follow"
+label = "Favourite repositories"
 kind = "list"
 max_records = 200
-help = "The repositories of this account that the views list and whose issues, pull requests and commits are indexed, as owner/name (on GitLab group/project). Search with g:, the completion after [[g and the chips of links in notes need this list: without any repository nothing is indexed (the views then list the repositories the token can see)."
+help = "Your favourite repositories of this account, as owner/name (on GitLab group/project): they are shown first, counted, and their issues, pull requests and commits are indexed. Search with g:, the completion after [[g and the chips of links in notes need them: without a favourite nothing is indexed. The list does not limit what you can open."
 
 [[account_schema.fields.fields]]
 id = "name"
@@ -63,7 +63,7 @@ label = "Repository"
 kind = "text"
 required = true
 
-# How often the index of the followed repositories looks for changes (`poll_minutes`, FRG-201, EXT-310): the host's scheduler reads this field by its reserved name and runs the
+# How often the index of the favourite repositories looks for changes (`poll_minutes`, FRG-201, EXT-310): the host's scheduler reads this field by its reserved name and runs the
 # account's sync that often; 0 means only when Shale starts and by hand, at least 2 and at most 1440 (a day) otherwise.
 [[account_schema.fields]]
 id = "poll_minutes"

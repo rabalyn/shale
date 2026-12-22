@@ -6,7 +6,7 @@ use super::*;
 use crate::extension::check::{check, Checked, Incoming};
 use serde_json::json;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_JOB_LOG, FORGE_LIST, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
+use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_JOB_LOG, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
 use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
@@ -665,4 +665,28 @@ fn frg_234_a_click_becomes_one_forge_job_log_request_and_a_bad_answer_says_nothi
     source.command(ask("1/../2"));
     assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::JobLog { .. }, .. }));
     assert_eq!(link.sent(FORGE_JOB_LOG).len(), 2);
+}
+
+// spec: FRG-292, EXT-419
+#[test]
+fn frg_292_favourites_go_out_as_names_and_come_back_with_the_missing_ones() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_REPOS, json!({"repos": [{"account": "a1", "full_name": "o/n"}], "next_page": null, "missing": [{"name": "o/gone", "why": "Not Found"}]}));
+    source.command(ForgeCommand::Favourites { account: "a1".into(), names: vec!["o/n".into(), "o/gone".into()] });
+    assert_eq!(link.sent(FORGE_REPOS), [json!({"account": "a1", "page": 1, "names": ["o/n", "o/gone"]})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::Favourites { repos, missing, names, .. }] = got.as_slice() else { panic!("{got:?}") };
+    assert_eq!((repos.len(), names.len()), (1, 2));
+    assert_eq!(missing, &[("o/gone".to_string(), "Not Found".to_string())]);
+}
+
+// spec: EXT-419
+#[test]
+fn ext_419_a_page_of_the_list_goes_out_without_names_and_an_answer_without_the_new_fields_is_read() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_REPOS, json!({"repos": [{"account": "a1", "full_name": "o/n"}], "next_page": 3}));
+    source.command(ForgeCommand::Repos { account: "a1".into(), page: 2 });
+    assert_eq!(link.sent(FORGE_REPOS), [json!({"account": "a1", "page": 2})], "an older add-on reads this request");
+    let got = polled(&mut source);
+    let [ForgeUpdate::Repos { page: 2, next_page: Some(3), .. }] = got.as_slice() else { panic!("{got:?}") };
 }

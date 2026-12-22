@@ -108,8 +108,7 @@ impl ShaleApp {
             // the helper learns an account's settings from its record, never the token (FRG-114): the same record the other add-ons get
             // read once for each state of the installed set: `Cached` keeps a manifest, a missing one too (EXT-155)
             let manifest = self.addons_app.manifest(ADDON);
-            let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
-            crate::extension::forge::set_records(records);
+            self.forge_records();
             self.forge.sync_accounts(&entries);
             // (an account that the settings have again keeps its unsent texts, FRG-010)
             let cfg = &self.cfg;
@@ -143,6 +142,13 @@ impl ShaleApp {
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
         }
+    }
+
+    /// The accounts' records that the source tells the add-on (FRG-114): the settings' as they are now.
+    pub(crate) fn forge_records(&mut self) {
+        let manifest = self.addons_app.manifest(ADDON);
+        let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
+        crate::extension::forge::set_records(records);
     }
 
     /// Every frame: the snapshot of the index follows the accounts and the add-on being on, the sources that read it (`g:`, `[[g `, the chips of notes) are there while it is,

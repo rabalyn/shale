@@ -154,7 +154,7 @@ fn item_params(id: &str, kind: ForgeItemKind) -> ForgeItemParams {
 fn read_the_lab(l: &Live) {
     let checked = l.engine.check(&*l.net, ACCOUNT).unwrap_or_else(|e| panic!("check: {e}"));
     assert!(!checked.login.is_empty(), "the user of the token");
-    let repos = l.engine.repos(&l.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap_or_else(|e| panic!("repos: {e}"));
+    let repos = l.engine.repos(&l.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1, names: vec![LAB.into()] }).unwrap_or_else(|e| panic!("repos: {e}"));
     assert_eq!(repos.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [LAB], "only the lab repository is asked for");
     let params = ForgeListParams { account: ACCOUNT.into(), repo: LAB.into(), kind: ForgeItemKind::Issue, filter: ForgeListFilter { state: ForgeStateFilter::All, ..ForgeListFilter::default() }, page: 1, per_page: 30 };
     let page = l.engine.list(&l.dyn_net, params).unwrap_or_else(|e| panic!("list: {e}"));

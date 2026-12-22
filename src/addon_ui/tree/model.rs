@@ -82,6 +82,46 @@ pub struct Tree {
     pub roots: Vec<usize>,
 }
 
+/// What the folds need of a branch.
+pub trait Foldable {
+    fn key(&self) -> &str;
+    fn default_open(&self) -> bool;
+}
+
+/// A tree that [`super::flat`] walks and [`super::folds`] folds: the ticket tree and the forge tree (FRG-295).
+pub trait Shape {
+    type Branch: Foldable;
+    fn roots(&self) -> &[usize];
+    fn branches(&self) -> &[Self::Branch];
+    fn children(branch: &Self::Branch) -> &[Child];
+}
+
+impl Foldable for Branch {
+    fn key(&self) -> &str {
+        &self.key
+    }
+
+    fn default_open(&self) -> bool {
+        self.default_open
+    }
+}
+
+impl Shape for Tree {
+    type Branch = Branch;
+
+    fn roots(&self) -> &[usize] {
+        &self.roots
+    }
+
+    fn branches(&self) -> &[Branch] {
+        &self.branches
+    }
+
+    fn children(branch: &Branch) -> &[Child] {
+        &branch.children
+    }
+}
+
 /// The items of one group: its subgroups and its own items.
 #[derive(Default)]
 struct Group {

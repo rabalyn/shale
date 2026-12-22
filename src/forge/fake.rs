@@ -417,7 +417,12 @@ impl FakeSource {
     fn answer(&mut self, cmd: &ForgeCommand) -> Vec<ForgeUpdate> {
         match cmd {
             ForgeCommand::Branches { account, repo, page } => vec![ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: vec!["main".into(), "feature/topic".into()], next_page: None }],
-            ForgeCommand::Repos { account, .. } => vec![ForgeUpdate::Repos { account: account.clone(), repos: repos_of(account) }],
+            ForgeCommand::Repos { account, page } => vec![ForgeUpdate::Repos { account: account.clone(), page: *page, repos: repos_of(account), next_page: None }],
+            ForgeCommand::Favourites { account, names } => {
+                let (repos, gone): (Vec<String>, Vec<String>) = names.iter().cloned().partition(|n| repos_of(account).iter().any(|r| &r.full_name == n));
+                let repos = repos_of(account).into_iter().filter(|r| repos.contains(&r.full_name)).collect();
+                vec![ForgeUpdate::Favourites { account: account.clone(), names: names.clone(), repos, missing: gone.into_iter().map(|n| (n, "Not Found".into())).collect() }]
+            }
             ForgeCommand::List(key) => {
                 let all: Vec<Item> = all_items(&key.r.account, &key.r.repo, key.r.kind).into_iter().filter(|i| matches(i, &key.filter, key.r.kind)).collect();
                 let per = PER_PAGE as usize;
