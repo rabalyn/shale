@@ -404,3 +404,56 @@ fn sync_200_a_file_saved_while_an_added_one_is_taken_back_stays() {
     drop(armed);
     assert_eq!(read(&t.b, "new.md"), "typed\n");
 }
+
+/// `a` sends a note under `name`, a name `b` cannot write; `b` syncs, syncs again and keeps a history version. Nothing of `b` may be committed as deleted.
+/// `says` is what the message of the sync holds.
+fn a_refused_name(tag: &str, name: &str, own: bool, says: &str) {
+    let env = Env::new(tag);
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "kept.md", "old\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // (made in the index alone: this disk may refuse the name too)
+    write(&a, "kept.md", "new\n");
+    env.git(&a, &["add", "kept.md"]);
+    let blob = env.git(&a, &["rev-parse", ":kept.md"]);
+    env.git(&a, &["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &format!("100644,{blob},{name}")]);
+    env.git(&a, &["-c", "core.protectNTFS=false", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "refused"]);
+    env.git(&a, &["push", "-q", "origin", "HEAD:main"]);
+    let sent = env.git(&a, &["rev-parse", "HEAD"]);
+    if own {
+        write(&b, "mine.md", "mine\n");
+    }
+    for round in 0..2 {
+        let why = format!("{:?}", env.try_sync(&b).err().expect("the sync says that it could not"));
+        assert!(why.contains(says), "round {round}: {why}");
+        assert_eq!(read(&b, "kept.md"), "old\n", "round {round}");
+    }
+    write(&b, "typed.md", "typed\n");
+    let repo = Repo { git: env.git.clone(), vault: b.clone(), git_dir: None };
+    let req = Request::new(Reason::Save, vec![PathBuf::from("typed.md")]);
+    let out = snapshot(&repo, &env.opts("b"), &req, &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    assert!(matches!(out, Outcome::Committed(_)), "{out:?}");
+    assert_eq!(env.git(&b, &["log", "--diff-filter=D", "--name-only", "--format=", "HEAD"]), "");
+    assert!(!b.join(".git").join("shale-merge.json").exists());
+    assert_eq!(env.git(&b, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(sent.as_str()), "nothing of b reaches the other devices");
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_name_git_refuses_is_never_seen_as_a_deletion() {
+    // `git~1` is refused by git's own check (core.protectNTFS), on every system, before a file is written
+    a_refused_name("refused-git-ff", "git~1", false, "invalid path");
+    a_refused_name("refused-git-merge", "git~1", true, "invalid path");
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_name_the_disk_refuses_is_never_seen_as_a_deletion() {
+    // longer than a file name may be: git finds it out only while it writes the files
+    let long = format!("{}.md", "n".repeat(300));
+    a_refused_name("refused-disk-ff", &long, false, &long[..40]);
+    a_refused_name("refused-disk-merge", &long, true, &long[..40]);
+}
