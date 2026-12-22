@@ -194,7 +194,8 @@ On Windows git is not confined yet.
   in the `.git` folder (`shale-recovered`), never among your notes.
 - If git cannot write every file of what it takes in (a full disk, a file another program holds, a folder you may not write), Shale
   puts the files back as they were and commits and pushes nothing. When a file cannot be put back either, the sync names it and
-  pauses, and nothing is committed until a later sync could put it back.
+  pauses, and nothing is committed until a later sync could put it back. With sync switched off, the file history puts the files back
+  itself before it keeps the next version.
 - Two notes whose names differ only in upper and lower case (`Note.md` and `note.md`), or in the form of an accent, are two
   notes on Linux but one file on Windows and macOS. A computer that cannot hold both **stops the sync** and says, for example, that
   “this disk takes the names “Note.md” and “note.md” as one name, so only one of the two notes could be kept here”. Nothing on that

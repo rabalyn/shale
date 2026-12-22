@@ -163,9 +163,19 @@ fn a_crash_while_git_wrote_the_files_before_the_merge_began_restores_the_marked_
     write(&a, "Note.md", "one\ntwo\n");
     write(&a, "Mine.md", "mine\n");
     env.sync(&a);
+    write(&a, "Note.md", "one\ntwo\nthree\n");
+    env.sync(&a);
+    write(&a, "Note.md", "one\ntwo\n");
+    env.sync(&a);
     let head = env.git(&a, &["rev-parse", "HEAD"]);
+    // the commit that comes in changed the same line: git's merge of both has markers there
+    env.git(&a, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    write(&a, "Note.md", "one\ntwo\nfour\n");
+    env.git(&a, &["-c", "user.name=s", "-c", "user.email=s@example.com", "commit", "-q", "-am", "other"]);
+    let theirs = env.git(&a, &["rev-parse", "HEAD"]);
+    env.git(&a, &["checkout", "-q", "main"]);
     // the note is there, `HEAD` is the note's commit, there is no MERGE_HEAD, and a file holds git's markers
-    super::interrupted::begin(&env.git, &a, &head, &head, &[], &[]).unwrap();
+    super::interrupted::begin(&env.git, &a, &head, &theirs, &[], &[]).unwrap();
     write(&a, "Note.md", "<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> origin/main\n");
     write(&a, "Mine.md", "typed after the crash\n");
     // the line to undo: the `going.is_none() && at_ours` branch of `interrupted::recover` (without it the next commit takes the marker text as the person's)

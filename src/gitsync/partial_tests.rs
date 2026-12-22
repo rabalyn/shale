@@ -1,7 +1,7 @@
 //! A pull that cannot write every file (SYNC-200, #1582): against real `git`, a local bare remote and a second device. The write is made to fail by a filter that
 //! refuses a text with `POISON` in it (it works as root too, where a folder's permissions refuse nothing).
 
-use crate::git::history::{self, Repo, Request};
+use crate::git::history::{self, snapshot, Outcome, Reason, Repo, Request};
 use crate::git::tests::{read, write, Env};
 use crate::git::TreeLock;
 use std::ffi::OsString;
@@ -237,4 +237,152 @@ fn sync_200_a_reset_of_a_rewrite_that_cannot_write_every_file_is_put_right_befor
     unfilter(&mut t.env, &t.b, plain);
     assert_untouched(&t);
     assert_all_arrive(&t, &[]);
+}
+
+/// `b` with a pull that is noted and was not finished: `a` sent changes of `NAMES`, and `mine` were written and committed on `b` only.
+fn noted(tag: &str, mine: &[&str]) -> (Two, String) {
+    let t = two(tag, "none", false);
+    for n in mine {
+        write(&t.b, n, "mine\nand more of mine\n");
+    }
+    t.env.git(&t.b, &["add", "-A"]);
+    if !mine.is_empty() {
+        t.env.git(&t.b, &["-c", "user.name=b", "-c", "user.email=b@example.com", "commit", "-q", "-m", "mine"]);
+    }
+    t.env.git(&t.b, &["fetch", "-q", "origin"]);
+    let ours = t.env.git(&t.b, &["rev-parse", "HEAD"]);
+    let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+    super::interrupted::begin(&t.env.git, &t.b, &ours, &theirs, &[], &[]).unwrap();
+    (t, theirs)
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_note_the_pull_does_not_write_keeps_what_the_person_cut_off_or_emptied() {
+    let t = two("partial-own", "none", false);
+    write(&t.b, "mine.md", "mine\nand more of mine\n");
+    write(&t.b, "own.md", "own\n");
+    write(&t.b, "a.md", "old\nand more of mine\n");
+    for n in NAMES.iter().skip(1) {
+        write(&t.a, n, "newer\n");
+    }
+    write(&t.a, "a.md", "old\n");
+    t.env.sync(&t.a);
+    t.env.git(&t.b, &["add", "-A"]);
+    t.env.git(&t.b, &["-c", "user.name=b", "-c", "user.email=b@example.com", "commit", "-q", "-m", "mine"]);
+    t.env.git(&t.b, &["fetch", "-q", "origin"]);
+    let ours = t.env.git(&t.b, &["rev-parse", "HEAD"]);
+    let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+    super::interrupted::begin(&t.env.git, &t.b, &ours, &theirs, &[], &[]).unwrap();
+    // after the crash the person cuts the end off their notes and empties one
+    write(&t.b, "mine.md", "mine\n");
+    write(&t.b, "own.md", "");
+    write(&t.b, "a.md", "old\n");
+    t.env.sync(&t.b);
+    assert_eq!((read(&t.b, "mine.md"), read(&t.b, "own.md"), read(&t.b, "a.md")), ("mine\n".into(), String::new(), "old\n".into()));
+}
+
+const ABOUT_CONFLICTS: &str = "How git marks a conflict:\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n";
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_note_about_conflict_markers_typed_after_the_cut_off_stays() {
+    let (t, _) = noted("partial-markers", &[]);
+    // the incoming `m.md` merges cleanly: git wrote no marker there
+    write(&t.b, "m.md", ABOUT_CONFLICTS);
+    let r = t.env.try_sync(&t.b);
+    let now = read(&t.b, "m.md");
+    let kept: Vec<_> = std::fs::read_dir(&t.b).unwrap().filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok()).collect();
+    assert!(now.contains("How git marks") || kept.iter().any(|k| k.contains("How git marks")), "{now} {r:?}");
+    assert!(!t.b.join(".git").join("shale-recovered").exists(), "nothing was taken away: {r:?}");
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_fast_forward_and_a_reset_leave_a_text_with_markers_alone() {
+    for reset in [false, true] {
+        let t = two("partial-exact", "none", false);
+        t.env.git(&t.b, &["fetch", "-q", "origin"]);
+        let ours = t.env.git(&t.b, &["rev-parse", "HEAD"]);
+        let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+        let repo = Repo { git: t.env.git.clone(), vault: t.b.clone(), git_dir: None };
+        if reset {
+            crate::git::purge::note_a_reset(&repo, &theirs).unwrap();
+        } else {
+            super::interrupted::begin_ff(&t.env.git, &t.b, &ours, &theirs, &[]).unwrap();
+        }
+        write(&t.b, "m.md", ABOUT_CONFLICTS);
+        let held = TreeLock::default();
+        let saved = super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+        assert_eq!((read(&t.b, "m.md"), saved.shelved.len()), (ABOUT_CONFLICTS.into(), 0), "reset: {reset}");
+    }
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_the_person_is_told_where_a_cut_off_rebase_s_marked_text_went() {
+    let t = two("partial-told", "none", false);
+    write(&t.b, "m.md", "mine\n");
+    t.env.git(&t.b, &["-c", "user.name=b", "-c", "user.email=b@example.com", "commit", "-q", "-am", "mine"]);
+    t.env.git(&t.b, &["fetch", "-q", "origin"]);
+    let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+    let repo = Repo { git: t.env.git.clone(), vault: t.b.clone(), git_dir: None };
+    crate::git::purge::note_a_rebase(&repo, &theirs).unwrap();
+    write(&t.b, "m.md", ABOUT_CONFLICTS);
+    let saved = crate::git::purge::recover_rebase(&repo, "2026-11-14 1200", &TreeLock::default()).unwrap();
+    assert_eq!(read(&t.b, "m.md"), "mine\n");
+    assert_eq!(saved.shelved.len(), 1);
+    assert_eq!(std::fs::read_to_string(&saved.shelved[0]).unwrap(), ABOUT_CONFLICTS);
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_a_submodule_is_left_alone_and_does_not_keep_the_note() {
+    let t = two("partial-sub", "none", false);
+    let commit = |env: &Env, dir: &std::path::Path, text: &str| {
+        write(dir, "inner.md", text);
+        env.git(dir, &["add", "-A"]);
+        env.git(dir, &["-c", "user.name=s", "-c", "user.email=s@example.com", "commit", "-q", "-m", "inner"]);
+    };
+    let sub = t.a.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    t.env.git(&sub, &["init", "-q"]);
+    commit(&t.env, &sub, "one\n");
+    t.env.sync(&t.a);
+    t.env.sync(&t.b);
+    commit(&t.env, &sub, "two\n");
+    t.env.sync(&t.a);
+    t.env.git(&t.b, &["fetch", "-q", "origin"]);
+    let ours = t.env.git(&t.b, &["rev-parse", "HEAD"]);
+    let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+    // the person's folder, with a file of its own; then a second computer where the folder is gone
+    for there in [true, false] {
+        super::interrupted::begin_ff(&t.env.git, &t.b, &ours, &theirs, &[]).unwrap();
+        if there {
+            write(&t.b, "sub/kept.md", "kept\n");
+        } else {
+            std::fs::remove_dir_all(t.b.join("sub")).unwrap();
+        }
+        let held = TreeLock::default();
+        super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+        assert!(!note(&t), "the note is gone, folder there: {there}");
+        assert_eq!(t.b.join("sub").join("kept.md").exists(), there);
+    }
+}
+
+// spec: SYNC-200
+#[test]
+fn sync_200_with_sync_off_the_history_snapshot_puts_the_files_right_and_records_no_deletion() {
+    let (t, theirs) = noted("partial-off", &[]);
+    // git removed two files of the pull and the program ended: nothing syncs from here on
+    std::fs::remove_file(t.b.join("m.md")).unwrap();
+    std::fs::remove_file(t.b.join("z.md")).unwrap();
+    write(&t.b, "typed.md", "typed\n");
+    let repo = Repo { git: t.env.git.clone(), vault: t.b.clone(), git_dir: None };
+    let req = Request::new(Reason::Save, vec![std::path::PathBuf::from("typed.md")]);
+    let out = snapshot(&repo, &t.env.opts("b"), &req, &TreeLock::default(), std::time::Duration::from_secs(5)).unwrap();
+    assert!(matches!(out, Outcome::Committed(_)), "{out:?} ({theirs})");
+    assert_eq!((read(&t.b, "m.md"), read(&t.b, "z.md")), ("old\n".into(), "old\n".into()));
+    assert_eq!(t.env.git(&t.b, &["log", "--diff-filter=D", "--name-only", "--format=", "HEAD"]), "");
+    assert!(!note(&t));
 }

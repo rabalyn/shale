@@ -265,7 +265,7 @@ fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before
     if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
         let mut adopted = purge::Adopted::default();
         rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
-        absorb(report, Saved { copies: std::mem::take(&mut adopted.kept), shelved: vec![] });
+        absorb(report, Saved { copies: std::mem::take(&mut adopted.kept), shelved: std::mem::take(&mut adopted.shelved) });
         report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         if !adopted.remains.is_empty() || !adopted.refused.is_empty() {
             report.purge_left = Some(note_left(vault, &adopted));
@@ -420,11 +420,14 @@ fn integrate_held(tree: &git::TreeGuard, git: &Git, vault: &Path, opts: &Options
     if fast {
         // SYNC-200: a note first, so a fast-forward that fails or is ended in the middle is put right and nothing is committed before that
         if let Some(l) = local {
-            interrupted::begin(git, vault, l, theirs, &kept_pairs, &[])?;
+            interrupted::begin_ff(git, vault, l, theirs, &kept_pairs)?;
         }
         if let Err(e) = tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs])) {
             if local.is_some() {
-                interrupted::put_right(tree, git, vault, &opts.stamp).map_err(|back| format!("{e} ({back})"))?;
+                let mut saved = Saved::default();
+                let back = interrupted::put_right(tree, git, vault, &opts.stamp, &mut saved);
+                absorb(report, saved);
+                back.map_err(|back| format!("{e} ({back})"))?;
             }
             return Err(e);
         }
@@ -475,7 +478,10 @@ fn merge_in(tree: &git::TreeGuard, git: &Git, vault: &Path, (opts, ident): (&Opt
         }
         // SYNC-200: a merge that failed while it wrote the files leaves no `MERGE_HEAD` but files removed or replaced
         if local.is_some() {
-            interrupted::put_right(tree, git, vault, &opts.stamp).map_err(|back| format!("{why} ({back})"))?;
+            let mut saved = Saved::default();
+            let back = interrupted::put_right(tree, git, vault, &opts.stamp, &mut saved);
+            absorb(report, saved);
+            back.map_err(|back| format!("{why} ({back})"))?;
         }
         return Err(why);
     }
