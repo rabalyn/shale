@@ -10,7 +10,7 @@ use super::foreign;
 use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, names, purge, rev, same_name, taken_in, Git, Options, TreeLock, REMOTE};
+use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, names, purge, rev, same_name, staged, taken_in, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -287,6 +287,8 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     }
     // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
     let pair_names = same_name::head_pair_names(git, vault)?;
+    // SYNC-153: before anything replaces what is staged
+    staged::keep(git, vault, &[])?;
     same_name::unstage(git, vault, &pair_names)?;
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
@@ -340,8 +342,10 @@ fn commit_clashes(git: &Git, vault: &Path, opts: &Options, ident: &[String], hel
     if clash.is_empty() {
         return Ok(());
     }
+    let specs: Vec<OsString> = clash.iter().map(|p| names::literal(p)).collect();
+    staged::keep(git, vault, &[&specs])?;
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().map(OsString::from).collect();
-    add.extend(clash.iter().map(|p| names::literal(p)));
+    add.extend(specs);
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
     let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);

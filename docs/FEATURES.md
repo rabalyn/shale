@@ -2672,7 +2672,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   (`.syncthing.*.tmp`, `.stfolder`, `.stversions`, `.stignore`, `.~lock.*#`, `~$*`, `*.tmp`, `*.part`,
   `.nfs*`, `.fuse_hidden*`, `*.icloud`, `desktop.ini`, `.DS_Store`, `Thumbs.db`), or the device-local files
   of `.shale/` (`state.json`, `undo/`). In a vault repository a snapshot commits only its own paths and
-  leaves other staged changes alone.
+  leaves other staged changes alone. A staged version that Shale's `git add` would replace (different from `HEAD` and from the
+  file) is first kept as a commit under `refs/shale/staged/<time>`, which is never pushed (SYNC-153).
 - **Messages.** A short subject and the lines `Shale-Reason:` (`save`, `idle`, `close`, `initial`,
   `sync`, `restore`, `merge`, `rename`, `delete`), `Shale-Device:`, one `Shale-Path:` per path and
   `Shale-Restored:` for a restore; a commit without them (made by another tool) is read as a subject only.

@@ -1056,3 +1056,6 @@ paperless-token-kept-missing = Das Paperless-Token bleibt im System-Schlüsselbu
 paperless-token-kept-unreadable = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } konnte nicht geprüft werden (seine Einstellungen sind nicht lesbar), er nutzt vielleicht denselben Server.
 paperless-token-kept-pending = Das Paperless-Token bleibt im System-Schlüsselbund: Einstellungen des Vaults { $vault } warten darauf, gespeichert zu werden, er nutzt vielleicht denselben Server.
 paperless-token-not-removed = Das Paperless-Token von { $server } liegt noch im System-Schlüsselbund: Es konnte nicht entfernt werden. Lösche den Eintrag dort selbst, wenn er weg soll.
+
+staged-kept = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es weitergemacht hat. Eine Datei zurückholen: git show { $ref }:DATEI
+staged-kept-moved = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es den Verlauf verschoben hat. Eine Datei zurückholen: git --git-dir="{ $dir }" show { $ref }:DATEI

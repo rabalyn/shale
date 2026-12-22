@@ -1057,3 +1057,7 @@ paperless-token-kept-missing = The Paperless token stays in the system keyring: 
 paperless-token-kept-unreadable = The Paperless token stays in the system keyring: the vault { $vault } could not be looked at (its settings cannot be read), so it may use the same server.
 paperless-token-kept-pending = The Paperless token stays in the system keyring: settings of the vault { $vault } are waiting to be saved, so it may use the same server.
 paperless-token-not-removed = The Paperless token of { $server } is still in the system keyring: it could not be removed. Delete the entry there by hand if you want it gone.
+
+# A version that only git's staging area held was kept (SYNC-153). "git add" and the rest of the command stay as they are.
+staged-kept = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it went on. To get a file back: git show { $ref }:FILE
+staged-kept-moved = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it moved the history. To get a file back: git --git-dir="{ $dir }" show { $ref }:FILE
