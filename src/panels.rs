@@ -1126,29 +1126,8 @@ impl ShaleApp {
                     keep = false;
                 }
             }
-            Modal::PaperlessConsent { id, title, note, link } => {
-                let (id, title, note, link) = (*id, title.clone(), note.clone(), link.clone());
-                let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(&ctx, |ui| {
-                    crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
-                    crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
-                    ui.horizontal(|ui| {
-                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
-                            match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
-                                Some(Ok(())) => self.dms_start_link(id, &title, &note, link, &ctx),
-                                Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
-                                None => {}
-                            }
-                            keep = false;
-                        }
-                        if ui.button("Not now").on_hover_text("The note keeps the link to the document in Paperless").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
-            }
+            Modal::LinkConsent { request, note, vault } => keep = self.link_consent(&ctx, request, note, vault),
+            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link.as_deref()),
             Modal::AddonConsent(ask) => {
                 let ask = ask.clone();
                 let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {

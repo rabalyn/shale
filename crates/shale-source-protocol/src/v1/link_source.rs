@@ -19,6 +19,9 @@ pub const LINK_FILE: &str = "link/file";
 /// The requests of a link source, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen.
 pub const LINK_METHODS: [&str; 3] = [LINK_SEARCH, LINK_CARD, LINK_FILE];
 
+/// The error code of `link/file` when the key lacks the permission for that variant (EXT-433): the host then takes another one where the person's choice allows it.
+pub const LINK_FILE_FORBIDDEN: i64 = -32012;
+
 /// The most hits of one `link/search`.
 pub const MAX_LINK_HITS: usize = 20;
 /// The most characters of one line of a hit or a card (title, detail, kind, state, label, tag, query, file name).

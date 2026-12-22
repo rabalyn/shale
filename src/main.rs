@@ -208,6 +208,7 @@ mod link_card;
 mod link_chip;
 #[cfg(test)]
 mod link_chip_tests;
+mod link_file;
 mod link_list;
 mod link_prefix;
 #[cfg(test)]
@@ -419,6 +420,7 @@ mod utf8_tests;
 mod vault;
 mod vault_cache;
 mod vault_check;
+mod vault_consent;
 mod vault_menu;
 #[cfg(test)]
 mod vault_menu_tests;

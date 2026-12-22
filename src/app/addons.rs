@@ -15,6 +15,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The add-ons of the window: kept in the data folder when this is the app itself (`persist`), else in a temporary one.
+pub(super) fn addons_of_the_window(persist: bool) -> crate::extension::app::AddonsApp {
+    let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
+    // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
+    if persist {
+        crate::addon_settings::publish(addons.settings.registry());
+    }
+    addons
+}
+
 /// A waker that repaints the window, for the hosts' threads.
 fn waker_of(ctx: &Context) -> Waker {
     let ctx = ctx.clone();
@@ -32,6 +42,7 @@ impl ShaleApp {
     /// taken in (EXT-105).
     pub(crate) fn addons_tick(&mut self, ctx: &Context) {
         self.sinks_tick(ctx);
+        self.link_download_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }

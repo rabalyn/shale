@@ -127,6 +127,7 @@ limits base
 link_assist shared
 link_card shared
 link_chip shared
+link_file shared
 link_list shared
 link_prefix shared
 link_preview shared
@@ -244,6 +245,7 @@ userguide feature
 vault shared
 vault_cache shared
 vault_check feature
+vault_consent base
 vault_menu shell
 vault_path base
 vault_state shared

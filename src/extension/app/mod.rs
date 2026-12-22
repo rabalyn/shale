@@ -521,7 +521,7 @@ impl AddonsApp {
         let net = Arc::new(NetService::new());
         let manifest = self.env.installer.manifest(id);
         let chat = super::chat::services::features(id, manifest.as_ref());
-        let spool_dir = super::launch::work_dir(&self.env.data_root, id).join("spool");
+        let spool_dir = self.spool_dir(id);
         // a chat add-on's spool is the one its source reads the files from (EXT-167): one for the run, which a start again does not clean away
         let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
         let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
@@ -551,6 +551,11 @@ impl AddonsApp {
         host.ensure_started();
         self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
         Ok(())
+    }
+
+    /// The folder where the host's blobs of add-on `id` are (EXT-101).
+    pub fn spool_dir(&self, id: &str) -> std::path::PathBuf {
+        super::launch::work_dir(&self.env.data_root, id).join("spool")
     }
 
     /// Asks a started add-on to answer a ping (the Start button of the page): it is started first when it is not running, and

@@ -21,6 +21,18 @@ mod samples;
 #[path = "remake_tests.rs"]
 mod tests;
 
+/// A JPEG that names a place in every block that can, for the tests of who calls [`remake`].
+#[cfg(test)]
+pub(crate) fn test_jpeg_with_a_place(size: (u32, u32)) -> Vec<u8> {
+    samples::sample(Format::Jpeg, &samples::Spot::all(Format::Jpeg), None, false, size)
+}
+
+/// Whether the place of [`test_jpeg_with_a_place`] is still named.
+#[cfg(test)]
+pub(crate) fn test_names_a_place(bytes: &[u8]) -> bool {
+    samples::holds(bytes, samples::SECRET)
+}
+
 use crate::limits::{MAX_IMAGE_PIXELS, MAX_PICTURE_METADATA_BYTES, MAX_REMADE_PICTURE_BYTES};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageEncoder};
@@ -132,7 +144,7 @@ impl Format {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Format::Jpeg => "JPEG",
             Format::Png => "PNG",

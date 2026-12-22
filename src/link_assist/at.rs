@@ -18,6 +18,8 @@ pub(super) struct At {
     /// none until the first frame has read where the caret is
     place: Option<Place>,
     query: String,
+    /// the list is to stand on Download once its rows are there (EXT-445)
+    download: bool,
 }
 
 /// The place a pick is written at, with what stood there when the list was opened.
@@ -52,8 +54,8 @@ impl Place {
 }
 
 /// What was picked.
-enum Picked {
-    Link(String),
+enum Chosen {
+    Link(crate::link_prefix::Picked),
     Document(crate::dms::completion::Row),
 }
 
@@ -65,7 +67,15 @@ impl LinkAssist {
         self.ext.close();
         self.dms.open = false;
         self.dms.flip = false;
-        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new() });
+        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new(), download: false });
+    }
+
+    /// [`LinkAssist::ask_at`] with Download chosen: what "insert from" a source calls (EXT-445).
+    pub fn ask_download_at(&mut self, owner: &str) {
+        self.ask_at(owner);
+        if let Some(at) = self.at.as_mut() {
+            at.download = true;
+        }
     }
 
     /// A list at a place is asked for or open: its search field has the keyboard, which the text box does not take back.
@@ -75,6 +85,8 @@ impl LinkAssist {
 
     /// [`LinkAssist::after`] for a text box that can have a list at a place: that list while there is one, else the typed lists.
     pub fn after_or_at(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
+        // (only the text of a note has a place a downloaded file can be embedded at, EXT-441)
+        self.downloads = crate::vault::kind_of(note) == crate::vault::FileKind::Note;
         let Some(at) = self.at.take() else { return self.after(ui, text, vault, output, typing, handled) };
         let out = BoxOut::of(output, self.sel(), ui.clip_rect());
         self.at_list(ui, (note, text), &out, at)
@@ -102,7 +114,7 @@ impl LinkAssist {
         let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
             self.at_documents(ui, id, pos, &mut at.query)
         } else {
-            let Some(drawn) = self.at_rows(ui, id, pos, &at.owner, &mut at.query) else {
+            let Some(drawn) = self.at_rows(ui, id, pos, &mut at) else {
                 self.close_at(ui, true);
                 return (false, None);
             };
@@ -137,35 +149,47 @@ impl LinkAssist {
     }
 
     /// The rows of a source of the registry for the search field; none when the source is gone.
-    fn at_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, owner: &str, query: &mut String) -> Option<(Option<Picked>, Rect)> {
-        let found = crate::link_prefix::found(owner, query)?;
+    fn at_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, at: &mut At) -> Option<(Option<Chosen>, Rect)> {
+        let found = crate::link_prefix::found(&at.owner, &at.query)?;
+        self.ext.downloads = self.downloads;
         // (no prefix was typed here, so there are no notes below the hits)
         self.ext.update(&found, Vec::new);
         self.ext.open = true;
-        let keyed = self.ext_pick.take().and_then(|link| self.ext.rows().find(|r| r.link == link).map(|r| r.link.clone()));
-        let (clicked, rect) = self.ext.popup(ui, id, pos, Some(query));
-        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.rows().nth(i).map(|r| r.link.clone())));
-        Some((link.map(Picked::Link), rect))
+        if std::mem::take(&mut at.download) {
+            self.ext.set_download(true);
+        }
+        let by_key = self.ext_pick.take().and_then(|link| self.ext.rows().position(|r| r.link == link));
+        let mut picked = by_key.and_then(|i| self.ext.pick(i, false));
+        let drawn = self.ext.popup(ui, id, pos, Some(&mut at.query));
+        if picked.is_none() {
+            picked = drawn.clicked.and_then(|c| self.ext.pick(c.row, c.download));
+        }
+        Some((picked.map(Chosen::Link), drawn.rect))
     }
 
     /// The documents of the Paperless server for the search field.
-    fn at_documents(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, query: &mut String) -> (Option<Picked>, Rect) {
+    fn at_documents(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, query: &mut String) -> (Option<Chosen>, Rect) {
         self.dms.poll(Some(query), Instant::now(), ui.ctx());
         self.dms.open = true;
         let keyed = self.dms_pick.take();
         let (clicked, rect) = self.dms.popup(ui, id, pos, Some(query));
-        (keyed.or(clicked).and_then(|i| self.dms.rows.get(i).cloned()).map(Picked::Document), rect)
+        (keyed.or(clicked).and_then(|i| self.dms.rows.get(i).cloned()).map(Chosen::Document), rect)
     }
 
     /// Writes the link of a pick in place of the selection, as one step of undo; nothing when the text at the place is not what it was.
-    fn write_at(&mut self, ui: &Ui, text: &mut String, place: &Place, picked: Picked) -> (bool, Option<EditorAction>) {
+    fn write_at(&mut self, ui: &Ui, text: &mut String, place: &Place, picked: Chosen) -> (bool, Option<EditorAction>) {
         if !place.unchanged(text) {
             return (false, Some(EditorAction::Say(crate::i18n::tr("link-at-changed"))));
         }
         let selected = Some(&text[place.range.clone()]).filter(|s| !s.trim().is_empty()).map(str::to_string);
         let (link, action) = match picked {
-            Picked::Link(link) => (selected.map_or_else(|| link.clone(), |s| crate::link_prefix::with_label(&link, &s)), None),
-            Picked::Document(row) => {
+            Chosen::Link(picked) => {
+                let link = selected.map_or_else(|| picked.link.clone(), |s| crate::link_prefix::with_label(&picked.link, &s));
+                // the link as it is written is what the file of a download replaces
+                let download = picked.download.map(|d| EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link.clone(), ..d })));
+                (link, download)
+            }
+            Chosen::Document(row) => {
                 // without a selection the same text as a pick in a typed list; with one, the link the app looks for when the file of a download has arrived (DMS-040)
                 let (link, title) = match selected {
                     Some(s) => {

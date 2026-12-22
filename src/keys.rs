@@ -421,6 +421,9 @@ actions! {
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     LinkDownload => "note.link_download", "Switch link and download for this pick", Editor, ["Alt+Shift+L"];
+    // the choice of one download in the list of a link source (EXT-450)
+    LinkSize => "note.link_size", "Next size of the picture that is downloaded", Editor, ["Alt+Shift+S"];
+    LinkLocation => "note.link_location", "Keep or remove the location of the picture that is downloaded", Editor, ["Alt+Shift+G"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
@@ -585,20 +588,31 @@ pub const FOCUS_PANES: [Action; 10] = [Action::FocusPane0, Action::FocusPane1, A
 pub const RIBBON_SLOTS: [Action; 10] =
     [Action::RibbonSlot1, Action::RibbonSlot2, Action::RibbonSlot3, Action::RibbonSlot4, Action::RibbonSlot5, Action::RibbonSlot6, Action::RibbonSlot7, Action::RibbonSlot8, Action::RibbonSlot9, Action::RibbonSlot10];
 
-/// The keys of [`Action::LinkDownload`] in force, for the lists of a text box, which has no keymap (EXT-447): the window puts them into the context
+/// The keys in force of one action of the lists of a text box, which has no keymap (EXT-447, EXT-450): the window puts them into the context
 /// ([`Keymap::publish_link_switch`]); where nothing did, the default.
 #[derive(Clone)]
-pub struct LinkSwitch(Vec<Binding>);
+pub struct LinkKey(Vec<Binding>);
 
-fn link_switch_id() -> eframe::egui::Id {
-    eframe::egui::Id::new("key-link-download")
+fn link_key(ctx: &eframe::egui::Context, a: Action) -> LinkKey {
+    ctx.data(|d| d.get_temp::<LinkKey>(eframe::egui::Id::new(("key-of-a-link-list", a.def().id)))).unwrap_or_else(|| LinkKey(Keymap::from_overrides(&Default::default()).bindings(a)))
 }
 
-pub fn link_switch(ctx: &eframe::egui::Context) -> LinkSwitch {
-    ctx.data(|d| d.get_temp::<LinkSwitch>(link_switch_id())).unwrap_or_else(|| LinkSwitch(Keymap::from_overrides(&Default::default()).bindings(Action::LinkDownload)))
+/// The key that turns a pick between link and download ([`Action::LinkDownload`]).
+pub fn link_switch(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkDownload)
 }
 
-impl LinkSwitch {
+/// The key for the next size of a downloaded picture ([`Action::LinkSize`]).
+pub fn link_size(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkSize)
+}
+
+/// The key that keeps or removes the location of a downloaded picture ([`Action::LinkLocation`]).
+pub fn link_location(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkLocation)
+}
+
+impl LinkKey {
     /// Takes the key out of the frame's input if it was pressed, with the character it typed (Option+Shift+L is a letter on a Mac).
     pub fn take(&self, input: &mut InputState) -> bool {
         let pressed = self.0.iter().any(|b| b.0.len() == 1 && consume_exact(input, b.0[0]));
@@ -809,10 +823,12 @@ impl Keymap {
         (!self.bindings(a).is_empty()).then(|| self.display(a))
     }
 
-    /// Makes the key of the link and download switch known to the text boxes (see [`link_switch`]).
+    /// Makes the keys of the link lists known to the text boxes (see [`link_switch`], [`link_size`], [`link_location`]).
     pub fn publish_link_switch(&self, ctx: &eframe::egui::Context) {
-        let keys = LinkSwitch(self.bindings(Action::LinkDownload));
-        ctx.data_mut(|d| d.insert_temp(link_switch_id(), keys));
+        for a in [Action::LinkDownload, Action::LinkSize, Action::LinkLocation] {
+            let keys = LinkKey(self.bindings(a));
+            ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(("key-of-a-link-list", a.def().id)), keys));
+        }
     }
 
     /// Take the key press of `a` out of the frame's input: true when one of its bindings (single
@@ -1144,8 +1160,9 @@ mod tests {
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
         // (+ the favourite key of the forge tree, FRG-297)
         // (+ the preview of the link at the cursor, EXT-438: a 1)
-        // (+ note.link_download, EXT-447: the last 1)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1);
+        // (+ note.link_download, EXT-447: a 1)
+        // (+ note.link_size and note.link_location, EXT-450: the last 2)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

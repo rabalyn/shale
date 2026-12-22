@@ -30,6 +30,12 @@ impl Spool {
         Spool::with_limit(dir, MAX_SPOOL_BYTES)
     }
 
+    /// The spool below `dir` as it is, to take or remove a blob that the add-on of this folder answered with (EXT-101). Nothing is made and
+    /// nothing is cleaned away, unlike [`Spool::new`]: the helper of the add-on may be running and writing into it.
+    pub fn existing(dir: &Path) -> Spool {
+        Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit: MAX_SPOOL_BYTES }
+    }
+
     pub fn with_limit(dir: &Path, limit: u64) -> io::Result<Spool> {
         std::fs::create_dir_all(dir)?;
         let spool = Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit };

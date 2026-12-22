@@ -4,7 +4,9 @@
 //! No text of a search is logged or written to disk. Every text of an answer is cleaned, and the link of a row is made here, never taken from the add-on.
 
 use crate::i18n::{tr, tr_args};
+use crate::link_file::Download;
 use crate::link_prefix::{self, Listing, Row, MAX_ROWS};
+use crate::media::remake::Choice;
 use crate::remote_text::plain_name;
 use shale_source_protocol::{AccountRecord, LinkHit};
 use std::collections::VecDeque;
@@ -147,7 +149,7 @@ impl Search {
         match hits {
             Some(hits) => {
                 self.kept.retain(|k| k.account != account || k.text != text);
-                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows: rows_of(hits, &url) });
+                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows: rows_of(hits, account, &url) });
                 while self.kept.len() > KEPT_TEXTS * self.accounts.len() {
                     self.kept.pop_front();
                 }
@@ -203,14 +205,16 @@ fn joined(a: &str, b: &str) -> String {
     }
 }
 
-/// The rows of the hits of the account at `url`: a hit whose address is not on that account's server is dropped (EXT-431).
-fn rows_of(hits: &[LinkHit], url: &str) -> Vec<Row> {
+/// The rows of the hits of `account` at `url`: a hit whose address is not on that account's server is dropped (EXT-431). A hit with a file can be
+/// downloaded (EXT-447).
+fn rows_of(hits: &[LinkHit], account: &str, url: &str) -> Vec<Row> {
     let own = hits.iter().filter(|h| crate::link_card::on_server(&h.url, url));
     own.take(MAX_ROWS)
         .map(|h| {
             let title = plain_name(&h.title);
             let link = link_prefix::markdown_link(&link_prefix::inert_words(&title), &h.url);
-            Row { label: title, detail: joined(&plain_name(&h.kind), &plain_name(&h.detail)), link }
+            let download = h.file.then(|| Download { account: account.to_string(), url: h.url.clone(), title: title.clone() });
+            Row { label: title, detail: joined(&plain_name(&h.kind), &plain_name(&h.detail)), link, download }
         })
         .collect()
 }
@@ -220,12 +224,19 @@ fn rows_of(hits: &[LinkHit], url: &str) -> Vec<Row> {
 pub struct Server {
     name: String,
     search: Mutex<Search>,
+    /// what a download starts with (the add-on's settings, EXT-449)
+    start: Mutex<Choice>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Server {
     pub fn new(name: &str, accounts: Vec<Account>, wake: Box<dyn Fn() + Send + Sync>) -> Server {
-        Server { name: plain_name(name), search: Mutex::new(Search::new(accounts)), wake }
+        Server { name: plain_name(name), search: Mutex::new(Search::new(accounts)), start: Mutex::default(), wake }
+    }
+
+    /// The settings' size and location, for the lists that open from now on.
+    pub fn set_start_choice(&self, choice: Choice) {
+        *self.start.lock().unwrap_or_else(|e| e.into_inner()) = choice;
     }
 
     pub fn search(&self) -> MutexGuard<'_, Search> {
@@ -244,6 +255,10 @@ fn line(state: State) -> Option<String> {
 }
 
 impl link_prefix::Source for Server {
+    fn start_choice(&self) -> Choice {
+        *self.start.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn list(&self, typed: &str) -> Listing {
         let mut search = self.search();
         if search.typed(typed, Instant::now()) {
