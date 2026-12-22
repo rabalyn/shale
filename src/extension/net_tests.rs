@@ -839,10 +839,27 @@ fn ext_442_the_broker_of_an_add_on_that_only_reads_refuses_writes_and_streams() 
     let net = Arc::new(NetService::new());
     net.add_account("work", http_account(&base, Credentials::None));
     let manifest = serde_json::from_value(json!({"id": "netbox", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "read_only": true})).unwrap();
-    net.limit_to_reads(&manifest);
+    net.limit_to_reads(Some(&manifest));
     let host = host_with(Some(net));
     let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "DELETE", "url": format!("{base}/a")}));
     assert!(error_of(&answer).1.contains("only reads"), "{answer}");
+    let answer = call(&host, methods::NET_CONNECT, json!({"account": "work", "host": "127.0.0.1", "port": closed.port, "kind": "tls"}));
+    assert!(error_of(&answer).1.contains("only reads"), "{answer}");
+}
+
+// spec: EXT-442
+#[test]
+fn ext_442_an_add_on_whose_manifest_is_unknown_is_held_to_get_and_head_and_gets_no_streams() {
+    let closed = crate::http_curl::tests::closed_port();
+    let base = format!("http://127.0.0.1:{}", closed.port);
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::None));
+    net.limit_to_reads(None);
+    let host = host_with(Some(net));
+    for method in ["POST", "PUT", "DELETE"] {
+        let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": method, "url": format!("{base}/a")}));
+        assert!(error_of(&answer).1.contains("only reads"), "{method}: {answer}");
+    }
     let answer = call(&host, methods::NET_CONNECT, json!({"account": "work", "host": "127.0.0.1", "port": closed.port, "kind": "tls"}));
     assert!(error_of(&answer).1.contains("only reads"), "{answer}");
 }

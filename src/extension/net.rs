@@ -138,10 +138,14 @@ impl NetService {
     }
 
     /// Holds the add-on to its manifest's `read_only` and `read_posts` (EXT-442). It only narrows: a manifest without `read_only` changes nothing.
-    pub fn limit_to_reads(&self, manifest: &Manifest) {
-        if manifest.read_only {
-            *lock(&self.read_only) = Some(manifest.read_posts.clone());
-        }
+    /// Without a manifest nothing is known about the add-on, so it is held to `GET` and `HEAD` and gets no streams.
+    pub fn limit_to_reads(&self, manifest: Option<&Manifest>) {
+        let posts = match manifest {
+            Some(m) if !m.read_only => return,
+            Some(m) => m.read_posts.clone(),
+            None => Vec::new(),
+        };
+        *lock(&self.read_only) = Some(posts);
     }
 
     /// The headers of an answer that start with `X` which the helper of `account` gets: the sink's `response_headers` (EXT-135). No other is passed on.
