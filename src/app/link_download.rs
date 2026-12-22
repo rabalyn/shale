@@ -169,7 +169,12 @@ impl ShaleApp {
                 }
             });
         });
-        keep && !resp.should_close()
+        let open = keep && !resp.should_close();
+        if !open {
+            // the question came from a pick in the note: the keyboard goes back there
+            self.focus_editor_if_note();
+        }
+        open
     }
 
     /// The server's address of the account the request names, if the add-on is still on and has it.
