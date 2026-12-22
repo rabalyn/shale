@@ -124,7 +124,7 @@ pub fn media_links(text: &str, media: &MediaFolder, addons: &str) -> Vec<PathBuf
     while let Some(i) = rest.find("[[") {
         let after = &rest[i + 2..];
         let Some(end) = after.find("]]") else { break };
-        let target = after[..end].split(['|', '#']).next().unwrap_or("").trim();
+        let target = crate::markdown::wiki_split(&after[..end]).0.split('#').next().unwrap_or("").trim();
         let plain = !target.split('/').any(|p| p == ".." || p.is_empty());
         let in_data = !addons.is_empty() && target.strip_prefix(addons).is_some_and(|r| r.starts_with('/') && r.split('/').skip(2).any(|p| p == "data"));
         if media.holds_link(target) || (plain && in_data) {

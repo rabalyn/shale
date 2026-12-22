@@ -479,8 +479,8 @@ fn rewrite_inline(prose: &str) -> String {
     static LINK: OnceLock<Regex> = OnceLock::new();
     let no_embeds = re(&EMBED, r"!\[\[([^\[\]\n]*)\]\]").replace_all(prose, |c: &regex::Captures| name_of(&c[1]));
     re(&LINK, r"\[\[([^\[\]\n]*)\]\]")
-        .replace_all(&no_embeds, |c: &regex::Captures| match c[1].split_once('|') {
-            Some((_, alias)) if !alias.trim().is_empty() => alias.trim().to_string(),
+        .replace_all(&no_embeds, |c: &regex::Captures| match crate::markdown::wiki_split(&c[1]) {
+            (_, Some(alias)) if !alias.trim().is_empty() => alias.trim().replace("\\|", "|"),
             _ => name_of(&c[1]),
         })
         .into_owned()
@@ -500,7 +500,7 @@ pub struct LinkSpan {
 /// The file a link names, from what is between its brackets: before `|` and before `#`, without the spaces around it
 /// (CHAT-524; the `[[` list of CHAT-540 asks the same).
 pub fn link_target(inner: &str) -> String {
-    inner.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim().to_string()
+    crate::markdown::wiki_split(inner).0.split('#').next().unwrap_or("").trim().to_string()
 }
 
 /// The `[[links]]` and the embeds `![[x]]` of a text, not in code and not in what stays with the writer (a comment, a version of the person's: CHAT-505 and
@@ -552,7 +552,7 @@ pub fn without(text: &str, ranges: &[std::ops::Range<usize>]) -> String {
 /// The name a `[[target]]` is called by: the part before `|`, without the heading after `#` and without the folders
 /// before the last `/` (the path of a note is not for the room); a link to a heading only is the heading.
 fn name_of(target: &str) -> String {
-    let target = target.split('|').next().unwrap_or("");
+    let target = crate::markdown::wiki_split(target).0;
     let (page, heading) = target.split_once('#').unwrap_or((target, ""));
     let page = page.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if page.is_empty() {
