@@ -158,12 +158,15 @@ impl ChatServices {
                 *keeper = Some(jobs);
             }
         }
-        let refused = match keeper.as_ref().map(|jobs| jobs.try_send(job)) {
-            Some(Ok(())) => return,
-            Some(Err(TrySendError::Full(job) | TrySendError::Disconnected(job))) => job,
-            None => return,
+        // (also without a thread the add-on gets its answer: it waits for one)
+        let (id, out) = match keeper.as_ref() {
+            Some(jobs) => match jobs.try_send(job) {
+                Ok(()) => return,
+                Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => (job.id, job.out),
+            },
+            None => (job.id, job.out),
         };
-        let _ = refused.out.send(Message::err(refused.id, RpcError::new(INTERNAL_ERROR, "the system keyring does not take the sign-in at the moment")));
+        let _ = out.send(Message::err(id, RpcError::new(INTERNAL_ERROR, "the system keyring does not take the sign-in at the moment")));
     }
 
     fn allow(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {

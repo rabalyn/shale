@@ -192,7 +192,7 @@ mod tests {
         }
         drop(changes);
         let (saved, told) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-        let (saves, tells, mut answers) = (saved.clone(), told.clone(), answers.to_vec().into_iter());
+        let (saves, tells, mut answers) = (saved.clone(), told.clone(), answers.iter().copied().collect::<Vec<_>>().into_iter());
         let save = move || -> Option<Kept> {
             let mut all = saves.lock().unwrap();
             let number = all.len() + 1;

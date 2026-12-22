@@ -2158,7 +2158,7 @@ fn run_of(keyring: &Keyring) -> Arc<Handover> {
 }
 
 /// A sign-in of alice and an encrypted message of hers, in a run that hands its session to `keyring`.
-fn signed_in_with_a_message(stack: &Stack, dir: &TestDir, keyring: &Keyring, room: &str) -> (Signed, AccountInfo, String, Option<crate::model::TrustState>) {
+fn signed_in_with_a_message(stack: &Stack, dir: &TestDir, keyring: &Keyring, room: &str) -> (Signed, Before) {
     let mut signed = Signed { window: window_on(dir, run_of(keyring)), accounts: Vec::new(), saved: Arc::new(Mutex::new(Vec::new())) };
     let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
     signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
@@ -2173,7 +2173,15 @@ fn signed_in_with_a_message(stack: &Stack, dir: &TestDir, keyring: &Keyring, roo
     signed.chat(&alice.id, crate::model::ChatCommand::Send { room: room.to_string(), message });
     signed.watch(&mut w, "the message", |w| w.events(&id).iter().any(|e| says(e, &text) && e.event_id.starts_with('$')));
     let trust = w.info.as_ref().map(|i| i.trust);
-    (signed, alice, text, trust)
+    (signed, Before { alice, room: room.to_string(), text, trust })
+}
+
+/// What the first run left behind.
+struct Before {
+    alice: AccountInfo,
+    room: String,
+    text: String,
+    trust: Option<crate::model::TrustState>,
 }
 
 fn says(event: &crate::model::EventItem, text: &str) -> bool {
@@ -2182,7 +2190,9 @@ fn says(event: &crate::model::EventItem, text: &str) -> bool {
 
 /// The next start of the program, with only the keyring and the folder: the same device, not asked to sign in or to verify again, and the message of before
 /// is readable.
-fn the_next_start_has_it_all(stack: &Stack, dir: &TestDir, signed: &mut Signed, keyring: &Keyring, alice: &AccountInfo, room: &str, text: &str, trust: Option<crate::model::TrustState>) {
+fn the_next_start_has_it_all(stack: &Stack, dir: &TestDir, signed: &mut Signed, keyring: &Keyring, before: &Before) {
+    let Before { alice, room, text, trust } = before;
+    let (room, trust) = (room.as_str(), *trust);
     let opened = stack.opened();
     signed.window = window_on(dir, run_of(keyring));
     signed.window.handle.send(Command::Restore);
@@ -2219,9 +2229,9 @@ fn matrix_env_ext_171_the_next_start_from_what_the_host_kept_is_the_same_device_
     let Some(tool) = seed_tool() else { return };
     let dir = TestDir::new("matrix-env-next-start");
     let (room, keyring) = (scratch_room(&tool), Keyring::default());
-    let (mut signed, alice, text, trust) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
-    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &alice, &room, &text, trust);
-    signed.sign_out(&alice.id);
+    let (mut signed, before) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
+    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &before);
+    signed.sign_out(&before.alice.id);
 }
 
 // spec: EXT-171, CHAT-223
@@ -2233,7 +2243,8 @@ fn matrix_env_ext_171_a_start_after_a_renewed_token_is_still_the_same_device() {
     let dir = TestDir::new("matrix-env-renewed-start");
     let (room, keyring) = (scratch_room(&tool), Keyring::default());
     let layout = root_of(&dir);
-    let (mut signed, alice, text, trust) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
+    let (mut signed, first) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
+    let alice = first.alice.clone();
     // the first run ends; the next one renews its token, as the client does by itself when it is near its end
     signed.window = window_on(&dir, run_of(&keyring));
     let token = |keyring: &Keyring| keyring.lock().unwrap().get(&alice.id).map(|s| s.tokens.access_token.clone());
@@ -2255,6 +2266,6 @@ fn matrix_env_ext_171_a_start_after_a_renewed_token_is_still_the_same_device() {
     assert_ne!(token(&keyring), before, "the renewed token reached the keyring");
     drop(hub);
     drop(rt);
-    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &alice, &room, &text, trust);
+    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &first);
     signed.sign_out(&alice.id);
 }
