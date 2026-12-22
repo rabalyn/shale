@@ -223,3 +223,24 @@ fn ext_159_the_command_line_says_a_note_with_an_unclosed_comment_is_not_sent_onc
     assert!(f.message.starts_with("only: Open.md is not sent: ") && f.message.contains("line 3") && !f.message.contains("SECRET"), "{}", f.message);
     assert!(w.made.lock().unwrap().iter().all(|s| s.params.lock().unwrap().is_none()), "the helper was never asked");
 }
+
+// spec: DATA-040, EXT-133
+#[test]
+fn data_040_a_push_of_the_command_line_and_of_the_window_reads_again_after_a_holder_and_sends_every_note() {
+    let w = world("onestate", Script::default(), ENABLED);
+    store_password(&w, "pw-one-state");
+    let reads = crate::one_state::holder_in_the_middle(&w.vault, "Other.md");
+    assert!(run(&w, &[], &[ADDON]).unwrap().text.contains("Sent 2 note(s)"));
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    let w = world("onestatewin", Script::default(), ENABLED);
+    store_password(&w, "pw-one-state-window");
+    let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(w.vault.clone()), view: None, keys: None }, false);
+    let made = w.made.clone();
+    app.addons_app = w.addons;
+    app.cfg.enabled_addons = vec![ADDON.to_string()];
+    let reads = crate::one_state::holder_in_the_middle(&w.vault, "Other.md");
+    app.start_sink_push(ADDON, "onestatewin", false, None, None);
+    crate::ui_test_support::poll_until("the push of the window", || made.lock().unwrap().first().is_some_and(|seen| seen.contents.lock().unwrap().len() == 2));
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

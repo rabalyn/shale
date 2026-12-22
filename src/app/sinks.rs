@@ -8,6 +8,8 @@ use crate::busy::Key;
 use crate::extension::sink::net;
 use crate::extension::sink::run::{self, Report, RunDirs};
 use crate::extension::sink::state::{key_of, Finished, Pushing};
+use crate::one_state::{self, Side};
+use crate::publish_rules::rules;
 use crate::sinks::{choose, plan::HashCache, settings, writeback};
 use crate::vault::Vault;
 use std::sync::{Arc, Mutex};
@@ -66,7 +68,7 @@ impl ShaleApp {
         let step = Arc::new(Mutex::new("Starting…".to_string()));
         let (say_step, say_ctx, notify_ctx) = (step.clone(), self.ctx.clone(), self.ctx.clone());
         let cache = self.sink_marks.doc_cache();
-        let (vault_settings, addon_id, job_root) = (self.vdata.settings.clone(), addon.to_string(), root.clone());
+        let (addon_id, sink_id, job_root) = (addon.to_string(), sink.to_string(), root.clone());
         let confirmed = confirmed.unwrap_or_default();
         let label = if dry_run { format!("Looking at what a push to {} would do…", decl.name) } else { format!("Pushing to {}…", decl.name) };
         let job = self.busy.spawn_cancellable(
@@ -82,10 +84,20 @@ impl ShaleApp {
                     }
                 };
                 say("Reading the notes…");
-                let vault = Vault::open(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
-                let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
-                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
-                let mut push = run::Push::new(&addon_id, decl, mine.values.clone(), job_root, built.plan, (run_id, dirs));
+                // the notes and the settings are read as one state of the vault (DATA-040); nothing is sent before that is proven
+                let waiting = || say("Waiting for the files of the vault, which are busy");
+                let (built, mine) = one_state::read(&job_root, Side::Window, &|| cancel.is_cancelled(), &waiting, || {
+                    let vault_settings = rules::read_settings(&job_root)?;
+                    let mine = settings::read(&vault_settings, &addon_id, &sink_id);
+                    if !mine.enabled {
+                        return Err(format!("{} is off for this vault: switch it on in Settings → Publishing", decl.name));
+                    }
+                    let vault = Vault::open(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
+                    let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
+                    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
+                    Ok((built, mine))
+                })?;
+                let mut push = run::Push::new(&addon_id, decl, mine.values, job_root.clone(), built.plan, (run_id, dirs));
                 // XWIKI-184: what was shown is what is sent: a note that is not the one reviewed sends nothing
                 let now = push.plan.note_hashes();
                 if let Some(k) = confirmed.expect.iter().find(|(k, h)| now.get(*k) != Some(*h)).map(|(k, _)| k.clone()) {

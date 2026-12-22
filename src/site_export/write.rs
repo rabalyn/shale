@@ -52,6 +52,31 @@ fn remove_empty_parents(out: &Path, mut path: PathBuf) {
 
 /// Write `export` to `out`. On an error `out` is as it was.
 pub fn write(export: &Export, out: &Path) -> Result<(), String> {
+    stage(export, out)?.move_in(export)
+}
+
+/// The tree of an export, made next to its output folder and not yet moved in; dropped, it is gone.
+pub struct Staged {
+    work: PathBuf,
+    out: PathBuf,
+    earlier: BTreeSet<String>,
+}
+
+impl Staged {
+    /// Into the output folder, for the export it was made from. On an error the folder is as it was.
+    pub fn move_in(self, export: &Export) -> Result<(), String> {
+        move_in(export, &self.work, &self.out, &self.earlier)
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.work);
+    }
+}
+
+/// Everything of `export` that is read from the vault, made next to `out`; `out` is not touched.
+pub fn stage(export: &Export, out: &Path) -> Result<Staged, String> {
     if let Some(bad) = export.files.iter().find(|f| !plain(&f.path)) {
         return Err(format!("{} is not a path inside the site", bad.path));
     }
@@ -68,14 +93,9 @@ pub fn write(export: &Export, out: &Path) -> Result<(), String> {
     }
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| io_error("create", parent, e))?;
-    let work = work_folder(out)?;
-    let made = make_tree(export, &work);
-    if let Err(e) = made.and_then(|()| move_in(export, &work, out, &earlier)) {
-        let _ = fs::remove_dir_all(&work);
-        return Err(e);
-    }
-    let _ = fs::remove_dir_all(&work);
-    Ok(())
+    let staged = Staged { work: work_folder(out)?, out: out.to_path_buf(), earlier };
+    make_tree(export, &staged.work)?;
+    Ok(staged)
 }
 
 /// The whole tree, and the manifest, in `work`.

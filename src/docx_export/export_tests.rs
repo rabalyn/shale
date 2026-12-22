@@ -2015,7 +2015,7 @@ mod dialog_tests {
         let mut d = dialog(Some("/usr/bin/pandoc"), None).with_busy(&busy);
         let mut h = H::new(&mut d);
         assert!(d.poll().is_none() && !d.working() && busy.list().is_empty());
-        assert!(d.start(job_with(slow.clone(), &dir, "x\n"), || {}));
+        assert!(d.start(job_with(slow.clone(), &dir, "x\n"), crate::one_state::Mark::now(&dir).unwrap(), || {}));
         h.frame(&mut d, vec![]);
         assert!(d.working() && has(&d, "working"), "the dialog shows that it works");
         let listed = busy.info(&DOCX_EXPORT);
@@ -2031,7 +2031,7 @@ mod dialog_tests {
         assert!(busy.list().is_empty() && other.can_export());
         // a job that has ended hands its result over once
         let nothing = fake_pandoc(&sub("nothing"), "exit 7");
-        assert!(d.start(job_with(nothing, &dir, "x\n"), || {}));
+        assert!(d.start(job_with(nothing, &dir, "x\n"), crate::one_state::Mark::now(&dir).unwrap(), || {}));
         let start = std::time::Instant::now();
         let got = loop {
             if let Some(g) = d.poll() {
@@ -2044,7 +2044,7 @@ mod dialog_tests {
         // dropping the dialog stops pandoc
         let marker = dir.join("still-running");
         let waiting = fake_pandoc(&sub("waiting"), &format!("if [ \"$1\" = \"--print-default-data-file\" ]; then cat '{}'; exit 0; fi\nsleep 3\ntouch '{}'", default.display(), marker.display()));
-        assert!(d.start(job_with(waiting, &dir, "x\n"), || {}));
+        assert!(d.start(job_with(waiting, &dir, "x\n"), crate::one_state::Mark::now(&dir).unwrap(), || {}));
         std::thread::sleep(Duration::from_millis(500));
         drop(d);
         wait_idle(&busy);

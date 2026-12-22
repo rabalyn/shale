@@ -814,6 +814,8 @@ pub mod staged;
 pub mod status;
 pub mod taken_in;
 mod tree_lock;
+#[cfg(test)]
+pub(crate) use tree_lock::Reading;
 pub use tree_lock::{TreeGuard, TreeLock};
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).

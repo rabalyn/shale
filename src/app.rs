@@ -309,6 +309,8 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+#[cfg(test)]
+mod one_state_tests;
 mod paperless_token;
 #[cfg(test)]
 mod paperless_token_tests;
@@ -3001,6 +3003,7 @@ impl ShaleApp {
         // paths are read from the buffers afterwards, so they are saved at the new places (#1372)
         let tree = self.hold_sync_tree_following();
         if let Some(tree) = &tree {
+            tree.own_save();
             self.flush_dirty(tree);
         }
         let files = self.dirty_buffers();
@@ -3030,6 +3033,8 @@ impl ShaleApp {
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
         let Some(tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
+        // every frame, and only the open texts: no reader has to start again for it (DATA-040)
+        tree.own_save();
         let (now, wait, limit) = (crate::scheduler::now(), autosave_wait(), autosave_limit());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
@@ -3908,6 +3913,8 @@ impl ShaleApp {
         };
         let engine = if d.typst().is_some() { Some(self.typst_ticket(d)?) } else { None };
         let v = self.vault.as_ref().ok_or("No vault is open")?;
+        // taken before the drawing is read: the job proves that its pictures belong to what is read here (DATA-040)
+        let mark = crate::one_state::Mark::now(&v.root)?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
                 Some(doc) => doc.scene_as_closed().into_owned(),
@@ -3919,7 +3926,7 @@ impl ShaleApp {
         };
         let work = Work { root: v.root.clone(), rel: d.rel.clone(), name: d.name.clone(), opts, what };
         let ctx = ctx.clone();
-        d.note = Some(NoteExport::start(d.busy(), work, move || ctx.request_repaint()).ok_or("Another PDF export is still running")?);
+        d.note = Some(NoteExport::start(d.busy(), work, mark, move || ctx.request_repaint()).ok_or("Another PDF export is still running")?);
         self.remember_export_engine(false, d);
         Ok(())
     }
@@ -4155,6 +4162,10 @@ impl ShaleApp {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
         let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
+        crate::one_state::Mark::now(&v.root)?;
+        let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
+        held.own_save();
         let doc = match &d.book {
             // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
             // a board: the board and its cards' notes (BOARD-031)
@@ -4172,6 +4183,7 @@ impl ShaleApp {
                 crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
         };
+        drop(held);
         let ctx = ctx.clone();
         if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());

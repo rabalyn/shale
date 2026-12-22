@@ -205,7 +205,11 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   the command line (it prints the same summary; see below). Only one publish of a vault runs at a time: a second
   one (the button, the command line or another Shale) stops (after at most half a second) with "Another publish of this vault is running"
   and changes nothing. The open notes are saved first: when they cannot be (the files of the vault are busy, or a save
-  fails), nothing is published and Shale says so ([[Notes and links#When some text is not saved yet]]).
+  fails), nothing is published and Shale says so ([[Notes and links#When some text is not saved yet]]). What is published is one state of the
+  vault: you can go on writing while it runs, and when a sync, a restore, a move or an import changes the files
+  meanwhile they are read again. While the files stay busy nothing is sent and Shale says "Nothing was sent or
+  written: the files of the vault are busy". The same holds for pushing to a sink and for the exports (a dialog that
+  had already taken the text of a note says so at once: export again).
 - **Who published last**: the page reads the branch's last commit and says from which computer and when it was
   published. **Check the target** asks again.
 
