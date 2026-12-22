@@ -57,6 +57,20 @@ fn target(root: &Path, show_dialog: bool) -> Target {
 }
 
 // spec: CLIP-036
+// spec: CLIP-012, SYNC-145 (unix: a link to a folder needs no right there; Windows asks for one)
+#[cfg(unix)]
+#[test]
+fn clip_012_a_clip_for_a_vault_reached_through_a_link_is_written_into_it() {
+    let dir = test_dir::TestDir::new("clip-link");
+    let (vault, link) = (dir.join("v"), dir.join("link"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::os::unix::fs::symlink(&vault, &link).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&link)).hold();
+    let picture = json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]});
+    let written = write_clip(&tree, &link, ADDONS, "Clips", &clip("L", "<img src=\"https://e.org/1.png\">", picture), NOW).expect("the clip is written");
+    assert!(written.images.len() == 1 && vault.join(&written.images[0]).is_file(), "with its picture");
+}
+
 #[test]
 fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_the_type() {
     let vault = TestDir::new("clip-front");

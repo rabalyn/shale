@@ -144,7 +144,7 @@ fn cli_035_sync_now_is_the_windows_own_sync_and_the_answer_is_its_report() {
     let done = sent.unwrap().unwrap();
     // what the window's own sync did is what the command prints (the same words as `shale sync now` in a process of its own)
     assert_eq!((done.data["committed"].clone(), done.data["pushed"].clone()), (1.into(), true.into()), "{}", done.text);
-    assert_eq!(lines, [format!("syncing {}", w.vault.display())]);
+    assert_eq!(lines, [format!("syncing {}", crate::known_vaults::canonical(&w.vault).display())]);
     assert!(matches!(&w.app.sync.last, Some((_, Ok(_)))), "it was the sync of the window: {:?}", w.app.sync.last);
     assert!(!w.exclusive_is_free(), "the window holds its lock shared again");
     // the vault that is not a repository, said as the command says it
