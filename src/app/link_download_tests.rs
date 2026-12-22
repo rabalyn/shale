@@ -9,6 +9,7 @@ use crate::media::remake::{remake, test_jpeg_with_a_place, test_names_a_place, C
 use crate::ui_test_support::Headless;
 use eframe::egui::{text::CCursor, text::CCursorRange, Event, Key, Modifiers, PointerButton};
 use serde_json::{json, Value};
+use shale_fsio::fault::{self, Fault, Step};
 use shale_source_protocol::BlobHandle;
 
 const BEFORE: &str = "plain words\n\n";
@@ -151,19 +152,7 @@ impl W {
 
     /// The files of the media folder.
     fn saved(&self) -> Vec<PathBuf> {
-        fn below(dir: &Path, out: &mut Vec<PathBuf>) {
-            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                if e.path().is_dir() {
-                    below(&e.path(), out);
-                } else {
-                    out.push(e.path());
-                }
-            }
-        }
-        let mut out = Vec::new();
-        below(&self.vault.join(crate::media::folder::DEFAULT_DIR), &mut out);
-        out.sort();
-        out
+        saved_in(&self.vault)
     }
 
     fn placeholder(title: &str) -> String {
@@ -177,6 +166,44 @@ impl W {
         assert_eq!(self.text(), W::placeholder(title));
         wait_for("the spool to be empty", || self.spool.size() == 0);
     }
+}
+
+fn saved_in(vault: &Path) -> Vec<PathBuf> {
+    fn below(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                below(&e.path(), out);
+            } else {
+                out.push(e.path());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    below(&vault.join(crate::media::folder::DEFAULT_DIR), &mut out);
+    out.sort();
+    out
+}
+
+/// A JPEG of noise: large enough to be listed in the content index and looked up by its content, with nothing after its end.
+fn noise_jpeg() -> Vec<u8> {
+    let pixels = image::RgbImage::from_fn(128, 128, |x, y| image::Rgb([(x * 37 + y * 11) as u8, (x * y * 7) as u8, (x + y * 53) as u8]));
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let jpeg = jpeg.into_inner();
+    assert!(jpeg.len() as u64 >= crate::media::dedup::MIN_SIZE);
+    jpeg
+}
+
+/// The names of the files in the top folder of the vault.
+fn top_files(vault: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(vault).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+/// The embed of the saved file `file` of the vault.
+fn embed_of(vault: &Path, file: &Path) -> String {
+    format!("![[{}]]", crate::vault::rel_to_string(file.strip_prefix(vault).unwrap()))
 }
 
 // spec: EXT-441, EXT-449, EXT-451
@@ -402,28 +429,65 @@ fn ext_101_a_blob_of_another_add_on_cannot_be_handed_in() {
 #[test]
 fn ext_441_a_file_of_the_same_name_is_never_overwritten_and_the_same_content_is_linked_again() {
     let mut w = W::new("dl-names", "dqr").consent().setting("original", "keep");
-    let folder = w.vault.join(w.app.vdata.settings.media.effective().rel_dir(crate::media::local_date()));
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("a.jpg"), b"something else").unwrap();
-    // (noise, so that the file is large enough to be looked up by its content)
-    let pixels = image::RgbImage::from_fn(128, 128, |x, y| image::Rgb([(x * 37 + y * 11) as u8, (x * y * 7) as u8, (x + y * 53) as u8]));
-    let mut jpeg = std::io::Cursor::new(Vec::new());
-    pixels.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
-    let jpeg = jpeg.into_inner();
-    assert!(jpeg.len() as u64 >= crate::media::dedup::MIN_SIZE);
+    let taken = w.vault.join(crate::media::media_rel_path(&w.app.vdata.settings.media.effective(), "a.jpg", crate::media::local_date()));
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"something else").unwrap();
+    let jpeg = noise_jpeg();
     w.files(&[("a.jpg", &jpeg)]);
     w.download("Photo.jpg");
     w.finished();
-    assert_eq!(std::fs::read(folder.join("a.jpg")).unwrap(), b"something else");
-    assert_eq!(w.saved().len(), 2);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"something else");
+    let saved = w.saved();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let new = saved.iter().find(|p| **p != taken).unwrap();
+    assert_eq!(std::fs::read(new).unwrap(), jpeg);
     let first = w.text();
+    assert_eq!(first, format!("{BEFORE}{}", embed_of(&w.vault, new)));
     w.cursor_at_end();
     w.files(&[("b.jpg", &jpeg)]);
     w.download("Again.jpg");
     w.finished();
     assert_eq!(w.saved().len(), 2, "the same content is not saved twice");
-    let embed = first.trim_start_matches(BEFORE);
-    assert_eq!(w.text(), format!("{first}{embed}"));
+    assert_eq!(w.text(), format!("{first}{}", embed_of(&w.vault, new)));
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_a_name_that_differs_only_in_case_is_not_overwritten() {
+    let mut w = W::new("dl-case", "dsa").consent().setting("original", "keep");
+    let taken = w.vault.join(crate::media::media_rel_path(&w.app.vdata.settings.media.effective(), "A.JPG", crate::media::local_date()));
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"something else").unwrap();
+    let jpeg = noise_jpeg();
+    w.files(&[("a.jpg", &jpeg)]);
+    w.download("Photo.jpg");
+    w.finished();
+    // (one file system takes the two names for one and the new file gets a number, another keeps both: neither touches the old file)
+    assert_eq!(std::fs::read(&taken).unwrap(), b"something else");
+    let saved = w.saved();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let new = saved.iter().find(|p| std::fs::read(p).unwrap() == jpeg).expect("the picture is saved");
+    assert_eq!(w.text(), format!("{BEFORE}{}", embed_of(&w.vault, new)));
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_a_name_taken_by_another_program_while_the_file_is_written_is_not_overwritten() {
+    let mut w = W::new("dl-raced", "dsb").consent().setting("original", "keep");
+    let jpeg = noise_jpeg();
+    w.files(&[("a.jpg", &jpeg)]);
+    let (r, fetched) = w.take_arrival("Photo.jpg");
+    let taken = w.vault.join(crate::media::media_rel_path(&w.app.vdata.settings.media.effective(), "a.jpg", crate::media::local_date()));
+    let theirs = taken.clone();
+    let armed = fault::arm(Step::Rename, 0, Fault::Run(Box::new(move || std::fs::write(theirs, b"theirs").unwrap())));
+    w.app.link_arrived(r, fetched);
+    drop(armed);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+    let saved = w.saved();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let new = saved.iter().find(|p| **p != taken).unwrap();
+    assert_eq!(std::fs::read(new).unwrap(), jpeg);
+    assert_eq!(w.text(), format!("{BEFORE}{}", embed_of(&w.vault, new)));
 }
 
 // spec: EXT-441
@@ -563,6 +627,30 @@ fn ext_441_a_note_that_is_no_longer_in_front_still_gets_the_embed() {
 }
 
 impl W {
+    /// Picks `title` and hands out the download as it arrives, before the window saves it.
+    fn take_arrival(&mut self, title: &str) -> (Running, Fetched) {
+        self.hit(title);
+        self.list(title);
+        let gate = self.hold();
+        self.pick_download();
+        let (r, job) = self.app.link_downloads.running.remove(0);
+        drop(gate);
+        let mut got = None;
+        wait_for("the fetch to end", || match job.try_recv() {
+            Err(TryRecvError::Empty) => false,
+            Ok(Ok(Ok(fetched))) => {
+                got = Some(fetched);
+                true
+            }
+            _ => panic!("the fetch failed"),
+        });
+        (r, got.expect("a fetched file"))
+    }
+
+    fn told(&self, part: &str) -> bool {
+        self.app.toasts.iter().any(|(t, _)| t.contains(part))
+    }
+
     /// The next `invoke` of the helper (the account step of a download) waits until the returned sender is dropped.
     fn hold(&self) -> std::sync::mpsc::Sender<()> {
         let (release, gate) = std::sync::mpsc::channel();
@@ -594,4 +682,323 @@ fn ext_445_the_palette_has_a_command_for_a_source_that_offers_an_insert() {
     let mut w = W::new("dl-palette", "dqv");
     w.app.register_link_palette();
     assert!(w.app.palette.commands().any(|c| c.id == "linkinsert:dl-palette" && c.label == "Insert Picture from Fixture (download into the vault)"));
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_text_typed_while_the_download_runs_is_kept_next_to_the_embed() {
+    let mut w = W::new("dl-typed", "dsc").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    let doc = w.app.notes.get_mut(Path::new("A.md")).unwrap();
+    doc.text = format!("{}\n\ntyped meanwhile", W::placeholder("Photo.jpg")).into();
+    doc.dirty = true;
+    drop(gate);
+    w.finished();
+    assert_eq!(w.text(), format!("{BEFORE}{}\n\ntyped meanwhile", embed_of(&w.vault, &w.saved()[0])));
+}
+
+// spec: EXT-441, DATA-003
+#[test]
+fn ext_441_a_note_changed_on_disk_by_another_program_keeps_that_text_and_the_picture_stays() {
+    let theirs_with = format!("theirs\n\n[Photo.jpg]({URL})");
+    let cases = [("dl-out-open", "dsd", true, theirs_with.as_str()), ("dl-out-open-gone", "dse", true, "theirs"), ("dl-out-closed", "dsf", false, theirs_with.as_str()), ("dl-out-closed-gone", "dsg", false, "theirs")];
+    for (addon, letter, open, theirs) in cases {
+        let mut w = W::new(addon, letter).consent();
+        w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+        let (r, fetched) = w.take_arrival("Photo.jpg");
+        assert!(w.app.flush_all().is_ok());
+        if !open {
+            while !w.app.tabbar.tabs.is_empty() {
+                w.app.close_tab(0);
+            }
+            w.app.clear_buffers();
+        }
+        std::fs::write(w.vault.join("A.md"), theirs).unwrap();
+        w.app.link_arrived(r, fetched);
+        assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), theirs, "{addon}");
+        assert_eq!(w.saved().len(), 1, "{addon}");
+        assert!(w.told("a.jpg"), "{addon}: {:?}", w.app.toasts);
+        if open {
+            // (the person's text with the embed is in a copy of the note, next to the other program's)
+            let embed = embed_of(&w.vault, &w.saved()[0]);
+            let kept = std::fs::read_dir(&*w.vault).unwrap().flatten().any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&embed)));
+            assert!(kept, "{addon}: {:?}", w.app.toasts);
+        } else {
+            assert!(w.told("The note keeps its text"), "{addon}: {:?}", w.app.toasts);
+        }
+    }
+}
+
+// spec: EXT-441, IMP-101
+#[test]
+fn ext_441_a_file_that_was_changed_after_it_was_indexed_is_not_linked_as_the_same_content() {
+    for (addon, letter, after_the_fetch) in [("dl-stale-index", "dsh", false), ("dl-stale-proof", "dsi", true)] {
+        let mut w = W::new(addon, letter).consent().setting("original", "keep");
+        let jpeg = noise_jpeg();
+        w.files(&[("a.jpg", &jpeg)]);
+        w.download("Photo.jpg");
+        w.finished();
+        let old = w.saved()[0].clone();
+        let first = w.text();
+        w.cursor_at_end();
+        w.files(&[("a.jpg", &jpeg)]);
+        let changed = if after_the_fetch {
+            let (r, fetched) = w.take_arrival("Again.jpg");
+            assert!(fetched.held.as_ref().is_some_and(|h| h.len() == 1), "the file was proved");
+            let changed = vec![b'x'; jpeg.len() + 1];
+            std::fs::write(&old, &changed).unwrap();
+            w.app.link_arrived(r, fetched);
+            changed
+        } else {
+            // (the same length: only reading the file tells)
+            let changed = vec![b'x'; jpeg.len()];
+            std::fs::write(&old, &changed).unwrap();
+            w.download("Again.jpg");
+            w.finished();
+            changed
+        };
+        assert_eq!(std::fs::read(&old).unwrap(), changed, "{addon}");
+        let saved = w.saved();
+        assert_eq!(saved.len(), 2, "{addon}: {saved:?}");
+        let new = saved.iter().find(|p| **p != old).unwrap();
+        assert_eq!(std::fs::read(new).unwrap(), jpeg, "{addon}");
+        assert_eq!(w.text(), format!("{first}{}", embed_of(&w.vault, new)), "{addon}");
+    }
+}
+
+// spec: EXT-101, EXT-441
+#[test]
+fn ext_101_a_blob_shorter_or_longer_than_its_handle_says_is_saved_nowhere() {
+    let cases = [("dl-short", "dsj", "2048", "remove", true), ("dl-long", "dsk", "2048", "remove", false), ("dl-short-kept", "dsl", "original", "keep", true), ("dl-long-kept", "dsm", "original", "keep", false)];
+    for (addon, letter, size, location, shorter) in cases {
+        let mut w = W::new(addon, letter).consent().setting(size, location);
+        let real = w.spool.put(&noise_jpeg()).unwrap();
+        let said = if shorter { real.size + 1 } else { real.size - 1 };
+        let lie = BlobHandle { size: said, ..real };
+        w.script.answer(shale_source_protocol::LINK_FILE, vec![json!({"blob": lie, "name": "a.jpg"})]);
+        w.download("Photo.jpg");
+        w.finished();
+        assert!(w.told(&crate::i18n::tr("link-download-bad-answer")), "{addon}: {:?}", w.app.toasts);
+        w.nothing_saved("Photo.jpg");
+    }
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_a_truncated_picture_is_never_saved_as_a_reduced_copy() {
+    let whole = noise_jpeg();
+    let cut = &whole[..whole.len() / 2];
+    for (addon, letter, location, asked) in [("dl-cut", "dsn", "remove", 3), ("dl-cut-located", "dso", "keep", 1)] {
+        let mut w = W::new(addon, letter).consent().setting("2048", location);
+        w.files(&[("a.jpg", cut); 3][..asked]);
+        w.download("Photo.jpg");
+        w.finished();
+        assert_eq!(w.variants().len(), asked, "{addon}");
+        w.nothing_saved("Photo.jpg");
+    }
+}
+
+// spec: EXT-452
+#[test]
+fn ext_452_a_truncated_original_gives_way_to_the_whole_picture_of_the_server() {
+    let mut w = W::new("dl-cut-server", "dsp").consent();
+    let whole = noise_jpeg();
+    w.files(&[("a.jpg", &whole[..whole.len() / 2]), ("a.jpg", &whole)]);
+    w.download("Photo.jpg");
+    w.finished();
+    assert_eq!(w.variants(), ["original", "full"]);
+    assert_eq!(w.saved().len(), 1);
+    assert!(image::open(&w.saved()[0]).is_ok());
+}
+
+/// What happens today with *original, location kept*: nothing of the file is checked, so a picture that the source holds or sends cut off (with a
+/// handle that fits the bytes) is saved as it came. The message only says that the size and the location are unknown.
+// spec: EXT-452
+#[test]
+fn ext_452_a_truncated_original_that_is_kept_as_it_came_is_saved_with_its_size_unknown() {
+    let mut w = W::new("dl-cut-kept", "dsq").consent().setting("original", "keep");
+    let whole = noise_jpeg();
+    let cut = &whole[..whole.len() / 2];
+    w.files(&[("a.jpg", cut)]);
+    w.download("Photo.jpg");
+    w.finished();
+    assert_eq!(std::fs::read(&w.saved()[0]).unwrap(), cut);
+    assert!(w.told(&crate::i18n::tr("link-download-size-unknown")), "{:?}", w.app.toasts);
+}
+
+/// One download that has arrived, and what it needs to be saved again in another vault.
+struct Arrival {
+    request: Request,
+    server: String,
+    name: String,
+    bytes: Vec<u8>,
+    made: crate::media::remake::Made,
+    ending: &'static str,
+}
+
+impl Arrival {
+    /// Saves it into a new vault whose note has the placeholder, open in a tab or not, with the fault that `arm` sets. Gives the vault, the files
+    /// of its top folder before and the write steps.
+    fn save(&self, w: &mut W, open: bool, arm: impl FnOnce() -> fault::Armed) -> (test_dir::TestDir, Vec<String>, Vec<Step>) {
+        let vault = test_dir::TestDir::new("link-download-full-disk");
+        std::fs::write(vault.join("A.md"), W::placeholder("Photo.jpg")).unwrap();
+        w.app.open_vault(&vault);
+        if open {
+            w.app.open(Path::new("A.md"), false);
+        } else {
+            while !w.app.tabbar.tabs.is_empty() {
+                w.app.close_tab(0);
+            }
+            w.app.clear_buffers();
+        }
+        w.app.toasts.clear();
+        let root = w.app.vault.as_ref().expect("a vault").root.clone();
+        let r = Running { vault: root, note: PathBuf::from("A.md"), request: self.request.clone(), server: self.server.clone() };
+        let fetched = Fetched { made: self.made.clone(), ending: self.ending, name: self.name.clone(), server: None, held: None };
+        let before = top_files(&vault);
+        let armed = arm();
+        w.app.link_arrived(r, fetched);
+        let seen = fault::seen();
+        drop(armed);
+        (vault, before, seen)
+    }
+
+    /// The disk is full at one write step: the media folder holds nothing or the whole file, the note's text on disk is the old one or the whole
+    /// new one, the person is told, and no other file appears.
+    fn check(&self, w: &mut W, open: bool, step: Step, nth: usize) {
+        let label = format!("open {open}, {step:?} {nth}");
+        let (vault, before, _) = self.save(w, open, || fault::arm(step, nth, Fault::NoSpace));
+        let saved = saved_in(&vault);
+        assert!(saved.len() <= 1, "{label}: {saved:?}");
+        for file in &saved {
+            assert_eq!(std::fs::read(file).unwrap(), self.bytes, "{label}: a part of a file is left");
+        }
+        assert_eq!(top_files(&vault), before, "{label}: no other file appears");
+        let disk = crate::note_props::unstamped(&std::fs::read_to_string(vault.join("A.md")).unwrap());
+        let old = W::placeholder("Photo.jpg");
+        match saved.first().map(|file| format!("{BEFORE}{}", embed_of(&vault, file))) {
+            None => {
+                assert_eq!(disk, old, "{label}");
+                assert!(w.told("Not downloaded"), "{label}: {:?}", w.app.toasts);
+            }
+            Some(new) if disk == old => {
+                assert!(w.told("Could not"), "{label}: {:?}", w.app.toasts);
+                if open {
+                    assert_eq!(w.text(), new, "{label}: the embed waits in the open note");
+                }
+            }
+            Some(new) => assert_eq!(disk, new, "{label}"),
+        }
+        let cache = crate::media::dedup::file_in(&vault);
+        if let Ok(bytes) = std::fs::read(cache) {
+            assert!(serde_json::from_slice::<Value>(&bytes).is_ok(), "{label}: half of an index");
+        }
+        assert!(w.app.flush_all().is_ok(), "{label}: with room again the open note is saved");
+    }
+}
+
+// spec: EXT-441, DATA-035
+#[test]
+fn ext_441_a_full_disk_at_any_write_step_leaves_no_part_of_a_file_and_an_old_or_new_note() {
+    let mut w = W::new("dl-full", "dsr").consent().setting("original", "keep");
+    let rescued = test_dir::TestDir::new("link-download-full-disk-recovery");
+    w.app.recovery.root = rescued.join("recovery");
+    let bytes = noise_jpeg();
+    w.files(&[("a.jpg", &bytes)]);
+    let (r, fetched) = w.take_arrival("Photo.jpg");
+    let arrival = Arrival { request: r.request, server: r.server, name: fetched.name, bytes, made: fetched.made, ending: fetched.ending };
+    for open in [true, false] {
+        // (a fault that never fires, to learn the steps)
+        let (_vault, _, steps) = arrival.save(&mut w, open, || fault::arm(Step::MoveRemove, usize::MAX, Fault::Error));
+        let writes = steps.iter().filter(|s| **s == Step::OpenTemp).count();
+        assert!(writes >= 3, "the picture, the index and the note are written on this thread: {steps:?}");
+        for (i, step) in steps.iter().enumerate() {
+            let nth = steps[..i].iter().filter(|s| *s == step).count();
+            arrival.check(&mut w, open, *step, nth);
+        }
+    }
+    assert_eq!(w.spool.size(), 0);
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_when_the_consent_cannot_be_written_nothing_is_fetched() {
+    let mut w = W::new("dl-consent-full", "dss");
+    w.download("Photo.jpg");
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    w.click("Allow");
+    drop(armed);
+    assert!(w.told("The answer could not be kept"), "{:?}", w.app.toasts);
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    assert!(!crate::vault_consent::given(&consent_name(w.addon), &root));
+    assert!(w.variants().is_empty());
+    w.nothing_saved("Photo.jpg");
+}
+
+// spec: EXT-441, SYNC-145
+#[test]
+fn ext_441_a_download_waits_while_the_files_are_in_use_and_is_saved_once_after() {
+    let mut w = W::new("dl-busy", "dst").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    assert!(w.app.flush_all().is_ok());
+    let held = w.app.sync.tree.try_hold().expect("the files are free");
+    drop(gate);
+    wait_for("the answer to wait", || {
+        w.hl.frames(&mut w.app, 1);
+        !w.app.link_downloads.arrived.is_empty()
+    });
+    w.hl.frames(&mut w.app, 5);
+    assert!(w.saved().is_empty());
+    assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"));
+    assert_eq!(w.text(), W::placeholder("Photo.jpg"));
+    drop(held);
+    w.finished();
+    w.hl.frames(&mut w.app, 5);
+    let saved = w.saved();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(w.text(), format!("{BEFORE}{}", embed_of(&w.vault, &saved[0])));
+}
+
+// spec: EXT-441, SYNC-145
+#[test]
+fn ext_441_closing_or_changing_the_vault_while_a_download_waits_for_the_files_writes_nothing() {
+    for (addon, letter, close) in [("dl-busy-closed", "dsu", true), ("dl-busy-changed", "dsv", false)] {
+        let mut w = W::new(addon, letter).consent();
+        let second = test_dir::TestDir::new("link-download-busy-second");
+        std::fs::write(second.join("A.md"), BEFORE).unwrap();
+        w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+        w.hit("Photo.jpg");
+        w.list("Photo.jpg");
+        let gate = w.hold();
+        w.pick_download();
+        assert!(w.app.flush_all().is_ok());
+        let held = w.app.sync.tree.try_hold().expect("the files are free");
+        drop(gate);
+        wait_for("the answer to wait", || {
+            w.hl.frames(&mut w.app, 1);
+            !w.app.link_downloads.arrived.is_empty()
+        });
+        if close {
+            w.app.drop_open_vault();
+        } else {
+            w.app.open_vault(&second);
+        }
+        drop(held);
+        w.hl.frames(&mut w.app, 5);
+        assert!(w.app.link_downloads.arrived.is_empty(), "{addon}");
+        assert!(w.saved().is_empty() && saved_in(&second).is_empty(), "{addon}");
+        assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"), "{addon}");
+        assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE, "{addon}");
+    }
 }
