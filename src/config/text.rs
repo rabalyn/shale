@@ -91,6 +91,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("format_toolbar", "true: the formatting toolbar is shown above the text of a note."),
     ("thesis_toolbar", "true: the thesis bar (citations, references, labels, markers, parts, captions and the formula builder) is shown under the formatting toolbar for every note; false: only for a note with bibliography, thesis-part, float-numbering or latex-template in its properties, or on a tab that switched it on."),
     ("toolbar_size", "The size of the toolbar's buttons in percent of the base size, 80 to 200."),
+    ("toolbar_buttons", "The buttons of the formatting toolbar's row, by name: bold, italic, strikethrough, highlight, inline_code, highlight_colour, font_colour, heading, bullet_list, numbered_list, task, quote, align_left, align_center, align_right, link, insert, clear. No key: the standard row. What is not in the row is in its ⋯ menu."),
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),
     ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note, the reading view or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
@@ -638,6 +639,7 @@ mod tests {
                 ..Default::default()
             },
             vaults: serde_json::from_str(r#"[{"name":"V","path":"/v"},{"name":"w","path":"/w"}]"#).unwrap(),
+            toolbar_buttons: Some(vec!["bold".into()]),
             fonts: crate::fonts::FontsCfg {
                 same_everywhere: false,
                 all: crate::fonts::FontChoice { family: Some("Sans".into()), size: 17.0 },

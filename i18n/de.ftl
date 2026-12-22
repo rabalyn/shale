@@ -1170,6 +1170,9 @@ menu-caption = Bildunterschrift hinzufügen
 menu-make-carousel = Daraus ein Karussell machen
 menu-another-slide = Weiteres Bild
 menu-note-link = Link zu einer Notiz
+menu-link-note = Notiz
+menu-link-person = Person
+menu-link-to = Verlinken mit
 menu-web-link = Weblink
 menu-file = Datei oder Bild
 menu-carousel = Bilderkarussell
@@ -1199,7 +1202,7 @@ menu-heading-one-higher = eine höher
 menu-bold = Fett
 menu-italic = Kursiv
 menu-strike = Durchgestrichen
-menu-highlight = Markiert
+menu-highlight = Einfach markiert
 menu-inline-code = Code im Text
 menu-highlight-colour = Markierungsfarbe
 menu-no-highlight = Keine Markierung
@@ -1217,6 +1220,20 @@ menu-off-exists = Die Notiz hat das schon
 menu-off-nothing = Hier gibt es nichts zu tun
 menu-off-no-selection = Nichts ist ausgewählt
 menu-off-grid = Zum Einfügen in die Zelle klicken
+
+# The formatting toolbar (EDIT-026).
+toolbar-link = Link
+toolbar-more = Weitere Knöpfe
+toolbar-choose = Knöpfe wählen
+toolbar-highlight-colours = Markierfarben…
+toolbar-font-colours = Schriftfarben…
+toolbar-custom-colour = Eigene Farbe…
+toolbar-custom-colour-open = Eigene Farbe ▴
+toolbar-apply = Übernehmen
+toolbar-preset-remove = Diese Farbe entfernen
+toolbar-preset-add = Farbe hinzufügen
+toolbar-preset-defaults = Standard
+toolbar-preset-defaults-tip = Zurück zu den Standardfarben
 
 # SYNC-202: Namen, die nicht jeder Computer annimmt
 name-problem-chars = { $chars } ist unter Windows nicht erlaubt

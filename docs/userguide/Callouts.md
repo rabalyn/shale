@@ -101,12 +101,12 @@ Zammad tickets use four more words, `zammad-in`, `zammad-out`, `zammad-internal`
 
 # Inserting a callout
 
-You do not have to type the marker. The **Callout** button of the formatting toolbar (after the quote button, see [[Editor]]) opens a menu of the 13 types, each with its icon and colour. Pick one:
+You do not have to type the marker. **Insert** → **Callout** in the formatting toolbar (see [[Editor]]) opens a menu of the 13 types, each with its icon and colour. Pick one:
 
 - With **nothing selected**, `> [!type] ` is written as a block of its own (a blank line before and after it, so it never joins the paragraph around it), and the cursor stands after `] `, ready for the title.
 - With **text selected**, the lines of the selection become the callout's body: each gets a `> ` in front, and the head `> [!type] ` is put above them. The cursor goes to the end of the body.
 
-Either way it is one undo step. The button is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
+Either way it is one undo step. The entry is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
 
 ![[editor-callout-menu.webp]]
 

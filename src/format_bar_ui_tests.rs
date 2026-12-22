@@ -1,11 +1,33 @@
 //! The formatting toolbar (EDIT-026, EDIT-027, EDIT-028) driven in the whole window with real clicks.
 
 use crate::app::{Options, ShaleApp};
+use crate::format::Cmd;
+use crate::markdown::Align;
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, PointerButton};
 use std::path::{Path, PathBuf};
 
 const NOTE: &str = "Start here.md";
+
+/// The label of the button or menu row for a command, with the keys a new window has on Linux.
+fn tip(cmd: Cmd) -> String {
+    let map = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    let keys: Vec<_> = crate::note_entries::actions().filter_map(|a| map.hint(a).map(|h| (a, h))).collect();
+    crate::note_entries::of(cmd).tooltip(&keys)
+}
+
+/// The label of the heading button.
+fn heading_tip() -> String {
+    let map = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    let keys: Vec<_> = crate::note_entries::actions().filter_map(|a| map.hint(a).map(|h| (a, h))).collect();
+    crate::note_entries::headings().tooltip(&keys)
+}
+
+/// The label of the main part of a colour button that would apply `colour`.
+fn colour_tip(font: bool, colour: &str) -> String {
+    let (name, key) = if font { ("Font colour", "Alt+F") } else { ("Highlight colour", "Alt+Y") };
+    format!("{name}: {colour} ({key})")
+}
 
 struct Fx {
     app: ShaleApp,
@@ -76,6 +98,12 @@ impl Fx {
         self.hl.frames(&mut self.app, 3);
     }
 
+    /// Open a menu of the toolbar and click a row in it.
+    fn pick(&mut self, menu: &str, row: &str) {
+        self.click(menu);
+        self.click(row);
+    }
+
     fn has_focus(&self) -> bool {
         self.hl.ctx().memory(|m| m.has_focus(self.editor_id()))
     }
@@ -89,45 +117,47 @@ impl Fx {
 #[test]
 fn the_toolbar_is_above_the_text_of_a_note_and_the_setting_and_the_reading_view_hide_it() {
     let mut fx = Fx::new("shown", "one two three\n");
-    for tip in [
-        "Bold: **text**",
-        "Italic: *text*",
-        "Strikethrough: ~~text~~",
-        "Highlight: ==text==",
-        "Inline code: `code`",
-        "Highlight colour: #FFFF00",
-        "Highlight colours…",
-        "Font colour: #E53E3E",
-        "Font colours…",
-        "Heading level",
-        "Bullet list: - item",
-        "Numbered list: 1. item",
-        "Task: - [ ] item",
-        "Quote: > text",
-        "Code block: ``` fence",
-        "Horizontal rule: ---",
-        "Table: 2 columns, 2 rows",
-        "Link to a note: [[Note]]",
-        "Web link: [text](https://…)",
-        "Embed a file or picture: opens the file picker (![[file]])",
-        "Clear formatting",
+    for label in [
+        tip(Cmd::Bold),
+        tip(Cmd::Italic),
+        tip(Cmd::Strike),
+        colour_tip(false, "#FFFF00"),
+        "Highlight colours…".into(),
+        colour_tip(true, "#E53E3E"),
+        "Font colours…".into(),
+        heading_tip(),
+        tip(Cmd::Bullet),
+        tip(Cmd::Numbered),
+        tip(Cmd::Task),
+        tip(Cmd::Quote),
+        "Link to".into(),
+        "Insert".into(),
+        "More buttons".into(),
     ] {
-        assert!(fx.has(tip), "{tip} is on the toolbar");
+        assert!(fx.has(&label), "{label} is on the toolbar");
     }
-    let bold = fx.hl.find_label(&mut fx.app, "Bold: **text**");
+    let menus: [(&str, &[Cmd]); 3] = [("Link to", &[Cmd::WikiLink, Cmd::WebLink]), ("Insert", &[Cmd::Embed, Cmd::Carousel, Cmd::Table, Cmd::CodeBlock, Cmd::Rule, Cmd::PageBreak]), ("More buttons", &[Cmd::Highlight, Cmd::Code, Cmd::Clear])];
+    for (menu, rows) in menus {
+        fx.click(menu);
+        for &cmd in rows {
+            assert!(fx.has(&tip(cmd)) || matches!(cmd, Cmd::WikiLink), "{cmd:?} is in {menu}");
+        }
+        fx.click(menu);
+    }
+    let bold = fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold));
     let (_, text_at) = fx.hl.text.iter().find(|(t, _)| t.starts_with("one two")).cloned().expect("the note text is painted");
     assert!(bold.center().y < text_at.y, "the toolbar is above the text");
     // the reading view has none
     fx.app.tabbar.tabs[fx.app.tabbar.active].reading = true;
     fx.hl.frames(&mut fx.app, 3);
-    assert!(!fx.has("Bold: **text**"), "not in the reading view");
+    assert!(!fx.has(&tip(Cmd::Bold)), "not in the reading view");
     fx.app.tabbar.tabs[fx.app.tabbar.active].reading = false;
     fx.hl.frames(&mut fx.app, 3);
-    assert!(fx.has("Bold: **text**"));
+    assert!(fx.has(&tip(Cmd::Bold)));
     // the setting
     fx.app.cfg.format_toolbar = false;
     fx.hl.frames(&mut fx.app, 3);
-    assert!(!fx.has("Bold: **text**"), "Show formatting toolbar off");
+    assert!(!fx.has(&tip(Cmd::Bold)), "Show formatting toolbar off");
     assert!(!fx.has("Highlight colours…"));
 }
 
@@ -136,7 +166,7 @@ fn the_toolbar_is_above_the_text_of_a_note_and_the_setting_and_the_reading_view_
 fn a_click_wraps_the_selection_is_one_undo_step_and_gives_the_keyboard_back() {
     let mut fx = Fx::new("bold", "one two three\n");
     fx.select(4, 7);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "one **two** three\n");
     assert_eq!(fx.selected(), "two", "the word stays selected");
     assert!(fx.has_focus(), "the editor has the keyboard again");
@@ -146,7 +176,7 @@ fn a_click_wraps_the_selection_is_one_undo_step_and_gives_the_keyboard_back() {
     assert_eq!(fx.text(), "one **2** three\n");
     // a second click on the same button takes the markers off
     fx.select(6, 7);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "one 2 three\n");
     // each click was one step of the note's history (EDIT-021)
     let mut text = fx.text();
@@ -162,19 +192,19 @@ fn a_click_wraps_the_selection_is_one_undo_step_and_gives_the_keyboard_back() {
 fn line_buttons_and_the_heading_menu_work_on_the_lines_of_the_selection() {
     let mut fx = Fx::new("lines", "alpha\nbeta\ngamma\n");
     fx.select(2, 8);
-    fx.click("Bullet list: - item");
+    fx.click(&tip(Cmd::Bullet));
     assert_eq!(fx.text(), "- alpha\n- beta\ngamma\n");
-    fx.click("Bullet list: - item");
+    fx.click(&tip(Cmd::Bullet));
     assert_eq!(fx.text(), "alpha\nbeta\ngamma\n", "a second click toggles off");
     fx.select(0, 0);
-    fx.click("Heading level");
+    fx.click(&heading_tip());
     fx.click("Heading 2");
     assert_eq!(fx.text(), "## alpha\nbeta\ngamma\n");
-    fx.click("Heading level");
+    fx.click(&heading_tip());
     fx.click("Normal text");
     assert_eq!(fx.text(), "alpha\nbeta\ngamma\n");
     fx.select(0, 17);
-    fx.click("Task: - [ ] item");
+    fx.click(&tip(Cmd::Task));
     assert_eq!(fx.text(), "- [ ] alpha\n- [ ] beta\n- [ ] gamma\n");
 }
 
@@ -183,15 +213,15 @@ fn line_buttons_and_the_heading_menu_work_on_the_lines_of_the_selection() {
 fn the_alignment_buttons_wrap_the_paragraph_under_the_cursor_and_take_the_wrapper_off_again() {
     let mut fx = Fx::new("align", "alpha\nbeta\n\ngamma\n");
     fx.select(2, 2);
-    fx.click("Centre the paragraph: <div align=\"center\">");
+    fx.pick("More buttons", &tip(Cmd::Align(Align::Center)));
     assert_eq!(fx.text(), "<div align=\"center\">\n\nalpha\nbeta\n\n</div>\n\ngamma\n");
-    fx.click("Align the paragraph right: <div align=\"right\">");
+    fx.pick("More buttons", &tip(Cmd::Align(Align::Right)));
     assert_eq!(fx.text(), "<div align=\"right\">\n\nalpha\nbeta\n\n</div>\n\ngamma\n", "another alignment changes the wrapper");
-    fx.click("Align left: no wrapper");
+    fx.pick("More buttons", &tip(Cmd::Align(Align::Left)));
     assert_eq!(fx.text(), "alpha\nbeta\n\ngamma\n", "left takes it off");
     // a selection over two paragraphs is one wrapper
     fx.select(0, 14);
-    fx.click("Centre the paragraph: <div align=\"center\">");
+    fx.pick("More buttons", &tip(Cmd::Align(Align::Center)));
     assert_eq!(fx.text(), "<div align=\"center\">\n\nalpha\nbeta\n\ngamma\n\n</div>\n");
     // each click is a step of the note's history (EDIT-021)
     let mut text = fx.text();
@@ -206,10 +236,10 @@ fn the_buttons_work_with_the_markdown_preview_on() {
     fx.app.cfg.live_preview = true;
     fx.hl.frames(&mut fx.app, 3);
     fx.select(0, 3);
-    fx.click("Italic: *text*");
+    fx.click(&tip(Cmd::Italic));
     assert_eq!(fx.text(), "*one* two\n\nlast line\n");
     assert!(fx.has_focus());
-    fx.click("Highlight: ==text==");
+    fx.pick("More buttons", &tip(Cmd::Highlight));
     assert_eq!(fx.text(), "*==one==* two\n\nlast line\n");
 }
 
@@ -218,7 +248,7 @@ fn the_buttons_work_with_the_markdown_preview_on() {
 fn the_page_break_button_puts_the_marker_line_after_the_cursors_line() {
     let mut fx = Fx::new("pagebreak", "one two\n\nlast line\n");
     fx.select(3, 3);
-    fx.click("Page break: a new page in the PDF");
+    fx.pick("Insert", &tip(Cmd::PageBreak));
     assert_eq!(fx.text(), "one two\n\n<div style=\"page-break-after: always;\"></div>\n\nlast line\n");
     assert!(fx.has_focus());
 }
@@ -236,7 +266,7 @@ fn with_vim_lite_on_a_click_leaves_the_editor_in_a_mode_that_takes_keys() {
         fx.hl.frames(&mut fx.app, 2);
     }
     assert_eq!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.vim_status().as_deref(), Some("VISUAL"));
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "one **two** three\n");
     fx.hl.frames(&mut fx.app, 3);
     let ed = &fx.app.tabbar.tabs[fx.app.tabbar.active].editor;
@@ -250,7 +280,7 @@ fn with_vim_lite_on_a_click_leaves_the_editor_in_a_mode_that_takes_keys() {
     fx.hl.frame(&mut fx.app, vec![Event::Text("i".into())]);
     fx.hl.frames(&mut fx.app, 2);
     assert_eq!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.vim_status().as_deref(), Some("INSERT"));
-    fx.click("Italic: *text*");
+    fx.click(&tip(Cmd::Italic));
     assert_eq!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.vim_status().as_deref(), Some("INSERT"), "insert mode stays");
     let n = fx.text().len();
     fx.hl.frame(&mut fx.app, vec![Event::Text("Z".into())]);
@@ -263,7 +293,7 @@ fn with_vim_lite_on_a_click_leaves_the_editor_in_a_mode_that_takes_keys() {
 fn the_embed_button_opens_the_file_picker() {
     let mut fx = Fx::new("embed", "see \n");
     fx.select(4, 4);
-    fx.click("Embed a file or picture: opens the file picker (![[file]])");
+    fx.pick("Insert", &tip(Cmd::Embed));
     assert_eq!(fx.text(), "see [!\n");
     assert!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.picker_visible(), "the `[!` file picker is open");
 }
@@ -324,7 +354,7 @@ fn a_custom_colour_from_the_picker_is_written_in_the_canonical_form() {
 fn the_main_part_of_a_colour_button_applies_the_current_colour_as_one_undo_step() {
     let mut fx = Fx::new("split-main", "one two three\n");
     fx.select(4, 7);
-    fx.click("Highlight colour: #FFFF00");
+    fx.click(&colour_tip(false, "#FFFF00"));
     assert_eq!(fx.text(), "one <mark style=\"background: #FFFF00;\">two</mark> three\n", "the colour at the start of the run");
     assert!(!fx.has("No highlight"), "a click on the main part opens no palette");
     let rel = PathBuf::from(NOTE);
@@ -336,13 +366,13 @@ fn the_main_part_of_a_colour_button_applies_the_current_colour_as_one_undo_step(
     fx.click("Highlight colour #39FF14");
     let at = fx.text().chars().count() - "three\n".len();
     fx.select(at, at + 5);
-    assert!(fx.has("Highlight colour: #39FF14"));
-    fx.click("Highlight colour: #39FF14");
+    assert!(fx.has(&colour_tip(false, "#39FF14")));
+    fx.click(&colour_tip(false, "#39FF14"));
     assert_eq!(fx.text(), "one <mark style=\"background: #39FF14;\">two</mark> <mark style=\"background: #39FF14;\">three</mark>\n");
     // the font colour is the same
     let at = fx.text().find("two").unwrap();
     fx.select(at, at + 3);
-    fx.click("Font colour: #E53E3E");
+    fx.click(&colour_tip(true, "#E53E3E"));
     assert!(fx.text().contains("<span style=\"color: #E53E3E;\">two</span>"), "{}", fx.text());
 }
 
@@ -366,10 +396,10 @@ fn no_highlight_and_default_colour_leave_the_current_colour_as_it_was() {
     fx.click("Highlight colours…");
     fx.click("No highlight");
     assert_eq!(fx.text(), "one two three\n");
-    assert!(fx.has("Highlight colour: #39FF14"), "still the current colour");
+    assert!(fx.has(&colour_tip(false, "#39FF14")), "still the current colour");
     fx.click("Font colours…");
     fx.click("Default colour");
-    assert!(fx.has("Font colour: #E53E3E"));
+    assert!(fx.has(&colour_tip(true, "#E53E3E")));
 }
 
 // spec: EDIT-054, NAV-040
@@ -400,10 +430,10 @@ fn the_current_colours_of_the_split_buttons_are_saved_with_the_vault_and_come_ba
     st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(4), CCursor::new(7))));
     st.store(hl.ctx(), id);
     hl.frames(&mut again, 2);
-    for label in ["Highlight colour: #39FF14", "Font colour: #2F80ED"] {
+    for label in [&colour_tip(false, "#39FF14"), &colour_tip(true, "#2F80ED")] {
         assert!(hl.try_label(&mut again, label).is_some(), "{label}");
     }
-    let r = hl.find_label(&mut again, "Highlight colour: #39FF14");
+    let r = hl.find_label(&mut again, &colour_tip(false, "#39FF14"));
     hl.click(&mut again, r.center(), PointerButton::Primary);
     hl.frames(&mut again, 3);
     // an autosave that fell in the frames (a loaded machine) adds `created:` and `modified:`; they are not what is checked
@@ -419,18 +449,18 @@ fn in_a_cell_the_main_part_of_a_colour_button_colours_the_cell_text() {
     let mut fx = Fx::table("split-cell");
     fx.edit_cell("one two");
     fx.select_in_cell(4, 7);
-    fx.click("Font colour: #E53E3E");
+    fx.click(&colour_tip(true, "#E53E3E"));
     assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one <span style=\"color: #E53E3E;\">two</span> | x |\n");
     assert_eq!(fx.editor().editing_cell(), Some((1, 0)), "the cell is still edited");
 }
 
-/// The Bold and the Clear button of the toolbar drawn alone in a window `width` wide (a few frames,
+/// The Bold and the ⋯ button of the toolbar drawn alone in a window `width` wide (a few frames,
 /// as the bar needs one to know its width): the first and the last button.
 fn bar_ends(width: f32, scale: f32) -> (egui::Rect, egui::Rect) {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut bar = crate::format_bar::FormatBar::default();
-    let palettes = crate::format_bar::Palettes { badges: &Default::default(), highlight: &[[255, 255, 0]], font: &[[255, 0, 0]], scale, text: egui::Id::NULL };
+    let palettes = crate::format_bar::Palettes { badges: &Default::default(), highlight: &[[255, 255, 0]], font: &[[255, 0, 0]], scale, text: egui::Id::NULL, keys: &[], chosen: None, templates: &|_| None, icon: &|_, _, _, _| {} };
     let mut nodes = vec![];
     for _ in 0..3 {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), ..Default::default() };
@@ -446,19 +476,21 @@ fn bar_ends(width: f32, scale: f32) -> (egui::Rect, egui::Rect) {
         let b = nodes.iter().find(|(_, n)| n.label() == Some(label)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("no {label:?}"));
         egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
     };
-    (find("Bold: **text**"), find("Clear formatting"))
+    (find("Bold: **text**"), find("More buttons"))
 }
 
-// spec: EDIT-026
+// spec: EDIT-026, EDIT-329
 #[test]
-fn the_toolbar_is_centred_over_the_editor_and_a_wrapping_one_starts_at_the_left() {
-    let (bold, clear) = bar_ends(1400.0, 1.0);
-    let (left, right) = (bold.left(), 1400.0 - clear.right());
+fn edit_329_the_toolbar_is_one_row_at_every_width_and_centred_when_there_is_room() {
+    let (bold, more) = bar_ends(1400.0, 1.0);
+    let (left, right) = (bold.left(), 1400.0 - more.right());
     assert!(left > 100.0, "space left of a bar that fits: {left}");
     assert!((left - right).abs() <= 4.0, "as much space on both sides: {left} / {right}");
-    let (bold, clear) = bar_ends(300.0, 1.0);
-    assert!(bold.left() < 20.0, "a bar that wraps starts at the left: {bold:?}");
-    assert!(clear.top() > bold.bottom(), "and has more than one row: {clear:?}");
+    for width in [1000.0, 700.0, 520.0, 420.0, 340.0, 300.0] {
+        let (bold, more) = bar_ends(width, 1.0);
+        assert!((bold.center().y - more.center().y).abs() < 1.0, "{width}: one row, {bold:?} {more:?}");
+        assert!(more.right() <= width + 0.5, "{width}: ⋯ stays in sight: {more:?}");
+    }
 }
 
 // spec: EDIT-026
@@ -478,14 +510,14 @@ fn the_toolbar_button_size_setting_scales_the_buttons() {
 #[test]
 fn the_app_draws_the_toolbar_at_the_size_of_the_setting() {
     let mut fx = Fx::new("size", "one two");
-    let base = fx.hl.find_label(&mut fx.app, "Bold: **text**");
+    let base = fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold));
     assert!((base.height() - 26.0 * 1.1).abs() < 0.5, "110 % by default: {base:?}");
     fx.app.cfg.toolbar_size = 200;
     fx.hl.frames(&mut fx.app, 3);
-    assert!((fx.hl.find_label(&mut fx.app, "Bold: **text**").height() - 52.0).abs() < 0.5);
+    assert!((fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold)).height() - 52.0).abs() < 0.5);
     fx.app.cfg.toolbar_size = 5;
     fx.hl.frames(&mut fx.app, 3);
-    assert!((fx.hl.find_label(&mut fx.app, "Bold: **text**").height() - 26.0 * 0.8).abs() < 0.5, "a value out of range is clamped to 80 %");
+    assert!((fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold)).height() - 26.0 * 0.8).abs() < 0.5, "a value out of range is clamped to 80 %");
 }
 
 const CELLS: &str = "before\n\n| A | B |\n|---|---|\n| one two | x |\n";
@@ -537,19 +569,19 @@ fn in_a_cell_the_inline_buttons_format_the_cell_selection_and_the_cursor_and_und
     let mut fx = Fx::table("cell-inline");
     fx.edit_cell("one two");
     fx.select_in_cell(4, 7);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one **two** | x |\n", "the selection in the cell is wrapped, the note around it is not touched");
     assert_eq!(fx.editor().editing_cell(), Some((1, 0)), "the cell is still edited");
     assert_eq!(fx.selected_in_cell(), (6, 9), "the word stays selected, inside the markers");
     // a cursor with no selection: the pair goes in with the cursor between, and typing goes in there
     fx.select_in_cell(3, 3);
-    fx.click("Inline code: `code`");
+    fx.pick("More buttons", &tip(Cmd::Code));
     fx.hl.frame(&mut fx.app, vec![Event::Text("y".into())]);
     fx.hl.frames(&mut fx.app, 2);
     assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one`y` **two** | x |\n");
     // the same transforms toggle off again
     fx.select_in_cell(9, 12);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "before\n\n| A | B |\n|---|---|\n| one`y` two | x |\n");
     // leaving the cell: everything is one step of the note's undo history (EDIT-021)
     fx.escape();
@@ -565,24 +597,24 @@ fn while_a_cell_is_edited_the_line_buttons_are_greyed_out_and_do_nothing() {
     let mut fx = Fx::table("cell-lines");
     fx.edit_cell("one two");
     fx.select_in_cell(0, 3);
-    for tip in [
-        "Bullet list: - item",
-        "Numbered list: 1. item",
-        "Task: - [ ] item",
-        "Quote: > text",
-        "Code block: ``` fence",
-        "Horizontal rule: ---",
-        "Centre the paragraph: <div align=\"center\">",
-        "Table: 2 columns, 2 rows",
-        "Heading level",
-        "Embed a file or picture: opens the file picker (![[file]])",
-    ] {
-        fx.click(tip);
-        assert_eq!(fx.text(), CELLS, "{tip} does nothing in a cell");
-        assert_eq!(fx.editor().editing_cell(), Some((1, 0)), "and the editing goes on");
+    let row = [tip(Cmd::Bullet), tip(Cmd::Numbered), tip(Cmd::Task), tip(Cmd::Quote), heading_tip()];
+    let inserts = [Cmd::CodeBlock, Cmd::Rule, Cmd::Table, Cmd::Embed].map(tip);
+    let centre = [tip(Cmd::Align(Align::Center))];
+    for (menu, labels) in [(None, &row[..]), (Some("Insert"), &inserts[..]), (Some("More buttons"), &centre[..])] {
+        for label in labels {
+            match menu {
+                Some(menu) => {
+                    fx.pick(menu, label);
+                    fx.click(menu);
+                }
+                None => fx.click(label),
+            }
+            assert_eq!(fx.text(), CELLS, "{label} does nothing in a cell");
+            assert_eq!(fx.editor().editing_cell(), Some((1, 0)), "and the editing goes on");
+        }
     }
     assert!(!fx.editor().picker_visible(), "the embed did not start the file picker");
-    fx.click("Italic: *text*");
+    fx.click(&tip(Cmd::Italic));
     assert!(fx.text().contains("| *one* two |"), "the inline buttons are not greyed out: {}", fx.text());
 }
 
@@ -591,15 +623,15 @@ fn while_a_cell_is_edited_the_line_buttons_are_greyed_out_and_do_nothing() {
 fn with_no_cell_edited_the_toolbar_acts_on_the_note_text_even_in_a_note_with_a_table() {
     let mut fx = Fx::table("cell-none");
     fx.select(0, 6);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "**before**\n\n| A | B |\n|---|---|\n| one two | x |\n");
-    fx.click("Bullet list: - item");
+    fx.click(&tip(Cmd::Bullet));
     assert!(fx.text().starts_with("- **before**"), "the line buttons work: {}", fx.text());
     // after a cell was edited and left, the bar is back on the note
     fx.edit_cell("one two");
     fx.escape();
     fx.select(4, 10);
-    fx.click("Italic: *text*");
+    fx.click(&tip(Cmd::Italic));
     assert!(fx.text().starts_with("- ***before***"), "{}", fx.text());
 }
 
@@ -702,23 +734,27 @@ fn shift_arrows_select_text_in_the_cell_first_and_extend_to_cells_at_its_edge() 
 fn a_toolbar_button_formats_every_cell_of_the_block_as_one_undo_step() {
     let mut fx = Fx::block("block-format");
     fx.block_b1_c2();
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.cells()[1], ["a1", "**b1**", "**c1**"]);
     assert_eq!(fx.cells()[2], ["a2", "**b2**", "**c2**"]);
     assert_eq!(fx.cells()[3], ["a3", "b3", "c3"], "cells outside the block are left alone");
     assert_eq!(fx.selected_cells().len(), 4, "the block stays selected");
     // all are bold: the button takes it off again
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), BLOCK);
-    fx.click("Italic: *text*");
+    fx.click(&tip(Cmd::Italic));
     assert_eq!(fx.cells()[2], ["a2", "*b2*", "*c2*"]);
     // line buttons stay greyed out
     let before = fx.text();
-    for tip in ["Bullet list: - item", "Quote: > text", "Heading level", "Horizontal rule: ---"] {
-        fx.click(tip);
-        assert_eq!(fx.text(), before, "{tip} does nothing");
+    for label in [tip(Cmd::Bullet), tip(Cmd::Quote), heading_tip()] {
+        fx.click(&label);
+        assert_eq!(fx.text(), before, "{label} does nothing");
         assert_eq!(fx.selected_cells().len(), 4);
     }
+    fx.pick("Insert", &tip(Cmd::Rule));
+    fx.click("Insert");
+    assert_eq!(fx.text(), before, "a rule does nothing");
+    assert_eq!(fx.selected_cells().len(), 4);
     // Esc ends the block, Esc again the editing; one undo takes all of it back
     fx.escape();
     assert!(fx.selected_cells().is_empty());
@@ -736,7 +772,7 @@ fn formatting_a_block_where_some_cells_have_it_adds_it_to_the_others() {
     fx.edit_cell("x");
     fx.press(egui::Key::ArrowRight, SHIFT);
     fx.press(egui::Key::ArrowDown, SHIFT);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.cells()[1], ["**x**", "**y**"], "the bold cell stays bold, the other gets it");
     assert_eq!(fx.cells()[2], ["**z**", "**w**"], "the second row too");
 }
@@ -922,14 +958,14 @@ fn the_style_key_and_the_button_leave_the_span_again_and_take_an_empty_pair_off(
 fn the_toolbar_button_behaves_like_the_key_and_an_empty_pair_goes_with_the_second_press() {
     let mut fx = Fx::new("toggle-button", "ab\n");
     fx.select(2, 2);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "ab****\n");
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert_eq!(fx.text(), "ab\n", "the empty pair is taken off");
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     fx.hl.frame(&mut fx.app, vec![Event::Text("x".into())]);
     fx.hl.frames(&mut fx.app, 2);
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     fx.hl.frame(&mut fx.app, vec![Event::Text("y".into())]);
     fx.hl.frames(&mut fx.app, 2);
     assert_eq!(fx.text(), "ab**x**y\n", "the second click leaves the bold text");
@@ -1074,11 +1110,12 @@ fn holding_alt_shows_the_key_of_each_button_at_its_corner_and_a_rebound_key_move
     assert!(fx.badges(CTRL_ALT).is_empty(), "none with Ctrl+Alt (AltGr)");
     let shown = fx.badges(Modifiers::ALT);
     let texts: Vec<&str> = shown.iter().map(|(t, _)| t.as_str()).collect();
-    for want in ["B", "I", "S", "H", "C", "Y", "F", "E", "U", "O", "T", "Q", "K", "R", "A", "L", "W", "M", "X", "V", "P", "D", "N", "1", "2", ",", "."] {
+    // (what is in a menu has no badge: its key is written in the menu)
+    for want in ["B", "I", "S", "Y", "F", "E", "U", "O", "T", "Q", "V", "P", "D", "N", "1", "2", ",", "."] {
         assert!(texts.contains(&want), "no badge {want}: {texts:?}");
     }
     // the badge of Bold sits at the corner of its button
-    let bold = fx.hl.find_label(&mut fx.app, "Bold: **text**");
+    let bold = fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold));
     let at = shown.iter().find(|(t, _)| t == "B").unwrap().1;
     assert!(bold.expand(8.0).contains(at), "{at:?} is not at the Bold button {bold:?}");
     // the ribbon: one per item, the tenth shows 0
@@ -1145,7 +1182,7 @@ fn after_a_view_button_or_a_toolbar_button_the_editor_has_the_keyboard_and_the_s
     assert!(fx.has_focus() && fx.selected() == "two", "after Alt+V twice");
     assert_eq!(fx.text(), "one two three\n");
     // a toolbar button, by click and by key
-    fx.click("Bold: **text**");
+    fx.click(&tip(Cmd::Bold));
     assert!(fx.has_focus() && fx.selected() == "two");
     fx.alt_key(Key::I, "i");
     assert!(fx.has_focus() && fx.selected() == "two");
@@ -1235,7 +1272,7 @@ fn in_an_open_palette_the_digit_keys_pick_a_swatch_or_none_and_type_nothing() {
     fx.digit(Key::Num2, "2");
     assert_eq!(fx.text(), format!("one <mark style=\"background: {second};\">two</mark> three\n"), "the second preset, and no 2 typed");
     assert!(!fx.has("No highlight"), "the palette is closed");
-    assert!(fx.has(&format!("Highlight colour: {second}")), "the swatch is the current colour now");
+    assert!(fx.has(&colour_tip(false, &second)), "the swatch is the current colour now");
     assert!(fx.has_focus(), "EDIT-042");
     let rel = PathBuf::from(NOTE);
     let mut text = fx.text();
@@ -1248,7 +1285,7 @@ fn in_an_open_palette_the_digit_keys_pick_a_swatch_or_none_and_type_nothing() {
     fx.alt_shift_key(Key::Y, "Y");
     fx.digit(Key::Num0, "0");
     assert_eq!(fx.text(), "one two three\n", "no highlight");
-    assert!(fx.has(&format!("Highlight colour: {}", crate::colour_tags::hex(presets[2]))), "0 leaves the current colour as it was");
+    assert!(fx.has(&colour_tip(false, &crate::colour_tags::hex(presets[2]))), "0 leaves the current colour as it was");
     // opened by a click, the font palette: 1 is its first swatch
     fx.click("Font colours…");
     let first = crate::colour_tags::hex(fx.app.cfg.font_colours[0]);
@@ -1313,11 +1350,11 @@ fn the_colour_buttons_show_the_apply_key_at_the_main_part_and_the_shift_key_at_t
     for mods in [Modifiers::ALT, Modifiers::ALT | Modifiers::SHIFT] {
         let shown = fx.badges(mods);
         let at = |t: &str| shown.iter().find(|(s, _)| s == t).unwrap_or_else(|| panic!("no badge {t}: {shown:?}")).1;
-        let main = fx.hl.find_label(&mut fx.app, "Highlight colour: #FFFF00");
+        let main = fx.hl.find_label(&mut fx.app, &colour_tip(false, "#FFFF00"));
         let caret = fx.hl.find_label(&mut fx.app, "Highlight colours…");
         assert!(main.expand2(egui::vec2(4.0, 8.0)).contains(at("Y")) && at("Y").x < caret.left() + 2.0, "Y at the main part: {:?} {main:?}", at("Y"));
         assert!(caret.expand(8.0).contains(at("\u{21e7}Y")) && at("\u{21e7}Y").x > at("Y").x, "⇧Y at the caret: {:?} {caret:?}", at("\u{21e7}Y"));
-        let font_main = fx.hl.find_label(&mut fx.app, "Font colour: #E53E3E");
+        let font_main = fx.hl.find_label(&mut fx.app, &colour_tip(true, "#E53E3E"));
         assert!(font_main.expand2(egui::vec2(4.0, 8.0)).contains(at("F")));
         at("\u{21e7}F");
         // the other badges stay what they were: the letter only
@@ -1397,14 +1434,14 @@ impl Fx {
 fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_formatting_button_moved() {
     let mut fx = Fx::new("thesis-bar-shown", "one two three\n");
     assert!(!fx.has(FORMULA) && !fx.has(CITE), "off by default: not drawn");
-    let moved = |fx: &mut Fx| ["Bold: **text**", "Clear formatting", "Heading level", "Table: 2 columns, 2 rows"].map(|t| fx.hl.find_label(&mut fx.app, t));
+    let moved = |fx: &mut Fx| [tip(Cmd::Bold), tip(Cmd::Quote), heading_tip(), "Insert".to_string()].map(|t| fx.hl.find_label(&mut fx.app, &t));
     let before = moved(&mut fx);
     // (a) the setting
     fx.app.cfg.thesis_toolbar = true;
     fx.hl.frames(&mut fx.app, 3);
     assert!(fx.has(FORMULA) && fx.has(CITE) && fx.has(REFERENCE) && fx.has(LABEL), "the setting shows it");
     assert_eq!(moved(&mut fx), before, "the buttons of the formatting toolbar stayed where they were");
-    let bold = fx.hl.find_label(&mut fx.app, "Bold: **text**");
+    let bold = fx.hl.find_label(&mut fx.app, &tip(Cmd::Bold));
     let cite = fx.hl.find_label(&mut fx.app, CITE);
     assert!(cite.top() > bold.bottom() - 1.0, "the bar is a second row under the toolbar: {cite:?} {bold:?}");
     // the Show formatting toolbar setting off hides it too
@@ -2114,16 +2151,15 @@ fn edit_152_a_single_use_has_greyed_out_buttons_and_an_edit_in_the_peek_counts_a
 
 // The callout button (EDIT-200)
 
-const CALLOUT_BUTTON: &str = "Callout: a box of one of 13 types (> [!type])";
+const CALLOUT_BUTTON: &str = "Callout: > [!";
 const CALLOUT_NAMES: [&str; 13] = ["Note", "Abstract", "Info", "Todo", "Tip", "Success", "Question", "Warning", "Failure", "Danger", "Bug", "Example", "Quote"];
 
 // spec: EDIT-200
 #[test]
 fn the_callout_button_opens_a_menu_of_the_13_types_and_a_click_writes_the_head_one_undo_step() {
     let mut fx = Fx::new("callout-menu", "Intro\n\nafter\n");
-    assert!(fx.has(CALLOUT_BUTTON), "the button is on the bar, next to quote");
     fx.select(5, 5);
-    fx.click(CALLOUT_BUTTON);
+    fx.pick("Insert", CALLOUT_BUTTON);
     for name in CALLOUT_NAMES {
         assert!(fx.has(&format!("Callout: {name}")), "the menu lists {name}");
     }
@@ -2141,7 +2177,7 @@ fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_
     let mut fx = Fx::new("callout-sel", "one\ntwo\nthree\n");
     // a selection of two lines
     fx.select(1, 6);
-    fx.click(CALLOUT_BUTTON);
+    fx.pick("Insert", CALLOUT_BUTTON);
     fx.click("Callout: Tip");
     assert_eq!(fx.text(), "> [!tip] \n> one\n> two\n\nthree\n");
     assert_eq!(fx.undo(), "one\ntwo\nthree\n", "one undo step");
@@ -2149,7 +2185,7 @@ fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_
     fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = ("one\ntwo\nthree\n".to_string()).into();
     fx.hl.frames(&mut fx.app, 3);
     fx.select(1, 1);
-    fx.click(CALLOUT_BUTTON);
+    fx.pick("Insert", CALLOUT_BUTTON);
     fx.click("Callout: Quote");
     assert_eq!(fx.text(), "one\n\n> [!quote] \n\ntwo\nthree\n");
 }
@@ -2158,13 +2194,13 @@ fn the_callout_menu_wraps_a_selection_as_the_body_and_a_paragraph_is_split_into_
 #[test]
 fn in_a_table_cell_the_callout_button_is_off_with_a_tooltip_that_says_why() {
     let mut fx = Fx::table("callout-cell");
-    assert!(fx.has(CALLOUT_BUTTON));
     fx.edit_cell("one two");
+    fx.click("Insert");
     assert!(!fx.has(CALLOUT_BUTTON), "the tooltip changes in a cell");
-    let r = fx.hl.find_label(&mut fx.app, "Callout: not in a table cell");
+    let r = fx.hl.find_label(&mut fx.app, "Callout: Not inside a table cell");
     fx.hl.click(&mut fx.app, r.center(), PointerButton::Primary);
     fx.hl.frames(&mut fx.app, 3);
-    assert!(!egui::Popup::is_any_open(fx.hl.ctx()), "a click opens no menu");
+    assert!(!fx.has("Callout: Warning"), "a click opens no list");
     assert_eq!(fx.text(), CELLS);
     assert_eq!(fx.editor().editing_cell(), Some((1, 0)));
 }
@@ -2193,4 +2229,151 @@ fn the_callout_action_has_no_key_until_one_is_given_and_then_opens_the_menu_but_
     cell.alt_key(Key::G, "g");
     assert!(!egui::Popup::is_any_open(cell.hl.ctx()), "in a cell the key does nothing");
     assert_eq!(cell.text(), CELLS);
+}
+
+// ---------------------------------------------------------------- one row, ⋯ and the choice of buttons (EDIT-329)
+
+#[test]
+fn edit_329_what_a_narrow_window_has_no_room_for_is_in_the_more_menu_and_works_there() {
+    let mut fx = Fx::new("narrow", "one two three\n");
+    fx.app.cfg.toolbar_size = 200;
+    // the window of a narrow pane: the two sidebars take the rest
+    fx.hl.set_size(egui::vec2(900.0, 800.0));
+    fx.hl.frames(&mut fx.app, 4);
+    assert!(!fx.has(&tip(Cmd::Quote)) && !fx.has(&tip(Cmd::Bullet)), "no room in the row");
+    let row = fx.hl.find_label(&mut fx.app, "More buttons");
+    assert!(row.right() <= 900.0, "⋯ is in sight: {row:?}");
+    fx.select(0, 0);
+    fx.click("More buttons");
+    for label in [tip(Cmd::Quote), tip(Cmd::Bullet), tip(Cmd::Clear), "Choose buttons".to_string()] {
+        assert!(fx.has(&label), "{label} is in ⋯");
+    }
+    fx.click(&tip(Cmd::Quote));
+    assert_eq!(fx.text(), "> one two three\n");
+}
+
+#[test]
+fn edit_329_choosing_buttons_changes_the_row_and_is_kept_in_the_settings() {
+    let mut fx = Fx::new("choose", "one two three\n");
+    assert!(fx.has(&tip(Cmd::Quote)) && !fx.has(&tip(Cmd::Code)), "the standard row");
+    fx.click("More buttons");
+    fx.click("Choose buttons");
+    fx.click("Quote");
+    fx.escape();
+    assert!(!fx.has(&tip(Cmd::Quote)), "taken out of the row");
+    fx.click("More buttons");
+    fx.click("Choose buttons");
+    fx.click("Inline code");
+    fx.escape();
+    assert!(fx.has(&tip(Cmd::Code)), "put into the row");
+    let saved = fx.app.cfg.toolbar_buttons.clone().expect("a choice is saved");
+    assert!(saved.contains(&"inline_code".to_string()) && saved.contains(&"bold".to_string()) && !saved.contains(&"quote".to_string()), "{saved:?}");
+    fx.click("More buttons");
+    fx.click("Choose buttons");
+    fx.click("Inline code");
+    fx.click("Quote");
+    assert_eq!(fx.app.cfg.toolbar_buttons, None, "the standard row again is no choice");
+}
+
+#[test]
+fn edit_329_settings_without_a_choice_give_the_standard_row_and_an_unknown_button_name_is_kept() {
+    use crate::config::Config;
+    use crate::format_bar::{choose, chosen_tools, Tool};
+    let old: Config = serde_json::from_str("{}").unwrap();
+    assert_eq!(old.toolbar_buttons, None);
+    assert!(!serde_json::to_string(&old).unwrap().contains("toolbar_buttons"), "nothing new in the file");
+    let standard: Vec<&str> = chosen_tools(None).into_iter().map(Tool::name).collect();
+    assert_eq!(standard, ["bold", "italic", "strikethrough", "highlight_colour", "font_colour", "heading", "bullet_list", "numbered_list", "task", "quote", "link", "insert"]);
+    let newer: Config = serde_json::from_str(r#"{"toolbar_buttons": ["bold", "from_a_newer_version"]}"#).unwrap();
+    assert_eq!(chosen_tools(newer.toolbar_buttons.as_deref()), [Tool::Bold]);
+    let chosen = choose(newer.toolbar_buttons.as_deref(), Tool::Italic, true).unwrap();
+    assert_eq!(chosen, ["bold", "from_a_newer_version", "italic"]);
+    let back: Config = serde_json::from_str(&serde_json::to_string(&Config { toolbar_buttons: Some(chosen.clone()), ..old }).unwrap()).unwrap();
+    assert_eq!(back.toolbar_buttons, Some(chosen), "kept in the file");
+}
+
+struct Silent;
+
+impl crate::link_prefix::Source for Silent {
+    fn list(&self, _: &str) -> crate::link_prefix::Listing {
+        crate::link_prefix::Listing::default()
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+/// Every text painted in one frame, with where it is.
+fn painted(fx: &mut Fx) -> Vec<(String, egui::Rect)> {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    fx.hl.frame(&mut fx.app, vec![]).shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+// spec: EDIT-328
+#[test]
+fn edit_328_a_new_key_and_a_new_prefix_show_in_the_toolbar_and_the_right_click_menu_and_the_old_ones_nowhere() {
+    use crate::keys::{Action, Binding};
+    let owner = "edit-328-places";
+    let register = |chosen| crate::link_prefix::register(owner, crate::link_prefix::Shown { name: "Echo", icon: "link" }, "tqpa", chosen, std::sync::Arc::new(Silent));
+    let mut fx = Fx::new("places", "one two three\n");
+    register(None);
+    fx.hl.frames(&mut fx.app, 2);
+    let old = tip(Cmd::Bold);
+    assert!(fx.has(&old), "the toolbar has the key of a new window");
+    fx.app.keymap.set(Action::NoteBold, Binding::parse("Alt+Z").unwrap()).unwrap();
+    register(Some("tqpb"));
+    fx.hl.frames(&mut fx.app, 2);
+    let new = old.replace("(Alt+B)", "(Alt+Z)");
+    assert!(new != old && fx.has(&new) && !fx.has(&old), "the tooltip of the button: {new}");
+    fx.click("Link to");
+    assert!(fx.has("Echo: [[tqpb") && !fx.has("Echo: [[tqpa"), "the menu of the toolbar");
+    fx.hl.frames(&mut fx.app, 1);
+    fx.hl.frame(&mut fx.app, vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    fx.hl.frames(&mut fx.app, 2);
+    let (galley, pos) = fx.editor().last_layout().expect("the note was drawn");
+    let at = pos + galley.pos_from_cursor(CCursor::new(1)).center().to_vec2();
+    fx.hl.click(&mut fx.app, at, PointerButton::Secondary);
+    fx.hl.frames(&mut fx.app, 3);
+    for (menu, shown, gone) in [("Format", "Alt+Z", "Alt+B"), ("Link to", "[[tqpb ", "[[tqpa ")] {
+        let texts = painted(&mut fx);
+        let p = texts.iter().find(|(t, _)| t == menu).unwrap_or_else(|| panic!("no {menu}: {texts:?}")).1.center();
+        for _ in 0..4 {
+            fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(p)]);
+        }
+        let texts: Vec<String> = painted(&mut fx).into_iter().map(|(t, _)| t).collect();
+        assert!(texts.iter().any(|t| t == shown) && !texts.iter().any(|t| t == gone), "{menu}: {texts:?}");
+    }
+    crate::link_prefix::unregister(owner);
+}
+
+// spec: EDIT-328
+#[test]
+fn edit_328_the_name_and_what_is_typed_stand_on_one_line() {
+    let mut fx = Fx::new("columns", "one two three\n");
+    fx.click("Insert");
+    let drawn = painted(&mut fx);
+    let middle = |text: &str| drawn.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("no {text}")).1.center().y;
+    let (name, typed) = (middle("Table"), middle("| --- |"));
+    // the two fonts differ by a few points at most, a column that hangs is half a line below
+    assert!((name - typed).abs() < 5.0, "name at {name}, what is typed at {typed}");
+}
+
+// spec: EDIT-331
+#[test]
+fn edit_331_the_insert_menu_of_the_toolbar_lists_the_entries_of_the_one_list() {
+    let mut fx = Fx::new("insert-list", "one two three\n");
+    fx.click("Insert");
+    let drawn: Vec<String> = painted(&mut fx).into_iter().map(|(t, _)| t).collect();
+    for item in crate::note_entries::inserts() {
+        assert!(drawn.contains(&item.name), "{} in {drawn:?}", item.name);
+    }
 }

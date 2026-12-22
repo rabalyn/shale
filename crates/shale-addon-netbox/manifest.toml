@@ -23,7 +23,7 @@ bearer_prefix = "nbt_"
 # The source of links (EXT-434): the list after `[[n ` and the card of these addresses (EXT-437, NBX-006, NBX-007).
 [link_source]
 name = "NetBox"
-icon = "link"
+icon = "server"
 card_paths = [
     "/dcim/devices/{id}/",
     "/virtualization/virtual-machines/{id}/",

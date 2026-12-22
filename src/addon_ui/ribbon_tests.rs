@@ -266,6 +266,17 @@ fn ext_417_an_add_on_without_a_view_of_its_own_gets_no_second_icon() {
     assert_eq!((icon.name(), icon.icon()), ("Zammad", Icon::Ticket));
 }
 
+// spec: EXT-434, EXT-445
+#[test]
+fn ext_434_the_icons_of_the_link_sources_shale_ships_are_of_the_hosts_set() {
+    for (text, icon) in [(include_str!("../../crates/shale-addon-netbox/manifest.toml"), Icon::Server), (include_str!("../../crates/shale-addon-immich/manifest.toml"), Icon::Picture)] {
+        let manifest: Manifest = toml::from_str(text).unwrap();
+        let source = manifest.link_source.expect("a source of links");
+        assert_eq!(icon_named(Some(&source.icon)), icon, "{}", manifest.id);
+        assert!(source.insert.is_none_or(|i| icon_named(Some(&i.icon)) == icon), "{}", manifest.id);
+    }
+}
+
 // spec: EXT-417, LAY-002
 #[test]
 fn ext_417_a_stored_key_that_nothing_registers_survives_a_save() {

@@ -152,10 +152,13 @@ section of Settings → Keybindings that holds them.
 - The **text cursor** (Settings → Editor → Cursor) is one of four shapes: a bar before the character (default), a bar after it,
   a block or an underline; with Vim-style editing the cursor of normal mode has its own choice (default: block).
   "Blinking cursor" (on by default) makes it steady when off; when on, it stands still (shown) after 10 seconds without a key or a click and blinks again with the next input. The Vim tab (listed under Editor) holds the Vim settings: the switch, the cursor of normal mode, "Esc from insert mode" (the cursor stays after the typing by default, or steps back like Vim) and the link preview size. Exactly one cursor is drawn in every mode.
-- A **formatting toolbar** above the text (Settings → Editor, on by default, button size 80–200 %) has a button for
-  everything Shale draws: bold, italic, strikethrough, highlight, inline code, headings (a menu from
-  Normal text to H6), bullet and numbered lists, tasks, quotes, code blocks, rules, page breaks, alignment (left, centre, right), tables, `[[note]]`
-  and `[text](url)` links, embeds (it opens the `[!` file picker) and "Clear formatting". With a
+- A **formatting toolbar** above the text (Settings → Editor, on by default, button size 80–200 %), one row that never
+  wraps: bold, italic, strikethrough, highlight colour, font colour, headings (a menu from Normal text to H6), bullet
+  and numbered lists, tasks, quotes, **Link**, **Insert** and **⋯**. **Link** offers a note, a person, a web address
+  and every link source in use in the vault, each opening a search box at the cursor. **Insert** offers file or
+  picture, image carousel, table, callout, code block, formula, rule, page break and template. Highlight, inline code,
+  alignment and "Clear formatting" are in **⋯**, where buttons of a narrow pane go too; **Choose buttons** there keeps
+  only the ones you use. Menus and tooltips show what you can type for each entry and the key bound now. With a
   selection a button wraps it (or takes the markers off again); with none it puts the markers in and the
   cursor between them, and the same key again just before the closing marker steps out behind it (an empty
   pair is taken off); a line button works on every line the selection touches. Each click is one undo
@@ -273,9 +276,9 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, Alt+Shift+M, none on macOS) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-200).
+  has an image carousel button (`note.carousel`, Alt+Shift+M, none on macOS) and a callout menu of the 13 types (`note.callout`, no default key; EDIT-200), both in its Insert menu.
 
-- A **right click** on the text of a note opens Cut, Copy, Paste, Select all, **Insert ▸** and **Format ▸** (the
+- A **right click** on the text of a note opens Cut, Copy, Paste, Select all, **Link to ▸**, **Insert ▸** and **Format ▸** (the
   toolbar's and the thesis bar's commands and the templates), done at the clicked place in one undo step, with
   entries that fit the place on top (table rows and columns, list items, quote lines, carousel pictures, headings,
   captions, Copy code); what would break the place is off with its reason. An entry under the pointer or reached with
@@ -287,7 +290,7 @@ section of Settings → Keybindings that holds them.
 
   ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)
 
-  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.webp)
+  ![The Insert menu of the toolbar with its list of the 13 callout types](userguide/z_media/screenshots/editor-callout-menu.webp)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
   (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
   pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside

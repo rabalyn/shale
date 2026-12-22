@@ -23,13 +23,13 @@ scheme = "api-key"
 # The source of links (EXT-434): the list after `[[i ` and the card of these addresses (EXT-437, IMM-006, IMM-007).
 [link_source]
 name = "Immich"
-icon = "link"
+icon = "picture"
 card_paths = ["/photos/{id}"]
 
 # "Picture from Immich" among the things to insert (EXT-445).
 [link_source.insert]
 label = "Picture from Immich"
-icon = "link"
+icon = "picture"
 
 # "Check the account": the version of the Immich, what the key may do and whether search by content works (IMM-010).
 [[actions]]

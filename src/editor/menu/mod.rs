@@ -38,40 +38,9 @@ pub enum Entry {
 
 /// The toolbar's commands of the menu, in the order and groups it lists them (EDIT-322); headings, callouts and colours are
 /// lists of their own.
-pub const LINKS: [Cmd; 4] = [Cmd::WikiLink, Cmd::WebLink, Cmd::Embed, Cmd::Carousel];
 pub const LISTS: [Cmd; 3] = [Cmd::Bullet, Cmd::Numbered, Cmd::Task];
-pub const BLOCKS: [Cmd; 3] = [Cmd::Quote, Cmd::Table, Cmd::CodeBlock];
-pub const BREAKS: [Cmd; 2] = [Cmd::Rule, Cmd::PageBreak];
 pub const STYLES: [Cmd; 5] = [Cmd::Bold, Cmd::Italic, Cmd::Strike, Cmd::Highlight, Cmd::Code];
 pub const ALIGNS: [Cmd; 4] = [Cmd::Align(Align::Left), Cmd::Align(Align::Center), Cmd::Align(Align::Right), Cmd::Clear];
-
-/// The name of a command of those lists.
-pub fn label(cmd: Cmd) -> String {
-    use crate::i18n::tr;
-    match cmd {
-        Cmd::WikiLink => tr("menu-note-link"),
-        Cmd::WebLink => tr("menu-web-link"),
-        Cmd::Embed => tr("menu-file"),
-        Cmd::Carousel => tr("menu-carousel"),
-        Cmd::Bullet => tr("menu-bullet-list"),
-        Cmd::Numbered => tr("menu-numbered-list"),
-        Cmd::Task => tr("menu-task-list"),
-        Cmd::Quote => tr("menu-quote"),
-        Cmd::Table => tr("menu-table"),
-        Cmd::CodeBlock => tr("menu-code-block"),
-        Cmd::Rule => tr("menu-rule"),
-        Cmd::PageBreak => tr("menu-page-break"),
-        Cmd::Bold => tr("menu-bold"),
-        Cmd::Italic => tr("menu-italic"),
-        Cmd::Strike => tr("menu-strike"),
-        Cmd::Highlight => tr("menu-highlight"),
-        Cmd::Code => tr("menu-inline-code"),
-        Cmd::Align(Align::Left) => tr("menu-align-left"),
-        Cmd::Align(Align::Center) => tr("menu-align-center"),
-        Cmd::Align(Align::Right) => tr("menu-align-right"),
-        _ => tr("menu-clear"),
-    }
-}
 
 /// Why an entry is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

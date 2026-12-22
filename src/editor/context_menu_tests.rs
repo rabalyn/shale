@@ -284,8 +284,10 @@ fn edit_327_an_entry_under_the_pointer_is_previewed_and_nothing_else_happens() {
         assert!(r.shown(&label("menu-preview")), "{l}: {:?}", r.h.texts);
         assert_eq!(r.untouched(), before, "{l}");
     }
-    r.hover(&label("menu-note-link"));
+    r.hover(&label("menu-link-to"));
+    r.hover(&label("menu-link-note"));
     assert!(!r.shown(&label("menu-preview")), "a picker asks first: {:?}", r.h.texts);
+    r.hover(&label("menu-insert"));
     r.hover(&label("menu-heading"));
     for level in ["1", "2", "3", "4", "5", "6"] {
         let l = crate::i18n::tr_args("menu-heading-level", &[("level", level)]);
