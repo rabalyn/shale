@@ -613,20 +613,21 @@ fn shown_labels(p: &mut P) -> Vec<String> {
 #[test]
 fn set_001_every_tab_of_the_settings_shows_the_settings_of_its_domain() {
     let mut p = P::new("settings-tabs", &[]);
+    let _addons = crate::extension::app::testkit::install_first_party(&mut p.app, "settings-tabs", &["latex"]);
     let wants: [(SettingsTab, &[&str]); 14] = [
         (SettingsTab::Vault, &["Vault folder", "Address books"]),
         (SettingsTab::Editor, &["Cursor while typing", "Blinking cursor", "Show line numbers in the editor", "Update links in other notes when renaming", "Font colours"]),
         (SettingsTab::Vim, &["Vim-style editing", "Cursor in normal mode", "Esc from insert mode", "Link preview size"]),
         (SettingsTab::Appearance, &["Readable line length", "Dark drawing canvas"]),
         (SettingsTab::Fonts, &["Use the same font and size everywhere", "Font and size"]),
-        (SettingsTab::Sync, &["Git sync"]),
-        (SettingsTab::Publishing, &["Publish this vault as a website"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::SYNC), &["Git sync"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING), &["Publish this vault as a website"]),
         (SettingsTab::Calendar, &["Calendars…", "Calendar weeks start on Monday (otherwise Sunday)"]),
-        (SettingsTab::Mail, &["Mail accounts…", "Fetch new mail every"]),
-        (SettingsTab::Social, &["Feed accounts…", "Look for new posts every", "Post search index"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::MAIL), &["Mail accounts…", "Fetch new mail every"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::FEEDS), &["Feed accounts…", "Look for new posts every", "Post search index"]),
         (SettingsTab::Import, &["Import Word files as notes (needs pandoc)", "pandoc program", "Check again"]),
         (SettingsTab::Data, &["Data usage…"]),
-        (SettingsTab::Latex, &["Which TeX is used", "Check again"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::LATEX), &["Which TeX is used", "Check again"]),
         (SettingsTab::Help, &["Open user guide (F1)", "Troubleshooting"]),
     ];
     for (tab, labels) in wants {
@@ -921,7 +922,7 @@ fn set_002_settings_open_on_a_short_page() {
 fn set_003_the_tab_list_switches_pages_and_the_last_tab_is_remembered() {
     let mut p = P::new("settings-switch", &[]);
     p.app.open_settings(SettingsTab::Vault);
-    for t in [SettingsTab::Mail, SettingsTab::Editor, SettingsTab::Keybindings] {
+    for t in [SettingsTab::Addon(crate::settings::addon_tabs::MAIL), SettingsTab::Editor, SettingsTab::Keybindings] {
         p.click(Show::Modals, t.label());
         assert!(matches!(&p.app.modal, Some(Modal::Settings { tab, .. }) if *tab == t), "{t:?}");
     }
@@ -934,7 +935,7 @@ fn set_003_the_tab_list_switches_pages_and_the_last_tab_is_remembered() {
 #[test]
 fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     let mut p = P::new("settings-domains", &[]);
-    p.app.open_settings(SettingsTab::Mail);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::MAIL));
     assert!(p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Opening a message marks it read on the server");
     assert!(!p.app.cfg.mail_mark_read);
@@ -947,7 +948,7 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     assert!(p.app.cfg.calendar.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
     assert!(!p.app.cfg.calendar.week_starts_monday);
-    p.app.open_settings(SettingsTab::Social);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::FEEDS));
     p.click(Show::Modals, "Feed accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));
 }
@@ -1366,7 +1367,7 @@ fn media_022_the_vault_check_lists_outside_links_by_note_in_the_same_background_
 #[test]
 fn media_023_settings_sync_says_how_many_media_files_are_linked_from_outside_and_not_synced() {
     let mut p = P::with_files("outside-sync-note", &[("Trip.md", "![[@Videos/a.mp4]] ![[@Videos/a.mp4|200]] [[@Videos/b.pdf]]\n"), ("Other.md", "![](<file:///elsewhere/pic.png>) [[Trip]]\n")]);
-    p.app.open_settings(SettingsTab::Sync);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     let shown = shown_labels(&mut p);
     let note = shown.iter().find(|l| l.contains("linked from outside the vault")).unwrap_or_else(|| panic!("{shown:?}"));
     assert!(note.starts_with("3 media files are linked from outside the vault and are not synced"), "each file once, however often it is linked: {note}");
@@ -1374,11 +1375,11 @@ fn media_023_settings_sync_says_how_many_media_files_are_linked_from_outside_and
     assert!(shown.iter().any(|l| l.contains("Settings → Import")), "the way to set the library up: {shown:?}");
     // one file: the singular
     let mut q = P::with_files("outside-sync-note-one", &[("Trip.md", "![[@Videos/a.mp4]]\n")]);
-    q.app.open_settings(SettingsTab::Sync);
+    q.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     assert!(shown_labels(&mut q).iter().any(|l| l.starts_with("1 media file is linked from outside the vault and is not synced")));
     // no links: no note; and the count follows the notes
     let mut r = P::with_files("outside-sync-note-none", &[("Plain.md", "no media\n")]);
-    r.app.open_settings(SettingsTab::Sync);
+    r.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     assert!(!shown_labels(&mut r).iter().any(|l| l.contains("linked from outside the vault")));
     std::fs::write(r.dir.join("Plain.md"), "![[@Videos/c.mp4]]\n").unwrap();
     r.app.vault.as_mut().unwrap().rescan();
@@ -1656,7 +1657,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
     let mut p = P::new("settings-paperless", &[]);
-    p.app.open_settings(SettingsTab::Paperless);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::PAPERLESS));
     for text in ["Paperless-ngx server", "Address", "Token", "Prefix", "A picked document", "Save", "Test connection"] {
         assert!(p.shows(Show::Modals, text), "{text}");
     }
@@ -1720,7 +1721,7 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     assert_eq!(crate::settings_file::deletions_started(), started + 1);
     crate::ui_test_support::poll_until("the token is deleted", || crate::secrets::paperless_secret("https://paperless.example").is_none());
     // the settings are found by the search (CFG-072)
-    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
+    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Addon(crate::settings::addon_tabs::PAPERLESS)));
 }
 
 // spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024

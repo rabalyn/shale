@@ -418,7 +418,7 @@ fn vet(dir: &Path, args: &[&OsStr]) -> Result<Vetted, Denial> {
     match known::standing(dir, &settings) {
         known::Standing::Untrusted => return Err(Denial::Untrusted),
         known::Standing::Changed => {
-            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Sync to look at it and decide again.".into()));
+            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Add-ons → Sync to look at it and decide again.".into()));
         }
         known::Standing::Trusted => {}
     }

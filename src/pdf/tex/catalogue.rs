@@ -3,7 +3,7 @@
 //! TeX Live package; what to copy into the set, which `.ins` files to run, which TeX Live packages
 //! it needs), what Shale adds (the document kinds, a wrapper `.sty`, the starting settings) and
 //! how it is offered (`catalogue.toml`: a description, the licence, the logo slot, what the accent
-//! setting is called and may be). The import (`import.rs`), the guided setup and Settings → LaTeX
+//! setting is called and may be). The import (`import.rs`), the guided setup and Settings → Add-ons → LaTeX
 //! work from these entries and know no template by name.
 //!
 //! **The entries are the LaTeX add-on's package data** (#1239, EXT-272): the add-on's manifest declares
@@ -310,7 +310,7 @@ impl Entry {
             return r.to_string();
         }
         format!(
-            "# {name}\n\n{desc}\n\nThis folder is a *template set* of Shale, made from Shale's template catalogue (`{id}`): {source}. The templates themselves are fetched when the set is imported and are not part of Shale; their licence: {licence}.\n\n| What | Where |\n|---|---|\n| The templates' class and package files and Shale's wrapper | `tex/` |\n| The document kinds | `kinds/<kind>.toml` |\n| Where the templates came from | `set.toml` |\n| Your choices (language, {accent}, fonts, ...) | `settings.toml` |\n\n\"Update set\" in **Settings → LaTeX → Template sets** fetches the pinned version again and keeps `settings.toml`.\n",
+            "# {name}\n\n{desc}\n\nThis folder is a *template set* of Shale, made from Shale's template catalogue (`{id}`): {source}. The templates themselves are fetched when the set is imported and are not part of Shale; their licence: {licence}.\n\n| What | Where |\n|---|---|\n| The templates' class and package files and Shale's wrapper | `tex/` |\n| The document kinds | `kinds/<kind>.toml` |\n| Where the templates came from | `set.toml` |\n| Your choices (language, {accent}, fonts, ...) | `settings.toml` |\n\n\"Update set\" in **Settings → Add-ons → LaTeX → Template sets** fetches the pinned version again and keeps `settings.toml`.\n",
             name = self.name(),
             desc = self.offer.description,
             id = self.id,

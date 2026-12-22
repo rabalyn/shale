@@ -668,7 +668,7 @@ fn settings_has_a_button_that_opens_the_setup_and_cancel_goes_back_to_settings()
     t.click("Set up LaTeX export…");
     assert!(is_open(&t) && t.app.tex.setup.ret == Return::Settings);
     t.click("Cancel");
-    assert!(matches!(&t.app.modal, Some(Modal::Settings { tab: SettingsTab::Latex, .. })), "back on the LaTeX tab");
+    assert!(matches!(&t.app.modal, Some(Modal::Settings { tab, .. }) if *tab == SettingsTab::Addon(crate::settings::addon_tabs::LATEX)), "back on the LaTeX tab");
 }
 
 // spec: TEX-018, TEX-017
@@ -801,8 +801,8 @@ fn a_drag_over_the_window_says_what_the_open_dialog_takes_and_other_dialogs_keep
     assert!(hover(&mut t).iter().any(|s| s.contains("Drop the templates here (a .zip or .tar.gz file, or a folder)")), "{:?}", t.painted());
     t.app.tex.setup.step = Step::Tex;
     assert!(hover(&mut t).iter().any(|s| s.contains("Nothing to drop on this step")), "{:?}", t.painted());
-    // Settings → LaTeX takes archives, folders and logos
-    t.app.open_settings(SettingsTab::Latex);
+    // Settings → Add-ons → LaTeX takes archives, folders and logos
+    t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
     t.hl.frames(&mut t.app, 3);
     assert!(hover(&mut t).iter().any(|s| s.contains("Drop templates (a .zip, a .tar.gz or a folder) or a logo (a PDF or PNG) here")), "{:?}", t.painted());
     // another tab of Settings: the drag says what it always said

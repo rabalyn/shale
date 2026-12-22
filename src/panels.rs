@@ -13,6 +13,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What the question about copies of Paperless documents says below its first paragraph.
+const PAPERLESS_COPIES_NOTE: &str = "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Add-ons → Paperless works without it for plain links.";
+
 impl ShaleApp {
     pub fn left_sidebar(&mut self, ui: &mut Ui) {
         // the file list, the search results and the tags can be copied (TXT-006)
@@ -1130,7 +1133,7 @@ impl ShaleApp {
                 let (id, title, note, link) = (*id, title.clone(), note.clone(), link.clone());
                 let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
-                    crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
+                    crate::theme::hint(ui, PAPERLESS_COPIES_NOTE);
                     ui.horizontal(|ui| {
                         if ui.button(egui::RichText::new("Allow").strong()).clicked() {
                             match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {

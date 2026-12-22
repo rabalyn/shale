@@ -32,7 +32,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, act: &mut Option<Act>) {
         }
     }
     if w.sets.is_empty() {
-        crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets.");
+        crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → Add-ons → LaTeX → Template sets.");
         if ui.button("Set up…").on_hover_text("The guided setup imports the templates").clicked() {
             *act = Some(Act::SetUp);
         }

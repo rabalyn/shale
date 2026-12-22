@@ -30,7 +30,7 @@ fn choose(tex: &TexExport, template: &str) -> Result<(usize, Option<String>), Fa
     let found = found.filter(|(i, kind)| kind.as_ref().is_none_or(|k| tex.sets[*i].kinds.iter().any(|(id, m)| id == k && tex.allows(m))));
     found.ok_or_else(|| {
         let names: Vec<String> = tex.sets.iter().flat_map(|s| s.kinds.iter().filter(|(_, m)| tex.allows(m)).map(|(k, _)| format!("{}/{k}", s.id))).collect();
-        Failure::usage(format!("There is no LaTeX template “{wanted}” in this vault: {}", if names.is_empty() { "it has no template set (import one in Settings → LaTeX)".to_string() } else { names.join(", ") }))
+        Failure::usage(format!("There is no LaTeX template “{wanted}” in this vault: {}", if names.is_empty() { "it has no template set (import one in Settings → Add-ons → LaTeX)".to_string() } else { names.join(", ") }))
     })
 }
 
@@ -95,7 +95,7 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
     }
     let mut warnings: Vec<String> = tex.template_warning.take().into_iter().collect();
     let (set, kind) = (
-        tex.current_set().ok_or_else(|| Failure::failed("This vault has no LaTeX template set: import one in Settings → LaTeX"))?,
+        tex.current_set().ok_or_else(|| Failure::failed("This vault has no LaTeX template set: import one in Settings → Add-ons → LaTeX"))?,
         tex.current_kind().ok_or_else(|| Failure::failed("The template set has no kind of document that can be used here"))?,
     );
     let opts = ExportOptions { web_images, thesis: Choices { default_bibliography: settings.bibliography.clone(), ..Default::default() }, ..ExportOptions::for_note() }.with_toc_break_property(text).with_include_books_property(text);

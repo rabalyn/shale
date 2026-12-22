@@ -1,4 +1,4 @@
-//! What the person sees of the trust of an account (CHAT-300 to CHAT-319): the state in Settings → Matrix with its
+//! What the person sees of the trust of an account (CHAT-300 to CHAT-319): the state in Settings → Add-ons → Matrix with its
 //! two ways to verify, the banner above a room while the device is not verified, and the dialogs: "Verify this
 //! device" (use another device, or enter the recovery key or passphrase), the comparison of the seven pictures, and
 //! the masked field of the recovery key. Everything a click asks for goes to the account's source (`ChatState::trust_cmd`).
@@ -18,7 +18,7 @@ pub fn explain(trust: TrustState) -> &'static str {
     }
 }
 
-/// The state of an account's trust and the ways to improve it, below the account in Settings → Matrix.
+/// The state of an account's trust and the ways to improve it, below the account in Settings → Add-ons → Matrix.
 pub fn settings(ui: &mut Ui, st: &mut ChatState, entry: &ChatAccountEntry, rects: &mut Vec<(String, Rect)>) {
     let Some(a) = st.account(&entry.id) else { return };
     let (trust, backup, busy, devices) = (a.info.trust, a.info.backup, a.trust.recover.busy(), a.trust.devices.clone());

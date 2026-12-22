@@ -36,7 +36,7 @@ iCloud or Syncthing syncs. Back to [[Start here]].
 
 # Shale tells you
 
-[[Turn on sync]] and Settings → Sync warn when Shale finds that the vault is on a network share or in a folder that Dropbox, Nextcloud,
+[[Turn on sync]] and Settings → Add-ons → Sync warn when Shale finds that the vault is on a network share or in a folder that Dropbox, Nextcloud,
 Syncthing, Google Drive, iCloud or OneDrive syncs (a guess from the file system and from marker files; it never decides anything). For a
 vault that has a `.git` folder inside such a folder and no server, **Move the repository out** puts the repository in a private place on this
 computer and removes `.git` from the vault, after checking the copy.

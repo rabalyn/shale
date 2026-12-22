@@ -14,7 +14,7 @@ every setting is in [[Settings reference]].
 # Set it up
 
 1. In Paperless, open your user menu, **My Profile**, and copy the **API Auth Token**.
-2. **Settings → Paperless.** Type the **address** of the server as you open it in the browser (`https://…`; plain `http` only for a
+2. **Settings → Add-ons → Paperless.** Type the **address** of the server as you open it in the browser (`https://…`; plain `http` only for a
    server on this computer; no user name or password in it) and paste the **token**. The token goes to the system keyring of this
    computer, never into the vault: another computer asks for it again. Without a keyring Shale keeps it for this run only and tells you.
 3. **Other addresses of the same server** (one per line): a link to one of them counts as a Paperless link too, for example the
@@ -38,7 +38,7 @@ the `[[`: `[Title](https://paperless.example/documents/12/details)`; **Esc** clo
   space after it.
 - Shale remembers the answers to your last queries for a minute, so deleting a letter does not ask again.
 - If the server cannot be asked, the list shows one muted line, for example **Paperless: token refused**, **Paperless: unreachable**
-  or **Paperless: certificate not trusted**; typing goes on. Check the address and token in **Settings → Paperless** ([[Settings reference]]).
+  or **Paperless: certificate not trusted**; typing goes on. Check the address and token in **Settings → Add-ons → Paperless** ([[Settings reference]]).
 - What the server calls the document (`[`, `]` and line breaks in the title are left out of the link text) is only ever shown as plain text.
 
 # A picked document: link or download
@@ -64,7 +64,7 @@ vault** and, next to it, a link back to the document in Paperless, for example
 # Links to Paperless documents
 
 A link to a document of your server, `[Title](https://paperless.example/documents/12/details)` (also without `/details`), is recognised
-by the **address and the other addresses** of **Settings → Paperless**, in the editor and in the reading view. Nothing else is ever
+by the **address and the other addresses** of **Settings → Add-ons → Paperless**, in the editor and in the reading view. Nothing else is ever
 recognised: a link to another address, even one that only looks like your server's, is an ordinary link and Shale never asks it anything.
 
 - **Open:** a click, as on every web link, opens it in your system browser (never inside Shale).
@@ -75,7 +75,7 @@ recognised: a link to another address, even one that only looks like your server
   them once from the server in the background and keeps them while Shale runs. If the server cannot be asked, the frame shows the link's own text
   and nothing else: no error pops up.
 - **The server moved?** Keep the old address under **Other addresses** and save the new one as the **address**. Then
-  **Settings → Paperless → Rewrite Paperless links…** lists the links of this note or of the whole vault that use an old address and shows the
+  **Settings → Add-ons → Paperless → Rewrite Paperless links…** lists the links of this note or of the whole vault that use an old address and shows the
   first changes; **Rewrite** turns them into links on the new address, each note as a normal change you can undo. Code (inline or in a fenced block)
   and other servers' links are left alone, and a note you changed while the dialog was open is skipped and named.
 - A Paperless link is an ordinary link in the reading view, in the site export and in the PDF export, so it works there as anywhere.

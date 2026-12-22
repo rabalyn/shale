@@ -198,7 +198,7 @@ impl Doc {
     pub fn render(&self) -> String {
         let mut lines: Vec<String> = self.head.clone();
         if let Some(block) = &self.block {
-            lines.push(format!("{BEGIN} (Shale manages the lines up to {END}: change them in Settings → Sync; a rule turned off stays as \"# off:\")"));
+            lines.push(format!("{BEGIN} (Shale manages the lines up to {END}: change them in Settings → Add-ons → Sync; a rule turned off stays as \"# off:\")"));
             for e in block {
                 lines.push(if e.on { e.pattern.clone() } else { format!("{OFF}{}", e.pattern) });
             }

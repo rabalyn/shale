@@ -47,7 +47,7 @@ impl ChatPane {
         self.rects.clear();
         self.asks.clear();
         if entries.is_empty() {
-            ui.label(muted("No chat account yet. Add one in Settings → Matrix."));
+            ui.label(muted("No chat account yet. Add one in Settings → Add-ons → Matrix."));
             // messages that wait for an account that is not in the settings (CHAT-575)
             super::waiting_ui::line(ui, st, &mut self.rects);
             return None;
@@ -219,7 +219,7 @@ fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<
                 Some(dir) => Ask::OpenFolder(dir),
                 None => return,
             },
-            // Settings → Matrix, at the account: the settings have no anchor for one room
+            // Settings → Add-ons → Matrix, at the account: the settings have no anchor for one room
             aui::ListMenu::Settings => Ask::Accounts,
         });
     });

@@ -1,4 +1,4 @@
-//! Settings → Publishing (SITE-051, SITE-058, SITE-064, SITE-065, SITE-067, SITE-072, SITE-074)
+//! Settings → Add-ons → Publishing (SITE-051, SITE-058, SITE-064, SITE-065, SITE-067, SITE-072, SITE-074)
 //! driven through the whole window, headless: the switch and the page it opens, the count and the
 //! list of the chosen notes, the address, the Publish button as a job with its progress, Cancel
 //! and its result, who published last, and the question when another vault published to the
@@ -33,7 +33,7 @@ fn git_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
 }
 
 impl T {
-    /// The window on Settings → Publishing of a vault with these notes. `settings`: the `publish`
+    /// The window on Settings → Add-ons → Publishing of a vault with these notes. `settings`: the `publish`
     /// members of `.shale/settings.json` (the address of the bare repository is `REMOTE` in it).
     fn new(tag: &str, settings: &str, files: &[(&str, &str)]) -> T {
         T::build(tag, settings, files, true)
@@ -58,7 +58,7 @@ impl T {
         if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base()).unwrap()) {
             publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
         }
-        app.open_settings(SettingsTab::Publishing);
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING));
         let mut t = T { app, hl: Headless::new(), f, remote, _clock: clock };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.settle(&mut t.app);
@@ -140,10 +140,7 @@ fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
 
 // spec: SITE-051, SITE-071, CFG-020
 #[test]
-fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_switch_is_on() {
-    let all = SettingsTab::ALL;
-    let at = all.iter().position(|t| *t == SettingsTab::Sync).unwrap();
-    assert_eq!(all[at + 1], SettingsTab::Publishing);
+fn site_051_the_publishing_page_shows_the_rest_only_when_the_switch_is_on() {
     let mut t = T::new("switch", "", &[("A.md", "a note\n")]);
     assert!(t.shows("Publish this vault as a website"));
     assert!(t.shows("Publishing is off for this vault"));
@@ -161,7 +158,7 @@ fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_swi
     t.app.vdata.save().unwrap();
     assert!(std::fs::read_to_string(t.f.dir.join(".shale/settings.json")).unwrap().contains("\"enabled\": true"));
     // the tab and its rows are found by the search of the settings
-    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Publishing));
+    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING)));
 }
 
 // spec: SITE-058, SITE-009

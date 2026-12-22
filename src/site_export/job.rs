@@ -1,5 +1,5 @@
 //! The publish in the window (SITE-065, SITE-072, SITE-074): the publish and the look at the target
-//! run as tasks of the busy registry, so that the page of Settings → Publishing and the indicator
+//! run as tasks of the busy registry, so that the page of Settings → Add-ons → Publishing and the indicator
 //! show them, a second one cannot start, and Cancel stops the publish with the remote as it was
 //! (JOB-003…JOB-006). The state of the page is [`PublishState`]; the page itself is
 //! `settings/publishing.rs`.
@@ -31,7 +31,7 @@ pub type TargetLook = ((String, String), Result<Option<Last>, String>);
 /// What the notes chosen by the rules were worked out for.
 type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
 
-/// The state of Settings → Publishing and of the publish.
+/// The state of Settings → Add-ons → Publishing and of the publish.
 #[derive(Default)]
 pub struct PublishState {
     job: Option<(PathBuf, busy::Job<Outcome>)>,
