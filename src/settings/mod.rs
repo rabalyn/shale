@@ -81,16 +81,7 @@ pub enum SettingsTab {
     Vim,
     Appearance,
     Fonts,
-    Sync,
-    /// The vault as a Hugo site: the switch, the rules, the target and Publish (SITE-051).
-    Publishing,
     Calendar,
-    Mail,
-    Social,
-    /// The Matrix accounts of the chat view (CHAT-104).
-    Chat,
-    /// The vault's Paperless-ngx server: documents to link, download and upload (DMS-025).
-    Paperless,
     /// The add-ons that ship with Shale: which are on, their state and what this vault needs (EXT-087).
     Addons,
     /// What tells you something happened: per source on/off and how often (NOTIF-061).
@@ -104,7 +95,6 @@ pub enum SettingsTab {
     /// The folder rules, the template problems and the dismissed hints (TPL-046).
     Templates,
     Data,
-    Latex,
     Updates,
     Help,
     Keybindings,
@@ -128,19 +118,13 @@ impl SettingsTab {
     }
 
     /// All the fixed tabs in the order of the list; the pages of the add-ons follow Add-ons (`addon_tabs::list`).
-    pub const ALL: [SettingsTab; 24] = [
+    pub const ALL: [SettingsTab; 17] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
         SettingsTab::Appearance,
         SettingsTab::Fonts,
-        SettingsTab::Sync,
-        SettingsTab::Publishing,
         SettingsTab::Calendar,
-        SettingsTab::Mail,
-        SettingsTab::Social,
-        SettingsTab::Chat,
-        SettingsTab::Paperless,
         SettingsTab::Addons,
         SettingsTab::Notifications,
         SettingsTab::Search,
@@ -149,7 +133,6 @@ impl SettingsTab {
         SettingsTab::Import,
         SettingsTab::Templates,
         SettingsTab::Data,
-        SettingsTab::Latex,
         SettingsTab::Updates,
         SettingsTab::Help,
         SettingsTab::Keybindings,
@@ -162,13 +145,7 @@ impl SettingsTab {
             SettingsTab::Vim => "Vim",
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Fonts => "Fonts",
-            SettingsTab::Sync => "Sync",
-            SettingsTab::Publishing => "Publishing",
             SettingsTab::Calendar => "Calendar",
-            SettingsTab::Mail => "Mail",
-            SettingsTab::Social => "Feeds",
-            SettingsTab::Chat => "Matrix",
-            SettingsTab::Paperless => "Paperless",
             SettingsTab::Addons => "Add-ons",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Search => "Search",
@@ -177,7 +154,6 @@ impl SettingsTab {
             SettingsTab::Import => "Import",
             SettingsTab::Templates => "Templates",
             SettingsTab::Data => "Data",
-            SettingsTab::Latex => "LaTeX",
             SettingsTab::Updates => "Updates",
             SettingsTab::Help => "Help",
             SettingsTab::Keybindings => "Keybindings",
@@ -195,14 +171,8 @@ impl SettingsTab {
             SettingsTab::Vim => "Vim-style editing: the switch, the cursor of normal mode and the link preview",
             SettingsTab::Appearance => "How notes, drawings and media look",
             SettingsTab::Fonts => "The font and text size of the editor, dialogs, mail, calendar and feeds",
-            SettingsTab::Sync => "Keep this vault in a git repository",
-            SettingsTab::Publishing => "Publish notes of this vault as a website: which notes, and where",
             SettingsTab::Calendar => "Calendars and the week",
-            SettingsTab::Mail => "Fetching and reading mail",
-            SettingsTab::Social => "Feeds, new posts and the post search",
-            SettingsTab::Chat => "Matrix accounts of the chat view",
-            SettingsTab::Paperless => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
-            SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs. Each add-on's settings are on its own page below",
+            SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs. Each add-on's settings are on its own page below, and the pages below also hold services built into Shale",
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
             SettingsTab::Graph => "The colour of each note type in the graph, and the numbers of the graph that are settings",
@@ -210,12 +180,23 @@ impl SettingsTab {
             SettingsTab::Import => "What the Import takes in, and what happens to files from outside the vault",
             SettingsTab::Templates => "Which folder starts its notes from which template, and the templates that cannot be used",
             SettingsTab::Data => "What Shale keeps on disk, and for how long",
-            SettingsTab::Latex => "The TeX that exports notes to PDF through LaTeX templates",
             SettingsTab::Updates => "New releases: whether Shale looks for them, downloads them or installs them",
             SettingsTab::Help => "The user guide and tools to find problems",
             SettingsTab::Keybindings => "Which keys do what",
-            SettingsTab::Addon(_) => "What this add-on is doing, and its settings",
+            SettingsTab::Addon(key) => page_about(key),
         }
+    }
+}
+
+/// The line above a page below Add-ons: a built-in service says what it is for, an add-on's page what it holds.
+fn page_about(key: addon_tabs::AddonKey) -> &'static str {
+    match () {
+        _ if key == addon_tabs::SYNC => "Keep this vault in a git repository",
+        _ if key == addon_tabs::PUBLISHING => "Publish notes of this vault as a website: which notes, and where",
+        _ if key == addon_tabs::MAIL => "Fetching and reading mail",
+        _ if key == addon_tabs::FEEDS => "Feeds, new posts and the post search",
+        _ if key == addon_tabs::PAPERLESS => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
+        _ => "What this add-on is doing, and its settings",
     }
 }
 
@@ -360,15 +341,9 @@ impl ShaleApp {
                     SettingsTab::Vim => self.vim_tab(ui, tab),
                     SettingsTab::Appearance => self.appearance_tab(ui),
                     SettingsTab::Fonts => self.fonts_tab(ui),
-                    SettingsTab::Sync => self.sync_tab(ui, asks),
-                    SettingsTab::Publishing => self.publishing_tab(ui, tab),
                     SettingsTab::Calendar => self.calendar_tab(ui, asks),
-                    SettingsTab::Mail => self.mail_tab(ui, asks),
-                    SettingsTab::Social => self.social_tab(ui, asks),
-                    SettingsTab::Chat => self.chat_tab(ui),
-                    SettingsTab::Paperless => self.paperless_tab(ui),
                     SettingsTab::Addons => self.addons_tab(ui, tab),
-                    SettingsTab::Addon(key) => self.addon_page_tab(ui, key, tab),
+                    SettingsTab::Addon(key) => self.addon_page_tab(ui, key, tab, asks),
                     SettingsTab::Notifications => self.notifications_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
                     SettingsTab::Graph => self.graph_tab(ui),
@@ -376,7 +351,6 @@ impl ShaleApp {
                     SettingsTab::Import => self.import_tab(ui),
                     SettingsTab::Templates => self.templates_tab(ui),
                     SettingsTab::Data => self.data_tab(ui, asks),
-                    SettingsTab::Latex => self.latex_tab(ui, asks),
                     SettingsTab::Updates => self.updates_tab(ui, asks),
                     SettingsTab::Help => self.help_tab(ui, asks),
                     SettingsTab::Keybindings => {
@@ -409,6 +383,8 @@ impl ShaleApp {
         extras.extend(sink_fields::extras(&self.addons_app, &self.vdata.settings));
         extras.extend(addon_page::extras(&self.addons_app, &self.cfg.enabled_addons));
         extras.extend(clipper_page::extras());
+        let installed = self.addons_app.installed();
+        find.absent = [addon_tabs::MATRIX, addon_tabs::LATEX, addon_tabs::CALDAV].into_iter().filter(|k| !installed.iter().any(|s| s.id == k.id())).collect::<Vec<_>>();
         find.show(ui, &self.keymap, tab, keys, locked, &extras);
         find.start_pending(ui.ctx());
         let tab = *tab;

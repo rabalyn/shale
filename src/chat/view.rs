@@ -76,7 +76,7 @@ pub struct TabCtx<'a> {
 /// What the view asks the window for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// the accounts (Settings → Matrix)
+    /// the accounts (Settings → Add-ons → Matrix)
     Accounts,
     /// show this room, in this tab or in a new one
     Open { chat: ChatRef, new_tab: bool },

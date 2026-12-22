@@ -39,7 +39,7 @@ pub fn fetch(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if wanted.is_empty() {
         let message = match inv.arg(0) {
             Some(name) => format!("there is no mail account {name:?}; the accounts are: {}", all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ")),
-            None => "no mail account is set up (Settings → Mail)".to_string(),
+            None => "no mail account is set up (Settings → Add-ons → Mail)".to_string(),
         };
         return Err(Failure::failed(message));
     }
@@ -99,7 +99,7 @@ pub fn fetch(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         accounts.push(json!({ "account": account.id, "added": summary.messages_added, "folders": summary.folders_synced, "foldersFailed": summary.folders_failed, "errors": summary.errors }));
     }
     if signed_out == accounts.len() {
-        return Err(Failure::new(Exit::SignIn, format!("{} Sign in in Shale: Settings → Mail.", failed.join("; "))));
+        return Err(Failure::new(Exit::SignIn, format!("{} Sign in in Shale: Settings → Add-ons → Mail.", failed.join("; "))));
     }
     text.push_str(&format!("Fetched {added} new message(s)."));
     let exit = if failed.is_empty() { Exit::Done } else { Exit::Partly };

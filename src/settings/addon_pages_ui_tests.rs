@@ -301,7 +301,7 @@ fn ext_236_drawing_the_pages_changes_no_stored_setting_and_the_ids_of_the_settin
     let before = to_toml_with(&w.app.cfg, &sections);
     assert!(before.contains("[addons.paper]") && before.contains("[[addons.paper.accounts]]"), "{before}");
     // every page is drawn, nothing is edited, nothing is written
-    for tab in [SettingsTab::Addons, SettingsTab::addon("paper"), SettingsTab::addon("zammad"), SettingsTab::Publishing] {
+    for tab in [SettingsTab::Addons, SettingsTab::addon("paper"), SettingsTab::addon("zammad"), SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING)] {
         w.app.open_settings(tab);
         w.hl.frames(&mut w.app, 4);
     }
@@ -400,4 +400,183 @@ fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_
     };
     assert_eq!(w.current(), Some(SettingsTab::Editor), "Settings at the Editor tab: {state}");
     assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"));
+}
+
+/// The labels of the built-in pages with words each of them showed while it was a tab of its own.
+const BUILT_IN_SHOWS: [(addon_tabs::AddonKey, &[&str], &str); 5] = [
+    (addon_tabs::SYNC, &["Git sync"], "sync."),
+    (addon_tabs::PUBLISHING, &["Publish this vault as a website"], "publishing."),
+    (addon_tabs::MAIL, &["Mail accounts…", "Fetch new mail every"], "mail."),
+    (addon_tabs::FEEDS, &["Feed accounts…", "Look for new posts every", "Post search index"], "social."),
+    (addon_tabs::PAPERLESS, &["Address"], "paperless."),
+];
+
+// spec: EXT-453
+#[test]
+fn ext_453_no_add_on_that_ships_with_shale_has_a_top_level_tab_too() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+    let mut add_ons = Vec::new();
+    for entry in std::fs::read_dir(crates).expect("the crates") {
+        let manifest = entry.expect("a crate").path().join("manifest.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+        let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{}: {e}", manifest.display()));
+        for key in ["id", "name"] {
+            add_ons.extend(table.get(key).and_then(|v| v.as_str()).map(str::to_lowercase));
+        }
+    }
+    assert!(add_ons.iter().any(|a| a == "matrix") && add_ons.iter().any(|a| a == "latex"), "the manifests were read: {add_ons:?}");
+    for tab in SettingsTab::ALL {
+        let label = tab.label().to_lowercase();
+        // Calendar is the calendars of every kind, not the CalDAV add-on (#1587)
+        assert!(label == "calendar" || !add_ons.contains(&label), "{label:?} is a tab at the top and an add-on");
+    }
+    let mut labels: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.label()).chain(addon_tabs::BUILT_IN.iter().map(|k| SettingsTab::Addon(*k).label())).collect();
+    let all = labels.len();
+    labels.sort_unstable();
+    labels.dedup();
+    assert_eq!(labels.len(), all, "a page is listed once: {labels:?}");
+}
+
+// spec: EXT-454
+#[test]
+fn ext_454_the_built_in_services_have_pages_below_add_ons_that_are_never_dimmed_and_the_add_ons_page_does_not_list_them() {
+    let f = with_manifest("pages-454-list", "paper", "name = \"Aardvark\"", "");
+    let mut w = W::new("p454-list", f, &[], SettingsTab::Addons);
+    let ids: Vec<String> = addon_tabs::list(&w.app.addons_app, &w.app.cfg.enabled_addons).into_iter().filter(|p| addon_tabs::is_host(&p.id)).map(|p| p.id).collect();
+    assert_eq!(ids, ["shale.feeds", "shale.mail", "shale.paperless", "shale.publishing", "shale.sync", "shale.web-clipper"], "by name");
+    let (addons, notifications) = (w.tab("Add-ons"), w.tab("Notifications"));
+    let plain = w.tab_color("Vault");
+    for name in ["Feeds", "Mail", "Paperless", "Publishing", "Sync"] {
+        let tab = w.tab(name);
+        assert!(tab.min.y > addons.min.y && tab.max.y < notifications.max.y && tab.min.x > addons.min.x, "{name} stands indented below Add-ons: {tab:?}");
+        assert_eq!(w.tab_color(name), plain, "{name} is not dimmed");
+        assert!(!w.shows(&format!("Open the page of {name}")), "{name} is no add-on of the Add-ons page");
+    }
+    assert!(w.shows("also hold services built into Shale"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-454, EXT-236
+#[test]
+fn ext_454_each_built_in_page_shows_what_its_tab_showed_and_the_search_finds_it() {
+    let mut w = W::new("p454-pages", with_manifest("pages-454", "paper", "", ""), &[], SettingsTab::Vault);
+    let sections = w.app.addons_app.settings.registry();
+    let before = to_toml_with(&w.app.cfg, &sections);
+    for (key, words, ids) in BUILT_IN_SHOWS {
+        let tab = SettingsTab::Addon(key);
+        w.app.open_settings(tab);
+        for text in words {
+            assert!(w.shows(text), "{tab:?}: {text:?} in {:?}", w.hl.text);
+        }
+        assert_eq!(w.current(), Some(tab));
+        // the page Settings was last on is the same page, not the Add-ons page as for an add-on that is gone
+        let last = super::last_tab(w.hl.ctx());
+        w.app.modal = None;
+        w.app.open_settings(last);
+        w.hl.frames(&mut w.app, 3);
+        assert_eq!(w.current(), Some(tab), "remembered");
+        let rows: Vec<&registry::Entry> = registry::ENTRIES.iter().filter(|e| e.id.starts_with(ids)).collect();
+        assert!(!rows.is_empty() && rows.iter().all(|e| e.tab == tab), "the rows of {ids} are on {tab:?}");
+    }
+    assert_eq!(to_toml_with(&w.app.cfg, &sections), before, "drawing the pages writes no setting");
+    let keymap = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    let found = registry::search("history of versions", &keymap, &[]);
+    assert!(found.iter().any(|h| h.tab == SettingsTab::Addon(addon_tabs::SYNC)), "the history of the vault is found on Sync");
+}
+
+// spec: EXT-232, CAL-047
+#[test]
+fn ext_232_what_were_the_matrix_and_latex_tabs_and_the_caldav_addresses_are_on_the_add_ons_pages_once() {
+    let f = crate::extension::app::testkit::first_party("pages-232-first");
+    let mut w = W::new("first-party", f, &["matrix", "latex"], SettingsTab::Calendar);
+    w.app.cfg.calendars.push(crate::calendar::store::CalendarSource {
+        id: "c".into(),
+        name: "Work".into(),
+        color: "#336699".into(),
+        enabled: true,
+        sync_minutes: 15,
+        kind: crate::calendar::store::SourceKind::Caldav { url: "https://dav.example.com/".into(), username: "ada".into(), password: Default::default() },
+    });
+    assert!(w.shows("Calendars…") && !w.shows("Your other addresses"), "{:?}", w.hl.text);
+    for (key, words) in [(addon_tabs::MATRIX, &["Sign in", "Add demo account"][..]), (addon_tabs::LATEX, &["Which TeX is used"][..]), (addon_tabs::CALDAV, &["Your other addresses"][..])] {
+        w.app.open_settings(SettingsTab::Addon(key));
+        w.hl.frames(&mut w.app, 4);
+        for text in words {
+            let painted = w.hl.text.iter().filter(|(t, _)| t == text).count();
+            assert!(w.shows(text), "{key:?}: {text:?} in {:?}", w.hl.text);
+            assert!(painted <= 1, "{key:?}: {text:?} is there once");
+        }
+    }
+}
+
+// spec: EXT-233, EXT-236
+#[test]
+fn ext_236_a_switched_off_add_on_keeps_the_stored_values_of_what_moved_to_its_page() {
+    let f = crate::extension::app::testkit::first_party("pages-236-off");
+    let mut w = W::new("moved-off", f, &[], SettingsTab::Vault);
+    w.app.cfg.chat_accounts = vec![crate::chat::fake::entry()];
+    w.app.cfg.calendar.calendar_own_addresses.insert("ada@dav.example.com".into(), vec!["team@example.com".into()]);
+    w.app.cfg.tex.repository = "https://mirror.example.com/texlive".into();
+    let sections = w.app.addons_app.settings.registry();
+    let before = to_toml_with(&w.app.cfg, &sections);
+    for key in [addon_tabs::MATRIX, addon_tabs::LATEX, addon_tabs::CALDAV] {
+        w.app.open_settings(SettingsTab::Addon(key));
+        w.hl.frames(&mut w.app, 4);
+        assert_eq!(w.current(), Some(SettingsTab::Addon(key)), "the page of an add-on that is off stays");
+    }
+    assert_eq!(to_toml_with(&w.app.cfg, &sections), before);
+    let (read, _) = crate::config::Config::parse_text(&before).expect("the file reads");
+    assert_eq!(to_toml_with(&read, &sections), before);
+}
+
+// spec: EXT-235, EXT-234
+#[test]
+fn ext_235_the_openers_of_the_former_tabs_open_the_add_on_page_and_say_so_when_there_is_none() {
+    let f = crate::extension::app::testkit::first_party("pages-235-open");
+    let mut w = W::new("openers", f, &["matrix"], SettingsTab::Vault);
+    w.app.modal = None;
+    w.app.chat_ask(crate::chat::Ask::Accounts);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.current(), Some(SettingsTab::Addon(addon_tabs::MATRIX)));
+    // a build without the add-on
+    let mut none = W::new("openers-none", with_manifest("pages-235-none", "paper", "", ""), &[], SettingsTab::Vault);
+    none.app.modal = None;
+    none.app.chat_ask(crate::chat::Ask::Accounts);
+    assert!(none.shows("is not installed"), "{:?}", none.hl.text);
+    assert_eq!(none.current(), Some(SettingsTab::Addons));
+    // and the search finds no setting of a page that is not listed
+    let keymap = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    assert!(registry::search("demo account", &keymap, &[]).iter().any(|h| h.tab == SettingsTab::Addon(addon_tabs::MATRIX)), "the row exists");
+    for (app, listed) in [(&mut w, true), (&mut none, false)] {
+        app.app.open_settings(SettingsTab::Vault);
+        app.hl.frames(&mut app.app, 3);
+        app.app.open_setting("chat.accounts");
+        app.hl.frames(&mut app.app, 3);
+        assert_eq!(app.current() == Some(SettingsTab::Addon(addon_tabs::MATRIX)), listed);
+    }
+}
+
+// spec: EXT-235
+#[test]
+fn ext_235_no_text_names_a_tab_that_moved_below_add_ons() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut folders = vec![root.join("src"), root.join("i18n"), root.join("crates"), root.join("docs").join("userguide")];
+    let old: Vec<String> = ["→", "->"]
+        .iter()
+        .flat_map(|arrow| ["Sync", "Publishing", "Mail", "Feeds", "Matrix", "Chat", "Paperless", "LaTeX"].iter().map(move |tab| format!("Settings {arrow} {tab}")))
+        .collect();
+    let mut wrong = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("a folder of the repository") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                // (this test writes the old words itself)
+                if !path.ends_with("addon_pages_ui_tests.rs") {
+                    wrong.extend(old.iter().filter(|o| text.contains(o.as_str())).map(|o| format!("{}: {o}", path.display())));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

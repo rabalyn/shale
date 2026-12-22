@@ -1,4 +1,4 @@
-//! Settings → LaTeX (TEX-001 to TEX-003): which TeX is used, the managed TeX Live (install after
+//! Settings → Add-ons → LaTeX (TEX-001 to TEX-003): which TeX is used, the managed TeX Live (install after
 //! consent, update, remove), a test compile, and the template sets of the vault (`sets_ui`). The
 //! state is one small struct of the window; every slow thing (finding a TeX, the install, the
 //! test, an import) is a background job.
@@ -305,10 +305,9 @@ fn test_notice(engine: &Engine, addon: &Addon) -> Notice {
     }
 }
 
-/// What the page says first: what the export needs, and the note of the missing add-on (EXT-275).
-fn intro(ui: &mut Ui, st: &mut TexState) {
+/// What the page says first: what the export needs. A missing add-on is told by the status of the page, which this is on (EXT-233).
+fn intro(ui: &mut Ui) {
     crate::theme::hint(ui, "Notes can be exported to PDF through LaTeX templates. That needs LuaLaTeX and biber: Shale uses the ones of this computer when they are new enough, or installs its own TeX Live.");
-    addon_note(ui, st);
 }
 
 /// The note that the LaTeX add-on is not installed or is switched off, with the button that opens its page (EXT-275, EXT-187): the LaTeX export and the templates need it.
@@ -334,7 +333,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
     if st.detection.is_none() && st.detecting.is_none() && st.task.is_none() {
         st.check_again(&ctx);
     }
-    intro(ui, st);
+    intro(ui);
     crate::settings::anchor::anchor(ui, "tex.setup", |ui| {
         ui.horizontal(|ui| {
             if ui.button("Set up LaTeX export…").on_hover_text("A guided setup: TeX, the templates, the logo and your details, step by step").clicked() {

@@ -1,7 +1,7 @@
 # TU Darmstadt, scientific poster (class tudasciposter, boxes of tcolorbox's poster library).
 # The writer puts every heading of the shallowest level of the note (# or ##) into a posterboxenv
 # of a tcbposter, in two columns (mapping "poster", and a class named *sciposter).
-# The department logo (Settings → LaTeX) is the class's \titlegraphic: under the TU logo, right-aligned.
+# The department logo (Settings → Add-ons → LaTeX) is the class's \titlegraphic: under the TU logo, right-aligned.
 name = "Scientific poster"
 description = "Scientific posters with boxes (class tudasciposter)"
 mapping = "poster"

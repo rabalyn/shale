@@ -126,7 +126,7 @@ impl std::fmt::Display for CompileError {
 
 /// What a font-loading problem means, in plain words (#362).
 pub const FONT_HINT: &str =
-    "A font could not be loaded: the fonts of this TeX installation or its font names database look incomplete. `luaotfload-tool --update --force` rebuilds the database, and Settings → LaTeX can install TeX Live again.";
+    "A font could not be loaded: the fonts of this TeX installation or its font names database look incomplete. `luaotfload-tool --update --force` rebuilds the database, and Settings → Add-ons → LaTeX can install TeX Live again.";
 
 impl CompileError {
     /// A failure with a headline and nothing else: no problem, no log.
@@ -167,7 +167,7 @@ pub fn compile(job: &Job<'_>) -> Result<CompileOutput, CompileError> {
     compiler.compile(job)
 }
 
-/// The small document of the check in Settings → LaTeX (and of the font cache after an install): the fonts and packages the templates stand on, and a bibliography, so that
+/// The small document of the check in Settings → Add-ons → LaTeX (and of the font cache after an install): the fonts and packages the templates stand on, and a bibliography, so that
 /// LuaLaTeX and biber are both tried.
 pub const TEST_DOCUMENT: &str = "\\documentclass{scrartcl}\n\\usepackage{fontspec}\n\\setmainfont{XCharter}\n\\setsansfont{Roboto}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{test.bib}\n\\begin{document}\n\\section{Shale}\nHello from \\textsf{LuaLaTeX}. \\cite{shale}\n\\printbibliography\n\\end{document}\n";
 

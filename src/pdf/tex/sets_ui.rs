@@ -1,4 +1,4 @@
-//! The "Template sets" part of Settings → LaTeX (TEX-024): the sets in the vault with their
+//! The "Template sets" part of Settings → Add-ons → LaTeX (TEX-024): the sets in the vault with their
 //! source, version, kinds and logo, and the buttons that import, update, give a logo to, try out
 //! and remove a set. Import and the test page are background jobs of the page (`TexState::start`);
 //! a removal goes through the window's own trash (VAULT-017), which the settings tab carries out.
@@ -359,7 +359,6 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
 
 fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig, idle: bool) {
     // the sets that are in the vault stay as files; the add-on builds, imports and compiles them (EXT-275)
-    super::settings_ui::addon_note(ui, st);
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(idle, egui::Button::new("Import thesis templates (KOMA-Script)")).on_hover_text("Shale's own set for a thesis: scrbook and scrreprt, nothing is downloaded").clicked() {
             st.start_import(ctx, cfg, What::Thesis);

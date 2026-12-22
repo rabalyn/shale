@@ -67,11 +67,11 @@ impl T {
         self.hl.try_label(&mut self.app, label).is_some()
     }
 
-    /// Settings → Sync, drawn once the page has its final height. The page starts a job that looks
+    /// Settings → Add-ons → Sync, drawn once the page has its final height. The page starts a job that looks
     /// for git ("Looking for git…", one line) and shows what it found when it ends (five lines):
     /// everything below moves down by then, so a click on a place read before that misses.
     fn open_sync_settings(&mut self) {
-        self.app.open_settings(SettingsTab::Sync);
+        self.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
         let t = Instant::now();
         loop {
             self.hl.frames(&mut self.app, 1);
@@ -763,7 +763,7 @@ fn sync_061_the_detection_runs_in_a_job_when_the_page_is_shown_for_a_new_vault()
     let mut t = T::new("detect-job");
     t.app.sync.setup.forget_vault();
     std::fs::create_dir_all(t.vault.join(".stfolder")).unwrap();
-    t.app.open_settings(SettingsTab::Sync);
+    t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     let start = Instant::now();
     while t.app.sync.setup.findings(&t.vault).is_empty() {
         assert!(start.elapsed() < Duration::from_secs(30), "no finding");

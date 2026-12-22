@@ -443,6 +443,33 @@ pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> F
     f
 }
 
+/// The manifests of the first-party add-ons whose pages hold settings that once were tabs of their own.
+const FIRST_PARTY: [(&str, &str); 3] = [
+    ("matrix", include_str!("../../../crates/shale-addon-matrix/manifest.toml")),
+    ("latex", include_str!("../../../crates/shale-addon-latex/manifest.toml")),
+    ("caldav", include_str!("../../../crates/shale-addon-caldav/manifest.toml")),
+];
+
+/// The fixture with the Matrix, LaTeX and CalDAV add-ons shipped beside the app, with their real manifests, so that their pages are listed.
+pub(crate) fn first_party(tag: &str) -> Fixture {
+    let f = plain(tag);
+    let shipped = f.dir.join("shipped");
+    for (id, manifest) in FIRST_PARTY {
+        std::fs::write(shipped.join(linux().helper_name(id)), b"#!/bin/sh\n").unwrap();
+        std::fs::write(shipped.join(crate::extension::package::installer::shipped_manifest_name(id)), manifest).unwrap();
+    }
+    f.app.installer_changed();
+    f
+}
+
+/// Gives `app` the [`first_party`] add-ons with `enabled` of them switched on. The folder they ship in lives as long as what is returned.
+pub(crate) fn install_first_party(app: &mut crate::app::ShaleApp, tag: &str, enabled: &[&str]) -> TestDir {
+    let f = first_party(tag);
+    app.addons_app = f.app;
+    app.cfg.enabled_addons.extend(strings(enabled));
+    f.dir
+}
+
 /// The fixture whose downloaded add-on `paper` has `manifest_tail` (TOML tables) added to its manifest.
 pub(crate) fn with_settings(tag: &str, manifest_tail: &str) -> Fixture {
     fixture_with(tag, Kind::InApp, quick(), false, manifest_tail)

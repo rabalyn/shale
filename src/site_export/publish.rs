@@ -75,7 +75,7 @@ impl Failure {
             Failure::Personal(found) => {
                 let list: Vec<String> = found.iter().map(|f| format!("  {}", f.words())).collect();
                 format!(
-                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Publishing (or add them to exclude_notes in .shale/settings.json).",
+                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Add-ons → Publishing (or add them to exclude_notes in .shale/settings.json).",
                     list.join("\n")
                 )
             }
@@ -194,7 +194,7 @@ pub fn check_branch(branch: &str) -> Result<(), String> {
 pub fn target(s: &PublishSettings) -> Result<(String, String), String> {
     let url = s.url.trim();
     if url.is_empty() {
-        return Err("No address is set to publish to (Settings → Publishing).".into());
+        return Err("No address is set to publish to (Settings → Add-ons → Publishing).".into());
     }
     git::check_url(url)?;
     let branch = if s.branch.trim().is_empty() { DEFAULT_BRANCH } else { s.branch.trim() };
@@ -369,7 +369,7 @@ fn looked_for_personal_data(vault: &Vault, export: &plan::Export, settings: &Vau
 pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<(usize, Vec<(Finding, bool)>), Failure> {
     let settings = rules::read_settings(req.vault)?;
     if !settings.publish.enabled {
-        return Err(Failure::Error("Publishing is off for this vault (Settings → Publishing).".into()));
+        return Err(Failure::Error("Publishing is off for this vault (Settings → Add-ons → Publishing).".into()));
     }
     step("Working out the site…");
     let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
@@ -405,7 +405,7 @@ pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> 
 pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<Published, Failure> {
     let settings = rules::read_settings(req.vault)?;
     if !settings.publish.enabled {
-        return Err(Failure::Error("Publishing is off for this vault (Settings → Publishing).".into()));
+        return Err(Failure::Error("Publishing is off for this vault (Settings → Add-ons → Publishing).".into()));
     }
     // before anything is written, the vault's ID included (DATA-040)
     one_state::refuse_pending_put_back(req.vault)?;

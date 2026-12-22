@@ -46,7 +46,7 @@ impl ShaleApp {
 
     /// Starts the check of the engine `key` as a quiet background job; when the helper cannot be started the answer is the reason.
     fn start_engine_check(&mut self, key: &str) {
-        // an engine that accepts `latex` is asked about the TeX the person chose (Settings → LaTeX): its programs' folder goes into the question (EXT-268)
+        // an engine that accepts `latex` is asked about the TeX the person chose (Settings → Add-ons → LaTeX): its programs' folder goes into the question (EXT-268)
         let latex = self.addons_app.engines(&self.cfg.enabled_addons).iter().any(|e| e.key() == key && e.decl.accepts == EngineAccepts::Latex);
         let tex = match (latex, self.tex.detection.as_ref().map(|d| d.selected(self.cfg.tex.engine))) {
             (false, _) => None,

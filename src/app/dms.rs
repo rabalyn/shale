@@ -46,7 +46,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so the document stays a link".to_string());
+            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so the document stays a link".to_string());
             return;
         };
         let c = ctx.clone();

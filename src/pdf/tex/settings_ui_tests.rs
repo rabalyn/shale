@@ -1,4 +1,4 @@
-//! Settings → LaTeX (TEX-023, CFG-044) driven through the whole window, headless: the controls are
+//! Settings → Add-ons → LaTeX (TEX-023, CFG-044) driven through the whole window, headless: the controls are
 //! there, nothing is downloaded before the person agrees, a removal asks first, and the progress of
 //! a job is shown. The engine and the install are fakes (a detection written into the state, a
 //! temporary data folder); the jobs themselves are the real ones.
@@ -16,6 +16,7 @@ pub(super) struct T {
     pub app: ShaleApp,
     pub hl: Headless,
     pub dir: test_dir::TestDir,
+    _addons: test_dir::TestDir,
 }
 
 pub(super) fn found(system: Result<Engine, &str>, managed: Result<Engine, &str>, bytes: Option<u64>) -> Detection {
@@ -57,8 +58,9 @@ impl T {
         app.tex.latex_fixed = true;
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
-        app.open_settings(SettingsTab::Latex);
-        let mut t = T { app, hl: Headless::new(), dir };
+        let _addons = crate::extension::app::testkit::install_first_party(&mut app, tag, &["latex"]);
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
+        let mut t = T { app, hl: Headless::new(), dir, _addons };
         // the LaTeX page with its forms is longer than the 900 points of the usual window since the
         // dialogs have more room between their lines and items (NAV-042); it would scroll
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
@@ -368,7 +370,8 @@ fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
     // the window opens the first note of the vault; these tests start on a note without words that the checks look for
     app.open(std::path::Path::new("Blank.md"), false);
     assert!(app.tex.detection.is_none());
-    app.open_settings(SettingsTab::Latex);
+    let _addons = crate::extension::app::testkit::install_first_party(&mut app, "first-look", &["latex"]);
+    app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
     let mut hl = Headless::new();
     for _ in 0..3000 {
         hl.frames(&mut app, 1);

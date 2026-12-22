@@ -1,5 +1,5 @@
 //! The sinks of the add-ons in the window (EXT-133, EXT-137, EXT-140): the push and the check of the connection run as tasks of the busy registry
-//! (`<addon-id>/<sink-id>-push` and `-check`, with Cancel), so Settings → Publishing and the indicator show them and a second one of the same sink
+//! (`<addon-id>/<sink-id>-push` and `-check`, with Cancel), so Settings → Add-ons → Publishing and the indicator show them and a second one of the same sink
 //! cannot start. The page itself is `app/sinks_ui.rs`; the work of the tasks is `extension/sink/run.rs`, which has no window in it.
 
 use crate::actions::sink::render;
@@ -53,7 +53,7 @@ impl ShaleApp {
         };
         let mine = settings::read(&self.vdata.settings, addon, sink);
         if !mine.enabled {
-            return self.toast(format!("{} is off for this vault: switch it on in Settings → Publishing", decl.name));
+            return self.toast(format!("{} is off for this vault: switch it on in Settings → Add-ons → Publishing", decl.name));
         }
         if let Err(why) = net::net_account(addon, &decl, &mine.values) {
             return self.toast(format!("{}: {why}", decl.name));
@@ -90,7 +90,7 @@ impl ShaleApp {
                     let vault_settings = rules::read_settings(&job_root)?;
                     let mine = settings::read(&vault_settings, &addon_id, &sink_id);
                     if !mine.enabled {
-                        return Err(format!("{} is off for this vault: switch it on in Settings → Publishing", decl.name));
+                        return Err(format!("{} is off for this vault: switch it on in Settings → Add-ons → Publishing", decl.name));
                     }
                     let vault = Vault::open(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
                     let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
@@ -180,7 +180,7 @@ impl ShaleApp {
                     Ok(r) if r.cancelled => format!("The push to {} was cancelled", p.key),
                     Ok(r) if r.result.outcome == shale_source_protocol::SinkOutcome::Done => {
                         if p.dry_run {
-                            "Dry run done: see Settings → Publishing".to_string()
+                            "Dry run done: see Settings → Add-ons → Publishing".to_string()
                         } else {
                             format!("Pushed to {}", p.key)
                         }

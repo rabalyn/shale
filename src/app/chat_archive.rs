@@ -210,7 +210,7 @@ fn take_in_look(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveSta
             st.questions_ready = unanswered.clone();
             if !st.questions_told {
                 st.questions_told = true;
-                told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));
+                told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings → Add-ons → Matrix.", unanswered.len()));
             }
         } else {
             st.questions = unanswered;
@@ -241,7 +241,7 @@ impl ShaleApp {
         }
         crate::addons::source_path(&vault.root, &self.vdata.settings, crate::source_folders::Source::Chat, &self.cfg.chat_archive_folder)
             .map(|p| p.as_path().to_path_buf())
-            .map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Matrix."))
+            .map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Add-ons → Matrix."))
     }
 
     /// A click on a message or the room's menu asked to save: ask for the consent first when it was not given (CHAT-400). The request is then queued and tried at once

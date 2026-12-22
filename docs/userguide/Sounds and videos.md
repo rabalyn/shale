@@ -108,7 +108,7 @@ drive does not answer.
 Files outside the vault are not part of it: they are not synced with [[Git sync]] and not in
 the [[File history]], and a backup of the vault does not hold them. Shale says so where it matters:
 the caption of such a picture or player has the tooltip "Outside the vault: not synced", the reading
-view prints it under the player, and Settings → Sync tells how many files the vault links from outside.
+view prints it under the player, and Settings → Add-ons → Sync tells how many files the vault links from outside.
 
 ## Copy into the vault later
 
@@ -171,7 +171,7 @@ and then plays it. A picture embed does the same. This only works once the other
 synced, so that the file is on the server.
 
 To download every media file after each sync instead, tick "Download Git LFS files after every
-sync" in Settings → Sync (`sync.lfs_download`: `on_demand` or `always`, see
+sync" in Settings → Add-ons → Sync (`sync.lfs_download`: `on_demand` or `always`, see
 [[Settings reference]] and [[Vault settings]]). If a download fails, the player says why and
 **Download** asks again.
 

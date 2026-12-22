@@ -1,7 +1,7 @@
 //! Messages that wait for their account, and the question before an act deletes them (CHAT-575, #1495).
 //!
 //! * [`line`]: "2 messages wait for an account that is not in the settings." with **Show…**, at the top of the chat view (with or without accounts), in the sidebar's chat
-//!   pane when it has no account, and under the accounts in Settings → Matrix.
+//!   pane when it has no account, and under the accounts in Settings → Add-ons → Matrix.
 //! * The window "Messages that wait for their account": per message its user, its room, whether it may have been sent and its text, with **Copy** and **Delete…**
 //!   (which asks once, in the window). A message is named by its id, never by its place, so a list that changed meanwhile never makes a click delete another one.
 //! * [`end_dialog`]: "Delete unsent messages?", asked before Remove, Sign out and Forget locally when they would delete something. Nothing is the default on Enter, Esc is Cancel.
