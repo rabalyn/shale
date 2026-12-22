@@ -716,4 +716,26 @@ mod tests {
             assert_eq!((got, reads.load(std::sync::atomic::Ordering::SeqCst)), (code, 2), "{args:?} {err}");
         }
     }
+
+    // spec: DATA-040, SYNC-200
+    #[test]
+    fn data_040_an_export_of_the_command_line_is_refused_while_a_pull_is_not_finished() {
+        let d = vault("cli-export-pending-pull");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        std::fs::create_dir_all(d.join("v").join(".git")).unwrap();
+        let note = d.join("v").join(".git").join(crate::git::MERGE_NOTE);
+        std::fs::write(&note, "{}").unwrap();
+        let args = ["export", "pdf", "Sub/C.md", "--out", "../note.pdf"];
+        let (code, _, err) = cli(&args, world());
+        assert!(code != 0 && err.contains(&crate::i18n::tr("pull-pending")), "{code} {err}");
+        assert!(!d.join("note.pdf").exists(), "nothing was written");
+        std::fs::remove_file(note).unwrap();
+        let (code, _, err) = cli(&args, world());
+        assert_eq!(code, 0, "{err}");
+        assert!(d.join("note.pdf").exists());
+    }
 }
