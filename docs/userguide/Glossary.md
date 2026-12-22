@@ -69,7 +69,7 @@ the settings themselves in [[Settings reference]].
 | Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Alt+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
-| Forges | Read the issues, pull requests, commits and CI of your GitHub, Gitea, Forgejo, Codeberg and GitLab accounts, read only ([[Forges]]) | none | none |
+| Forges | Read the issues, pull requests, commits and CI of your GitHub, Gitea, Forgejo, Codeberg and GitLab accounts, read only ([[Forges]]); in the tree `↓` `↑` `Home` `End` `Enter` walk it and `S` makes the chosen repository a favourite, or takes it off | `S` | Forge tree (it has the keyboard: arrows, Home, End and Enter walk it, Tab goes on to the list) |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Shift+J` `Shift+K` next and previous folder, `l` into a folder and `h` out of it, `Enter` opens, `Shift+I` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+E`; `j` `↓` `k` `↑` `Shift+J` `Shift+K` `l` `→` `h` `←` `Space` `Shift+I` | Everywhere; File list (Ctrl+Shift+E) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
 | Find in a note | The find bar of the note: all matches shaded, the count, match case, whole word and regular expression ([[Find and replace in a note]]) | `Ctrl+F` `F3` `Shift+F3`; macOS `Cmd+F` `Cmd+G` `Cmd+Shift+G` | Note view |
