@@ -320,6 +320,73 @@ fn imp_101_a_file_that_a_worker_proved_is_linked_after_a_stat_that_shows_its_sta
     assert_eq!(hooks::read_so_far(), (0, 0), "nothing of this was read on this thread");
 }
 
+/// A worker proves the file `x.bin` with the bytes of `big(1)`, whose modification time is in the past.
+fn proved(d: &Path) -> (PathBuf, Reuse) {
+    let a = big(1);
+    let rel = put(d, "z_media/x.bin", &a);
+    set_mtime(d, &rel, 1_700_000_000);
+    record(d, &rel);
+    let held = check_held(d, vec![Wanted::Bytes(a)], &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(held.len(), 1);
+    (rel, Reuse::Held(held))
+}
+
+/// The import of `big(1)` with `reuse` links nothing and writes its own file.
+fn writes_its_own(d: &Path, reuse: &Reuse) {
+    let a = big(1);
+    assert_eq!(find(d, &sha256_hex(&a), a.len() as u64, reuse), None);
+    assert!(matches!(store(d, &a, reuse, || Ok(put(d, "z_media/own.bin", &a))).unwrap(), Stored::New(_)));
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_proved_file_replaced_by_one_of_the_same_size_and_time_is_not_linked() {
+    let d = vault("replaced");
+    let (rel, reuse) = proved(d.path());
+    // another file (made while the first is there, so it is another one to the file system) takes its name
+    let other = put(d.path(), "z_media/x.new", &big(2));
+    set_mtime(d.path(), &other, 1_700_000_000);
+    fs::rename(d.path().join(other), d.path().join(&rel)).unwrap();
+    writes_its_own(d.path(), &reuse);
+}
+
+/// Windows: the same file, rewritten in place: only the change time tells (IMP-101).
+// spec: IMP-101
+#[cfg(windows)]
+#[test]
+fn imp_101_a_proved_file_rewritten_with_the_same_size_and_time_is_not_linked() {
+    let changed = |p: &Path| crate::fsutil::change_stamp(&fs::File::open(p).unwrap()).expect("the test folder keeps change times").changed;
+    let d = vault("rewritten");
+    let (rel, reuse) = proved(d.path());
+    let (file, probe) = (d.path().join(&rel), d.path().join("probe"));
+    let before = changed(&file);
+    // the file system's clock moves in steps: wait for the next one, or the rewrite could get the same change time
+    while {
+        fs::write(&probe, b"x").unwrap();
+        changed(&probe) <= before
+    } {
+        std::thread::yield_now();
+    }
+    fs::write(&file, big(2)).unwrap();
+    set_mtime(d.path(), &rel, 1_700_000_000);
+    writes_its_own(d.path(), &reuse);
+}
+
+// spec: IMP-101
+#[test]
+fn imp_101_a_file_whose_stamp_cannot_be_read_is_not_linked() {
+    let d = vault("no-stamp");
+    let (_, reuse) = proved(d.path());
+    let a = big(1);
+    hooks::reset();
+    hooks::without_stamps();
+    // a proof made before no longer links, and no new one is made, by a worker or by a read here
+    assert_eq!(check_held(d.path(), vec![Wanted::Bytes(a.clone())], &Cancel::default(), &|_| {}).unwrap().len(), 0);
+    assert_eq!(find_bytes(d.path(), &a), None);
+    writes_its_own(d.path(), &reuse);
+    hooks::reset();
+}
+
 // spec: IMP-101
 #[test]
 fn imp_101_the_worker_looks_at_the_files_it_is_asked_for_and_the_sizes_of_the_index_tell_whether_to_start_it() {

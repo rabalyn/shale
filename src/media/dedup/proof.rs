@@ -5,14 +5,14 @@
 //!
 //! The read is bounded and honest ([`read_proved`]): a link or a thing that is no plain file is not read (SEC-047);
 //! a file of another size than the wanted one is not read at all; the read stops one byte after the wanted length;
-//! the file's stamp (size, modification time, and on Unix device, inode and change time) is taken before, from the
-//! opened handle and after, and any difference, an error or an unreadable file means "not proved": the import then
-//! writes its own file.
+//! the file's stamp ([`Stamp`]: size, modification time, which file it is and when it was last changed) is taken
+//! before, from the opened handle and after, and any difference, a stamp that cannot be read completely, an error or
+//! an unreadable file means "not proved": the import then writes its own file.
 //!
 //! The read costs time (one read of the file's size per reused file; on a slow mount as long as that takes), so it
 //! never runs on the window's thread: [`check_held`] runs on a worker and makes a [`Held`], which says which file it
 //! proved for which bytes and what the file's stamp was; a caller on the window's thread links such a file only when
-//! one `stat` still shows that stamp ([`Reuse::Held`]). What no worker proved is written as the import's own file
+//! one `stat` (on Windows: one look at the file's attributes) still shows that stamp ([`Reuse::Held`]). What no worker proved is written as the import's own file
 //! ([`Reuse::Never`]).
 
 use super::{eligible, hash_file, index, sha256_hex, MIN_SIZE};
@@ -40,19 +40,53 @@ pub enum Reuse {
     Held(Held),
 }
 
-/// What a file looked like, from its metadata: size, modification time and, on Unix, device, inode and change time.
-/// Another stamp than the one taken before the read means the file was not the same while it was read.
+/// What a file looked like: size, modification time, which file it is and when it was last changed (Unix: device,
+/// inode and `ctime`; Windows: volume, file ID and change time). Another stamp than the one taken before the read
+/// means the file was not the same while it was read. A stamp is whole or there is none: without one the file is
+/// never taken as proved. Taken by path ([`Stamp::at`]) or from a handle ([`Stamp::of_file`]), the same way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
     len: u64,
     mtime: SystemTime,
     #[cfg(unix)]
     id: (u64, u64, i64, i64),
+    #[cfg(windows)]
+    id: crate::fsutil::ChangeStamp,
 }
 
 impl Stamp {
-    /// The stamp of `meta`; none when the system gives no modification time (the file is then never taken as proved).
-    pub(crate) fn of(meta: &fs::Metadata) -> Option<Stamp> {
+    /// The stamp of the plain file at `path`, without following a link; none for anything else. Reads nothing.
+    pub(crate) fn at(path: &Path) -> Option<Stamp> {
+        #[cfg(test)]
+        if hooks::no_stamp() {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            Stamp::of_file(&crate::fsutil::open_attributes(path).ok()?)
+        }
+        #[cfg(not(windows))]
+        {
+            fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).and_then(|m| Stamp::of(&m))
+        }
+    }
+
+    /// The stamp of an open file; none when it is no plain file.
+    fn of_file(file: &fs::File) -> Option<Stamp> {
+        let meta = file.metadata().ok().filter(fs::Metadata::is_file)?;
+        #[cfg(windows)]
+        {
+            Some(Stamp { len: meta.len(), mtime: meta.modified().ok()?, id: crate::fsutil::change_stamp(file)? })
+        }
+        #[cfg(not(windows))]
+        {
+            Stamp::of(&meta)
+        }
+    }
+
+    /// None when the system gives no modification time.
+    #[cfg(not(windows))]
+    fn of(meta: &fs::Metadata) -> Option<Stamp> {
         let mtime = meta.modified().ok()?;
         Some(Stamp {
             len: meta.len(),
@@ -83,7 +117,7 @@ pub(super) enum Read {
     /// the file is gone, or is no plain file (a link, a folder)
     Gone,
     /// the file is there but nothing is proved of it: another size, it changed while it was read, it grew, it could
-    /// not be read, or the system gives no time
+    /// not be read, or its stamp cannot be read
     Unproved,
 }
 
@@ -99,17 +133,17 @@ pub(super) fn read_proved(path: &Path, hash: &str, len: u64, stop: &dyn Fn() -> 
     if meta.len() != len {
         return Read::Unproved;
     }
-    let Some(before) = Stamp::of(&meta) else { return Read::Unproved };
+    let Some(before) = Stamp::at(path) else { return Read::Unproved };
     let Ok(mut file) = crate::fsutil::open_read(path) else { return Read::Unproved };
-    let Some(opened) = file.metadata().ok().and_then(|m| Stamp::of(&m)) else { return Read::Unproved };
+    let Some(opened) = Stamp::of_file(&file) else { return Read::Unproved };
     if opened != before {
         return Read::Unproved;
     }
     let Ok((got, read)) = hash_pieces(&mut file, len, stop) else { return Read::Unproved };
     #[cfg(test)]
     hooks::run_during(path);
-    let handle = file.metadata().ok().and_then(|m| Stamp::of(&m));
-    let after = fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).and_then(|m| Stamp::of(&m));
+    let handle = Stamp::of_file(&file);
+    let after = Stamp::at(path);
     // the same file before, in the open handle and after, and no byte more than the wanted length
     if handle.as_ref() != Some(&before) || after.as_ref() != Some(&before) || read != len {
         return Read::Unproved;
@@ -152,9 +186,9 @@ pub(crate) fn prove_file(path: &Path, hash: &str, len: u64) -> Option<Stamp> {
     }
 }
 
-/// Whether one `stat` still shows the plain file at `path` with the stamp `stamp`. Reads nothing.
+/// Whether one look ([`Stamp::at`]) still shows the plain file at `path` with the stamp `stamp`. Reads nothing.
 pub(crate) fn still(path: &Path, stamp: &Stamp) -> bool {
-    fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).and_then(|m| Stamp::of(&m)).as_ref() == Some(stamp)
+    Stamp::at(path).as_ref() == Some(stamp)
 }
 
 /// The files that workers proved: for the bytes (hash, size) the vault-relative file and its stamp when it was read.
@@ -254,6 +288,7 @@ pub(crate) mod hooks {
         static BYTES: Cell<u64> = const { Cell::new(0) };
         static PIECES: Cell<u64> = const { Cell::new(0) };
         static DURING: RefCell<Option<During>> = const { RefCell::new(None) };
+        static NO_STAMP: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(super) fn counted(n: u64) {
@@ -266,11 +301,21 @@ pub(crate) mod hooks {
         (BYTES.get(), PIECES.get())
     }
 
-    /// Start counting from zero and drop the hook.
+    /// Make every stamp by path unreadable (a file system that gives none) until [`reset`].
+    pub(crate) fn without_stamps() {
+        NO_STAMP.set(true);
+    }
+
+    pub(super) fn no_stamp() -> bool {
+        NO_STAMP.get()
+    }
+
+    /// Start counting from zero and drop the hooks.
     pub(crate) fn reset() {
         BYTES.set(0);
         PIECES.set(0);
         DURING.with_borrow_mut(|d| *d = None);
+        NO_STAMP.set(false);
     }
 
     /// `f` runs for the next reads of this thread, after the last piece and before the file is looked at again.
