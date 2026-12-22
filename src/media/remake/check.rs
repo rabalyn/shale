@@ -20,8 +20,13 @@ impl Coords {
     /// What the second reader reads in the original's EXIF; where the place stood elsewhere (XMP), or it can't read the
     /// block, the fields that were to be written.
     pub(super) fn wanted(original: &[Vec<u8>], written: &[Entry]) -> Coords {
-        let read = |block: &Vec<u8>| Reader::new().read_raw(block.clone()).ok().and_then(|e| Coords::of(&e));
+        let read = |block: &Vec<u8>| Reader::new().read_raw(block.clone()).ok().and_then(|e| Coords::of(&e)).filter(Coords::is_place);
         original.iter().find_map(read).unwrap_or_else(|| Coords::from_entries(written))
+    }
+
+    /// False for the 0/0 that stands where there was no fix.
+    fn is_place(&self) -> bool {
+        self.latitude.iter().chain(&self.longitude).all(|r| r.1 != 0)
     }
 
     fn from_entries(entries: &[Entry]) -> Coords {

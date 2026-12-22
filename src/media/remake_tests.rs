@@ -107,6 +107,32 @@ fn ext_452_a_picture_without_location_is_saved_and_says_so_and_an_unreadable_one
     assert_eq!(remake(&hidden, Source::Original, choice(Size::Px1024, Location::Keep)).unwrap_err(), Refusal::CannotKeep);
 }
 
+/// The sample with the degrees of latitude and longitude written as 0/0.
+fn without_fix(mut bytes: Vec<u8>) -> Vec<u8> {
+    for degrees in [12u32, 98] {
+        let value = [degrees.to_be_bytes(), 1u32.to_be_bytes()].concat();
+        let at = bytes.windows(8).position(|w| w == value).unwrap();
+        bytes[at..at + 8].fill(0);
+    }
+    bytes
+}
+
+#[test]
+fn ext_452_coordinates_with_a_zero_denominator_are_no_location() {
+    for format in [Format::Jpeg, Format::WebP] {
+        let source = without_fix(sample(format, &[Spot::Exif], None, false, SMALL));
+        let same = remake(&source, Source::Original, choice(Size::Original, Location::Keep)).unwrap();
+        assert_eq!((same.bytes == source, same.location), (true, Told::NoneFound), "{format:?}");
+        let reduced = remake(&source, Source::Original, choice(Size::Px1024, Location::Keep)).unwrap();
+        assert_eq!(reduced.location, Told::NoneFound, "{format:?}");
+        assert_eq!(read_back(&reduced.bytes), (None, false), "{format:?}");
+        // a place that the XMP names is still taken
+        let both = without_fix(sample(format, &[Spot::Exif, Spot::Xmp], None, false, SMALL));
+        let made = remake(&both, Source::Original, choice(Size::Px1024, Location::Keep)).unwrap();
+        assert_eq!(made.location, Told::Kept, "{format:?}");
+    }
+}
+
 #[test]
 fn ext_451_the_original_without_location_keeps_the_compressed_data_byte_for_byte() {
     for format in FORMATS {

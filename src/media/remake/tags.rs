@@ -218,11 +218,15 @@ fn read(data: &[u8]) -> Option<Facts> {
         Ok(None) => {}
         Ok(Some(raws)) => {
             let place = tiff.take(&raws, PLACE);
+            // some cameras write 0/0 where they had no fix: that is no place
+            let empty = place.iter().any(|e| matches!(e.tag, 2 | 4) && matches!(&e.value, Value::Rational(r) if r.iter().any(|p| p.1 == 0)));
             // latitude, longitude and the hemisphere of each, or none of the two coordinates at all
-            if (1..=4).all(|tag| place.iter().any(|e| e.tag == tag)) {
-                facts.place = place;
-            } else {
-                facts.unreadable = raws.iter().any(|r| r.tag == 2 || r.tag == 4);
+            if !empty {
+                if (1..=4).all(|tag| place.iter().any(|e| e.tag == tag)) {
+                    facts.place = place;
+                } else {
+                    facts.unreadable = raws.iter().any(|r| r.tag == 2 || r.tag == 4);
+                }
             }
         }
         Err(()) => facts.unreadable = true,
