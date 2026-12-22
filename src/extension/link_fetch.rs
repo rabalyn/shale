@@ -69,6 +69,8 @@ pub enum Failed {
     Forbidden,
     /// The answer of the add-on was not what it has to be.
     BadAnswer,
+    /// The original did not arrive whole, or can't be told to be whole (EXT-452).
+    Incomplete,
     Refused(Refusal),
 }
 
@@ -105,12 +107,22 @@ fn remove_when_it_comes(pending: Pending, spool: Arc<Spool>) {
     });
 }
 
+/// Whether the bytes of an original arrived as the server has them (EXT-452): its SHA-1 decides when it says one, else its size, else only
+/// a picture that Shale can read to its end counts as whole.
+fn arrived_whole(bytes: &[u8], said: &LinkFileAnswer) -> bool {
+    match (&said.sha1, said.size) {
+        (Some(sha1), _) => crate::digest::transfer_sha1_hex(bytes) == *sha1,
+        (None, Some(size)) => bytes.len() as u64 == size,
+        (None, None) => remake::reads_to_its_end(bytes),
+    }
+}
+
 /// The answer of one `link/file`: checked, read out of the spool and removed from it in every case.
 fn file(job: &FileJob, variant: LinkVariant, cancel: &Cancel) -> Result<Blob, Failed> {
     // (an original that is kept as it came is not decoded: it may be as large as any file of an add-on)
     let as_it_came = variant == LinkVariant::Original && job.request.choice.size == Size::Original && job.request.choice.location == Location::Keep;
     let max = if as_it_came { MAX_FILE_BYTES } else { MAX_REMADE_PICTURE_BYTES as u64 };
-    let params = LinkFileParams { account: job.request.file.account.clone(), url: job.request.file.url.clone(), variant };
+    let params = LinkFileParams { account: job.request.file.account.clone(), url: job.request.file.url.clone(), variant: variant.clone() };
     let params = serde_json::to_value(params).unwrap_or(Value::Null);
     let pending = ChatLink::request(job.link.as_ref(), LINK_FILE, params);
     let value = answer(pending, &job.spool, cancel)?.map_err(|e| if e.code == LINK_FILE_FORBIDDEN { Failed::Forbidden } else { Failed::NotFetched })?;
@@ -124,6 +136,10 @@ fn file(job: &FileJob, variant: LinkVariant, cancel: &Cancel) -> Result<Blob, Fa
         return Err(Failed::Refused(Refusal::TooLarge));
     }
     let bytes = job.spool.take(&answer.blob, max).map_err(|_| Failed::BadAnswer)?;
+    // (before anything is removed, converted or decoded; the blob is gone already)
+    if variant == LinkVariant::Original && !arrived_whole(&bytes, &answer) {
+        return Err(Failed::Incomplete);
+    }
     Ok(Blob { bytes, name: answer.name })
 }
 

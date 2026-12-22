@@ -238,6 +238,13 @@ impl Validate for LinkFileParams {
 pub struct LinkFileAnswer {
     pub blob: BlobHandle,
     pub name: String,
+    /// What the server says about the file, for the variant `original` only: the SHA-1 of its bytes as 40 lowercase hex digits. The host
+    /// compares the bytes that arrived with it to find a transfer that broke off; it is no security check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha1: Option<String>,
+    /// What the server says about the file, for the variant `original` only: its size in bytes as the server knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 impl Validate for LinkFileAnswer {
@@ -246,6 +253,13 @@ impl Validate for LinkFileAnswer {
         check_forge_line("link_file.name", &self.name, MAX_LINK_LINE, false)?;
         if self.name.contains(['/', '\\']) || matches!(self.name.as_str(), "." | "..") {
             return Err(fail("link_file.name", "is not a plain file name"));
+        }
+        let hex = |s: &str| s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if self.sha1.as_deref().is_some_and(|s| !hex(s)) {
+            return Err(fail("link_file.sha1", "is not 40 lowercase hex digits"));
+        }
+        if self.size == Some(0) {
+            return Err(fail("link_file.size", "is zero"));
         }
         Ok(())
     }

@@ -1,8 +1,9 @@
 //! One asset of Immich, read from an answer that is not trusted: every value may be missing or of another type. Only the values that are
-//! shown are read; the coordinates of a picture are never read, so nothing that leaves this module can hold them (IMM-007).
+//! shown, and the checksum and size of the original that a download is checked with, are read; the coordinates of a picture are never read, so nothing that leaves this module can hold them (IMM-007).
 
 use crate::account::Base;
 use crate::clean;
+use base64::Engine as _;
 use serde_json::Value;
 use shale_source_protocol::{MAX_LINK_FIELD_TEXT, MAX_LINK_LINE, MAX_LINK_TAGS};
 
@@ -202,6 +203,22 @@ impl Asset {
 
     pub fn bytes(&self) -> String {
         self.exif("fileSizeInByte").as_u64().map(readable).unwrap_or_default()
+    }
+
+    /// The SHA-1 of the original's bytes as lowercase hex, from Immich's base64 `checksum` (IMM-009). None for a file of an external
+    /// library (`libraryId` is set): Immich makes its checksum of the text `path:<path>`, not of the bytes. None also when the checksum is
+    /// hidden or malformed.
+    pub fn sha1_hex(&self) -> Option<String> {
+        if !self.value["libraryId"].is_null() {
+            return None;
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(self.value["checksum"].as_str()?).ok()?;
+        (bytes.len() == 20).then(|| bytes.iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// The size of the original as Immich read it, when it is known.
+    pub fn size(&self) -> Option<u64> {
+        self.exif("fileSizeInByte").as_u64().filter(|n| *n > 0)
     }
 
     fn list(&self, key: &str) -> &[Value] {

@@ -281,6 +281,16 @@ fn inspect(format: Format, bytes: &[u8]) -> Result<Meta, Refusal> {
     meta.ok_or(Refusal::Broken)
 }
 
+/// Whether Shale can tell by reading them that `bytes` are a whole picture: a JPEG, PNG, WebP or GIF that goes on to its end (EXT-452).
+/// What it can't read (HEIC, AVIF, RAW, anything else) is not known to be whole.
+pub fn reads_to_its_end(bytes: &[u8]) -> bool {
+    match Format::of(bytes) {
+        Some(Format::Gif) => gif::ends(bytes),
+        Some(format) => inspect(format, bytes).is_ok(),
+        None => false,
+    }
+}
+
 /// The bytes to save for `choice` (EXT-449 to EXT-452), or why nothing is saved.
 pub fn remake(bytes: &[u8], source: Source, choice: Choice) -> Result<Made, Refusal> {
     let as_it_came = choice.size == Size::Original && choice.location == Location::Keep;
@@ -319,7 +329,11 @@ fn unchanged(bytes: &[u8]) -> Made {
     let format = Format::of(bytes);
     let read = format.filter(|_| bytes.len() <= MAX_REMADE_PICTURE_BYTES).map(|f| inspect(f, bytes));
     // (`Broken` is only said of a kind that is read: a HEIC, AVIF or TIFF is `CannotOpen`)
-    let incomplete = matches!(read, Some(Err(Refusal::Broken)));
+    // (the walk of a GIF's size stops at its second picture, so its end is looked for on its own)
+    let incomplete = match format {
+        Some(Format::Gif) => read.is_some() && !gif::ends(bytes),
+        _ => matches!(read, Some(Err(Refusal::Broken))),
+    };
     let meta = read.and_then(Result::ok);
     let location = match (&meta, format) {
         // the XMP of a GIF is not read

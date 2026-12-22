@@ -311,3 +311,27 @@ fn ext_452_a_damaged_png_is_refused_or_clean() {
 fn ext_452_a_damaged_webp_is_refused_or_clean() {
     mutate(Format::WebP);
 }
+
+// spec: EXT-452
+#[test]
+fn ext_452_only_a_picture_that_goes_on_to_its_end_is_known_to_be_whole() {
+    let still = |format: Format| base(format, 8, 4);
+    let mut all: Vec<(Vec<u8>, &str)> = FORMATS.iter().map(|f| (still(*f), f.extension())).collect();
+    let mut moving = animated().swap_remove(0);
+    all.push((moving.clone(), "animated gif"));
+    let mut one = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut one).encode_frames([image::Frame::new(image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 0, 0, 255])))]).unwrap();
+    all.push((one, "gif"));
+    for (bytes, what) in all {
+        assert!(reads_to_its_end(&bytes), "{what}");
+        for keep in [bytes.len() - 1, bytes.len() / 2, 12] {
+            assert!(!reads_to_its_end(&bytes[..keep]), "{what} cut at {keep}");
+        }
+    }
+    // a cut animation is also said to be maybe incomplete when it is saved as it came
+    moving.pop();
+    assert!(remake(&moving, Source::Original, choice(Size::Original, Location::Keep)).unwrap().incomplete);
+    for unreadable in [&b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"[..], b"<html></html>", b""] {
+        assert!(!reads_to_its_end(unreadable));
+    }
+}

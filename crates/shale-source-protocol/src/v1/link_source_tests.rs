@@ -91,11 +91,28 @@ fn ext_433_a_file_request_has_a_known_variant_and_its_name_is_a_plain_one() {
     params.validate().unwrap();
     refused(&LinkFileParams { variant: LinkVariant::Other("huge".into()), ..params }, "variant");
     let blob = BlobHandle { path: "a/b".into(), size: 1, sha256: "0".repeat(64) };
-    let answer = LinkFileAnswer { blob, name: "a.jpg".into() };
+    let answer = LinkFileAnswer { blob, name: "a.jpg".into(), sha1: None, size: None };
     answer.validate().unwrap();
     for bad in ["", "..", "a/b.jpg", "a\\b.jpg"] {
         refused(&LinkFileAnswer { name: bad.into(), ..answer.clone() }, "name");
     }
+}
+
+// spec: EXT-433
+#[test]
+fn ext_433_what_the_server_says_about_a_file_is_a_sha1_of_40_lowercase_hex_digits_and_a_size_above_zero() {
+    let blob = BlobHandle { path: "a/b".into(), size: 1, sha256: "0".repeat(64) };
+    let plain = LinkFileAnswer { blob, name: "a.jpg".into(), sha1: None, size: None };
+    let value = serde_json::to_value(&plain).unwrap();
+    assert!(value.get("sha1").is_none() && value.get("size").is_none(), "left out when absent: {value}");
+    assert_eq!(serde_json::from_value::<LinkFileAnswer>(value).unwrap(), plain);
+    let said = LinkFileAnswer { sha1: Some("0123456789abcdef".repeat(3)[..40].to_string()), size: Some(1), ..plain.clone() };
+    said.validate().unwrap();
+    assert_eq!(serde_json::from_value::<LinkFileAnswer>(serde_json::to_value(&said).unwrap()).unwrap(), said);
+    for bad in ["", &"a".repeat(39), &"a".repeat(41), &"A".repeat(40), &"g".repeat(40)] {
+        refused(&LinkFileAnswer { sha1: Some(bad.into()), ..plain.clone() }, "sha1");
+    }
+    refused(&LinkFileAnswer { size: Some(0), ..plain }, "size");
 }
 
 // spec: EXT-434

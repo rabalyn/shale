@@ -22,6 +22,31 @@ fn table(flags: u8) -> usize {
     }
 }
 
+/// The position after the picture whose descriptor is at `pos`: the descriptor, its colour table and the code size come before the data.
+fn after_picture(bytes: &[u8], pos: usize) -> Option<usize> {
+    after_blocks(bytes, pos + 11 + table(*bytes.get(pos + 9)?))
+}
+
+/// Whether the file goes on to its trailer, through every picture, also those of an animation.
+pub(super) fn ends(bytes: &[u8]) -> bool {
+    let Some(&flags) = bytes.get(10) else { return false };
+    let mut pos = 13 + table(flags);
+    let mut pictures = 0;
+    loop {
+        let next = match bytes.get(pos) {
+            Some(0x3B) => return pictures > 0,
+            Some(0x21) => after_blocks(bytes, pos + 2),
+            Some(0x2C) => {
+                pictures += 1;
+                after_picture(bytes, pos)
+            }
+            _ => None,
+        };
+        let Some(next) = next else { return false };
+        pos = next;
+    }
+}
+
 pub(super) fn inspect(bytes: &[u8]) -> Option<Meta> {
     let side = |at: usize| -> Option<u32> { Some(u32::from(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))) };
     let mut meta = Meta { width: side(6)?, height: side(8)?, ..Meta::default() };
@@ -37,8 +62,7 @@ pub(super) fn inspect(bytes: &[u8]) -> Option<Meta> {
                     meta.animated = true;
                     break;
                 }
-                // the descriptor, its colour table and the code size come before the data
-                pos = after_blocks(bytes, pos + 11 + table(*bytes.get(pos + 9)?))?;
+                pos = after_picture(bytes, pos)?;
             }
             _ => return None,
         }

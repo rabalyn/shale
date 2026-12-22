@@ -90,6 +90,7 @@ fn failed_words(why: Failed) -> String {
         Failed::NotFetched => tr("link-download-not-fetched"),
         Failed::Forbidden => tr("link-download-forbidden"),
         Failed::BadAnswer => tr("link-download-bad-answer"),
+        Failed::Incomplete => tr("link-download-arrived-incomplete"),
         Failed::Refused(refusal) => link_file::refusal_words(refusal),
     }
 }
