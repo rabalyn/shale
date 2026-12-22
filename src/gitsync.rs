@@ -3,6 +3,8 @@
 //! dialog), and the move of a vault's history into and out of the vault's own `.git` (SYNC-063,
 //! SYNC-072, SYNC-073). It uses the core's git API only (EXT-093) and no other add-on.
 
+#[cfg(test)]
+use crate::git::interrupted;
 use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
@@ -11,7 +13,6 @@ mod conflict_file;
 mod copy_undo;
 mod cycle;
 mod foreign;
-mod interrupted;
 pub mod movein;
 pub mod moveout;
 mod own_merge;
@@ -38,6 +39,8 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
 mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
+#[cfg(test)]
+mod partial_tests;
 
 #[cfg(test)]
 mod before_tests;

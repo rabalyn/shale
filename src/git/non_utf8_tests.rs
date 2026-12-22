@@ -93,19 +93,14 @@ fn sync_144_the_include_pattern_of_a_file_is_made_of_its_bytes_and_a_glob_charac
 
 // spec: SYNC-144, DATA-019
 #[test]
-fn sync_144_the_pull_of_everything_names_the_files_by_their_bytes_and_counts_the_bytes_of_the_names() {
+fn sync_144_the_pull_of_everything_takes_the_files_by_their_bytes() {
     let dir = test_dir::TestDir::new("nu-lfs-pull-all");
     crate::fsutil::write_atomic(&dir.join(bad(b"caf\xe9.mp3")), lfs::test_pointer(10).as_bytes()).unwrap();
     // the file that is really called `caf\u{FFFD}.mp3` was typed into: it is no pointer any more
     crate::fsutil::write_atomic(&dir.join("caf\u{FFFD}.mp3"), b"typed by the person").unwrap();
-    // the break: in `pointer_patterns` read the listing as lossy text again (`String::from_utf8_lossy(listed).lines()`): both lines are `caf\u{FFFD}.mp3`, which is the typed file: the pointer is never
-    // brought, or the typed file is asked for
+    // the break: in `pointers_among` read the listing as lossy text (`String::from_utf8_lossy(listed).lines()`): both lines are `caf\u{FFFD}.mp3`, which is the typed file
     let listed = b"caf\xe9.mp3\ncaf\xef\xbf\xbd.mp3\n\n";
-    assert_eq!(lfs::pointer_patterns(&dir, listed), [names::os_string(b"caf\xe9.mp3".to_vec())]);
-    // the runs are cut by the bytes of the names (the line of a name with U+FFFD is longer than the name that it shows)
-    // the break: in `chunked` measure `item.to_string_lossy().len()`: the first two items are 6 bytes each
-    let items = [names::os_string(b"aaa\xe9".to_vec()), names::os_string(b"bbb\xe9".to_vec()), names::os_string(b"c".to_vec())];
-    assert_eq!(lfs::chunked(&items, 8), [&items[0..2], &items[2..3]]);
+    assert_eq!(lfs::pointers_among(&dir, listed), [bad(b"caf\xe9.mp3")]);
 }
 
 // spec: SYNC-144, SYNC-020

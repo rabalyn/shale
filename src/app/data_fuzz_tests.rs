@@ -355,7 +355,7 @@ impl Sim {
             }
             41..=46 => {
                 self.log.push("flush".into());
-                self.app.flush_all();
+                let _ = self.app.flush_all();
             }
             47..=54 => {
                 self.log.push("rescan".into());
@@ -493,8 +493,8 @@ impl Sim {
         for doc in self.app.text_tabs.values_mut().filter_map(|t| t.doc.as_mut()).filter(|d| d.dirty) {
             doc.use_utf8();
         }
-        self.app.flush_all();
-        self.app.flush_all();
+        let _ = self.app.flush_all();
+        let _ = self.app.flush_all();
         let dirty = self.app.dirty_buffers();
         assert!(dirty.is_empty(), "still unsaved after the problems are gone: {dirty:?}");
         let before = holders(&self.app, &self.root);

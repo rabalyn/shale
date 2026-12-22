@@ -15,6 +15,8 @@ struct Rig {
     text: String,
     undo: crate::undo::Histories,
     commands: Vec<ViewportCommand>,
+    /// whether the editor ever said it changed the text
+    changed: bool,
     _d: test_dir::TestDir,
 }
 
@@ -26,7 +28,7 @@ impl Rig {
         let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
         ed.request_focus = true;
         let h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
-        let mut rig = Rig { h, ed, v, text: text.to_string(), undo: Default::default(), commands: vec![], _d: d };
+        let mut rig = Rig { h, ed, v, text: text.to_string(), undo: Default::default(), commands: vec![], changed: false, _d: d };
         rig.undo.of(Path::new(REL)).checkpoint(text);
         rig.frame(vec![]);
         rig.frame(vec![]);
@@ -37,10 +39,11 @@ impl Rig {
         self.h.time += 0.05;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(self.h.time), events, ..Default::default() };
         let (ed, v, text, undo) = (&mut self.ed, &self.v, &mut self.text, &mut self.undo);
+        let changed = &mut self.changed;
         let mut out = self.h.ctx.run_ui(raw, |ui| {
             crate::overlay::begin_frame(ui.ctx());
             egui::CentralPanel::default().show(ui, |ui| {
-                ed.show(ui, text, v, Note { rel: Path::new(REL), undo }, &EditorFonts::uniform(15.0), false);
+                *changed |= ed.show(ui, text, v, Note { rel: Path::new(REL), undo }, &EditorFonts::uniform(15.0), false).0;
             });
             if let Some(pick) = popup::show(ui.ctx(), Env::default(), Some((Path::new(REL), ed.id, text))) {
                 ed.menu_pick(pick);
@@ -75,6 +78,26 @@ impl Rig {
     fn choose(&mut self, label: &str) {
         let p = self.h.rects.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("“{label}” is not on screen: {:?}", self.h.texts)).1.center();
         self.click(p, PointerButton::Primary);
+    }
+
+    /// Move the pointer onto the entry `label`.
+    fn hover(&mut self, label: &str) {
+        let p = self.h.rects.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("“{label}” is not on screen: {:?}", self.h.texts)).1.center();
+        for _ in 0..4 {
+            self.frame(vec![Event::PointerMoved(p)]);
+        }
+    }
+
+    fn key(&mut self, key: egui::Key) {
+        self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// Everything a preview must leave alone: text, undo steps, caret, where the text is, and that nothing changed.
+    fn untouched(&mut self) -> (String, (usize, usize), (usize, usize), Pos2, bool) {
+        let steps = self.undo.of(Path::new(REL)).steps();
+        (self.text.clone(), steps, self.selection(), self.ed.last_layout().expect("laid out").1, self.changed)
     }
 
     fn shown(&self, label: &str) -> bool {
@@ -231,4 +254,122 @@ fn edit_325_the_heading_list_names_the_levels_around_the_section() {
     for l in ["menu-heading-normal", "menu-heading-section", "menu-heading-one-deeper", "menu-heading-one-higher"] {
         assert!(r.shown(&label(l)), "{l}: {:?}", r.h.texts);
     }
+}
+
+// spec: EDIT-327
+#[test]
+fn edit_327_an_entry_under_the_pointer_is_previewed_and_nothing_else_happens() {
+    let mut r = Rig::new("m327a", "# Title\n\n- one two\nlast line\n");
+    r.right_click("two", 1);
+    assert!(!r.shown(&label("menu-preview")), "no entry is under the pointer");
+    let before = r.untouched();
+    let below = |r: &Rig| r.h.rects.iter().filter(|(t, _)| t.contains("last line")).map(|(_, at)| at.min.y).fold(f32::MIN, f32::max);
+    let was = below(&r);
+    r.hover(&label("menu-another-item"));
+    assert!(r.shown(&label("menu-preview")), "{:?}", r.h.texts);
+    assert!(below(&r) > was, "what follows moved down: {was} {}", below(&r));
+    for l in [label("menu-sub-item"), label("menu-select-all")] {
+        r.hover(&l);
+        assert_eq!(r.untouched(), before, "{l}");
+    }
+    assert!(!r.shown(&label("menu-preview")), "an entry that inserts nothing has none: {:?}", r.h.texts);
+    r.hover(&label("menu-format"));
+    for l in ["menu-bold", "menu-italic", "menu-strike", "menu-highlight", "menu-inline-code", "menu-align-center", "menu-clear"] {
+        r.hover(&label(l));
+        assert_eq!(r.untouched(), before, "{l}");
+    }
+    r.hover(&label("menu-insert"));
+    for l in ["menu-quote", "menu-table", "menu-code-block", "menu-rule", "menu-page-break"] {
+        r.hover(&label(l));
+        assert!(r.shown(&label("menu-preview")), "{l}: {:?}", r.h.texts);
+        assert_eq!(r.untouched(), before, "{l}");
+    }
+    r.hover(&label("menu-note-link"));
+    assert!(!r.shown(&label("menu-preview")), "a picker asks first: {:?}", r.h.texts);
+    r.hover(&label("menu-heading"));
+    for level in ["1", "2", "3", "4", "5", "6"] {
+        let l = crate::i18n::tr_args("menu-heading-level", &[("level", level)]);
+        let row = r.h.texts.iter().find(|t| t.starts_with(&l)).unwrap_or_else(|| panic!("{l}: {:?}", r.h.texts)).clone();
+        r.hover(&row);
+        assert!(r.shown(&label("menu-preview")), "{l}: {:?}", r.h.texts);
+        assert_eq!(r.untouched(), before, "{l}");
+    }
+}
+
+// spec: EDIT-327
+#[test]
+fn edit_327_the_preview_goes_away_however_the_menu_closes() {
+    let text = "- one two\nlast line\n";
+    let outside = Pos2::new(880.0, 880.0);
+    for how in ["escape", "click", "focus", "text"] {
+        let mut r = Rig::new(&format!("m327b-{how}"), text);
+        r.right_click("two", 1);
+        r.hover(&label("menu-another-item"));
+        assert!(r.shown(&label("menu-preview")), "{how}: {:?}", r.h.texts);
+        match how {
+            "escape" => r.key(egui::Key::Escape),
+            "click" => r.click(outside, PointerButton::Primary),
+            "focus" => r.frame(vec![Event::WindowFocused(false)]),
+            _ => r.text.insert_str(0, "from elsewhere\n"),
+        }
+        r.frame(vec![]);
+        r.frame(vec![]);
+        assert!(!r.shown(&label("menu-preview")), "{how}: {:?}", r.h.texts);
+        assert!(!r.shown(&label("menu-insert")), "{how}: {:?}", r.h.texts);
+        assert!(how == "text" || r.text == text, "{how}: {:?}", r.text);
+        assert!(!r.changed, "{how}");
+    }
+}
+
+// spec: EDIT-327
+#[test]
+fn edit_327_the_arrow_keys_reach_the_entries_and_show_them() {
+    let text = "- one two\nlast line\n";
+    let mut r = Rig::new("m327c", text);
+    r.right_click("two", 1);
+    let before = r.untouched();
+    // the first entry of the list item is “another item”
+    r.key(egui::Key::ArrowDown);
+    r.frame(vec![]);
+    assert!(r.shown(&label("menu-preview")), "{:?}", r.h.texts);
+    assert_eq!(r.untouched(), before);
+    r.key(egui::Key::Escape);
+    r.frame(vec![]);
+    assert!(!r.shown(&label("menu-preview")) && !r.shown(&label("menu-insert")), "{:?}", r.h.texts);
+    r.frame(vec![Event::Text("x".into())]);
+    assert_eq!(r.text.matches('x').count(), 1, "the text has the keys again: {:?}", r.text);
+}
+
+// spec: EDIT-327, PERF-030
+#[test]
+fn edit_327_in_a_large_note_only_the_lines_of_the_change_are_laid_out_and_only_once() {
+    let text = format!("- one two\n{}", "more words here\n".repeat(20_000));
+    let mut r = Rig::new("m327d", &text);
+    r.right_click("two", 1);
+    r.hover(&label("menu-another-item"));
+    let whole = r.ed.last_layout().expect("laid out").0;
+    for _ in 0..5 {
+        r.frame(vec![]);
+    }
+    assert!(r.shown(&label("menu-preview")), "{:?}", r.h.texts);
+    assert_eq!(crate::editor::menu::preview::work(&r.h.ctx, r.ed.id), (1, 1), "one layout, of one line");
+    assert!(std::sync::Arc::ptr_eq(&whole, &r.ed.last_layout().expect("laid out").0), "the note was not laid out again");
+}
+
+// spec: EDIT-327
+#[test]
+fn edit_327_the_kept_preview_holds_the_text_it_was_made_from() {
+    let mut r = Rig::new("m327e", "- one two\n");
+    let text = std::sync::Arc::new(r.text.clone());
+    let made_from = std::sync::Arc::downgrade(&text);
+    popup::open(&r.h.ctx, Pos2::new(400.0, 200.0), Target { editor: r.ed.id, rel: REL.into(), text, sel: 5..5, grid: false });
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    r.hover(&label("menu-another-item"));
+    assert!(r.shown(&label("menu-preview")), "{:?}", r.h.texts);
+    popup::close(&r.h.ctx);
+    r.frame(vec![]);
+    // or a later text could get its address and be taken for it
+    assert!(made_from.upgrade().is_some(), "the text is still held");
 }

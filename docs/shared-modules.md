@@ -72,6 +72,8 @@ base and shared, never another feature.
 - `virtual_list` a long list of rows of different heights that draws only the rows in view; use it for any list that can have thousands of rows.
 - `file_drag` what a drop of files from the file list does on a note, a mail or a chosen target, and the text of the link it makes; use it for drag and drop of files.
 - `registry` the registry core: ordered entries under a validated key `<addon-id>/<name>`; use it when a part of the app lists sources, engines or views without a closed `enum`.
+- `vault_lock` the lock on a vault that the window and every `shale` command take (CLI-013), shared to work and exclusive to import or sync; take it before a process of its own changes files of a vault.
+- `one_state` one reading of a vault that no sync, restore, move or import is in the middle of (DATA-040); use it around everything that reads notes and files to send or write elsewhere.
 - `busy` what runs in the background now (tasks with a label and Cancel, no second start of the same action); use it to show and guard every long job.
 - `diag` the facts about this Shale that a bug report or a log may carry (version, system, size class of the vault, add-ons, settings that differ), allow-listed by construction; use it for any text that leaves the computer and describes the setup, never collect those facts by hand.
 - `diagram_canvas` the canvas of a diagram view that names no diagram format: the world-to-screen view with zoom and pan, the grid, the undo history, the hit-test and selection-box geometry, colour helpers and the chrome of floating panels (DRAW-022); a drawing view and a later diagram view use it, never the other way round.

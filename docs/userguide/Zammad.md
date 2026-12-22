@@ -83,7 +83,16 @@ and `zammad-id` and `zammad-url`, which Shale uses to find the note again (a not
 is still the note of its ticket, wherever below the folder it is, and is updated where you put it; Shale never moves a note back, and never makes a second one). Zammad's **tags** are in `tags` as `zammad/<tag>`, next to your own.
 
 Below the title every article is a heading (`## 2. Julia Agent, 2026-11-03 09:15, internal note`) with a small
-block of its data (sender, from, to, cc, subject, date, attachment names) and its text as Markdown. A quote
+block of its data (sender, from, to, cc, subject, date, attachment names) and its text as Markdown, in a box (a [[Callouts|callout]]) that shows at a glance what you are reading:
+
+| Box | Written as | When |
+|---|---|---|
+| blue, "From the customer" | `[!zammad-in]` | the customer wrote it |
+| green, "To the customer" | `[!zammad-out]` | an agent wrote it and it is not internal |
+| orange, "Internal" | `[!zammad-internal]` | an internal note or message |
+| grey, "System" | `[!zammad-system]` | Zammad wrote it |
+
+To change a colour or an icon, add a type of the same name under **Settings → Vault → Callout types** ([[Callouts]]). Notes that were imported before have their articles without a box and are left so; an article gets its box when Zammad changes it or the ticket is imported again (delete or move away the note, then sync with a full run). A quote
 inside a quote keeps its levels (see [[Notes and links]]), a signature starts with the line `-- `. **Attachments** are in a folder
 `<number> <title> files` (named like the note) in `addons/Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
 pasted into the mail stands in the text where it was pasted, and is not listed below again; a file over the limit (25 MB by default)

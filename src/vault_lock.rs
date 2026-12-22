@@ -74,6 +74,14 @@ mod tests {
 
     // spec: CLI-013
     #[test]
+    fn cli_013_the_name_of_the_lock_file_is_the_same_in_every_version() {
+        // an older and a newer Shale must take the same lock: a folder that does not exist is named as it is written, on every system
+        let path = lock_path(Path::new("data"), Path::new("/shale-lock-name-test/vault"));
+        assert_eq!(path, Path::new("data").join("locks").join("c13031b4237edddd.lock"));
+    }
+
+    // spec: CLI-013
+    #[test]
     fn cli_013_many_hold_it_shared_and_an_exclusive_one_waits_for_all_of_them() {
         let (d, vault) = dirs("shared");
         let a = VaultLock::acquire(&d, &vault, true, None).unwrap().expect("the first shared lock");

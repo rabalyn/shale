@@ -363,3 +363,42 @@ fn txt_005_a_selection_dragged_over_a_very_long_note_keeps_what_was_scrolled_pas
         assert!(lines.contains(&format!("line number {i}").as_str()), "line {i} is missing of {number}");
     }
 }
+
+/// The widgets the Tab key stops at, one round of them, pressed through `frame`.
+pub(crate) fn tab_stops(ctx: &egui::Context, mut frame: impl FnMut(Vec<Event>)) -> Vec<egui::Response> {
+    let mut stops: Vec<egui::Response> = Vec::new();
+    for _ in 0..500 {
+        for pressed in [true, false] {
+            frame(vec![Event::Key { key: egui::Key::Tab, physical_key: Some(egui::Key::Tab), pressed, repeat: false, modifiers: Modifiers::NONE }]);
+        }
+        frame(Vec::new());
+        let Some(id) = ctx.memory(|m| m.focused()) else { continue };
+        if stops.iter().any(|r| r.id == id) {
+            return stops;
+        }
+        stops.push(ctx.read_response(id).expect("the focused widget was drawn"));
+    }
+    panic!("the Tab key never comes round: {} stops", stops.len());
+}
+
+// spec: TXT-012
+#[test]
+fn txt_012_the_tab_key_stops_in_the_reading_view_only_at_what_can_be_clicked() {
+    let (_d, v) = note_vault();
+    let acts = Default::default();
+    let text = "> [!note]- Title\n> body\n\n> [!note] Plain\n> body\n\n- [ ] task\n\n1. numbered\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| c | d |\n\nsee [[Other]]\n";
+    let mut s = reading(&v, text, &acts);
+    let ctx = s.ctx.clone();
+    let stops = tab_stops(&ctx, |events| s.frame(events));
+    let dragged_only: Vec<_> = stops.iter().filter(|r| !r.sense.senses_click()).map(|r| r.rect).collect();
+    assert!(dragged_only.is_empty(), "text that can only be selected takes the focus: {dragged_only:?}");
+    // (a marker of a list is an egui label, which senses a click: its place has to be asked for)
+    let marker = s.rect("1.").center();
+    assert!(!stops.iter().any(|r| r.rect.contains(marker)), "the Tab key stops at the number of a list");
+    let title = s.rect("Title");
+    assert!(stops.first().is_some_and(|r| r.rect.contains(title.center())), "the title of the callout is the first stop: {:?}", stops.first().map(|r| r.rect));
+    let task = s.rect("task");
+    assert!(stops.iter().any(|r| r.rect.right() <= task.left() && r.rect.y_range().contains(task.center().y)), "the checkbox is a stop");
+    let link = s.rect("see Other");
+    assert!(stops.iter().any(|r| r.rect.contains(link.center())), "the line with the link is a stop");
+}

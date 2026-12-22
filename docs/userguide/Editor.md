@@ -288,6 +288,8 @@ A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and *
 
 ![[editor-menu-headings.webp]]
 
+![[editor-menu-preview.webp]]
+
 A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
 selection. Paste does what Ctrl+V does, with pictures, files and links.
 
@@ -297,7 +299,11 @@ selection. Paste does what Ctrl+V does, with pictures, files and links.
 - **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
   formatting. Each entry does what the toolbar button does and shows its key.
 - It all happens **where you clicked**: a link goes between those two characters, a table or a rule splits the line
-  there. One Ctrl+Z takes it back.
+  there. One Ctrl+Z takes it back. A quote, callout or list item is never cut in two: a block goes behind it.
+- **Preview**: rest the pointer on an entry, or go through the menu with the arrow keys, and the note shows how
+  it would look, marked **Preview**. Nothing is changed or saved until you choose the entry; Esc or a click
+  outside closes the menu and the preview with it. Entries that first ask for something (a link, a formula, a
+  citation, a template) have none.
 - **What fits the place** is on top: rows and columns in a table, another item or a sub-item in a list, another
   line in a quote or callout, another picture in a carousel, a heading of the same level or one deeper on a heading,
   a caption or a carousel on a picture, **Copy code** in a code block.

@@ -232,7 +232,8 @@ impl ShaleApp {
         if self.busy.is_running(&VAULT_CHECK) {
             return;
         }
-        self.flush_all();
+        // (the check reads names and links and changes nothing; a rename saves and follows the buffers itself)
+        let _ = self.flush_all();
         let Some((root, links)) = self.vault.as_ref().map(|v| (v.root.clone(), v.outside_links())) else { return };
         let ctx = self.ctx.clone();
         self.vault_check.confirm_all = false;

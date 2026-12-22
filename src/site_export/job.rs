@@ -133,7 +133,10 @@ impl ShaleApp {
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         // the notes as they are now, and the rules as they are now: the publish reads both from the vault's files
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            self.toast(unsaved.message());
+            return;
+        }
         if let Err(e) = self.vdata.save() {
             self.toast(e);
             return;
@@ -169,7 +172,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false }, cancel, &say);
+                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false, side: crate::one_state::Side::Window }, cancel, &say);
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let found = match &r {
                     Err(Failure::Error(e)) => diagnose::gather(&git, &job_root, &home, e),

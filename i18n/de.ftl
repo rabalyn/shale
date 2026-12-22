@@ -1126,6 +1126,10 @@ new-note-kept-title = Die Notiz ist noch nicht angelegt
 new-note-kept-text = Die Dateien des Vaults werden gerade von einer Synchronisierung oder einem Speichern benutzt, daher wurde „{ $name }“ nicht angelegt. Deine Eingaben bleiben erhalten: Drücke gleich noch einmal auf Anlegen.
 new-note-kept-create = Anlegen
 templates-tree-busy = Es wurde nichts geändert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Versuche es gleich noch einmal
+pull-pending = Es wurde nichts gesendet oder geschrieben: Ein Abruf der Synchronisierung wurde nicht abgeschlossen, deshalb können Dateien des Vaults fehlen. Synchronisiere einmal und versuche es dann noch einmal
+read-busy = Es wurde nichts gesendet oder geschrieben: Die Dateien des Vaults sind gerade in Benutzung (eine Synchronisierung, ein Wiederherstellen, ein Verschieben oder ein Import ändert sie). Versuche es gleich noch einmal
+flush-busy = Die offenen Notizen konnten nicht gespeichert werden, daher wurde nichts ausgeführt: Die Dateien des Vaults sind gerade in Benutzung, versuche es gleich noch einmal
+flush-failed = Die Änderungen in „{ $name }“ konnten nicht gespeichert werden, daher wurde nichts ausgeführt
 tex-tree-busy = Das Dokument wurde nicht angelegt: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Deine Auswahl bleibt erhalten; drücke gleich noch einmal auf Anlegen
 tex-folder-gone = Das Dokument wurde nicht angelegt: Sein Ordner wurde inzwischen verschoben oder umbenannt. Schließe dieses Fenster und beginne noch einmal im Ordner
 formula-tree-busy = Es wurde nichts geschrieben: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Deine Formel bleibt erhalten; drücke gleich noch einmal auf Einfügen
@@ -1139,6 +1143,7 @@ paperless-token-not-removed = Das Paperless-Token von { $server } liegt noch im 
 
 staged-kept = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es weitergemacht hat. Eine Datei zurückholen: git show { $ref }:DATEI
 staged-kept-moved = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es den Verlauf verschoben hat. Eine Datei zurückholen: git --git-dir="{ $dir }" show { $ref }:DATEI
+staged-kept-vault = Im Vault { $vault }: { $message }
 
 # The right-click menu of the note editor (EDIT-321).
 menu-cut = Ausschneiden
@@ -1185,6 +1190,7 @@ menu-label = Label…
 menu-heading-normal = Normaler Text
 menu-heading-level = Überschrift { $level }
 menu-heading-section = dieser Abschnitt
+menu-preview = Vorschau
 menu-heading-one-deeper = eine tiefer
 menu-heading-one-higher = eine höher
 menu-bold = Fett

@@ -41,6 +41,8 @@ pub mod section;
 pub mod write;
 
 #[cfg(test)]
+mod callout_tests;
+#[cfg(test)]
 mod compare_tests;
 #[cfg(test)]
 mod golden;

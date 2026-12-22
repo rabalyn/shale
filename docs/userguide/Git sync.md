@@ -192,6 +192,10 @@ On Windows git is not confined yet.
 - If Shale is closed or crashes in the middle of a merge, the next sync undoes it, keeps what you
   wrote since as conflict copies and goes on. Git's own text with markers from that merge is kept
   in the `.git` folder (`shale-recovered`), never among your notes.
+- If git cannot write every file of what it takes in (a full disk, a file another program holds, a folder you may not write), Shale
+  puts the files back as they were and commits and pushes nothing. When a file cannot be put back either, the sync names it and
+  pauses, and nothing is committed until a later sync could put it back. With sync switched off, the file history puts the files back
+  itself before it keeps the next version.
 - Two notes whose names differ only in upper and lower case (`Note.md` and `note.md`), or in the form of an accent, are two
   notes on Linux but one file on Windows and macOS. A computer that cannot hold both **stops the sync** and says, for example, that
   “this disk takes the names “Note.md” and “note.md” as one name, so only one of the two notes could be kept here”. Nothing on that
@@ -252,7 +256,9 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
 - **Downloading.** Media, PDFs and pictures from other computers arrive as pointers and are
   downloaded when you play or open them ("Not downloaded (12 MB) — Download" stands in place of a
   picture or PDF until then), or after every sync if you tick "Download Git LFS files after every sync"
-  (`sync.lfs_download`, see [[Settings reference]]).
+  (`sync.lfs_download`, see [[Settings reference]]). A file is either
+  downloaded whole or stays "not downloaded": when the disk is full or the download is damaged you
+  get the reason, and no part of a file is left behind to be synced.
 - **A file that is not downloaded is never used as if it were the picture.** The editor, the reading
   view and the preview say "Not downloaded" with a **Download** link, also for a PDF. The PDF,
   LaTeX, Word and site exports leave such a picture or PDF out and name it in their warnings (the

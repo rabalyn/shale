@@ -611,6 +611,10 @@ pub(crate) fn literal_exclude(rel: &Path) -> OsString {
     names::exclude_literal(rel)
 }
 
+/// The notes of a merge (or fast-forward) and of a rebase (or reset) of the sync that is going, in the git folder (SYNC-124, SYNC-200).
+pub(crate) const MERGE_NOTE: &str = "shale-merge.json";
+pub(crate) const REBASE_NOTE: &str = "shale-rebase.json";
+
 /// SYNC-005: never step into someone else's unfinished operation. The current branch's name.
 pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
     for (marker, what) in [("MERGE_HEAD", "a merge"), ("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"), ("CHERRY_PICK_HEAD", "a cherry-pick"), ("REVERT_HEAD", "a revert")] {
@@ -624,6 +628,12 @@ pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
     if let Ok(age) = std::fs::metadata(&lock).and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default()) {
         if age > Duration::from_secs(600) {
             return Err(format!("git's lock file {} is left over from a git program that ended; if no git program runs, delete it (sync paused)", lock.display()));
+        }
+    }
+    // SYNC-200: a pull, a rebase or a reset of the sync that did not finish is put right first: until then a file may be missing that a commit would record as deleted
+    for note in [MERGE_NOTE, REBASE_NOTE] {
+        if vault.join(git.ok(vault, args!["rev-parse", "--git-path", note])?.text()).exists() {
+            return Err("a pull of the sync did not finish; the next sync puts the files right first, nothing is committed until then (sync paused)".into());
         }
     }
     let head = git.run(vault, args!["symbolic-ref", "--quiet", "--short", "HEAD"])?;
@@ -802,10 +812,12 @@ pub mod ignore;
 pub mod incoming;
 pub mod install;
 pub mod install_ui;
+pub(crate) mod interrupted;
 pub mod known;
 pub mod lfs;
 pub mod managed;
 pub mod names;
+pub(crate) mod partial;
 pub mod purge;
 pub mod same_name;
 pub mod scan;
@@ -814,6 +826,8 @@ pub mod staged;
 pub mod status;
 pub mod taken_in;
 mod tree_lock;
+#[cfg(test)]
+pub(crate) use tree_lock::Reading;
 pub use tree_lock::{TreeGuard, TreeLock};
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).

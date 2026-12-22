@@ -269,7 +269,8 @@ impl ShaleApp {
         if n <= 1 || i >= n {
             return;
         }
-        self.flush_all();
+        // (the buffers of a closed pane stay and are saved by the autosave: nothing is dropped)
+        let _ = self.flush_all();
         self.undo.flush_all();
         let focused = self.panes.focused;
         let neighbour = if i > 0 { i - 1 } else { 1 };

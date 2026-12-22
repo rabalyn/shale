@@ -129,7 +129,8 @@ fn record_left_out(graphs: &mut Graphs, id: &GraphId, keys: Vec<String>, out: bo
 impl super::ShaleApp {
     /// The save key (Ctrl+S): every unsaved note, the settings file and the graph view of the open tab with its history (LINK-072), at once.
     pub(crate) fn save_everything(&mut self) {
-        self.flush_all();
+        // (a busy lock and a failed save are each told where they happen: the toast and the red mark, DATA-009)
+        let _ = self.flush_all();
         self.settings_file_flush(true);
         self.save_graph_view();
     }

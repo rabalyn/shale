@@ -849,8 +849,9 @@ fn imp_056_importing_two_items_shows_a_summary_with_open_buttons() {
     assert_eq!(s.title(), "Imported 2 notes");
     assert_eq!(s.notes.iter().map(|e| (e.name.as_str(), e.line.as_str())).collect::<Vec<_>>(), vec![("first drop", "from outside"), ("second", "")]);
     assert!(w.painted("Imported 2 notes") && w.painted("first drop") && w.painted("from outside") && w.painted("Open all in tabs"), "{:?}", w.hl.text);
-    // Open: that note in a tab, the window stays
-    let open = w.hl.find_label(&mut w.app, "Open");
+    // Open: that note in a tab, the window stays. Every row has an "Open": the first on the screen (the order of the nodes
+    // in the accessibility update is that of a hash map and changes with the widget ids)
+    let open = w.hl.find_label_topmost(&mut w.app, "Open");
     w.hl.click(&mut w.app, open.center(), PointerButton::Primary);
     assert_eq!(tab_names(&w), vec!["Welcome", "first drop"]);
     assert!(matches!(w.app.modal, Some(Modal::ImportSummary(_))), "still there");

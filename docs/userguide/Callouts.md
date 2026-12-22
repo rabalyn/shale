@@ -95,6 +95,8 @@ Each type has a colour and an icon of its own. A callout with no title shows the
 > [!quote]
 > Aliases: `cite`.
 
+Zammad tickets use four more words, `zammad-in`, `zammad-out`, `zammad-internal` and `zammad-system` ([[Zammad]]); they are drawn as info, success, warning and quote.
+
 `[!carousel]` is a type of its own, for a row of pictures with buttons to step through them (see [[Reading view]]); one with no picture line is a note.
 
 # Inserting a callout

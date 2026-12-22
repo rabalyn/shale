@@ -258,6 +258,7 @@ mod notes_vault_tests;
 mod notice_stack;
 mod notify;
 mod oauth_loopback;
+mod one_state;
 mod open_sources;
 #[cfg(test)]
 mod open_sources_tests;
@@ -421,6 +422,7 @@ mod vault;
 mod vault_cache;
 mod vault_check;
 mod vault_consent;
+mod vault_lock;
 mod vault_menu;
 #[cfg(test)]
 mod vault_menu_tests;

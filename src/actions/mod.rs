@@ -7,7 +7,6 @@ mod capture;
 mod export;
 mod export_tex;
 mod import;
-pub mod lock;
 pub mod mail;
 pub mod remote;
 pub(crate) mod sink;
@@ -130,7 +129,7 @@ pub struct Ctx<'a> {
 /// The vault lock, exclusive, held by a command (CLI-013). In the window it is the window's own lock converted, and goes
 /// back to shared when this ends.
 pub struct Exclusive {
-    lock: lock::VaultLock,
+    lock: crate::vault_lock::VaultLock,
     back_to_shared: bool,
     /// the vault, in the stored form of its path (`known_vaults::canonical`): the key of its lock on the files (SYNC-150)
     vault: PathBuf,
@@ -160,6 +159,19 @@ impl Drop for Exclusive {
 }
 
 impl Ctx<'_> {
+    /// The data folder when this process is the command's own, none when it runs in the window (DATA-040).
+    pub fn own_data_dir(&self) -> Option<std::path::PathBuf> {
+        self.window.is_none().then(|| self.env.data_dir.clone())
+    }
+
+    /// [`crate::one_state::read`] for a command: what it reads of the vault at `root` to send or write elsewhere is one state of it (DATA-040).
+    pub fn one_state<T>(&self, root: &std::path::Path, read: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+        let data_dir = self.own_data_dir();
+        let side = data_dir.as_deref().map_or(crate::one_state::Side::Window, crate::one_state::Side::Command);
+        let waiting = || (self.say)("Waiting for the files of the vault, which are busy");
+        crate::one_state::read(root, side, &|| self.cancel.is_cancelled(), &waiting, read).map_err(|e| if self.cancel.is_cancelled() { Failure::new(Exit::Interrupted, e.message) } else { e })
+    }
+
     /// The vault this command acts on (CLI-004); `source` is the path it reads, if it has one. It comes in the stored form of its
     /// path (`known_vaults::canonical`), as the window opens a vault: the lock on the vault's files is looked up and compared by it
     /// (SYNC-145). A path inside the vault that the command was given is brought to it with [`crate::cli::vault::rebased`].
@@ -197,13 +209,13 @@ impl Ctx<'_> {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-        let mut lock = lock::VaultLock::acquire(&self.env.data_dir, vault, false, None).map_err(lock_failed)?;
+        let mut lock = crate::vault_lock::VaultLock::acquire(&self.env.data_dir, vault, false, None).map_err(lock_failed)?;
         if lock.is_none() {
             if !self.global.wait {
                 return Err(busy());
             }
             (self.say)("the vault is in use; waiting for it");
-            lock = lock::VaultLock::acquire_until_cancelled(&self.env.data_dir, vault, false, &self.cancel).map_err(lock_failed)?;
+            lock = crate::vault_lock::VaultLock::acquire_until_cancelled(&self.env.data_dir, vault, false, &self.cancel).map_err(lock_failed)?;
         }
         lock.map(|lock| Exclusive { lock, back_to_shared: false, vault: crate::known_vaults::canonical(vault) }).ok_or_else(|| Failure::new(Exit::Interrupted, "interrupted while waiting for the vault"))
     }

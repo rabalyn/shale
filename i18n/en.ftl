@@ -1127,6 +1127,10 @@ new-note-kept-title = The note is not made yet
 new-note-kept-text = The vault's files are in use by a sync or a save, so “{ $name }” was not made. What you entered is kept: press Create again in a moment.
 new-note-kept-create = Create
 templates-tree-busy = Nothing was changed: the vault's files are in use by a sync or a save. Try again in a moment
+pull-pending = Nothing was sent or written: a pull of the sync did not finish, so some files of the vault may be missing. Sync once, then try again
+read-busy = Nothing was sent or written: the files of the vault are busy (a sync, a restore, a move or an import is changing them). Try again in a moment
+flush-busy = The open notes could not be saved, so nothing was done: the files of the vault are busy, try again in a moment
+flush-failed = “{ $name }” has changes that could not be saved, so nothing was done
 tex-tree-busy = The document was not made: the vault's files are in use by a sync or a save. Your choices are kept; press Create again in a moment
 tex-folder-gone = The document was not made: its folder was moved or renamed meanwhile. Close this window and start again in the folder
 formula-tree-busy = Nothing was written: the vault's files are in use by a sync or a save. Your formula is kept; press Insert again in a moment
@@ -1141,6 +1145,7 @@ paperless-token-not-removed = The Paperless token of { $server } is still in the
 # A version that only git's staging area held was kept (SYNC-153). "git add" and the rest of the command stay as they are.
 staged-kept = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it went on. To get a file back: git show { $ref }:FILE
 staged-kept-moved = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it moved the history. To get a file back: git --git-dir="{ $dir }" show { $ref }:FILE
+staged-kept-vault = In the vault { $vault }: { $message }
 
 # The right-click menu of the note editor (EDIT-321).
 menu-cut = Cut
@@ -1187,6 +1192,7 @@ menu-label = Label…
 menu-heading-normal = Normal text
 menu-heading-level = Heading { $level }
 menu-heading-section = this section
+menu-preview = Preview
 menu-heading-one-deeper = one deeper
 menu-heading-one-higher = one higher
 menu-bold = Bold

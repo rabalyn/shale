@@ -227,6 +227,10 @@ A file can be linked by more than one note (a picture, a PDF or a drawing that m
 - **Deleting it.** Moving a file that other notes link to to the trash first lists those notes; **Cancel** keeps the file. A file no note links to goes to the trash as before.
 - **Limit.** Shale can only ask about what it writes itself. If another program changes the file (an image editor, a sync tool), every note that links it simply shows the new version; Shale notices afterwards and cannot ask.
 
+# When some text is not saved yet
+
+Shale saves the open notes before it publishes the site, pushes to a sink, exports to Word, PDF or LaTeX, restores an older version of a note, sets up or moves Git LFS or the git repository, or runs such a command from the command line. When a note cannot be saved (the files of the vault are busy with a sync or a move, or the write fails), **none of these starts**: a message says so, your text stays in the editor and is saved later, and you run the action again. A sync and the move of the source folders wait while the files are busy. A single file that cannot be written does not stop them: the sync keeps your text and writes it to a conflict copy, the move leaves that note where it is.
+
 # When some text cannot be saved at all
 
 When a save fails, Shale puts the text into the recovery folder instead. On a full disk that can fail too. Then closing the window does not lose the text: **Shale holds the close** and asks, with the window in front, in a dialog called **Some text could not be saved**. It names every text (a note, a drawing, a text file, the settings file, a dialog that is open, a mail draft, a post you are writing, a comment, issue or pull request for a forge) and says why, for example "the disk is full". Nothing under the dialog can be clicked or typed into while it is open, and its buttons work with the mouse (Esc cancels, Enter tries again).

@@ -998,7 +998,7 @@ fn the_first_version_of_a_text_file_is_kept_with_the_tree_lock_held_whichever_wa
     edit_text_file(&mut t, "A.txt", "two\n");
     t.app.autosave();
     edit_text_file(&mut t, "B.txt", "two\n");
-    t.app.flush_all();
+    let _ = t.app.flush_all();
     edit_text_file(&mut t, "C.txt", "two\n");
     let abs = t.vault.join("C.txt");
     t.app.text_act(Path::new("C.txt"), &abs, crate::text_view::ui::Act::SaveUtf8);

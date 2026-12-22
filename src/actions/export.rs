@@ -17,10 +17,10 @@ use std::path::Path;
 /// `export site <out> [--dry-run] [--web-images]` (SITE-009, SITE-011, EDIT-186, CLI-036).
 pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = Args { vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
+    let args = Args { data_dir: ctx.own_data_dir(), vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &mut text, &mut sink)?;
+    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &ctx.cancel, &mut text, &mut sink)?;
     let data = json!({ "notes": counts.notes, "media": counts.media, "links": counts.links, "plainLinks": counts.plain, "out": args.out });
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
 }
@@ -28,10 +28,10 @@ pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
 /// `publish site [--take-over] [--confirm-target] [--personal-data-checked] [--dry-run]` (SITE-066, SEC-030, SITE-094, SITE-101).
 pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = PublishArgs { vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked"), dry_run: ctx.global.dry_run };
+    let args = PublishArgs { data_dir: ctx.own_data_dir(), vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked"), dry_run: ctx.global.dry_run };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &mut text, &mut sink).map_err(|e| match e {
+    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &ctx.cancel, &mut text, &mut sink).map_err(|e| match e {
         site::PublishError::Refused(m) => Failure::new(Exit::Refused, m),
         site::PublishError::Failed(m) => Failure::failed(m),
     })?;
@@ -127,30 +127,34 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if engine != Engine::Latex {
         crate::people::colour::export::use_root(&root).map_err(Failure::failed)?;
     }
-    let (kind, warnings) = if from.is_dir() {
-        if engine == Engine::Latex {
-            let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
-            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
-            ("folder", made.warnings)
-        } else {
-            ("folder", crate::pdf::book_export::export_folder_as(&root, &rel, &file, web_images, typst, slot, replace)?)
-        }
-    } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-        let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
-        if engine == Engine::Latex {
-            let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
-            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
-            ("note", made.warnings)
-        } else {
-            let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, engine: slot, ..ExportOptions::for_note() }, what: What::Note(text) };
-            let made = note_export::make(&work, &ctx.cancel)?;
-            crate::pdf::book_export::write_file_as(&work.root, &file, &made.bytes, replace)?;
-            ("note", made.warnings)
-        }
-    } else {
+    // the notes and their files are read as one state of the vault (DATA-040); the PDF is written after that is proven
+    let note = from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    if !from.is_dir() && !note {
         return Err(Failure::failed(format!("{} is not a folder or a note (.md)", from.display())));
-    };
+    }
+    let kind = if note { "note" } else { "folder" };
+    // (a folder through the LaTeX engine is no step of the folder export's flow)
+    let flow = (!note && engine != Engine::Latex).then(crate::pdf::book_export::folder_flow);
+    let (bytes, warnings) = ctx.one_state(&root, || {
+        if engine == Engine::Latex {
+            let text = if note { Some(read_note(&from)?) } else { None };
+            let made = export_tex::export(ctx, &root, &rel, text.as_deref(), web_images, template)?;
+            Ok((made.pdf, made.warnings))
+        } else if note {
+            let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let work = Work { root: root.clone(), rel: rel.clone(), name, opts: ExportOptions { web_images, typst, engine: slot.clone(), ..ExportOptions::for_note() }, what: What::Note(read_note(&from)?) };
+            let made = note_export::make(&work, &ctx.cancel)?;
+            Ok((made.bytes, made.warnings))
+        } else {
+            let made = crate::pdf::book_export::export_folder_made(&root, &rel, web_images, typst, slot.clone())?;
+            Ok((made.bytes, made.warnings))
+        }
+    })?;
+    if flow.is_some() {
+        crate::pdf::book_export::write_folder_file(&root, &file, &bytes, replace)?;
+    } else {
+        crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
+    }
     if ctx.cancel.is_cancelled() {
         return Err(Failure::new(Exit::Interrupted, "interrupted"));
     }
@@ -160,6 +164,11 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         Engine::Typst => "typst",
     };
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": kind, "engine": engine })) })
+}
+
+/// The text of the note at `from`.
+fn read_note(from: &Path) -> Result<String, Failure> {
+    crate::vault::read_note_file(from).map(|(text, _)| text).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))
 }
 
 /// `export docx <note> -o <file>` (CLI-031, DOCX-001, DOCX-002): the Word file of a note as the export dialog makes it, from the
@@ -181,17 +190,21 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
-    let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
-    let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
-    vault.set_libraries(&ctx.env.config.media_libraries);
-    // no window gives the colours of the people here (PPL-019)
-    crate::people::colour::export::use_vault(&vault);
-    let original = crate::docx_export::original_of(&vault, &rel, &text);
-    let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
-    let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
-    job.web_images = inv.flag("web-images");
-    (ctx.say)(&format!("writing {}", file.display()));
-    let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
+    // the note and its pictures are read as one state of the vault (DATA-040); the file is written after that is proven
+    let (bytes, job) = ctx.one_state(&root, || {
+        let text = read_note(&from)?;
+        let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+        vault.set_libraries(&ctx.env.config.media_libraries);
+        // no window gives the colours of the people here (PPL-019)
+        crate::people::colour::export::use_vault(&vault);
+        let original = crate::docx_export::original_of(&vault, &rel, &text);
+        let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
+        let mut job = crate::docx_export::Job::new(pandoc.clone(), &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
+        job.web_images = inv.flag("web-images");
+        (ctx.say)(&format!("writing {}", file.display()));
+        let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
+        Ok((bytes, job))
+    })?;
     crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
     let mut warnings = job.warnings.clone();
     warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
@@ -689,5 +702,46 @@ mod tests {
         let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], tex_at(&d, &bin));
         assert_eq!(code, 1);
         assert!(err.contains("no LaTeX template set"), "{err}");
+    }
+
+    // spec: DATA-040, CLI-021, CLI-031, CLI-037
+    #[test]
+    fn data_040_the_pdf_and_word_exports_of_the_command_line_read_again_after_a_holder() {
+        let d = vault("cli-export-one-state");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            // no pandoc: a file that cannot be run, so the Word export reads and then fails
+            std::fs::write(d.join("no-pandoc"), "").unwrap();
+            e.config.pandoc_path = d.join("no-pandoc").to_string_lossy().into_owned();
+            e
+        };
+        for (args, code) in [(["export", "pdf", "Sub/C.md", "--out", "../note.pdf"], 0), (["export", "pdf", "Sub", "--out", "../folder.pdf"], 0), (["export", "docx", "Sub/C.md", "--out", "../note.docx"], 1)] {
+            let reads = crate::one_state::holder_in_the_middle(&d.join("v"), "Sub/C.md");
+            let (got, _, err) = cli(&args, world());
+            assert_eq!((got, reads.load(std::sync::atomic::Ordering::SeqCst)), (code, 2), "{args:?} {err}");
+        }
+    }
+
+    // spec: DATA-040, SYNC-200
+    #[test]
+    fn data_040_an_export_of_the_command_line_is_refused_while_a_pull_is_not_finished() {
+        let d = vault("cli-export-pending-pull");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        std::fs::create_dir_all(d.join("v").join(".git")).unwrap();
+        let note = d.join("v").join(".git").join(crate::git::MERGE_NOTE);
+        std::fs::write(&note, "{}").unwrap();
+        let args = ["export", "pdf", "Sub/C.md", "--out", "../note.pdf"];
+        let (code, _, err) = cli(&args, world());
+        assert!(code != 0 && err.contains(&crate::i18n::tr("pull-pending")), "{code} {err}");
+        assert!(!d.join("note.pdf").exists(), "nothing was written");
+        std::fs::remove_file(note).unwrap();
+        let (code, _, err) = cli(&args, world());
+        assert_eq!(code, 0, "{err}");
+        assert!(d.join("note.pdf").exists());
     }
 }

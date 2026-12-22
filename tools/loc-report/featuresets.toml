@@ -23,7 +23,7 @@ features = ["drawing", "diagram_canvas", "media", "svg_safe"]
 [[set]]
 name = "Vault & files"
 features = [
-    "file_drag", "vault", "vault_cache", "vault_check", "vault_consent", "vault_menu", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
+    "file_drag", "vault", "vault_cache", "vault_check", "vault_consent", "vault_menu", "vault_lock", "one_state", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
     "known_vaults", "device_local", "data_usage", "recovery", "tree_kit", "tree_rows", "trash", "vault_watch", "templates",
 ]
 

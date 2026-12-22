@@ -92,12 +92,24 @@ impl DocxDialog {
 
     /// Run the export as a task of the registry (JOB-019); `notify` is called when it has ended (to
     /// repaint the window). False: a Word export already runs, and nothing starts.
-    pub fn start(&mut self, job: Job, notify: impl FnOnce() + Send + 'static) -> bool {
+    pub fn start(&mut self, job: Job, mark: crate::one_state::Mark, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(mut task) = self.busy.begin(DOCX_EXPORT, format!("Exporting “{}” to Word…", self.name)) else { return false };
         self.warnings = job.warnings.clone();
         self.web_warnings = job.web_warnings.clone();
         let cancel = task.cancellable().flag();
-        self.job = Some(Running(task.run(move || super::export(&job, &cancel), notify)));
+        let export = move || {
+            #[cfg(test)]
+            mark.reading(crate::git::Reading::Begins);
+            let made = super::export(&job, &cancel);
+            #[cfg(test)]
+            mark.reading(crate::git::Reading::Ends);
+            if mark.holds(&|| cancel.load(std::sync::atomic::Ordering::SeqCst), &|| {})? {
+                made
+            } else {
+                Err(crate::one_state::busy_words())
+            }
+        };
+        self.job = Some(Running(task.run(export, notify)));
         true
     }
 

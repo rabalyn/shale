@@ -364,6 +364,9 @@ impl ShaleApp {
         self.addons_move.question = None;
         // (a start that waited is replaced by this one, so the move never runs twice for one yes)
         self.addons_move.pending = if self.addons_move_start(asked) { None } else { Some(asked) };
+        if self.addons_move.pending.is_some() && self.unsaved_while_busy() {
+            self.toast(crate::i18n::tr("flush-busy"));
+        }
     }
 
     /// The question before the first move of the source folders: the yes is Move (saved before anything changes, ADDON-041); Not now, Esc and the close box
@@ -487,11 +490,16 @@ impl ShaleApp {
         if self.addons_move.running() || self.vault.is_none() || self.remote_changes_vault() {
             return false;
         }
+        if self.unsaved_while_busy() {
+            return false;
+        }
         let Some(inputs) = self.addons_inputs() else { return false };
         // (the key is taken before anything is written: a start that is refused changes nothing)
         let Some(mut task) = self.busy.begin(ADDONS_MOVE, "Moving the source folders into the addons folder…") else { return false };
-        // what is typed is saved first, and what could not be saved stays where it is
-        self.flush_all();
+        // what is typed is saved first; what could not be saved stays where it is (ADDON-023), and while the files are busy nothing starts (DATA-039)
+        if self.flush_all().is_err_and(|unsaved| unsaved.busy) {
+            return false;
+        }
         self.remember_open_files();
         let skip: HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();

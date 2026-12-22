@@ -9,7 +9,7 @@ use crate::client::{Article, Ticket};
 use crate::clock::{iso_seconds, Zone};
 use crate::people::ContactLinks;
 use serde_json::Value;
-use shale_source_protocol::{BodyKind, FileRequest, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody, TooBigFile, MAX_BLOCK_LINES, MAX_FILES, MAX_SECTION_TEXT};
+use shale_source_protocol::{BodyKind, FileRequest, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody, SectionCallout, TooBigFile, MAX_BLOCK_LINES, MAX_FILES, MAX_SECTION_TEXT};
 use std::collections::BTreeSet;
 
 /// The prefix of a Zammad tag in `tags` (ZAM-055).
@@ -235,8 +235,25 @@ fn body_text(body: &str) -> String {
     body[..end].to_string()
 }
 
+/// The callout of an article's kind (ZAM-134): internal first, then the sender.
+pub fn callout_of(a: &Article) -> SectionCallout {
+    let (word, title) = match a.sender.trim() {
+        _ if a.internal => ("zammad-internal", "Internal"),
+        "Customer" => ("zammad-in", "From the customer"),
+        "Agent" => ("zammad-out", "To the customer"),
+        _ => ("zammad-system", "System"),
+    };
+    SectionCallout { word: word.into(), title: title.into() }
+}
+
 fn section(a: &ArticleIn, zone: &Zone) -> LayoutSection {
-    LayoutSection { id: a.article.id.to_string(), heading: heading(&a.article, zone), block: block_lines(&a.article), body: SectionBody { kind: body_kind(&a.article.content_type), text: body_text(&a.article.body) } }
+    LayoutSection {
+        callout: Some(callout_of(&a.article)),
+        id: a.article.id.to_string(),
+        heading: heading(&a.article, zone),
+        block: block_lines(&a.article),
+        body: SectionBody { kind: body_kind(&a.article.content_type), text: body_text(&a.article.body) },
+    }
 }
 
 // ---------------------------------------------------------------- the keys

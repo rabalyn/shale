@@ -711,26 +711,37 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     tracing::info_span!("flow.book_export.write_pdf", peer = "pdf").in_scope(|| finish_from(w.doc, opts, usize::from(opts.title), warnings))
 }
 
-/// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
-/// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
-/// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
-/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
+/// [`export_folder_made`] and its file written, as the command line does it.
 #[cfg(test)]
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
-    export_folder_as(root, dir, file, web_images, typst, engine, true)
+    let _flow = folder_flow();
+    let made = export_folder_made(root, dir, web_images, typst, engine)?;
+    write_folder_file(root, file, &made.bytes, true)?;
+    Ok(made.warnings)
 }
 
-/// [`export_folder`] with `replace` saying whether a file that is there may be replaced; without it the write itself refuses (DATA-016, CLI-042).
-pub fn export_folder_as(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>, replace: bool) -> Result<Vec<String>, String> {
-    let _flow = tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered();
+/// The flow of a folder export (DEV-029): the caller of [`export_folder_made`] holds it until the file is written, so the write is a step of it.
+pub fn folder_flow() -> tracing::span::EnteredSpan {
+    tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered()
+}
+
+/// The file of a folder export, written ([`write_file_as`]) under the step of the flow that says so (DEV-029).
+pub fn write_folder_file(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file_as(root, file, bytes, replace))
+}
+
+/// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
+/// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
+/// page); the warnings about fonts and about web images that could not be had are with it. `web_images` is `--web-images`: the
+/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
+/// Nothing is written: the caller does that once what was read is proven (DATA-040).
+pub fn export_folder_made(root: &Path, dir: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Made, String> {
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
     let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let opts = ExportOptions { web_images, typst, engine, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
-    let made = export_book_made(&vault, dir, &opts, None)?;
-    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file_as(root, file, &made.bytes, replace))?;
-    Ok(made.warnings)
+    export_book_made(&vault, dir, &opts, None)
 }
 
 /// The text of the top folder note of the folder `dir` (BOOK-002): empty when there is none or the folder is no book. The command line

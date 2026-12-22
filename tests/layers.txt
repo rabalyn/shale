@@ -114,12 +114,12 @@ insert_assist shared
 instance base
 job_failure base
 jobs base
+kept_file base
 key_badges shared
 key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
-kept_file base
 known_vaults shared
 latex_engine shell
 layout shell
@@ -154,11 +154,12 @@ note_types shared
 notice_stack shared
 notify feature
 oauth_loopback base
+one_state shared
 open_sources shell
 opener base
-own base
 outline_follow shared
 overlay shared
+own base
 palette shared
 pandoc_limit base
 panel_settle shared
@@ -246,6 +247,7 @@ vault shared
 vault_cache shared
 vault_check feature
 vault_consent base
+vault_lock shared
 vault_menu shell
 vault_path base
 vault_state shared

@@ -1580,6 +1580,84 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8])
     Ok(())
 }
 
+/// Put what `fill` writes in the place of the file at `path`, **only while that file still holds exactly `expected`**: a temporary file
+/// next to it, flushed, then exchanged with it like in [`replace_if_unchanged_in`], so `path` never holds a half and a version that
+/// another program saves just before the exchange is put back. Where the file system cannot exchange, the file is read again just before
+/// the one rename. The new text is streamed by `fill` and never held in memory. `false`: the file is gone or holds something else, and
+/// nothing was changed. The permissions are those of the old file; a link below `root`, and a read-only file, are refused. An error
+/// names the file where another version was kept, in the rare case that it could not be put back.
+pub fn replace_unchanged_with(root: &Path, path: &Path, expected: &[u8], fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<bool> {
+    ensure_no_links(root, path)?;
+    let Ok(meta) = fs::metadata(path) else { return Ok(false) };
+    refuse_read_only(path, Some(&meta.permissions()))?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let exchange = folder_exchanges(dir);
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, Some(&meta.permissions()), Some(path), true, None, fill)?;
+    if !matches!(fs::read(path), Ok(now) if now == expected) {
+        return Ok(false);
+    }
+    let ours = digest(&tmp).map_err(|e| named(path, e))?;
+    let is_ours = |p: &Path| digest(p).is_ok_and(|d| d == ours);
+    let how = (Gone::Refuse, Perms::Normal);
+    // (`Gone::Refuse`: the new text is never made again from memory, so none is passed)
+    let done = if exchange { replace_by_exchange(path, expected, (&[], &is_ours), &tmp, guard, how) } else { replace_without_exchange(path, expected, &[], &tmp, &mut guard, how) };
+    let kept = match done {
+        Ok(Replaced::Done) => return Ok(true),
+        Ok(Replaced::Changed { kept: None }) => return Ok(false),
+        Ok(Replaced::Changed { kept: Some(p) }) | Ok(Replaced::Swapped { theirs: p }) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    Err(named(path, io::Error::other(format!("it was saved by another program meanwhile; that version is kept as {}", kept.display()))))
+}
+
+/// The length and a hash of what the file at `path` holds, read in pieces: enough to tell our own new file from one that another program saved.
+fn digest(path: &Path) -> io::Result<(u64, u64)> {
+    use std::hash::Hasher;
+    let mut file = File::open(path)?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut piece = vec![0; 1 << 16];
+    let mut length = 0;
+    loop {
+        // a piece is filled to its end, so that equal contents are hashed in equal pieces
+        let mut filled = 0;
+        while filled < piece.len() {
+            match file.read(&mut piece[filled..])? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        hash.write(&piece[..filled]);
+        length += filled as u64;
+        if filled < piece.len() {
+            return Ok((length, hash.finish()));
+        }
+    }
+}
+
+/// Remove the file at `path` in the vault `root` **only if it holds `expected`** (the caller read it and decided it may go): it is first
+/// renamed aside, what was put aside is compared, and only then removed, so a version that another program saves after the caller's look is
+/// never removed. `false`: it held something else and is back (or was gone already). A link below `root` is refused.
+pub fn remove_if_unchanged_in(root: &Path, path: &Path, expected: &[u8]) -> io::Result<bool> {
+    ensure_no_links(root, path)?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let aside = swap_name(path).map_err(|e| named(path, e))?;
+    match rename_noreplace(path, &aside) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(named(path, e)),
+    }
+    let came_out = fs::read(&aside);
+    if matches!(&came_out, Ok(now) if now == expected) {
+        fs::remove_file(&aside).map_err(|e| named(path, e))?;
+        sync_dir(dir);
+        return Ok(true);
+    }
+    // not ours to remove: back where it was, over nothing (a file saved at the name meanwhile stays, and this one is kept beside it)
+    rename_noreplace(&aside, path).map_err(|e| named(path, io::Error::new(e.kind(), format!("{e}; the file that was there is kept as {}", aside.display()))))?;
+    came_out.map(|_| false).map_err(|e| named(path, e))
+}
+
 /// The start of the name of a file that an exchange (`replace_if_unchanged_in`) put aside: it holds the new text before the exchange and
 /// the file that was replaced after it. The sweep of old temporary files (`.shale-tmp-`) never touches such a file: after a crash it may
 /// hold the only copy of what another program wrote (#1398).
@@ -1714,11 +1792,15 @@ fn replace_checked(root: Option<&Path>, path: &Path, expected: Option<&[u8]>, by
         // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
         return replace_without_exchange(path, want, bytes, &tmp, &mut guard, (gone, perms));
     }
-    replace_by_exchange(path, want, bytes, &tmp, guard, (gone, perms))
+    replace_by_exchange(path, want, (bytes, &|p: &Path| fs::read(p).is_ok_and(|b| b == bytes)), &tmp, guard, (gone, perms))
 }
 
-/// The exchange way of [`replace_checked`]: the new file `tmp` (held by `guard`) gets its swap name and is exchanged with `path`.
-fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut guard: TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
+/// Whether the file at a path is the new one of this save.
+type IsOurs<'a> = &'a dyn Fn(&Path) -> bool;
+
+/// The exchange way of [`replace_checked`]: the new file `tmp` (held by `guard`) gets its swap name and is exchanged with `path`. `bytes` is its
+/// text for the ways that may write it again, `is_ours` says whether a file that comes out of an exchange is that new file.
+fn replace_by_exchange(path: &Path, want: &[u8], (bytes, is_ours): (&[u8], IsOurs), tmp: &Path, mut guard: TempGuard, (gone, perms): (Gone, Perms)) -> io::Result<Replaced> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let swap = swap_name(path).map_err(|e| named(path, e))?;
     rename_noreplace(tmp, &swap).map_err(|e| named(path, e))?;
@@ -1751,11 +1833,11 @@ fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut g
                     cleanup_remove(&old_at);
                     Ok(Replaced::Done)
                 }
-                Ok(_) => put_back(path, bytes, &old_at),
+                Ok(_) => put_back(path, is_ours, &old_at),
                 // it cannot be looked at: undo the exchange when possible, else both files stay where they are, and the error says where the other version is
                 Err(e) => match exchange_files(&old_at, path) {
                     // theirs is back at the path; what came out is removed only when it is ours (a third program may have saved in that moment: then it is kept)
-                    Some(Ok(ours_at)) if fs::read(&ours_at).is_ok_and(|b| b == bytes) => {
+                    Some(Ok(ours_at)) if is_ours(&ours_at) => {
                         cleanup_remove(&ours_at);
                         Err(named(path, e))
                     }
@@ -1768,16 +1850,14 @@ fn replace_by_exchange(path: &Path, want: &[u8], bytes: &[u8], tmp: &Path, mut g
 }
 
 /// The exchange found another program's version at `path` (now at `theirs_at`, ours at `path`): exchange again, so that theirs is back at `path`.
-fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced> {
+fn put_back(path: &Path, is_ours: IsOurs, theirs_at: &Path) -> io::Result<Replaced> {
     match exchange_files(theirs_at, path) {
-        Some(Ok(ours_at)) => match fs::read(&ours_at) {
-            Ok(b) if b == bytes => {
-                cleanup_remove(&ours_at);
-                Ok(Replaced::Changed { kept: None })
-            }
-            // a third program wrote in the same moment: what came out is not ours, and is kept
-            _ => Ok(Replaced::Changed { kept: Some(ours_at) }),
-        },
+        Some(Ok(ours_at)) if is_ours(&ours_at) => {
+            cleanup_remove(&ours_at);
+            Ok(Replaced::Changed { kept: None })
+        }
+        // a third program wrote in the same moment: what came out is not ours, and is kept
+        Some(Ok(ours_at)) => Ok(Replaced::Changed { kept: Some(ours_at) }),
         // the first exchange cannot be undone: ours is at the path, theirs is kept
         _ => Ok(Replaced::Swapped { theirs: theirs_at.to_path_buf() }),
     }
