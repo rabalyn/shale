@@ -189,7 +189,10 @@ impl Before {
             return Ok(());
         }
         let abs = crate::vault::write_path(vault, &abs).map_err(|e| e.to_string())?;
-        std::fs::remove_file(&abs).map_err(|e| e.to_string())?;
+        // (put aside and compared before it goes: a program may have saved the file since the look above)
+        if !crate::fsutil::remove_if_unchanged_in(vault, &abs, &now).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
         let mut folder = rel.parent();
         while let Some(f) = folder.filter(|f| !f.as_os_str().is_empty()) {
             if std::fs::remove_dir(vault.join(f)).is_err() {
