@@ -116,7 +116,7 @@ impl ShaleApp {
             form.dialog.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
             return;
         };
-        self.flush_dirty();
+        self.flush_dirty(&tree);
         let ctx = ui.ctx().clone();
         match form.dialog.start(root, &self.busy, crate::importers::start::System::real, move || ctx.request_repaint()) {
             Ok(()) => form.tree = Some(tree),

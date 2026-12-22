@@ -55,7 +55,7 @@ impl T {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(f.dir.clone()), view: None, keys: None }, false);
         app.sync.git = hermetic(false);
-        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base())) {
+        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base()).unwrap()) {
             publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
         }
         app.open_settings(SettingsTab::Publishing);
@@ -97,6 +97,22 @@ impl T {
 }
 
 const ON: &str = "\"enabled\": true, \"all_notes\": true, \"url\": \"REMOTE\", \"branch\": \"site\"";
+
+// spec: SYNC-165, SEC-030
+#[test]
+fn sync_165_publishing_says_that_the_files_are_busy_and_starts_nothing_without_the_vaults_id() {
+    let mut t = T::build("id-busy", ON, &[("A.md", "a note\n")], false);
+    let id = t.f.dir.join(crate::git::history::ID_FILE);
+    let _ = std::fs::remove_file(&id);
+    // the save before a publish gives up at once: a test never waits out the time limit (DEV-130)
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.toasts.clear();
+    t.app.start_publish(false);
+    assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && !id.exists());
+    assert!(t.app.toasts.iter().any(|(m, _)| m == crate::git::history::ID_BUSY), "{:?}", t.app.toasts);
+    drop(lock);
+}
 
 // spec: SITE-051, SITE-071, CFG-020
 #[test]

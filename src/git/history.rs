@@ -29,6 +29,7 @@
 //! `--git-dir=<it> --work-tree=<vault>`.
 
 use super::{ensure_idle, names, Git, Options, Out, TreeLock};
+use crate::git::TreeGuard;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -290,14 +291,47 @@ pub fn vault_id(vault: &Path) -> Option<String> {
     (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_ascii_lowercase())
 }
 
-/// The ID of the vault; a vault without one gets one (written to [`ID_FILE`]).
+/// The ID of the vault; a vault without one gets one (written to [`ID_FILE`]). The file is
+/// written under the vault's lock, taken here: a caller that holds it already uses
+/// [`ensure_vault_id_held`] (the lock is not re-entrant).
 pub fn ensure_vault_id(vault: &Path) -> Result<String, String> {
+    match vault_id(vault) {
+        Some(i) => Ok(i),
+        None => ensure_vault_id_held(&id_guard(vault)?, vault),
+    }
+}
+
+/// [`ensure_vault_id`] for a caller that holds the vault's lock.
+pub fn ensure_vault_id_held(tree: &TreeGuard, vault: &Path) -> Result<String, String> {
     if let Some(i) = vault_id(vault) {
         return Ok(i);
     }
     let i = new_id();
-    write_id(vault, &i)?;
+    write_id(tree, vault, &i)?;
     Ok(i)
+}
+
+/// How long the writing of a vault's ID waits for the vault's lock.
+const ID_WAIT: Duration = Duration::from_secs(2);
+
+/// What the writing of a vault's ID says while another holder has the vault's lock.
+pub(crate) const ID_BUSY: &str = "the vault's ID could not be written: the files of the vault are busy, try again in a moment";
+
+fn id_guard(vault: &Path) -> Result<TreeGuard, String> {
+    TreeLock::for_vault(vault).hold_for(ID_WAIT).ok_or_else(|| ID_BUSY.to_string())
+}
+
+/// [`id_guard`] for the window's thread: tried once, never waited for (PERF-027).
+fn try_id_guard(vault: &Path) -> Result<TreeGuard, String> {
+    TreeLock::for_vault(vault).try_hold().ok_or_else(|| ID_BUSY.to_string())
+}
+
+/// [`ensure_vault_id`] for the window's thread: it does not wait, and says [`ID_BUSY`] when the ID would have to be written while the lock is held.
+pub fn try_ensure_vault_id(vault: &Path) -> Result<String, String> {
+    match vault_id(vault) {
+        Some(i) => Ok(i),
+        None => ensure_vault_id_held(&try_id_guard(vault)?, vault),
+    }
 }
 
 fn new_id() -> String {
@@ -320,16 +354,46 @@ pub fn locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, Stri
     Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(local_git_dir(vault, history_root)?) })
 }
 
+/// [`locate`] for the window's thread: it does not wait, and says [`ID_BUSY`] when the ID would have to be written while the lock is held.
+pub fn try_locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
+    if super::uses_repo(vault) {
+        return Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None });
+    }
+    Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(try_local_git_dir(vault, history_root)?) })
+}
+
+/// [`locate`] for a caller that holds the vault's lock.
+pub fn locate_held(tree: &TreeGuard, git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
+    if super::uses_repo(vault) {
+        return Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None });
+    }
+    Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(local_git_dir_held(tree, vault, history_root)?) })
+}
+
 /// The git directory a vault without `.git` has: `<history_root>/<vault id>` (SYNC-031). A vault
 /// without an ID gets one (written to [`ID_FILE`]), and so does a copy of a vault whose original
 /// still exists with the same ID. The wizard's move of a repository out of the vault (SYNC-063)
 /// uses it too.
 pub fn local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, String> {
+    local_git_dir_with(vault, history_root, |id| write_id(&id_guard(vault)?, vault, id))
+}
+
+/// [`local_git_dir`] for the window's thread: it does not wait (see [`try_locate`]).
+pub fn try_local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, String> {
+    local_git_dir_with(vault, history_root, |id| write_id(&try_id_guard(vault)?, vault, id))
+}
+
+/// [`local_git_dir`] for a caller that holds the vault's lock.
+pub fn local_git_dir_held(tree: &TreeGuard, vault: &Path, history_root: &Path) -> Result<PathBuf, String> {
+    local_git_dir_with(vault, history_root, |id| write_id(tree, vault, id))
+}
+
+fn local_git_dir_with(vault: &Path, history_root: &Path, write: impl Fn(&str) -> Result<(), String>) -> Result<PathBuf, String> {
     let mut id = match vault_id(vault) {
         Some(i) => i,
         None => {
             let i = new_id();
-            write_id(vault, &i)?;
+            write(&i)?;
             i
         }
     };
@@ -337,12 +401,13 @@ pub fn local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, Strin
     let owner = |id: &str| crate::fsutil::read_to_string(history_root.join(id).join(WORKTREE_FILE)).ok().map(|s| PathBuf::from(s.trim()));
     if owner(&id).is_some_and(|o| !same_folder(&o, vault) && o.is_dir() && vault_id(&o).as_deref() == Some(id.as_str())) {
         id = new_id();
-        write_id(vault, &id)?;
+        write(&id)?;
     }
     Ok(history_root.join(id))
 }
 
-fn write_id(vault: &Path, id: &str) -> Result<(), String> {
+fn write_id(tree: &TreeGuard, vault: &Path, id: &str) -> Result<(), String> {
+    tree.covers(vault).map_err(|e| format!("could not write {}: {e}", vault.join(ID_FILE).display()))?;
     // `.shale` as a link would send the write out of the vault (SEC-047)
     let p = crate::vault::write_path(vault, &vault.join(ID_FILE)).map_err(|e| format!("could not write {}: {e}", vault.join(ID_FILE).display()))?;
     if let Some(d) = p.parent() {
@@ -540,13 +605,13 @@ fn busy(e: String) -> Result<Outcome, String> {
 /// lock for the time it runs and gives up after `wait` (then [`Outcome::Busy`]). A local-only
 /// repository is made first ([`ensure`]), with one [`Reason::Initial`] snapshot of the vault.
 pub fn snapshot(repo: &Repo, opts: &Options, req: &Request, tree: &TreeLock, wait: Duration) -> Result<Outcome, String> {
-    let Some(_tree) = tree.hold_for(wait) else { return Ok(Outcome::Busy("the vault's files are in use".into())) };
-    snapshot_held(repo, opts, req)
+    let Some(held) = tree.hold_for(wait) else { return Ok(Outcome::Busy("the vault's files are in use".into())) };
+    snapshot_held(&held, repo, opts, req)
 }
 
 /// Like [`snapshot`], for a caller that holds the tree lock already (the window while it moves a
 /// note to the trash).
-pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
+pub fn snapshot_held(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
     let _flow = tracing::info_span!("flow.history_snapshot", peer = "git").entered();
     let made = ensure(repo)?;
     if repo.git_dir.is_none() {
@@ -560,17 +625,17 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
     if made && req.reason != Reason::Initial {
         // the first snapshot of a new history is the vault as it is (SYNC-044), then this one
         let first = Request::new(Reason::Initial, vec![]);
-        if let Outcome::Busy(why) = commit(repo, opts, &first)? {
+        if let Outcome::Busy(why) = commit(tree, repo, opts, &first)? {
             return Ok(Outcome::Busy(why));
         }
     }
-    commit(repo, opts, req)
+    commit(tree, repo, opts, req)
 }
 
-fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
+fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
     // the whole tree is taken: a note under a hidden name of an interrupted rename would be left out and look deleted (DATA-021)
     if req.reason == Reason::Initial && repo.git_dir.is_none() {
-        if let Err(e) = super::settle_hidden_names_held(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
+        if let Err(e) = super::settle_hidden_names(tree, &repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
             return Ok(Outcome::Busy(e));
         }
     }
@@ -593,7 +658,7 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
         // SYNC-153: what only the person's staging area holds, of the paths that are taken now
         let mut groups: Vec<&[OsString]> = plan.globs.iter().map(Vec::as_slice).collect();
         groups.push(&plan.literal);
-        super::staged::keep(&repo.git, &repo.vault, &groups)?;
+        super::staged::keep(tree, &repo.git, &repo.vault, &groups)?;
     }
     if !plan.literal.is_empty() {
         let mut a = osv!["add", "-A", "--"].to_vec();

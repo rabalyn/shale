@@ -443,7 +443,7 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
 /// A crash while git wrote the files of a merge, before it was a merge: a file with git's conflict markers that `HEAD`'s version does not
 /// have goes to the git folder (`shelve`, reported) and is restored from `HEAD`; nothing else is touched (SYNC-124). The caller holds the tree lock.
 /// The file is replaced only while it still holds the text that was shelved (#1432, [`restore_marked`]).
-pub fn restore_marker_files(git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
+pub fn restore_marker_files(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
     let mut saved = Saved::default();
     for rel in names::paths(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout)? {
         if matches!(std::fs::symlink_metadata(vault.join(&rel)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
@@ -454,7 +454,7 @@ pub fn restore_marker_files(git: &Git, vault: &Path, stamp: &str) -> Result<Save
         if !has_markers(&now) || has_markers(&head) {
             continue;
         }
-        restore_marked(git, vault, stamp, &rel, now, &head, &mut saved)?;
+        restore_marked(tree, git, vault, stamp, &rel, (now, &head), &mut saved)?;
     }
     Ok(saved)
 }
@@ -463,10 +463,10 @@ pub fn restore_marker_files(git: &Git, vault: &Path, stamp: &str) -> Result<Save
 /// Another program or the person may save it in between (#1432): then the file is read again; a text without markers is the person's resolution and is left
 /// alone, a file that was deleted stays deleted, a text with markers is shelved too and the replace is tried again, at most `NOTE_TRIES` times in all, then it is an
 /// error (the caller does not end the note of the merge, so the next sync tries again). A third version that the replace kept is a conflict copy in `saved`.
-fn restore_marked(git: &Git, vault: &Path, stamp: &str, rel: &Path, mut now: Vec<u8>, head: &[u8], saved: &mut Saved) -> Result<(), String> {
+fn restore_marked(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str, rel: &Path, (mut now, head): (Vec<u8>, &[u8]), saved: &mut Saved) -> Result<(), String> {
     for _ in 0..crate::vault::NOTE_TRIES {
         saved.shelved.push(shelve(git, vault, stamp, rel, &now)?);
-        match crate::vault::replace_file_bytes(vault, rel, &now, head) {
+        match crate::vault::replace_file_bytes(tree, vault, rel, &now, head) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(()),
             Ok(crate::vault::BytesWrite::Changed { copy }) => saved.copies.extend(copy.map(|c| (rel.to_path_buf(), c))),
             // deleted meanwhile: it stays deleted

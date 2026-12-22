@@ -1,16 +1,17 @@
 """The forge list in the window of an account point (#1448, C6, DEV-215): where to click, and how to scroll until the list has no more pages.
 
-The tab `{"view": "forge"}` is restored from the vault's state file (a ForgeRef is not saved, src/vault_state.rs `SavedTab` has no forge field), so the list of one repository is
-opened by a click on the "Issues" row of the repository in the Forges section of the right sidebar (src/forge/sidebar.rs `repo`, the label is `ItemKind::Issue.title()`; the settings of the run
-place the section there, `accounts.FORGE_SIDEBAR`). Where that row
-is drawn is not guessed: an *unsampled* start of Shale in script mode (`shale --screenshot P --vault /vault --size WxH --keys 'waitfor:@Issues|dump'`, src/script.rs, src/app.rs
-`dump_texts`) prints every drawn label with its centre, `script: "Issues" at X,Y` (window points), to the container's stderr; the first such line is the first followed repository of
-the first account (the settings name the repositories of the seeding in order, so every repository of the account is followed). The sampled start then clicks there with the
-real pointer (xrig `C x y`, window coordinates). What the two starts have in common and what script mode switches off is in docs/perf/README.md ("The forge click").
+The list of one repository is opened in the forge view (the main panel, FRG-296) by three clicks: the Forges icon of the ribbon (a run of one kind starts on the restored tab of the view,
+a joint run starts on another tab; the click serves both), the row of the first favourite in the tree (it opens to its lists), and that repository's "Issues" row. Where these are drawn is not
+guessed: an *unsampled* start of Shale in script mode (`shale --screenshot P --vault /vault --size WxH --keys '...|waitfor:@Issues|dump'`, src/script.rs, src/app.rs `dump_texts`) clicks the
+first two itself and prints every drawn label with its centre, `script: "Issues" at X,Y` (window points), to the container's stderr. The favourites are the repositories of the settings (all of
+the seeding, so `accounts.plan` names the first). What Shale remembers of the opened rows (`tree_folds` of the vault's state file) is forgotten before that start, else a restart would find the
+repository open and its click would close it. The sampled start then clicks the three places with the real pointer (xrig `C x y`, window coordinates). What the two starts have in common and
+what script mode switches off is in docs/perf/README.md ("The forge click").
 
 The scroll: one round of wheel clicks at the list per poll (30 items a page, `VIEW_PAGE`, src/forge/list.rs asks the next page when the end of the list is in view); the scrolling ends
 when no new page was asked for `forge_stall_rounds` rounds, or after `forge_rounds` rounds. What is asked is read from the server's log (`syncwatch.log_seen`).
 """
+import json
 import os
 import re
 import struct
@@ -27,19 +28,41 @@ def window_size(text):
     return int(w), int(h)
 
 
-def issues_place(log_text, size):
-    """The place (x, y) of the first drawn label "Issues" in the dump of a script run, which must lie in the right half of the window (the right sidebar, where the settings of the run
-    place the Forges section). `ValueError` with the reason when there is none (the account is not shown, the Forges section is not visible) or it is not in the sidebar."""
+RIBBON = "Forges: browse"  # the start of the tooltip of the ribbon's Forges icon, which is what a script reads of it
+
+
+def places(log_text, size, repo):
+    """The three places (x, y) of the click in the dump of a script run: the Forges icon of the ribbon, the row of the favourite `repo` and its "Issues" row. The last two must lie in the
+    left half of the window (the tree of the view). `ValueError` with the reason when one is not drawn (the view is not open, the account is not shown, the repository is not open) or is
+    not in the tree."""
     rows = [(t, int(x), int(y)) for t, x, y in DUMP_RE.findall(log_text)]
-    issues = [(x, y) for t, x, y in rows if t == "Issues"]
-    if not issues:
-        raise ValueError(f"the dump of the window lists no label \"Issues\" ({len(rows)} labels drawn): the Forges section does not show a followed repository")
     w, h = size
-    right = [(x, y) for x, y in issues if w // 2 <= x < w and 0 <= y < h]
-    if not right:
-        raise ValueError(f"the label \"Issues\" is drawn at {issues[0][0]},{issues[0][1]} only, which is not in the sidebar (the right half) of a {w}x{h} window")
-    x, y = right[0]
-    return x, y
+
+    def first(what, found, right_edge):
+        if not found:
+            raise ValueError(f"the dump of the window lists no {what} ({len(rows)} labels drawn)")
+        inside = [(x, y) for x, y in found if 0 <= x < right_edge and 0 <= y < h]
+        if not inside:
+            raise ValueError(f"the {what} is drawn at {found[0][0]},{found[0][1]} only, which is not where it belongs in a {w}x{h} window")
+        return inside[0]
+
+    ribbon = first("Forges icon of the ribbon", [(x, y) for t, x, y in rows if t.startswith(RIBBON)], w // 2)
+    name = first(f"row of the repository {repo}", [(x, y) for t, x, y in rows if t == repo], w // 2)
+    issues = first('label "Issues" in the tree', [(x, y) for t, x, y in rows if t == "Issues"], w // 2)
+    return [ribbon, name, issues]
+
+
+def forget_folds(vault):
+    """Takes what the vault remembers of the opened rows of the trees out of its state file, so that both starts see the tree as a new window draws it."""
+    path = os.path.join(vault, ".shale", "state.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return
+    if state.pop("tree_folds", None) is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
 
 
 def png_size(path):
@@ -54,18 +77,20 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def locate_args(a):
+def locate_args(a, repo):
     """The arguments of the unsampled start: a picture (the size of the picture proves the pixel ratio 1), the vault, the window size of a normal start, the script."""
-    keys = f"timeout:{a['locate_timeout_s']}|waitfor:@Issues|dump"
+    keys = f"timeout:{a['locate_timeout_s']}|waitfor:@{RIBBON}|click:@{RIBBON}|waitfor:@{repo}|click:@{repo}|waitfor:@Issues|dump"
     return ["--screenshot", "/out/locate.png", "--vault", "/vault", "--size", a["window"], "--keys", keys]
 
 
 def locate(env, first, launch, options_extra):
-    """The click place of the first Issues row: an unsampled start in the fence and profile of the run (`launch(env, first, args, sampled=False)`), its log and picture read, the
+    """The click places of the list (`places`): an unsampled start in the fence and profile of the run (`launch(env, first, args, sampled=False)`), its log and picture read, the
     container taken away. The profile is left as a start leaves it (the settings file may be written as in any start, the forge cache is in memory only: nothing that is measured
-    is fetched into it). Returns (x, y); raises RuntimeError with the reason."""
+    is fetched into it). Returns the three places; raises RuntimeError with the reason."""
     a = env.acct
-    launch(env, first, locate_args(a), sampled=False, extra=options_extra)
+    repo = env.plan["repo"]
+    forget_folds(env.vault)
+    launch(env, first, locate_args(a, repo), sampled=False, extra=options_extra)
     log = env.fence.log_path
     end = time.monotonic() + a["locate_timeout_s"] + 60
     while env.fence.proc.poll() is None and time.monotonic() < end:
@@ -81,7 +106,7 @@ def locate(env, first, launch, options_extra):
         raise RuntimeError(f"the picture of the start that finds the Issues row is {got}, not {size}: the pixel ratio is not 1 or the window is not the size of a normal start, so its places are not the places of the sampled start")
     try:
         text = open(log, encoding="utf-8", errors="replace").read()
-        return issues_place(text, size)
+        return places(text, size, repo)
     except (OSError, ValueError) as e:
         raise RuntimeError(str(e)) from e
 
@@ -90,8 +115,8 @@ class ForgeScroll:
     """The wheel in the forge list: `round` is called once per poll of the first sync."""
 
     def __init__(self, env, place):
-        self.env, self.place, self.left, self.flat, self.best, self.finished = env, place, env.acct["forge_rounds"], 0, 0, False
-        env.win.xr([f"1000 C {place[0]} {place[1]}"], 1, wait=env.g["start_timeout_s"])
+        self.env, self.left, self.flat, self.best, self.finished = env, env.acct["forge_rounds"], 0, 0, False
+        env.win.xr([f"{1000 if i == 0 else 1500} C {x} {y}" for i, (x, y) in enumerate(place)], 1, wait=env.g["start_timeout_s"])
 
     def round(self, count, pages):
         a = self.env.acct

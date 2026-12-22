@@ -45,7 +45,7 @@ fn fixture(tag: &str) -> test_dir::TestDir {
 
 fn move_it(d: &Path) -> Result<PathBuf, String> {
     let mut v = Vault::open(d).unwrap();
-    shared::move_to_shared(&mut v, Path::new(FILE), addons(), (2026, 12))
+    shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12))
 }
 
 /// Every note of the fixture links `to` now, no link is red, and the old path is in no note.
@@ -114,7 +114,7 @@ fn addon_033_a_plain_link_gets_the_old_file_name_as_its_text_and_an_embed_keeps_
     put(&r, "a/plan.pdf", PDF);
     put(&r, PERSON, b"[[a/plan.pdf]]\n");
     let mut v = Vault::open(&r).unwrap();
-    v.rename(Path::new("a/plan.pdf"), Path::new("b/other.pdf"), true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("a/plan.pdf"), Path::new("b/other.pdf"), true).unwrap();
     assert_eq!(read(&r, PERSON), "[[b/other.pdf]]\n");
 }
 
@@ -125,13 +125,13 @@ fn addon_032_a_file_without_an_extension_is_named_by_its_hash_alone_and_one_in_s
     let file = "addons/Mail/data/2026/11/m-files/blob";
     put(&d, file, b"no extension");
     let mut v = Vault::open(&d).unwrap();
-    let to = shared::move_to_shared(&mut v, Path::new(file), addons(), (2026, 1)).unwrap();
+    let to = shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(file), addons(), (2026, 1)).unwrap();
     assert_eq!(to, addons().join("shared").join("data").join("2026").join("01").join(crate::digest::sha256_hex(b"no extension")), "the month has two digits");
-    assert_eq!(shared::move_to_shared(&mut v, &to, addons(), (2027, 5)).unwrap(), to, "a shared file is not moved again");
+    assert_eq!(shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, &to, addons(), (2027, 5)).unwrap(), to, "a shared file is not moved again");
     assert!(d.join(&to).is_file() && !d.join(file).exists());
     // a folder or a missing file is no file to move
-    assert!(shared::move_to_shared(&mut v, Path::new("addons/Mail"), addons(), (2026, 1)).is_err());
-    assert!(shared::move_to_shared(&mut v, Path::new("addons/Mail/nothing.pdf"), addons(), (2026, 1)).is_err());
+    assert!(shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new("addons/Mail"), addons(), (2026, 1)).is_err());
+    assert!(shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new("addons/Mail/nothing.pdf"), addons(), (2026, 1)).is_err());
     assert!(shared::is_shared(addons(), &to) && !shared::is_shared(addons(), Path::new("addons/Mail/x.pdf")));
 }
 
@@ -158,9 +158,9 @@ fn addon_022_a_crash_after_the_copy_or_after_the_rewrite_leaves_everything_and_a
     let d = fixture("addons-shared-crash-links");
     put(&d, &rel_to_string(&want), PDF);
     let mut v = Vault::open(&d).unwrap();
-    v.redirect_links(Path::new(FILE), &want).unwrap();
+    v.redirect_links(crate::git::TreeGuard::shared_test(), Path::new(FILE), &want).unwrap();
     assert!(d.join(FILE).exists() && !read(&d, PERSON).contains(FILE));
-    assert_eq!(shared::move_to_shared(&mut v, Path::new(FILE), addons(), (2026, 12)).unwrap(), want);
+    assert_eq!(shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12)).unwrap(), want);
     assert!(!d.join(FILE).exists());
     assert_all_linked_to(&d, &want);
 }
@@ -184,7 +184,7 @@ fn addon_033_a_note_changed_by_another_program_keeps_the_original_and_names_the_
     let mut v = Vault::open(&d).unwrap();
     // the note changes on disk after the index read it, as a sync client does
     put(&d, PERSON, format!("---\nfile: \"[[{FILE}]]\"\n---\n\nSee [[{FILE}|Bericht Q4.pdf]] and a new line\n").as_bytes());
-    let why = shared::move_to_shared(&mut v, Path::new(FILE), addons(), (2026, 12)).unwrap_err();
+    let why = shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12)).unwrap_err();
     assert!(why.contains(PERSON) && why.contains("stays"), "{why}");
     assert!(d.join(FILE).exists(), "nothing is lost");
     // a rerun with a fresh index finishes it

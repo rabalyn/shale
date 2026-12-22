@@ -94,13 +94,13 @@ pub fn own_print(v: &Vault, folders: &[String]) -> u64 {
 }
 
 /// The matching of every family of one add-on with the own books, on disk: what the task does.
-fn work(root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
+fn work(tree: &crate::git::TreeGuard, root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
     let own = engine::read_own(root, books);
     let mut report = Report::default();
     for f in families {
         match &f.folder {
             Err(why) => report.errors.push(why.clone()),
-            Ok(folder) => match engine::run(root, &own, &engine::family_notes(root, folder, &f.identity)) {
+            Ok(folder) => match engine::run(tree, root, &own, &engine::family_notes(root, folder, &f.identity)) {
                 Ok(n) => report.changed += n,
                 Err(why) => report.errors.push(why),
             },
@@ -211,8 +211,8 @@ impl Matching {
                 label,
                 move || {
                     // (the matching writes notes: it waits for a sync or a save to end and holds the lock while it works)
-                    let _tree = tree.hold();
-                    work(&root, &books, &families)
+                    let tree = tree.hold();
+                    work(&tree, &root, &books, &families)
                 },
                 move || w(),
             ) {

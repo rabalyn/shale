@@ -328,7 +328,7 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
         }
     })?;
     let answered = read(dir)?.iter().find(|r| r.anchor == q.anchor && r.note == key).map_or(now, |r| r.answered);
-    let changed = io.edit(&q.note, &|text| {
+    let changed = io.edit(&q.note, &|_, text| {
         // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
         stale.set(false);
         finishing.set(false);
@@ -372,12 +372,12 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
     };
     let mut failure = None;
     for copy in copies_of(&root, note) {
-        if let Err(e) = io.edit(&copy, &drop) {
+        if let Err(e) = io.edit(&copy, &|_, text| drop(text)) {
             failure.get_or_insert(e);
         }
     }
     let (mut also, mut files, mut left) = (vec![], vec![], purge::Left::of(io.vault()));
-    if let Err(e) = purge::scrub_trash_with(&root, note, anchor, &drop, &mut files, &mut also, &mut left) {
+    if let Err(e) = io.tree().and_then(|tree| purge::scrub_trash_with(tree, &root, (note, anchor), &drop, &mut files, &mut also, &mut left)) {
         failure.get_or_insert(e);
     }
     // a copy that cannot be read as text or written back, and a folder that cannot be listed, are named in the lasting report; they are no reason to ask again (CHAT-578)
@@ -471,7 +471,7 @@ mod tests {
         let note = w[0].path.clone();
         let id = anchor(&events[0].event_id);
         let with = std::fs::read_to_string(v.root.join(&note)).unwrap().replacen(&format!(" ^{id}"), &format!("\n\nMY LINE ^{id}"), 1);
-        v.edit_note(&note, |_| Some(with.clone())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(with.clone())).unwrap();
         assert_eq!(redact_block(&mut v, &note, &events[0].event_id).unwrap(), super::super::follow::Redacted::Changed);
         (v, d, note, id)
     }
@@ -501,6 +501,9 @@ mod tests {
         // a note that is open is the one copy: its buffer is what is read
         struct Open<'a>(&'a Vault, PathBuf, String);
         impl NoteIo for Open<'_> {
+            fn tree(&self) -> std::io::Result<&crate::git::TreeGuard> {
+                Ok(crate::git::TreeGuard::shared_test())
+            }
             fn vault(&self) -> &Vault {
                 self.0
             }
@@ -510,7 +513,7 @@ mod tests {
             fn create(&mut self, _: &Path, _: &str) -> io::Result<PathBuf> {
                 unreachable!()
             }
-            fn edit(&mut self, _: &Path, _: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
+            fn edit(&mut self, _: &Path, _: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> io::Result<bool> {
                 unreachable!()
             }
             fn save_media(&mut self, _: &Path, _: &str, _: &[u8]) -> io::Result<PathBuf> {
@@ -554,7 +557,7 @@ mod tests {
         reconcile(&dir, &records, &all).unwrap();
         assert_eq!(read(&dir).unwrap().len(), 1);
         let moved = PathBuf::from("Chat").join("Moved.md");
-        v.rename(&note, &moved, false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), &note, &moved, false).unwrap();
         let (records, all) = (read(&dir).unwrap(), scanned(&v, &dir));
         reconcile(&dir, &records, &all).unwrap();
         assert_eq!(read(&dir).unwrap()[0].note, crate::vault::rel_to_string(&moved));
@@ -628,7 +631,7 @@ mod tests {
         })
         .unwrap();
         if note_changed {
-            v.edit_note(&note, |t| owned::drop_blocks(t, &id, &q.blocks)).unwrap();
+            v.edit_note(crate::git::TreeGuard::shared_test(), &note, |t| owned::drop_blocks(t, &id, &q.blocks)).unwrap();
         }
         v.rescan();
         (v, d, note, id, copy, dir)
@@ -678,8 +681,8 @@ mod tests {
         assert!(crate::git::purge::pending(&dir).iter().all(|r| r.blocks_of.is_none()));
         // stopped after the note and the copies, before the queue
         let q = scanned(&v, &dir).remove(0);
-        v.edit_note(&note, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
-        v.edit_note(&copy, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &copy, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
         v.rescan();
         assert_eq!(finish(&mut v, &dir, 6).unwrap(), 1);
         assert_eq!(crate::git::purge::pending(&dir).iter().filter(|r| r.blocks_of.is_some()).count(), 1);
@@ -698,6 +701,9 @@ mod tests {
     }
 
     impl NoteIo for Flaky {
+        fn tree(&self) -> std::io::Result<&crate::git::TreeGuard> {
+            Ok(crate::git::TreeGuard::shared_test())
+        }
         fn vault(&self) -> &Vault {
             &self.v
         }
@@ -707,7 +713,7 @@ mod tests {
         fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
             self.v.create(rel, text)
         }
-        fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
+        fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> io::Result<bool> {
             self.edits.set(self.edits.get() + 1);
             if self.fail_at.get() == Some(self.edits.get()) {
                 self.fail_at.set(None);
@@ -783,7 +789,7 @@ mod tests {
         // moved: found by the block id of the message, the record follows it
         let (mut v, _d, note, _id, _copy, dir) = interrupted("chat-questions-moved", true);
         let moved = PathBuf::from("Chat").join("Moved away.md");
-        v.rename(&note, &moved, false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), &note, &moved, false).unwrap();
         v.rescan();
         assert_eq!(finish(&mut v, &dir, 5).unwrap(), 1);
         assert_eq!(read(&dir).unwrap()[0].note, crate::vault::rel_to_string(&moved));
@@ -796,7 +802,7 @@ mod tests {
         assert_eq!(flagged(&dir), 1);
         // a block that the person wrote since: it is not finished, it is asked again, and nothing of the history is queued
         let (mut v, _d, note, id, _copy, dir) = interrupted("chat-questions-new-block", true);
-        v.edit_note(&note, |t| Some(t.replacen(&format!("^{id}"), &format!("^{id}\n\n{}\nNEW AFTER THE ANSWER\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE), 1))).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |t| Some(t.replacen(&format!("^{id}"), &format!("^{id}\n\n{}\nNEW AFTER THE ANSWER\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE), 1))).unwrap();
         v.rescan();
         assert_eq!(finish(&mut v, &dir, 5).unwrap(), 0);
         assert_eq!(flagged(&dir), 0);

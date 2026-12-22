@@ -250,7 +250,7 @@ fn own_013_renaming_the_linked_note_keeps_a_layout_note_matching_and_the_same_so
     std::fs::write(d.join("Target.md"), "t\n").unwrap();
     let mut v = crate::vault::Vault::open(&d).unwrap();
     register("own013-rewrite-vault", &[&l]);
-    v.rename(Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
     let now = std::fs::read_to_string(d.join("Tickets/Ticket.md")).unwrap();
     crate::note_rules::register_layouts("own013-rewrite-vault", vec![]);
     assert!(now.contains(&format!("{MOVED}\n")), "{now}");

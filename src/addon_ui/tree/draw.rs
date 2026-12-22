@@ -9,15 +9,14 @@ use super::item::{age, Item, StateType};
 use super::model::{self, Branch, Child, Kind, Tree};
 use crate::addon_ui::filters::draw::Request;
 use crate::theme;
+use crate::tree_kit::MAX_SHOWN;
+pub use crate::tree_kit::ROW_H;
+pub(crate) use crate::tree_kit::{elided, paint_arrow, INDENT};
 use eframe::egui::{self, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The height of a row.
-pub const ROW_H: f32 = 24.0;
-/// The indent of one level.
-const INDENT: f32 = 16.0;
 /// The most views whose folds are kept in the vault's state.
 pub const MAX_VIEWS: usize = crate::vault_state::TREE_MAX_VIEWS;
 
@@ -288,13 +287,6 @@ pub(in crate::addon_ui) fn paint_mark(ui: &Ui, at: Pos2, ty: StateType, color: e
     }
 }
 
-fn paint_arrow(ui: &Ui, at: Pos2, open: bool) {
-    let pts = if open { vec![at + Vec2::new(-4.0, -2.0), at + Vec2::new(0.0, 2.5), at + Vec2::new(4.0, -2.0)] } else { vec![at + Vec2::new(-2.0, -4.0), at + Vec2::new(2.5, 0.0), at + Vec2::new(-2.0, 4.0)] };
-    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.4, theme::palette().muted)));
-}
-
-/// The most characters of a title, a state or a label that are laid out (a hostile value can be very long).
-const MAX_SHOWN: usize = 160;
 /// The least width a title or a label is given before the columns beside it are dropped.
 const MIN_TEXT: f32 = 60.0;
 const GAP: f32 = 8.0;
@@ -333,18 +325,6 @@ pub fn branch_cols(left: f32, right: f32, count_w: f32) -> ((f32, f32), Option<(
     } else {
         ((left, right), None)
     }
-}
-
-/// `text` laid out on one line in `width`, cut with "…" when it does not fit (at most [`MAX_SHOWN`] characters are laid out); none when
-/// there is no room for any of it.
-pub(in crate::addon_ui) fn elided(painter: &egui::Painter, text: &str, font: FontId, color: egui::Color32, width: f32) -> Option<Arc<egui::Galley>> {
-    if width < 8.0 || text.is_empty() {
-        return None;
-    }
-    let shown: String = text.chars().take(MAX_SHOWN).collect();
-    let mut job = egui::text::LayoutJob::simple_singleline(shown, font, color);
-    job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-    Some(painter.layout_job(job))
 }
 
 /// What a row did this frame.

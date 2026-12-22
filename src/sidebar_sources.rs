@@ -30,7 +30,6 @@ pub enum Pane {
     Calendar,
     Feeds,
     Chat,
-    Forge,
 }
 
 /// What the sidebar knows about a source.
@@ -53,8 +52,8 @@ pub struct SidebarSourceDesc {
     pub view: fn() -> View,
     /// is this view the one of the source
     pub shows: fn(&View) -> bool,
-    /// the pane of the host that draws the body in a right sidebar
-    pub pane: Pane,
+    /// the pane of the host that draws the body in a right sidebar; none for a source that has no pane (it is not movable)
+    pub pane: Option<Pane>,
 }
 
 /// Add a source to a registry; a key that is there or a name that is empty or there is refused.
@@ -85,9 +84,20 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             after: "graph",
             view: || View::calendar(),
             shows: |v| *v == View::calendar(),
-            pane: Pane::Calendar,
+            pane: Some(Pane::Calendar),
         },
-        SidebarSourceDesc { key: core("mail"), icon: Icon::Mail, name: "Mail", tip: "Mail (Ctrl+Shift+M)", movable: true, hidden_by_default: false, after: "calendar", view: || View::mail(), shows: |v| *v == View::mail(), pane: Pane::Mail },
+        SidebarSourceDesc {
+            key: core("mail"),
+            icon: Icon::Mail,
+            name: "Mail",
+            tip: "Mail (Ctrl+Shift+M)",
+            movable: true,
+            hidden_by_default: false,
+            after: "calendar",
+            view: || View::mail(),
+            shows: |v| *v == View::mail(),
+            pane: Some(Pane::Mail),
+        },
         SidebarSourceDesc {
             key: core("social"),
             icon: Icon::Social,
@@ -98,7 +108,7 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             after: "boards",
             view: || View::social(None),
             shows: |v| v.is_social(),
-            pane: Pane::Feeds,
+            pane: Some(Pane::Feeds),
         },
         SidebarSourceDesc {
             key: core("chat"),
@@ -110,19 +120,20 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             after: "social",
             view: || View::chat(None),
             shows: |v| v.is_chat(),
-            pane: Pane::Chat,
+            pane: Some(Pane::Chat),
         },
         SidebarSourceDesc {
             key: core("forge"),
             icon: Icon::Forge,
             name: "Forges",
             tip: "Forges: browse the issues, pull requests, commits and CI runs of your GitHub, Gitea, Forgejo and GitLab accounts",
-            movable: true,
+            // (the view is a main panel tree and list; it has no pane for a right sidebar, FRG-302)
+            movable: false,
             hidden_by_default: true,
             after: "chat",
             view: || View::forge(None),
             shows: |v| v.is_forge(),
-            pane: Pane::Forge,
+            pane: None,
         },
     ];
     for src in all {
@@ -167,7 +178,7 @@ impl SidebarSource {
     pub const SOCIAL: SidebarSource = SidebarSource(2);
     /// the Matrix chat (CHAT-109)
     pub const CHAT: SidebarSource = SidebarSource(3);
-    /// the forge accounts' issues, pull requests, commits and runs (FRG-132); hidden until an account is added
+    /// the forge accounts' issues, pull requests, commits and runs (FRG-132); there only while the forge add-on is in use in the vault (FRG-301)
     pub const FORGE: SidebarSource = SidebarSource(4);
 
     /// The source of a key.

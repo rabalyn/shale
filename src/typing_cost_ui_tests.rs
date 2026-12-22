@@ -194,7 +194,7 @@ fn perf_031_a_save_sorts_the_file_list_by_modified_time_again_and_a_key_does_not
     fx.key("k");
     fx.key("l");
     assert_eq!(fx.work().rows, before, "keys make no row");
-    fx.app.save_note(Path::new(OPEN));
+    fx.app.save_note(crate::git::TreeGuard::shared_test(), Path::new(OPEN));
     fx.hl.frames(&mut fx.app, 3);
     assert_eq!(fx.work().rows, before + 1, "the save moved the time of the note: the rows are made again, once");
     assert_eq!(first_file(&mut fx), Some(PathBuf::from(OPEN)), "and the note it saved is the newest");
@@ -242,7 +242,7 @@ fn perf_034_a_note_with_a_mail_address_and_no_citation_builds_no_thesis_and_a_ch
     let made = built();
     // typing in another note, a new note: the note that stands alone reads nothing of them
     fx.app.vault.as_mut().unwrap().set_note_text(other, "# Note 3\nchanged text with [[Cite]]\n");
-    fx.app.vault.as_mut().unwrap().create_file(Path::new("Brand new.md"), "# new\n").unwrap();
+    fx.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new("Brand new.md"), "# new\n").unwrap();
     fx.hl.frames(&mut fx.app, 4);
     assert!(std::sync::Arc::ptr_eq(&kept, &fx.app.thesis_view(&cite, false)), "the view of a note that stands alone is kept");
     assert_eq!(built(), made, "and not built again");

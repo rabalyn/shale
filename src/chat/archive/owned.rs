@@ -586,7 +586,7 @@ pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String,
     let root = io.vault().root.clone();
     let failed: Cell<Option<io::Error>> = Cell::new(None);
     let foreign = Cell::new(false);
-    let changed = io.edit(rel, &|text| {
+    let changed = io.edit(rel, &|tree, text| {
         // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
         foreign.set(false);
         failed.set(None);
@@ -596,7 +596,7 @@ pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String,
         }
         let (new, copy) = f(text)?;
         if copy {
-            if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &root.join(rel), text) {
+            if let Err(e) = crate::addons::layout_note::write::keep_copy(tree, &root, &root.join(rel), text) {
                 failed.set(Some(io::Error::other(e)));
                 return None;
             }

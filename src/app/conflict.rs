@@ -143,7 +143,7 @@ impl ShaleApp {
         };
         // one hold from the save of what is open to the trash of the copy: a sync cannot get in between (SYNC-013, SYNC-145)
         let Some(tree) = self.hold_sync_tree() else { return };
-        self.flush_dirty();
+        self.flush_dirty(&tree);
         if self.is_dirty_at(copy) {
             return;
         }
@@ -153,7 +153,7 @@ impl ShaleApp {
             Some(d) => Some(d.text.clone()),
             None => self.vault.as_ref().and_then(|v| crate::vault::read_note_file(&v.abs(&original)).ok()).map(|(text, _)| text),
         };
-        let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&original, "before the copy replaced it", &old).ok());
+        let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&tree, &original, "before the copy replaced it", &old).ok());
         if kept.is_none() {
             self.toast(format!("The text of \u{201c}{name}\u{201d} could not be put in the trash first, so nothing is changed"));
             return;
@@ -168,13 +168,13 @@ impl ShaleApp {
             self.undo.of(&original).checkpoint(&doc.text);
             doc.dirty = true;
             doc.last_edit = crate::scheduler::now();
-            self.save_note(&original);
+            self.save_note(&tree, &original);
             self.notes.get(&original).is_some_and(|d| !d.dirty)
         } else {
             let Some(v) = self.vault.as_mut() else { return };
             // the stamp of a note is over its text, which has no byte order mark (#1479)
             let base = crate::vault::read_note_file(&v.abs(&original)).map(|(text, _)| Stamp::of(&text)).unwrap_or_default();
-            match v.save_checked(&original, &text, base) {
+            match v.save_checked(&tree, &original, &text, base) {
                 Ok(Saved::Written(_)) => true,
                 Ok(Saved::Conflict { .. }) => false,
                 Err(e) => {

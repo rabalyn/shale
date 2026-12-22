@@ -225,12 +225,12 @@ fn tpl_073_the_button_writes_the_five_files_and_skips_existing_ones() {
     std::fs::create_dir_all(person.parent().unwrap()).unwrap();
     std::fs::write(&person, "my own person template\n").unwrap();
     let mut s = VaultSettings::default();
-    let added = add_to_vault(&d, &mut s, false, false).unwrap();
+    let added = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, false, false).unwrap();
     assert_eq!(added, Added { files: 6, skipped: 1, rules: 0, book: false });
     assert_eq!(std::fs::read_to_string(&person).unwrap(), "my own person template\n", "nothing is overwritten");
     assert_eq!(s, VaultSettings::default(), "no tick, no setting");
     assert!(!d.join("Meetings").exists(), "and no folder of the rules");
-    let again = add_to_vault(&d, &mut s, false, false).unwrap();
+    let again = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, false, false).unwrap();
     assert_eq!((again.files, again.skipped), (0, 7));
 }
 
@@ -242,7 +242,7 @@ fn tpl_073_the_ticks_add_the_rules_and_the_book_and_overwrite_nothing() {
     let mut s = VaultSettings { address_books: vec![AddressBook { name: "Kontakte".into(), folder: "Kontakte".into(), ..Default::default() }], ..VaultSettings::default() };
     s.templates.folder_rules.push(FolderRule { folder: "Meetings/".into(), template: "Mine".into() });
     s.sync_people_dir();
-    let added = add_to_vault(&d, &mut s, true, true).unwrap();
+    let added = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, true, true).unwrap();
     assert_eq!((added.files, added.rules, added.book), (7, 3, true));
     let rules = &s.templates.folder_rules;
     assert_eq!(rules[0], FolderRule { folder: "Meetings/".into(), template: "Mine".into() }, "a folder that has a rule keeps it");
@@ -253,7 +253,7 @@ fn tpl_073_the_ticks_add_the_rules_and_the_book_and_overwrite_nothing() {
     for folder in ["Addressbook", "Meetings", "Journal/Daily", "Journal/Weekly"] {
         assert!(d.join(at(folder)).is_dir(), "{folder}");
     }
-    let again = add_to_vault(&d, &mut s, true, true).unwrap();
+    let again = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, true, true).unwrap();
     assert_eq!((again.files, again.skipped, again.rules, again.book), (0, 7, 0, false), "a second click changes nothing");
     // a vault with no book setting reads its one implicit book first: it stays the first
     let mut old = VaultSettings::default();

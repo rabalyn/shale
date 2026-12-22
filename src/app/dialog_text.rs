@@ -84,6 +84,7 @@ impl ShaleApp {
             Modal::Capture(w) if w.changed() => DialogText::text(format!("Capture “{}”", w.title), format!("{}\n\n{}{}", w.dest.describe(), w.front, w.text)),
             Modal::Rename { rel, name, .. } if !name.trim().is_empty() && *name != self.rename_start_name(rel) => DialogText::text(format!("Rename {}", crate::vault::rel_to_string(rel)), name.clone()),
             Modal::NewFolder { parent, name } if !name.trim().is_empty() => DialogText::text(format!("New folder in {}", crate::vault::rel_to_string(parent)), name.clone()),
+            Modal::NewNoteKept(note) if note.texts() != ("", "") => DialogText::text(crate::i18n::tr("new-note-kept-title"), format!("{}\n\n{}", note.texts().0, note.texts().1)),
             // the pasted text is only in the dialog until it is answered
             Modal::LiftPaste { text } => DialogText::text("Lift headings?", text.clone()),
             Modal::PaperlessUpload(ask) => ask.typed_details().map_or(DialogText::Nothing, |text| DialogText::text("Paperless upload", text)),
@@ -96,7 +97,7 @@ impl ShaleApp {
             Modal::SyncWizard => DialogText::unwritten("Turn on sync"),
             Modal::Import(_) => DialogText::unwritten("Import"),
             // a window of Shale that is as it opened (its text is what the template made, nothing given or typed): nothing to lose
-            Modal::Capture(_) | Modal::Rename { .. } | Modal::NewFolder { .. } | Modal::Formula(_) => DialogText::Nothing,
+            Modal::Capture(_) | Modal::Rename { .. } | Modal::NewFolder { .. } | Modal::NewNoteKept(_) | Modal::Formula(_) => DialogText::Nothing,
             // the ways to leave a vault: they must never block it
             Modal::Settings { .. } | Modal::Vaults(_) | Modal::UserGuide(_) | Modal::Picker(_) | Modal::QuickSwitch { .. } => DialogText::Nothing,
             // a search box or a list: what is typed is a query, made again in a second

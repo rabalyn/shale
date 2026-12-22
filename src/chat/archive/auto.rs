@@ -214,7 +214,7 @@ fn set_navs(io: &mut dyn NoteIo, days: &[&String], all: &BTreeMap<String, PathBu
     for d in days {
         let rel = &all[*d];
         let nav = nav_of(d);
-        if let Err(e) = io.edit(rel, &|text| notes::set_nav(text, nav.clone())) {
+        if let Err(e) = io.edit(rel, &|_, text| notes::set_nav(text, nav.clone())) {
             failed.push(format!("Could not change {}: {e}", crate::vault::rel_to_string(rel)));
         }
     }
@@ -431,7 +431,7 @@ mod tests {
         let note = day_note(&v, &events[0]);
         // a note from before: no check line, so the state of its messages is unknown
         let bare = crate::own::line::take(&text(&v, &note), &|l| crate::chat::archive::render::anchor_of_line(l).is_some()).text;
-        v.edit_note(&note, |_| Some(bare.clone())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(bare.clone())).unwrap();
         // the first message is deleted and the second changed in the same round
         let lunch = events.iter().position(|e| matches!(&e.content, Content::Message(m) if m.body.starts_with("Back from lunch"))).expect("the message of the lunch is in the range");
         events[0].content = Content::Redacted;
@@ -463,7 +463,7 @@ mod tests {
         sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         let note = day_note(&v, &events[0]);
         let foreign = text(&v, &note).replace("shale: check 1 ", "shale: check 2 ");
-        v.edit_note(&note, |_| Some(foreign.clone())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(foreign.clone())).unwrap();
         events[1].content = Content::Message(Message { kind: MsgKind::Text, body: "Back from lunch, changed".into(), formatted: None, edited: false, attachment: None });
         let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         assert_eq!(text(&v, &note), foreign, "not a byte of it changes");
@@ -600,7 +600,7 @@ mod tests {
             anchor(&first.event_id)
         );
         let old_rel = dir().join("2027-01.md");
-        v.create_file(&old_rel, &old).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &old_rel, &old).unwrap();
         // made by `create_file`, so it has the dates of VAULT-070: what is left is that text
         let made = text(&v, &old_rel);
         let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();

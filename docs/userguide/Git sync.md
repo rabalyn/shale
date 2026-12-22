@@ -50,6 +50,32 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   a conflict copy or a pasted picture there fails with a message instead of changing a file outside the
   vault. Keep real folders, not links, in a synced vault.
 
+# While the files are in use
+
+Only one thing at a time writes the files of a vault: a sync, a save, an import or a command. When you do something that
+writes while the files are in use, Shale does not wait with the window standing still and does not write beside the
+others. What you typed or chose stays:
+
+- **An open note or drawing** keeps your changes and is saved as soon as the files are free. Closing a card's peek does
+  the same. If the sync changed the file meanwhile, your text is kept as a conflict copy.
+- **A new note, folder or person, a copy of a shared drawing, "Keep this copy", a canvas conversion, a template, the
+  examples, a TeX document, a formula or an export into the vault** is not made, and a message says so. Do it again in a
+  moment. Dialogs stay open with what you typed where they can. A new note from the command palette or a template is
+  held in the dialog **The note is not made yet**; press **Create** there when the files are free.
+- **A paste or a picked file** copies nothing and leaves the note as it was; paste again. Plain text is always pasted.
+- **A mail attachment** is not saved and the mail stays open. A **Paperless** document that has arrived is kept and saved
+  as soon as the files are free.
+- **An import** keeps the dialog open with your choices. **Saved web pages** wait and are imported later.
+- **A red link** that Shale would fix when you open a note is left for a later opening.
+- **Closing a vault and removing its `.shale/` or `.trash/` folder** removes nothing and keeps the vault in the list; do it
+  again in a moment.
+- **Setting the remote of the sync** does not connect, and the typed address stays.
+- **Publishing** says that the files are busy and starts nothing; publish again in a moment.
+- **A push of a sink or `shale export`** says that it waits for the files and goes on when they are free; **Cancel** ends
+  the wait. Closing Shale ends a push that is waiting.
+- **A damaged settings or state file** stays where it is, and is kept as a `.broken-` copy before anything is written in
+  its place.
+
 # Installing git
 
 Settings → Sync starts with what it found: the git and the git-lfs of your computer (through `PATH`),

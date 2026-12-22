@@ -5,7 +5,7 @@ use super::*;
 use crate::mail::Mail;
 use crate::own::blocks::{CLOSE, OPEN};
 
-fn options() -> Options<'static> {
+fn options() -> Options {
     // a test runs on no window's thread: it reads the files it may link (IMP-101)
     Options { folder: PathBuf::new(), addons_folder: "addons".into(), mail_free: "Mails".into(), people_dir: "Adressbuch".into(), reuse: crate::media::dedup::Reuse::Read, ..Default::default() }
 }
@@ -20,7 +20,7 @@ fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
 }
 
 fn run(v: &mut Vault, item: &Item) -> PathBuf {
-    let done = import(v, std::slice::from_ref(item), &options());
+    let done = import(crate::git::TreeGuard::shared_test(), v, std::slice::from_ref(item), &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     v.rescan();
     done.notes[0].clone()
@@ -108,7 +108,7 @@ fn addon_012_a_note_the_person_saves_between_the_read_and_the_replace_of_a_secon
     let at = abs.clone();
     // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): the comment is gone
     let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || std::fs::write(&at, &theirs).unwrap())));
-    let done = import(&mut v, std::slice::from_ref(&item), &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&item), &options());
     drop(armed);
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let now = std::fs::read_to_string(&abs).unwrap();
@@ -130,7 +130,7 @@ fn addon_012_a_note_the_person_moved_since_the_dialog_is_still_the_note_and_anot
     let changed = mail("1", "second");
     let mut again = again;
     again.source = changed.source;
-    let done = import(&mut v, &[again], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[again], &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.notes, vec![moved.clone()]);
     assert!(std::fs::read_to_string(v.abs(&moved)).unwrap().contains("second"));
@@ -151,7 +151,7 @@ fn addon_012_two_notes_that_say_they_are_the_mail_the_first_by_path_is_updated_a
     again.include = true;
     let mut changed = mail("1", "second");
     changed.already = again.already.clone();
-    let done = import(&mut v, &[changed], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[changed], &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert!(std::fs::read_to_string(v.abs(&rel)).unwrap().contains("second"));
     assert_eq!(std::fs::read_to_string(v.abs(std::path::Path::new("zz copy.md"))).unwrap(), text, "the other one is theirs");
@@ -180,7 +180,7 @@ fn own_013_the_thread_link_of_a_neighbour_is_no_edit_of_it() {
     let rel = run(&mut v, &first);
     let abs = v.abs(&rel);
     let before = std::fs::read_to_string(&abs).unwrap();
-    assert!(v.edit_note(&rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), &rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
     let linked = std::fs::read_to_string(&abs).unwrap();
     assert!(linked.contains("next: \"[[B]]\"\n") && linked != before);
     v.rescan();
@@ -219,7 +219,7 @@ fn files_of(v: &Vault) -> Vec<(String, Vec<u8>)> {
 fn own_013_the_thread_link_of_a_neighbour_stays_when_the_same_mail_is_imported_again() {
     let (mut v, _d) = vault("link-stays");
     let rel = run(&mut v, &mail("1", "first"));
-    assert!(v.edit_note(&rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), &rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
     let linked = std::fs::read_to_string(v.abs(&rel)).unwrap();
     v.rescan();
     run_again(&mut v, &mail("1", "first"));
@@ -331,7 +331,7 @@ fn addon_012_a_shorter_thread_does_not_replace_a_longer_one() {
     let (mut v, _d) = vault("shorter");
     let posts = demo::posts();
     let full = social_item(demo::saved(&posts[4]), "Mastodon", false);
-    let done = import(&mut v, std::slice::from_ref(&full), &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&full), &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     v.rescan();
     let rel = done.notes[0].clone();
@@ -341,14 +341,14 @@ fn addon_012_a_shorter_thread_does_not_replace_a_longer_one() {
     let mut item = social_item(short, "Mastodon", false);
     mark_duplicates(&v, std::slice::from_mut(&mut item));
     item.include = true;
-    let done = import(&mut v, &[item], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &options());
     assert!(done.errors.iter().any(|e| e.contains("does not have")), "{:?}", done.errors);
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), text, "the note is as it was");
     // the whole thread again is updated as before
     let mut again = full.clone();
     mark_duplicates(&v, std::slice::from_mut(&mut again));
     again.include = true;
-    let done = import(&mut v, &[again], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[again], &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
 }
 
@@ -364,7 +364,7 @@ fn own_027_a_note_of_a_newer_shale_is_refused_before_any_file_is_written() {
     let before = files_of(&v);
     let changed = with_files("1", "second", &[("plan.pdf", b"%PDF changed")]);
     let again = again_item(&v, &changed);
-    let done = import(&mut v, &[again], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[again], &options());
     assert!(done.errors.iter().any(|e| e.contains("newer Shale")), "{:?}", done.errors);
     assert_eq!(files_of(&v), before, "no file was replaced");
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), foreign);
@@ -443,7 +443,7 @@ fn data_026_a_shorter_thread_does_not_replace_a_longer_one_when_the_note_starts_
     let (mut v, _d) = vault("shorter-mark");
     let posts = demo::posts();
     let full = social_item(demo::saved(&posts[4]), "Mastodon", false);
-    let done = import(&mut v, std::slice::from_ref(&full), &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&full), &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let rel = done.notes[0].clone();
     let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
@@ -456,7 +456,7 @@ fn data_026_a_shorter_thread_does_not_replace_a_longer_one_when_the_note_starts_
     mark_duplicates(&v, std::slice::from_mut(&mut item));
     item.include = true;
     // the break: in `own_text::refuse` read the note with `fsutil::read_to_string`: the post ids are not seen behind the mark and the thread is replaced
-    let done = import(&mut v, &[item], &options());
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &options());
     assert!(done.errors.iter().any(|e| e.contains("does not have")), "{:?}", done.errors);
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), marked, "the note is as it was, mark included");
 }

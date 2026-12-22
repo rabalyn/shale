@@ -479,12 +479,13 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
     // the menu of another icon lists both hidden ones; restoring Mail puts it at the end of the ribbon
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::FORGE, Item::MAIL, panel(RightPanel::Outline)], "the Chat and Forges icons can be brought back by hand too");
-    w.click_at(w.app.side.menu.restore[2].1.center());
+    // (the Forges icon is offered only while the forge add-on is in use in the vault, FRG-301)
+    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::MAIL, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
+    w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.ribbon().last(), Some(&Item::MAIL));
     // the panel comes back at the end of the last view
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    w.click_at(w.app.side.menu.restore[2].1.center());
+    w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.views()[1].last(), Some(&panel(RightPanel::Outline)));
     assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::FORGE]);
     // the last icon of the ribbon cannot be removed

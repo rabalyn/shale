@@ -144,12 +144,12 @@ fn chat_578_a_copy_that_its_encoding_cannot_hold_stays_byte_for_byte_and_is_name
     let bytes = latin1("Grüße ^m-1\n");
     write(&v, copy, &bytes);
     let (mut files, mut also, mut left) = (vec![], vec![], Left::default());
-    scrub_trash_with(&v.root, Path::new("Chat/Day.md"), "m-1", &|t| Some(t.replace("Grüße", "日本語")), &mut files, &mut also, &mut left).unwrap();
+    scrub_trash_with(crate::git::TreeGuard::shared_test(), &v.root, (Path::new("Chat/Day.md"), "m-1"), &|t| Some(t.replace("Grüße", "日本語")), &mut files, &mut also, &mut left).unwrap();
     assert_eq!(read(&v, copy), bytes);
     assert_eq!(left.remains, vec![remain(copy, Reason::FileUnencodable)]);
     assert!(also.is_empty());
     // a copy that no program touched is cleaned in its encoding
-    scrub_trash_with(&v.root, Path::new("Chat/Day.md"), "m-1", &|t| Some(t.replace("Grüße", "Hallo")), &mut files, &mut also, &mut Left::default()).unwrap();
+    scrub_trash_with(crate::git::TreeGuard::shared_test(), &v.root, (Path::new("Chat/Day.md"), "m-1"), &|t| Some(t.replace("Grüße", "Hallo")), &mut files, &mut also, &mut Left::default()).unwrap();
     assert_eq!(read(&v, copy), latin1("Hallo ^m-1\n"));
 }
 
@@ -194,7 +194,7 @@ mod unix {
 fn attachment_case(tag: &str, other: Option<(&str, Vec<u8>)>) -> (bool, Option<Vec<Remain>>, Vec<u8>) {
     let (mut v, _d) = vault(tag);
     let root = v.root.clone();
-    let file = crate::media::save_bytes(&root, "pic.png", b"the message's own file", (2026, 11, 20)).unwrap();
+    let file = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "pic.png", b"the message's own file", (2026, 11, 20)).unwrap();
     write(&v, "Chat/Day.md", b"x\n");
     if let Some((rel, bytes)) = &other {
         write(&v, rel, bytes);
@@ -240,6 +240,9 @@ struct FailFirst {
 }
 
 impl NoteIo for FailFirst {
+    fn tree(&self) -> std::io::Result<&crate::git::TreeGuard> {
+        Ok(crate::git::TreeGuard::shared_test())
+    }
     fn vault(&self) -> &Vault {
         &self.v
     }
@@ -249,7 +252,7 @@ impl NoteIo for FailFirst {
     fn create(&mut self, rel: &Path, text: &str) -> std::io::Result<PathBuf> {
         NoteIo::create(&mut self.v, rel, text)
     }
-    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> std::io::Result<bool> {
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> std::io::Result<bool> {
         if self.fail.replace(false) {
             return Err(std::io::Error::other("injected: the note was held by another program"));
         }
@@ -591,13 +594,13 @@ fn chat_578_a_marker_from_another_device_does_not_write_a_note_that_the_reading_
     let v = reopened(&v);
     let red = crate::git::purge::Redaction { note: rel.clone(), event_id: event.event_id.clone(), ..Default::default() };
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
+    crate::git::purge::scrub_tree_report(crate::git::TreeGuard::shared_test(), &v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
     assert_eq!(read(&v, &rel), bad.as_bytes(), "the file is as it was");
     assert_eq!(remains, vec![remain(&rel, Reason::ReadFailed)]);
     // a text that reads again is cleaned as any note
     write(&v, &rel, text.as_bytes());
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
+    crate::git::purge::scrub_tree_report(crate::git::TreeGuard::shared_test(), &v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
     assert!(remains.is_empty());
     assert!(!String::from_utf8(read(&v, &rel)).unwrap().contains("Back from lunch"));
 }

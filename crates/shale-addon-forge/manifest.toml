@@ -50,18 +50,7 @@ kind = "text"
 default = "github"
 help = "github, gitea, forgejo or gitlab. Codeberg is a Forgejo."
 
-[[account_schema.fields]]
-id = "repos"
-label = "Favourite repositories"
-kind = "list"
-max_records = 200
-help = "Your favourite repositories of this account, as owner/name (on GitLab group/project): they are shown first, counted, and their issues, pull requests and commits are indexed. Search with g:, the completion after [[g and the chips of links in notes need them: without a favourite nothing is indexed. The list does not limit what you can open."
-
-[[account_schema.fields.fields]]
-id = "name"
-label = "Repository"
-kind = "text"
-required = true
+# The favourite repositories of an account (`repos`, FRG-290) are set with the star of the forge view and have no field here (FRG-302).
 
 # How often the index of the favourite repositories looks for changes (`poll_minutes`, FRG-201, EXT-310): the host's scheduler reads this field by its reserved name and runs the
 # account's sync that often; 0 means only when Shale starts and by hand, at least 2 and at most 1440 (a day) otherwise.
@@ -70,7 +59,7 @@ id = "poll_minutes"
 label = "Look for changes every (minutes)"
 kind = "number"
 default = 5
-help = "How often the index of the repositories above is brought up to date while Shale runs (2 to 1440). 0: only when Shale starts and when you press Sync now. A view of the forge also asks when its last run is older than a minute."
+help = "How often the index of your favourite repositories (the star in the forge view) is brought up to date while Shale runs (2 to 1440). 0: only when Shale starts and when you press Sync now. A view of the forge also asks when its last run is older than a minute."
 
 # The write permission (`write`, FRG-007, #1335) is off by default and the only way to turn writes on: with it off the helper answers every write with a refusal that sends no
 # request.

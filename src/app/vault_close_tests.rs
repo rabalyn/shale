@@ -413,22 +413,22 @@ fn vault_035_nothing_is_removed_unless_asked_and_each_folder_is_asked_for_alone(
     let b = base("remove");
     make_vault(&b, "v");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove::default()).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove::default()).is_empty());
     assert!(b.join(".shale").is_dir() && b.join(".trash").is_dir(), "both are off by default: nothing is removed");
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: false }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: false }).is_empty());
     assert!(!b.join(".shale").exists() && b.join(".trash/2026-11-23/Old.md").is_file(), "only .shale/ went");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove { shale: false, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: false, trash: true }).is_empty());
     assert!(b.join(".shale").is_dir() && !b.join(".trash").exists(), "only .trash/ went");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: true }).is_empty());
     assert!(!b.join(".shale").exists() && !b.join(".trash").exists());
     // notes, attachments and the repository are never touched
     for kept in ["Welcome.md", "Other.md", "Attachments/pic.png", ".git/HEAD"] {
         assert!(b.join(kept).is_file(), "{kept} stays");
     }
     // a folder that has none of them is not an error
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: true }).is_empty());
 }
 
 // spec: VAULT-035
@@ -442,7 +442,7 @@ fn vault_035_a_link_named_like_a_shale_folder_is_removed_as_a_link_and_not_follo
     std::fs::write(outside.join("precious.md"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside, b.join("v/.shale")).unwrap();
     std::fs::write(b.join("v/.trash"), "a file by that name").unwrap();
-    assert!(remove_shale_files(&b.join("v"), Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b.join("v"), Remove { shale: true, trash: true }).is_empty());
     assert!(std::fs::symlink_metadata(b.join("v/.shale")).is_err() && !b.join("v/.trash").exists(), "both are gone");
     assert!(outside.join("precious.md").is_file(), "what the link pointed to is untouched");
 }
@@ -455,9 +455,9 @@ fn vault_035_a_folder_that_cannot_be_removed_is_reported() {
     make_vault(&b, "v");
     // a folder that is not there is fine; one the process cannot reach is reported
     let missing = b.join("not-a-folder-at-all/v");
-    assert!(remove_shale_files(&missing, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &missing, Remove { shale: true, trash: true }).is_empty());
     let file_as_root = b.join("Welcome.md");
-    let problems = remove_shale_files(&file_as_root, Remove { shale: true, trash: false });
+    let problems = remove_shale_files(crate::git::TreeGuard::shared_test(), &file_as_root, Remove { shale: true, trash: false });
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains(".shale/"), "{problems:?}");
 }
@@ -486,4 +486,24 @@ fn vault_036_the_task_that_waits_names_everything_it_waits_for() {
         // the break: let an arm of `leave_wait_text` leave out one of the things it waits for
         assert_eq!((text.contains("sync"), text.contains("group lists"), text.contains("chat save")), (sync, groups, saves), "{text}");
     }
+}
+
+// spec: SYNC-163, VAULT-035
+#[test]
+fn sync_163_closing_a_vault_while_its_files_are_busy_removes_nothing_and_keeps_it_in_the_list() {
+    let b = base("close-busy");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    shale_folders(&a);
+    let mut app = app();
+    app.cfg.vaults.add(&a);
+    let listed = app.cfg.vaults.entries().len();
+    let held = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&a)).try_hold().unwrap();
+    app.close_vault(&a, Remove { shale: true, trash: true });
+    assert!(a.join(".shale").is_dir() && a.join(".trash").is_dir(), "nothing was removed");
+    assert_eq!(app.cfg.vaults.entries().len(), listed, "it can be asked again");
+    drop(held);
+    app.close_vault(&a, Remove { shale: true, trash: true });
+    assert!(!a.join(".shale").exists() && !a.join(".trash").exists());
+    assert_eq!(app.cfg.vaults.entries().len(), listed - 1);
 }

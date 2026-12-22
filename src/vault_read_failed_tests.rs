@@ -142,27 +142,27 @@ fn data_034_the_file_of_a_note_that_fails_to_read_is_never_changed_by_a_writer_o
     assert!(v.rescan().is_empty(), "a scan reads nothing again");
     same("rescan");
     // a rename of a note it links to, and the fixing of links
-    v.rename(Path::new("Target.md"), Path::new("Moved.md"), true).unwrap();
-    assert_eq!(v.auto_fix_links(rel).unwrap(), 0);
-    assert_eq!(v.fix_link(rel, "Good", Path::new("Good.md")).unwrap(), 0);
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Moved.md"), true).unwrap();
+    assert_eq!(v.auto_fix_links(crate::git::TreeGuard::shared_test(), rel).unwrap(), 0);
+    assert_eq!(v.fix_link(crate::git::TreeGuard::shared_test(), rel, "Good", Path::new("Good.md")).unwrap(), 0);
     same("rename and link fixing");
     // checkbox and property edits, and every other change of a note that has no buffer
-    let said = v.edit_note(rel, |t| Some(t.replace("[ ]", "[x]"))).unwrap_err().to_string();
+    let said = v.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| Some(t.replace("[ ]", "[x]"))).unwrap_err().to_string();
     assert!(said.contains("error in Shale") && said.contains("Bad.md"), "{said}");
     let on_disk = fs::read_to_string(d.join("Bad.md")).unwrap();
-    assert!(v.write_rewrite(rel, &on_disk, "new\n").is_err(), "a link rewrite");
+    assert!(v.write_rewrite(crate::git::TreeGuard::shared_test(), rel, &on_disk, "new\n").is_err(), "a link rewrite");
     // the saves: a buffer that is forced dirty, one with the stamp of the file that is no open buffer, bytes
-    assert!(v.save_checked(rel, "typed\n", Stamp::of_bytes(&[])).is_err());
-    assert!(v.save_checked(rel, "typed\n", Stamp::of(&on_disk)).is_err(), "only the open buffer of the person may go on");
-    assert!(v.save_bytes_checked(rel, b"typed\n", Stamp::of(&on_disk)).is_err());
+    assert!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "typed\n", Stamp::of_bytes(&[])).is_err());
+    assert!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "typed\n", Stamp::of(&on_disk)).is_err(), "only the open buffer of the person may go on");
+    assert!(v.save_bytes_checked(crate::git::TreeGuard::shared_test(), rel, b"typed\n", Stamp::of(&on_disk)).is_err());
     same("every writer");
     assert_eq!(bads(), 1, "no copy of any kind was made");
     // the person's own buffer is never refused: one that is not the file's text is a conflict, whose copy holds what was typed, and the file is not written
-    let Ok(Saved::Conflict { copy, .. }) = v.save_buffer(rel, "typed\n", Stamp::of("")) else { panic!("a conflict is the answer for a buffer that does not hold the file's text") };
+    let Ok(Saved::Conflict { copy, .. }) = v.save_buffer(crate::git::TreeGuard::shared_test(), rel, "typed\n", Stamp::of("")) else { panic!("a conflict is the answer for a buffer that does not hold the file's text") };
     same("the save of a buffer that is not the file's text");
     assert_eq!(fs::read_to_string(d.join(&copy)).unwrap(), "typed\n", "the typed text is in the copy");
     // the file itself may be moved
-    v.rename(rel, Path::new("Renamed.md"), true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), rel, Path::new("Renamed.md"), true).unwrap();
     assert_eq!(fs::read(d.join("Renamed.md")).unwrap(), bytes, "a rename keeps the bytes");
 }
 
@@ -177,8 +177,8 @@ fn data_034_the_index_of_a_text_just_written_that_fails_stays_unreadable_and_onl
     assert!(v.notes[rel].failed_on(Stamp::of(&text)));
     assert!(v.rescan().is_empty(), "the stamp is the file's: it is not read again");
     // the person's buffer holds that very text: its save goes on, any other writer is refused
-    assert!(v.save_checked(rel, "other\n", Stamp::of(&text)).is_err());
-    assert!(matches!(v.save_buffer(rel, "typed again\n", Stamp::of(&text)), Ok(Saved::Written(_))));
+    assert!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "other\n", Stamp::of(&text)).is_err());
+    assert!(matches!(v.save_buffer(crate::git::TreeGuard::shared_test(), rel, "typed again\n", Stamp::of(&text)), Ok(Saved::Written(_))));
     assert!(fs::read_to_string(d.join("N.md")).unwrap().contains("typed again"));
     assert!(v.notes[rel].unreadable.is_none() && v.notes[rel].text.contains("typed again"), "a text that reads is a normal note again");
 }

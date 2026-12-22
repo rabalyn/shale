@@ -154,7 +154,7 @@ fn push_anyway_is_remembered_for_the_version_and_asked_again_after_the_file_chan
     assert_eq!(r.blocked.len(), 1);
 
     // "push anyway (I checked)"
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     assert!(v.join(guard::CHECKED).exists());
     assert!(guard::Checked::load(&v).has("Adressbuch/Max.md", &r.blocked[0].blob));
     let r = sync_with(&env, &v, &o);
@@ -188,13 +188,13 @@ fn a_file_that_is_committed_already_blocks_the_push_and_says_so() {
     assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
     // the remote comes later
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert_eq!(r.blocked.len(), 1);
     assert!(r.blocked[0].committed, "an ignore rule cannot keep a committed file out of the push");
     assert!(!r.pushed);
     assert!(remote_files(&env, &remote).is_empty());
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     assert!(sync_with(&env, &v, &opts(&env)).pushed);
 }
 
@@ -212,7 +212,7 @@ fn excluding_a_held_back_file_with_an_ignore_rule_lets_the_rest_go() {
     // "exclude": the rule of the folder
     let mut doc = ignore::read(&v).unwrap();
     doc.add_own(&ignore::folder_pattern("Adressbuch").unwrap()).unwrap();
-    ignore::write(&v, &doc).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &doc).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(r.blocked.is_empty());
     assert!(r.pushed);
@@ -242,7 +242,7 @@ fn the_list_of_checked_files_is_read_back_and_a_broken_one_is_empty() {
     write(&v, guard::CHECKED, "not json");
     assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
     let f = guard::Finding { path: "A/b.md".into(), at: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
-    guard::approve(&v, std::slice::from_ref(&f)).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, std::slice::from_ref(&f)).unwrap();
     let c = guard::Checked::load(&v);
     assert!(c.has("A/b.md", "abc") && !c.has("A/b.md", "abd") && !c.has("A/c.md", "abc"));
 }
@@ -258,7 +258,7 @@ fn a_committed_note_is_checked_as_pushed_not_as_the_file_is_now() {
     // gone from the working tree, but still in the commit that the push would send
     std::fs::remove_file(v.join("Mail/Offer.md")).unwrap();
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert_eq!(r.blocked.len(), 1, "{r:?}");
     assert!(r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()));
@@ -281,7 +281,7 @@ fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_
     assert!(!r.blocked[0].why.words().contains("DE89"), "the value is never in the words");
     assert!(!r.pushed);
     assert!(remote_files(&env, &remote).is_empty());
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(r.blocked.is_empty() && r.pushed);
     assert!(remote_files(&env, &remote).contains(&"Garden/Pay.md".to_string()));
@@ -336,7 +336,7 @@ fn addon_036_a_checked_linked_file_is_pushed_with_the_next_sync() {
     let r = sync_with(&env, &v, &o);
     assert_eq!(r.blocked.iter().filter(|f| f.why == guard::Why::Linked).count(), 1);
     // "push anyway (I checked)" the PDF and the ticket: the next sync pushes
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
     assert!(remote_files(&env, &remote).contains(&"z_media/spec.pdf".to_string()));
@@ -404,7 +404,7 @@ fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_com
     assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
     std::fs::remove_file(v.join("Mail/Offer.md")).unwrap();
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()), "{r:?}");
     assert!(!r.pushed && remote_files(&env, &remote).is_empty());
@@ -452,7 +452,7 @@ fn sync_141_a_known_name_with_an_umlaut_is_found_in_a_windows_1252_note_and_text
     assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 2);
     known_hans(&v);
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(!r.pushed);
     assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), true)));
@@ -492,7 +492,7 @@ fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_bl
     let words = guard::Why::Found(Kind::Unread, 0).words();
     assert!(words.contains("cannot be read as text") && words.contains("UTF-16") && words.contains("damaged UTF-8"), "{words}");
     // the usual way out: "push anyway (I checked)" is for this version of each file (its blob) only
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
     assert!(remote_files(&env, &remote).contains(&"Damaged.md".to_string()));
@@ -511,7 +511,7 @@ fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_bl
     write_bytes(&v, "Le.md", &utf16(text, true, true));
     assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Found(Kind::Unread, 0), "{r:?}");
     assert!(!r.pushed && remote_files(&env, &remote).is_empty());
@@ -598,7 +598,7 @@ fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_a
     assert!(guard::excludable(r.blocked.iter().find(|f| f.path == "z_media/new.png").unwrap()));
     // push anyway for this blob only
     let one: Vec<guard::Finding> = r.blocked.iter().filter(|f| f.path == "z_media/new.png").cloned().collect();
-    guard::approve(&v, &one).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &one).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(!held(&r).iter().any(|(p, _)| p == "z_media/new.png"), "{:?}", held(&r));
     assert!(!r.pushed, "the note and the private picture still wait");
@@ -623,7 +623,7 @@ fn sync_141_a_committed_new_picture_is_held_and_it_passes_once_the_note_is_reada
     // a picture that was committed and then deleted is not in the index, and is still held (the test is not "in the index")
     std::fs::remove_file(v.join("z_media/gone.png")).unwrap();
     let remote = env.bare();
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(r.blocked.iter().any(|f| f.path == "z_media/gone.png" && f.committed && matches!(f.why, guard::Why::LinkedUnknown(_))), "{:?}", held(&r));
     let f = r.blocked.iter().find(|f| f.path == "z_media/new.png").expect("held");
@@ -853,7 +853,7 @@ fn sync_102_a_contact_note_that_cannot_be_read_holds_the_files_that_nothing_else
     let words = unread().words();
     assert!(words.contains("“Adressbuch/Anna Schmidt.md”") && words.contains("cannot be read") && words.contains("name or address"), "{words}");
     // "push anyway" for all of them: the next sync pushes, and the file that this very approval writes (`.shale/push-checked.json`) is not held for ever
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
     assert!(remote_files(&env, &remote).iter().any(|f| f == "Note.md") && remote_files(&env, &remote).iter().any(|f| f == guard::CHECKED), "{:?}", remote_files(&env, &remote));
@@ -882,7 +882,7 @@ fn sync_102_a_list_of_contacts_that_was_cut_holds_an_ordinary_file_and_not_a_fil
     assert!(!r.pushed);
     let cut = guard::Why::Found(Kind::Unread, 0);
     assert_eq!(held(&r), vec![("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())), ("Docs/picture.png".to_string(), cut.clone()), ("Note.md".to_string(), cut)]);
-    guard::approve(&v, &r.blocked).unwrap();
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
 }

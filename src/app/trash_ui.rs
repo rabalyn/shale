@@ -83,7 +83,7 @@ impl ShaleApp {
     pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path, orig: &Path) {
         let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
-        match v.restore_to(trash_rel, orig) {
+        match v.restore_to(&tree, trash_rel, orig) {
             Ok(back) => {
                 tree.moved();
                 self.trashed.retain(|t| t != trash_rel);

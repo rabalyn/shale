@@ -489,12 +489,12 @@ impl GraphView {
 
     /// Write the view to its file when its time has come, or when `force` says so (LINK-072). Whether a file was written, and the sentence that tells the other version
     /// of the file that was kept as a copy while this one was saved (#1433); a problem as text.
-    pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<(bool, Option<String>), String> {
+    pub(crate) fn write(&mut self, tree: &crate::git::TreeGuard, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<(bool, Option<String>), String> {
         if !(force || self.save.is_due(now)) {
             return Ok((false, None));
         }
         let look = self.look();
-        let saved = self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))?;
+        let saved = self.save.save(tree, store, &self.id, &self.name, &look, unix).map_err(|e| crate::i18n::tr_args("graph-view-save-failed", &[("name", self.title()), ("why", &e.to_string())]))?;
         let said = (!saved.kept.is_empty()).then(|| {
             let copies = saved.kept.iter().map(|c| c.display().to_string()).collect::<Vec<_>>().join(", ");
             crate::i18n::tr_args("graph-view-kept", &[("name", self.title()), ("copies", &copies)])
@@ -503,11 +503,11 @@ impl GraphView {
     }
 
     /// Write a change that waits, now (a tab or the vault closes). A problem as text, or the sentence about a kept copy.
-    pub(crate) fn flush(&mut self, store: &views::Store) -> Option<String> {
+    pub(crate) fn flush(&mut self, tree: &crate::git::TreeGuard, store: &views::Store) -> Option<String> {
         if !self.save.pending() {
             return None;
         }
-        match self.write(store, Instant::now(), crate::scheduler::unix_now(), true) {
+        match self.write(tree, store, Instant::now(), crate::scheduler::unix_now(), true) {
             Ok((_, said)) => said,
             Err(e) => Some(e),
         }
@@ -2060,15 +2060,15 @@ mod tests {
             assert!(now.1 .0 != last.1 .0 || now.1 .1 != last.1 .1, "{what}: and the graph is another");
             last = now;
         };
-        v.create_file(Path::new("C.md"), "[[A]]").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("C.md"), "[[A]]").unwrap();
         check("a new note", &v);
         v.set_note_text(Path::new("C.md"), "[[A]] [[Ghost]]");
         check("a link to a note that is not there", &v);
         v.set_note_text(Path::new("C.md"), "[[A]] [[Ghost]] [[B]]");
         check("a link to another note", &v);
-        v.rename(Path::new("B.md"), Path::new("Renamed.md"), false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("B.md"), Path::new("Renamed.md"), false).unwrap();
         check("a rename", &v);
-        v.trash(Path::new("C.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("C.md")).unwrap();
         check("a note moved to the trash", &v);
     }
 

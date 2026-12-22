@@ -7,8 +7,7 @@
 //! * [`draw`]: the rows in view, the focus and the scroll.
 
 pub mod draw;
-pub mod flat;
-pub mod folds;
+pub use crate::tree_kit::{flat, folds};
 pub mod item;
 pub mod model;
 

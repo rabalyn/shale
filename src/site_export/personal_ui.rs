@@ -126,9 +126,16 @@ impl ShaleApp {
     /// "Publish anyway (I checked)": the findings are remembered until their notes change (SITE-093), and the publish starts again.
     fn publish_allow(&mut self, found: &[Finding]) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // the list is a file of the vault: read, changed and written under one hold, tried once; busy, the findings stay to be allowed again (SYNC-160)
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            return;
+        };
         let mut memory = Memory::load(&root);
         memory.allow(SCOPE, found);
-        if let Err(e) = memory.save(&root) {
+        let saved = memory.save(&tree, &root);
+        drop(tree);
+        if let Err(e) = saved {
             self.toast(e);
             return;
         }

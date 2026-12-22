@@ -84,7 +84,7 @@ pub(crate) fn icon_named(name: Option<&str>) -> Icon {
 }
 
 /// The add-on's icon as its manifest declares it; none for an add-on with no view of its own: no family, a window that Shale
-/// has already (the forge view, which keeps its icon, FRG-132), or only families that a built-in view shows.
+/// has already (the forge view, which has an icon of the host, FRG-301), or only families that a built-in view shows.
 pub(crate) fn declared(id: &str, manifest: &Manifest) -> Option<Declared> {
     if crate::addon_ui::register::has_window(id) {
         return None;
@@ -123,6 +123,22 @@ impl ShaleApp {
         settings.requires.iter().any(|r| r == id) || settings.other.get("addons").and_then(|a| a.get(id)).and_then(|t| t.get("sync-device")).is_some()
     }
 
+    /// The Forges icon (FRG-301) is a sidebar source of the host, hidden by default: it is drawn only while the forge add-on is in use here, and it
+    /// is brought to the ribbon once, the first time it is; a person who takes it off does not get it back.
+    fn forge_icon_tick(&mut self) {
+        let id = crate::forge::ADDON;
+        let used = self.forge.demo || (self.cfg.enabled_addons.iter().any(|a| a == id) && self.addons_app.is_installed(id) && self.addon_used_here(id));
+        self.side.forge_in_use = used;
+        if used && !self.cfg.forge_icon_placed {
+            self.cfg.forge_icon_placed = true;
+            if self.side.layout.restore(Item::FORGE) {
+                self.layout_changed();
+            } else {
+                self.save_config();
+            }
+        }
+    }
+
     /// Every frame: which add-ons have an icon (EXT-417), and an icon that is new gets its place at the end of the ribbon.
     pub(crate) fn addon_icons_tick(&mut self) {
         let generation = self.addons_app.installed_generation();
@@ -143,6 +159,7 @@ impl ShaleApp {
         let names = distinct_names(&found.iter().map(|(id, d)| (id.as_str(), d.name.as_str())).collect::<Vec<_>>());
         let in_use: BTreeMap<&'static str, AddonIcon> = found.into_iter().zip(names).map(|((id, d), name)| (leak_str(&format!("{id}/view")), AddonIcon { name: leak_str(&name), icon: d.icon, view: d.view })).collect();
         self.side.addons.in_use = in_use;
+        self.forge_icon_tick();
         let ids: Vec<&'static str> = self.side.addons.in_use.keys().copied().collect();
         if self.side.layout.place_addon_icons(&ids) {
             self.layout_changed();

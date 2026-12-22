@@ -5,7 +5,7 @@ use crate::sidebar::Item;
 use crate::sidebar_sources::*;
 
 fn desc(addon: &str, name: &'static str, after: &'static str) -> SidebarSourceDesc {
-    SidebarSourceDesc { key: Key::new(addon, name).unwrap(), icon: Icon::Mail, name, tip: "a source", movable: true, hidden_by_default: false, after, view: || View::mail(), shows: |v| *v == View::mail(), pane: Pane::Mail }
+    SidebarSourceDesc { key: Key::new(addon, name).unwrap(), icon: Icon::Mail, name, tip: "a source", movable: true, hidden_by_default: false, after, view: || View::mail(), shows: |v| *v == View::mail(), pane: Some(Pane::Mail) }
 }
 
 // spec: EXT-047
@@ -23,11 +23,11 @@ fn ext_047_the_four_sources_are_registered_from_inside_the_binary_under_core_key
     assert_eq!(SidebarSource::from_id("other/mail"), None);
 }
 
-// spec: FRG-132
+// spec: FRG-301
 #[test]
-fn frg_132_the_forges_icon_is_a_source_of_the_sidebar_that_waits_hidden_for_an_account_and_has_its_own_pane() {
+fn frg_301_the_forges_icon_is_a_source_of_the_ribbon_alone_that_waits_hidden_until_the_add_on_is_in_use() {
     let d = SidebarSource::FORGE.descriptor();
-    assert_eq!((d.key.to_string().as_str(), d.name, d.pane, d.hidden_by_default, d.after), ("shale/forge", "Forges", Pane::Forge, true, "chat"));
+    assert_eq!((d.key.to_string().as_str(), d.name, d.pane, d.movable, d.hidden_by_default, d.after), ("shale/forge", "Forges", None, false, true, "chat"));
     assert_eq!(SidebarSource::FORGE.id(), "forge");
     assert_ne!(d.icon, SidebarSource::CHAT.descriptor().icon, "its own glyph");
 }
@@ -39,7 +39,7 @@ fn ext_047_a_click_opens_the_view_of_the_source_and_that_view_marks_its_icon() {
     assert_eq!(SidebarSource::CHAT.view(), View::chat(None));
     assert_eq!(SidebarSource::FORGE.view(), View::forge(None));
     assert!(SidebarSource::FORGE.shows(Some(&View::forge(None))) && !SidebarSource::FORGE.shows(Some(&View::chat(None))));
-    assert!(SidebarSource::FORGE.descriptor().hidden_by_default, "the Forges icon waits for an account (FRG-132)");
+    assert!(SidebarSource::FORGE.descriptor().hidden_by_default, "the Forges icon waits for the add-on (FRG-301)");
     assert!(SidebarSource::SOCIAL.shows(Some(&View::social(None))));
     assert!(!SidebarSource::SOCIAL.shows(Some(&View::mail())) && !SidebarSource::MAIL.shows(None));
     assert!(SidebarSource::CHAT.descriptor().hidden_by_default && !SidebarSource::MAIL.descriptor().hidden_by_default);

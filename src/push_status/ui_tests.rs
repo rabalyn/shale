@@ -184,7 +184,7 @@ fn xwiki_139_the_tint_follows_a_push_and_a_save_through_the_marks_cache_without_
     let doc = app.notes.get_mut(&rel).expect("the open note");
     doc.text = "---\ntitle: Fresh\n---\n# Fresh\n\nedited after the push\n".to_string().into();
     doc.dirty = true;
-    app.save_note(&rel);
+    app.save_note(crate::git::TreeGuard::shared_test(), &rel);
     app.sink_marks.clock = Some(20.0);
     poll_until("the marks after the save", || {
         hl.frame(&mut app, vec![]);

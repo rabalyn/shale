@@ -40,12 +40,6 @@ ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the ag
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
-# The Forges section is a view that can live in the right sidebar (src/sidebar_sources.rs: `movable`; `Pane::Forge` is drawn by `movable_view_body`, src/sidebar_ui.rs:443), and it is
-# not there by default: the Forges icon of a new account goes to the ribbon and opens the forge tab, which says "choose a repository" (src/forge/view.rs `none_chosen`). So the settings
-# of a forge run place it: `[sidebars]` (`SidebarCfg`, src/config.rs:239, ids of `sidebar::Item::id`; an empty ribbon and an empty `hidden` are completed by `Layout::from_config`, src/sidebar.rs:335).
-FORGE_SIDEBAR = '[sidebars]\nribbon = []\nhidden = []\n\n[[sidebars.right]]\nicons = ["forge"]\nactive = "forge"\nweight = 0\n\n'
-
-
 def q(text):
     """A TOML basic string."""
     return json.dumps(str(text))
@@ -135,14 +129,14 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets", "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
-        cfg.append(FORGE_SIDEBAR)
         repos = sorted((seed.get("issues_per_repo") or {}))
         token = (token_of or (lambda name: forgejo_token(copy["port"])))("forgejo")
         cfg.append("[[addons.forge.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-forge", "name": "Memory forge", "url": "https://forgejo:3443", "folder": "Forge", "sync_on_start": True, "sync_hours": 1, "kind": "forgejo",
                                                                                       "repos": [{"name": f"{FORGEJO_USER}/{r}"} for r in repos]}.items()) + "\n")
         secrets.append(f"shale-addon/forge|mem-forge|token|{token}")
         mounts.append(("tests/forgejo-env/certs/ca.crt", "/etc/ssl/certs/ca-certificates.crt", "ro"))
-        out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so a click chooses the repository (points.toml `forge_steps`)
+        out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so clicks in its tree choose the repository (forgeview.py)
+        out["repo"] = f"{FORGEJO_USER}/{repos[0]}" if repos else ""  # the first favourite of the tree (they are sorted by name), whose Issues list is scrolled
         out["workload"] = "forge"
         # the proof is the server's log of the LIST requests of the view (`limit=30&page=N`, syncwatch.FORGE_LIST), not the background "did anything change" request (`limit=1&since=`)
         out["expect"] = {"sign": "server-log", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge", "project": copy.get("project"), "service": "forgejo",
@@ -297,7 +291,7 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
         raise ValueError("a joint run knows the kinds " + ", ".join(JOINT_ORDER))
     addons = sorted({a for sp in subs.values() for a in sp["addons"]} | set(extra_addons))
     out = {"kind": "joint", "cli": None, "kinds": list(subs), "parts": {k: sp["expect"] for k, sp in subs.items()}, "workloads": {k: sp["workload"] for k, sp in subs.items()},
-           "addons": addons, "feeds": [f for sp in subs.values() for f in sp["feeds"]], "views": [], "workload": "joint", "expect": {"sign": "joint", "count": 1}, "address": subs["matrix"].get("address")}
+           "addons": addons, "feeds": [f for sp in subs.values() for f in sp["feeds"]], "views": [], "workload": "joint", "expect": {"sign": "joint", "count": 1}, "address": subs["matrix"].get("address"), "repo": subs.get("forgejo", {}).get("repo", "")}
     out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"])
     out["secrets"] = [x for sp in subs.values() for x in sp["secrets"]]
     out["env"] = [f"SSL_CERT_FILE={CA_BUNDLE}"] + [e for sp in subs.values() for e in sp["env"] if not e.startswith(("SSL_CERT_FILE=", "FAKE_SECRET_DIR="))]

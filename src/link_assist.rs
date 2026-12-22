@@ -1155,12 +1155,13 @@ impl LinkAssist {
         let MediaTyped { vault, start, cursor, .. } = *m;
         // a copy writes into the vault: with the lock busy nothing is copied and the text stays as it is (SYNC-147)
         let mut tree = None;
-        if how == Choice::Copy && !crate::media::take_tree(&mut tree, &vault.root) {
+        // a file that is not media is copied even where media are linked, so the lock is taken for that too
+        if crate::media::intake::copies(how, src) && !crate::media::take_tree(&mut tree, &vault.root) {
             self.media.asking = None;
             self.media.error = Some(crate::i18n::tr("paste-tree-busy"));
             return (false, None);
         }
-        match crate::media::intake::bring(&vault.root, vault.libraries(), src, how, crate::media::local_date()) {
+        match crate::media::intake::bring(tree.as_ref(), &vault.root, vault.libraries(), src, how, crate::media::local_date()) {
             Ok(taken) => {
                 let link = taken.link();
                 // `[[!…` written as the start marker: replace the extra `[` too

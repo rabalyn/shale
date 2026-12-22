@@ -2,6 +2,7 @@
 //! read once, and a claim that is refused when the vault's `.shale` folder is a link out of the vault (SEC-056).
 
 use super::*;
+use serde_json::json;
 use test_dir::TestDir;
 
 // spec: EXT-105, EXT-103, ZAM-044

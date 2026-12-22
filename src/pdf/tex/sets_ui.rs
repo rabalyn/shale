@@ -507,16 +507,16 @@ fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str)
 
 /// Copy the chosen logo into the set (a few milliseconds, so in the frame), holding the vault's tree lock.
 fn copy_logo(sets_state: &SetsState, entries: &[SetEntry], set: &str, slot: Slot, from: &Path) -> Notice {
-    let (vault, info, _lock) = match locked_set(sets_state, entries, set) {
+    let (vault, info, lock) = match locked_set(sets_state, entries, set) {
         Ok(found) => found,
         Err(notice) => return notice,
     };
     match slot {
-        Slot::University => match sets::choose_logo(&vault.root, info, from) {
+        Slot::University => match sets::choose_logo(&lock, &vault.root, info, from) {
             Ok(name) => Notice::new(format!("The logo {name} is in the set “{}” now.", info.meta.name), true),
             Err(e) => Notice::new(format!("The logo was not copied: {e}"), false),
         },
-        Slot::Department => match sets::choose_department_logo(&vault.root, info, from) {
+        Slot::Department => match sets::choose_department_logo(&lock, &vault.root, info, from) {
             Ok(name) => Notice::new(format!("The department logo {name} is in the set “{}” now.", info.meta.name), true),
             Err(e) => Notice::new(format!("The department logo was not copied: {e}"), false),
         },
@@ -525,11 +525,11 @@ fn copy_logo(sets_state: &SetsState, entries: &[SetEntry], set: &str, slot: Slot
 
 /// Move the department logo of the set to the vault's trash, holding the vault's tree lock.
 fn remove_department_logo(sets_state: &SetsState, entries: &[SetEntry], set: &str) -> Notice {
-    let (vault, info, _lock) = match locked_set(sets_state, entries, set) {
+    let (vault, info, lock) = match locked_set(sets_state, entries, set) {
         Ok(found) => found,
         Err(notice) => return notice,
     };
-    match sets::remove_department_logo(&vault.root, info) {
+    match sets::remove_department_logo(&lock, &vault.root, info) {
         Ok(()) => Notice::new(format!("The department logo of the set “{}” is in the vault's trash now.", info.meta.name), true),
         Err(e) => Notice::new(format!("The department logo was not removed: {e}"), false),
     }

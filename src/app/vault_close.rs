@@ -6,6 +6,7 @@
 use super::vault_load::After;
 use super::{ShaleApp, TasksFilter};
 use crate::busy::{Cancel, Key, Task};
+use crate::git::{TreeGuard, TreeLock};
 use crate::known_vaults::canonical;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -50,7 +51,10 @@ pub struct Remove {
 /// not the attachments, never a `.git`. There is no system trash in Shale, so this is a plain
 /// delete limited to exactly `<root>/.shale` and `<root>/.trash`; a link by that name is removed
 /// as a link, never followed. Returns what could not be removed.
-pub fn remove_shale_files(root: &Path, what: Remove) -> Vec<String> {
+pub fn remove_shale_files(tree: &TreeGuard, root: &Path, what: Remove) -> Vec<String> {
+    if let Err(e) = tree.covers(root) {
+        return vec![e.to_string()];
+    }
     let mut problems = Vec::new();
     for (wanted, name) in [(what.shale, ".shale"), (what.trash, crate::vault::TRASH_DIR)] {
         if !wanted {
@@ -123,7 +127,7 @@ impl ShaleApp {
         if self.graphs.has_unsaved() {
             match self.sync.tree.try_hold() {
                 Some(held) => {
-                    for problem in self.graphs.flush_all() {
+                    for problem in self.graphs.flush_all(&held) {
                         self.toast(problem);
                     }
                     drop(held);
@@ -298,11 +302,22 @@ impl ShaleApp {
             }
             self.drop_open_vault();
         }
+        // the folders are removed under the vault's lock, tried once; busy, they stay and the vault stays in the list, so that it can be asked again
+        let lock = TreeLock::for_vault(&path);
+        let held = (remove != Remove::default()).then(|| lock.try_hold());
+        if matches!(held, Some(None)) {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            self.save_config();
+            if is_open {
+                self.open_vault_menu();
+            }
+            return;
+        }
         self.cfg.vaults.forget(&path);
         if self.cfg.vault.as_deref().is_some_and(|v| canonical(v) == path) {
             self.cfg.vault = None;
         }
-        for p in remove_shale_files(&path, remove) {
+        for p in held.flatten().map(|tree| remove_shale_files(&tree, &path, remove)).unwrap_or_default() {
             self.toast(p);
         }
         self.save_config();

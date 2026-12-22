@@ -143,7 +143,7 @@ fn check_atomic_save(label: &str, root: &Path) {
     fsutil::write_atomic(&w.0.join("N.md"), b"").unwrap();
     for i in 0..40 {
         let text = note(i);
-        let Saved::Written(s) = vault.save_checked(Path::new("N.md"), &text, base).unwrap() else { panic!("{label}: a save of our own text is no conflict") };
+        let Saved::Written(s) = vault.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), &text, base).unwrap() else { panic!("{label}: a save of our own text is no conflict") };
         base = s;
         assert_eq!(crate::note_props::unstamped(&fsutil::read_to_string(w.0.join("N.md")).unwrap()), text, "{label}: what was saved is what is read back");
     }
@@ -189,7 +189,7 @@ fn check_server_writes(label: &str, root: &Path) {
     fsutil::copy_new(&w.0.join("new7.md"), &w.0.join("copy.md")).unwrap();
     expect.push(("copy.md".to_string(), note(7).into_bytes()));
     let mut vault = Vault::open(&w.0).unwrap();
-    let Saved::Written(_) = vault.save_checked(Path::new("fresh.md"), "# Fresh\n", Stamp::of("")).unwrap() else { panic!("{label}: a new note is no conflict") };
+    let Saved::Written(_) = vault.save_checked(crate::git::TreeGuard::shared_test(), Path::new("fresh.md"), "# Fresh\n", Stamp::of("")).unwrap() else { panic!("{label}: a new note is no conflict") };
     let fresh = fs::read(w.0.join("fresh.md")).unwrap();
     expect.push(("fresh.md".to_string(), fresh));
     assert_server_holds(label, root, &w.0, expect, "40 new files, a copy and a new note");
@@ -328,7 +328,7 @@ fn check_outside_change(label: &str, root: &Path) {
     let w = Work::new(root, "outside");
     let mut vault = Vault::open(&w.0).unwrap();
     let rel = Path::new("N.md");
-    let Saved::Written(_) = vault.save_checked(rel, "aaaa\n", Stamp::of("")).unwrap() else { panic!() };
+    let Saved::Written(_) = vault.save_checked(crate::git::TreeGuard::shared_test(), rel, "aaaa\n", Stamp::of("")).unwrap() else { panic!() };
     assert!(vault.rescan().is_empty(), "{label}: nothing changed");
     // in place, the same length, right now: the modification time may be the same
     let len = fs::metadata(w.0.join("N.md")).unwrap().len() as usize;
@@ -363,12 +363,12 @@ fn check_outside_change(label: &str, root: &Path) {
     // mount. Another device replaces the note (the same length again), and our save, based on the old text, becomes a conflict copy: the other text
     // stays, ours is in the copy.
     let rel2 = Path::new("N2.md");
-    let Saved::Written(base2) = vault.save_checked(rel2, "known text\n", Stamp::of("")).unwrap() else { panic!("{label}") };
+    let Saved::Written(base2) = vault.save_checked(crate::git::TreeGuard::shared_test(), rel2, "known text\n", Stamp::of("")).unwrap() else { panic!("{label}") };
     let known2 = fsutil::read_to_string(w.0.join("N2.md")).unwrap();
     let theirs2 = format!("{}\n", "z".repeat(known2.len() - 1));
     assert_eq!(theirs2.len(), known2.len());
     fsutil::write_atomic(&w.0.join("N2.md"), theirs2.as_bytes()).unwrap();
-    match vault.save_checked(rel2, "ours, typed meanwhile\n", base2).unwrap() {
+    match vault.save_checked(crate::git::TreeGuard::shared_test(), rel2, "ours, typed meanwhile\n", base2).unwrap() {
         Saved::Conflict { copy, theirs } => {
             assert_eq!(theirs.as_deref(), Ok(theirs2.as_str()), "{label}: the other text is what the file holds");
             assert!(fsutil::read_to_string(w.0.join(&copy)).unwrap().contains("ours, typed meanwhile"), "{label}: ours is in the copy");
@@ -395,9 +395,9 @@ fn check_conflict_copy(label: &str, root: &Path) {
     let w = Work::new(root, "conflict");
     let mut vault = Vault::open(&w.0).unwrap();
     let rel = Path::new("N.md");
-    let Saved::Written(base) = vault.save_checked(rel, "ours 1\n", Stamp::of("")).unwrap() else { panic!() };
+    let Saved::Written(base) = vault.save_checked(crate::git::TreeGuard::shared_test(), rel, "ours 1\n", Stamp::of("")).unwrap() else { panic!() };
     fsutil::write_atomic(&w.0.join("N.md"), b"theirs\n").unwrap();
-    match vault.save_checked(rel, "ours 2\n", base).unwrap() {
+    match vault.save_checked(crate::git::TreeGuard::shared_test(), rel, "ours 2\n", base).unwrap() {
         Saved::Conflict { copy, theirs } => {
             assert_eq!(theirs.as_deref(), Ok("theirs\n"), "{label}");
             assert_eq!(fsutil::read_to_string(w.0.join(&copy)).unwrap(), "ours 2\n", "{label}: our text is in the copy");
@@ -651,7 +651,7 @@ fn syncthing_env_saves_arrive_on_the_other_device_and_no_temp_file_leaks() {
     let mut last = String::new();
     for i in 0..30 {
         last = note(i);
-        let Saved::Written(s) = va.save_checked(rel, &last, base).unwrap() else { panic!("no conflict on A") };
+        let Saved::Written(s) = va.save_checked(crate::git::TreeGuard::shared_test(), rel, &last, base).unwrap() else { panic!("no conflict on A") };
         base = s;
         std::thread::sleep(Duration::from_millis(150));
     }
@@ -768,9 +768,9 @@ fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() 
     let p = Pair::new("local");
     let bases = (test_dir::TestDir::new("net016-a"), test_dir::TestDir::new("net016-b"));
     // the ID file of A reaches B, so both devices name the same vault; each keeps its own folder
-    assert_eq!(crate::device_local::place(&p.a, true, &bases.0), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &p.a, true, &bases.0), None);
     wait_until(60, "the vault ID to reach B", || p.b.join(crate::git::history::ID_FILE).is_file());
-    assert_eq!(crate::device_local::place(&p.b, true, &bases.1), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &p.b, true, &bases.1), None);
     st("pause");
     let mut da = VaultData::load(&p.a).0;
     da.state.recent_tags = vec!["from-a".into()];

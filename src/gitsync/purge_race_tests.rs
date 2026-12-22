@@ -44,7 +44,7 @@ fn chat_449_a_note_that_the_person_saved_between_the_read_and_the_replace_loses_
         // the break: in `scrub_once` replace the `replace_file_bytes(...)` call by `crate::fsutil::write_atomic_in(vault, &vault.join(rel), new.as_bytes())?` (the unchecked write): the person's edit
         // is overwritten, so the text lacks "edited by hand"
         let armed = their_moments(&abs, &[saves(&typed("edited by hand"))], plain, 0);
-        scrub_tree(&d, &[red()]).unwrap();
+        scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).unwrap();
         drop(armed);
         let now = read(&d, NOTE);
         assert!(now.contains("edited by hand") && now.contains("Message deleted") && !now.contains(SECRET), "plain {plain}: {now}");
@@ -63,12 +63,12 @@ fn chat_449_a_note_that_is_saved_at_every_try_is_an_error_so_that_nothing_is_com
     // the break: in `scrub_once` read `for _ in 0..1` (the error then comes too early: the last text is not theirs) or return `Ok(true)` after the loop (no error: `adopt` goes on and
     // commits the note with the deleted text in it)
     let armed = their_moments(&abs, &theirs, false, 0);
-    let e = scrub_tree(&d, &[red()]).unwrap_err();
+    let e = scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).unwrap_err();
     drop(armed);
     assert!(e.to_string().contains("again and again") && e.to_string().contains(NOTE), "{e}");
     assert!(read(&d, NOTE).contains(SECRET), "the deleted text is still in the file, and the error says so");
     // the next run, no fault: the text goes, the person's last text stays
-    scrub_tree(&d, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).unwrap();
     let now = read(&d, NOTE);
     assert!(now.contains(&format!("saved {}", NOTE_TRIES - 1)) && !now.contains(SECRET), "{now}");
 }
@@ -83,7 +83,7 @@ fn chat_449_a_note_that_is_deleted_meanwhile_stays_deleted_and_is_no_error() {
         }
         // the break: in `scrub_once` answer the `NotFound` of the replace with the unchecked write: the deleted note is back
         let armed = their_moments(&abs, &[None], plain, 0);
-        scrub_tree(&d, &[red()]).unwrap();
+        scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).unwrap();
         drop(armed);
         assert!(!abs.exists(), "plain {plain}");
         assert!(hidden_in(abs.parent().unwrap()).is_empty());
@@ -105,7 +105,7 @@ fn chat_449_a_conflict_copy_that_the_replace_made_of_a_third_version_loses_the_d
     // the break: in `scrub_once` drop `todo.extend(copy)` (the copy keeps the text, and a commit takes it into the history)
     let armed = fault::arm(Step::Exchange, 0, writer(typed("theirs")));
     fault::also(Step::Exchange, 1, writer(typed("third")));
-    scrub_tree(&d, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).unwrap();
     drop(armed);
     let now = read(&d, NOTE);
     assert!(now.contains("hello theirs") && !now.contains(SECRET), "{now}");
@@ -122,13 +122,13 @@ fn chat_449_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_utf8_is_l
     // a folder where the note should be: reading it fails with something else than "not found"
     // the break: in `scrub_once` answer every read error with `return Ok(true)` (as before #1432): the purged text may stay and nothing says so
     fs::create_dir_all(d.join(NOTE)).unwrap();
-    assert!(scrub_tree(&d, &[red()]).is_err());
+    assert!(scrub_tree(crate::git::TreeGuard::shared_test(), &d, &[red()]).is_err());
     fs::remove_dir(d.join(NOTE)).unwrap();
     // not text: not read as a note, left byte for byte and **reported** (CHAT-571), here and in the history
     let bytes: Vec<u8> = [&b"\xff\xfe"[..], secret_note().as_bytes()].concat();
     fs::write(d.join(NOTE), &bytes).unwrap();
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&d, &[red()], &mut remains, &mut vec![], &Default::default()).unwrap();
+    crate::git::purge::scrub_tree_report(crate::git::TreeGuard::shared_test(), &d, &[red()], &mut remains, &mut vec![], &Default::default()).unwrap();
     assert_eq!(fs::read(d.join(NOTE)).unwrap(), bytes);
     assert_eq!(remains.iter().map(|r| (r.versions, r.reason)).collect::<Vec<_>>(), vec![(1, crate::git::purge::Reason::Undecodable)]);
 }

@@ -193,9 +193,9 @@ mod tests {
         let mut v = Vault::open(&dir).unwrap();
         let (b, id) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
         // the copy sorts before nothing and after the note, and a copy alone must not be found either
-        v.create_file(&daily("Dev 2026-11-27 (conflict 2026-11-28 1015).md"), &b).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-27 (conflict 2026-11-28 1015).md"), &b).unwrap();
         assert_eq!(Index::read(&v).find("@ada:x", &id), None, "a copy alone archives nothing");
-        v.create_file(&daily("Dev 2026-11-27.md"), &b).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-27.md"), &b).unwrap();
         let ix = Index::read(&v);
         assert_eq!(ix.find("@ada:x", &id).map(|f| f.0.clone()), Some(daily("Dev 2026-11-27.md")));
         assert_eq!(ix.days("@ada:x", "!r:x").len(), 1);
@@ -209,10 +209,10 @@ mod tests {
         let (a, ida) = note(Kind::Messages, "@ada:x", "!r:x", "Release plan");
         let (b, idb) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
         let (c, idc) = note(Kind::Thread, "@ben:x", "!r:x", "Agreed");
-        v.create_file(Path::new("one.md"), &a).unwrap();
-        v.create_file(&daily("Dev 2026-11-27.md"), &b).unwrap();
-        v.create_file(Path::new("three.md"), &c).unwrap();
-        v.create_file(Path::new("plain.md"), "---\ntype: note\n---\n# Hi ^m-0123456789abcdef\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("one.md"), &a).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-27.md"), &b).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("three.md"), &c).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("plain.md"), "---\ntype: note\n---\n# Hi ^m-0123456789abcdef\n").unwrap();
         let ix = Index::read(&v);
         assert_eq!(ix.find("@ada:x", &ida), Some(&(PathBuf::from("one.md"), Kind::Messages)));
         assert_eq!(ix.find("@ada:x", &idb).map(|f| f.1), Some(Kind::Archive));
@@ -231,7 +231,7 @@ mod tests {
         let mut v = Vault::open(&dir).unwrap();
         let e = demo_event("Back from lunch");
         let old = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\ntext\n", anchor(&e.event_id));
-        v.create_file(&Path::new("Chat").join("Old").join("2026-11.md"), &old).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &Path::new("Chat").join("Old").join("2026-11.md"), &old).unwrap();
         let ix = Index::read(&v);
         assert_eq!(ix.find("@ada:x", &e.event_id).map(|f| f.1), Some(Kind::Archive));
         assert_eq!(ix.room_dir("@ada:x", "!r:x"), Some(Path::new("Chat").join("Old").as_path()));
@@ -251,9 +251,9 @@ mod tests {
         let bold = format!("{}**09:12** Ben · @ben:x ^{}\n\ntext\n\n*09:14* ^{}\n\nmore\n", front("2026-11-26"), anchor(&e2.event_id), anchor("$more:x"));
         // the first version's header with the full time
         let old = format!("---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\ntext\n", anchor(&e3.event_id));
-        v.create_file(&daily("Dev 2026-11-27.md"), &new).unwrap();
-        v.create_file(&daily("Dev 2026-11-26.md"), &bold).unwrap();
-        v.create_file(&Path::new("Chat").join("Dev").join("2026-11.md"), &old).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-27.md"), &new).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-26.md"), &bold).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &Path::new("Chat").join("Dev").join("2026-11.md"), &old).unwrap();
         let ix = Index::read(&v);
         for id in [&id_new, &e2.event_id, &e3.event_id, "$more:x"] {
             assert_eq!(ix.find("@ada:x", id).map(|f| f.1), Some(Kind::Archive), "{id}");
@@ -269,8 +269,8 @@ mod tests {
         let mut v = Vault::open(&dir).unwrap();
         let (n1, _) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
         let n0 = n1.replace("date: 2026-11-27", "date: 2026-11-03");
-        v.create_file(&daily("Dev 2026-11-27.md"), &n1).unwrap();
-        v.create_file(&daily("Dev 2026-11-03.md"), &n0).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-27.md"), &n1).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &daily("Dev 2026-11-03.md"), &n0).unwrap();
         let ix = Index::read(&v);
         let days = ix.days("@ada:x", "!r:x");
         assert_eq!(days.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["2026-11-03", "2026-11-27"]);
@@ -289,6 +289,9 @@ mod tests {
     fn a_note_that_is_open_counts_with_the_text_of_its_buffer() {
         struct Open(Vault, String);
         impl NoteIo for Open {
+            fn tree(&self) -> std::io::Result<&crate::git::TreeGuard> {
+                Ok(crate::git::TreeGuard::shared_test())
+            }
             fn vault(&self) -> &Vault {
                 &self.0
             }
@@ -298,7 +301,7 @@ mod tests {
             fn create(&mut self, _: &Path, _: &str) -> std::io::Result<PathBuf> {
                 unreachable!()
             }
-            fn edit(&mut self, _: &Path, _: &dyn Fn(&str) -> Option<String>) -> std::io::Result<bool> {
+            fn edit(&mut self, _: &Path, _: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> std::io::Result<bool> {
                 unreachable!()
             }
             fn save_media(&mut self, _: &Path, _: &str, _: &[u8]) -> std::io::Result<PathBuf> {
@@ -318,7 +321,7 @@ mod tests {
         let mut v = Vault::open(&dir).unwrap();
         let (a, ida) = note(Kind::Messages, "@ada:x", "!r:x", "Release plan");
         let (b, idb) = note(Kind::Messages, "@ada:x", "!r:x", "Back from lunch");
-        v.create_file(Path::new("one.md"), &a).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("one.md"), &a).unwrap();
         let ix = Index::read(&Open(v, b));
         assert!(ix.find("@ada:x", &idb).is_some(), "the buffer's text");
         assert!(ix.find("@ada:x", &ida).is_none(), "the old text on disk is not what the note says now");

@@ -8,6 +8,7 @@
 //! whole once before the first change that would replace its text.
 
 use super::{Item, Source};
+use crate::git::TreeGuard;
 use crate::own::blocks::{self, Rules};
 use crate::own::canon::{unix, uses_crlf, value, with_ends};
 use crate::own::kinds::{Foreign, Made};
@@ -210,23 +211,23 @@ pub fn refuse(vault: &Vault, rel: &std::path::Path, it: &Item) -> Option<String>
 
 /// The note of an item made or written again: a note that is replaced is brought up to date by [`replace`], a new mail, event or post gets its check line ([`first`]), any other new
 /// note is written as it is. The vault-relative path of the note.
-pub fn write(vault: &mut Vault, rel: &std::path::Path, text: &str, replacing: bool, owned: bool) -> std::io::Result<PathBuf> {
+pub fn write(tree: &TreeGuard, vault: &mut Vault, rel: &std::path::Path, text: &str, replacing: bool, owned: bool) -> std::io::Result<PathBuf> {
     if replacing {
         // only a mail, an event or a post is ever replaced (it is found by what it says)
-        replace(vault, rel, text).map(|_| rel.to_path_buf())
+        replace(tree, vault, rel, text).map(|_| rel.to_path_buf())
     } else if owned {
-        vault.create_file(rel, &first(text))
+        vault.create_file(tree, rel, &first(text))
     } else {
-        vault.create_file(rel, text)
+        vault.create_file(tree, rel, text)
     }
 }
 
 /// The neighbours of a new mail or post in its thread get the link to the new note `note`, and only that line (IMP-070, IMP-071): the notes that were changed are told to the caller
 /// in `touched`, a failure in `errors`.
-pub fn link_neighbours(vault: &mut Vault, note: &std::path::Path, neighbours: Vec<(PathBuf, &'static str)>, errors: &mut Vec<String>, touched: &mut Vec<PathBuf>) {
+pub fn link_neighbours(tree: &TreeGuard, vault: &mut Vault, note: &std::path::Path, neighbours: Vec<(PathBuf, &'static str)>, errors: &mut Vec<String>, touched: &mut Vec<PathBuf>) {
     let link = super::yaml(&super::people::link_to(vault, note));
     for (n, key) in neighbours {
-        match vault.edit_note(&n, |t| set_link(t, key, &link)) {
+        match vault.edit_note(tree, &n, |t| set_link(t, key, &link)) {
             Ok(true) => touched.push(n),
             Ok(false) => {}
             Err(e) => errors.push(format!("“{}”: could not change its {key} link: {e}", crate::vault::rel_to_string(&n))),
@@ -236,10 +237,10 @@ pub fn link_neighbours(vault: &mut Vault, note: &std::path::Path, neighbours: Ve
 
 /// Write `made` over the note `rel` of an item imported before, by the rule: the text is read again under the write of the vault (an edit between the dialog and now is
 /// seen), the copy of the whole note, when the rule asks for one, is written first, and a note of a newer Shale is left as it is. Whether the note changed.
-pub fn replace(vault: &mut Vault, rel: &std::path::Path, made: &str) -> std::io::Result<bool> {
+pub fn replace(tree: &TreeGuard, vault: &mut Vault, rel: &std::path::Path, made: &str) -> std::io::Result<bool> {
     let (root, note) = (vault.root.clone(), vault.abs(rel));
     let mut failed: Option<String> = None;
-    let changed = vault.edit_note(rel, |old| {
+    let changed = vault.edit_note(tree, rel, |old| {
         // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
         failed = None;
         match again(old, made) {
@@ -249,7 +250,7 @@ pub fn replace(vault: &mut Vault, rel: &std::path::Path, made: &str) -> std::io:
             }
             Ok(m) => {
                 if m.copy {
-                    if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &note, old) {
+                    if let Err(e) = crate::addons::layout_note::write::keep_copy(tree, &root, &note, old) {
                         failed = Some(e);
                         return None;
                     }

@@ -89,7 +89,7 @@ fn site_093_a_decision_is_remembered_per_file_and_finding_until_the_file_changes
     let mut memory = Memory::load(&dir);
     assert_eq!(memory.open("publish", first.clone()), first, "nothing was decided yet");
     memory.allow("publish", &first);
-    memory.save(&dir).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &dir).unwrap();
     // read back from the disk
     let memory = Memory::load(&dir);
     assert!(memory.open("publish", first.clone()).is_empty(), "the same file, the same finding: allowed");
@@ -348,7 +348,7 @@ fn site_100_the_decision_about_unread_contacts_holds_until_a_file_or_the_set_cha
     let mut memory = Memory::load(dir.path());
     assert_eq!(memory.open("publish", found.clone()), found);
     memory.allow("publish", &found);
-    memory.save(dir.path()).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), dir.path()).unwrap();
     // nothing changed: not asked again, also when the vault is read again
     let memory = Memory::load(dir.path());
     let again = list_findings(&source_of(dir.path()).read());
@@ -442,7 +442,7 @@ fn site_105_a_file_that_cannot_be_read_as_text_is_not_looked_into_never_clean_an
     // the person allows them; the same files are not asked about again
     let mut memory = Memory::load(&dir);
     memory.allow("publish", &found);
-    memory.save(&dir).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &dir).unwrap();
     let again = scan_one(&dir, &rels, &Known::default());
     assert!(Memory::load(&dir).open("publish", again).is_empty());
     // the break: let `bytes_stamp` return the length: a changed file of the same length is then still allowed

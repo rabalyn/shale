@@ -160,7 +160,7 @@ mod tests {
         v.set_note_text(Path::new("A.md"), "x\nhelloo\n");
         cache.get(&v);
         assert_eq!(built() - b, 1, "a key typed into plain prose");
-        v.create_file(Path::new("B.md"), "x\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("B.md"), "x\n").unwrap();
         assert_eq!(cache.get(&v).files.len(), 2);
         v.set_note_text(Path::new("B.md"), "---\ntitle: Bee\n---\nx\n");
         assert_eq!(cache.get(&v).titles.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["Bee"]);

@@ -52,7 +52,7 @@ fn data_026_a_save_of_a_note_with_the_mark_writes_the_mark_and_one_block_and_kee
         assert_eq!(text, original, "the index holds the text without the mark");
         let edited = text.replace("# Body", "# Body changed");
         // the break: in `decode_note` leave the mark in the text (`Ok((text, None))` at once): the front matter is not found and a second block is written
-        assert!(matches!(v.save_checked(rel, &edited, Stamp::of(&text)).unwrap(), Saved::Written(_)), "crlf {crlf}");
+        assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, &edited, Stamp::of(&text)).unwrap(), Saved::Written(_)), "crlf {crlf}");
         let disk = after_the_mark(&d, "N.md");
         assert_eq!(disk.matches("created:").count(), 1, "one block: {disk:?}");
         assert_eq!(without_modified(&disk), without_modified(&original.replace("# Body", "# Body changed")), "every other byte as it was, crlf {crlf}");
@@ -69,10 +69,10 @@ fn data_026_a_property_a_priority_a_task_and_a_link_rewrite_keep_the_mark_and_wr
     let (mut v, d) = vault_of("edits", &[("N.md", marked(PROPS)), ("L.md", marked("see [[N]]\n"))]);
     let rel = Path::new("N.md");
     // the break: in `Vault::edit_note` pass `None` instead of `read.form` to `replace_note_file`: the mark is gone after the first edit
-    assert!(v.edit_note(rel, |t| Some(crate::properties::write(t, "status", &Value::Text("done".into())))).unwrap());
-    assert!(v.edit_note(rel, |t| Some(crate::note_props::with_priority(t, Some(crate::note_props::Priority::High)))).unwrap());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| Some(crate::properties::write(t, "status", &Value::Text("done".into())))).unwrap());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| Some(crate::note_props::with_priority(t, Some(crate::note_props::Priority::High)))).unwrap());
     assert!(v
-        .edit_note(rel, |t| {
+        .edit_note(crate::git::TreeGuard::shared_test(), rel, |t| {
             let mut s = t.to_string();
             let at = s.find("[ ]")? + 1;
             crate::markdown::toggle_task_at(&mut s, at).then_some(s)
@@ -85,7 +85,7 @@ fn data_026_a_property_a_priority_a_task_and_a_link_rewrite_keep_the_mark_and_wr
     assert!(disk.contains("created: 2020-01-02T03:04:05+00:00\nmodified: 2020-01-02T03:04:05+00:00\n"), "an edit of the front matter moves no date: {disk:?}");
     assert_eq!(v.notes[rel].form, Some(NoteForm::Utf8Mark));
     // a rename rewrites the link of the other note, which has the mark too
-    let done = v.rename(rel, Path::new("M.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), rel, Path::new("M.md"), true).unwrap();
     assert!(done.changed.contains(&PathBuf::from("L.md")), "{:?}", done.changed);
     assert_eq!(after_the_mark(&d, "L.md"), "see [[M]]\n");
     assert_eq!(after_the_mark(&d, "M.md"), disk, "the renamed note is the same bytes");
@@ -123,7 +123,7 @@ fn data_026_only_a_set_is_a_charset_and_a_mark_is_utf8_already() {
     assert_eq!(v.note_charset(Path::new("M.md")), None, "no banner for a mark");
     assert_eq!(v.note_charset(Path::new("L.md")), Some(Charset::Windows1252));
     let text = v.notes[Path::new("M.md")].text.clone();
-    let err = v.convert_note_to_utf8(Path::new("M.md"), &text, Stamp::of(&text)).unwrap_err();
+    let err = v.convert_note_to_utf8(crate::git::TreeGuard::shared_test(), Path::new("M.md"), &text, Stamp::of(&text)).unwrap_err();
     assert!(err.to_string().contains("UTF-8 already"), "{err}");
 }
 
@@ -190,7 +190,7 @@ fn data_026_another_program_that_only_adds_or_takes_off_the_mark_is_no_conflict_
         fs::write(d.join(rel), on_disk(after_mark, PROPS)).unwrap();
         let edited = text.replace("# Body", "# Body changed");
         // the break: in `write_form` decide by `indexed` alone (`(form, _) => form`): the mark comes back or is lost again
-        assert!(matches!(v.save_checked(rel, &edited, Stamp::of(&text)).unwrap(), Saved::Written(_)), "no conflict, mark {before_mark} to {after_mark}");
+        assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, &edited, Stamp::of(&text)).unwrap(), Saved::Written(_)), "no conflict, mark {before_mark} to {after_mark}");
         let bytes = fs::read(d.join(rel)).unwrap();
         assert_eq!(bytes.starts_with(MARK_BYTES), after_mark, "what is on the disk decides");
         assert_eq!(bytes.windows(3).filter(|w| *w == MARK_BYTES).count(), usize::from(after_mark));
@@ -211,7 +211,7 @@ fn data_026_a_real_change_by_another_program_is_a_conflict_and_both_copies_are_r
         let theirs = PROPS.replace("status: open", "status: closed");
         fs::write(d.join(rel), on_disk(theirs_marked, &theirs)).unwrap();
         let mine = text.replace("# Body", "# Body mine");
-        let Saved::Conflict { copy, theirs: seen } = v.save_checked(rel, &mine, Stamp::of(&text)).unwrap() else { panic!("a real change is a conflict") };
+        let Saved::Conflict { copy, theirs: seen } = v.save_checked(crate::git::TreeGuard::shared_test(), rel, &mine, Stamp::of(&text)).unwrap() else { panic!("a real change is a conflict") };
         assert_eq!(seen.as_deref(), Ok(theirs.as_str()), "their text, without the mark");
         assert_eq!(fs::read(d.join(rel)).unwrap(), on_disk(theirs_marked, &theirs), "their version stays as it is, byte for byte");
         // our text in the form of the file that is on the disk (its mark decides): the copy opens as the note would
@@ -227,14 +227,14 @@ fn data_026_a_text_with_two_marks_loses_one_and_gets_one_back_and_a_note_that_is
     let text = v.notes[rel].text.clone();
     assert_eq!(text, "\u{feff}x\n");
     // (an edit that is no save: a save would put the dates in a block above the second mark, which is a character of the text)
-    assert!(v.edit_note(rel, |t| Some(format!("{t}more\n"))).unwrap());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| Some(format!("{t}more\n"))).unwrap());
     assert_eq!(fs::read(d.join(rel)).unwrap(), [MARK_BYTES, MARK_BYTES, b"x\nmore\n"].concat(), "two marks, as they were");
     // the file is gone: the form of the index is the one the new file gets
     fs::remove_file(d.join(rel)).unwrap();
     let text = "plain\n";
     v.set_note_text(rel, text);
     v.notes.get_mut(rel).map(Arc::make_mut).unwrap().form = Some(NoteForm::Utf8Mark);
-    assert!(matches!(v.save_checked(rel, text, Stamp::of(text)).unwrap(), Saved::Written(_)));
+    assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, text, Stamp::of(text)).unwrap(), Saved::Written(_)));
     assert!(fs::read(d.join(rel)).unwrap().starts_with(MARK_BYTES), "the mark of the index");
 }
 
@@ -244,11 +244,11 @@ fn data_026_a_new_note_and_a_template_with_the_mark_do_not_hold_it_in_the_middle
     let d = test_dir::TestDir::new("bom-new");
     let mut v = Vault::open(&d).unwrap();
     // the break: in `new_note_text` do not take the mark off: the dates are put in a block above the mark
-    let rel = v.create_file(Path::new("A.md"), "\u{feff}---\ntitle: T\n---\nb\n").unwrap();
+    let rel = v.create_file(crate::git::TreeGuard::shared_test(), Path::new("A.md"), "\u{feff}---\ntitle: T\n---\nb\n").unwrap();
     let text = fs::read_to_string(d.join(&rel)).unwrap();
     assert!(text.starts_with("---\n") && !text.contains(MARK) && text.contains("title: T\n") && text.contains("created:"), "{text:?}");
     assert_eq!(text.matches("---").count(), 2, "one block: {text:?}");
     // the same for the note that `note_create` makes of a template text
-    let made = crate::note_create::create_path(&d, Path::new(""), "B", Some("\u{feff}---\ntitle: T\n---\nb\n")).unwrap();
+    let made = crate::note_create::create_path(crate::git::TreeGuard::shared_test(), &d, Path::new(""), "B", Some("\u{feff}---\ntitle: T\n---\nb\n")).unwrap();
     assert_eq!(fs::read_to_string(d.join(made)).unwrap(), "---\ntitle: T\n---\nb\n");
 }

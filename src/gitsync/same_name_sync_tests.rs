@@ -149,7 +149,7 @@ fn purged_remote(tag: &str, b_has_pair: bool) -> (Env, PathBuf, PathBuf) {
     write(&a, PIC, "picture of a password");
     env.sync(&a);
     env.sync(&b);
-    purge::scrub_tree(&a, &[red()]).unwrap();
+    purge::scrub_tree(crate::git::TreeGuard::shared_test(), &a, &[red()]).unwrap();
     env.sync(&a);
     let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
     let Outcome::NeedsConsent(ask) = purge::run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("asks") };

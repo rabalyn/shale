@@ -517,6 +517,21 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     assert!(err.starts_with("shale: ") && err.contains("is not a folder"), "{err}");
 }
 
+// spec: SYNC-165, SEC-030
+#[test]
+fn sync_165_without_the_vaults_id_busy_files_leave_the_publish_target_unconfirmed_and_nothing_is_written() {
+    let st = Stack::new("confirm-busy", false, &[("A.md", "a\n")]).unwrap();
+    let id = st.f.dir.join(crate::git::history::ID_FILE);
+    let _ = std::fs::remove_file(&id);
+    let lock = crate::git::TreeLock::for_vault(&st.f.dir).try_hold().expect("the files are free");
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Err(crate::git::history::ID_BUSY.to_string()), "never taken as confirmed");
+    assert_eq!(confirm_target(&st.f.dir, &st.base, &st.url(), BRANCH), Err(crate::git::history::ID_BUSY.to_string()));
+    assert!(!id.exists(), "nothing was written");
+    assert_eq!(crate::git::TreeLock::for_vault(&st.f.dir).waits(), 0, "never waited for");
+    drop(lock);
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
+}
+
 // spec: SEC-030, SITE-066
 #[test]
 fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer_confirms_the_address() {
@@ -526,19 +541,19 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
         let (mut out, mut err) = (Vec::new(), Vec::new());
         run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &mut out, &mut err)
     };
-    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
     let why = go(false).unwrap_err().to_string();
     assert!(why.contains("not confirmed") && why.contains("--confirm-target"), "{why}");
     assert!(st.remote(&["for-each-ref"]).is_empty(), "nothing was sent");
     go(true).unwrap();
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_none(), "the confirmation is kept on this computer");
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_none(), "the confirmation is kept on this computer");
     go(false).unwrap();
     // another address or branch is another question
     st.rules(&format!("\"all_notes\": true, \"url\": {}, \"branch\": \"other\"", serde_json::to_string(&st.url()).unwrap()));
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
     // a confirmation that is written into the vault means nothing
     st.f.file(".shale/publish-targets", "x\n");
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
 }
 
 // spec: SEC-030
@@ -549,7 +564,7 @@ fn sec_030_a_vault_whose_id_cannot_be_read_or_made_is_not_confirmed() {
     let _ = std::fs::remove_file(&id);
     // a folder where the ID file should be: nothing to read, and nothing can be written there
     std::fs::create_dir_all(&id).unwrap();
-    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
 }
 
 fn personal(r: Result<Published, Failure>) -> Vec<crate::personal_data::Finding> {
@@ -595,7 +610,7 @@ fn site_093_publish_anyway_is_remembered_until_the_note_changes_and_the_other_fi
     // "publish anyway (I checked)" as the dialog does it
     let mut memory = crate::personal_data::Memory::load(&st.f.dir);
     memory.allow(crate::site_export::personal::SCOPE, &found);
-    memory.save(&st.f.dir).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &st.f.dir).unwrap();
     st.publish().unwrap();
     // nothing changed: publishing again does not ask again
     st.publish().unwrap();

@@ -38,6 +38,7 @@ pub(crate) fn modal_kind(modal: &Modal) -> String {
         Modal::Palette => "palette",
         Modal::Rename { .. } => "rename",
         Modal::NewFolder { .. } => "new_folder",
+        Modal::NewNoteKept(_) => "new_note_kept",
         Modal::ConfirmTrash { .. } => "confirm_trash",
         Modal::OpenUnlisted { .. } => "open_unlisted",
         Modal::Settings { .. } => "settings",

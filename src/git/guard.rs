@@ -80,7 +80,8 @@ impl Checked {
         Checked(map.unwrap_or_default())
     }
 
-    pub fn save(&self, vault: &Path) -> Result<(), String> {
+    pub fn save(&self, tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+        tree.covers(vault).map_err(|e| e.to_string())?;
         let p = vault.join(CHECKED);
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;
@@ -102,13 +103,13 @@ pub fn excludable(f: &Finding) -> bool {
 }
 
 /// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
-pub fn approve(vault: &Path, findings: &[Finding]) -> Result<(), String> {
+pub fn approve(tree: &TreeGuard, vault: &Path, findings: &[Finding]) -> Result<(), String> {
     let mut c = Checked::load(vault);
     // (a name that is not UTF-8 is approved under its own key, `names::key`)
     for f in findings {
         c.0.insert(names::key(&f.at), f.blob.clone());
     }
-    c.save(vault)
+    c.save(tree, vault)
 }
 
 /// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).

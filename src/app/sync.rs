@@ -469,6 +469,30 @@ impl ShaleApp {
         );
     }
 
+    /// "Connect" or "Change remote" of the Advanced part.
+    fn set_remote(&mut self, root: &Path, url: String) {
+        if crate::gitsync::movein::local_history_of(root, &self.usage.places.history).is_some() {
+            // the versions kept on this computer move into the vault first: a job (SYNC-072)
+            self.start_join(root.to_path_buf(), url);
+            return;
+        }
+        // tried once: busy, nothing is connected and the typed address stays in its field (SYNC-160)
+        let connected = match self.try_hold_sync_tree() {
+            Some(tree) => gitsync::connect(&tree, &self.sync.git, root, &url),
+            None => Err(crate::i18n::tr("templates-tree-busy")),
+        };
+        match connected {
+            Ok(()) => {
+                self.sync.remote = Some(url);
+                self.sync.last_start = None;
+                self.apply_default_ignore_rules();
+                self.toast("Remote set; syncing now");
+                self.start_sync();
+            }
+            Err(e) => self.toast(format!("Could not set the remote: {e}")),
+        }
+    }
+
     /// The "Git sync" part of the settings. Returns whether a setting changed.
     pub(crate) fn sync_settings_ui(&mut self, ui: &mut Ui) -> bool {
         self.sync.rects.clear();
@@ -532,21 +556,7 @@ impl ShaleApp {
                 self.sync.rects.push(("connect", b.rect));
                 if b.clicked() {
                     let url = self.sync.url.trim().to_string();
-                    if crate::gitsync::movein::local_history_of(&root, &self.usage.places.history).is_some() {
-                        // the versions kept on this computer move into the vault first: a job (SYNC-072)
-                        self.start_join(root.clone(), url);
-                    } else {
-                        match gitsync::connect(&self.sync.git, &root, &url) {
-                            Ok(()) => {
-                                self.sync.remote = Some(url);
-                                self.sync.last_start = None;
-                                self.apply_default_ignore_rules();
-                                self.toast("Remote set; syncing now");
-                                self.start_sync();
-                            }
-                            Err(e) => self.toast(format!("Could not set the remote: {e}")),
-                        }
-                    }
+                    self.set_remote(&root, url);
                 }
                 busy::ui::status(ui, &self.busy, &crate::gitsync::wizard::CONNECT);
             });
@@ -712,6 +722,21 @@ mod tests {
         });
     }
 
+    // spec: SYNC-161, SYNC-004
+    #[test]
+    fn sync_161_a_remote_is_not_set_while_the_files_are_busy() {
+        let root = test_dir::TestDir::new("app-connect-busy");
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        let mut app = app_on(&v);
+        let v = app.vault.as_ref().unwrap().root.clone();
+        let lock = app.sync.tree.try_hold().expect("the files are free");
+        app.set_remote(&v, "git@example.test:notes.git".to_string());
+        assert!(!v.join(".git").exists() && !v.join(".gitattributes").exists(), "nothing was written");
+        assert!(app.toasts.iter().any(|(m, _)| m.contains(&crate::i18n::tr("templates-tree-busy"))), "{:?}", app.toasts);
+        drop(lock);
+    }
+
     // spec: SYNC-002
     #[test]
     fn sync_002_a_sync_starts_when_the_vault_opens_and_every_interval_but_only_while_enabled() {
@@ -724,7 +749,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.persist_config = true;
         let ctx = egui::Context::default();
@@ -773,7 +798,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let ctx = egui::Context::default();
         // a test window, a script run without a kept file and a screenshot run: nothing syncs
         let mut app = app_on(&v);
@@ -801,7 +826,7 @@ mod tests {
         let b = root.join("b");
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"base\n").unwrap();
@@ -874,7 +899,7 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
@@ -906,7 +931,7 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
@@ -1070,7 +1095,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
         let mut app = app_on(&v);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
@@ -1104,7 +1129,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         // the commit of the sync waits in a hook until the test opens the gate, so the sync runs as long as the test wants
         let hooks = root.join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
@@ -1198,7 +1223,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let data = root.join("data");
         let mut app = app_on(&v);
         app.vault_lock = Some(VaultLock::acquire(&data, &v, true, None).unwrap().unwrap());
@@ -1287,7 +1312,7 @@ mod tests {
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Song.mp3"), &[200u8; 50]).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1326,7 +1351,7 @@ mod tests {
         for old in ["Photo.png", "Plan.pdf"] {
             std::fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
         }
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1416,7 +1441,7 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         let song = vec![77u8; 3000];
         crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();

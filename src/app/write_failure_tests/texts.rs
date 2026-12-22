@@ -226,7 +226,7 @@ fn make_latin_note_convert() -> (World, Expect) {
 }
 
 fn save_latin_note(w: &mut World) {
-    w.app.save_note(Path::new("N.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
 }
 
 fn convert_latin_note(w: &mut World) {

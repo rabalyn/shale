@@ -623,7 +623,7 @@ fn board_006_a_change_in_the_view_while_the_note_is_open_in_a_tab_goes_through_i
     let buffer = w.app.notes[Path::new("Board.md")].text.clone();
     assert!(buffer.contains("## New lane"), "the open buffer has the change: {buffer}");
     w.key(Key::Escape, Modifiers::NONE, "");
-    w.app.save_note(Path::new("Board.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Board.md"));
     assert!(w.file("Board.md").contains("## New lane") && w.file("Board.md").contains("unknown line in the lane"));
 }
 
@@ -736,7 +736,7 @@ fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {
     assert_eq!(asked(&w), base, "nothing changed: nothing is asked");
     // (a change on disk and in the index, as a save makes it)
     let set = |w: &mut W, rel: &str, text: &str| {
-        w.app.vault.as_mut().unwrap().edit_note(Path::new(rel), |_| Some(text.to_string())).unwrap();
+        w.app.vault.as_mut().unwrap().edit_note(crate::git::TreeGuard::shared_test(), Path::new(rel), |_| Some(text.to_string())).unwrap();
         w.settle();
     };
     // a note no lane matches, still matching none
@@ -754,13 +754,13 @@ fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {
     set(&mut w, "Beta.md", "---\nstatus: doing\npriority: low\n---\nBeta body\n");
     assert_eq!(asked(&w), base + 3);
     // a new note: the vault finds the links of every note again, so every lane asks
-    w.app.vault.as_mut().unwrap().create_file(Path::new("Fresh.md"), "---\nstatus: doing\n---\n").unwrap();
+    w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new("Fresh.md"), "---\nstatus: doing\n---\n").unwrap();
     w.settle();
     assert_eq!(asked(&w), base + 5);
     assert_eq!(w.lane("Doing"), strs(&["Beta", "Fresh"]));
     // many notes at once: every lane asks
     for i in 0..10 {
-        w.app.vault.as_mut().unwrap().create_file(Path::new(&format!("Bulk{i}.md")), "bulk\n").unwrap();
+        w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new(&format!("Bulk{i}.md")), "bulk\n").unwrap();
     }
     w.settle();
     assert_eq!(asked(&w), base + 5 + 2);

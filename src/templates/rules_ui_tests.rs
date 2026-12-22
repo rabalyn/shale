@@ -231,7 +231,7 @@ fn tpl_042_a_note_from_a_chosen_template_keeps_its_own_and_a_note_made_by_a_link
     // a note that a link makes, and one that an import writes: nothing is applied
     let made = w.app.create_note(Path::new("Work"), "Linked", false).unwrap();
     assert_eq!(made, Path::new("Work").join("Linked.md"));
-    w.app.vault.as_mut().unwrap().create_file(&Path::new("Work").join("Imported.md"), "imported\n").unwrap();
+    w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), &Path::new("Work").join("Imported.md"), "imported\n").unwrap();
     w.settle();
     assert!(!w.asking());
     assert_eq!(w.read("Work/Linked.md"), "");

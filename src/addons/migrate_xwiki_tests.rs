@@ -118,3 +118,20 @@ fn ext_141_a_vault_without_the_old_block_or_files_is_not_touched_and_a_state_fil
     assert!(report.problems.is_empty() && !report.changed, "{report:?}");
     assert!(writeback::state_path(&root, ID, SINK).is_file());
 }
+
+// spec: SYNC-163
+#[test]
+fn sync_163_the_xwiki_state_files_are_not_copied_while_the_files_are_busy_and_are_at_a_later_opening() {
+    let (_dir, root) = vault_with("move-xwiki-busy", "Office", None);
+    let old = root.join(".shale").join("xwiki-state.json");
+    std::fs::write(&old, "{\"version\": 1}").unwrap();
+    let new = writeback::state_path(&root, ID, SINK);
+    let held = crate::git::TreeLock::for_vault(&root).try_hold().unwrap();
+    let report = run_vault(&root, &mut open(&root));
+    assert_eq!(report.problems, [crate::i18n::tr("templates-tree-busy")]);
+    assert!(!new.exists() && old.is_file(), "nothing was written");
+    drop(held);
+    let report = run_vault(&root, &mut open(&root));
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert!(new.is_file());
+}

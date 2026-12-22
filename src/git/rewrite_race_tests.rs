@@ -75,7 +75,7 @@ fn data_032_a_gitignore_that_another_program_saves_meanwhile_keeps_its_lines_and
         // the break: in `ignore::edit` replace the `replace_checked(...)` call by `crate::fsutil::write_atomic_in(vault, &vault.join(FILE), new.as_bytes())` (answer `Written`, the unchecked write): their line is gone and `runs` is 1
         let armed = their_moments(&file, &[saves("# mine\n*.log\n*.tmp\n")], plain, 0);
         let mut runs = 0;
-        ignore::edit(&d, |doc| {
+        ignore::edit(crate::git::TreeGuard::shared_test(), &d, |doc| {
             runs += 1;
             doc.add_own("by-hand/")?;
             Ok(None)
@@ -100,14 +100,14 @@ fn data_032_a_gitignore_that_is_saved_at_every_try_is_left_as_saved_and_one_that
     let theirs: Vec<Theirs> = (0..NOTE_TRIES).map(|i| saves(&format!("saved {i}\n"))).collect();
     // the break: in `ignore::edit` read `for _ in 0..1` (one try), or end the function with `Ok(None)` after the loop
     let armed = their_moments(&file, &theirs, false, 0);
-    let e = ignore::edit(&d, |doc| doc.add_own("a/").map(|_| None)).unwrap_err();
+    let e = ignore::edit(crate::git::TreeGuard::shared_test(), &d, |doc| doc.add_own("a/").map(|_| None)).unwrap_err();
     drop(armed);
     assert!(e.contains("Nothing was saved"), "{e}");
     assert_eq!(fs::read_to_string(&file).unwrap(), format!("saved {}\n", NOTE_TRIES - 1));
     fs::write(&file, "*.log\n").unwrap();
     // the break: in `ignore::replace_checked` do not map the `NotFound` of a replace (the error then says "could not be saved"), or write with `write_file_bytes(vault, FILE, None, ...)` (made again)
     let armed = their_moments(&file, &[None], false, 0);
-    let e = ignore::edit(&d, |doc| doc.add_own("a/").map(|_| None)).unwrap_err();
+    let e = ignore::edit(crate::git::TreeGuard::shared_test(), &d, |doc| doc.add_own("a/").map(|_| None)).unwrap_err();
     drop(armed);
     assert!(e.contains("deleted by another program"), "{e}");
     assert!(!file.exists() && hidden_in(&d).is_empty());
@@ -122,15 +122,15 @@ fn data_032_the_raw_editor_does_not_save_over_a_file_that_was_changed_while_it_w
     // a plain edit by another program between opening and saving: no fault needed
     fs::write(&file, "opened\nother program\n").unwrap();
     // the break: in `write_raw` delete the `if now != opened { return Err(...) }` check: the text of the editor replaces theirs
-    let e = ignore::write_raw(&d, "opened\n", "my text\n").unwrap_err();
+    let e = ignore::write_raw(crate::git::TreeGuard::shared_test(), &d, "opened\n", "my text\n").unwrap_err();
     assert!(e.contains("Nothing was saved") && e.contains("open it again"), "{e}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "opened\nother program\n");
     // not changed: saved
-    ignore::write_raw(&d, "opened\nother program\n", "my text\n").unwrap();
+    ignore::write_raw(crate::git::TreeGuard::shared_test(), &d, "opened\nother program\n", "my text\n").unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), "my text\n");
     // the file was deleted: it held text when the editor was opened, so the save is refused and nothing is made
     fs::remove_file(&file).unwrap();
-    assert!(ignore::write_raw(&d, "my text\n", "again\n").is_err());
+    assert!(ignore::write_raw(crate::git::TreeGuard::shared_test(), &d, "my text\n", "again\n").is_err());
     assert!(!file.exists());
 }
 
@@ -146,7 +146,7 @@ fn data_032_the_raw_editor_save_that_is_overtaken_between_the_read_and_the_repla
         fs::write(&file, "opened\n").unwrap();
         // the break: in `write_raw` answer `BytesWrite::Changed` with `Ok(())` (or replace with the unchecked `write_atomic_in`): their text is gone or the error is missing
         let armed = their_moments(&file, &[saves("opened\ntheirs\n")], plain, 0);
-        let e = ignore::write_raw(&d, "opened\n", "my text\n").unwrap_err();
+        let e = ignore::write_raw(crate::git::TreeGuard::shared_test(), &d, "opened\n", "my text\n").unwrap_err();
         drop(armed);
         assert!(e.contains("Nothing was saved"), "{e}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "opened\ntheirs\n", "plain {plain}");

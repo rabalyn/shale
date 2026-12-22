@@ -46,7 +46,8 @@ pub enum Scope {
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 11] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::CHAT_BOX];
+    pub const ALL: [Scope; 12] =
+        [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::FORGE_TREE, Scope::CHAT_BOX];
 
     pub fn label(self) -> &'static str {
         match self {

@@ -94,7 +94,7 @@ fn link_072_the_save_key_writes_the_open_graph_view_at_once_and_a_change_waits_f
     assert!(app.graphs.due().is_none(), "nothing changed: nothing is due");
     event(&mut app, &main, GraphClick::Layout(Layout::Rings));
     assert!(app.graphs.due().is_some(), "a change is due");
-    assert!(app.graphs.tick(crate::scheduler::now(), 10).is_empty());
+    assert!(app.graphs.tick(crate::git::TreeGuard::shared_test(), crate::scheduler::now(), 10).is_empty());
     assert!(!graph_file(&app, &main).exists(), "not before its time");
     app.save_graph_view();
     assert!(graph_file(&app, &main).exists(), "the save key writes at once");
@@ -102,7 +102,7 @@ fn link_072_the_save_key_writes_the_open_graph_view_at_once_and_a_change_waits_f
     // a second change is written by the tick, after its time
     event(&mut app, &main, GraphClick::Filter(GraphFilter { months_off: vec![2], ..Default::default() }));
     let later = crate::scheduler::now() + Duration::from_secs(3);
-    assert!(app.graphs.tick(later, 20).is_empty());
+    assert!(app.graphs.tick(crate::git::TreeGuard::shared_test(), later, 20).is_empty());
     assert!(app.graphs.due().is_none(), "written");
     let text = std::fs::read_to_string(graph_file(&app, &main)).unwrap();
     assert!(text.contains("\"rings\"") && text.contains("history"), "{text}");
@@ -246,13 +246,13 @@ fn data_032_a_graph_view_that_was_changed_elsewhere_is_saved_and_the_other_versi
     // the frame step tells it too, and the save is counted as done (the Open menu is read again)
     std::fs::write(&file, r#"{"name": "From a sync again"}"#).unwrap();
     assert!(event(&mut app, &main, GraphClick::Follow(false)));
-    let problems = app.graphs.tick(crate::scheduler::now() + Duration::from_secs(60), crate::scheduler::unix_now());
+    let problems = app.graphs.tick(crate::git::TreeGuard::shared_test(), crate::scheduler::now() + Duration::from_secs(60), crate::scheduler::unix_now());
     assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
     assert_eq!(copies(), 2);
     // closing the vault tells it too
     std::fs::write(&file, r#"{"name": "And once more"}"#).unwrap();
     assert!(event(&mut app, &main, GraphClick::Follow(true)));
-    let problems = app.graphs.flush_all();
+    let problems = app.graphs.flush_all(crate::git::TreeGuard::shared_test());
     assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
     assert_eq!(copies(), 3);
     // the Save now button of the menu tells it as a toast too
