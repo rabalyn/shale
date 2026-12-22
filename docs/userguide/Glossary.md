@@ -93,6 +93,7 @@ the settings themselves in [[Settings reference]].
 | Headings | The heading level menu of the toolbar ([[Editor]]) | `Alt+E` | Note view |
 | Help | Open this user guide as a vault ([[Start here]]) | `F1` | Everywhere |
 | Horizontal rule and page break | Buttons of the toolbar ([[Editor]], [[PDF]]) | `Alt+R` `Alt+J` | Note view |
+| Image carousel | The toolbar button (and the right-click menu) that writes a carousel callout ([[Editor]], [[Callouts]]); none on macOS | `Alt+Shift+M` | Note view |
 | Hugo | Your notes as a website ([[Publishing a vault]], [[Publishing to a server]]) | none | none |
 | Hybrid key exchange | A classical and a post-quantum key exchange used together (X25519MLKEM768 for mail and Matrix connections); see [[Connection security and keys]] | none | none |
 

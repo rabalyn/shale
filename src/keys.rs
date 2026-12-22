@@ -384,7 +384,7 @@ actions! {
     NoteWikiLink => "note.wiki_link", "Note: Link to a note button", NoteView, ["Alt+L"];
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
-    NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, [];
+    NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, ["Alt+Shift+M"];
     NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
@@ -1190,7 +1190,7 @@ mod tests {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
         let alt: Vec<&Def> = defs().filter(|d| d.action.is_alt_key()).collect();
         // (the left sidebar has Ctrl+B besides Alt+, since #1157, so it is no Alt key: KEY-074)
-        assert_eq!(alt.len(), 26 + 12 + 9 - 1);
+        assert_eq!(alt.len(), 27 + 12 + 9 - 1);
         for d in &alt {
             assert!(!linux.bindings(d.action).is_empty(), "{} has a default on Linux", d.id);
             assert!(mac.bindings(d.action).is_empty(), "{} has none on macOS", d.id);

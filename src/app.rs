@@ -286,6 +286,7 @@ mod drops;
 mod drops_prove_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
+mod editor_menu_pick;
 pub(crate) mod engine_check;
 mod events;
 #[cfg(test)]
@@ -5036,8 +5037,7 @@ impl ShaleApp {
         self.feed_ticks(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
-        self.formula_menu_tick(ui.ctx());
-        self.dms_links_tick(ui.ctx());
+        self.context_menus_tick(ui.ctx());
         self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);

@@ -66,6 +66,7 @@ impl NoteEditor {
                 changed = true;
             }
         }
+        changed |= self.apply_menu(ui, text, undo.of(rel));
         if let Some(at) = self.label_fix.take() {
             if self.apply_label_fix(ui, text, at, undo.of(rel)) {
                 changed = true;
