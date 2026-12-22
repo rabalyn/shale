@@ -16,7 +16,8 @@ pub(super) fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8]
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
     }
-    h.st.files.env = super::super::state::files::Env { busy: crate::busy::Busy::default(), root: Some(h.dir.path().join("vault")), check: CheckEnv { private_folders: vec!["Contacts".into()], archive_folder: "Chat".into() } };
+    h.st.files.env =
+        super::super::state::files::Env { busy: crate::busy::Busy::default(), root: Some(h.dir.path().join("vault")), check: CheckEnv { private_folders: vec!["Contacts".into()], archive_folder: "Chat".into() }, unsaved: vec![] };
     // (the check waits for the server's limit, which is the cap of the read: this one says it does not know)
     let account = h.entries[0].id.clone();
     h.st.files.limits.insert(account, None);
@@ -229,6 +230,31 @@ fn chat_524_an_embedded_pdf_gets_a_chip_leaves_the_text_and_is_uploaded_after_th
     h.settle("the message and the file", |_| writes(&s).len() == 2);
     assert_eq!(writes(&s), ["text:hello", format!("file:{name}").as_str()]);
     assert_eq!(sent_files(&s)[0], (name.to_string(), "application/pdf".to_string(), b"%PDF-1.7 report".to_vec()));
+}
+
+// spec: DATA-041
+// Drop the `typed` return in `start_uploads` and the text on disk is sent while newer text is typed; drop the `unsaved` check of `check_tick` and the dialog is ready while
+// the text is only in memory.
+#[test]
+fn data_041_a_file_with_typed_text_that_is_not_saved_is_not_sent_and_asks_again_once_it_is() {
+    let (mut h, s) = attaching("data-041-typed", Encryption::Encrypted, &[("A.txt", b"saved text")], "[[A.txt]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.txt");
+    // typed after the dialog looked at the file
+    h.st.files.env.unsaved = vec!["A.txt".into()];
+    h.click("file-confirm");
+    h.settle("the question again", |h| h.has_part("Checking ") && h.st.files.front().is_some());
+    for _ in 0..5 {
+        h.frame(vec![]);
+    }
+    assert!(sent_files(&s).is_empty() && h.has_part("Checking "), "{:?}", h.text);
+    // the autosave has written it
+    std::fs::write(h.dir.path().join("vault/A.txt"), b"typed text").unwrap();
+    h.st.files.env.unsaved.clear();
+    dialog_ready(&mut h, "A.txt");
+    h.click("file-confirm");
+    h.settle("the file", |_| sent_files(&s).len() == 1);
+    assert_eq!(sent_files(&s)[0].2, b"typed text");
 }
 
 /// The note with a finding and the planted e-mail address in it.

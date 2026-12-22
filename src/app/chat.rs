@@ -206,7 +206,7 @@ impl ShaleApp {
             Some(Ok(p)) => crate::vault::rel_to_string(p.as_path()),
             _ => String::new(),
         };
-        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
+        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder }, unsaved: self.dirty_buffers() };
         let vault = self.vault.as_ref();
         // the notes that the check of a file looks for contacts in: taken only on the frame a check is about to start (CHAT-526)
         let settings = &self.vdata.settings;

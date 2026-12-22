@@ -22,6 +22,7 @@ impl ShaleApp {
         } else if self.vault.is_none() {
             self.mail.vault = None;
         }
+        self.tell_mail_unsaved();
         for n in std::mem::take(&mut self.mail.notices) {
             self.toast(n);
         }
@@ -52,7 +53,27 @@ impl ShaleApp {
         {
             self.mail.vault_builds += 1;
         }
-        self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: open, books, files, cut, people });
+        self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: open, books, files, cut, people, unsaved: Vec::new() });
+    }
+
+    /// Which vault files hold text that is only in memory: the mail view attaches none of them (DATA-041).
+    fn tell_mail_unsaved(&mut self) {
+        let unsaved = self.dirty_buffers();
+        if let Some(v) = &mut self.mail.vault {
+            v.unsaved = unsaved;
+        }
+    }
+
+    /// Attach the files `rels` of the vault to the mail being written (a drop, the menu of the file list): typed text of one of them is saved first, and
+    /// one that could not be saved is not attached (DATA-039, DATA-041).
+    pub(crate) fn attach_vault_files(&mut self, rels: &[std::path::PathBuf]) {
+        // what could not be saved is refused by the mail view, which says so
+        let _ = self.save_before_send(rels);
+        self.ensure_mail_vault();
+        self.tell_mail_unsaved();
+        for rel in rels {
+            self.mail.attach_from_vault(&rel_to_string(rel));
+        }
     }
 
     /// Open a mail the picker found (NAV-025): the mail view, its folder, the message.

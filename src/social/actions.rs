@@ -200,6 +200,8 @@ pub struct Draft {
     /// the video (SOC-066, SOC-067; not with pictures)
     pub video: Option<DraftVideo>,
     pub info: InstanceInfo,
+    /// the open vault: a picture or video that lies in it is read as one state of it ([`from_vault`])
+    pub vault: Option<PathBuf>,
     /// names this draft for the server: the same for a retry of the same draft, another one after a
     /// change (a TID, `new_key`); Mastodon sends it as `Idempotency-Key`, Bluesky as the `rkey` (SOC-057)
     pub key: String,
@@ -223,6 +225,16 @@ pub fn new_key() -> String {
 }
 
 // ---------------------------------------------------------------- pictures
+
+/// Run `read` of the picture or video `file` of a post. A file of `vault` is read as one state of it (DATA-040, DATA-041): never the middle of a sync, a
+/// restore, a move or an import, and nothing while a pull has not finished; the post is then not sent and stays.
+pub fn from_vault<T>(vault: Option<&Path>, file: &Path, mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let at = crate::known_vaults::canonical(file);
+    match vault.filter(|root| at.starts_with(crate::known_vaults::canonical(root))) {
+        Some(root) => crate::one_state::read(root, crate::one_state::Side::Window, &|| false, &|| {}, read),
+        None => read(),
+    }
+}
 
 /// A picture ready for upload.
 #[derive(Debug)]

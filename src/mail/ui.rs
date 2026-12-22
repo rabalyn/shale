@@ -3185,11 +3185,16 @@ impl MailView {
     /// in the draft before the click. Files picked while a question is open join it. The errors of all files are said together (a later file never hides the error of an
     /// earlier one). True when no file failed.
     fn attach_from_disk(&mut self, paths: &[PathBuf]) -> bool {
+        if self.compose.is_none() {
+            return false;
+        }
+        // read before the window is borrowed: a file of the vault is asked of the vault's lock
+        let read: Vec<_> = paths.iter().map(|path| self.read_to_attach(path)).collect();
         let Some(c) = self.compose.as_mut() else { return false };
         let mut errors: Vec<String> = vec![];
         let mut added = false;
-        for path in paths {
-            match read_for_attachment(path).map(crate::mail::disk_note::judge) {
+        for one in read {
+            match one.map(crate::mail::disk_note::judge) {
                 Ok(crate::mail::disk_note::Judged::Attach(a)) => match c.add_attachment(a) {
                     Ok(()) => added = true,
                     Err(e) => errors.push(e),
@@ -3280,7 +3285,7 @@ impl MailView {
     /// plain file with its check line and own versions (OWN-020, #1500).
     pub fn attach_from_vault(&mut self, rel: &str) -> bool {
         let note = crate::vault::kind_of(std::path::Path::new(rel)) == crate::vault::FileKind::Note;
-        let r = self.vault.as_ref().map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { attach_note_checked(&a) } else { Ok((a, None)) })).unwrap_or_else(|| Err("No vault is open.".into()));
+        let r = self.vault.as_ref().map(|v| self.read_to_attach(&v.root.join(rel)).and_then(|a| if note { attach_note_checked(&a) } else { Ok((a, None)) })).unwrap_or_else(|| Err("No vault is open.".into()));
         let Some(c) = self.compose.as_mut() else { return false };
         match r.and_then(|(a, said)| c.add_attachment(a).map(|()| said)) {
             Ok(said) => {
@@ -3292,6 +3297,18 @@ impl MailView {
                 false
             }
         }
+    }
+
+    /// The file `path` as an attachment (MAIL-127). A file of the vault is read as one state of it (DATA-041): not while a holder has the files (a sync, a restore,
+    /// a move, an import) or a pull has not finished, and not while its text is only in memory. The window does not wait: it says why, and the mail keeps what it has.
+    fn read_to_attach(&self, path: &std::path::Path) -> Result<compose::Att, String> {
+        let Some(v) = &self.vault else { return read_for_attachment(path) };
+        let file = crate::known_vaults::canonical(path);
+        let Ok(rel) = file.strip_prefix(crate::known_vaults::canonical(&v.root)) else { return read_for_attachment(path) };
+        if v.unsaved.iter().any(|p| p == rel) {
+            return Err(crate::i18n::tr_args("flush-failed", &[("name", &crate::vault::rel_to_string(rel))]));
+        }
+        crate::one_state::at_once(&v.root, || read_for_attachment(path))
     }
 
     /// Actions of the drafts and outbox lists.

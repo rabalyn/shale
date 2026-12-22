@@ -270,6 +270,8 @@ pub struct SocialState {
     pub timelines: HashMap<(String, String), Timeline>,
     /// what runs in the background: the window's registry (JOB-035)
     pub busy: Busy,
+    /// the open vault, as the window says each frame: the pictures of a post that lie in it are read as one state of it (DATA-041)
+    pub vault: Option<std::path::PathBuf>,
     /// posts being fetched for saving (see `post_key`)
     pub saving: HashSet<String>,
     /// posts whose content warning was opened
@@ -373,6 +375,7 @@ impl SocialState {
     pub fn new(cache_dir: PathBuf) -> SocialState {
         let (tx, rx) = channel();
         SocialState {
+            vault: None,
             feed_of: HashMap::new(),
             feeds: HashMap::new(),
             timelines: HashMap::new(),

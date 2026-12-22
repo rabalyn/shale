@@ -123,7 +123,9 @@ pub struct Running {
 
 /// Start an upload as a task that Cancel stops before the server has the file and between two asks of its task (DMS-055);
 /// `None`: this file is being uploaded already.
-pub fn start(busy: &Busy, base: &str, token: Secret, abs: PathBuf, meta: UploadMeta, notify: impl FnOnce() + Send + 'static) -> Option<Job<Outcome>> {
+///
+/// The file of the vault `root` is read once, as one state of it (DATA-041): the checksum and the bytes sent are the same.
+pub fn start(busy: &Busy, base: &str, token: Secret, root: PathBuf, abs: PathBuf, meta: UploadMeta, notify: impl FnOnce() + Send + 'static) -> Option<Job<Outcome>> {
     let base = base.to_string();
     let key = abs.display().to_string();
     busy.spawn_cancellable(
@@ -134,10 +136,10 @@ pub fn start(busy: &Busy, base: &str, token: Secret, abs: PathBuf, meta: UploadM
                 return Err(Error::Refused(NOTHING_SENT.into()));
             }
             let client = Client::new(&base, token)?;
-            let bytes = crate::limits::read_capped(&abs, MAX_FILE_BYTES).map_err(|e| Error::Refused(format!("the file cannot be read: {e}")))?;
+            let bytes = crate::one_state::read::<_, String>(&root, crate::one_state::Side::Window, &|| cancel.is_cancelled(), &|| {}, || crate::limits::read_capped(&abs, MAX_FILE_BYTES).map_err(|e| format!("the file cannot be read: {e}")))
+                .map_err(Error::Refused)?;
             let sha256 = crate::digest::sha256_hex(&bytes);
-            drop(bytes);
-            client.upload_file(&BlobHandle { path: abs }, &meta, &cancel.flag()).map(|u| (u, sha256))
+            client.upload_bytes(&BlobHandle { path: abs }, bytes, &meta, &cancel.flag()).map(|u| (u, sha256))
         },
         notify,
     )

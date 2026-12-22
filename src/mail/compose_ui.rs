@@ -59,6 +59,8 @@ pub struct VaultInfo {
     pub files: Vec<(String, bool)>,
     /// The vault has more files than `files` holds (`VAULT_LIST_MAX`): the pickers say that only the first ones are searched.
     pub cut: bool,
+    /// The vault files with text that is only in memory (vault-relative), as the app saw them this frame: none of them is attached (DATA-041).
+    pub unsaved: Vec<PathBuf>,
     /// Name and e-mail address of the people notes.
     pub people: Vec<(String, String)>,
 }
