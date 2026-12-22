@@ -87,10 +87,10 @@ pub fn size_words(size: Size) -> String {
 }
 
 pub fn location_words(location: Location) -> String {
-    tr(match location {
-        Location::Keep => "link-download-with-location",
-        Location::Remove => "link-download-without-location",
-    })
+    match location {
+        Location::Keep => tr("link-download-with-location"),
+        Location::Remove => tr("link-download-without-location"),
+    }
 }
 
 /// What the chosen row says will be saved (EXT-450), or why this file can't be saved like this.

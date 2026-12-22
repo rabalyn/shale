@@ -98,8 +98,9 @@ fn failed_words(why: Failed) -> String {
 /// What the person is told after a file is in the vault: its name, its size in pixels and what became of the location.
 fn saved_words(file: &str, fetched: &Fetched, reused: bool) -> String {
     let pixels = fetched.made.pixels.map_or_else(|| tr("link-download-size-unknown"), |(w, h)| format!("{w} x {h} px"));
-    let key = if reused { "link-download-reused" } else { "link-download-saved" };
-    let mut words = tr_args(key, &[("file", file), ("pixels", &pixels), ("location", &told_words(fetched.made.location))]);
+    let location = told_words(fetched.made.location);
+    let args = [("file", file), ("pixels", pixels.as_str()), ("location", location.as_str())];
+    let mut words = if reused { tr_args("link-download-reused", &args) } else { tr_args("link-download-saved", &args) };
     let server = match fetched.server {
         None => None,
         Some(ServerWhy::CannotOpen) => Some(tr("link-download-server-cannot-open")),

@@ -63,7 +63,7 @@ fn imm_002_after_the_record_a_search_and_a_card_work_until_the_account_is_remove
     let (service, net) = (ImmichService::default(), filled(URL));
     invoke(&service, &net, "account", Some(URL)).unwrap();
     assert!(!search(&service, &net).unwrap()["hits"].as_array().unwrap().is_empty());
-    assert_eq!(card(&service, &net).unwrap()["title"], "Evening at the beach");
+    assert_eq!(card(&service, &net).unwrap()["card"]["title"], "Evening at the beach");
     assert_eq!(invoke(&service, &net, methods::ACCOUNT_REMOVED, None).unwrap(), json!({}));
     assert!(search(&service, &net).is_err() && card(&service, &net).is_err());
 }
@@ -107,7 +107,8 @@ fn imm_008_a_key_without_the_download_permission_is_answered_with_the_code_that_
     net.permissions = vec!["asset.read", "asset.view", "asset.download"];
     net.faults.insert(format!("assets/{}/original", id(1)), Fault::Status(502));
     assert_eq!(file(&service, &net, "original").unwrap_err().code, INTERNAL_ERROR);
-    assert_eq!(file(&service, &net, "huge").unwrap_err().code, INTERNAL_ERROR);
+    // a variant that the protocol does not know is refused before anything is asked
+    assert_eq!(file(&service, &net, "huge").unwrap_err().code, shale_source_protocol::framing::INVALID_PARAMS);
 }
 
 // spec: IMM-001

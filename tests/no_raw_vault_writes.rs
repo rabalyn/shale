@@ -248,7 +248,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/clip/manifest.rs", "remove", "the target is in no vault: the browsers' folders for native messaging"),
     ("src/clip/spool.rs", "receive", "the target is in no vault: a spool of Shale's data folder"),
     ("src/device_local.rs", "remove_conflicts", "only reached from functions that hold the guard: `sweep`"),
-    ("src/dms/consent.rs", "give_in", "the target is in no vault: Shale's data folder"),
+    ("src/vault_consent.rs", "give_in", "the target is in no vault: Shale's data folder"),
     ("src/dms/origin.rs", "read_record", "only reached from functions that hold the guard: `record`"),
     ("src/dms/seam.rs", "discard", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/dms/transfer.rs", "download", "the target is in no vault: a spool of Shale's data folder"),

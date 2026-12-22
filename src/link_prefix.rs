@@ -593,18 +593,18 @@ impl Open {
     /// The keys of the list, with the ones that are set now (EXT-447, EXT-450).
     fn keys_line(&self, ctx: &egui::Context) -> String {
         let mut line = tr("link-prefix-keys");
-        let mut add = |key: Option<String>, what: &str| {
+        let mut add = |key: Option<String>, what: String| {
             if let Some(key) = key {
                 line.push_str(" · ");
-                line.push_str(&format!("{key} {}", tr(what)));
+                line.push_str(&format!("{key} {what}"));
             }
         };
         if self.downloadable() {
-            add(crate::keys::link_switch(ctx).hint(), "link-download-switch");
+            add(crate::keys::link_switch(ctx).hint(), tr("link-download-switch"));
         }
         if self.downloading() {
-            add(crate::keys::link_size(ctx).hint(), "link-download-next-size");
-            add(crate::keys::link_location(ctx).hint(), "link-download-toggle-location");
+            add(crate::keys::link_size(ctx).hint(), tr("link-download-next-size"));
+            add(crate::keys::link_location(ctx).hint(), tr("link-download-toggle-location"));
         }
         line
     }

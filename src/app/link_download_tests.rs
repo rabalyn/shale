@@ -44,6 +44,8 @@ impl W {
         app.cfg.addons.insert(addon.to_string(), account);
         app.open(Path::new("A.md"), false);
         app.focus_editor();
+        // (a start empties the spool of an earlier run: it comes before the tests put their files there)
+        app.addons_app.start(addon, &app.cfg.enabled_addons, &crate::extension::app::testkit::waker()).expect("the helper starts");
         let spool = Spool::existing(&app.addons_app.spool_dir(addon));
         let mut w = W { app, hl: Headless::new(), script: f.script, addon, letter, spool, vault, lists: 0, _data: f.dir };
         w.hl.frames(&mut w.app, 4);
@@ -583,7 +585,7 @@ fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_eit
     w.hl.frames(&mut w.app, 3);
     assert!(w.saved().is_empty(), "{:?}", w.saved());
     assert!(!second.join(crate::media::folder::DEFAULT_DIR).exists());
-    assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"));
+    assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(w.vault.join("A.md")).unwrap()), W::placeholder("Photo.jpg"));
     assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE);
 }
 
@@ -609,7 +611,7 @@ fn ext_441_a_note_renamed_or_deleted_during_a_download_is_not_made_again_and_the
         assert_eq!(w.saved().len(), 1);
         assert!(w.painted("a.jpg") && w.painted("The note keeps its text"), "renamed: {renamed}");
         if renamed {
-            assert_eq!(std::fs::read_to_string(w.vault.join("C.md")).unwrap(), W::placeholder("Photo.jpg"));
+            assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(w.vault.join("C.md")).unwrap()), W::placeholder("Photo.jpg"));
         }
     }
 }

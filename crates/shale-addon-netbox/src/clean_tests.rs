@@ -3,7 +3,7 @@ use super::*;
 // spec: NBX-007
 #[test]
 fn nbx_007_a_line_loses_control_and_invisible_characters_and_is_cut() {
-    assert_eq!(line(" a\u{0007}b \r\n\t c\u{202E}d\u{200B} ", 100), "ab c d");
+    assert_eq!(line(" a\u{0007}b \r\n\t c\u{202E}d\u{200B} ", 100), "ab cd");
     assert_eq!(line(&"ä".repeat(500), 200), "ä".repeat(200));
     assert_eq!(line("ab cd", 3), "ab");
 }

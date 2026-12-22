@@ -255,7 +255,9 @@ fn png(plain: &[u8], spots: &[Spot], exif: &[u8], icc: bool) -> Vec<u8> {
 }
 
 fn webp(plain: &[u8], spots: &[Spot], exif: &[u8], icc: bool, size: (u32, u32)) -> Vec<u8> {
-    let mut header = vec![if icc { 0x2C } else { 0x0C }, 0, 0, 0];
+    // (EXIF, and XMP and a profile only when they are there: a reader refuses a file whose header names a missing chunk)
+    let flags = 0x08 | if spots.contains(&Spot::Xmp) { 0x04 } else { 0 } | if icc { 0x20 } else { 0 };
+    let mut header = vec![flags, 0, 0, 0];
     header.extend(&(size.0 - 1).to_le_bytes()[..3]);
     header.extend(&(size.1 - 1).to_le_bytes()[..3]);
     let mut chunks = vec![riff_chunk(b"VP8X", &header)];

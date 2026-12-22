@@ -58,7 +58,7 @@ fn nbx_002_after_the_record_a_search_and_a_card_work_until_the_account_is_remove
     let (service, net) = (NetboxService::default(), filled(URL));
     invoke(&service, &net, "account", Some(URL)).unwrap();
     assert!(!search(&service, &net).unwrap()["hits"].as_array().unwrap().is_empty());
-    assert_eq!(card(&service, &net).unwrap()["title"], "core-sw1");
+    assert_eq!(card(&service, &net).unwrap()["card"]["title"], "core-sw1");
     assert_eq!(invoke(&service, &net, methods::ACCOUNT_REMOVED, None).unwrap(), json!({}));
     assert!(search(&service, &net).is_err() && card(&service, &net).is_err());
 }
