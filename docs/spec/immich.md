@@ -2,7 +2,7 @@
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
 Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1586. The add-on `immich` finds the pictures of an Immich server for `[[i ` (the default letter, EXT-446), shows a card and names the file for a download.
-The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-447 in [addon-api.md](addon-api.md); this file says only what is Immich's own.
+The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-448 in [addon-api.md](addon-api.md); this file says only what is Immich's own.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
@@ -16,3 +16,4 @@ The list, the card, the caches, the limits and the download are the shared part,
 | IMM-008 | **What a download saves** is Q1 of ADR-0085. Recommended and specified so until the owner says otherwise: the reduced picture, decoded and written anew by Shale, so no metadata of the source is left whatever the server sent; "Original" is a choice of its own that says that the file may hold the place where it was taken, and its bytes are saved unchanged. `size=fullsize` is never asked for, because it may be the original. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-009 | **The name of the file** is the original's name, made safe (EXT-441), with the ending of what the bytes are; the day in front of it is that of the download, as for every file from outside (EDIT-003). (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-010 | **Answers in words**: 401 "Immich refused the key", 403 and the 400 that names a permission "this key may not <permission>", 404 not found or hidden, no JSON "this address answers, but not as an Immich". "Check the account" says the version and which of the three permissions the key has. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
+| IMM-011 | **One page in Settings**: the add-on's own page below Add-ons, made from the manifest (EXT-230 to EXT-232), with its accounts, its prefix and its other settings; no page at the top level (#1587). (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |

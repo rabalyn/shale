@@ -2,7 +2,7 @@
 
 - **Status**: Proposed (2026-12-22). The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
 - **Date**: 2026-12-22
-- **Specs**: EXT-430 to EXT-447 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-009 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-010 ([`docs/spec/immich.md`](../spec/immich.md)), all SHOULD BE
+- **Specs**: EXT-430 to EXT-448 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-009 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-010 ([`docs/spec/immich.md`](../spec/immich.md)), all SHOULD BE
 - **Issues**: #1584 (the shared part), #1585 (NetBox), #1586 (Immich); related: #1583 (menus that list the link sources), #1579, #1336
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (the protocol, no secret to an add-on), [ADR-0063](0063-store-the-same-file-once.md) (the same file once), [ADR-0064](0064-network-allowlist-and-socket-relay.md) and [ADR-0065](0065-one-connection-broker.md) (the host sends every request), [ADR-0077](0077-addon-sdk-and-two-classes.md) (the SDK), [ADR-0081](0081-forge-accounts-addon.md) (links are plain https addresses)
 
@@ -33,6 +33,7 @@ Facts from the official documentation, read 2026-12-22 (not tried against a serv
 10. **Two new credential schemes**: `api-key` (header `x-api-key`) and `auth-token` (`Token <value>`, or `Bearer <value>` when the value begins with the manifest's `bearer_prefix`). The host adds them; they follow the rules of `Authorization` on a redirect (SEC-066): never to another server.
 11. **A download is Shale's own write.** The add-on names a file; the host fetches it into the spool (EXT-101), looks at the bytes and not at the name or type the server says, limits size and dimensions, makes the file name and saves it with `media::save_bytes_deduped`: never over a file, the same file once. The placeholder in the note is the web link, so a failure or a cancel leaves a working link and no part of a file.
 12. **Certificates** as everywhere (CALENV-003): there is no switch to skip the check; the CA of a home server is added to the system's store.
+13. **The shared part stands alone** and is handed over before the two add-ons: the core wires any add-on that declares `link-source` from its manifest and is tested with a fixture add-on (EXT-448). An add-on has only its own page below Settings → Add-ons, none at the top level (owner, #1587).
 
 ## Questions for the owner
 

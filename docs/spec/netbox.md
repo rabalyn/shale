@@ -2,7 +2,7 @@
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
 Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1585. The add-on `netbox` finds the objects of a NetBox for `[[n ` (the default letter, EXT-446) and shows their attributes in a card.
-The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-447 in [addon-api.md](addon-api.md); this file says only what is NetBox's own.
+The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-448 in [addon-api.md](addon-api.md); this file says only what is NetBox's own.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
@@ -15,3 +15,4 @@ The list, the card, the caches, the limits and the download are the shared part,
 | NBX-007 | **The card** of an object reads that object once and shows the fields of its type that have a value: status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, CPU, memory, disk, VRF, VLAN, DNS name, assigned object, provider, tenant, description, tags, last change. Comments and custom fields are not shown in the first version; the serial number and asset tag are, because the person asked for this object. (#1585) | SHOULD BE | planned: `crates/shale-addon-netbox` | |
 | NBX-008 | **Answers in words**: 401 "NetBox refused the token", 403 "this token may not view <type>", 404 not found or hidden, no JSON "this address answers, but not as a NetBox". A type that answers 403 in a search is left out and named once in a muted line; the others are listed. (#1585) | SHOULD BE | planned: `crates/shale-addon-netbox` | |
 | NBX-009 | **"Check the account"** says the version of the NetBox and which of the chosen types the token may view. A version before 4.1 (no `display_url`) works and is named as not tested. (#1585) | SHOULD BE | planned: `crates/shale-addon-netbox` | |
+| NBX-010 | **One page in Settings**: the add-on's own page below Add-ons, made from the manifest (EXT-230 to EXT-232), with its accounts, its prefix and its other settings; no page at the top level (#1587). (#1585) | SHOULD BE | planned: `crates/shale-addon-netbox` | |
