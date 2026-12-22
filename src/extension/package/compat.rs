@@ -1,7 +1,7 @@
 //! Whether a package fits this Shale: built from the same tag (EXT-030), a protocol the host speaks (EXT-030), and
 //! whether an update asks the person again because it wants more than the installed version (EXT-028).
 
-use shale_source_protocol::{Capabilities, ProtocolRange, ProtocolVersion};
+use shale_source_protocol::{Capabilities, Manifest, ProtocolRange, ProtocolVersion};
 
 /// Whether an add-on whose manifest says `range` can talk to a host that speaks `host`: some version `h` of the
 /// host's list with `min(h, range.max)` of the same major as `h` and not below `range.min` (the highest common major
@@ -29,4 +29,16 @@ pub fn widened(old: &Capabilities, new: &Capabilities) -> Vec<&'static str> {
         .filter(|&(_, was, now)| now && !was)
         .map(|(name, _, _)| name)
         .collect()
+}
+
+/// The names of the manifest keys by which `new` may write where `old` only read (EXT-442): `read_only` was dropped, or `read_posts` has a path
+/// that `old` did not list. Nothing for an add-on that never had `read_only`.
+pub fn widened_reads(old: &Manifest, new: &Manifest) -> Option<&'static str> {
+    if !old.read_only {
+        None
+    } else if !new.read_only {
+        Some("read_only")
+    } else {
+        new.read_posts.iter().any(|p| !old.read_posts.contains(p)).then_some("read_posts")
+    }
 }

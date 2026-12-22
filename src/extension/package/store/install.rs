@@ -2,7 +2,7 @@
 //! state last. Built for tests only until the download of #1028 (EXT-027) makes it live.
 
 use super::Store;
-use crate::extension::package::compat::widened;
+use crate::extension::package::compat::{widened, widened_reads};
 use crate::extension::package::file::{verify_and_unpack, Context, Downloaded, Expected};
 use crate::extension::package::target::Target;
 use shale_source_protocol::Manifest;
@@ -20,7 +20,7 @@ pub struct Staged {
     pub manifest: Manifest,
     /// The staging folder it is in.
     pub dir: PathBuf,
-    /// The capabilities this version has on that the installed one has off (EXT-028); empty for a first install.
+    /// The capabilities this version has on that the installed one has off, and `read_only` or `read_posts` when it may write more (EXT-028, EXT-442); empty for a first install.
     pub added: Vec<&'static str>,
 }
 
@@ -37,7 +37,7 @@ pub struct Installed {
 #[derive(Debug)]
 pub enum Outcome {
     Installed(Installed),
-    /// The update widens the capabilities: nothing is installed until the person agrees (`confirm`) or not (`cancel`).
+    /// The update widens the capabilities or what may be written (EXT-442): nothing is installed until the person agrees (`confirm`) or not (`cancel`).
     AsksAgain(Box<Staged>),
 }
 
@@ -64,7 +64,7 @@ impl Store {
         std::fs::create_dir_all(&id_dir).map_err(|e| format!("{} could not be made ({e})", id_dir.display()))?;
         let unpacked = verify_and_unpack(exp, files, ctx, &dir)?;
         let installed = state.installed.contains_key(exp.id).then(|| self.manifest_of(exp.id)).flatten();
-        let added = installed.map(|old| widened(&old.capabilities, &unpacked.manifest.capabilities)).unwrap_or_default();
+        let added = installed.map(|old| widened(&old.capabilities, &unpacked.manifest.capabilities).into_iter().chain(widened_reads(&old, &unpacked.manifest)).collect()).unwrap_or_default();
         Ok(Staged { id: exp.id.to_string(), version: exp.version.to_string(), target: exp.target, manifest: unpacked.manifest, dir, added })
     }
 
@@ -115,7 +115,7 @@ impl Store {
         let _ = std::fs::remove_dir_all(&staged.dir);
     }
 
-    /// Stage a download and, unless it widens the capabilities of the installed version and `consent` is not given
+    /// Stage a download and, unless it widens the capabilities of the installed version or what it may write (EXT-442) and `consent` is not given
     /// (EXT-028), install it.
     pub fn install(&self, exp: &Expected, files: &Downloaded, ctx: &Context, consent: bool) -> Result<Outcome, String> {
         let staged = self.stage(exp, files, ctx)?;
