@@ -6,7 +6,7 @@ on (XWiki, DokuWiki, Typst, LaTeX); the vault is a git repository with a local r
   * a joint first sync (run 1 of F, the first runs of E2 and of G7, G8): every kind until its OWN sign says done (`syncwatch`: a count in the store for mail, feeds and Zammad, the
     server's log and a quiet tree for the calendar and the forge, a quiet tree and a growing store for Matrix), the moment each was done in `durations.done_at_<kind>`; the stop time of
     2 hours applies to the whole. The window shows ONE tab at a time, so the views are used one after the other: it starts on the Feeds tab and presses the wheel until the post index has its
-    count, then clicks the Issues row of the first repository (the list opens in a tab of its own, at the end) and scrolls it until no new page was asked, then the note again for settling;
+    count, then opens the forge view and in it the Issues list of the first favourite (forgeview.py) and scrolls it until no new page was asked, then the note again for settling;
   * E2 (`mode = "idle"`): after the joint first sync the accounts stay connected for `idle_minutes` with nothing new, and the processor time of each helper in the busiest 15 and 30 minutes
     of THAT stretch is in `phases.idle.cpu`;
   * a restart (the other runs of F, and G settled or with the book): a normal start from the profile of F's first sync, the forge list opened again, every kind proved by its store or the log;
@@ -190,7 +190,7 @@ def cap_result(env, exc, prior=None):
 
 
 class Views:
-    """The one window shows one tab: the Feeds tab is scrolled first, then the forge list is opened (a click on its Issues row) and scrolled. `round` is called once per poll."""
+    """The one window shows one tab: the Feeds tab is scrolled first, then the forge list is opened (clicks in the forge view, forgeview.py) and scrolled. `round` is called once per poll."""
 
     def __init__(self, env, place, watches):
         self.env, self.place, self.watches = env, place, watches
@@ -353,7 +353,7 @@ def exec_roots(env):
 
 
 NOTE = ("Joint run: the accounts of {kinds} are in one profile, the add-ons XWiki, DokuWiki, Typst and LaTeX are switched on without an account, git sync is on. One window shows one tab: the Feeds tab "
-        "is scrolled first, then the forge list (the Issues row of its first repository) is opened and scrolled, then the note is shown for the settling. {extra}")
+        "is scrolled first, then the forge view is opened, in it the Issues list of its first favourite, and scrolled, then the note is shown for the settling. {extra}")
 
 
 def work(env):

@@ -94,7 +94,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let data = st.lists.get(&key).cloned();
     let rows = filter_rows(data.as_ref(), &u.text);
     u.cursor = u.cursor.min(rows.len().saturating_sub(1));
-    // the CI of the rows of pull requests and commits comes from the page of runs, shared with the sidebar (FRG-235); a list of runs that has one going on is asked for again (FRG-232)
+    // the CI of the rows of pull requests and commits comes from the page of runs, shared with the tree (FRG-235); a list of runs that has one going on is asked for again (FRG-232)
     match r.kind {
         ItemKind::Pull | ItemKind::Commit => st.want_runs(&r.account, &r.repo),
         ItemKind::Run if data.as_ref().is_some_and(|d| d.items.iter().any(|i| super::ci::is_live(i.ci))) => st.note_poll(ForgeCommand::List(key.clone())),
@@ -283,7 +283,7 @@ fn notices(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, have: bool) {
 /// The footer: the pages, the count, how long ago the answer was fetched, a hint when it was stale, and the refresh button.
 fn footer(ui: &mut Ui, st: &mut ForgeState, key: &ListKey, u: &mut ListUi, data: Option<&ListData>) {
     let pal = theme::palette();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let prev = ui.add_enabled(u.page() > 1, egui::Button::new("◂"));
         st.rects.push(("forge:prev".into(), prev.rect));
         ui.label(u.page().to_string());

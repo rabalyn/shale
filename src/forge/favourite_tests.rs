@@ -47,7 +47,8 @@ impl Rig {
 #[test]
 fn frg_290_the_favourites_are_the_stored_list_without_a_default_and_do_not_limit_the_list() {
     let mut none = rig(&[]);
-    none.st.want_repos("a1");
+    none.st.want_favourites("a1");
+    none.st.want_more_repos("a1");
     assert_eq!(*none.log.lock().unwrap(), [ForgeCommand::Repos { account: "a1".into(), page: 1 }], "no name to ask for");
     none.page(1, &["o/a", "o/b", "o/c", "o/d", "o/e", "o/f", "o/g"], None);
     assert!(none.st.account("a1").unwrap().followed().is_empty(), "no first six are followed");
@@ -64,7 +65,8 @@ fn frg_290_the_favourites_are_the_stored_list_without_a_default_and_do_not_limit
 #[test]
 fn frg_292_the_favourites_are_asked_by_name_and_a_gone_one_is_missing_with_words() {
     let mut r = rig(&["o/a", "o/gone", "o/unlisted"]);
-    r.st.want_repos("a1");
+    r.st.want_favourites("a1");
+    r.st.want_more_repos("a1");
     let asked = r.log.lock().unwrap().clone();
     let names: Vec<String> = vec!["o/a".into(), "o/gone".into(), "o/unlisted".into()];
     assert_eq!(asked, [ForgeCommand::Favourites { account: "a1".into(), names: names.clone() }, ForgeCommand::Repos { account: "a1".into(), page: 1 }]);
@@ -90,7 +92,8 @@ fn frg_292_more_favourites_than_one_request_takes_are_asked_in_several() {
 #[test]
 fn frg_291_a_next_page_is_added_and_a_fresh_first_page_keeps_it() {
     let mut r = rig(&[]);
-    r.st.want_repos("a1");
+    r.st.want_favourites("a1");
+    r.st.want_more_repos("a1");
     r.page(1, &["o/a", "o/b"], Some(2));
     r.st.want_more_repos("a1");
     assert_eq!(r.log.lock().unwrap().last(), Some(&ForgeCommand::Repos { account: "a1".into(), page: 2 }));

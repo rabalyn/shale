@@ -1,10 +1,10 @@
 //! The forge tree (FRG-295, #1568).
 
 use super::*;
-use crate::addon_ui::tree::flat::{flatten, Vis};
-use crate::addon_ui::tree::folds::Folds;
 use crate::forge::testkit::Silent;
 use crate::forge::{AccountEntry, Failed, ForgeUpdate, Kind};
+use crate::tree_kit::flat::{flatten, Vis};
+use crate::tree_kit::folds::Folds;
 use std::sync::{Arc, Mutex};
 
 fn entry(id: &str, name: &str, repos: &[&str]) -> AccountEntry {
@@ -62,7 +62,8 @@ fn open(folds: &mut Folds, t: &Tree, label: &str) {
 #[test]
 fn frg_295_accounts_hold_nested_groups_and_repositories_with_their_leaves_by_name() {
     let (mut st, extra) = state(&[entry("a1", "Home", &[])]);
-    st.want_repos("a1");
+    st.want_favourites("a1");
+    st.want_more_repos("a1");
     arrive(&mut st, &extra, ForgeUpdate::Repos { account: "a1".into(), page: 1, repos: ["zed/a", "Grp/sub/deep", "grp/top", "Grp/b"].map(repo).to_vec(), next_page: Some(2) });
     let t = st.tree().clone();
     let mut folds = Folds::default();
@@ -117,7 +118,8 @@ fn frg_295_the_tree_is_made_once_until_what_it_is_made_of_changes() {
     st.sync_accounts(&[entry("a1", "Home", &["o/a"])]);
     st.tree();
     assert_eq!(st.tree_builds(), 1, "the same settings");
-    st.want_repos("a1");
+    st.want_favourites("a1");
+    st.want_more_repos("a1");
     st.tree();
     arrive(&mut st, &extra, ForgeUpdate::Repos { account: "a1".into(), page: 1, repos: vec![repo("o/a")], next_page: None });
     st.tree();

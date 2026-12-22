@@ -48,7 +48,7 @@ impl AccountRt {
         AccountRt { entry, repos: Vec::new(), pages: 0, next_page: None, answered: HashMap::new() }
     }
 
-    /// The repositories the sidebar shows under the account: its favourites (FRG-290), in the settings' order.
+    /// The favourites of the account (FRG-290), in the settings' order.
     pub fn followed(&self) -> Vec<String> {
         self.entry.repos.clone()
     }
@@ -161,7 +161,7 @@ pub struct ForgeState {
     pub lists: HashMap<ListKey, ListData>,
     pub branches: HashMap<ForgeRef, BranchData>,
     pub details: HashMap<ItemKey, DetailData>,
-    /// The state of the latest run of a repository, by account and repository (the red marker of the sidebar).
+    /// The state of the latest run of a repository, by account and repository (the red marker of the tree).
     pub ci: HashMap<(String, String), Ci>,
     /// What is known of the CI of commits: the checks of the pull requests and commits shown, the states the runs give them (FRG-230, FRG-235).
     pub book: CiBook,
@@ -195,18 +195,16 @@ pub struct ForgeState {
     /// The requests of repositories that the source said changed while they were in flight: that answer may be older than the change, so they are asked
     /// once more when it comes (or fails), not once for every notice.
     repos_dirty: HashSet<String>,
-    /// Counts the changes of what the tree is made of (FRG-295); built for the tests with the tree until step 2 of #1568.
-    #[cfg(test)]
+    /// Counts the changes of what the tree is made of (FRG-295).
     pub(super) tree_revision: u64,
-    #[cfg(test)]
     pub(super) tree: super::tree::Cache,
+    /// What the view keeps of its tree between frames (FRG-296).
+    pub nav: super::nav::Nav,
     /// The repositories the palette command that is running offered, as `(account id, repository, the words of the line)`: the answer is an index into this, so a list that
     /// changes while the box is open cannot make it name another repository.
     pub offered: Vec<(String, String, String)>,
     /// The made-up accounts and source (`--view forge`): the settings' accounts are not read.
     pub demo: bool,
-    /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
-    pub accounts_seen: bool,
     /// The person was told that the prefix of `[[` that the add-on declares is another add-on's (EXT-024): once for as long as it is so.
     pub link_clash_told: bool,
     /// The text the person was told cannot be a prefix of `[[` (FRG-204): told once for as long as the setting holds it.
@@ -284,13 +282,11 @@ impl ForgeState {
             visible: Vec::new(),
             last_view: Vec::new(),
             repos_dirty: HashSet::new(),
-            #[cfg(test)]
             tree_revision: 0,
-            #[cfg(test)]
             tree: Default::default(),
+            nav: Default::default(),
             offered: Vec::new(),
             demo: false,
-            accounts_seen: false,
             link_clash_told: false,
             link_invalid_told: None,
             composer: Composer::default(),
@@ -453,10 +449,7 @@ impl ForgeState {
 
     /// What the tree is made of changed.
     fn tree_changed(&mut self) {
-        #[cfg(test)]
-        {
-            self.tree_revision += 1;
-        }
+        self.tree_revision += 1;
     }
 
     fn send(&mut self, cmd: ForgeCommand) {
@@ -473,14 +466,6 @@ impl ForgeState {
         let id = req_id(&cmd);
         if !self.failed.contains_key(&id) && self.asked.insert(id) {
             self.send(cmd);
-        }
-    }
-
-    /// The favourites of an account and the first page of its list, each once (the sidebar and the palette show them).
-    pub fn want_repos(&mut self, account: &str) {
-        self.want_favourites(account);
-        if self.account(account).is_some_and(|a| a.pages == 0) {
-            self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
         }
     }
 
@@ -507,14 +492,14 @@ impl ForgeState {
         }
     }
 
-    /// The state of the latest run of a repository, once (the sidebar's marker).
+    /// The state of the latest run of a repository, once (the tree's marker).
     pub fn want_runs(&mut self, account: &str, repo: &str) {
         if !self.ci.contains_key(&(account.to_string(), repo.to_string())) {
             self.ask(ForgeCommand::Runs { account: account.into(), repo: repo.into() });
         }
     }
 
-    /// The state of the newest commit of a followed repository, once, for the sidebar's marker: asked for the runs only when the index does not have that commit (FRG-233).
+    /// The state of the newest commit of a followed repository, once, for the tree's marker: asked for the runs only when the index does not have that commit (FRG-233).
     pub fn want_head_ci(&mut self, account: &str, repo: &str) {
         self.want_head_ci_in(super::index::current().as_deref(), account, repo);
     }
@@ -608,6 +593,17 @@ impl ForgeState {
         self.retry(ForgeCommand::Item(key.clone()));
     }
 
+    /// Asks again for an account that failed: the page of its list that did not come, and its favourites (FRG-299).
+    pub fn retry_repos(&mut self, account: &str) {
+        let Some(a) = self.account(account) else { return };
+        let page = if a.pages == 0 { Some(1) } else { a.next_page };
+        let mut cmds = favourite_requests(a, false);
+        cmds.extend(page.map(|page| ForgeCommand::Repos { account: account.into(), page }));
+        for cmd in cmds {
+            self.retry(cmd);
+        }
+    }
+
     pub(super) fn retry(&mut self, cmd: ForgeCommand) {
         let id = req_id(&cmd);
         self.failed.remove(&id);
@@ -662,12 +658,7 @@ impl ForgeState {
         self.visible.push(key);
     }
 
-    /// The CI state of the newest commit of a repository: the index's, else the latest run's once the sidebar asked for it (FRG-233).
-    pub fn ci_of(&self, account: &str, repo: &str) -> Ci {
-        self.ci_in(super::index::current().as_deref(), account, repo)
-    }
-
-    /// [`ForgeState::ci_of`] with the snapshot of the index given.
+    /// The CI state of the newest commit of a repository: that of `snapshot` (the index), else the latest run's once the tree asked for it (FRG-233).
     pub fn ci_in(&self, snapshot: Option<&super::index::Snapshot>, account: &str, repo: &str) -> Ci {
         snapshot.and_then(|s| s.head_ci(account, repo)).unwrap_or_else(|| self.ci.get(&(account.to_string(), repo.to_string())).copied().unwrap_or_default())
     }
@@ -903,7 +894,7 @@ impl ForgeState {
         self.changed(&account, &[r.list_key()]);
     }
     /// The source refreshed what it holds under `keys`: what a tab shows of it is asked for again; what no tab shows is dropped, so that it is asked for when shown. The
-    /// key `<account>//repos` is the account's list of repositories, whose counts the source asks the forge for after it answered (#1417): the sidebar asks for it again.
+    /// key `<account>//repos` is the account's list of repositories, whose counts the source asks the forge for after it answered (#1417): the tree asks for it again.
     fn changed(&mut self, account: &str, keys: &[String]) {
         if keys.contains(&format!("{account}//repos")) {
             // the favourites and, when the list was read, its first page; what is on its way is asked once more when it arrives

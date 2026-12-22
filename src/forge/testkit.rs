@@ -1,8 +1,7 @@
-//! What the tests of the forge views share: a headless window that draws the tab or the sidebar section over a source, one frame at a time, and the sources
+//! What the tests of the forge views share: a headless window that draws the tab over a source, one frame at a time, and the sources
 //! that the tests drive (a fake one with extra updates, one that never answers).
 
 use super::fake::{self, FakeSource};
-use super::sidebar::{ForgePane, PaneOut};
 use super::state::ForgeState;
 use super::view::{self, Ask};
 use super::*;
@@ -51,12 +50,14 @@ fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
     }
 }
 
-/// The forge tab (and the sidebar section) in a window, one frame at a time.
+/// The forge tab in a window, one frame at a time.
 pub struct H {
     pub ctx: egui::Context,
     pub t: f64,
     pub st: ForgeState,
-    pub pane: ForgePane,
+    /// The folds of the tree as the vault keeps them, and the width of the tree as the settings keep it.
+    pub folds: std::collections::BTreeMap<String, Vec<String>>,
+    pub tree_width: Option<u32>,
     pub r: Option<ForgeRef>,
     pub text: Vec<String>,
     pub width: f32,
@@ -86,7 +87,7 @@ impl H {
         let extra: Arc<Mutex<Vec<ForgeUpdate>>> = Arc::default();
         st.set_source(Box::new(Scripted { inner, extra: extra.clone() }));
         let r = Some(ForgeRef::new(fake::FORGEJO, fake::MAIN_REPO, kind));
-        H { ctx, t: 0.0, st, pane: ForgePane::default(), r, text: vec![], width: 1100.0, height: 700.0, copied: None, log, extra, plan }
+        H { ctx, t: 0.0, st, folds: Default::default(), tree_width: None, r, text: vec![], width: 1500.0, height: 700.0, copied: None, log, extra, plan }
     }
 
     /// The same window with a file of drafts in a folder of its own (the folder goes when the returned guard is dropped).
@@ -166,23 +167,13 @@ impl H {
         let mut asks = vec![];
         let r = self.r.clone();
         let out = self.ctx.run_ui(raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, r.as_ref()));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut env = view::Env { vault: None, folds: &mut self.folds, width: &mut self.tree_width };
+                asks = view::show(ui, &mut self.st, r.as_ref(), &mut env);
+            });
         });
         self.take(out);
         asks
-    }
-
-    /// One frame of the sidebar section.
-    pub fn pane_frame(&mut self, events: Vec<Event>) -> PaneOut {
-        self.st.now = fake::NOW;
-        self.st.tick();
-        let raw = self.raw(events);
-        let mut res = PaneOut::default();
-        let out = self.ctx.run_ui(raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| res = self.pane.show(ui, &mut self.st));
-        });
-        self.take(out);
-        res
     }
 
     /// Frames until `done`, or the test fails (the answers of the fake source come one frame later).
@@ -210,10 +201,6 @@ impl H {
         self.st.rects.iter().rev().find(|r| r.0.starts_with(prefix)).map(|r| r.1)
     }
 
-    pub fn pane_rect(&self, key: &str) -> Option<Rect> {
-        self.pane.rects.iter().find(|r| r.0 == key).map(|r| r.1)
-    }
-
     pub fn has(&self, s: &str) -> bool {
         self.text.iter().any(|t| t == s)
     }
@@ -230,32 +217,19 @@ impl H {
         asks
     }
 
-    pub fn click_at(&mut self, p: Pos2, pane: bool) -> (Vec<Ask>, PaneOut) {
+    pub fn click_at(&mut self, p: Pos2) -> Vec<Ask> {
         let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         let mut asks = vec![];
-        let mut out = PaneOut::default();
         for events in [vec![Event::PointerMoved(p)], vec![b(true)], vec![b(false)], vec![]] {
-            if pane {
-                let o = self.pane_frame(events);
-                out.pick = out.pick.or(o.pick);
-                out.open_addon = out.open_addon.or(o.open_addon);
-            } else {
-                asks.extend(self.frame(events));
-            }
+            asks.extend(self.frame(events));
         }
-        (asks, out)
+        asks
     }
 
     /// A click in the middle of a control of the tab.
     pub fn click(&mut self, key: &str) -> Vec<Ask> {
         let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
-        self.click_at(p, false).0
-    }
-
-    /// A click in the middle of a control of the sidebar section.
-    pub fn pane_click(&mut self, key: &str) -> PaneOut {
-        let p = self.pane_rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.pane.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
-        self.click_at(p, true).1
+        self.click_at(p)
     }
 
     /// The `List` commands the source was given, in order.

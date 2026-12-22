@@ -1143,9 +1143,26 @@ mod tests {
         assert!(Item::CHAT.is_movable() && Item::CHAT.fits_right(), "it can be in the right sidebar like Mail and Feeds");
     }
 
-    // spec: FRG-132, LAY-002
+    // spec: FRG-302, LAY-002
     #[test]
-    fn frg_132_a_sidebar_arranged_before_the_forges_icon_existed_does_not_change_because_of_it() {
+    fn frg_302_a_layout_that_names_the_old_forge_section_loads_and_keeps_every_panel() {
+        let mut saved = cfg_with(&["tags", "forge", "files"], &[(&["panel:outline", "forge", "panel:backlinks"], "forge"), (&["forge"], "forge"), (&["panel:outgoing", "mail"], "mail")]);
+        saved.sidebars.hidden = vec!["graph".into()];
+        let l = Layout::from_config(&saved);
+        assert_eq!(l.views[0].icons[..2], [Item::Panel(Outline), Item::Panel(Backlinks)], "the section is gone from its view and the panels stay");
+        assert_eq!(l.views[0].active, Item::Panel(Outline), "the first panel is shown instead");
+        assert_eq!(l.views[1].icons[..2], [Item::Panel(Outgoing), Item::MAIL], "a view of the section alone is gone, the next keeps its order");
+        assert_eq!(l.views[1].active, Item::MAIL);
+        assert!(!l.on_right(Item::FORGE) && l.on_left(Item::FORGE), "the icon of the ribbon stays where the person put it");
+        every_icon_once(&l);
+        let mut kept = saved.clone();
+        l.store(&mut kept);
+        assert_eq!(Layout::from_config(&kept), l);
+    }
+
+    // spec: FRG-301, LAY-002
+    #[test]
+    fn frg_301_a_sidebar_arranged_before_the_forges_icon_existed_does_not_change_because_of_it() {
         let mut saved = cfg_with(&["tags", "files", "search", "mail"], &[(&["panel:outline", "panel:backlinks"], "panel:backlinks")]);
         saved.sidebars.hidden = vec!["graph".into()];
         let l = Layout::from_config(&saved);
@@ -1153,7 +1170,7 @@ mod tests {
         assert_eq!(l.views[0].icons[..2], [Item::Panel(Outline), Item::Panel(Backlinks)], "and the order of the view");
         assert_eq!(l.views[0].active, Item::Panel(Backlinks));
         assert!(l.hidden.contains(&Item::Graph), "what the person hid stays hidden");
-        assert!(!l.on_left(Item::FORGE) && !l.on_right(Item::FORGE) && l.hidden.contains(&Item::FORGE), "the Forges icon waits hidden for the first account");
+        assert!(!l.on_left(Item::FORGE) && !l.on_right(Item::FORGE) && l.hidden.contains(&Item::FORGE), "the Forges icon waits hidden until the add-on is in use");
         every_icon_once(&l);
         // what is kept and loaded again is the same layout: nothing is reset, nothing appears
         let mut kept = saved.clone();

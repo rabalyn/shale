@@ -288,10 +288,11 @@ pub enum Where {
     Drawing,
     Dialogs,
     ChatBox,
+    ForgeTree,
 }
 
 impl Where {
-    pub const ALL: [Where; 14] = [
+    pub const ALL: [Where; 15] = [
         Where::Global,
         Where::NoteView,
         Where::Editor,
@@ -306,6 +307,7 @@ impl Where {
         Where::Drawing,
         Where::Dialogs,
         Where::ChatBox,
+        Where::ForgeTree,
     ];
 
     pub fn label(self) -> &'static str {
@@ -324,6 +326,7 @@ impl Where {
             Where::Drawing => "Drawing",
             Where::Dialogs => "Dialogs",
             Where::ChatBox => "Chat box",
+            Where::ForgeTree => "Forge tree",
         }
     }
 }

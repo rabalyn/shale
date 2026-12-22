@@ -151,8 +151,11 @@ fn frg_234_a_refresh_another_item_a_tab_that_is_not_drawn_and_a_new_source_drop_
     assert_eq!(asked(&h), 2);
 
     show_log(&mut h);
-    h.pane_frame(vec![]);
-    h.pane_frame(vec![]);
+    // (a tab that shows no list draws no detail)
+    let tab = h.r.take();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.r = tab;
     assert!(!h.st.job_log.holds(&key(RUN)), "a detail that is not drawn drops it");
     frames(&mut h);
     assert!(gone(&h));

@@ -72,6 +72,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("readable_width", "true: the text of a note stays in a comfortable column; false: it uses the full width."),
     ("show_left", "true: the left panel (files, search) is shown."),
     ("show_right", "true: the right sidebar is shown."),
+    ("forge_icon_placed", "true: the Forges icon was brought to the ribbon once; Shale does not bring it back after it was taken off."),
     ("sidebars", "Where the icons of the window are: the ribbon on the left and the views of the right sidebar."),
     ("sidebars.ribbon", "The icons of the ribbon, top to bottom, by id. Empty: the default order."),
     ("sidebars.right", "The views of the right sidebar, top to bottom. None: one view with all panels."),
