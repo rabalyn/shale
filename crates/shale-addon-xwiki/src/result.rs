@@ -6,10 +6,25 @@ use crate::client::{Error, Kind};
 use crate::config::Config;
 use crate::plan::Layout;
 use crate::push::Outcome;
-use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult, MAX_OUTSIDE};
+use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkOutside, SinkResult, MAX_OUTSIDE};
+use std::collections::HashSet;
 
 fn count(label: &str, n: usize) -> SinkCount {
     SinkCount { label: label.to_string(), n: n as u64 }
+}
+
+/// The notes to name as outside the home folders, for a push and for the export alike (XWIKI-159): the notes of the plan outside every home, said only when
+/// chosen (EXT-151, `only`), then the ones the host lists (EXT-156, not narrowed by `only`) that the plan did not name already.
+pub fn outside_keys(lay: &Layout, only: Option<&HashSet<String>>, listed: &[SinkOutside]) -> Vec<String> {
+    let mut keys: Vec<String> = lay.outside.iter().filter(|k| only.is_none_or(|o| o.contains(*k))).cloned().collect();
+    let known: HashSet<String> = keys.iter().cloned().collect();
+    keys.extend(listed.iter().filter(|o| !known.contains(&o.key)).map(|o| o.key.clone()));
+    keys
+}
+
+/// The line that says the host's list of outside notes is cut (XWIKI-159), the same text in a push and in the export.
+pub fn outside_cut_text() -> String {
+    format!("the list of notes outside the XWiki home folder is cut at {MAX_OUTSIDE}, more lie outside")
 }
 
 fn line(level: LineLevel, entry: Option<&str>, text: String) -> SinkLine {
@@ -103,7 +118,7 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         lines.push(line(LineLevel::Warn, None, format!("{} chosen note(s) outside the XWiki home folder, not pushed: {}", outside.len(), outside.join(", "))));
     }
     if outside_truncated {
-        lines.push(line(LineLevel::Warn, None, format!("the list of notes outside the XWiki home folder is cut at {MAX_OUTSIDE}, more lie outside")));
+        lines.push(line(LineLevel::Warn, None, outside_cut_text()));
     }
     let counts = vec![
         count("created", out.created.len()),
