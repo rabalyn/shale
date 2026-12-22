@@ -4,9 +4,16 @@
 //! may give its own (the keyring of the window).
 
 use crate::net::BoxFuture;
-use matrix_sdk::SessionTokens;
+use futures_util::future::{select, Either};
+use matrix_sdk::{SessionChange, SessionTokens};
 use std::collections::HashMap;
+use std::future::pending;
+use std::pin::{pin, Pin};
 use std::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::Receiver;
+use tokio::time::{sleep, Sleep};
 
 /// What an account's session is made of: its tokens and the passphrase of its store. Its `Debug` shows nothing of either.
 #[derive(Clone, PartialEq, Eq)]
@@ -27,6 +34,66 @@ pub type Kept = BoxFuture<'static, Result<(), String>>;
 /// The answer of a `save` that is kept at once.
 pub fn kept() -> Kept {
     Box::pin(std::future::ready(Ok(())))
+}
+
+/// The pauses before a renewed session that was not kept is offered again; after the last one, the next renewal is the next try.
+pub const RETRY_PAUSES: [Duration; 5] = [Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(600), Duration::from_secs(1800)];
+
+/// Keeps the session of one account as the server renews it, until `changes` ends. Every renewal is saved **at once**, so what stays unsaved after a kill is
+/// only what was under way; a newer one takes the place of one that waits, so the newest is kept last (the host keeps them in the order they are sent).
+/// `save` saves the tokens as they are now. One that is not kept is offered again after each of `pauses`; `told` hears it once, until a save works again.
+/// `ended` hears that the server ended the session.
+pub(crate) async fn keep_renewals(mut changes: Receiver<SessionChange>, mut save: impl FnMut() -> Option<Kept>, pauses: &[Duration], mut told: impl FnMut(String), mut ended: impl FnMut()) {
+    enum Next {
+        Change(Result<SessionChange, RecvError>),
+        Answer(Result<(), String>),
+        Again,
+    }
+    let (mut saving, mut waiting): (Option<Kept>, Option<Pin<Box<Sleep>>>) = (None, None);
+    let (mut tries, mut said, mut open) = (0, false, true);
+    while open || saving.is_some() || waiting.is_some() {
+        let next = {
+            let change = pin!(async {
+                if open {
+                    changes.recv().await
+                } else {
+                    pending().await
+                }
+            });
+            let done = pin!(async {
+                if let Some(answer) = &mut saving {
+                    Next::Answer(answer.await)
+                } else if let Some(pause) = &mut waiting {
+                    pause.await;
+                    Next::Again
+                } else {
+                    pending().await
+                }
+            });
+            match select(change, done).await {
+                Either::Left((change, _)) => Next::Change(change),
+                Either::Right((next, _)) => next,
+            }
+        };
+        match next {
+            Next::Change(Ok(SessionChange::TokensRefreshed) | Err(RecvError::Lagged(_))) => (saving, waiting, tries) = (save(), None, 0),
+            Next::Change(Ok(SessionChange::UnknownToken(_))) => ended(),
+            Next::Change(Err(RecvError::Closed)) => open = false,
+            Next::Answer(Ok(())) => (saving, tries, said) = (None, 0, false),
+            Next::Answer(Err(why)) => {
+                saving = None;
+                if !said {
+                    told(why);
+                    said = true;
+                }
+                if let Some(pause) = pauses.get(tries) {
+                    waiting = Some(Box::pin(sleep(*pause)));
+                    tries += 1;
+                }
+            }
+            Next::Again => (saving, waiting) = (save(), None),
+        }
+    }
 }
 
 /// The session of each account, kept by whoever runs the crate.
@@ -115,5 +182,45 @@ mod tests {
         sessions.clear("a1");
         assert!(sessions.load("a1").is_err());
         assert!(sessions.available());
+    }
+
+    /// Runs [`keep_renewals`] over `renewals` renewals (the access token is the number of the save), with `answers` of the host in order (then yes).
+    fn renew(renewals: usize, answers: &[bool], pauses: usize) -> (Vec<usize>, Vec<String>) {
+        let (changes, receiver) = tokio::sync::broadcast::channel(64);
+        for _ in 0..renewals {
+            changes.send(SessionChange::TokensRefreshed).unwrap();
+        }
+        drop(changes);
+        let (saved, told) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (saves, tells, mut answers) = (saved.clone(), told.clone(), answers.to_vec().into_iter());
+        let save = move || -> Option<Kept> {
+            let mut all = saves.lock().unwrap();
+            let number = all.len() + 1;
+            all.push(number);
+            let yes = answers.next().unwrap_or(true);
+            Some(Box::pin(std::future::ready(if yes { Ok(()) } else { Err(format!("no {number}")) })))
+        };
+        let pauses = vec![Duration::from_millis(1); pauses];
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(keep_renewals(receiver, save, &pauses, move |why| tells.lock().unwrap().push(why), || {}));
+        let (saved, told) = (saved.lock().unwrap().clone(), told.lock().unwrap().clone());
+        (saved, told)
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_every_renewed_session_is_saved_at_once_in_order_so_the_newest_is_kept_last() {
+        let (saved, told) = renew(3, &[], 5);
+        assert_eq!(saved, [1, 2, 3], "each when it came, none waited for the one before");
+        assert!(told.is_empty());
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_a_renewed_session_the_host_cannot_keep_is_offered_again_and_the_person_is_told_once() {
+        let (saved, told) = renew(1, &[false, false], 5);
+        assert_eq!((saved, told), (vec![1, 2, 3], vec!["no 1".to_string()]));
+        // the tries end: as many as there are pauses, after the first save
+        let (saved, told) = renew(1, &[false; 9], 2);
+        assert_eq!((saved.len(), told.len()), (3, 1));
     }
 }

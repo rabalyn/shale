@@ -144,6 +144,12 @@ impl SignInState {
                 }
                 out
             }
+            // the account is there and not signed out: its source tells the state and tries the keyring again (CHAT-231)
+            AccountEvent::KeyringSilent { account } => {
+                self.upsert(&account);
+                self.broken.remove(&account.id);
+                vec![Change::Add(account.entry())]
+            }
             AccountEvent::RestoreFailed { account, message } => {
                 self.upsert(&account);
                 self.broken.insert(account.id.clone(), message);

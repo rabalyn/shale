@@ -232,6 +232,8 @@ impl ShaleApp {
         // everything is saved: this run ends in good order, also when the restart of an update starts the new program below, which must not find the mark (CRASH-010)
         crate::run_mark::end();
         self.step("the wait for the chat queue", |a| a.wait_for_chat_queue(budget));
+        // a renewed chat sign-in the system keyring did not take (EXT-171): one more try
+        self.step("the chat sign-ins the keyring did not take", |_| crate::extension::chat::session::last_try(budget.wait(Duration::from_secs(5))));
         if budget.spent() {
             eprintln!("shale: no time is left at the end of the session: the GnuPG home is left");
             return;

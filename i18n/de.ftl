@@ -561,6 +561,7 @@ calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgescha
 
 # Matrix-Chat ohne sein Add-on (EXT-186, EXT-187)
 chat-addon-missing = Der Matrix-Chat braucht das Add-on { $name }, das nicht installiert ist.
+chat-keyring-silent = Der System-Schlüsselbund hat nicht geantwortet. Die Anmeldung bleibt erhalten; Shale versucht es erneut.
 chat-addon-off = Der Matrix-Chat braucht das Add-on { $name }, das ausgeschaltet ist.
 
 # die Kalendereinstellungen und die Kalenderleiste (EXT-199, EXT-195, EXT-187)

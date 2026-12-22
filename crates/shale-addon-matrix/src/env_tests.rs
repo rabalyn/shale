@@ -2138,3 +2138,123 @@ fn matrix_env_send_alice_reacts_and_unreacts_and_bob_sees_the_count_change() {
     duo.signed.sign_out(&a);
     duo.signed.sign_out(&b);
 }
+
+// ---- the next start (#1599): only what the host was handed to keep comes back ---------------------------------------
+
+/// The host's keyring of these tests: the newest session it was handed for each account, and nothing else.
+type Keyring = Arc<Mutex<std::collections::HashMap<String, super::sessions::Session>>>;
+
+/// The sessions of one run of the helper: it holds what the keyring has (as `account/open` brings it) and keeps what it is told to.
+fn run_of(keyring: &Keyring) -> Arc<Handover> {
+    let kept = keyring.clone();
+    let sessions = Arc::new(Handover::new(Box::new(move |account, _, session| {
+        kept.lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), session.clone());
+        super::sessions::kept()
+    })));
+    for (account, session) in keyring.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        sessions.put(account, session.clone());
+    }
+    sessions
+}
+
+/// A sign-in of alice and an encrypted message of hers, in a run that hands its session to `keyring`.
+fn signed_in_with_a_message(stack: &Stack, dir: &TestDir, keyring: &Keyring, room: &str) -> (Signed, AccountInfo, String, Option<crate::model::TrustState>) {
+    let mut signed = Signed { window: window_on(dir, run_of(keyring)), accounts: Vec::new(), saved: Arc::new(Mutex::new(Vec::new())) };
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the room", |w| w.syncing() && w.rooms.get(room).is_some());
+    assert_eq!(w.rooms.get(room).map(|r| r.encryption), Some(crate::model::Encryption::Encrypted));
+    let id = crate::model::TimelineId::room(room);
+    signed.chat(&alice.id, crate::model::ChatCommand::OpenRoom { room: room.to_string() });
+    signed.watch(&mut w, "the timeline", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    let text = unique("kept for the next start");
+    let message = crate::model::Outgoing { body: text.clone(), html: None };
+    signed.chat(&alice.id, crate::model::ChatCommand::Send { room: room.to_string(), message });
+    signed.watch(&mut w, "the message", |w| w.events(&id).iter().any(|e| says(e, &text) && e.event_id.starts_with('$')));
+    let trust = w.info.as_ref().map(|i| i.trust);
+    (signed, alice, text, trust)
+}
+
+fn says(event: &crate::model::EventItem, text: &str) -> bool {
+    matches!(&event.content, crate::model::Content::Message(m) if m.body == text)
+}
+
+/// The next start of the program, with only the keyring and the folder: the same device, not asked to sign in or to verify again, and the message of before
+/// is readable.
+fn the_next_start_has_it_all(stack: &Stack, dir: &TestDir, signed: &mut Signed, keyring: &Keyring, alice: &AccountInfo, room: &str, text: &str, trust: Option<crate::model::TrustState>) {
+    let opened = stack.opened();
+    signed.window = window_on(dir, run_of(keyring));
+    signed.window.handle.send(Command::Restore);
+    let restored = signed.window.until(|e| match e {
+        Event::SignedIn { account, restored: true } => Some(account),
+        Event::RestoreFailed { message, .. } => panic!("{message}"),
+        _ => None,
+    });
+    assert_eq!(restored.device_id, alice.device_id, "the same device");
+    signed.window.handle.send(Command::WhoAmI { account: alice.id.clone() });
+    signed.window.until(|e| match e {
+        Event::WhoAmI { device_id, .. } => {
+            assert_eq!(device_id, alice.device_id, "the server knows it as the same device");
+            Some(())
+        }
+        Event::Failed { message, .. } => panic!("{message}"),
+        _ => None,
+    });
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the connection", |w| w.syncing() && w.rooms.get(room).is_some());
+    let id = crate::model::TimelineId::room(room);
+    signed.chat(&alice.id, crate::model::ChatCommand::OpenRoom { room: room.to_string() });
+    signed.watch(&mut w, "the message of before, decrypted", |w| w.events(&id).iter().any(|e| says(e, text)));
+    assert_eq!(w.info.as_ref().map(|i| i.trust), trust, "no new verification: the device's trust is what it was");
+    assert_eq!(stack.opened(), opened, "the browser was not opened again");
+}
+
+// spec: EXT-171, CHAT-230
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
+fn matrix_env_ext_171_the_next_start_from_what_the_host_kept_is_the_same_device_and_reads_the_encrypted_message() {
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-next-start");
+    let (room, keyring) = (scratch_room(&tool), Keyring::default());
+    let (mut signed, alice, text, trust) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
+    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &alice, &room, &text, trust);
+    signed.sign_out(&alice.id);
+}
+
+// spec: EXT-171, CHAT-223
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
+fn matrix_env_ext_171_a_start_after_a_renewed_token_is_still_the_same_device() {
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-renewed-start");
+    let (room, keyring) = (scratch_room(&tool), Keyring::default());
+    let layout = root_of(&dir);
+    let (mut signed, alice, text, trust) = signed_in_with_a_message(&stack, &dir, &keyring, &room);
+    // the first run ends; the next one renews its token, as the client does by itself when it is near its end
+    signed.window = window_on(&dir, run_of(&keyring));
+    let token = |keyring: &Keyring| keyring.lock().unwrap().get(&alice.id).map(|s| s.tokens.access_token.clone());
+    let before = token(&keyring);
+    let (events, _seen) = std::sync::mpsc::channel();
+    let services = Services { sessions: run_of(&keyring), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()) };
+    let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, services, SIGN_IN, true);
+    let rt = runtime();
+    rt.block_on(async {
+        let record = layout.find(&alice.id).unwrap().unwrap();
+        hub.client_of(&record).await.unwrap().refresh_access_token().await.unwrap();
+        for _ in 0..500 {
+            if token(&keyring) != before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert_ne!(token(&keyring), before, "the renewed token reached the keyring");
+    drop(hub);
+    drop(rt);
+    the_next_start_has_it_all(&stack, &dir, &mut signed, &keyring, &alice, &room, &text, trust);
+    signed.sign_out(&alice.id);
+}

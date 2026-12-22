@@ -124,6 +124,34 @@ fn ext_171_the_account_is_opened_with_its_session_when_the_add_on_agreed_on_sess
     session::clear(&rig.addon, "m1-open");
 }
 
+// spec: CHAT-231
+#[test]
+fn chat_231_an_account_whose_keyring_does_not_answer_is_not_opened_and_not_signed_out_and_is_opened_once_it_does() {
+    let rig = Rig::new("silent");
+    let account = "m1-silent";
+    kept_session(&rig.addon, account);
+    crate::secrets::FAULTS.set_silent(account, true);
+    let mut source = rig.source(account);
+    let mut heard = Vec::new();
+    wait_for("the word about the keyring", || {
+        rig.pump();
+        heard.extend(source.poll());
+        heard.iter().any(|u| matches!(u, ChatUpdate::Error(t) if t == &crate::i18n::tr("chat-keyring-silent")))
+    });
+    heard.extend(source.poll());
+    assert!(rig.fake.requests(ACCOUNT_OPEN).is_empty() && !source.is_open(), "no account/open without a session: {heard:?}");
+    assert_eq!(heard.iter().filter(|u| matches!(u, ChatUpdate::Error(_))).count(), 1, "said once: {heard:?}");
+    crate::secrets::FAULTS.set_silent(account, false);
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    let open: AccountOpen = serde_json::from_value(rig.fake.requests(ACCOUNT_OPEN)[0].clone()).unwrap();
+    assert_eq!(open.session.map(|s| s.access_token.expose().to_string()), Some("ACCESS-1".to_string()));
+    session::clear(&rig.addon, account);
+}
+
 // spec: EXT-171
 #[test]
 fn ext_171_an_add_on_that_did_not_agree_on_session_secret_is_handed_no_session() {

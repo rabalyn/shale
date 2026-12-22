@@ -6,7 +6,7 @@
 
 use super::names;
 use crate::secret::Secret;
-use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND, FILETIME};
 use windows_sys::Win32::Security::Credentials::{CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
 
 /// Always there on Windows.
@@ -41,6 +41,16 @@ pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
         zeroize::Zeroize::zeroize(blob);
         CredFree(cred as *const _);
         secret
+    }
+}
+
+/// [`lookup`] that tells "no such credential" from a Credential Manager that did not answer (no logon session, the service is down).
+pub fn find(app: &str, server: &str, user: &str) -> Result<Option<Secret>, super::NoAnswer> {
+    match lookup(app, server, user) {
+        Some(secret) => Ok(Some(secret)),
+        // SAFETY: GetLastError reads this thread's last error, which CredReadW has just set in `lookup` when it failed
+        None if unsafe { GetLastError() } == ERROR_NOT_FOUND => Ok(None),
+        None => Err(super::NoAnswer),
     }
 }
 

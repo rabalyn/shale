@@ -307,4 +307,25 @@ mod tests {
         assert_eq!(none.code, METHOD_NOT_FOUND);
         assert!(ChatServices::handles(ACCOUNT_SESSION) && ChatServices::handles(NET_ALLOW) && !ChatServices::handles("vault/propose"));
     }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_a_slow_keyring_holds_up_neither_the_one_who_reads_the_add_on_nor_its_other_requests() {
+        let (services, accounts, account) = (ChatServices::new("matrix"), HashSet::from(["slow-keyring".to_string()]), "slow-keyring");
+        let features = vec![shale_source_protocol::feature::SESSION_SECRET.to_string(), shale_source_protocol::feature::NET_ALLOW.to_string()];
+        let answer = crate::secrets::FAULTS.gate(account);
+        let (out, answers) = std::sync::mpsc::channel();
+        let session = json!({"account": account, "device_id": "DEV", "session": {"access_token": "A", "store_key": "K"}});
+        assert!(services.take_over(request(ACCOUNT_SESSION, session), &accounts, &features, &out).is_none(), "taken");
+        // the call is back while the keyring still waits: no answer yet, and the next request of the add-on is served
+        assert!(answers.try_recv().is_err());
+        let other = services.take_over(request(NET_ALLOW, json!({})), &accounts, &features, &out);
+        assert!(other.is_some(), "any other request goes its usual way");
+        services.handle(&request(NET_ALLOW, json!({"account": account, "host": "chat.example.org", "port": 443})), &accounts, &features).unwrap();
+        assert!(answers.try_recv().is_err());
+        answer.send(()).unwrap();
+        let Ok(Message::Response(response)) = answers.recv() else { panic!("an answer") };
+        assert!(response.outcome.is_ok(), "{response:?}");
+        session::clear("matrix", account);
+    }
 }

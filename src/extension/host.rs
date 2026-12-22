@@ -322,6 +322,16 @@ impl Drop for Host {
     }
 }
 
+/// The method of a request or a notification, cut to a length that fits a line of the log.
+fn message_method(message: &Message) -> Option<String> {
+    let method = match message {
+        Message::Request(r) => &r.method,
+        Message::Notification(n) => &n.method,
+        Message::Response(_) => return None,
+    };
+    Some(method.chars().take(64).collect())
+}
+
 enum Input {
     Start,
     Request {
@@ -818,12 +828,18 @@ impl Supervisor {
         let asked = if let Message::Request(r) = &message { Some(r.id.clone()) } else { None };
         // (the account of a room list message is taken before `check` consumes it, to remember a drop; only a known account is kept)
         let rooms_of = rooms_account(&message, &lock(&self.shared.accounts));
+        // (for the log of a refusal: the method only, never what came with it)
+        let method = message_method(&message);
         let checked = check(message, &lock(&self.shared.accounts));
         match checked {
             Err(e) => {
                 self.lose_rooms(rooms_of);
                 if let Some(id) = asked {
                     self.send(Message::err(id, refusal(&e)));
+                }
+                // a method the add-on sent and the host does not take is a bug that must be seen: it was silent once (#1599)
+                if let Some(method) = method {
+                    tracing::warn!(extension = %self.cfg.id, method = ?method, "refused a message: {e}");
                 }
                 self.drop_message(&e.to_string())
             }
