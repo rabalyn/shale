@@ -6,7 +6,7 @@
 //! A read gets the `ETag` the add-on has of the answer and returns [`Fetch::NotModified`] when the forge says 304 (FRG-107). A list also hands back the details of the items
 //! on the page ([`Listed`]) when the list answer holds them, so opening one of them needs no request of its own.
 
-use crate::account::{AccountConfig, Checked};
+use crate::account::{repo_name_ok, AccountConfig, Checked};
 use crate::cache::RepoCounts;
 use crate::client::{Client, Reply};
 use crate::error::ForgeError;
@@ -14,8 +14,8 @@ use crate::net::Net;
 use crate::write::{Fail, Wrote};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeRepo, ForgeRepoMissing, ForgeReposAnswer,
+    ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, MAX_FORGE_MESSAGE,
 };
 use std::sync::Arc;
 
@@ -37,6 +37,11 @@ impl Cx<'_> {
         self.client.send(self.net, self.account, method, target, body)
     }
 
+    /// The end of a log (see [`Client::get_tail`]).
+    pub fn get_tail(&self, target: &str, tail: u32) -> Result<crate::client::Tail, ForgeError> {
+        self.client.get_tail(self.net, self.account, target, tail)
+    }
+
     /// A `DELETE` whose 404 is handed back to look at (see [`Client::send_delete`]).
     pub fn send_delete(&self, target: &str, body: Option<&Value>) -> Wrote<Result<Reply, Fail>> {
         self.client.send_delete(self.net, self.account, target, body)
@@ -55,6 +60,37 @@ pub enum Fetch<T> {
 pub struct Listed {
     pub answer: ForgeListAnswer,
     pub details: Vec<ForgeItemDetail>,
+}
+
+/// The repositories asked by name (EXT-419), one request each through `one`. One that is gone or may not be read is in `missing` with the words why, and the others are
+/// answered; what is not about the one repository (the forge does not answer, the token is refused, the quota is used up) ends the request.
+pub(crate) fn named_repos(names: &[String], mut one: impl FnMut(&str) -> Result<ForgeRepo, ForgeError>) -> Result<Fetch<ForgeReposAnswer>, ForgeError> {
+    let mut answer = ForgeReposAnswer::default();
+    for name in names {
+        let why = if !repo_name_ok(name) {
+            "This is not the name of a repository.".to_string()
+        } else {
+            match one(name) {
+                Ok(repo) if repo.full_name.eq_ignore_ascii_case(name) => {
+                    answer.repos.push(repo);
+                    continue;
+                }
+                Ok(repo) => format!("The repository is now called {}.", repo.full_name),
+                Err(e) if of_this_repository(&e) => e.to_string(),
+                Err(e) => return Err(e),
+            }
+        };
+        answer.missing.push(ForgeRepoMissing { name: name.clone(), why: crate::sanitize::line(&why, MAX_FORGE_MESSAGE) });
+    }
+    Ok(Fetch::Fresh { value: answer, etag: None })
+}
+
+fn of_this_repository(e: &ForgeError) -> bool {
+    match e {
+        ForgeError::NotFound(_) | ForgeError::Forbidden(_) | ForgeError::Parse(_) | ForgeError::TooLarge => true,
+        ForgeError::Status { code, .. } => (400..500).contains(code) && *code != 429,
+        _ => false,
+    }
 }
 
 pub trait Backend: Send + Sync {
@@ -80,6 +116,9 @@ pub trait Backend: Send + Sync {
     /// Looks for what `action` would have made on the forge, by the account's own login, among what was made at or after `since_ms` (FRG-189). Only `GET` requests. `Some` is
     /// a done result; `None` is "it is not there", and only after everything was looked through; a search that cannot be finished is an error.
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError>;
+    /// The end of the log of one job (EXT-416, FRG-234): asked once, never repeated, and kept nowhere. A job the forge has no log of (a 404 or 410) is
+    /// [`ForgeError::NoLog`].
+    fn job_log(&self, cx: &Cx, params: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError>;
     /// "Check the account" (FRG-006).
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError>;
 }

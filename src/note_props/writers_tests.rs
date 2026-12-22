@@ -35,7 +35,7 @@ fn link_031_a_mail_an_event_a_clip_and_a_chat_note_are_on_the_day_their_own_writ
     let clip: crate::clip::Clip = serde_json::from_str(r#"{"version":1,"scope":"page","url":"https://example.org/a","title":"A page","html":"<p>x</p>"}"#).unwrap();
     let dir = test_dir::TestDir::new("clip-day");
     let now = noon(2023, 9, 20);
-    let (note, _) = crate::clip::import::prepare(&dir, &clip, now, &[], Path::new("A page files"), &crate::media::dedup::Reuse::Never).unwrap();
+    let (note, _) = crate::clip::import::prepare(crate::git::TreeGuard::shared_test(), &dir, &clip, now, &[], Path::new("A page files"), &crate::media::dedup::Reuse::Never).unwrap();
     assert_eq!(created_day(Path::new("A page.md"), &note), day(2023, 9, 20), "a web clip is of the day it was clipped:\n{note}");
 
     let head = crate::chat::archive::notes::Head { kind: crate::chat::archive::notes::Kind::Archive, user_id: "@ada:x", room_id: "!r:x", room_name: "Room", thread_root: None, day: Some((2024, 2, 29)) };
@@ -73,7 +73,7 @@ fn link_031_an_imported_mail_that_is_edited_and_saved_stays_on_the_day_it_was_se
     let mut vault = crate::vault::Vault::open(&dir).unwrap();
     // edited today and saved: the save stamps `created:` with today (VAULT-045)
     let edited = format!("{note}An edit.\n");
-    let saved = vault.save_checked(rel, &edited, crate::vault::Stamp::of(&note)).unwrap();
+    let saved = vault.save_checked(crate::git::TreeGuard::shared_test(), rel, &edited, crate::vault::Stamp::of(&note)).unwrap();
     assert!(matches!(saved, crate::vault::Saved::Written(_)));
     let on_disk = std::fs::read_to_string(dir.join("Old.md")).unwrap();
     assert!(on_disk.contains("created:"), "the save stamped it:\n{on_disk}");

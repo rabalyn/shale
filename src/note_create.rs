@@ -6,6 +6,7 @@
 //! can use it.
 
 use crate::fsutil;
+use crate::git::TreeGuard;
 use crate::vault::{abs_checked_in, kind_of, new_note_path_in, FileKind};
 use crate::vault_path::VaultPath;
 use std::io;
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 /// What runs after a note is written (PAL-026): called with the vault's folder, the folder the note is in and the path of the
 /// file just written, all full paths on disk. It may change the file (properties).
-type Hook = Arc<dyn Fn(&Path, &Path, &Path) -> io::Result<()> + Send + Sync>;
+type Hook = Arc<dyn Fn(&TreeGuard, &Path, &Path, &Path) -> io::Result<()> + Send + Sync>;
 
 static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
 
@@ -22,7 +23,7 @@ static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
 /// path. It gets the vault's folder, the folder of the note and the file, all full paths. A hook that fails is logged and
 /// stops neither the creation nor the hooks after it. Every Markdown note is handed to the hooks, an empty one and one made
 /// with text of its own (a template); a drawing or a board is not.
-pub fn on_created(hook: impl Fn(&Path, &Path, &Path) -> io::Result<()> + Send + Sync + 'static) {
+pub fn on_created(hook: impl Fn(&TreeGuard, &Path, &Path, &Path) -> io::Result<()> + Send + Sync + 'static) {
     HOOKS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::new(hook));
 }
 
@@ -30,18 +31,19 @@ pub fn on_created(hook: impl Fn(&Path, &Path, &Path) -> io::Result<()> + Send + 
 /// its path below the root. `None` or an empty name is "Untitled"; the name is sanitised and numbered by VAULT-010; a
 /// `/` in it is not a path but is replaced (PAL-021). The folder is made when it is missing; one outside the vault is
 /// refused (PAL-024).
-pub fn create(root: &Path, folder: &Path, name: Option<&str>) -> io::Result<PathBuf> {
+pub fn create(tree: &TreeGuard, root: &Path, folder: &Path, name: Option<&str>) -> io::Result<PathBuf> {
     let typed = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Untitled").replace('/', "-");
-    make(root, folder, &typed, None)
+    make(tree, root, folder, &typed, None)
 }
 
 /// [`create`] for a name that may hold folders (`Sub/Name`, a red link, VAULT-018: the name's folders replace `folder`),
 /// and with the `content` the file starts with (a template, a drawing's empty scene); `None` is the empty note.
-pub fn create_path(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
-    make(root, folder, typed, content)
+pub fn create_path(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
+    make(tree, root, folder, typed, content)
 }
 
-fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
+fn make(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     let folder = VaultPath::new(folder).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", folder.display())))?;
     let rel = new_note_path_in(root, folder.as_path(), typed, fsutil::TYPED_NAME_MAX);
     let abs = abs_checked_in(root, &rel)?;
@@ -62,15 +64,15 @@ fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::R
     }
     fsutil::create_new(&abs, text.as_bytes())?;
     if kind == FileKind::Note {
-        run_hooks(root, abs.parent().unwrap_or(root), &abs);
+        run_hooks(tree, root, abs.parent().unwrap_or(root), &abs);
     }
     Ok(rel)
 }
 
-fn run_hooks(root: &Path, folder: &Path, file: &Path) {
+fn run_hooks(tree: &TreeGuard, root: &Path, folder: &Path, file: &Path) {
     let hooks: Vec<Hook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
-        if let Err(e) = hook(root, folder, file) {
+        if let Err(e) = hook(tree, root, folder, file) {
             tracing::warn!("note_create: a hook failed for {}: {e}", file.display());
         }
     }

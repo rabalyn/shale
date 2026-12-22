@@ -181,6 +181,7 @@ size of the two editor areas when you updated.
 | `vaults.path` | none | the folder of the vault, with symbolic links resolved |
 | `show_left` | on | the left sidebar toggle of the ribbon |
 | `show_right` | on | the right sidebar toggle of the ribbon |
+| `forge_icon_placed` | off | set by Shale: the Forges icon was brought to the ribbon once, the first time the forge add-on was in use; it is not brought back after you take it off (the icon menu's **Restore Forges** does that) |
 | `sidebars` | empty (default icons and layout) | dragging icons, see [[Window layout]] |
 | `sidebars.ribbon` | empty: default order; `keymap` is the keyboard icon after Feeds, `unlinked` the Unlinked notes icon after it | drag the icons of the ribbon; `files`, `search`, `tags`, `mail`, `calendar` and `social` in this list and in `sidebars.right` at once are a copy (see [[Window layout]]) |
 | `sidebars.right` | empty: one view with all panels | drag panel icons, and Files, Search, Tags, Mail, Calendar and Feeds (`files`, `search`, `tags`, `mail`, `calendar`, `social`), into views |

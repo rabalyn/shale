@@ -263,14 +263,14 @@ fn ppl_008_in_a_vault_that_another_app_syncs_the_cache_is_outside_the_vault_and_
     assert_eq!(load_unplaced(&d, &base), a);
     std::fs::remove_file(file_in(&d)).unwrap();
     // found synced: below the folder of this device, and nothing in the vault
-    assert_eq!(crate::device_local::place(&d, true, &base), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &d, true, &base), None);
     let b = made(&[("Adressbuch/Bob.md", 2)]);
     save_choice(&d, &b);
     assert!(file_in(&d).starts_with(&*base) && file_in(&d).is_file());
     assert!(!d.join(".shale").join(FILE).exists(), "the names do not travel with the vault");
     assert_eq!(load(&d), b);
     // the command line does not place the vault: it finds the choice by the ID of the vault
-    assert_eq!(crate::device_local::place(&d, false, &base), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), &d, false, &base), None);
     assert_eq!(load(&d), Assigned::default());
     assert_eq!(load_unplaced(&d, &base), b);
 }

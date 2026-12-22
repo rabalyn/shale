@@ -161,11 +161,11 @@ impl ShaleApp {
             }
             return list;
         }
-        let Some(_tree) = self.try_hold_sync_tree_or_wake(ctx.cloned()) else { return list };
+        let Some(tree) = self.try_hold_sync_tree_or_wake(ctx.cloned()) else { return list };
         let mut left = Vec::with_capacity(list.len());
         for p in list {
             if tries(&p, run) {
-                left.extend(self.archive_write_one(p, run));
+                left.extend(self.archive_write_one(&tree, p, run));
             } else {
                 left.push(p);
             }
@@ -175,9 +175,9 @@ impl ShaleApp {
 
     /// Write one request that is ready; the caller holds the lock. A failure is told and ends the request; in a close its messages go to the recovery folder first, as any text
     /// that cannot be saved (DATA-011), and when that fails too the request is given back, stuck: the question lists it, and "Try again" tries it again.
-    fn archive_write_one(&mut self, mut p: Pending, run: Run) -> Option<Pending> {
+    fn archive_write_one(&mut self, tree: &crate::git::TreeGuard, mut p: Pending, run: Run) -> Option<Pending> {
         let prepared = p.ready.as_mut()?;
-        let Err(why) = self.archive_save(&p.req, prepared) else { return None };
+        let Err(why) = self.archive_save(tree, &p.req, prepared) else { return None };
         if run == Run::Frame {
             self.archive_ended(&p.req, why);
             return None;
@@ -338,7 +338,10 @@ impl ShaleApp {
         let tree = self.hold_sync_tree_following();
         for mut p in ready {
             let Some(prepared) = p.ready.as_mut() else { continue };
-            let made = if tree.is_some() { self.archive_save(&p.req, prepared) } else { Err("the files of the vault were in use".to_string()) };
+            let made = match &tree {
+                Some(tree) => self.archive_save(tree, &p.req, prepared),
+                None => Err("the files of the vault were in use".to_string()),
+            };
             let Err(why) = made else { continue };
             // (a copy of the person holds the messages, not the files: with files the rescue is made all the same)
             if p.ready.as_ref().is_some_and(|r| r.files.is_empty()) && self.archive_is_placed(&p) {
@@ -388,7 +391,7 @@ impl ShaleApp {
         for e in &prepared.events {
             let Some(a) = save::attachment_of(e) else { continue };
             let Some(bytes) = prepared.files.get(&a.source) else { continue };
-            if let Err(e) = crate::media::in_folder::save_private(&day, &beside, &a.name, bytes, false) {
+            if let Err(e) = crate::media::in_folder::save_private(&crate::git::TreeLock::for_vault(&day).hold(), &day, &beside, &a.name, bytes, false) {
                 eprintln!("a file of a chat save could not be rescued: {e}");
             }
         }

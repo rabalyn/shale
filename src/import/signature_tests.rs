@@ -69,7 +69,7 @@ fn an_import_brings_only_the_ticked_attachments() {
         addons_folder: "addons".into(),
         ..Default::default()
     };
-    let Imported { notes, errors, .. } = import(&mut v, &[item], &o);
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &o);
     assert!(errors.is_empty(), "{errors:?}");
     let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
     assert!(text.contains("holiday.png") && !text.contains("firm.png") && !text.contains("smime.p7s"), "{text}");
@@ -90,7 +90,7 @@ fn imp_065_an_import_cuts_the_signatures_and_the_quoted_mails_the_options_ask_fo
         let item = email_item(mail::parse(&thread_mail()), ("m.eml".into(), vec![]));
         let o =
             Options { mail_free: folder.to_string(), addons_folder: "addons".into(), tags: vec![], keep_original: false, keep_docx: true, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut, ..Default::default() };
-        let Imported { notes, errors, .. } = import(&mut v, &[item], &o);
+        let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &o);
         assert!(errors.is_empty(), "{errors:?}");
         std::fs::read_to_string(v.abs(&notes[0])).unwrap()
     };

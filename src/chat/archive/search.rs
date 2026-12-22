@@ -313,7 +313,7 @@ mod tests {
         let bold = format!("{}**09:12** Ada · @ada:x ^m-0000000000000003\n\nthird banana\n\n*09:13* ^m-0000000000000004\n\nfourth banana\n", front("chat-archive", "date: 2026-11-26\n"));
         let first = format!("{}**Carla** · 2026-11-20 14:05 · @carla:x ^m-0000000000000005\n\nfifth banana\n", front("chat-archive", "month: 2026-11\n"));
         for (name, text) in [("new.md", &new), ("bold.md", &bold), ("first.md", &first)] {
-            v.create_file(std::path::Path::new(name), text).unwrap();
+            v.create_file(crate::git::TreeGuard::shared_test(), std::path::Path::new(name), text).unwrap();
         }
         let hits = note_hits(&v, "@ada:x", DEV, "banana", LIMIT);
         assert_eq!(hits.len(), 5, "{hits:?}");

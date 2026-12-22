@@ -238,7 +238,9 @@ impl ShaleApp {
             _ => None,
         };
         if let Some(bytes) = note_copy.or(drawing_copy) {
-            match crate::vault::write_conflict_copy(root, rel, &bytes) {
+            // (`unsaved` without the lock returned above)
+            let Some(tree) = tree else { return };
+            match crate::vault::write_conflict_copy(tree, root, rel, &bytes) {
                 Ok(copy) => copies.push(copy),
                 Err(e) => {
                     failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));

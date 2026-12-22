@@ -248,7 +248,7 @@ mod tests {
             assert_right(&mut rows, &v, FileSort::NameAsc, "typing");
         }
         let base = crate::vault::Stamp::of(&std::fs::read_to_string(d.join(a)).unwrap());
-        v.save_checked(a, "# A\nsaved\n", base).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), a, "# A\nsaved\n", base).unwrap();
         assert_right(&mut rows, &v, FileSort::NameAsc, "a save");
         assert_eq!(rows.builds, 1, "typing in a note, a link, a tag and a save change no row of a list sorted by name");
     }
@@ -273,7 +273,7 @@ mod tests {
         let mut rows = TreeRows::default();
         assert_eq!(assert_right(&mut rows, &v, FileSort::ModifiedDesc, "before the save"), ["B.md", "A.md"], "B was written last");
         let base = crate::vault::Stamp::of(&std::fs::read_to_string(d.join(a)).unwrap());
-        v.save_checked(a, "# A\nsaved, and now the newest\n", base).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), a, "# A\nsaved, and now the newest\n", base).unwrap();
         assert_eq!(assert_right(&mut rows, &v, FileSort::ModifiedDesc, "after the save"), ["A.md", "B.md"], "the save moved the time of A: it is first");
         assert_eq!(rows.builds, 2, "made again by the save, and by nothing before");
     }
@@ -290,17 +290,17 @@ mod tests {
         let mut rows = TreeRows::default();
         let sort = FileSort::NameAsc;
         assert_eq!(assert_right(&mut rows, &v, sort, "first"), ["Sub", "A.md", "B.md"]);
-        v.rename(Path::new("A.md"), Path::new("Z.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("A.md"), Path::new("Z.md"), true).unwrap();
         assert_eq!(assert_right(&mut rows, &v, sort, "renamed"), ["Sub", "B.md", "Z.md"]);
-        v.create_file(Path::new("M.md"), "# m\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("M.md"), "# m\n").unwrap();
         assert_eq!(assert_right(&mut rows, &v, sort, "new note"), ["Sub", "B.md", "M.md", "Z.md"]);
-        v.trash(Path::new("B.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("B.md")).unwrap();
         assert_eq!(assert_right(&mut rows, &v, sort, "deleted note"), ["Sub", "M.md", "Z.md"]);
         std::fs::write(d.join("D.md"), "# d\n").unwrap();
         std::fs::create_dir_all(d.join("Other")).unwrap();
         v.rescan();
         assert_eq!(assert_right(&mut rows, &v, sort, "from disk"), ["Other", "Sub", "D.md", "M.md", "Z.md"]);
-        v.rename(Path::new("D.md"), Path::new("Sub/D.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("D.md"), Path::new("Sub/D.md"), true).unwrap();
         assert_eq!(assert_right(&mut rows, &v, sort, "moved into a folder"), ["Other", "Sub", "M.md", "Z.md"]);
         let builds = rows.builds;
         // another vault: its own rows, though the state counters of the two may be alike

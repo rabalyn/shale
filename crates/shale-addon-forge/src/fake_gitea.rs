@@ -134,6 +134,8 @@ pub struct FakeGitea {
     pub strip_link: bool,
     /// Every answer is this status with this body.
     pub failure: Option<(u16, String)>,
+    /// A Forgejo before 11: it refuses the list of repositories ordered by `alphabetically` with a `422`.
+    pub old_repo_order: bool,
 }
 
 fn query_of(query: &str, name: &str) -> Option<String> {
@@ -159,7 +161,7 @@ struct Routed {
 
 impl FakeGitea {
     pub fn new(flavour: Flavour) -> FakeGitea {
-        FakeGitea { flavour, requests: vec![], headers_seen: vec![], overrides: HashMap::new(), since_extra: 0, no_actions: false, unreachable: false, strip_link: false, failure: None }
+        FakeGitea { flavour, requests: vec![], headers_seen: vec![], overrides: HashMap::new(), since_extra: 0, no_actions: false, unreachable: false, strip_link: false, failure: None, old_repo_order: false }
     }
 
     /// How many requests started with `prefix` (`GET /repos/...`).
@@ -250,7 +252,7 @@ impl FakeGitea {
     }
 
     fn reply(&self, status: u16, headers: Vec<Header>, body: &str) -> HttpResponse {
-        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None }
+        HttpResponse { status, headers, body_base64: base64::engine::general_purpose::STANDARD.encode(body), blob: None, large: None, tail_of: None }
     }
 
     fn not_found(&self) -> HttpResponse {
@@ -284,6 +286,12 @@ impl FakeGitea {
             return Ok(self.reply(status, vec![], &body));
         }
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if self.old_repo_order && path == "/user/repos" && query.contains("order_by=alphabetically") {
+            return Ok(self.reply(422, vec![], "{\"message\":\"Invalid order_by\"}"));
+        }
+        if let Some(job) = crate::fake_logs::job_of(path).filter(|_| path.starts_with(&format!("/repos/{REPO}/actions/jobs/"))) {
+            return crate::fake_logs::reply(req, job);
+        }
         let routed = match self.overrides.get(target).or_else(|| self.overrides.get(path)) {
             Some(body) => Some(Routed { body: body.clone(), pages: 1, total: None }),
             None => self.route(path, query),

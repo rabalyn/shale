@@ -7,7 +7,7 @@
 //! `<vault>/.git` removed. Any failure before the last step removes the copy and leaves the vault
 //! as it was. It runs git, so it belongs in a background job (JOB-001).
 
-use crate::git::history::{local_git_dir, WORKTREE_FILE};
+use crate::git::history::{local_git_dir_held, WORKTREE_FILE};
 use crate::git::{ensure_idle, Git, TreeLock};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -99,12 +99,12 @@ pub fn move_out(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, w
     if let Some(why) = refusal(git, vault) {
         return Err(why);
     }
-    let _tree = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
+    let held = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
     // the lock was taken: look again, something may have started before it
     if let Some(why) = refusal(git, vault) {
         return Err(why);
     }
-    let target = local_git_dir(vault, history_root)?;
+    let target = local_git_dir_held(&held, vault, history_root)?;
     if target.exists() {
         return Err(format!("This vault already has a history on this computer ({}), so nothing was moved", target.display()));
     }
@@ -113,17 +113,23 @@ pub fn move_out(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, w
     if let Some(parent) = moving.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
     }
-    let copied = copy_and_check(git, vault, &moving);
-    if let Err(e) = copied {
+    // SYNC-153: later snapshots write the moved index; the kept commit moves with the repository
+    let kept = crate::git::staged::make(&held, git, vault, &[])?;
+    let placed = copy_and_check(git, vault, &moving).and_then(|()| crate::fsutil::rename_noreplace(&moving, &target).map_err(|e| format!("could not put the copy in place ({}): {e}", target.display())));
+    if let Err(e) = placed {
         let _ = std::fs::remove_dir_all(&moving);
+        // the kept commit is in the vault's own repository, which stays: said now, no later look says it again (it is kept once)
+        if let Some(k) = kept {
+            crate::git::staged::tell(k);
+        }
         return Err(e);
-    }
-    if let Err(e) = crate::fsutil::rename_noreplace(&moving, &target) {
-        let _ = std::fs::remove_dir_all(&moving);
-        return Err(format!("could not put the copy in place ({}): {e}", target.display()));
     }
     // the copy is in place and checked: now the vault's own repository can go. A rename first, so a
     // removal that fails halfway never leaves a vault with a broken `.git`
+    if let Some(mut k) = kept {
+        k.git_dir = Some(target.clone());
+        crate::git::staged::tell(k);
+    }
     let dot_git = vault.join(".git");
     let removing = vault.join(".git.shale-removing");
     let _ = std::fs::remove_dir_all(&removing);

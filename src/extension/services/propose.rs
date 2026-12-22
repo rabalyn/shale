@@ -598,7 +598,7 @@ impl Propose {
         let utc = p.time.map(|ms| ms.div_euclid(1000)).unwrap_or_else(crate::time::now);
         let notes = layout::notes_dir(&source, free, layout::month_of(utc)).map_err(|r| format!("{setting}: {r}"))?;
         // the note: found again by what it says of itself, merged by the rule of the person's own text (OWN-001), written under the one write of the vault (`whole_write`)
-        super::whole_write::write(vault, super::whole_write::Job { root: &root, source: &source, notes, addons_folder, extension: &self.extension, p, utc, known })
+        super::whole_write::write(tree, vault, super::whole_write::Job { root: &root, source: &source, notes, addons_folder, extension: &self.extension, p, utc, known })
     }
 }
 
@@ -807,7 +807,7 @@ mod tests {
             url_tail: None,
             size,
             skip_repeat_below: None,
-            request: HttpRequest { account: "Work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
+            request: HttpRequest { account: "Work".into(), method: "GET".into(), url: url.into(), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None, tail_bytes: None },
         }
     }
 

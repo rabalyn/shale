@@ -73,7 +73,9 @@ fn source_with(id: &'static str, features: &'static [&'static str]) -> Box<dyn L
             };
             let reply = match r.method.as_str() {
                 methods::HELLO => {
-                    let mut hello = Hello::new(vec![ProtocolVersion::new(1, 0)], features);
+                    // (`http-tail` is a feature of protocol 1.3)
+                    let minor = if features.contains(&shale_source_protocol::feature::HTTP_TAIL) { 3 } else { 0 };
+                    let mut hello = Hello::new(vec![ProtocolVersion::new(1, minor)], features);
                     hello.extension = Some(ExtensionInfo { id: id.into(), version: "1".into(), manifest_hash: String::new() });
                     Message::ok(r.id, hello)
                 }
@@ -688,4 +690,143 @@ fn ext_110_http_read_is_a_request_an_extension_may_send_and_is_served_by_the_net
     let r = check(Message::request(1, methods::HTTP_READ, json!({"handle": 1, "offset": 0})), &HashSet::new()).unwrap();
     assert!(matches!(r, Checked::ServiceRequest(_)));
     assert!(NetService::handles(methods::HTTP_READ));
+}
+
+/// A host that offers `http-tail` (and `http-read`) to a source that lists them too (EXT-418).
+fn host_tailing(net: Arc<NetService>) -> Host {
+    use shale_source_protocol::feature::{HTTP_READ, HTTP_TAIL};
+    let mut config = Config::new("net-test", Arc::new(|| {}));
+    config.net = Some(net);
+    config.features = vec![HTTP_READ.to_string(), HTTP_TAIL.to_string()];
+    Host::new(config, source_with("net-test", &[HTTP_READ, HTTP_TAIL])).unwrap()
+}
+
+fn tail_of_path(base: &str, path: &str, tail: u32) -> Value {
+    json!({"account": "work", "method": "GET", "url": format!("{base}{path}"), "tail_bytes": tail})
+}
+
+fn body_of(answer: &Value) -> Vec<u8> {
+    crate::encoding::base64_decode(answer["ok"]["body_base64"].as_str().unwrap_or_default().as_bytes())
+}
+
+// spec: EXT-418
+#[test]
+fn ext_418_the_add_on_gets_the_end_of_the_body_and_nothing_of_it_is_kept() {
+    if !has_curl() {
+        return;
+    }
+    // (more than one protocol line, so that it would go into the spool with `http-read`)
+    let body = pattern(700_000);
+    let served = body.clone();
+    let (base, server) = mock_http(2, move |_, path, _, _| if path == "/log" { (200, served.clone()) } else { (200, "short".into()) });
+    let (net, spool, _dir) = reading_service("tail", &base, 1 << 30);
+    let host = host_tailing(Arc::clone(&net));
+    let answer = call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/log", 65536));
+    assert_eq!((answer["ok"]["status"].as_u64(), answer["ok"]["tail_of"].as_u64()), (Some(200), Some(700_000)), "{}", answer["error"]);
+    assert_eq!(body_of(&answer), &body.as_bytes()[700_000 - 65536..]);
+    assert!(answer["ok"].get("large").is_none() && answer["ok"].get("blob").is_none());
+    assert_eq!((net.large_kept(), spool.size()), (0, 0), "nothing of the log is in the spool");
+    let short = call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/short", 100));
+    assert_eq!((body_of(&short), short["ok"]["tail_of"].as_u64()), (b"short".to_vec(), Some(5)));
+    server.join().unwrap();
+}
+
+// spec: EXT-418
+#[test]
+fn ext_418_the_read_of_the_end_needs_the_feature_and_a_plain_get() {
+    let closed = crate::http_curl::tests::closed_port();
+    let base = format!("http://127.0.0.1:{}", closed.port);
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::None));
+    let (code, why) = error_of(&call(&host_with(Some(Arc::clone(&net))), methods::HTTP_REQUEST, tail_of_path(&base, "/log", 100)));
+    assert!(code == INVALID_PARAMS && why.contains("http-tail"), "{code} {why}");
+    let host = host_tailing(net);
+    for (field, value) in [("method", json!("DELETE")), ("body", json!("x")), ("to_blob", json!(true)), ("tail_bytes", json!(65537)), ("tail_bytes", json!(0))] {
+        let mut p = tail_of_path(&base, "/log", 100);
+        p[field] = value;
+        let (code, why) = error_of(&call(&host, methods::HTTP_REQUEST, p));
+        assert_eq!(code, INVALID_PARAMS, "{field}: {why}");
+    }
+}
+
+// spec: EXT-418, SEC-078
+#[test]
+fn ext_418_the_whole_body_counts_against_the_byte_budget_not_only_the_end() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http(1, |_, _, _, _| (200, "x".repeat(200_000)));
+    let (net, _spool, _dir) = reading_service("budget", &base, 1 << 30);
+    net.set_byte_budget(100_000);
+    let host = host_tailing(Arc::clone(&net));
+    let answer = call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/log", 100));
+    assert!(answer["ok"].is_null(), "200 000 bytes were read, the budget is 100 000: {answer}");
+}
+
+// spec: EXT-418, SEC-066
+#[test]
+fn ext_418_a_redirect_to_another_server_carries_no_token_and_its_signed_address_is_in_no_message() {
+    if !has_curl() {
+        return;
+    }
+    const SIGNATURE: &str = "SIGNATURE-0815";
+    let (storage, stored) = mock_http_with(1, |_, path, headers, _| {
+        assert!(path.contains(SIGNATURE), "{path}");
+        let headers = headers.to_ascii_lowercase();
+        assert!(!headers.contains("authorization") && !headers.contains("tok-secret"), "{headers}");
+        (200, String::new(), "the log".into())
+    });
+    // (another name of this computer: another server for the grant)
+    let storage = storage.replace("127.0.0.1", "localhost");
+    let location = format!("Location: {storage}/blob?sig={SIGNATURE}\r\n");
+    let (base, _server) = mock_http_with(2, move |_, _, _, _| (302, location.clone(), String::new()));
+
+    // the server is not granted: the person is asked, nothing is sent there
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::token("tok-secret")));
+    let host = host_tailing(net);
+    let (_, why) = error_of(&call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/job", 100)));
+    assert!(why.contains("localhost") && why.contains("approve"), "{why}");
+    assert!(!why.contains(SIGNATURE) && !why.contains("tok-secret"), "{why}");
+
+    // granted: followed, without the login
+    let port: u16 = storage.rsplit(':').next().unwrap().parse().unwrap();
+    let net = Arc::new(NetService::new());
+    let grant = Grant::new().own_url(&base).unwrap().extra("localhost", &[port]);
+    net.add_account("work", NetAccount { connect: ConnectAccount { grant, credentials: Credentials::token("tok-secret") }, streams: None });
+    let host = host_tailing(net);
+    let answer = call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/job", 100));
+    assert_eq!(body_of(&answer), b"the log", "{answer}");
+    assert!(!answer.to_string().contains(SIGNATURE), "{answer}");
+    stored.join().unwrap();
+}
+
+// spec: EXT-418
+#[test]
+fn ext_418_a_dropped_connection_is_not_asked_again() {
+    if !has_curl() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // takes one request and hangs up without a word
+    let server = std::thread::spawn(move || {
+        use std::io::BufRead;
+        let (stream, _) = crate::test_net::accept(&listener).unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            line.clear();
+        }
+        drop(reader);
+        listener
+    });
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::None));
+    let host = host_tailing(net);
+    let answer = call(&host, methods::HTTP_REQUEST, tail_of_path(&base, "/log", 100));
+    assert!(answer["error"].is_object(), "{answer}");
+    let listener = server.join().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err(), "a second connection was made");
 }

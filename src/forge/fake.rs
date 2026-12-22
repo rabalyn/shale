@@ -208,8 +208,8 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     // (the checks of a pull request and of a commit are asked for with `Checks`; the jobs of a run are its detail's)
     let checks = if kind == ItemKind::Run {
         vec![
-            Check { name: "compile".into(), ci: Ci::Passed, url: format!("{}/{repo}/actions/runs/{id}/jobs/0", base_url(account)) },
-            Check { name: "test".into(), ci: item.ci, url: format!("{}/{repo}/actions/runs/{id}/jobs/1", base_url(account)) },
+            Check { name: "compile".into(), ci: Ci::Passed, url: format!("{}/{repo}/actions/runs/{id}/jobs/0", base_url(account)), job: "9001".into() },
+            Check { name: "test".into(), ci: item.ci, url: format!("{}/{repo}/actions/runs/{id}/jobs/1", base_url(account)), job: "9002".into() },
         ]
     } else {
         vec![]
@@ -230,14 +230,34 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
     })
 }
 
+/// The job whose log is long (a hundred thousand lines of a made-up build): the box shows the last 200 and says that it is only the end.
+pub const LONG_JOB: &str = "9002";
+/// The job whose log the forge does not have any more.
+pub const GONE_JOB: &str = "9003";
+
+/// The made-up answer to the request for the log of a job: a short log for any job, a long one for [`LONG_JOB`], a failure for [`GONE_JOB`].
+fn job_log_of(key: &ItemKey, job: &str) -> ForgeUpdate {
+    if job == GONE_JOB {
+        return ForgeUpdate::Failed { what: Failed::JobLog { key: key.clone(), job: job.into() }, why: "The forge has no log of this job (any more).".into() };
+    }
+    let long = job == LONG_JOB;
+    let all: Vec<String> = if long { (1..=100_000).map(|n| format!("step {n}: building crate {n} of 100000")).collect() } else { vec!["compiling shale".into(), "error[E0308]: mismatched types".into(), "test failed (made-up)".into()] };
+    let from = all.len().saturating_sub(200);
+    ForgeUpdate::JobLog { key: key.clone(), job: job.into(), log: JobLog { lines: all[from..].to_vec(), cut: long, bytes: all.iter().map(|l| l.len() as u64 + 1).sum() } }
+}
+
 /// The checks of a commit and its state as a whole, which is the state the list gives the pull request whose head it is (FRG-230): the head of pull request 3 has three
 /// (one of them failed, one is running), the head of another pull request one in the state of its row, any other commit one that passed.
 fn checks_of(account: &str, repo: &str, sha: &str) -> (Ci, Vec<Check>) {
     let url = |n: u32| format!("{}/{repo}/actions/runs/{n}", base_url(account));
     let checks = match (1..=5).find(|n| pull_sha(*n) == sha) {
-        Some(3) => vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }, Check { name: "lint".into(), ci: Ci::Failed, url: url(2) }, Check { name: "env-tests".into(), ci: Ci::Running, url: String::new() }],
-        Some(n) => vec![Check { name: "build".into(), ci: pull(account, repo, n).ci, url: url(1) }],
-        None => vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1) }],
+        Some(3) => vec![
+            Check { name: "build".into(), ci: Ci::Passed, url: url(1), job: String::new() },
+            Check { name: "lint".into(), ci: Ci::Failed, url: url(2), job: String::new() },
+            Check { name: "env-tests".into(), ci: Ci::Running, url: String::new(), job: String::new() },
+        ],
+        Some(n) => vec![Check { name: "build".into(), ci: pull(account, repo, n).ci, url: url(1), job: String::new() }],
+        None => vec![Check { name: "build".into(), ci: Ci::Passed, url: url(1), job: String::new() }],
     };
     (super::ci::combine(checks.iter().map(|c| c.ci)), checks)
 }
@@ -397,7 +417,12 @@ impl FakeSource {
     fn answer(&mut self, cmd: &ForgeCommand) -> Vec<ForgeUpdate> {
         match cmd {
             ForgeCommand::Branches { account, repo, page } => vec![ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: vec!["main".into(), "feature/topic".into()], next_page: None }],
-            ForgeCommand::Repos { account, .. } => vec![ForgeUpdate::Repos { account: account.clone(), repos: repos_of(account) }],
+            ForgeCommand::Repos { account, page } => vec![ForgeUpdate::Repos { account: account.clone(), page: *page, repos: repos_of(account), next_page: None }],
+            ForgeCommand::Favourites { account, names } => {
+                let (repos, gone): (Vec<String>, Vec<String>) = names.iter().cloned().partition(|n| repos_of(account).iter().any(|r| &r.full_name == n));
+                let repos = repos_of(account).into_iter().filter(|r| repos.contains(&r.full_name)).collect();
+                vec![ForgeUpdate::Favourites { account: account.clone(), names: names.clone(), repos, missing: gone.into_iter().map(|n| (n, "Not Found".into())).collect() }]
+            }
             ForgeCommand::List(key) => {
                 let all: Vec<Item> = all_items(&key.r.account, &key.r.repo, key.r.kind).into_iter().filter(|i| matches(i, &key.filter, key.r.kind)).collect();
                 let per = PER_PAGE as usize;
@@ -440,6 +465,7 @@ impl FakeSource {
             ForgeCommand::Act { .. } | ForgeCommand::ActLookup { .. } if self.plan.lock().unwrap_or_else(|e| e.into_inner()).hold => vec![],
             ForgeCommand::Act { send, account, act } => vec![ForgeUpdate::Acted { send: *send, outcome: self.act_outcome(*send, account, act) }],
             ForgeCommand::ActLookup { send, account, act, .. } => vec![ForgeUpdate::Looked { send: *send, found: self.lookup_result(*send, account, act) }],
+            ForgeCommand::JobLog { key, job } => vec![job_log_of(key, job)],
             ForgeCommand::Follow { key, update, .. } => vec![ForgeUpdate::Followed { key: key.clone(), update: *update, result: Ok(format!("{}#{}", key.r.repo, key.id)) }],
         }
     }

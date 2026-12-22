@@ -64,7 +64,7 @@ impl Rig {
             url_tail: None,
             size: Some(data.len() as u64),
             skip_repeat_below: None,
-            request: HttpRequest { account: "a".into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
+            request: HttpRequest { account: "a".into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, tail_bytes: None, to_blob: true, from_input: None, from_output: None },
         });
     }
 

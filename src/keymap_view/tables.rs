@@ -65,6 +65,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("capture.open", "Capture"),
     ("board.card_next_lane", "Card to next lane"),
     ("board.card_prev_lane", "Card to prev lane"),
+    ("forge.star", "Favourite a repository"),
     ("search.filter_form", "Filter form"),
     ("list.filter_form", "Filter form"),
     ("mail.mark", "Mark message"),

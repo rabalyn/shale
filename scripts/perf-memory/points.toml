@@ -52,9 +52,9 @@ feed_wheel_clicks = 15        # xrig `W d n`: wheel clicks down per round of scr
 proof_wait_min = 5            # a sign that needs the server's log (forge, calendar): none of the requests seen within this time fails the run, not two hours of waiting
 forge_rounds = 60             # rounds of the wheel in the forge issue list (30 items a page): at most this many, the log says how many pages were asked
 forge_stall_rounds = 6        # the scrolling of the forge list ends when no new page was asked for this many rounds
-forge_pointer = "700 500"     # xrig `M x y`: the pointer is moved into the list (the main area right of the sidebar of the 1360 x 840 window)
+forge_pointer = "850 500"     # xrig `M x y`: the pointer is moved into the list, right of the tree of the forge view (1360 x 840 window)
 window = "1360x840"           # the size of the window of a normal start (src/main.rs) and of the unsampled start that finds the Issues row (`--size`): they must be the same
-locate_timeout_s = 90         # that start waits this long for the label "Issues" (a start of Shale in script mode: `shale --screenshot … --keys 'waitfor:@Issues|dump'`, scripts/perf-memory/forgeview.py)
+locate_timeout_s = 90         # that start waits this long for each label (a start of Shale in script mode: `shale --screenshot … --keys '…|waitfor:@Issues|dump'`, scripts/perf-memory/forgeview.py)
 feed_stall_rounds = 12        # rounds with no new post in the index: the scrolling has reached the end of what the server gives
 cap_after_s = 60              # a run under a memory cap goes on this long after the cap ended a process (a picture, whether Shale lives on), then ends as `capped`
 idle_poll_s = 30              # how often a joint run that holds a connection (E2) looks at its guards and the server's log while it waits
@@ -1068,7 +1068,7 @@ cpus = 4
 # F1 to F3 (#1448): everything switched on in one profile, with several accounts: the notes of the vault, git sync on, the accounts mail, Matrix, Mastodon, calendar, Zammad and the forge, and the
 # add-ons XWiki, DokuWiki, Typst and LaTeX switched on without a run (their helpers are installed, `addons`). One joint first sync (run 1: every kind until its own sign says done, the time of
 # each in `durations.done_at_*`), then restarts from its profile. The Feeds view and the forge list need to be open and scrolled to load anything, and a window shows one tab: the window starts
-# on the Feeds tab and presses the wheel until the post index has its count, then clicks the Issues row (which opens the list in a tab of its own) and scrolls it, then shows the note again for
+# on the Feeds tab and presses the wheel until the post index has its count, then opens the forge view and in it the Issues list of the first favourite (three clicks, forgeview.py) and scrolls it, then shows the note again for
 # the settling; the other kinds need no view. `shale_mb` and `[servers_mb]` are estimates. A point whose servers and Shale do not fit the machine is skipped with the numbers, never forced. `shale_mb` of F3 is a plain guess (10,000): nothing measured says more, and F3 is the number a heavy
 # user looks for, so the RUNTIME guard protects the machine instead of the guess: MemAvailable under `mem_floor_mb` or memory pressure ends the point (failed, recorded, the stage waits for the machine and goes on), and the same
 # gate waits before each server of a joint point is started (needs.py, memory.py `Stage.gate`).

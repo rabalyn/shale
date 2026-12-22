@@ -506,6 +506,8 @@ pub struct Config {
     pub readable_width: bool,
     pub show_left: bool,
     pub show_right: bool,
+    /// The Forges icon was brought to the ribbon once (FRG-301): it is not brought back after the person takes it off.
+    pub forge_icon_placed: bool,
     /// The order of the ribbon icons (and the views of the right sidebar).
     #[serde(deserialize_with = "lenient")]
     pub sidebars: SidebarCfg,
@@ -864,6 +866,7 @@ impl Default for Config {
             notifications: Default::default(),
             addons: serde_json::Map::new(),
             enabled_addons: vec![],
+            forge_icon_placed: false,
             dismissed_hints: vec![],
             addons_move_yes: vec![],
             search: Default::default(),

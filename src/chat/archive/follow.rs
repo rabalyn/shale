@@ -457,7 +457,7 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     // a note that cannot be changed (it cannot be read as text, cannot be written in its encoding, another program saved it meanwhile) is named in the lasting report and kept in the list of the
     // open deletions, and nothing is queued for the history: the note still holds the text, so a rewritten version would be made again by the next save and the purge would call it clean (CHAT-578)
     let panicked = std::cell::Cell::new(false);
-    let changed = match io.edit(rel, &|text| purge::caught(&|t| redact_keeping(t, event_id), &panicked, text)) {
+    let changed = match io.edit(rel, &|_, text| purge::caught(&|t| redact_keeping(t, event_id), &panicked, text)) {
         Ok(_) if panicked.get() => return not_clean(io, rel, event_id, &io::Error::other("Shale had an error while reading it"), true),
         Ok(changed) => changed,
         Err(e) => return not_clean(io, rel, event_id, &e, false),
@@ -788,7 +788,7 @@ mod tests {
         let id = anchor(&events[0].event_id);
         // the person wrote under the message, and the note holds a broken copy of the check line with the message's value in it
         let with = text(&v, &note).replacen(&format!(" ^{id}"), &format!("\n\nMy own comment ^{id}"), 1);
-        v.edit_note(&note, |_| Some(with.clone())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(with.clone())).unwrap();
         // the history of the note is rewritten with the same function: no block is made there, and no text of the message stays
         let old = redact_text(&with, &events[0].event_id).unwrap();
         assert!(!old.contains("Back from lunch") && !old.contains(&format!("{id}=")), "{old}");
@@ -836,7 +836,7 @@ mod tests {
         // the file is where the archive puts it: the files folder of its note, below the chat folder (ADDON-014)
         let note = Index::read(&v).find(&entry.user_id, &pic.event_id).unwrap().0.clone();
         let dir = super::super::save::files_dir(Path::new("addons/Chat"), &note, &pic);
-        let file = crate::media::in_folder::save_private(&v.root.clone(), &dir, "build-graph.png", b"a picture of a password", false).unwrap().0;
+        let file = crate::media::in_folder::save_private(crate::git::TreeGuard::shared_test(), &v.root.clone(), &dir, "build-graph.png", b"a picture of a password", false).unwrap().0;
         assert!(super::super::files::link(&mut v, &entry, &pic, &file).unwrap());
         assert!(text(&v, &note).contains(&crate::media::link_for(&file)));
         (v, d, entry, note, pic, file)
@@ -894,7 +894,7 @@ mod tests {
     fn a_members_text_that_names_a_file_of_the_vault_is_text_and_its_deletion_removes_none_of_the_owners_files() {
         let mut all = crate::chat::fake::FakeData::demo(super::super::render::tests::BASE).events[DEV].clone();
         let (mut v, d) = vault("chat-follow-sec033");
-        let mine = crate::media::save_bytes(&v.root.clone(), "mine.png", b"the owner's own picture", (2026, 11, 20)).unwrap();
+        let mine = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &v.root.clone(), "mine.png", b"the owner's own picture", (2026, 11, 20)).unwrap();
         let named = said(&all[0], &format!("see\n![[{}]]\n[[{}|file]]", crate::vault::rel_to_string(&mine), crate::vault::rel_to_string(&mine)));
         all[0] = named.clone();
         let mut entry = consenting();
@@ -911,13 +911,13 @@ mod tests {
     #[test]
     fn a_file_that_another_note_links_stays_and_a_quote_of_the_message_forgets_its_text() {
         let (mut v, _d, entry, note, pic, file) = with_picture("chat-follow-purge-keep");
-        v.create_file(Path::new("Mine.md"), &format!("my own note with {}\n", crate::media::link_for(&file))).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Mine.md"), &format!("my own note with {}\n", crate::media::link_for(&file))).unwrap();
         // a reply in the same note quotes the message and links it
         let id = anchor(&pic.event_id);
         let quote = format!("> ↩ **Carla**: [[{}#^{id}|build-graph.png secret preview]]", note.file_stem().unwrap().to_string_lossy());
         let reply = transcript::parse(&text(&v, &note)).msgs.into_iter().find(|m| m.anchor != id).unwrap();
         let new = Msg { body: format!("{quote}\n\n{}", reply.body), ..reply };
-        v.edit_note(&note, |t: &str| notes::replace_message(t, &new)).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |t: &str| notes::replace_message(t, &new)).unwrap();
         assert!(text(&v, &note).contains("secret preview"));
         apply(&mut v, &entry, &[gone(&pic)]).unwrap();
         assert!(v.root.join(&file).exists(), "a person's own note links the file: it stays");
@@ -933,8 +933,8 @@ mod tests {
         let (mut v, _d, entry, _note, pic, _file) = with_picture("chat-follow-purge-other-notes");
         let id = anchor(&pic.event_id);
         let head = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:demo.test\"\nroom: \"Development\"\nroom-id: \"!dev:demo.test\"\ndate: 2026-11-21\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\n";
-        v.create_file(Path::new("Chat/Reply.md"), &format!("{head}> ↩ **Carla**: [[X#^{id}|secret preview]]\n\nthanks ^m-0000000000000009\n")).unwrap();
-        v.create_file(Path::new("Mine.md"), "no chat here\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Chat/Reply.md"), &format!("{head}> ↩ **Carla**: [[X#^{id}|secret preview]]\n\nthanks ^m-0000000000000009\n")).unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Mine.md"), "no chat here\n").unwrap();
         apply(&mut v, &entry, &[gone(&pic)]).unwrap();
         let t = text(&v, Path::new("Chat/Reply.md"));
         assert!(!t.contains("secret preview") && t.contains("|message]]") && t.contains("thanks"), "{t}");

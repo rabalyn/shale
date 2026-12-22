@@ -190,7 +190,7 @@ pub fn trust(known_hosts: &Path, keys: &[HostKey]) -> Result<(), String> {
         };
         let Some(text) = with_keys(read.as_deref().unwrap_or_default(), keys) else { return Ok(()) };
         make_private_folder(dir)?;
-        match crate::vault::write_file_bytes(dir, &name, read.as_deref(), &text) {
+        match crate::vault::write_unlocked_bytes(None, dir, &name, read.as_deref(), &text) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(()),
             Ok(crate::vault::BytesWrite::Changed { copy }) => {
                 if let Some(copy) = copy {

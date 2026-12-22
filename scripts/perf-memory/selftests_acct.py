@@ -709,8 +709,24 @@ def the_disk_guard_counts_podmans_own_storage_and_the_stage_names_the_images_it_
     with Tmp() as tmp:
         import guards
 
-        assert guards.least_free_gb(tmp, [tmp, os.path.join(tmp, "nowhere")]) == guards.free_gb(tmp)
-        assert guards.quick(tmp, extra=[tmp])["free_gb"] == guards.free_gb(tmp) and memory.podman_storage(lambda *a, **k: (0, tmp + "\n", "")) == [tmp] and memory.podman_storage(lambda *a, **k: (1, "", "")) == []
+        # fixed numbers: the free space of a real disk changes between two looks while other programs write (DEV-130)
+        store, real, sizes = os.path.join(tmp, "store"), guards.free_gb, {tmp: 50.0}
+        sizes[store] = 20.0
+
+        def fixed(path):
+            if path not in sizes:
+                raise FileNotFoundError(path)
+            return sizes[path]
+
+        guards.free_gb = fixed
+        try:
+            assert guards.least_free_gb(tmp, [os.path.join(tmp, "nowhere")]) == 50.0
+            assert guards.least_free_gb(tmp, [store, os.path.join(tmp, "nowhere")]) == 20.0
+            assert guards.quick(tmp, extra=[store])["free_gb"] == 20.0
+        finally:
+            guards.free_gb = real
+        assert guards.free_gb(tmp) > 0
+        assert memory.podman_storage(lambda *a, **k: (0, tmp + "\n", "")) == [tmp] and memory.podman_storage(lambda *a, **k: (1, "", "")) == []
         eng = FakeEngine(images={"docker.io/test/dovecot:1"})
         st, cfg, folders, pts = stage_with(tmp, eng, "C1-small,C7-small,C8-small")
         st.announce_images([(p, 1) for p in pts])

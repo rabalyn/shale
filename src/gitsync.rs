@@ -28,9 +28,9 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
     let moved = movein::move_in(git, vault, history_root, tree, moveout::TREE_WAIT)?.is_some();
     if moved {
         // like a new repository: media go to LFS from the next commit on (SYNC-017)
-        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
+        lfs::prepare_new(&tree.hold(), git, vault, lfs::Routes::Vault)?;
     }
-    connect(git, vault, url)?;
+    connect(&tree.hold(), git, vault, url)?;
     Ok(moved)
 }
 
@@ -87,5 +87,7 @@ mod purge_sync_tests;
 mod random_sync_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod same_name_sync_tests;
+#[cfg(test)]
+mod staged_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

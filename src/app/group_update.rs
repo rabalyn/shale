@@ -6,6 +6,7 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
+use crate::git::TreeGuard;
 use crate::git::TreeLock;
 use crate::people::groups::change::{self, Lookup};
 use crate::people::groups::markers::Words;
@@ -144,7 +145,7 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
     let root = batch.root.as_path();
     #[cfg(test)]
     LAST_BATCH_TREE_WAIT.set(Some(wait));
-    let Some(_held) = tree.hold_for(wait) else { return Err("the sync was still changing files".to_string()) };
+    let Some(held) = tree.hold_for(wait) else { return Err("the sync was still changing files".to_string()) };
     // a note in another encoding is read and written back in it, as everywhere (EDIT-315); the bytes that were read are what the write checks against
     let reads = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
@@ -166,7 +167,7 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
         if state.stopped {
             return Err(STOPPED.to_string());
         }
-        match crate::vault::replace_note_file(root, rel, bytes, text, *set).map_err(|e| e.to_string())? {
+        match crate::vault::replace_note_file(&held, root, rel, bytes, text, *set).map_err(|e| e.to_string())? {
             crate::vault::NoteWrite::Written => {
                 state.written.push(rel.to_path_buf());
                 Ok(update::Wrote::Done)
@@ -204,7 +205,7 @@ impl ShaleApp {
     }
 
     /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks.
-    pub(super) fn groups_saved(&mut self) {
+    pub(super) fn groups_saved(&mut self, tree: &TreeGuard) {
         if self.history.groups.saved.is_empty() {
             return;
         }
@@ -217,11 +218,11 @@ impl ShaleApp {
         let groups_of = |person: &Path| index.get_or_init(|| model::of_vault(v)).groups_of(person).to_vec();
         let look = Lookup { members: &members, groups_of: &groups_of };
         let changes = change::merged(saved.iter().flat_map(|s| change::detect(&s.rel, &s.before, &s.after, &look)).collect());
-        self.groups_update(&changes);
+        self.groups_update(tree, &changes);
     }
 
     /// Update the blocks for `changes` (PPL-045, PPL-046): the open notes now, in their buffers, the closed ones by the job.
-    pub(crate) fn groups_update(&mut self, changes: &[Change]) {
+    pub(crate) fn groups_update(&mut self, tree: &TreeGuard, changes: &[Change]) {
         let Some(v) = self.vault.as_ref() else { return };
         // a note that Shale could not read (an error in Shale) is not written by the update of the lists: its file is not changed (DATA-034)
         let plans: Vec<_> = update::plan(v, changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
@@ -232,7 +233,7 @@ impl ShaleApp {
         let (date, words) = (crate::today::today_string(), Words::current());
         let (open, closed): (Vec<_>, Vec<_>) = plans.into_iter().partition(|p| self.notes.contains_key(&p.rel));
         for plan in &open {
-            self.groups_edit_buffer(plan, &date, &words);
+            self.groups_edit_buffer(tree, plan, &date, &words);
         }
         if !closed.is_empty() {
             self.history.groups.waiting.push_back(Batch { root, failed, plans: closed, date, words });
@@ -243,7 +244,7 @@ impl ShaleApp {
     /// This runs inside the save of a person or group note, which may be the flush of the buffers or the autosave: both hold the tree lock, which is not
     /// re-entrant, so the buffer is saved here by `save_note` under the lock of the save that called, and never by `change_note`, which would wait for the
     /// lock it is under until the wait is over and change nothing (#1431).
-    fn groups_edit_buffer(&mut self, plan: &update::NotePlan, date: &str, words: &Words) {
+    fn groups_edit_buffer(&mut self, tree: &TreeGuard, plan: &update::NotePlan, date: &str, words: &Words) {
         let rel = plan.rel.clone();
         let Some(before) = self.notes.get(&rel).filter(|d| d.unreadable.is_none()).map(|d| d.text.to_string()) else { return };
         let Some(new) = plan.apply(&before, date, words) else { return };
@@ -257,7 +258,7 @@ impl ShaleApp {
             v.set_note_text(&rel, &new);
         }
         self.history.groups.quiet = true;
-        self.save_note(&rel);
+        self.save_note(tree, &rel);
         self.history.groups.quiet = false;
         if let Some(after) = self.notes.get(&rel).map(|d| d.text.to_string()) {
             self.undo.of(&rel).checkpoint(&after);

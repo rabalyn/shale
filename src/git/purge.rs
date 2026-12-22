@@ -346,6 +346,18 @@ pub fn store_dir(vault: &Path) -> Result<PathBuf, String> {
     Ok(queue_dir(&id))
 }
 
+/// [`store_dir`] for the window's thread: it does not wait for the lock (PERF-027).
+pub fn try_store_dir(vault: &Path) -> Result<PathBuf, String> {
+    let id = super::history::try_ensure_vault_id(vault)?;
+    Ok(queue_dir(&id))
+}
+
+/// [`store_dir`] for a caller that holds the vault's lock.
+pub fn store_dir_held(tree: &crate::git::TreeGuard, vault: &Path) -> Result<PathBuf, String> {
+    let id = super::history::ensure_vault_id_held(tree, vault)?;
+    Ok(queue_dir(&id))
+}
+
 /// The queue of a vault that has an ID already; None without one (nothing was ever queued, and opening a vault must
 /// not write into it).
 pub fn existing_store(vault: &Path) -> Option<PathBuf> {
@@ -471,7 +483,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 /// Run a command with extra environment and a text on its standard input.
-fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
+pub(super) fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
     #[cfg(test)]
     super::history::GIT_RUNS.with(|c| c.set(c.get() + 1));
     for (k, v) in env {
@@ -1263,19 +1275,19 @@ struct Entry {
 /// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
 /// of the vault or a file below the media folder, `.trash/` or the addons folder (SEC-032), or that goes through a symbolic link, is skipped.
 #[cfg(test)]
-pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
-    scrub_tree_report(vault, reds, &mut vec![], &mut vec![], &crate::vault::FailedTexts::default())
+pub fn scrub_tree(tree: &crate::git::TreeGuard, vault: &Path, reds: &[Redaction]) -> io::Result<()> {
+    scrub_tree_report(tree, vault, reds, &mut vec![], &mut vec![], &crate::vault::FailedTexts::default())
 }
 
 /// [`scrub_tree`] that also says which notes it could not clean (CHAT-571): a note that cannot be read as text, cannot be written back in its encoding or starts with two byte
 /// order marks, and holds the block id of the message, is left as it is and is added to `remains`.
-pub fn scrub_tree_report(vault: &Path, reds: &[Redaction], remains: &mut Vec<Remain>, retry: &mut Vec<(PathBuf, String)>, failed: &crate::vault::FailedTexts) -> io::Result<()> {
+pub fn scrub_tree_report(tree: &crate::git::TreeGuard, vault: &Path, reds: &[Redaction], remains: &mut Vec<Remain>, retry: &mut Vec<(PathBuf, String)>, failed: &crate::vault::FailedTexts) -> io::Result<()> {
     let media = MediaFolder::load(vault);
     let addons = addons_of(vault);
     for r in reds {
         for p in r.note_paths() {
             let Some(rel) = note_path(p).filter(|rel| confined(vault, rel).is_some()) else { continue };
-            scrub_note(vault, rel, r, &mut Untouched { remains: &mut *remains, retry: &mut *retry }, failed)?;
+            scrub_note(tree, vault, rel, r, &mut Untouched { remains: &mut *remains, retry: &mut *retry }, failed)?;
         }
         for f in &r.files {
             let Some(abs) = file_path(f, &media, &addons).and_then(|rel| confined(vault, &rel)) else { continue };
@@ -1304,10 +1316,10 @@ struct Untouched<'a> {
 /// again: the marker is not applied yet). A third version that the replace kept as a conflict copy may hold the deleted text as well: it is scrubbed the same way. A note
 /// that is gone is fine; one that cannot be read as text, cannot be written back in its encoding or starts with two byte order marks is left as it is and said (`remains`); any
 /// other error is one. A note in a single-byte encoding or with a byte order mark is cleaned and written back the way it was (#1479, CHAT-571).
-fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction, left: &mut Untouched, failed: &crate::vault::FailedTexts) -> io::Result<()> {
+fn scrub_note(tree: &crate::git::TreeGuard, vault: &Path, rel: PathBuf, r: &Redaction, left: &mut Untouched, failed: &crate::vault::FailedTexts) -> io::Result<()> {
     let mut todo = vec![rel];
     while let Some(rel) = todo.pop() {
-        if !scrub_once(vault, &rel, r, &mut todo, left, failed)? {
+        if !scrub_once(tree, vault, &rel, r, &mut todo, left, failed)? {
             return Err(io::Error::other(format!("“{}” was changed by another program again and again while the deleted text was taken out; it may still be in it", rel.display())));
         }
     }
@@ -1315,7 +1327,7 @@ fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction, left: &mut Untouched, f
 }
 
 /// The tries of [`scrub_note`] for one file: true when the file is settled, false when every try found it saved again. A conflict copy that a replace made goes to `todo`.
-fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, left: &mut Untouched, failed: &crate::vault::FailedTexts) -> io::Result<bool> {
+fn scrub_once(tree: &crate::git::TreeGuard, vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, left: &mut Untouched, failed: &crate::vault::FailedTexts) -> io::Result<bool> {
     for _ in 0..crate::vault::NOTE_TRIES {
         let bytes = match crate::fsutil::read(vault.join(rel)) {
             Ok(b) => b,
@@ -1323,7 +1335,7 @@ fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, 
             Err(e) => return Err(e),
         };
         let Some(new) = scrubbed(&bytes, rel, r, left, failed) else { return Ok(true) };
-        match crate::vault::replace_file_bytes(vault, rel, &bytes, &new) {
+        match crate::vault::replace_file_bytes(tree, vault, rel, &bytes, &new) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(true),
             Ok(crate::vault::BytesWrite::Changed { copy }) => todo.extend(copy),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -1435,12 +1447,12 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let ident = repo.identity()?;
     let mut retry: Vec<(PathBuf, String)> = vec![];
-    scrub_tree_report(&repo.vault, &reds, &mut adopted.remains, &mut retry, &opts.failed).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
+    scrub_tree_report(&tree, &repo.vault, &reds, &mut adopted.remains, &mut retry, &opts.failed).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     // every live note that was left (it cannot be read as text, its encoding cannot hold the cleaned text, two marks, or Shale's own reading failed on it) is kept in the list of the open deletions,
     // for each event of the marker, **before the marker is recorded as taken in**: when the list cannot be written the sync ends with an error and the marker is not recorded (it is taken in
     // again by the next sync). A read error of a note that is not NotFound ends `scrub_tree_report` with an error above, it is not passed over.
     if !retry.is_empty() {
-        let store = store_dir(&repo.vault)?;
+        let store = store_dir_held(&tree, &repo.vault)?;
         let now = now_secs();
         for (rel, event_id) in &retry {
             open::add(&store, rel, event_id, now).map_err(|e| format!("a note that could not be cleaned could not be kept in the list of the open deletions ({e}): the marker is not recorded as taken in"))?;
@@ -1553,8 +1565,10 @@ pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
     let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()], None)?;
+    // (and what only the staging area holds as a commit, SYNC-153)
+    super::staged::keep(&held, &repo.git, &repo.vault, &[])?;
     let reset = repo.run(&os(&["reset", "--hard", "--quiet", &note.orig]))?;
     if !reset.ok {
         return Err(format!("a rebase of the sync was cut off and git could not reset the files: {}; your texts are kept as copies", reset.stderr));

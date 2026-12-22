@@ -374,7 +374,12 @@ pub const STRANDED_MIN_AGE: std::time::Duration = std::time::Duration::from_secs
 pub fn exchange_supported(dir: &Path) -> bool {
     let probe = |n: &str| dir.join(format!("{TMP_PREFIX}probe-{}-{}-{n}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
     let (a, b) = (probe("a"), probe("b"));
-    let ok = fs::write(&a, b"a").is_ok() && fs::write(&b, b"b").is_ok() && matches!(exchange_files(&a, &b), Some(Ok(_)));
+    // the old `b` is under the name the answer gives: `a` again on Linux and macOS, a backup name of its own on Windows
+    let old = (fs::write(&a, b"a").is_ok() && fs::write(&b, b"b").is_ok()).then(|| exchange_files(&a, &b)).flatten().and_then(Result::ok);
+    let ok = old.is_some();
+    if let Some(old) = old {
+        let _ = fs::remove_file(old);
+    }
     let _ = fs::remove_file(&a);
     let _ = fs::remove_file(&b);
     ok
@@ -2292,6 +2297,15 @@ mod tests {
         let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    // spec: DATA-022
+    #[test]
+    fn data_022_asking_whether_two_files_can_be_exchanged_leaves_nothing_in_the_folder() {
+        let d = tmp("probe");
+        fs::write(d.join("a.md"), b"one").unwrap();
+        exchange_supported(&d);
+        assert_eq!(names(&d), vec!["a.md"]);
     }
 
     // spec: DATA-004

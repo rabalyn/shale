@@ -90,7 +90,7 @@ fn try_round_trip(tag: &str, file: &Path) -> Option<Result<Trip, String>> {
         addons_folder: "addons".into(),
         ..Default::default()
     };
-    let note = match docx::import_item(&mut vault, &item, &options) {
+    let note = match docx::import_item(crate::git::TreeGuard::shared_test(), &mut vault, &item, &options) {
         Ok(note) => note,
         Err(e) => return Some(Err(format!("import: {e}"))),
     };

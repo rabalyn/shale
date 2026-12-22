@@ -2,6 +2,7 @@
 //! that the person changed (an annotated PDF) without keeping it first: the copy goes to the trash like every copy of a re-import (`addon::keep_before_replacing`, #1376).
 
 use super::addon;
+use crate::git::TreeGuard;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 ///   item never replace each other, and the same names come out every run. The name is taken once, not once per try.
 ///
 /// Returns the vault-relative path.
-pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<String>) -> io::Result<PathBuf> {
+pub fn save(tree: &TreeGuard, root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<String>) -> io::Result<PathBuf> {
     let abs = addon::files_folder(root, dir)?;
     let free = addon::free_name_with(&addon::portable_of(name), |n| used.iter().any(|u| u.to_lowercase() == n.to_lowercase()));
     used.push(free.clone());
@@ -27,13 +28,13 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<Str
         let read = match crate::fsutil::read(&file) {
             Ok(old) if old == data => return Ok(rel),
             Ok(old) => {
-                keep(root, &rel, &old)?;
+                keep(tree, root, &rel, &old)?;
                 Some(old)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        match crate::vault::write_file_bytes(root, &rel, read.as_deref(), data) {
+        match crate::vault::write_file_bytes(tree, root, &rel, read.as_deref(), data) {
             Ok(crate::vault::BytesWrite::Written) => {
                 let _ = crate::opener::mark_downloaded(&file, None);
                 return Ok(rel);
@@ -48,10 +49,10 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<Str
 }
 
 /// The file `rel` as it is now, in today's trash (it is there already when `keep_before_replacing` made the copy); an error means no copy, and nothing is replaced.
-fn keep(root: &Path, rel: &Path, old: &[u8]) -> io::Result<()> {
+fn keep(tree: &TreeGuard, root: &Path, rel: &Path, old: &[u8]) -> io::Result<()> {
     let day = Path::new(crate::vault::TRASH_DIR).join(crate::today::today_string());
     if crate::fsutil::read(root.join(day.join(rel))).is_ok_and(|b| b == old) {
         return Ok(());
     }
-    crate::vault::copy_to_trash(root, rel).map(|_| ()).map_err(|e| io::Error::other(format!("a copy of {} could not be kept in the trash ({e}), so it was not replaced", rel.display())))
+    crate::vault::copy_to_trash(tree, root, rel).map(|_| ()).map_err(|e| io::Error::other(format!("a copy of {} could not be kept in the trash ({e}), so it was not replaced", rel.display())))
 }

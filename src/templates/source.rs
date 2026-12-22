@@ -6,6 +6,7 @@
 //! person's own template when its source is gone.
 
 use super::model::{read_limited, read_vault, Kind, Template, NOTES_DIR};
+use crate::git::TreeGuard;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -57,14 +58,14 @@ pub trait Shipped {
 
     /// Make the person's copy of `key` in the vault at `root` (nothing is replaced: a copy that is there stays) and say
     /// where it is, relative to the vault (TPL-022).
-    fn copy(&self, root: &Path, key: &str) -> io::Result<PathBuf> {
+    fn copy(&self, tree: &TreeGuard, root: &Path, key: &str) -> io::Result<PathBuf> {
         let original = self.text(key).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "that template is not offered"))?;
-        make_copy(root, key, &original)
+        make_copy(tree, root, key, &original)
     }
 
     /// "Restore original": the copy of `key` goes to the vault's trash, as a delete does (TPL-023); where it went.
-    fn restore(&self, root: &Path, key: &str) -> io::Result<PathBuf> {
-        restore_copy(root, key)
+    fn restore(&self, tree: &TreeGuard, root: &Path, key: &str) -> io::Result<PathBuf> {
+        restore_copy(tree, root, key)
     }
 }
 
@@ -182,7 +183,8 @@ fn with_origin(original: &str, key: &str) -> String {
     }
 }
 
-fn make_copy(root: &Path, key: &str, original: &str) -> io::Result<PathBuf> {
+fn make_copy(tree: &TreeGuard, root: &Path, key: &str, original: &str) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     if !valid_key(key) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("“{key}” is not the key of a shipped template")));
     }
@@ -198,7 +200,7 @@ fn make_copy(root: &Path, key: &str, original: &str) -> io::Result<PathBuf> {
     Ok(rel)
 }
 
-fn restore_copy(root: &Path, key: &str) -> io::Result<PathBuf> {
+fn restore_copy(tree: &TreeGuard, root: &Path, key: &str) -> io::Result<PathBuf> {
     if !valid_key(key) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("“{key}” is not the key of a shipped template")));
     }
@@ -209,7 +211,7 @@ fn restore_copy(root: &Path, key: &str) -> io::Result<PathBuf> {
     if !is_copy {
         return Err(io::Error::new(io::ErrorKind::NotFound, "there is no copy of that template to put away"));
     }
-    crate::vault::move_to_trash(root, &rel)
+    crate::vault::move_to_trash(tree, root, &rel)
 }
 
 /// How an entry of the menus relates to a shipped template.
@@ -366,12 +368,12 @@ pub fn own_file(root: &Path, id: &str) -> Option<PathBuf> {
 
 /// The note to open for editing the template `id` (relative to the vault): its file when the vault has one, else the
 /// person's copy of the shipped template, made now (TPL-022).
-pub fn edit_path(root: &Path, shipped: &[Box<dyn Shipped>], id: &str) -> io::Result<PathBuf> {
+pub fn edit_path(tree: Option<&TreeGuard>, root: &Path, shipped: &[Box<dyn Shipped>], id: &str) -> io::Result<PathBuf> {
     if let Some(rel) = own_file(root, id) {
         return Ok(rel);
     }
     match shipped.iter().find(|s| s.offered().iter().any(|o| o.key == id)) {
-        Some(s) => s.copy(root, id),
+        Some(s) => s.copy(tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))?, root, id),
         None => Err(io::Error::new(io::ErrorKind::NotFound, "that template is not there any more")),
     }
 }

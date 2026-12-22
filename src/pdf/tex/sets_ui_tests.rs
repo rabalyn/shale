@@ -171,7 +171,7 @@ fn job_029_an_import_is_a_task_that_can_stop_and_cancel_of_the_registry_ends_it(
     let mut t = T::new("job035-import", nothing_found());
     t.click("Template catalogue");
     t.click("Import TU Darmstadt (tuda-ci)");
-    let task = t.app.busy.info(&super::settings_ui::TEX_JOB).expect("the import is a task");
+    let task = t.app.busy.info(&super::settings_ui::TEX_JOB).unwrap_or_else(|| panic!("the import is a task; what it said: {:?}; painted: {:?}", t.app.tex.notice, t.painted()));
     assert_eq!((task.label.as_str(), task.cancellable), ("Importing the template set…", true));
     assert!(t.shows("Importing the template set…") && t.shows("Cancel"), "{:?}", t.painted());
     assert_eq!(t.app.busy.list().len(), 1, "the indicator lists it");

@@ -91,19 +91,22 @@ fn frg_138_a_number_that_is_no_issue_number_opens_nothing_and_a_cancelled_flow_c
     assert!(shown_list(&w).is_none() && w.app.modal.is_none(), "Esc drops the flow");
 }
 
-// spec: FRG-138
+// spec: FRG-138, FRG-302
 #[test]
-fn frg_138_open_repo_offers_the_followed_repositories_and_the_others_of_the_account_and_opens_its_issues() {
+fn frg_138_open_repo_leads_to_the_view_with_the_search_field() {
     let mut w = W::new("forge-open-repo");
-    let log = with_accounts(&mut w);
+    with_accounts(&mut w);
     run(&mut w, "Forge: open repo");
-    assert!(log.lock().unwrap().iter().any(|c| matches!(c, ForgeCommand::Repos { account, .. } if account == fake::FORGEJO)), "the repositories of the accounts are asked for when the box opens");
-    assert!(w.shows("ada/docs (git.home.example.test)"), "a followed repository: {:?}", w.hl.text);
-    w.type_text("website");
-    w.hl.frames(&mut w.app, 2);
-    assert!(w.shows("ada/website (git.home.example.test)"), "one that is only in the account's list, which the answer of the source filled in: {:?}", w.hl.text);
-    w.press(Key::Enter, NONE);
-    assert_eq!(shown_list(&w), Some(ForgeRef::new(fake::FORGEJO, "ada/website", ItemKind::Issue)));
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].view.is_forge(), "the forge view opens: {:?}", w.hl.text);
+    assert!(!w.app.palette.is_open() && w.app.modal.is_none(), "no list of repositories is asked in a box");
+    w.type_text("docs");
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.app.forge.nav.search, "docs", "the words go to the search field");
+    assert!(w.shows("ada/docs") && !w.shows("ada/notes-app"), "{:?}", w.hl.text);
+    // a second time: the tab that is there, not another one
+    let tabs = w.app.tabbar.tabs.len();
+    run(&mut w, "Forge: open repo");
+    assert_eq!(w.app.tabbar.tabs.len(), tabs);
 }
 
 // spec: FRG-138

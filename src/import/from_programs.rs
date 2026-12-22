@@ -299,7 +299,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
+        let Imported { notes: made, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 1);
         let s = std::fs::read_to_string(v.abs(&made[0])).unwrap();

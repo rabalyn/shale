@@ -136,10 +136,10 @@ fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_
 #[test]
 fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     let b = bench();
-    let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
+    let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }, None).unwrap());
     assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, Some(100), None));
     assert_eq!(repos.repos[0].open_pulls, None, "GitLab's project has no count of merge requests: it is asked for in the background (FRG-132)");
-    assert_eq!(b.fake.requests(), ["GET /projects?membership=true&per_page=30&page=1&order_by=last_activity_at&sort=desc"]);
+    assert_eq!(b.fake.requests(), ["GET /projects?membership=true&per_page=30&page=1&order_by=id&sort=asc"]);
     // a search names the project of each result by its path, found by the project's id (once for each project)
     let search = |kind| fresh(Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "token\u{7}".into(), kind, page: 1 }, None).unwrap());
     let issues = search(Some(ForgeItemKind::Issue));
@@ -173,12 +173,11 @@ fn frg_171_a_project_is_addressed_by_its_whole_path_in_one_encoded_part_and_the_
     let page = b.list(ForgeItemKind::Issue, 1);
     assert!(page.answer.items.iter().all(|i| i.repo == REPO && i.account == ACCOUNT));
     assert!(page.details.iter().all(|d| d.item.repo == REPO));
-    // a followed project is asked by its path, and a project that is gone is left out
-    let mut followed = AccountConfig::from_record(ACCOUNT, &record(HOST, "gitlab")).unwrap();
-    followed.repos = vec![REPO.into(), "gone/project".into()];
-    let cx = Cx { net: &*b.fake, client: &b.client, account: &followed };
-    let repos = fresh(Gitlab.repos(&cx, &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
+    // a favourite project is asked by its path, and a project that is gone is said to be missing
+    let names = vec![REPO.to_string(), "gone/project".to_string()];
+    let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names }, None).unwrap());
     assert_eq!(repos.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
+    assert_eq!(repos.missing.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["gone/project"]);
     assert!(b.fake.requests().ends_with(&["GET /projects/labowner%2Fforge-lab".to_string(), "GET /projects/gone%2Fproject".to_string()]));
     // an item is named by digits and a commit by hex: nothing else reaches a path
     for bad in ["", "1/2", "../x", "12345678901234", "1?x"] {
@@ -427,8 +426,14 @@ fn gitlab_engine(fake: &Arc<FakeGitlab>) -> (Arc<crate::engine::Engine>, Arc<dyn
     (engine, net)
 }
 
+fn favourite(engine: &Arc<crate::engine::Engine>) {
+    let mut chosen = AccountConfig::from_record(ACCOUNT, &record(HOST, "gitlab")).expect("a GitLab account");
+    chosen.repos = vec![REPO.into()];
+    engine.set_account(chosen);
+}
+
 fn repos_of(engine: &Arc<crate::engine::Engine>, net: &Arc<dyn Net>) -> ForgeReposAnswer {
-    engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap()
+    engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }).unwrap()
 }
 
 // spec: FRG-132
@@ -438,6 +443,7 @@ fn frg_132_gitlab_merge_requests_are_counted_in_the_background_by_a_list_of_one_
         let fake = Arc::new(FakeGitlab::new(""));
         fake.open_merge_requests(open);
         let (engine, net) = gitlab_engine(&fake);
+        favourite(&engine);
         let first = repos_of(&engine, &net);
         assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (Some(100), None), "the project's own count is issues only; the merge requests come after the list");
         assert_eq!((fake.total(), engine.exec().pending()), (1, 1));
@@ -456,6 +462,7 @@ fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_
     fake.open_merge_requests(137);
     fake.hide_last_page();
     let (engine, net) = gitlab_engine(&fake);
+    favourite(&engine);
     repos_of(&engine, &net);
     engine.exec().run_pending();
     let counted = repos_of(&engine, &net);
@@ -463,6 +470,7 @@ fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_
     let fake = Arc::new(FakeGitlab::new(""));
     fake.fail("merge_requests", 403);
     let (engine, net) = gitlab_engine(&fake);
+    favourite(&engine);
     repos_of(&engine, &net);
     engine.exec().run_pending();
     let refused = repos_of(&engine, &net);
@@ -579,4 +587,22 @@ fn frg_142_all_labels_and_one_label_use_gitlabs_native_labels_parameter() {
     let answer = fresh(Gitlab.list(&b.cx(), &p, None).unwrap()).answer;
     assert!(!answer.approximate);
     assert_eq!(b.fake.requests()[1], format!("GET {base}&labels=bug"));
+}
+
+// spec: FRG-291, FRG-292
+#[test]
+fn frg_291_a_full_page_of_projects_in_subgroups_has_a_next_one_and_a_favourite_beyond_it_is_asked_by_name() {
+    let mut b = bench();
+    b.account.repos = vec![REPO.to_string()];
+    let rows: Vec<serde_json::Value> = (0..30).map(|n| json!({"path_with_namespace": format!("group/sub/deeper/project-{n:02}"), "visibility": "private"})).collect();
+    b.fake.answer("/projects", &serde_json::to_string(&rows).unwrap());
+    let ask = |page, names| fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page, names }, None).unwrap());
+    let first = ask(1, Vec::new());
+    first.validate().unwrap();
+    assert_eq!((first.repos.len(), first.next_page), (30, Some(2)), "the list of an account with a favourite is the whole list, page by page");
+    assert_eq!(first.repos[29].full_name, "group/sub/deeper/project-29", "the subgroups are the parts of the path");
+    ask(2, Vec::new());
+    assert_eq!(b.fake.requests()[1], "GET /projects?membership=true&per_page=30&page=2&order_by=id&sort=asc");
+    let named = ask(1, vec![REPO.to_string()]);
+    assert_eq!(named.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [REPO], "it is on none of those pages");
 }

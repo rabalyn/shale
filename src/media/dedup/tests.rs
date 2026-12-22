@@ -86,13 +86,13 @@ fn imp_100_an_import_with_no_index_writes_the_file_and_lists_it_and_the_next_imp
     let d = vault("missing");
     let data = big(5);
     assert!(!file_in(d.path()).exists());
-    let first = crate::media::save_bytes_deduped(d.path(), "report.pdf", &data, DATE, &Reuse::Read).unwrap();
+    let first = crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "report.pdf", &data, DATE, &Reuse::Read).unwrap();
     assert_eq!(first, Stored::New(PathBuf::from("z_media/2026/11/261112_report.pdf")), "IMP-004's naming");
-    let second = crate::media::save_bytes_deduped(d.path(), "Bericht Q4.pdf", &data, DATE, &Reuse::Read).unwrap();
+    let second = crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "Bericht Q4.pdf", &data, DATE, &Reuse::Read).unwrap();
     assert_eq!(second, Stored::Reused(PathBuf::from("z_media/2026/11/261112_report.pdf")));
     assert_eq!(fs::read_dir(d.path().join("z_media/2026/11")).unwrap().count(), 1, "no second copy");
     // other bytes of the same name are a new file
-    let other = crate::media::save_bytes_deduped(d.path(), "report.pdf", &big(6), DATE, &Reuse::Read).unwrap();
+    let other = crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "report.pdf", &big(6), DATE, &Reuse::Read).unwrap();
     assert!(matches!(other, Stored::New(_)));
 }
 
@@ -103,9 +103,9 @@ fn imp_102_a_file_that_is_copied_is_hashed_in_pieces_and_not_copied_when_the_vau
     let outside = vault("copy-src");
     let data = big(7);
     let src = put(outside.path(), "Bericht.pdf", &data);
-    let first = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
+    let first = crate::media::import_file_deduped(crate::git::TreeGuard::shared_test(), d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
     assert!(matches!(first, Stored::New(_)));
-    let again = crate::media::import_file_deduped(d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
+    let again = crate::media::import_file_deduped(crate::git::TreeGuard::shared_test(), d.path(), &outside.path().join(&src), DATE, &Reuse::Read).unwrap();
     assert_eq!(again.rel(), first.rel());
     assert!(matches!(again, Stored::Reused(_)));
     assert_eq!(hash_file(&outside.path().join(&src)).unwrap(), (sha256_hex(&data), data.len() as u64));
@@ -464,7 +464,7 @@ fn imp_106_a_file_below_4_kib_is_written_as_its_source_says_and_is_not_listed() 
     let d = vault("small");
     let small = vec![9u8; 4095];
     for _ in 0..2 {
-        let stored = crate::media::save_bytes_deduped(d.path(), "icon.png", &small, DATE, &Reuse::Read).unwrap();
+        let stored = crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "icon.png", &small, DATE, &Reuse::Read).unwrap();
         assert!(matches!(stored, Stored::New(_)), "never looked up");
     }
     assert_eq!(fs::read_dir(d.path().join("z_media/2026/11")).unwrap().count(), 2, "two files");
@@ -473,8 +473,8 @@ fn imp_106_a_file_below_4_kib_is_written_as_its_source_says_and_is_not_listed() 
     assert_eq!(counts(d.path()), (0, 0), "not read by the build either");
     // 4096 bytes is the first size that is shared
     let exact = vec![8u8; 4096];
-    crate::media::save_bytes_deduped(d.path(), "a.bin", &exact, DATE, &Reuse::Read).unwrap();
-    assert!(matches!(crate::media::save_bytes_deduped(d.path(), "b.bin", &exact, DATE, &Reuse::Read).unwrap(), Stored::Reused(_)));
+    crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "a.bin", &exact, DATE, &Reuse::Read).unwrap();
+    assert!(matches!(crate::media::save_bytes_deduped(crate::git::TreeGuard::shared_test(), d.path(), "b.bin", &exact, DATE, &Reuse::Read).unwrap(), Stored::Reused(_)));
 }
 
 // spec: IMP-107
@@ -579,7 +579,7 @@ fn synced_vault(tag: &str, base: &Path) -> (TestDir, Vec<u8>) {
     let (first, second) = (put(d.path(), "z_media/a.pdf", &a), put(d.path(), "z_media/b.png", &big(2)));
     set_mtime(d.path(), &first, 1_700_000_000);
     set_mtime(d.path(), &second, 1_700_000_000);
-    assert_eq!(crate::device_local::place(d.path(), true, base), None);
+    assert_eq!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), d.path(), true, base), None);
     (d, a)
 }
 
@@ -604,7 +604,7 @@ fn imp_099_the_cache_of_a_synced_vault_is_written_to_the_folder_outside_it_and_r
     assert!(is_complete(d.path()), "the index is loaded from the outside file");
     assert_eq!(find_bytes(d.path(), &a), Some(PathBuf::from("z_media/a.pdf")));
     assert_eq!(read_all(d.path()).hashed, 0, "the files are not hashed again");
-    assert!(crate::device_local::place(d.path(), false, base.path()).is_none(), "the placement is undone");
+    assert!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), d.path(), false, base.path()).is_none(), "the placement is undone");
 }
 
 // spec: IMP-099, NET-016
@@ -613,7 +613,7 @@ fn imp_099_the_cache_of_a_vault_that_is_not_synced_is_written_below_its_shale_fo
     let d = vault("local");
     let base = TestDir::new("dedup-local-base");
     put(d.path(), "z_media/a.pdf", &big(1));
-    assert!(crate::device_local::place(d.path(), false, base.path()).is_none());
+    assert!(crate::device_local::place(Some(crate::git::TreeGuard::shared_test()), d.path(), false, base.path()).is_none());
     read_all(d.path());
     assert!(file_in(d.path()).starts_with(d.path().join(".shale")));
     assert!(file_in(d.path()).is_file());

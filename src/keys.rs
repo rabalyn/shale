@@ -46,7 +46,8 @@ pub enum Scope {
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 11] = [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::CHAT_BOX];
+    pub const ALL: [Scope; 12] =
+        [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::FORGE_TREE, Scope::CHAT_BOX];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -1103,7 +1104,8 @@ mod tests {
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2);
+        // (+ the favourite key of the forge tree, FRG-297)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

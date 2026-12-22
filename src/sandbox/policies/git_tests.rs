@@ -537,3 +537,36 @@ fn sec_076_git_over_ssh_runs_the_relay_as_proxy_command_and_ssh_keeps_checking_t
         assert_eq!(relay_ssh_command("ssh", Path::new(bad), socket), None, "{bad}");
     }
 }
+
+// spec: SEC-103, SEC-076
+#[test]
+fn sec_103_the_ssh_command_quotes_a_socket_path_that_is_no_plain_word() {
+    let exe = Path::new("/opt/shale");
+    let socket = Path::new("/home/Jane Doe/ü;&(x)~#/s.sock");
+    let command = relay_ssh_command("ssh", exe, socket).unwrap();
+    assert_eq!(command, "ssh -o ProxyJump=none -o 'ProxyCommand=\"/opt/shale\" --relay \"/home/Jane Doe/ü;&(x)~#/s.sock\" %h %p'");
+    // what no quotes of this command line keep as it is, is refused and nothing is run
+    for bad in ["/tmp/o'x/s.sock", "/tmp/\"x\"/s.sock", "/tmp/$x/s.sock", "/tmp/`x`/s.sock", "/tmp/a%h/s.sock", "/tmp/a!b/s.sock", "/tmp/a\\b/s.sock", "/tmp/a\nb/s.sock"] {
+        assert_eq!(relay_ssh_command("ssh", exe, Path::new(bad)), None, "{bad:?}");
+    }
+}
+
+// spec: SEC-103, SEC-076
+#[cfg(unix)]
+#[test]
+fn sec_103_ssh_hands_the_relay_the_socket_path_as_one_argument() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir::TestDir::new("ssh-odd");
+    let folder = dir.join("Jane Doe ü;&(x)~#");
+    std::fs::create_dir(&folder).unwrap();
+    // stands in for `shale --relay`: it writes down its arguments, one to a line
+    let (exe, got) = (folder.join("relay"), folder.join("got"));
+    std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/got\"\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = folder.join("s.sock");
+    let command = relay_ssh_command("ssh -F /dev/null", &exe, &socket).unwrap();
+    // as git runs `GIT_SSH_COMMAND`: a shell reads the line, then ssh reads the option and starts a shell for it
+    std::process::Command::new("sh").arg("-c").arg(format!("{command} host.invalid true")).env("SHELL", "/bin/sh").stdin(std::process::Stdio::null()).output().unwrap();
+    let got = std::fs::read_to_string(&got).unwrap_or_default();
+    assert_eq!(got, format!("--relay\n{}\nhost.invalid\n22\n", socket.display()));
+}

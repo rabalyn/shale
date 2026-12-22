@@ -208,11 +208,11 @@ mod tests {
         let mut state = State::default();
         let shown = |state: &mut State, v: &Vault, q: &str| state.listed(v, q).items.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
         assert!(shown(&mut state, &v, "zebra").is_empty());
-        v.create_file(Path::new("Zebra crossing.md"), "x\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Zebra crossing.md"), "x\n").unwrap();
         assert_eq!(shown(&mut state, &v, "zebra"), ["Zebra crossing"], "a note made");
-        v.rename(Path::new("Zebra crossing.md"), Path::new("Okapi.md"), false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Zebra crossing.md"), Path::new("Okapi.md"), false).unwrap();
         assert!(shown(&mut state, &v, "zebra").is_empty() && shown(&mut state, &v, "okapi") == ["Okapi"], "a note renamed");
-        v.trash(Path::new("Okapi.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("Okapi.md")).unwrap();
         assert!(shown(&mut state, &v, "okapi").is_empty(), "a note deleted");
         v.set_note_text(Path::new("Plan.md"), "---\ntitle: Quokka\n---\nx\n");
         assert_eq!(shown(&mut state, &v, "quokka"), ["Quokka → Plan"], "a title property changed");

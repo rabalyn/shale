@@ -23,13 +23,13 @@ fn dev_024_compare_export_writes_the_pdf_of_a_docx_or_a_note() {
     let mut vault = Vault::open(&dir).unwrap();
     let rel = if let Some(md) = env_path("SHALE_COMPARE_MD") {
         let name = md.file_name().expect("SHALE_COMPARE_MD names a file").to_string_lossy().into_owned();
-        vault.create_file(std::path::Path::new(&name), &std::fs::read_to_string(&md).unwrap()).unwrap()
+        vault.create_file(crate::git::TreeGuard::shared_test(), std::path::Path::new(&name), &std::fs::read_to_string(&md).unwrap()).unwrap()
     } else {
         let word = env_path("SHALE_COMPARE_DOCX").expect("SHALE_COMPARE_DOCX or SHALE_COMPARE_MD names the input");
         let pandoc = docx::locate("").expect("pandoc is not installed");
         let item = docx::docx_item(word, Some(pandoc));
         let opts = Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx: false, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default(), ..Default::default() };
-        docx::import_item(&mut vault, &item, &opts).unwrap()
+        docx::import_item(crate::git::TreeGuard::shared_test(), &mut vault, &item, &opts).unwrap()
     };
     let text = std::fs::read_to_string(vault.root.join(&rel)).unwrap();
     let opts = ExportOptions::for_note().with_note_properties(&text);

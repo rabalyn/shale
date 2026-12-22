@@ -32,12 +32,14 @@ pub const FORGE_ACT: &str = "forge/act";
 /// Host to add-on: has this write arrived on the forge? ([`ForgeActLookupParams`], answered with [`ForgeActLookupAnswer`]). It sends `GET` requests only, past the cache,
 /// and needs no write permission; the host asks it after a write answered [`ForgeActResult::Unsure`] or got no answer, before the person decides to send again.
 pub const FORGE_ACT_LOOKUP: &str = "forge/act_lookup";
+/// Host to add-on: the end of the log of one CI job ([`ForgeJobLogParams`], answered with [`ForgeJobLogAnswer`]; #1501, EXT-416). Needs the net feature `http-tail`.
+pub const FORGE_JOB_LOG: &str = "forge/job_log";
 /// Add-on to host, notification: a background refresh changed data the host shows ([`ForgeChanged`]).
 pub const FORGE_CHANGED: &str = "forge/changed";
 
 /// The requests of the forge, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen. `forge/changed` is a notification and is not in it.
 pub const FORGE_BRANCHES: &str = "forge/branches";
-pub const FORGE_METHODS: [&str; 12] = [FORGE_BRANCHES, FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_RUN, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT, FORGE_ACT_LOOKUP];
+pub const FORGE_METHODS: [&str; 13] = [FORGE_BRANCHES, FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_RUN, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_JOB_LOG];
 
 /// The most keys of one `forge/view` or one `forge/changed`.
 pub const MAX_FORGE_KEYS: usize = 1000;
@@ -97,6 +99,20 @@ pub struct ForgeReposParams {
     pub account: String,
     #[serde(default = "one")]
     pub page: u32,
+    /// Ask for these repositories by name instead of a page of the list (EXT-419): at most [`MAX_FORGE_NAMED`]. An older add-on does not know the field and answers
+    /// page `page` of its list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+}
+
+/// The most repositories one `forge/repos` asks for by name (EXT-419).
+pub const MAX_FORGE_NAMED: usize = 30;
+
+/// A repository that was asked for by name and is not in the answer, and why in words (EXT-419).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRepoMissing {
+    pub name: String,
+    pub why: String,
 }
 
 /// The answer of `forge/repos`.
@@ -106,6 +122,9 @@ pub struct ForgeReposAnswer {
     /// The next page, when there is one.
     #[serde(default)]
     pub next_page: Option<u32>,
+    /// Of the repositories asked for by name, the ones that are gone or cannot be read (EXT-419). Left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<ForgeRepoMissing>,
 }
 
 /// A page of repository branch names for the commit picker.
@@ -514,6 +533,34 @@ pub struct ForgeActLookupAnswer {
     pub checked_at: String,
 }
 
+/// The params of `forge/job_log` (EXT-416): the end of the log of one job of a run. The add-on asks the forge once, keeps nothing and does not retry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeJobLogParams {
+    pub account: String,
+    pub repo: String,
+    /// The job's number, as [`ForgeJob::id`] gave it: digits.
+    pub job: String,
+}
+
+/// The answer of `forge/job_log` (EXT-416): at most [`MAX_JOB_LOG_LINES`] lines of at most [`MAX_JOB_LOG_LINE`] characters, the last ones of the log, as plain text.
+/// A log can hold a secret, so `Debug` shows counts only.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeJobLogAnswer {
+    pub lines: Vec<String>,
+    /// Anything before the lines, or in them, was left out.
+    #[serde(default)]
+    pub cut: bool,
+    /// The length of the whole log in bytes.
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+impl std::fmt::Debug for ForgeJobLogAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForgeJobLogAnswer").field("lines", &self.lines.len()).field("cut", &self.cut).field("bytes", &self.bytes).finish()
+    }
+}
+
 fn check_issue_or_pull(field: &str, kind: ForgeItemKind) -> Result<(), ValidationError> {
     if !matches!(kind, ForgeItemKind::Issue | ForgeItemKind::Pull) {
         return Err(fail(field, "is not an issue or a pull request"));
@@ -609,13 +656,19 @@ impl ForgeActResult {
 impl Validate for ForgeReposParams {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("forge.repos.account", &self.account)?;
+        check_len("forge.repos.names", self.names.len(), MAX_FORGE_NAMED)?;
+        self.names.iter().try_for_each(|n| check_forge_repo("forge.repos.names", n))?;
         check_page("forge.repos.page", self.page)
     }
 }
 
 impl Validate for ForgeReposAnswer {
     fn validate(&self) -> Result<(), ValidationError> {
-        check_list("forge.repos", &self.repos, ForgeRepo::check)
+        check_list("forge.repos", &self.repos, ForgeRepo::check)?;
+        check_list("forge.repos.missing", &self.missing, |m| {
+            check_forge_repo("forge.repos.missing", &m.name)?;
+            check_forge_line("forge.repos.missing.why", &m.why, MAX_FORGE_MESSAGE, false)
+        })
     }
 }
 
@@ -762,6 +815,21 @@ impl Validate for ForgeActLookupParams {
             return Err(fail("forge.act_lookup.since", "is empty"));
         }
         check_forge_time("forge.act_lookup.since", &self.since)
+    }
+}
+
+impl Validate for ForgeJobLogParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("forge.job_log.account", &self.account)?;
+        check_forge_repo("forge.job_log.repo", &self.repo)?;
+        check_job_id("forge.job_log.job", &self.job, false)
+    }
+}
+
+impl Validate for ForgeJobLogAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_len("forge.job_log.lines", self.lines.len(), MAX_JOB_LOG_LINES)?;
+        self.lines.iter().try_for_each(|l| check_log_line("forge.job_log.lines", l, MAX_JOB_LOG_LINE))
     }
 }
 

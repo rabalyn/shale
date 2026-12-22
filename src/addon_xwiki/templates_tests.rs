@@ -174,7 +174,7 @@ fn tpl_053_the_set_is_offered_only_while_the_add_on_and_its_push_are_on_and_a_co
     assert_eq!(xwiki(&tpl::List::build(root.path(), &tpl::shipped())), 0);
     // a copy is made in the vault under the add-on's id and shows as the person's copy of the original (TPL-022)
     refresh(&rig.installer, &enabled(), &vault(true));
-    let rel = Addons.copy(root.path(), "xwiki/simple").unwrap();
+    let rel = Addons.copy(crate::git::TreeGuard::shared_test(), root.path(), "xwiki/simple").unwrap();
     assert_eq!(rel, tpl::copy_rel("xwiki/simple"));
     let copy = std::fs::read_to_string(root.join(&rel)).unwrap();
     assert!(copy.contains("template-origin: xwiki/simple\n") && copy.contains(&format!("template-base: {}\n", crate::digest::sha256_hex(SET[3].3.as_bytes()))), "{copy}");
@@ -212,7 +212,7 @@ fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_a
     let (rig, root) = (rig("front"), test_dir::TestDir::new("xwiki-templates-front-vault"));
     refresh(&rig.installer, &enabled(), &vault(true));
     // a copy that the person made and gave the keys that publish
-    let rel = Addons.copy(root.path(), "xwiki/simple").unwrap();
+    let rel = Addons.copy(crate::git::TreeGuard::shared_test(), root.path(), "xwiki/simple").unwrap();
     let file = root.join(&rel);
     let text = std::fs::read_to_string(&file).unwrap().replacen("xwiki-layout: simple\n", "xwiki-layout: simple\nxwiki: true\npublish: true\n", 1);
     std::fs::write(&file, text).unwrap();

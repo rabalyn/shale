@@ -5,7 +5,7 @@
 
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::config::text::to_toml_with;
-use crate::extension::accounts::model;
+use crate::extension::accounts::{model, Account};
 use crate::extension::app::testkit::{with_manifest, with_settings, Fixture, PAPER_ACCOUNTS};
 use crate::secret::Secret;
 use crate::ui_test_support::Headless;
@@ -453,4 +453,21 @@ fn ext_390_the_check_of_an_account_with_a_login_uses_the_login_chosen_in_the_for
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!((seen[0]["record"]["login"].as_str(), seen[0]["record"]["login_name"].as_str(), seen[0]["record"]["url"].as_str()), (Some("ui390-work"), Some("Work server"), Some("https://dav.ui390.example")), "{seen:?}");
     assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
+}
+
+// spec: FRG-302, FRG-290, FRG-139
+#[test]
+fn frg_302_a_value_the_form_has_no_field_for_survives_an_edit_so_the_favourites_are_not_lost() {
+    let mut w = W::new("kept", with_settings("acct-kept", PAPER_ACCOUNTS));
+    let mut account = Account { id: "a1".into(), name: "Home".into(), url: "https://h.example".into(), folder: String::new(), sync_on_start: false, sync_hours: 0, values: Default::default() };
+    account.values.insert("repos".into(), json!([{"name": "o/a"}]));
+    model::upsert(&mut w.app.cfg.addons, "paper", account);
+    w.click("Edit");
+    w.app.addons_app.form_mut().expect("the form is open").account.name = "Renamed".into();
+    w.click("Save");
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    let saved = model::read(&w.app.cfg.addons, "paper");
+    assert_eq!(saved.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Renamed"], "{:?}", w.hl.text);
+    assert_eq!(saved[0].values.get("repos"), Some(&json!([{"name": "o/a"}])));
 }

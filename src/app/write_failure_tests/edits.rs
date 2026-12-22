@@ -41,7 +41,7 @@ fn toggle(w: &mut World) {
 }
 
 fn save_toggled_buffer(w: &mut World) {
-    w.app.save_note(Path::new("T.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("T.md"));
 }
 
 /// The same toggle again, but only where the file does not hold it yet: a toggle switches, so the second try after one that was written would undo it.
@@ -127,7 +127,7 @@ fn set_done(w: &mut World) {
 }
 
 fn save_property_buffer(w: &mut World) {
-    w.app.save_note(Path::new("P.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("P.md"));
 }
 
 // spec: DATA-035

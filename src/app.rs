@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::drawing::DrawingDoc;
 use crate::editor::{EditorAction, NoteEditor};
 use crate::fsutil;
+use crate::git::TreeGuard;
 use crate::graph::{GraphClick, Graphs};
 use crate::keys::{Action as KeyAction, Scope};
 use crate::markdown;
@@ -391,10 +392,14 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+mod forge_favourite;
 mod forge_palette;
 #[cfg(test)]
 mod forge_tests;
+#[cfg(test)]
+mod forge_view_tests;
 mod idle;
+pub(crate) mod new_note_kept;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
@@ -479,6 +484,8 @@ pub enum Modal {
         name: String,
         error: Option<String>,
     },
+    /// a new note that waits for the vault's files (SYNC-164)
+    NewNoteKept(Box<new_note_kept::KeptNote>),
     NewFolder {
         parent: PathBuf,
         name: String,
@@ -1842,6 +1849,10 @@ impl ShaleApp {
         for m in crate::device_local::take_notices() {
             self.toast(m);
         }
+        // a staged version that was kept before Shale replaced it (SYNC-153)
+        for k in crate::git::staged::take() {
+            self.toast(k.words());
+        }
         if let Some(vault) = &self.vault {
             match self.sweep_retry.due(Instant::now()) {
                 crate::device_local::Due::Now => self.start_sweep(&vault.root),
@@ -1877,7 +1888,9 @@ impl ShaleApp {
     fn load_vault_data(&mut self, root: &Path) {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
         let synced = !crate::git::detect::detect_real(root).is_empty();
-        let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
+        let held = self.try_hold_sync_tree();
+        let mut problems: Vec<String> = crate::device_local::place(held.as_ref(), root, synced, &crate::device_local::default_base()).into_iter().collect();
+        drop(held);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
@@ -2295,7 +2308,10 @@ impl ShaleApp {
         if !self.notes.contains_key(rel) {
             // red path links whose file name exists exactly once are fixed (LINK-012);
             // there is no buffer for this note yet, so nothing unsaved is in the way
-            let fixed = self.vault.as_mut().map(|v| v.auto_fix_links(rel));
+            // (the fix writes the note: while the files are in use it is left for a later opening, SYNC-160; the window never waits)
+            let tree = self.try_hold_sync_tree();
+            let fixed = tree.as_ref().and_then(|tree| self.vault.as_mut().map(|v| v.auto_fix_links(tree, rel)));
+            drop(tree);
             // a note that could not be read opens read-only, never as an empty note (DATA-008)
             let (text, unreadable) = self.vault.as_ref().and_then(|v| v.notes.get(rel)).map(|n| (n.text.clone(), n.unreadable.clone())).unwrap_or_default();
             self.notes.insert(rel.to_path_buf(), NoteDoc::loaded(text, unreadable));
@@ -2329,7 +2345,7 @@ impl ShaleApp {
         let v = self.vault.as_mut()?;
         let made = fsutil::read_to_string(v.abs(rel)).map_err(|e| e.to_string()).and_then(|text| crate::drawing::canvas::converted_file(rel, &text)).and_then(|content| {
             let to = v.new_note_path_max(rel.parent().unwrap_or(Path::new("")), &crate::drawing::canvas::drawing_name_for(rel), fsutil::MADE_NAME_MAX);
-            v.create_file(&to, &content).map_err(|e| e.to_string())
+            v.create_file(&tree, &to, &content).map_err(|e| e.to_string())
         });
         drop(tree);
         match made {
@@ -2584,10 +2600,25 @@ impl ShaleApp {
         } else {
             None
         };
-        let made = self.write_note(|root| note_create::create_path(root, folder, &name, content.as_deref()));
+        let tree = self.hold_for_new_note()?;
+        self.make_note_held(&tree, folder, typed, &name, content.as_deref())
+    }
+
+    /// The lock a new note is written under: the window only tries it (SYNC-160); busy, nothing is made and the person is told.
+    pub(crate) fn hold_for_new_note(&mut self) -> Option<TreeGuard> {
+        let tree = self.try_hold_sync_tree();
+        if tree.is_none() {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+        }
+        tree
+    }
+
+    /// Write the new note `name` (with its date prefix, `typed` is what the person typed) under `tree`, and say so.
+    pub(crate) fn make_note_held(&mut self, tree: &TreeGuard, folder: &Path, typed: &str, name: &str, content: Option<&str>) -> Option<PathBuf> {
+        let made = self.write_note(tree, |root| note_create::create_path(tree, root, folder, name, content));
         if let Ok(rel) = &made {
             // a note in an own address book has no date prefix and has `created:` (PPL-023)
-            self.stamp_book_note(rel);
+            self.stamp_book_note(tree, rel);
         }
         self.say_made(made, typed)
     }
@@ -2595,18 +2626,25 @@ impl ShaleApp {
     /// Make the empty note `name` (empty: "Untitled", no `/` as a path, PAL-021) in `folder` through
     /// [`note_create::create`] (PAL-024), with the date prefix of CFG-043, and say so, without opening it.
     pub(crate) fn make_single_note(&mut self, folder: &Path, name: &str) -> Option<PathBuf> {
+        let tree = self.hold_for_new_note()?;
+        self.make_single_note_held(&tree, folder, name)
+    }
+
+    /// [`ShaleApp::make_single_note`] under `tree`.
+    pub(crate) fn make_single_note_held(&mut self, tree: &TreeGuard, folder: &Path, name: &str) -> Option<PathBuf> {
         let typed = name.trim().replace('/', "-");
         let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix_in(folder, if typed.is_empty() { "Untitled" } else { &typed })) };
-        let made = self.write_note(|root| note_create::create(root, folder, named.as_deref()));
+        let made = self.write_note(tree, |root| note_create::create(tree, root, folder, named.as_deref()));
         if let Ok(rel) = &made {
-            self.stamp_book_note(rel);
+            self.stamp_book_note(tree, rel);
         }
         self.say_made(made, if typed.is_empty() { "Untitled" } else { &typed })
     }
 
     /// Run a creation of [`note_create`] in the open vault and let the vault see the new file.
-    pub(crate) fn write_note(&mut self, make: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
+    pub(crate) fn write_note(&mut self, tree: &TreeGuard, make: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
         let Some(v) = self.vault.as_mut() else { return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no vault is open")) };
+        tree.covers(&v.root)?;
         let rel = make(&v.root)?;
         v.rescan();
         Ok(rel)
@@ -2650,7 +2688,9 @@ impl ShaleApp {
     pub fn new_drawing(&mut self, folder: &Path, embed_into: Option<PathBuf>) {
         let name = self.with_date_prefix("Drawing.excalidraw");
         let json = crate::drawing::Scene::default().to_json();
-        let made = self.write_note(|root| note_create::create_path(root, folder, &name, Some(json.as_str())));
+        let Some(tree) = self.hold_for_new_note() else { return };
+        let made = self.write_note(&tree, |root| note_create::create_path(&tree, root, folder, &name, Some(json.as_str())));
+        drop(tree);
         let rel = match made {
             Ok(rel) => rel,
             Err(e) => {
@@ -2762,7 +2802,12 @@ impl ShaleApp {
     /// Change the text of any note, an open buffer (saved the normal way: atomic, with the conflict check)
     /// or the file on disk (only when it is what the index showed). `f` says whether it changed the text.
     fn change_note(&mut self, rel: &Path, f: &dyn Fn(&mut String) -> bool) -> bool {
-        let Some(_tree) = self.hold_sync_tree() else { return false };
+        let Some(tree) = self.hold_sync_tree() else { return false };
+        self.change_note_held(&tree, rel, f)
+    }
+
+    /// [`change_note`](Self::change_note) for a caller that holds the lock of the vault's files already (SYNC-160).
+    pub(crate) fn change_note_held(&mut self, tree: &TreeGuard, rel: &Path, f: &dyn Fn(&mut String) -> bool) -> bool {
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
                 self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
@@ -2773,13 +2818,13 @@ impl ShaleApp {
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(rel, &text);
                 }
-                self.save_note(rel);
+                self.save_note(tree, rel);
                 return true;
             }
         } else if let Some(v) = self.vault.as_mut() {
             // no buffer: the file as it is on disk now, and only if it is what the index showed
             let seen = v.notes.get(rel).map(|n| n.text.clone());
-            let r = v.edit_note(rel, |disk| {
+            let r = v.edit_note(tree, rel, |disk| {
                 if Some(disk) != seen.as_deref() {
                     return None;
                 }
@@ -2820,7 +2865,7 @@ impl ShaleApp {
     /// Save the buffer of the note `rel` now (DATA-003, DATA-008, DATA-009). A conflict with a
     /// change made by another program is saved as a copy and the buffer takes the other
     /// version; a failure keeps the buffer dirty, marks the tab and is shown once.
-    pub fn save_note(&mut self, rel: &Path) {
+    pub fn save_note(&mut self, tree: &TreeGuard, rel: &Path) {
         // a note of an address book: what is on disk before the save says what really changed (PPL-044)
         let before = self.groups_before_save(rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.notes.get_mut(rel)) else { return };
@@ -2834,7 +2879,7 @@ impl ShaleApp {
             doc.retry.failed(doc.last_edit, crate::scheduler::now());
             return;
         }
-        let msg = match v.save_buffer(rel, &doc.text, doc.base) {
+        let msg = match v.save_buffer(tree, rel, &doc.text, doc.base) {
             Ok(Saved::Written(stamp)) => {
                 doc.base = stamp;
                 // the note as written: a save adds `created:` and `modified:` (VAULT-045, VAULT-046), and the buffer has them too. An entry that holds no text because Shale's
@@ -2873,11 +2918,11 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.toast(m);
         }
-        self.groups_saved();
+        self.groups_saved(tree);
     }
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
-    pub fn save_drawing(&mut self, rel: &Path) {
+    pub fn save_drawing(&mut self, tree: &TreeGuard, rel: &Path) {
         if !self.drawings.get(rel).is_some_and(|d| d.dirty) {
             return;
         }
@@ -2893,7 +2938,7 @@ impl ShaleApp {
             return;
         }
         let name = rel_to_string(rel);
-        let msg = match d.file_text().map_err(io::Error::other).and_then(|text| v.save_checked(rel, &text, d.base)) {
+        let msg = match d.file_text().map_err(io::Error::other).and_then(|text| v.save_checked(tree, rel, &text, d.base)) {
             Ok(Saved::Written(stamp)) => {
                 d.base = stamp;
                 d.dirty = false;
@@ -2927,13 +2972,13 @@ impl ShaleApp {
     pub fn flush_all(&mut self) {
         // after the wait limit nothing is saved into the merge: the buffers stay dirty. A move of the source folders that ended is followed first: the
         // paths are read from the buffers afterwards, so they are saved at the new places (#1372)
-        let Some(_tree) = self.hold_sync_tree_following() else { return };
-        self.flush_dirty();
+        let Some(tree) = self.hold_sync_tree_following() else { return };
+        self.flush_dirty(&tree);
     }
 
     /// Save every dirty buffer; the caller holds the tree lock.
-    fn flush_dirty(&mut self) {
-        self.flush_buffers();
+    fn flush_dirty(&mut self, tree: &TreeGuard) {
+        self.flush_buffers(tree);
     }
 
     fn autosave(&mut self) {
@@ -2944,17 +2989,17 @@ impl ShaleApp {
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
-        let Some(_tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
+        let Some(tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
         let (now, wait, limit) = (crate::scheduler::now(), autosave_wait(), autosave_limit());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
-            self.save_note(&rel);
+            self.save_note(&tree, &rel);
         }
         let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= drawing_due(d, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
-            self.save_drawing(&rel);
+            self.save_drawing(&tree, &rel);
         }
-        self.autosave_texts(now, wait, limit);
+        self.autosave_texts(&tree, now, wait, limit);
     }
 
     /// Every open note, drawing and text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
@@ -3032,11 +3077,11 @@ impl ShaleApp {
     /// that could not be updated. No toast: the callers tell.
     pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
-        self.flush_dirty();
+        self.flush_dirty(&tree);
         let update_links = self.cfg.update_links_on_rename;
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let changed = v.rename(rel, to, update_links).map_err(|e| e.to_string())?;
+        let changed = v.rename(&tree, rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
@@ -3059,8 +3104,10 @@ impl ShaleApp {
         if rel.as_path().as_os_str().is_empty() {
             return Err("The name can't be empty".into());
         }
+        // the window only tries the lock (SYNC-160); busy, no folder is made and the dialog keeps the name
+        let tree = self.try_hold_sync_tree().ok_or_else(|| crate::i18n::tr("templates-tree-busy"))?;
         let v = self.vault.as_mut().ok_or("no vault")?;
-        v.create_folder(&rel).map_err(|e| e.to_string())?;
+        v.create_folder(&tree, &rel).map_err(|e| e.to_string())?;
         let got = rel.as_path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(m) = fsutil::portable_notice("Saved as", &name.replace('\\', "/"), &got, fsutil::TYPED_NAME_MAX) {
             self.toast(m);
@@ -3070,10 +3117,10 @@ impl ShaleApp {
 
     /// Point the red links `target` in `note` at the file `to` ("Fix link", LINK-012).
     pub fn fix_link(&mut self, note: &Path, target: &str, to: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
-        self.flush_dirty();
+        let Some(tree) = self.hold_sync_tree() else { return };
+        self.flush_dirty(&tree);
         let Some(v) = self.vault.as_mut() else { return };
-        match v.fix_link(note, target, to) {
+        match v.fix_link(&tree, note, target, to) {
             Ok(n) => {
                 self.reload_buffer(note);
                 let shown = markdown::strip_md_ext(&rel_to_string(to)).to_string();
@@ -3165,7 +3212,7 @@ impl ShaleApp {
             return Ok(rel.to_path_buf());
         }
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
-        self.flush_dirty();
+        self.flush_dirty(&tree);
         // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
         let person = self.person_move(rel, into)?;
         let plain = into.join(rel.file_name().unwrap_or_default());
@@ -3173,8 +3220,8 @@ impl ShaleApp {
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
         let (to, changed) = match renamed {
-            Some(to) => v.rename(rel, &to, true).map(|changed| (to, changed)),
-            None => v.move_into(rel, into),
+            Some(to) => v.rename(&tree, rel, &to, true).map(|changed| (to, changed)),
+            None => v.move_into(&tree, rel, into),
         }
         .map_err(|e| e.to_string())?;
         tree.moved();
@@ -3213,15 +3260,15 @@ impl ShaleApp {
 
     /// [`Self::trash`] for a caller that has the lock on the vault's files already (`tree`): it takes none (SYNC-145).
     pub(crate) fn trash_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
-        self.flush_dirty();
+        self.flush_dirty(tree);
         // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
         if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
             self.toast(format!("“{bad}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(rel)));
             return;
         }
-        self.history_before_trash(rel);
+        self.history_before_trash(tree, rel);
         let Some(v) = self.vault.as_mut() else { return };
-        match v.trash(rel) {
+        match v.trash(tree, rel) {
             Ok(in_trash) => {
                 tree.moved();
                 self.history_trashed(rel);
@@ -3258,7 +3305,7 @@ impl ShaleApp {
                 self.trashed.pop(); // taken out of the trash by hand
                 continue;
             }
-            match v.restore(&t) {
+            match v.restore(&tree, &t) {
                 Ok(back) => {
                     tree.moved();
                     self.trashed.pop();
@@ -5196,6 +5243,8 @@ mod tree_vault_tests;
 mod tree_wake_tests;
 #[cfg(test)]
 mod write_failure_tests;
+#[cfg(test)]
+mod write_lock_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

@@ -43,7 +43,7 @@ fn restore_note(w: &mut World) {
 }
 
 fn save_open_note(w: &mut World) {
-    w.app.save_note(Path::new("N.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
 }
 
 // spec: DATA-035
@@ -86,7 +86,7 @@ fn restore_drawing(w: &mut World) {
 }
 
 fn save_open_drawing(w: &mut World) {
-    w.app.save_drawing(Path::new("D.excalidraw"));
+    w.app.save_drawing(crate::git::TreeGuard::shared_test(), Path::new("D.excalidraw"));
 }
 
 // spec: DATA-035

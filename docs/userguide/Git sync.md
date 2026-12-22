@@ -50,6 +50,32 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   a conflict copy or a pasted picture there fails with a message instead of changing a file outside the
   vault. Keep real folders, not links, in a synced vault.
 
+# While the files are in use
+
+Only one thing at a time writes the files of a vault: a sync, a save, an import or a command. When you do something that
+writes while the files are in use, Shale does not wait with the window standing still and does not write beside the
+others. What you typed or chose stays:
+
+- **An open note or drawing** keeps your changes and is saved as soon as the files are free. Closing a card's peek does
+  the same. If the sync changed the file meanwhile, your text is kept as a conflict copy.
+- **A new note, folder or person, a copy of a shared drawing, "Keep this copy", a canvas conversion, a template, the
+  examples, a TeX document, a formula or an export into the vault** is not made, and a message says so. Do it again in a
+  moment. Dialogs stay open with what you typed where they can. A new note from the command palette or a template is
+  held in the dialog **The note is not made yet**; press **Create** there when the files are free.
+- **A paste or a picked file** copies nothing and leaves the note as it was; paste again. Plain text is always pasted.
+- **A mail attachment** is not saved and the mail stays open. A **Paperless** document that has arrived is kept and saved
+  as soon as the files are free.
+- **An import** keeps the dialog open with your choices. **Saved web pages** wait and are imported later.
+- **A red link** that Shale would fix when you open a note is left for a later opening.
+- **Closing a vault and removing its `.shale/` or `.trash/` folder** removes nothing and keeps the vault in the list; do it
+  again in a moment.
+- **Setting the remote of the sync** does not connect, and the typed address stays.
+- **Publishing** says that the files are busy and starts nothing; publish again in a moment.
+- **A push of a sink or `shale export`** says that it waits for the files and goes on when they are free; **Cancel** ends
+  the wait. Closing Shale ends a push that is waiting.
+- **A damaged settings or state file** stays where it is, and is kept as a `.broken-` copy before anything is written in
+  its place.
+
 # Installing git
 
 Settings → Sync starts with what it found: the git and the git-lfs of your computer (through `PATH`),
@@ -179,6 +205,18 @@ On Windows git is not confined yet.
   in Settings → Sync: then do not sync the vault from two computers at the same time.
 - The sync tells you what it did even when it fails after the merge (files that came in, conflict
   copies), and when an undo it tried did not work.
+
+# A version that only git's staging area holds
+
+This concerns you only when you use git yourself in the vault's folder. If you run `git add` on a note and then edit it again, the version you added is in git's staging area and nowhere else: in no commit and no longer in the file. The next sync (or the next automatic save into the [[File history]]) adds the newer text over it.
+
+Before it does, Shale **keeps the staged version** as a commit of its own, `refs/shale/staged/<date>-<time>`, and tells you once. Your staging area and your files are not changed by this, and a part you staged with `git add -p` is kept too. If Shale cannot keep it (for example a full disk), that sync or save into the history stops and says why.
+
+In the vault's folder:
+
+- `git for-each-ref refs/shale/staged` lists what was kept.
+- `git show refs/shale/staged/<name>:Folder/Note.md` shows the kept text of a note; add `> Note-kept.md` to write it into a new file.
+- `git update-ref -d refs/shale/staged/<name>` deletes one you no longer need. Shale never deletes them by itself, never pushes them and never fetches them. The purge of deleted chat messages ([[Chat]]) removes a purged message from them too.
 
 # Media with Git LFS
 

@@ -255,7 +255,16 @@ impl ShaleApp {
         };
         let due = asked || (now - purge::last_run(&dir) >= EVERY_SECS && !paced(since, fresh, asked));
         // the note of a run that was stopped is finished at once, also when nothing is queued (a file test, CHAT-573)
-        let stopped = history::locate(&self.sync.git, &root, &self.usage.places.history).is_ok_and(|repo| purge::note_pending(&repo));
+        let stopped = match history::try_locate(&self.sync.git, &root, &self.usage.places.history) {
+            Ok(repo) => purge::note_pending(&repo),
+            // the vault's ID has to be written and the files are busy: nothing this time, the next look does it (PERF-027)
+            Err(e) if e == history::ID_BUSY => {
+                self.sync.purge.now = asked;
+                ctx.request_repaint_after(LOOK);
+                return;
+            }
+            Err(_) => false,
+        };
         let blocked = self.purge_blocked();
         if !run_wanted(waiting, stopped, due, self.sync.purge.ran) || blocked {
             // a quiet moment (no run of the queue due or going on, no note of a stopped run, no sync, no LFS job, no snapshot): the new search for messages deleted earlier may be due (CHAT-576)
@@ -523,6 +532,33 @@ mod tests {
         assert_eq!((h.folders, h.window), (vec![std::path::Path::new("addons").join("Archive").join("Chat")], Duration::from_secs(48 * 3600)));
         app.cfg.chat_archive_folder = "../outside".into();
         assert!(app.sync_options().holding.is_none(), "a folder that is no folder of the vault holds nothing");
+    }
+
+    // spec: SYNC-165
+    #[test]
+    fn sync_165_the_look_at_the_queue_does_nothing_while_the_vaults_id_has_to_be_written_and_the_files_are_busy() {
+        let (mut app, d) = test_app("purge-id-busy");
+        app.sync.git = hermetic();
+        let ctx = egui::Context::default();
+        let root = d.to_path_buf();
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        // the history of this ID is another folder's that has the ID too: the look would give this vault a new one
+        let id = history::vault_id(&root).unwrap();
+        let other = test_dir::TestDir::new("purge-id-busy-original");
+        std::fs::create_dir_all(other.join(".shale")).unwrap();
+        std::fs::write(other.join(history::ID_FILE), format!("{id}\n")).unwrap();
+        let place = app.usage.places.history.join(&id);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join(history::WORKTREE_FILE), format!("{}\n", other.display())).unwrap();
+        let lock = app.sync.tree.try_hold().expect("the files are free");
+        app.sync.purge.now = true;
+        app.purge_tick(&ctx);
+        assert!(!app.sync.purge.running(), "nothing this time");
+        assert!(app.sync.purge.now, "what was asked for is still to be done");
+        assert_eq!(history::vault_id(&root), Some(id), "nothing was written");
+        assert_eq!(app.sync.tree.waits(), 0, "the window's thread never waited for the lock");
+        drop(lock);
     }
 
     // spec: CHAT-447
@@ -872,7 +908,7 @@ mod tests {
         // the deletion is followed in the window: the steps run, what failed is in the report, the deletion is queued all the same
         for _ in 0..2 {
             let vault = app.vault.as_mut().unwrap();
-            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo };
+            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
             crate::chat::archive::purge::after_deletion(&mut io, Path::new(NOTE), EVENT, "The password is hunter2").unwrap();
         }
         let dir = purge::store_dir(&root).unwrap();

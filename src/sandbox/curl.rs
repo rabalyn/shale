@@ -293,17 +293,24 @@ pub fn proxy_args(socket: &Path) -> [String; 4] {
     ["--proxy".into(), format!("socks5h://localhost{}", socket_url_path(socket, true)), "--noproxy".into(), String::new()]
 }
 
-/// The path of the broker's socket in a proxy address `socks5h://localhost<path>`: the path itself on Unix. On Windows curl and git hand
-/// Windows the URL's path with its leading `/`, which a `C:\…` path cannot have and a path without its drive reads against the
-/// program's current drive, so the socket is named by its device path `\\?\C:\…` written `/\?/C:/…`, which Windows reads the same
-/// from any drive (ADR-0065 amendment "Windows proven"). curl decodes its URL, so it gets `\?` as `%5C%3F` (`url`); git passes
-/// the path as it is.
+/// The path of the broker's socket in a proxy address `socks5h://localhost<path>` (SEC-103): percent-encoded, so that a folder of
+/// any name (a space, `~`, `ü`, `%`, `#`, `?`) arrives as it is; curl and git decode it. On Windows curl and git hand Windows the
+/// URL's path with its leading `/`, which a `C:\…` path cannot have and a path without its drive reads against the program's current
+/// drive, so the socket is named by its device path `\\?\C:\…` written `/\?/C:/…`, which Windows reads the same from any drive
+/// (ADR-0065 amendment "Windows proven"). curl decodes all of its URL, so it gets `\?` as `%5C%3F` (`url`). git decodes what follows
+/// the first `:` only, so it gets `\?` and the drive as they are.
 pub fn socket_url_path(socket: &Path, url: bool) -> String {
-    if cfg!(windows) {
-        format!("/{}/{}", if url { "%5C%3F" } else { r"\?" }, socket.display().to_string().replace('\\', "/"))
-    } else {
-        socket.display().to_string()
+    url_path_of(&socket.display().to_string(), url, cfg!(windows))
+}
+
+/// [`socket_url_path`] for the text of a path of Windows or of Unix.
+fn url_path_of(socket: &str, url: bool, windows: bool) -> String {
+    if !windows {
+        return crate::encoding::percent_path(socket);
     }
+    let text = socket.replace('\\', "/");
+    let (drive, rest) = text.split_at_checked(2).unwrap_or((&text, ""));
+    format!("/{}/{drive}{}", if url { "%5C%3F" } else { r"\?" }, crate::encoding::percent_path(rest))
 }
 
 /// The link of one curl run to `url` (SEC-071): exactly that host and port, as the account's own server where the address is on this

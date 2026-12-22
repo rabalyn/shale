@@ -290,17 +290,17 @@ impl ShaleApp {
             }
             None => {
                 let abs = self.vault.as_ref().ok_or("No vault is open")?.abs(rel);
-                let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
+                let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
                 match crate::fsutil::read_to_string(&abs) {
                     Ok(_) => {
                         let v = self.vault.as_mut().ok_or("No vault is open")?;
-                        v.edit_note(rel, edit).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { note_gone(&shown) } else { format!("Could not change “{shown}”: {e}") })?;
+                        v.edit_note(&tree, rel, edit).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { note_gone(&shown) } else { format!("Could not change “{shown}”: {e}") })?;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && existed => return Err(note_gone(&shown)),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         let planned = with_props(capture::insert(None, spot, text).text, props).0;
                         let v = self.vault.as_mut().ok_or("No vault is open")?;
-                        v.create_file(rel, &planned).map_err(|e| format!("Could not make “{shown}”: {e}"))?;
+                        v.create_file(&tree, rel, &planned).map_err(|e| format!("Could not make “{shown}”: {e}"))?;
                     }
                     Err(e) => return Err(format!("“{shown}” could not be read: {e}")),
                 }

@@ -289,6 +289,9 @@ pub struct BytesResponse {
     pub x_headers: Vec<(String, String)>,
     /// the `Set-Cookie` lines of the answer, each without a control character: only the host reads them (the session jar of a sink, EXT-135)
     pub set_cookies: Vec<String>,
+    /// A request that kept only the end of the body ([`request_hop`] with a `tail`, EXT-418): the length of the whole body, in bytes. `body` then holds its last
+    /// bytes, as many as were asked for and the body had.
+    pub tail_of: Option<u64>,
 }
 
 #[cfg(test)]
@@ -448,7 +451,7 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     let kept: Vec<&str> = headers.iter().copied().filter(|h| !is_login_header(h)).collect();
     let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
         let (login, lines) = if hop.credentials { (acct, headers) } else { (&nobody, kept.as_slice()) };
-        Ok(request_hop(hop, lines, login, max_bytes)?)
+        Ok(request_hop(hop, lines, login, max_bytes, None)?)
     };
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
@@ -485,7 +488,10 @@ fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, uplo
 }
 
 /// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
-pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
+///
+/// With `tail` (EXT-418) only the last `tail` bytes of the body are kept while it is read, and the length of the whole body is `tail_of` of the answer; `max_bytes` still
+/// ends a longer answer.
+pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
     let origin = check_url(url)?;
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
@@ -526,19 +532,19 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
             Upload::Raw { path } | Upload::Form { path, .. } => path,
         })
         .or(body_file.as_ref().map(|f| f.0.as_path()));
-    // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
-    let mut again = repeatable(method);
-    let out = loop {
+    // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084); not for a read of the end of a log,
+    // which the person asked for with one click and which is one request (EXT-418)
+    let mut again = repeatable(method) && tail.is_none();
+    let (out, whole) = loop {
         let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
-        let child = crate::program::spawn(curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-        let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
+        let (out, whole) = run_curl(&mut curl, cfg.as_bytes(), max_bytes, tail)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
             // a server that drops a connection is usually busy for a moment: a short wait before the second try
             std::thread::sleep(RETRY_PAUSE);
             continue;
         }
-        break out;
+        break (out, whole);
     };
     drop(cfg);
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
@@ -599,6 +605,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
             retry_after: plain_header("retry-after"),
             x_headers: x_headers(&head),
             set_cookies: all_headers(&head, "set-cookie").into_iter().filter(|c| !has_control(c)).collect(),
+            tail_of: whole,
         },
         location,
     ))
@@ -650,7 +657,20 @@ thread_local! {
 /// with an error of its own, which can come before it has read a large configuration) closes the pipe, and the failed write
 /// is not the result: curl's exit and its words are (EXT-084). Any other failed write stops curl and is the error; and
 /// a curl that ended well without having read the whole request is no answer, since the body was not fully sent.
-fn feed_and_finish(mut child: std::process::Child, input: &[u8], max_bytes: u64) -> Result<std::process::Output, String> {
+#[cfg(test)]
+fn feed_and_finish(child: std::process::Child, input: &[u8], max_bytes: u64) -> Result<std::process::Output, String> {
+    feed_and_finish_keep(child, input, max_bytes, None).map(|(out, _)| out)
+}
+
+/// Starts `curl` with its pipes, writes `input` to it and reads its answer ([`feed_and_finish_keep`]).
+fn run_curl(curl: &mut std::process::Command, input: &[u8], max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
+    let child = crate::program::spawn(curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+    feed_and_finish_keep(child, input, max_bytes, keep)
+}
+
+/// [`feed_and_finish`] that can keep only the end of the body (`keep` bytes, EXT-418): the answer is then the length of the whole body and a standard output
+/// made of the headers, the kept end and curl's write-out, which the caller reads as it reads the whole.
+fn feed_and_finish_keep(mut child: std::process::Child, input: &[u8], max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
     let Some(mut stdin) = child.stdin.take() else {
         let _ = child.kill();
         let _ = child.wait();
@@ -659,10 +679,10 @@ fn feed_and_finish(mut child: std::process::Child, input: &[u8], max_bytes: u64)
     let written = stdin.write_all(input);
     drop(stdin);
     match written {
-        Ok(()) => finish_capped(child, max_bytes),
+        Ok(()) => finish_kept(child, max_bytes, keep),
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-            let out = finish_capped(child, max_bytes)?;
-            if out.status.success() {
+            let out = finish_kept(child, max_bytes, keep)?;
+            if out.0.status.success() {
                 return Err("curl stopped reading the request before its end".into());
             }
             Ok(out)
@@ -680,7 +700,7 @@ fn feed_and_finish(mut child: std::process::Child, input: &[u8], max_bytes: u64)
 /// body would be a different one than the request's).
 fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesResponse, Option<String>)> {
     let probe = http_redirect::Hop { method: "GET", body: "", upload: None, ..*hop };
-    let answer = request_hop(&probe, &[], acct, 64 << 10).ok()?;
+    let answer = request_hop(&probe, &[], acct, 64 << 10, None).ok()?;
     matches!(answer.0.status, 401 | 403).then_some(answer)
 }
 
@@ -749,18 +769,30 @@ fn read_capped(from: impl Read, cap: u64) -> std::io::Result<(Vec<u8>, bool)> {
     Ok((buf, over))
 }
 
-/// Like `wait_with_output`, but what curl prints is read through a cap of `max_bytes` and room for the headers: `--max-filesize`
-/// does not hold for an answer with no length, so past the cap curl is killed and the answer is too big (SEC-059).
-fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::process::Output, String> {
-    let stderr = child.stderr.take();
-    let errors = std::thread::spawn(move || {
+/// Read the error output of curl on a thread of its own, so that curl never blocks on it: [`MAX_STDERR`] bytes are kept, the rest is read and dropped.
+fn drain_stderr(stderr: Option<std::process::ChildStderr>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
         let mut kept = Vec::new();
         if let Some(mut e) = stderr {
             let _ = (&mut e).take(MAX_STDERR).read_to_end(&mut kept);
             let _ = std::io::copy(&mut e, &mut std::io::sink());
         }
         kept
-    });
+    })
+}
+
+/// Wait for `child` and what it printed: all of it up to the cap ([`finish_capped`]), or only the end of the body when `keep` says how much (EXT-418, [`finish_tail`]).
+fn finish_kept(child: std::process::Child, max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
+    match keep {
+        None => finish_capped(child, max_bytes).map(|out| (out, None)),
+        Some(tail) => finish_tail(child, tail, max_bytes),
+    }
+}
+
+/// Like `wait_with_output`, but what curl prints is read through a cap of `max_bytes` and room for the headers: `--max-filesize`
+/// does not hold for an answer with no length, so past the cap curl is killed and the answer is too big (SEC-059).
+fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::process::Output, String> {
+    let errors = drain_stderr(child.stderr.take());
     let Some(stdout) = child.stdout.take() else {
         return Err("curl has no output".into());
     };
@@ -776,6 +808,125 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
         return Err(too_big(max_bytes));
     }
     Ok(std::process::Output { status: status?, stdout, stderr })
+}
+
+/// The most of the start of an answer that a read of the end keeps, for the status line and the headers (EXT-418). A longer block of headers is an error.
+const TAIL_HEAD: usize = 64 << 10;
+/// Room in the ring behind the kept end for curl's mark and write-out (about 40 bytes; the ring is searched in its last half of this).
+const TAIL_ROOM: usize = 256;
+
+/// What a read of the end of an answer holds (EXT-418): the first [`TAIL_HEAD`] bytes, a ring of the last bytes (the end asked for and room for the mark and
+/// write-out), and the count of all bytes seen. What is held never grows with the answer, and it is wiped when dropped: it may be a log with a secret in it.
+struct TailKeeper {
+    head: Zeroizing<Vec<u8>>,
+    ring: Zeroizing<Vec<u8>>,
+    /// where the next byte goes in the ring
+    next: usize,
+    /// how much of the ring holds bytes
+    filled: usize,
+    /// all bytes seen, also those that are gone
+    count: u64,
+    tail: usize,
+}
+
+impl TailKeeper {
+    fn new(tail: usize) -> TailKeeper {
+        TailKeeper { head: Zeroizing::new(Vec::with_capacity(TAIL_HEAD)), ring: Zeroizing::new(vec![0; tail + TAIL_ROOM]), next: 0, filled: 0, count: 0, tail }
+    }
+
+    /// The bytes held now: the head and the ring (counted, not timed: the tests check that it does not grow).
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.head.len() + self.filled
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        self.count += chunk.len() as u64;
+        let room = TAIL_HEAD - self.head.len();
+        self.head.extend_from_slice(&chunk[..room.min(chunk.len())]);
+        let cap = self.ring.len();
+        let chunk = &chunk[chunk.len().saturating_sub(cap)..];
+        let first = chunk.len().min(cap - self.next);
+        self.ring[self.next..self.next + first].copy_from_slice(&chunk[..first]);
+        self.ring[..chunk.len() - first].copy_from_slice(&chunk[first..]);
+        self.next = (self.next + chunk.len()) % cap;
+        self.filled = (self.filled + chunk.len()).min(cap);
+    }
+
+    /// Read `from` to its end into the keeper; `true` when more than `cap` bytes came (the reading stops there).
+    fn read_all(&mut self, from: &mut impl Read, cap: u64) -> std::io::Result<bool> {
+        let mut chunk = Zeroizing::new(vec![0u8; 16 << 10]);
+        loop {
+            match from.read(&mut chunk[..]) {
+                Ok(0) => return Ok(false),
+                Ok(n) => {
+                    self.push(&chunk[..n]);
+                    if self.count > cap {
+                        return Ok(true);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// The last `n` bytes seen, in order; `n` is at most what the ring holds.
+    fn last(&self, n: usize) -> Zeroizing<Vec<u8>> {
+        let cap = self.ring.len();
+        let start = (self.next + cap - n) % cap;
+        Zeroizing::new(if start + n <= cap { self.ring[start..start + n].to_vec() } else { [&self.ring[start..], &self.ring[..n - (cap - start)]].concat() })
+    }
+
+    /// What `curl` printed, made of what is held: the headers, the last bytes of the body (`tail` of them, or all of a shorter body) and curl's write-out, so
+    /// that it reads like the whole output; and the length of the whole body. No mark in the end (curl failed on the way) is no output at all.
+    fn stdout_of(&self, max_bytes: u64) -> Result<(Vec<u8>, Option<u64>), String> {
+        let view = self.last(self.filled.min(TAIL_ROOM / 2));
+        let Some(at) = view.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
+            return Ok((Vec::new(), None));
+        };
+        let writeout = &view[at..];
+        let pos = self.count - writeout.len() as u64;
+        let text = String::from_utf8_lossy(&writeout[MARK.len()..]).into_owned();
+        let header_len = text.split_once('\t').map_or("", |(_, h)| h).trim().parse::<u64>().unwrap_or(0).min(pos);
+        if header_len > self.head.len() as u64 {
+            return Err(format!("the answer's headers are longer than {} KiB", TAIL_HEAD >> 10));
+        }
+        let body_len = pos - header_len;
+        if body_len > max_bytes {
+            return Err(too_big(max_bytes));
+        }
+        let keep = usize::try_from(body_len).map_or(self.tail, |n| n.min(self.tail));
+        let end = self.last(writeout.len() + keep);
+        let mut out = Vec::with_capacity(header_len as usize + keep + writeout.len());
+        out.extend_from_slice(&self.head[..header_len as usize]);
+        out.extend_from_slice(&end[..keep]);
+        out.extend_from_slice(writeout);
+        Ok((out, Some(body_len)))
+    }
+}
+
+/// Like [`finish_capped`], but only the end of the body is kept while curl's output is read (EXT-418): [`TailKeeper`] holds the headers and the last `tail` bytes, and
+/// more than `max_bytes` of body ends the request with the words of a too big answer. The answer is read as it comes and never stored whole, in memory or on a disk.
+fn finish_tail(mut child: std::process::Child, tail: usize, max_bytes: u64) -> Result<(std::process::Output, Option<u64>), String> {
+    let errors = drain_stderr(child.stderr.take());
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("curl has no output".into());
+    };
+    let mut keeper = TailKeeper::new(tail);
+    let read = keeper.read_all(&mut stdout, max_bytes.saturating_add(OUTPUT_ROOM));
+    if !matches!(read, Ok(false)) {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string());
+    let stderr = errors.join().unwrap_or_default();
+    if read.map_err(|e| e.to_string())? {
+        return Err(too_big(max_bytes));
+    }
+    let (stdout, whole) = keeper.stdout_of(max_bytes)?;
+    Ok((std::process::Output { status: status?, stdout, stderr }, whole))
 }
 
 const LOST_52: &str = "the server closed the connection without an answer";
@@ -1815,5 +1966,58 @@ pub(crate) mod tests {
         let input = vec![b'x'; 4 << 20];
         let e = feed_and_finish(leaves(0), &input, 1 << 20).unwrap_err();
         assert!(e.contains("before its end"), "{e}");
+    }
+
+    /// What `curl` writes at the end of its output, after a body.
+    fn writeout(headers: &str) -> String {
+        format!("{MARK}200\t{}", headers.len())
+    }
+
+    // spec: EXT-418
+    #[test]
+    fn ext_418_the_keeper_holds_the_headers_and_the_end_whatever_the_length_of_the_body() {
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n";
+        let tail = 1000;
+        let mut keeper = TailKeeper::new(tail);
+        keeper.push(headers.as_bytes());
+        let mut body = 0u64;
+        // (chunks of odd sizes, smaller and bigger than the ring)
+        for n in [1usize, 999, 4096, 70_000, 3, 1_300_000] {
+            keeper.push(&vec![b'a'; n]);
+            body += n as u64;
+            assert!(keeper.held() <= TAIL_HEAD + tail + TAIL_ROOM, "{n}: {}", keeper.held());
+        }
+        keeper.push(b"the end of the log\n");
+        body += 19;
+        let writeout = writeout(headers);
+        keeper.push(writeout.as_bytes());
+        let (out, whole) = keeper.stdout_of(1 << 30).unwrap();
+        assert_eq!(whole, Some(body));
+        assert_eq!(out.len(), headers.len() + tail + writeout.len(), "no more than the end of the body is put together");
+        assert!(out.starts_with(headers.as_bytes()));
+        let end = &out[..out.len() - writeout.len()];
+        assert!(end.ends_with(b"aaathe end of the log\n"), "in order across the turn of the ring");
+
+        // a body shorter than the end asked for is whole, and an output with no mark (curl failed on the way) is nothing
+        let mut short = TailKeeper::new(tail);
+        short.push(format!("{headers}short{writeout}").as_bytes());
+        let (out, whole) = short.stdout_of(1 << 30).unwrap();
+        assert_eq!((out, whole), (format!("{headers}short{writeout}").into_bytes(), Some(5)));
+        let mut cut = TailKeeper::new(tail);
+        cut.push(b"HTTP/1.1 200 OK\r\n\r\nhalf");
+        assert_eq!(cut.stdout_of(1 << 30).unwrap(), (Vec::new(), None));
+    }
+
+    // spec: EXT-418
+    #[test]
+    fn ext_418_a_longer_body_than_the_limit_is_refused_and_the_reading_stops() {
+        let headers = "HTTP/1.1 200 OK\r\n\r\n";
+        let mut keeper = TailKeeper::new(10);
+        keeper.push(format!("{headers}{}{}", "x".repeat(101), writeout(headers)).as_bytes());
+        assert!(keeper.stdout_of(100).is_err());
+        // an endless one: the reading ends just after the limit
+        let mut endless = TailKeeper::new(10);
+        assert!(endless.read_all(&mut std::io::repeat(b'x'), 100_000).unwrap());
+        assert!(endless.count > 100_000 && endless.count <= 100_000 + (16 << 10), "{}", endless.count);
     }
 }

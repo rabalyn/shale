@@ -31,6 +31,8 @@ pub(crate) struct AppIo<'a> {
     pub vault: &'a mut Vault,
     pub notes: &'a mut HashMap<PathBuf, super::NoteDoc>,
     pub undo: &'a mut crate::undo::Histories,
+    /// The lock on the vault's files, when this may write (SYNC-160).
+    pub tree: Option<&'a crate::git::TreeGuard>,
 }
 
 impl NoteIo for AppIo<'_> {
@@ -38,20 +40,29 @@ impl NoteIo for AppIo<'_> {
         self.vault
     }
 
+    fn tree(&self) -> io::Result<&crate::git::TreeGuard> {
+        self.tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))
+    }
+
     fn open_text(&self, rel: &Path) -> Option<&str> {
         self.notes.get(rel).map(|d| d.text.as_str())
     }
 
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.vault.create_file_private(rel, text)
+        let tree = self.tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))?;
+        self.vault.create_file_private(tree, rel, text)
     }
 
-    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
-        let Some(doc) = self.notes.get_mut(rel) else { return self.vault.edit_note(rel, f) };
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> io::Result<bool> {
+        let Some(doc) = self.notes.get_mut(rel) else {
+            let tree = self.tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))?;
+            return self.vault.edit_note(tree, rel, |text| f(tree, text));
+        };
+        let tree = self.tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))?;
         if let Some(why) = &doc.unreadable {
             return Err(io::Error::other(format!("it could not be read: {why}")));
         }
-        let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return Ok(false) };
+        let Some(new) = f(tree, &doc.text).filter(|n| *n != doc.text) else { return Ok(false) };
         // one undo step of its own: the text before and after
         self.undo.of(rel).checkpoint(&doc.text);
         doc.text = new.into();
@@ -62,8 +73,9 @@ impl NoteIo for AppIo<'_> {
     }
 
     fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+        let tree = self.tree.ok_or_else(|| io::Error::other(crate::i18n::tr("templates-tree-busy")))?;
         let root = self.vault.root.clone();
-        crate::media::in_folder::save_private(&root, dir, name, data, false).map(|r| r.0)
+        crate::media::in_folder::save_private(tree, &root, dir, name, data, false).map(|r| r.0)
     }
 
     fn forget_undo(&mut self, rel: &Path) {
@@ -75,7 +87,11 @@ impl NoteIo for AppIo<'_> {
     }
 
     fn purge_store(&self) -> io::Result<PathBuf> {
-        crate::git::purge::store_dir(&self.vault.root).map_err(io::Error::other)
+        match self.tree {
+            Some(tree) => crate::git::purge::store_dir_held(tree, &self.vault.root),
+            None => crate::git::purge::try_store_dir(&self.vault.root),
+        }
+        .map_err(io::Error::other)
     }
 }
 
@@ -247,7 +263,7 @@ impl ShaleApp {
 
     /// Write the messages of a request that is ready, with the newest version of each that is loaded now (CHAT-580). The caller holds the lock on the vault's files.
     /// What is told or written is the same as for any note (CHAT-411); a refusal is returned in words, and nothing is toasted here.
-    pub(super) fn archive_save(&mut self, req: &Request, p: &mut state::Prepared) -> Result<(), String> {
+    pub(super) fn archive_save(&mut self, tree: &crate::git::TreeGuard, req: &Request, p: &mut state::Prepared) -> Result<(), String> {
         let entry = self.cfg.chat_accounts.iter().find(|e| e.id == req.chat.account).cloned().ok_or("The account of these chat messages is not here any more, so nothing was saved.")?;
         if !consent::given(&entry) {
             return Err("The consent for saving chats was withdrawn, so nothing was saved.".into());
@@ -259,7 +275,7 @@ impl ShaleApp {
         let Some(vault) = self.vault.as_mut() else { return Err("Open a vault first: chats are saved into it".into()) };
         let bytes = |a: &Attachment| p.files.get(&a.source).cloned();
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
-        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(tree) };
         let o = save::save(&mut io, &job)?;
         // "Save to vault and copy link" (CHAT-437): the link to the message where it is written
         let link = match &req.what {
@@ -355,7 +371,7 @@ impl ShaleApp {
         let Some(chat) = self.chat.archive.want_dir.take() else { return };
         let Some(user) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone()) else { return };
         let dir = self.vault.as_mut().and_then(|vault| {
-            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
             crate::chat::archive::index::Index::read(&io).room_dir(&user, &chat.room).map(Path::to_path_buf)
         });
         self.chat.archive.room_dirs.insert(chat, (dir, Instant::now()));
@@ -445,7 +461,7 @@ impl ShaleApp {
             return;
         }
         let Some(vault) = self.vault.as_mut() else { return };
-        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
         let notes = crate::chat::archive::questions::handles(&io);
         let wake = ctx.clone();
         let rx = crate::jobs::spawn(move || crate::chat::archive::questions::scan_handles(&notes), move || wake.request_repaint());
@@ -465,9 +481,9 @@ impl ShaleApp {
             return;
         }
         // writing waits for the sync to be done, the window does not
-        let Some(_tree) = self.archive_tree(ctx) else { return };
+        let Some(tree) = self.archive_tree(ctx) else { return };
         let Some(vault) = self.vault.as_mut() else { return };
-        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(&tree) };
         // The folder of the queue has the ID of the vault, and an ID is written into the vault: only an answer that is carried out makes it. The result of a look is compared with the
         // folder that is there; a vault without an ID has none, nothing was ever queued, and opening it writes nothing (#1508). An answer stays in the state when the
         // folder cannot be made.
@@ -514,10 +530,10 @@ impl ShaleApp {
             return;
         }
         if self.chat.archive.follow.has_answers() {
-            let Some(_tree) = self.archive_tree(ctx) else { return };
+            let Some(tree) = self.archive_tree(ctx) else { return };
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
-                let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+                let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(&tree) };
                 // what was written is told as a whole result is, and what failed besides it (CHAT-578)
                 let (written, failed) = match follow::apply(&mut io, &entry, &events) {
                     Ok(written) => (written, vec![]),
@@ -534,7 +550,7 @@ impl ShaleApp {
         }
         self.archive_open_deletions(ctx);
         if let Some(vault) = self.vault.as_mut() {
-            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
             self.chat.pump_archive_follow(&io);
         }
         if self.chat.archive.follow.busy() {
@@ -562,7 +578,7 @@ impl ShaleApp {
         }
         self.chat.archive.open_retry = Some((root, Instant::now()));
         let Some(vault) = self.vault.as_mut() else { return };
-        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(&tree) };
         if let Err(e) = crate::chat::archive::open::retry(&mut io) {
             self.toast(format!("Could not try the deleted messages that wait for a note again: {e}"));
         }
@@ -574,7 +590,7 @@ impl ShaleApp {
         let Some((chat, event)) = self.chat.archive.want_link.take() else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let Some(user) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone()) else { return };
-        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
         match crate::chat::archive::index::Index::read(&io).link(&user, &event) {
             Some(link) => self.chat.archive.links.insert(event, link),
             None => self.chat.archive.links.remove(&event),
@@ -593,7 +609,7 @@ impl ShaleApp {
         let user = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).map(|e| e.user_id.clone());
         let hits = match (user, self.vault.as_mut()) {
             (Some(user), Some(vault)) => {
-                let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+                let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
                 crate::chat::archive::search::note_hits(&io, &user, &chat.room, &want.1, crate::chat::archive::search::LIMIT)
             }
             _ => vec![],
@@ -617,7 +633,7 @@ impl ShaleApp {
             ctx.request_repaint_after(AUTO_EVERY);
             return;
         }
-        let Some(_tree) = self.archive_tree(ctx) else { return };
+        let Some(tree) = self.archive_tree(ctx) else { return };
         self.chat.archive.last_auto = Some(Instant::now());
         let folder = match self.archive_folder() {
             Ok(f) => f,
@@ -635,7 +651,7 @@ impl ShaleApp {
             let events = state::loaded_events(&self.chat, &chat);
             let room_name = self.chat.account(&chat.account).and_then(|a| a.rooms.get(&chat.room)).map(|r| r.name.clone()).unwrap_or_else(|| chat.room.clone());
             let Some(vault) = self.vault.as_mut() else { return };
-            let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(&tree) };
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
             // a day that cannot be written stops no other (CHAT-578): what was written is handled as a whole result is, and what failed is told once for each message (a note that is stuck
             // would say the same with every new message of the room)
@@ -689,10 +705,10 @@ impl ShaleApp {
         }
         // a write that ended: link the file in its block; while a sync changes the files the end of the write stays where it is
         if self.chat.archive.files.is_writing() {
-            let Some(_tree) = self.archive_tree(ctx) else { return };
+            let Some(tree) = self.archive_tree(ctx) else { return };
             if let Some((w, result)) = self.chat.archive.files.poll_write() {
                 match result {
-                    Ok(rel) => self.archive_link_file(&w, &rel),
+                    Ok(rel) => self.archive_link_file(&tree, &w, &rel),
                     // a folder of the vault moved after the file's folder was worked out: nothing was written, and the file is asked for again (SYNC-145)
                     Err(why) if why == files::FOLDER_MOVED => self.chat.archive.files.requeue(&w),
                     Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
@@ -715,7 +731,7 @@ impl ShaleApp {
             };
             let Some(vault) = self.vault.as_mut() else { break };
             let root = vault.root.clone();
-            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
             // the message changed meanwhile (deleted, or its file saved by hand): the file is not needed
             let Some(dir) = event.and_then(|e| files::files_dir(&io, &folder, &entry, &e)) else {
                 self.chat.archive.files.done(&w);
@@ -735,11 +751,11 @@ impl ShaleApp {
     }
 
     /// Put the link of a file that was written into its message's block. The caller holds the lock on the vault's files.
-    fn archive_link_file(&mut self, w: &files::Want, rel: &Path) {
+    fn archive_link_file(&mut self, tree: &crate::git::TreeGuard, w: &files::Want, rel: &Path) {
         let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { return };
         let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id);
         let (Some(event), Some(vault)) = (event, self.vault.as_mut()) else { return self.chat.archive.files.failed(w, "The message is not loaded any more.") };
-        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: Some(tree) };
         match files::link(&mut io, &entry, &event, rel) {
             Ok(_) => self.chat.archive.files.done(w),
             Err(e) => self.chat.archive.files.failed(w, &e),
@@ -756,5 +772,5 @@ pub(super) fn write_file(tree: &crate::git::TreeLock, noted: u64, root: &Path, d
         return Err(files::FOLDER_MOVED.to_string());
     }
     held.covers(root).map_err(|e| e.to_string())?;
-    crate::media::in_folder::save_private(root, dir, name, bytes, true).map(|r| r.0).map_err(|e| e.to_string())
+    crate::media::in_folder::save_private(&held, root, dir, name, bytes, true).map(|r| r.0).map_err(|e| e.to_string())
 }

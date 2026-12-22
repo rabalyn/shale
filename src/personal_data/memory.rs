@@ -40,7 +40,8 @@ impl Memory {
         crate::fsutil::read(Self::path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub fn save(&self, root: &Path) -> Result<(), String> {
+    pub fn save(&self, tree: &crate::git::TreeGuard, root: &Path) -> Result<(), String> {
+        tree.covers(root).map_err(|e| e.to_string())?;
         let path = Self::path(root);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {

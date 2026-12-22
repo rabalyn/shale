@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 fn sec_031_a_committed_lfsconfig_cannot_move_the_media_to_another_server() {
     let env = Env::new("sec-031-lfs");
     let v = env.folder("v");
-    connect(&env.git, &v, "https://git.example.com/me/notes.git").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, "https://git.example.com/me/notes.git").unwrap();
     lfs::check_config(&env.git, &v).unwrap();
     for (text, fine) in [
         ("[lfs]\n\turl = https://git.example.com/me/notes.git/info/lfs\n", true),
@@ -500,7 +500,7 @@ fn a_vault_with_notes_joins_a_remote_with_notes_and_another_branch_name() {
     env.git(&c, &["init", "--quiet", "-b", "master"]);
     write(&c, "From c.md", "c\n");
     write(&c, "Same.md", "c's\n");
-    connect(&env.git, &c, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &c, remote.to_str().unwrap()).unwrap();
     let r = env.sync(&c);
     assert_eq!(env.git(&c, &["symbolic-ref", "--short", "HEAD"]), "main");
     assert_eq!(read(&c, "From a.md"), "a\n");
@@ -533,12 +533,12 @@ fn connect_creates_the_repository_and_updates_the_url() {
     assert!(!is_repo(&v));
     // an absolute folder path (on Windows that needs a drive)
     let abs = if cfg!(windows) { r"C:\srv\notes.git" } else { "/srv/notes.git" };
-    connect(&env.git, &v, abs).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, abs).unwrap();
     assert!(is_repo(&v));
     assert_eq!(remote_url(&env.git, &v).as_deref(), Some(abs));
-    connect(&env.git, &v, " https://example.org/me/notes.git ").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, " https://example.org/me/notes.git ").unwrap();
     assert_eq!(remote_url(&env.git, &v).as_deref(), Some("https://example.org/me/notes.git"));
-    assert!(connect(&env.git, &v, "ext::sh -c touch% /tmp/pwned").is_err());
+    assert!(connect(crate::git::TreeGuard::shared_test(), &env.git, &v, "ext::sh -c touch% /tmp/pwned").is_err());
     assert_eq!(remote_url(&env.git, &v).as_deref(), Some("https://example.org/me/notes.git"));
 }
 
@@ -550,12 +550,12 @@ fn connect_hands_a_folder_with_a_space_to_git_as_one_argument() {
     let spaced = env.root.join("my notes; touch pwned").join("remote.git");
     std::fs::create_dir_all(&spaced).unwrap();
     let spaced = spaced.to_string_lossy().into_owned();
-    connect(&env.git, &v, &spaced).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, &spaced).unwrap();
     assert_eq!(remote_url(&env.git, &v).as_deref(), Some(spaced.as_str()));
     assert!(!env.root.join("pwned").exists() && !v.join("pwned").exists());
     // a Windows path is kept as typed
     let win = r"C:\Users\Ada\OneDrive - Company\notes.git";
-    connect(&env.git, &v, win).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, win).unwrap();
     assert_eq!(remote_url(&env.git, &v).as_deref(), Some(win));
 }
 
@@ -567,7 +567,7 @@ fn a_vault_syncs_with_a_remote_in_a_folder_with_a_space() {
     std::fs::create_dir_all(&remote).unwrap();
     assert!(env.git.ok(&remote, args!["init", "--quiet", "--bare"]).is_ok());
     let v = env.folder("v");
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     write(&v, "First.md", "x\n");
     assert!(env.sync(&v).pushed);
 }
@@ -642,7 +642,7 @@ fn sync_097_pictures_and_pdfs_already_committed_stay_plain_and_new_ones_go_to_lf
     // a vault set up by an older Shale (sounds and videos only in its block) gets the pictures with its next sync (SYNC-098)
     let w = env.folder("old");
     env.git(&w, &["init", "--quiet"]);
-    lfs::prepare_new(&env.git, &w, lfs::Routes::Site).unwrap();
+    lfs::prepare_new(crate::git::TreeGuard::shared_test(), &env.git, &w, lfs::Routes::Site).unwrap();
     assert!(!read(&w, ".gitattributes").contains("*.png"));
     crate::fsutil::write_atomic(&w.join("Later.jpg"), &media(16)).unwrap();
     env.sync(&w);
@@ -803,7 +803,7 @@ fn connect_sets_a_new_repository_up_for_lfs_and_leaves_an_existing_one_alone() {
     assert!(!env.git.run(&v, args!["rev-parse", "--verify", "--quiet", "HEAD"]).unwrap().ok, "nothing is committed by connect");
     let old = env.folder("old");
     env.git(&old, &["init", "--quiet"]);
-    connect(&env.git, &old, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &old, remote.to_str().unwrap()).unwrap();
     assert!(!old.join(".gitattributes").exists() && !lfs::configured(&env.git, &old));
 }
 
@@ -844,7 +844,7 @@ fn a_merge_that_brings_in_lfs_lines_sets_this_repository_up() {
     // an older repository without LFS, with notes of its own
     let b = env.folder("b");
     env.git(&b, &["init", "--quiet"]);
-    connect(&env.git, &b, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &b, remote.to_str().unwrap()).unwrap();
     write(&b, "Mine.md", "mine\n");
     assert!(!lfs::configured(&env.git, &b));
     let r = env.sync(&b);
@@ -1020,14 +1020,14 @@ fn dev_029_dataflow_of_setting_lfs_up_and_pulling_everything() {
 fn sync_076_connect_trusts_the_repository_it_makes_and_refuses_the_one_it_finds_untrusted() {
     let env = Env::new("known-connect");
     let (made, found) = (env.folder("made"), env.folder("found"));
-    connect(&env.git, &made, "git@example.com:me/notes.git").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &made, "git@example.com:me/notes.git").unwrap();
     assert!(known::is_known(&made) && known::is_trusted(&made), "Shale made this .git (SYNC-004)");
     init(&env, &found);
-    let e = connect(&env.git, &found, "git@example.com:me/notes.git").unwrap_err();
+    let e = connect(crate::git::TreeGuard::shared_test(), &env.git, &found, "git@example.com:me/notes.git").unwrap_err();
     assert!(e.contains("not trusted"), "{e}");
     assert!(crate::git::remote_url(&env.git, &found).is_none());
     known::trust(&found).unwrap();
-    connect(&env.git, &found, "git@example.com:me/notes.git").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &found, "git@example.com:me/notes.git").unwrap();
     assert_eq!(crate::git::remote_url(&env.git, &found).as_deref(), Some("git@example.com:me/notes.git"));
 }
 
@@ -1043,7 +1043,7 @@ fn sec_083_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command
     std::fs::write(&global, "[credential]\n\thelper = store\n[credential \"https://example.com\"]\n\thelper = cache\n[core]\n\tsshCommand = ssh -F /x/config\n").unwrap();
     env.git.env.push(("GIT_CONFIG_GLOBAL".into(), global.into_os_string()));
     let v = env.folder("vault");
-    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, "git@example.com:me/notes.git").unwrap();
     let config = v.join(".git").join("config");
     let kept = std::fs::read_to_string(&config).unwrap();
     std::fs::write(&config, format!("{kept}[credential]\n\thelper = !repo-helper\n")).unwrap();
@@ -1087,7 +1087,7 @@ fn sec_083_every_git_call_resets_the_credential_helpers_and_pins_the_ssh_command
 fn sec_085_a_run_refuses_a_driver_in_the_attributes_or_a_program_in_the_settings() {
     let env = Env::new("sec-081-run");
     let v = env.folder("vault");
-    connect(&env.git, &v, "git@example.com:me/notes.git").unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, "git@example.com:me/notes.git").unwrap();
     assert!(env.git.run(&v, args!["status"]).unwrap().ok);
     let attributes = v.join(".gitattributes");
     let kept = std::fs::read_to_string(&attributes).unwrap_or_default();
@@ -1437,7 +1437,7 @@ fn a_text_written_into_a_conflicted_file_while_the_merge_runs_is_kept_as_a_copy(
     let mut report = Report::default();
     let ident = identity(&env.git, &b).unwrap();
     // the line to undo: the `now.is_some() && seen.get(path) != Some(&now)` test in `resolve` (without it the text is overwritten and gone)
-    crate::gitsync::cycle::resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+    crate::gitsync::cycle::resolve(crate::git::TreeGuard::shared_test(), &env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
     assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n");
     let mut texts: Vec<String> = report.conflicts.iter().map(|(_, c)| read(&b, &c.to_string_lossy())).collect();
     texts.sort();

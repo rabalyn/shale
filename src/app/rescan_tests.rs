@@ -237,7 +237,7 @@ fn net_013_a_result_does_not_overwrite_a_drawing_saved_while_the_scan_ran() {
     let doc = app.drawings.get_mut(&rel).unwrap();
     doc.scene.elements.truncate(1);
     doc.dirty = true;
-    app.save_drawing(&rel);
+    app.save_drawing(crate::git::TreeGuard::shared_test(), &rel);
     assert!(!app.drawings[&rel].dirty);
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());

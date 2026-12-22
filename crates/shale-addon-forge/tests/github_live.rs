@@ -154,7 +154,7 @@ fn item_params(id: &str, kind: ForgeItemKind) -> ForgeItemParams {
 fn read_the_lab(l: &Live) {
     let checked = l.engine.check(&*l.net, ACCOUNT).unwrap_or_else(|e| panic!("check: {e}"));
     assert!(!checked.login.is_empty(), "the user of the token");
-    let repos = l.engine.repos(&l.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap_or_else(|e| panic!("repos: {e}"));
+    let repos = l.engine.repos(&l.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1, names: vec![LAB.into()] }).unwrap_or_else(|e| panic!("repos: {e}"));
     assert_eq!(repos.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [LAB], "only the lab repository is asked for");
     let params = ForgeListParams { account: ACCOUNT.into(), repo: LAB.into(), kind: ForgeItemKind::Issue, filter: ForgeListFilter { state: ForgeStateFilter::All, ..ForgeListFilter::default() }, page: 1, per_page: 30 };
     let page = l.engine.list(&l.dyn_net, params).unwrap_or_else(|e| panic!("list: {e}"));
@@ -251,7 +251,8 @@ fn frg_223_a_token_file_that_others_can_read_is_refused_and_the_guard_sends_noth
     assert!(mode_allows_others(0o644) && mode_allows_others(0o640) && mode_allows_others(0o604) && !mode_allows_others(0o600) && !mode_allows_others(0o400));
     // a refused request is answered with an error at once, with no process started: the helper's account is a live one with no token that works
     let net = Guarded { inner: CurlNet::new(ORIGIN, vec![(ACCOUNT.to_string(), Token::new("not a token"))]), sent: Mutex::new(Vec::new()), refused: Mutex::new(Vec::new()) };
-    let other = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url: format!("{ORIGIN}/repos/rabalyn/shale/issues"), headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+    let other =
+        HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url: format!("{ORIGIN}/repos/rabalyn/shale/issues"), headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
     let refused = net.http(&other).expect_err("another repository");
     assert!(refused.message.contains("may not send") && lock(&net.sent).is_empty() && lock(&net.refused).len() == 1, "{refused:?}");
 }

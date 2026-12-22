@@ -28,7 +28,7 @@ fn frg_131_two_accounts_of_two_kinds_with_followed_repositories() {
     assert_eq!(accounts.iter().map(|a| a.kind).collect::<Vec<_>>(), [Kind::Forgejo, Kind::Github]);
     assert!(accounts.iter().all(|a| !a.repos.is_empty() && a.url.starts_with("https://")));
     match ask(ForgeCommand::Repos { account: FORGEJO.into(), page: 1 }).remove(0) {
-        ForgeUpdate::Repos { account, repos } => {
+        ForgeUpdate::Repos { account, repos, .. } => {
             assert_eq!(account, FORGEJO);
             let main = repos.iter().find(|r| r.full_name == MAIN_REPO).unwrap();
             assert_eq!((main.open_issues, main.open_pulls), (Some(35), Some(2)), "the counts of the sidebar are the open ones");

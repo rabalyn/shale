@@ -1852,7 +1852,7 @@ mod tests {
         v.rescan();
         assert_eq!(rows(&v, "delta")[1], row("![[g.svg]]", "Uses  ·  line 2"));
         // moved
-        v.rename(std::path::Path::new("Formulas/g.svg"), std::path::Path::new("Moved/g2.svg"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), std::path::Path::new("Formulas/g.svg"), std::path::Path::new("Moved/g2.svg"), true).unwrap();
         let moved = rows(&v, "delta");
         assert_eq!(moved[0], row("\\delta_12", "formula  ·  g2.svg  ·  in 1 note"));
         // an SVG that stops being a formula SVG

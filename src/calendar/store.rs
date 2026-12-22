@@ -3,6 +3,7 @@
 
 use crate::busy::{Busy, Job as BusyJob, Key, LISTED_AFTER};
 use crate::calendar::ics::{self, Event};
+use crate::git::TreeGuard;
 use crate::http_curl;
 use crate::i18n::tr;
 use crate::time::{self as t, days_from_civil};
@@ -170,9 +171,8 @@ fn file_lock(file: &std::path::Path) -> Arc<Mutex<()>> {
 
 /// Whether a calendar file lies in the vault, which the sync and the window's saves share the tree lock of (SYNC-013).
 fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
-    let Some(v) = vault else { return false };
-    let plain = crate::fsutil::plain_path(file.to_path_buf());
-    plain.starts_with(v) || plain.starts_with(crate::known_vaults::canonical(v))
+    // (a file that a link outside the vault leads into it is in it too)
+    vault.is_some_and(|v| crate::vault::ExportPlace::lies_in(v, &crate::fsutil::plain_path(file.to_path_buf())))
 }
 
 /// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
@@ -199,7 +199,7 @@ fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &
     for _ in 0..crate::vault::NOTE_TRIES {
         let FileRead { bytes, events, other } = local_read_all(file)?;
         let Some(events) = change(events)? else { return Ok(()) };
-        if local_write(file, vault, name, &events, bytes.as_deref(), &other)? {
+        if local_write(file, vault, held.as_ref(), name, &events, bytes.as_deref(), &other)? {
             return Ok(());
         }
     }
@@ -228,13 +228,19 @@ fn link_base(file: &std::path::Path, vault: Option<&std::path::Path>) -> PathBuf
 /// Write `events` (and `other`, the lines of the file that are no events, CAL-012, back as they are) into the calendar file, which was read as `read` (`None`: there was no
 /// file): the file is replaced only if it still holds those bytes (`vault::write_file_bytes`, #1433). False: another program saved it meanwhile, its version stays and
 /// nothing was written. A file that was there and is gone is an error (not made again).
-fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, name: &str, events: &[Event], read: Option<&[u8]>, other: &[String]) -> Result<bool, String> {
+fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, held: Option<&TreeGuard>, name: &str, events: &[Event], read: Option<&[u8]>, other: &[String]) -> Result<bool, String> {
     // a link at the file itself or in a folder of it below the base is refused, never written through (SEC-056)
     let root = link_base(file, vault);
     crate::fsutil::ensure_no_links(&root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
     std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(""))).map_err(|e| e.to_string())?;
     let rel = file.strip_prefix(&root).map_err(|_| format!("could not save {}: it is not below its folder", file.display()))?;
-    match crate::vault::write_file_bytes(&root, rel, read, ics::to_ics_with(name, events, other).as_bytes()) {
+    let text = ics::to_ics_with(name, events, other);
+    let written = match held {
+        Some(tree) if tree.covers(&root).is_ok() => crate::vault::write_file_bytes(tree, &root, rel, read, text.as_bytes()),
+        // held, but the file is reached through a link outside the vault, so its folder is not the vault's: the lock is held all the same
+        _ => crate::vault::write_unlocked_bytes(vault.filter(|_| held.is_none()), &root, rel, read, text.as_bytes()),
+    };
+    match written {
         Ok(crate::vault::BytesWrite::Written) => Ok(true),
         Ok(crate::vault::BytesWrite::Changed { copy }) => {
             if let Some(copy) = copy {

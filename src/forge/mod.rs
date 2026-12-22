@@ -10,7 +10,7 @@
 //! - `mod.rs` (this file): the plain types and the source's interface.
 //! - `state`: [`state::ForgeState`], the one sub-state of the window: the accounts, the lists and details that arrived, what was asked, what is shown.
 //! - `text`: one-line fields and bodies made safe, relative times.
-//! - `sidebar`: the section "Forges" of the sidebar. `view`: the tab (the list and the detail pane); `list`, `detail`: their drawing.
+//! - `view`: the tab (the tree, the list and the detail pane); `nav`: the drawing of the tree; `tree`: its model; `list`, `detail`: their drawing.
 //! - `composer`: the writes (FRG-180 to FRG-187): the boxes for a comment, a new issue and a new pull request, the one-line confirms, the reactions, the preview and
 //!   the outcomes. `drafts`: the file of unsent texts. `secret`: the warning for text that looks like a token.
 //! - `index`: the typed, immutable snapshot of the index of the add-on (FRG-212); `search`: `g:` offline and the state machine of the server search (FRG-202); `completion`: the
@@ -39,30 +39,36 @@ mod drafts_tests;
 pub mod fake;
 #[cfg(test)]
 mod fake_tests;
+#[cfg(test)]
+mod favourite_tests;
 pub mod follow;
 #[cfg(test)]
 mod follow_tests;
 pub mod index;
 #[cfg(test)]
 pub(crate) mod index_tests;
+pub mod job_log;
+#[cfg(test)]
+mod job_log_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
+pub mod nav;
+#[cfg(test)]
+mod nav_tests;
 pub mod search;
 #[cfg(test)]
 mod search_tests;
 pub mod secret;
-pub mod sidebar;
-#[cfg(test)]
-mod sidebar_tests;
 #[cfg(test)]
 mod source_tests;
 pub mod state;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
 pub mod text;
 #[cfg(test)]
 mod text_tests;
+pub mod tree;
 pub mod view;
 
 use std::collections::HashMap;
@@ -118,7 +124,7 @@ pub struct AccountEntry {
     pub name: String,
     pub url: String,
     pub kind: Kind,
-    /// The repositories the person follows (`owner/name`), shown under the account in the sidebar.
+    /// The repositories the person follows (`owner/name`), shown first in the forge tree.
     pub repos: Vec<String>,
     /// The account may write (FRG-007): off by default; without it there is no composer and no write button.
     pub write: bool,
@@ -136,8 +142,6 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 4] = [ItemKind::Issue, ItemKind::Pull, ItemKind::Commit, ItemKind::Run];
-
     /// The word of the cache key (EXT-304).
     pub fn key_word(self) -> &'static str {
         match self {
@@ -148,7 +152,7 @@ impl ItemKind {
         }
     }
 
-    /// The translated name of the list (the sidebar entry and the tab).
+    /// The translated name of the list (the tree's leaf and the tab).
     pub fn title(self) -> String {
         match self {
             ItemKind::Issue => crate::i18n::tr("forge-kind-issues"),
@@ -220,6 +224,25 @@ pub struct Check {
     pub name: String,
     pub ci: Ci,
     pub url: String,
+    /// The forge's number of the job, in digits, when the check is a job of a run whose log can be asked for (FRG-234); empty for any other check.
+    pub job: String,
+}
+
+/// The end of the log of one job as the source delivers it (FRG-234): plain lines, at most 200 of at most 500 characters, and whether anything was left out. **A log is
+/// untrusted text and can hold a secret:** it is held in memory only, drawn as plain text only, and its `Debug` output names no line, only how many there are.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct JobLog {
+    pub lines: Vec<String>,
+    /// Anything before the lines, or in them, was left out: the window says that this is only the end.
+    pub cut: bool,
+    /// The length of the whole log in bytes.
+    pub bytes: u64,
+}
+
+impl std::fmt::Debug for JobLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobLog").field("lines", &self.lines.len()).field("cut", &self.cut).field("bytes", &self.bytes).finish()
+    }
 }
 
 /// How many reacted with one emoji (one of the eight of the forge feature, or one a forge sent), and whether the account's own user did.
@@ -351,6 +374,11 @@ pub enum ForgeCommand {
         account: String,
         page: u32,
     },
+    /// Repositories of an account by name: its favourites (FRG-292).
+    Favourites {
+        account: String,
+        names: Vec<String>,
+    },
     List(ListKey),
     Item(ItemKey),
     /// The next page of the comments of an item.
@@ -358,7 +386,7 @@ pub enum ForgeCommand {
         key: ItemKey,
         page: u32,
     },
-    /// The jobs of the runs of a repository (the CI state of the sidebar).
+    /// The jobs of the runs of a repository (the CI state of the forge tree).
     Runs {
         account: String,
         repo: String,
@@ -368,6 +396,11 @@ pub enum ForgeCommand {
         account: String,
         repo: String,
         sha: String,
+    },
+    /// The end of the log of one job of a run (FRG-234): only after a click on the job's button, and one request for each click.
+    JobLog {
+        key: ItemKey,
+        job: String,
     },
     /// The keys on screen (EXT-304): what the helper prefetches and keeps fresh. Empty: nothing is shown.
     View {
@@ -409,7 +442,16 @@ pub enum ForgeUpdate {
     },
     Repos {
         account: String,
+        page: u32,
         repos: Vec<Repo>,
+        next_page: Option<u32>,
+    },
+    /// The answer to [`ForgeCommand::Favourites`]: the repositories that are there, and the ones that are not, with why (FRG-292). A name in neither was not answered.
+    Favourites {
+        account: String,
+        names: Vec<String>,
+        repos: Vec<Repo>,
+        missing: Vec<(String, String)>,
     },
     List {
         key: ListKey,
@@ -447,6 +489,12 @@ pub enum ForgeUpdate {
         sha: String,
         state: Ci,
         checks: Vec<Check>,
+    },
+    /// The end of the log of job `job` of the run `key` (FRG-234).
+    JobLog {
+        key: ItemKey,
+        job: String,
+        log: JobLog,
     },
     /// The helper refreshed what it holds under these keys: what is shown of them is asked for again.
     Changed {
@@ -594,13 +642,36 @@ pub enum Lookup {
 /// What a failed request was for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failed {
-    Branches { account: String, repo: String, page: u32 },
-    Repos(String),
+    Branches {
+        account: String,
+        repo: String,
+        page: u32,
+    },
+    Repos {
+        account: String,
+        page: u32,
+    },
+    Favourites {
+        account: String,
+        names: Vec<String>,
+    },
     List(ListKey),
     Item(ItemKey),
     Comments(ItemKey),
-    Runs { account: String, repo: String },
-    Checks { account: String, repo: String, sha: String },
+    Runs {
+        account: String,
+        repo: String,
+    },
+    Checks {
+        account: String,
+        repo: String,
+        sha: String,
+    },
+    /// The log of job `job` of the run `key` could not be had.
+    JobLog {
+        key: ItemKey,
+        job: String,
+    },
 }
 
 /// A connection to the forge accounts. Both methods return at once (FRG-130): the window calls them on its drawing thread. The real source hands the command to

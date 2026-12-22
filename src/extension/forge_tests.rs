@@ -6,7 +6,7 @@ use super::*;
 use crate::extension::check::{check, Checked, Incoming};
 use serde_json::json;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
+use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_JOB_LOG, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
 use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
@@ -123,7 +123,7 @@ fn frg_137_a_commit_detail_carries_its_whole_message() {
 fn runs_answer() -> Value {
     json!({"runs": [{
         "id": "9001", "name": "build", "branch": "main", "event": "push", "status": "failure", "started": "2026-12-10T09:00:00Z", "url": "https://x.test/runs/1",
-        "jobs": [{"name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]
+        "jobs": [{"id": "77", "name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]
     }], "next_page": null, "fetched_at": "2026-12-10T10:00:00Z"})
 }
 
@@ -135,7 +135,7 @@ fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_asked_with_f
     link.answer(
         FORGE_RUN,
         json!({"run": {"id": "9001", "name": "build", "branch": "main", "event": "push", "status": "failure", "started": "2026-12-10T09:00:00Z", "duration_s": 95, "sha": "abcdef0123",
-            "url": "https://x.test/runs/1", "jobs": [{"name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]}, "stale": true, "fetched_at": "2026-12-10T10:00:00Z"}),
+            "url": "https://x.test/runs/1", "jobs": [{"id": "77", "name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]}, "stale": true, "fetched_at": "2026-12-10T10:00:00Z"}),
     );
     source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter: forge::Filter::default(), page: 1 }));
     source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
@@ -152,6 +152,7 @@ fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_asked_with_f
     let got = polled(&mut source);
     let ForgeUpdate::Item { detail, stale, comments, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!(detail.checks.iter().map(|c| (c.name.as_str(), c.ci)).collect::<Vec<_>>(), [("compile", Ci::Passed), ("test", Ci::Failed)]);
+    assert_eq!(detail.checks.iter().map(|c| c.job.as_str()).collect::<Vec<_>>(), ["77", ""], "the number of a job, by which its log is asked (FRG-234)");
     assert_eq!((detail.item.id.as_str(), detail.item.ci, detail.item.duration_s, detail.item.sha.as_str(), *stale, comments.len()), ("9001", Ci::Failed, Some(95), "abcdef0123", true, 0));
     // a run the forge does not have is a failure in words, and an unreadable answer a generic one
     link.fail_with(FORGE_RUN, "The forge does not have this.");
@@ -299,7 +300,7 @@ fn frg_130_forge_changed_passes_the_host_check_for_an_account_it_knows_only() {
 // spec: FRG-026, FRG-130
 #[test]
 fn frg_026_only_the_forge_add_on_is_offered_the_feature_and_the_link_starts_it_for_its_accounts() {
-    assert_eq!(features("forge"), [feature::FORGE]);
+    assert_eq!(features("forge"), [feature::FORGE, feature::HTTP_TAIL]);
     assert!(features("matrix").is_empty() && features("zammad").is_empty());
     let link = AddonLink::new("forge-seam-link");
     let pending = ForgeLink::request(&link, FORGE_LIST, json!({}));
@@ -638,4 +639,54 @@ fn ext_324_a_click_of_follow_never_makes_its_note_in_a_vault_that_was_opened_bef
     services.bind(Some(&a), "addons");
     assert!(proposes("1").is_err(), "nobody asks for it any more");
     assert!(services.apply(&mut vault_a, grant()).is_empty() && !a.join("addons").exists());
+}
+
+// spec: FRG-234, EXT-416
+#[test]
+fn frg_234_a_click_becomes_one_forge_job_log_request_and_a_bad_answer_says_nothing_of_its_text() {
+    let (link, mut source) = rig();
+    let key = ItemKey { r: repo(ItemKind::Run), id: "9001".into() };
+    let ask = |job: &str| ForgeCommand::JobLog { key: key.clone(), job: job.into() };
+    link.answer(FORGE_JOB_LOG, json!({"lines": ["one", "two"], "cut": true, "bytes": 70000}));
+    source.command(ask("77"));
+    assert_eq!(link.sent(FORGE_JOB_LOG), [json!({"account": "a1", "repo": "o/n", "job": "77"})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::JobLog { job, log, .. }] = got.as_slice() else { panic!("one log: {got:?}") };
+    assert_eq!((job.as_str(), log.lines.as_slice(), log.cut, log.bytes), ("77", ["one".to_string(), "two".to_string()].as_slice(), true, 70000));
+    assert!(polled(&mut source).is_empty() && link.sent(FORGE_JOB_LOG).len() == 1, "handed out once, asked once");
+
+    // a line with an escape sequence is not what the add-on may send
+    link.answer(FORGE_JOB_LOG, json!({"lines": ["TOKEN=hunter2\u{1b}[31m"]}));
+    source.command(ask("78"));
+    let got = polled(&mut source);
+    assert!(matches!(&got[0], ForgeUpdate::Failed { what: Failed::JobLog { job, .. }, why } if job == "78" && !why.contains("hunter2")), "{got:?}");
+
+    // a number that is none is never sent
+    source.command(ask("1/../2"));
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::JobLog { .. }, .. }));
+    assert_eq!(link.sent(FORGE_JOB_LOG).len(), 2);
+}
+
+// spec: FRG-292, EXT-419
+#[test]
+fn frg_292_favourites_go_out_as_names_and_come_back_with_the_missing_ones() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_REPOS, json!({"repos": [{"account": "a1", "full_name": "o/n"}], "next_page": null, "missing": [{"name": "o/gone", "why": "Not Found"}]}));
+    source.command(ForgeCommand::Favourites { account: "a1".into(), names: vec!["o/n".into(), "o/gone".into()] });
+    assert_eq!(link.sent(FORGE_REPOS), [json!({"account": "a1", "page": 1, "names": ["o/n", "o/gone"]})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::Favourites { repos, missing, names, .. }] = got.as_slice() else { panic!("{got:?}") };
+    assert_eq!((repos.len(), names.len()), (1, 2));
+    assert_eq!(missing, &[("o/gone".to_string(), "Not Found".to_string())]);
+}
+
+// spec: EXT-419
+#[test]
+fn ext_419_a_page_of_the_list_goes_out_without_names_and_an_answer_without_the_new_fields_is_read() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_REPOS, json!({"repos": [{"account": "a1", "full_name": "o/n"}], "next_page": 3}));
+    source.command(ForgeCommand::Repos { account: "a1".into(), page: 2 });
+    assert_eq!(link.sent(FORGE_REPOS), [json!({"account": "a1", "page": 2})], "an older add-on reads this request");
+    let got = polled(&mut source);
+    let [ForgeUpdate::Repos { page: 2, next_page: Some(3), .. }] = got.as_slice() else { panic!("{got:?}") };
 }

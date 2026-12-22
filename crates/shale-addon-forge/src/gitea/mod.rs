@@ -7,7 +7,7 @@
 pub(crate) mod map;
 
 use crate::account::Checked;
-use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::backend::{named_repos, Backend, Cx, Fetch, Listed};
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
 use crate::github::map::{self as shared, Ctx};
@@ -15,8 +15,8 @@ use crate::github::{array, fetched, lookup, number_id, rows, sha_id, state_word,
 use crate::page::{next_page, INDEX_PAGE_GITEA, VIEW_PAGE};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeKind, ForgeLabelJoin, ForgeListAnswer, ForgeListFilter, ForgeListParams,
-    ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind, ForgeLabelJoin, ForgeListAnswer,
+    ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The Gitea backend: no state, everything it needs is in the [`Cx`].
@@ -232,24 +232,25 @@ impl Gitea {
 
 impl Backend for Gitea {
     fn repos(&self, cx: &Cx, p: &ForgeReposParams, etag: Option<&str>) -> Result<Fetch<ForgeReposAnswer>, ForgeError> {
-        if !cx.account.repos.is_empty() {
-            // the repositories the person follows, one request each; one that is gone is left out
-            let mut repos = Vec::new();
-            for name in cx.account.repos.iter().skip((p.page.saturating_sub(1) as usize) * VIEW_PAGE as usize).take(VIEW_PAGE as usize) {
-                match cx.get(&format!("/repos/{}", cx.account.repo_path(name)), None) {
-                    Ok(reply) => repos.extend(map::repo(&p.account, &reply.json()?).ok()),
-                    Err(ForgeError::NotFound(_)) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            let next_page = (cx.account.repos.len() > p.page as usize * VIEW_PAGE as usize).then_some(p.page + 1);
-            return Ok(Fetch::Fresh { value: ForgeReposAnswer { repos, next_page }, etag: None });
+        if !p.names.is_empty() {
+            return named_repos(&p.names, |name| {
+                let reply = cx.get(&format!("/repos/{}", cx.account.repo_path(name)), None)?;
+                map::repo(&p.account, &reply.json()?).map_err(ForgeError::Parse)
+            });
         }
-        let reply = cx.get(&format!("/user/repos?limit={VIEW_PAGE}&page={}", p.page), etag)?;
+        // Forgejo sorts by owner and name (FRG-291); one that is too old to know the word refuses it, and is asked by name alone. Gitea takes no order and sorts by name.
+        let list = |order: &str, etag| cx.get(&format!("/user/repos?limit={VIEW_PAGE}&page={}{order}", p.page), etag);
+        let reply = match cx.account.kind {
+            ForgeKind::Forgejo => match list("&order_by=alphabetically", etag) {
+                Err(ForgeError::Status { code: 422, .. }) => list("&order_by=name", etag),
+                other => other,
+            },
+            _ => list("", etag),
+        }?;
         fetched(&reply, || {
             let list = array(&reply)?;
             let repos = list.iter().filter_map(|v| map::repo(&p.account, v).ok()).collect();
-            Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, VIEW_PAGE, list.len()) })
+            Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, VIEW_PAGE, list.len()), missing: Vec::new() })
         })
     }
 
@@ -327,7 +328,7 @@ impl Backend for Gitea {
             Err(ForgeError::NotFound(_)) if !run.sha.is_empty() => {
                 let asked = ForgeStatusesParams { account: p.account.clone(), repo: p.repo.clone(), sha: run.sha.clone() };
                 if let Ok(Fetch::Fresh { value, .. }) = self.statuses(cx, &asked, None) {
-                    run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { name: s.context, ci: s.ci, url: s.url }).collect();
+                    run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { id: String::new(), name: s.context, ci: s.ci, url: s.url }).collect();
                 }
             }
             Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
@@ -368,6 +369,11 @@ impl Backend for Gitea {
 
     fn act_lookup(&self, cx: &Cx, action: &ForgeAction, since_ms: u64) -> Result<Option<ForgeActResult>, ForgeError> {
         lookup::lookup(cx, write::Dialect::Gitea, action, since_ms)
+    }
+
+    fn job_log(&self, cx: &Cx, p: &ForgeJobLogParams) -> Result<ForgeJobLogAnswer, ForgeError> {
+        let job = crate::job_log::job_number(&p.job)?;
+        crate::job_log::fetch(cx, &format!("/repos/{}/actions/jobs/{job}/logs", cx.account.repo_path(&p.repo)))
     }
 
     fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {

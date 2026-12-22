@@ -19,7 +19,7 @@ fn data_image(src: &str) -> Option<Image> {
 /// linked as embeds; every other picture stays a link. `now` is the time, seconds since 1970 (the media folder's
 /// month). It is called on the window's thread: it looks for no copy of a picture in the vault, because that would read files
 /// (IMP-101); the pictures are written as the person's own files.
-pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Cannot> {
+pub fn paste_markdown(tree: Option<&crate::git::TreeGuard>, html: &str, root: &Path, now: i64) -> Result<String, Cannot> {
     // the pictures first: which addresses of the page are data pictures
     let mut found: Vec<Image> = Vec::new();
     to_markdown(html, &mut |src, _alt, _title, _size| {
@@ -33,7 +33,7 @@ pub fn paste_markdown(html: &str, root: &Path, now: i64) -> Result<String, Canno
     let date = crate::time::civil_from_days(crate::time::utc_to_local(now).0);
     let media_dir = crate::media::MediaFolder::load(root).rel_dir(date);
     // on the window's thread: no file of the vault is read to look for a copy of a picture (IMP-101, CLIP-056), so a pasted picture is its own file
-    let (body, _images) = render_body(root, &clip, &media_dir, &crate::media::dedup::Reuse::Never)?;
+    let (body, _images) = render_body(tree, root, &clip, &media_dir, &crate::media::dedup::Reuse::Never)?;
     // a NUL of the page becomes U+FFFD: the paste is a note's text (#1487)
     Ok(crate::remote_text::replace_nul(body.trim()).into_owned())
 }

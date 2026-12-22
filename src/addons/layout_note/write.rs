@@ -126,7 +126,8 @@ fn refuse_failed(ctx: &Ctx, root: &Path, found: &Located) -> Result<(), String> 
 /// Copy the note `note` whole, as it is now (`old`), beside it as `Name (conflict …).md` (OWN-019), the name of a conflict copy of the sync, so that everything that skips conflict
 /// copies skips this one. A copy of the same bytes that is there already (a write that crashed after the copy) is the copy: no second one is made (OWN-018). The caller
 /// holds the vault's lock.
-pub fn keep_copy(root: &Path, note: &Path, old: &str) -> Result<(), String> {
+pub fn keep_copy(tree: &TreeGuard, root: &Path, note: &Path, old: &str) -> Result<(), String> {
+    tree.covers(root).map_err(|e| e.to_string())?;
     let name = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let same = |dir: &Path| {
         std::fs::read_dir(dir).into_iter().flatten().flatten().any(|f| {
@@ -240,9 +241,9 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
 /// **only if it still holds `read`** (`vault::replace_file_bytes`, #1432). The comparison is with the bytes that were read, never with the text encoded again: the text has
 /// no mark, so its bytes would never match a marked file. False: another program saved it since, its version stays and nothing was written (the caller reads it
 /// again). A note that was deleted meanwhile is an error and is not made again: nothing is written, and the next run decides as it does for any note it does not find.
-fn replace_note(root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<crate::vault::NoteForm>) -> Result<bool, String> {
+fn replace_note(tree: &TreeGuard, root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<crate::vault::NoteForm>) -> Result<bool, String> {
     let bytes = crate::vault::encode_note(text, form).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
-    match crate::vault::replace_file_bytes(root, rel, read, &bytes) {
+    match crate::vault::replace_file_bytes(tree, root, rel, read, &bytes) {
         Ok(crate::vault::BytesWrite::Written) => Ok(true),
         Ok(crate::vault::BytesWrite::Changed { .. }) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{} was deleted while it was written: nothing was written", rel.display())),
@@ -266,7 +267,7 @@ fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: 
         return Ok(Attempt::Done(Written { path, change: if p.plan.foreign { Change::Foreign } else { Change::Frozen }, conflicts: 0, files_skipped: 0, text: None }));
     }
     let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, item: &job.item, max_bytes: ctx.max_file_bytes };
-    let done = match files::place(&target, proposal, &p.plan.fetch, got, reuse)? {
+    let done = match files::place(tree, &target, proposal, &p.plan.fetch, got, reuse)? {
         Placed::Done(d) => d,
         Placed::Missing => return Ok(Attempt::Again),
     };
@@ -288,7 +289,7 @@ fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: 
         on_disk = Some((now.bytes, now.form));
         // a part of unknown state is replaced: the note is copied whole first, in its own write (OWN-017, OWN-018)
         if merged.copy {
-            keep_copy(root, &p.place_abs, old)?;
+            keep_copy(tree, root, &p.place_abs, old)?;
             conflicts = 1;
         }
         conflicts += merged.blocks;
@@ -299,7 +300,7 @@ fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: 
     let mut text = merged.text;
     let change = if let Some((read, form)) = &on_disk {
         // only if the note still holds the bytes that were merged: a save in the moment since the comparison above is not replaced (#1432)
-        if !replace_note(root, &place_rel, read, &text, *form)? {
+        if !replace_note(tree, root, &place_rel, read, &text, *form)? {
             return Ok(Attempt::Again);
         }
         Change::Changed

@@ -98,9 +98,11 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
     let head = rev(git, vault, "HEAD")?;
     let at_ours = head.as_deref() == Some(note.ours.as_str());
     if going.as_deref() == Some(note.theirs.as_str()) && at_ours {
-        let _tree = tree.hold();
+        let held_tree = tree.hold();
         // 1. everything the person may have written is on disk as a copy, and checked, before anything is undone
         let saved = incoming::save_edits(git, vault, &opts.stamp, &[note.theirs.as_str()], Some((note.ours.as_str(), note.theirs.as_str())))?;
+        // (and what only the staging area holds as a commit, SYNC-153)
+        crate::git::staged::keep(&held_tree, git, vault, &[])?;
         // 2. then the tree goes back to the local commit
         let undo = git.run(vault, args!["reset", "--hard", "--quiet", note.ours])?;
         if !undo.ok || merge_head.exists() {
@@ -113,8 +115,8 @@ pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) 
         return Ok(saved);
     }
     if going.is_none() && at_ours {
-        let _tree = tree.hold();
-        let saved = incoming::restore_marker_files(git, vault, &opts.stamp)?;
+        let held = tree.hold();
+        let saved = incoming::restore_marker_files(&held, git, vault, &opts.stamp)?;
         incoming::restore_kept(vault, &kept)?;
         // SYNC-143: the merge never started (or stopped before it touched anything): the file that was removed for it is written again
         same_name::write_missing(git, vault, &released)?;

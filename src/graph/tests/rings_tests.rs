@@ -436,7 +436,7 @@ fn link_031_a_save_that_changes_only_modified_moves_nothing_the_graph_depends_on
     let typed = old.replace("A line of prose.", "A line of prosex.");
     v.set_note_text(rel, &typed);
     let epoch = v.index_epoch();
-    let saved = v.save_checked(rel, &typed, crate::vault::Stamp::of(old)).unwrap();
+    let saved = v.save_checked(crate::git::TreeGuard::shared_test(), rel, &typed, crate::vault::Stamp::of(old)).unwrap();
     assert!(matches!(saved, crate::vault::Saved::Written(_)));
     let disk = std::fs::read_to_string(dir.join("T.md")).unwrap();
     assert!(!disk.contains("modified: 2020-01-01"), "the save stamped the body change:\n{disk}");

@@ -1,7 +1,7 @@
 //! The visible rows of a tree, and the keyboard moves on them (EXT-122). Both are plain functions of the tree and of which branches are
 //! open, so a test needs no window.
 
-use super::model::{Child, Tree};
+use super::{Child, Shape};
 
 /// One visible row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,17 +13,17 @@ pub struct Vis {
 }
 
 /// The rows in view, top to bottom: every account, and below an open branch its children. `open` says whether a branch (by its place in
-/// [`Tree::branches`]) is open.
-pub fn flatten(tree: &Tree, open: &dyn Fn(usize) -> bool) -> Vec<Vis> {
+/// [`Shape::branches`]) is open.
+pub fn flatten<T: Shape>(tree: &T, open: &dyn Fn(usize) -> bool) -> Vec<Vis> {
     let mut rows = Vec::new();
     // (child, depth, row of its parent), in reverse so that popping gives the first child first
-    let mut stack: Vec<(Child, u16, Option<usize>)> = tree.roots.iter().rev().map(|&b| (Child::Branch(b), 0, None)).collect();
+    let mut stack: Vec<(Child, u16, Option<usize>)> = tree.roots().iter().rev().map(|&b| (Child::Branch(b), 0, None)).collect();
     while let Some((node, depth, parent)) = stack.pop() {
         let row = rows.len();
         rows.push(Vis { node, depth, parent });
         if let Child::Branch(b) = node {
             if open(b) {
-                stack.extend(tree.branches[b].children.iter().rev().map(|&c| (c, depth + 1, Some(row))));
+                stack.extend(T::children(&tree.branches()[b]).iter().rev().map(|&c| (c, depth + 1, Some(row))));
             }
         }
     }
@@ -91,6 +91,7 @@ mod tests {
     use super::*;
     use crate::addon_ui::tree::folds::Folds;
     use crate::addon_ui::tree::item::StateType;
+    use crate::addon_ui::tree::model::Tree;
     use crate::addon_ui::tree::model::{build, tests::item};
 
     /// A has G with 2026 (Nov: a, b) and 2025 (May: c); and B with one item.

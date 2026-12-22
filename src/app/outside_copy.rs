@@ -110,7 +110,7 @@ impl ShaleApp {
     /// Point the links of the note `rel` at the copies, without an editor: the open buffer is changed and saved
     /// like a ticked task (EDIT-007).
     fn relink_note(&mut self, rel: &Path, done: &[(String, PathBuf)]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(doc) = self.notes.get_mut(rel) else { return };
         let Some(r) = copy_in::relink(&doc.text, done) else { return };
         doc.text = (r.text).into();
@@ -120,15 +120,15 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(rel, &text);
         }
-        self.save_note(rel);
+        self.save_note(&tree, rel);
     }
 
     /// Point the pictures of the drawing `rel` at the copies and save it: one save, so one step of
     /// its history (MEDIA-031).
     fn relink_drawing(&mut self, rel: &Path, done: &[(String, PathBuf)]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         if self.drawings.get_mut(rel).is_some_and(|d| d.relink_pictures(done)) {
-            self.save_drawing(rel);
+            self.save_drawing(&tree, rel);
         }
     }
 }

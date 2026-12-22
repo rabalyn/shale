@@ -7,6 +7,7 @@ use crate::forge::follow::Followed;
 use crate::forge::view::{self, Ask};
 use crate::forge::{fake, AccountEntry, AddonNote, ForgeRef, ItemKind, Kind, ADDON};
 use crate::i18n::tr_args;
+use crate::keys::Scope;
 use crate::settings_file::has_addon_account;
 use eframe::egui::{Context, Ui};
 use std::time::Duration;
@@ -63,22 +64,51 @@ fn indexed(index: &crate::extension::services::index::Index, f: &Followed) -> Op
 }
 
 impl ShaleApp {
+    /// The star key of the forge tree, while the tree has the keyboard (FRG-297).
+    fn forge_tree_keys(&mut self, ui: &Ui) {
+        if self.shortcuts_blocked() {
+            return;
+        }
+        if ui.memory(|m| m.has_focus(crate::forge::nav::tree_id())) {
+            if ui.input_mut(|i| self.keymap.poll(i, Scope::FORGE_TREE)) == Some(crate::keys::Action::FORGE_STAR) {
+                self.forge.nav.star_key = true;
+            }
+        } else {
+            self.keymap.cancel(Scope::FORGE_TREE);
+        }
+    }
+
     /// The forge tab on screen: `r` is the list its view says.
     pub fn forge_view(&mut self, ui: &mut Ui, r: Option<ForgeRef>) {
+        self.forge_tree_keys(ui);
         let font = self.fonts.area(crate::fonts::Area::Social);
-        let asks = crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.forge, r.as_ref()));
+        let width = self.cfg.widths.addon_tree_width;
+        let mut env = view::Env { vault: self.vault.as_ref().map(|v| v.root.as_path()), folds: &mut self.vdata.state.tree_folds, width: &mut self.cfg.widths.addon_tree_width };
+        let asks = crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.forge, r.as_ref(), &mut env));
+        if width != self.cfg.widths.addon_tree_width {
+            self.save_config();
+        }
         for a in asks {
             self.forge_ask(a);
         }
     }
 
-    /// Do what the forge view or the sidebar's Forges section asked for.
+    /// Do what the forge view asked for.
     pub fn forge_ask(&mut self, a: Ask) {
         match a {
             Ask::Open { r, new_tab } => self.open_forge(r, new_tab),
             Ask::OpenUrl(url) => crate::ui_text::open_web(&url),
             Ask::OpenAddon(id) => self.open_addon_page(&id, None),
             Ask::OpenNote(rel) => self.actions.push(crate::app::Action::Open { rel, new_tab: false }),
+            Ask::Search(words) => {
+                let mut picker = crate::picker::Picker::new(crate::picker::Source::Everything);
+                // (the prefix of the forges, `g:` FRG-202)
+                picker.query = format!("g:{words}");
+                self.open_modal(crate::app::Modal::Picker(picker));
+            }
+            Ask::Favourite { account, repo, on } => {
+                self.set_forge_favourite(&account, &repo, on);
+            }
         }
     }
 
@@ -108,8 +138,7 @@ impl ShaleApp {
             // the helper learns an account's settings from its record, never the token (FRG-114): the same record the other add-ons get
             // read once for each state of the installed set: `Cached` keeps a manifest, a missing one too (EXT-155)
             let manifest = self.addons_app.manifest(ADDON);
-            let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
-            crate::extension::forge::set_records(records);
+            self.forge_records();
             self.forge.sync_accounts(&entries);
             // (an account that the settings have again keeps its unsent texts, FRG-010)
             let cfg = &self.cfg;
@@ -122,11 +151,6 @@ impl ShaleApp {
                 crate::extension::forge::allow_accounts(&ids);
                 if !self.forge.has_source() {
                     self.forge.set_source(crate::extension::forge::start(self.forge.waker()));
-                }
-                // the first account brings the Forges icon to the ribbon, once (a person who takes it off does not get it back)
-                if !std::mem::replace(&mut self.forge.accounts_seen, true) && self.side.layout.restore(crate::sidebar::Item::FORGE) {
-                    self.side.layout.store(&mut self.cfg);
-                    self.save_config();
                 }
             }
         }
@@ -143,6 +167,13 @@ impl ShaleApp {
         for m in std::mem::take(&mut self.forge.messages) {
             self.toast(m);
         }
+    }
+
+    /// The accounts' records that the source tells the add-on (FRG-114): the settings' as they are now.
+    pub(crate) fn forge_records(&mut self) {
+        let manifest = self.addons_app.manifest(ADDON);
+        let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
+        crate::extension::forge::set_records(records);
     }
 
     /// Every frame: the snapshot of the index follows the accounts and the add-on being on, the sources that read it (`g:`, `[[g `, the chips of notes) are there while it is,

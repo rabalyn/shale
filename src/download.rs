@@ -90,7 +90,7 @@ fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: In
             let (code, location) = line.split_once(' ').unwrap_or((line, ""));
             let status: u16 = code.trim().parse().unwrap_or(0);
             let location = Some(location.trim().to_string()).filter(|l| !l.is_empty());
-            let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() };
+            let answer = BytesResponse { status, body: Vec::new(), url: hop.url.to_string(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new(), tail_of: None };
             Ok((answer, location))
         }
         // a failed certificate check on a system with no certificate store of the known places says where Shale looked (SEC-101)

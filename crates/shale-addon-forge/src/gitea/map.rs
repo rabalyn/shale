@@ -115,7 +115,7 @@ pub fn run(v: &Value) -> Result<ForgeRun, String> {
 /// address ([`status_url`]).
 pub fn job(origin: &str, v: &Value) -> Option<ForgeJob> {
     let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
-    (!name.is_empty()).then(|| ForgeJob { name, ci: ci_of_status(text(v, "status"), text(v, "conclusion")), url: status_url(origin, text(v, "html_url")) })
+    (!name.is_empty()).then(|| ForgeJob { id: crate::parse::job_id(v, "id"), name, ci: ci_of_status(text(v, "status"), text(v, "conclusion")), url: status_url(origin, text(v, "html_url")) })
 }
 
 /// The jobs of a run from the answer of the jobs address: Gitea 1.27 holds them in `jobs`, Forgejo 17 answers an array. Only the latest attempt of a job counts.

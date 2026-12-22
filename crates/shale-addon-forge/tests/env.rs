@@ -230,12 +230,12 @@ fn ids(items: &[ForgeItem]) -> BTreeSet<String> {
 
 // ---- the read cases ----
 
-/// FRG-221: the repositories of the account (every page), a followed repository that is gone is left out, and the account checks.
+/// FRG-221: the repositories of the account (every page), a favourite asked by name, one that is gone said to be missing, and the account checks.
 fn case_repos(f: &Forge) {
     let r = rig(f, false, false, &[], Duration::ZERO);
     let (mut names, mut page) = (Vec::new(), 1);
     loop {
-        let answer = r.engine.repos(&r.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page }).unwrap_or_else(|e| panic!("{}: repos: {e}", f.name));
+        let answer = r.engine.repos(&r.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page, names: Vec::new() }).unwrap_or_else(|e| panic!("{}: repos: {e}", f.name));
         for repo in &answer.repos {
             repo.check().unwrap_or_else(|e| panic!("{}: {} does not pass the protocol's check: {e}", f.name, repo.full_name));
             names.push((repo.full_name.clone(), repo.private, repo.default_branch.clone()));
@@ -251,12 +251,14 @@ fn case_repos(f: &Forge) {
     }
     assert!(!names.iter().any(|(n, _, _)| n == RENAMED_OLD), "{}: the old name of the renamed repository is no repository", f.name);
     r.finish();
-    // the repositories the person follows are asked one by one; one that is gone is left out
-    let followed = rig(f, false, false, &[LAB, "shale/is-not-there"], Duration::ZERO);
-    let answer = followed.engine.repos(&followed.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap_or_else(|e| panic!("{}: followed repos: {e}", f.name));
+    // the favourites do not limit the list, and are asked by name one by one; one that is gone is said to be missing (FRG-291, FRG-292)
+    let favourite = rig(f, false, false, &[LAB], Duration::ZERO);
+    let names = vec![LAB.to_string(), "shale/is-not-there".to_string()];
+    let answer = favourite.engine.repos(&favourite.dyn_net, ForgeReposParams { account: ACCOUNT.into(), page: 1, names }).unwrap_or_else(|e| panic!("{}: favourites: {e}", f.name));
     assert_eq!(answer.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [LAB], "{}: only the repository that exists", f.name);
-    assert_eq!(followed.net.count(), 2, "{}: one request for each followed repository", f.name);
-    followed.finish();
+    assert_eq!(answer.missing.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["shale/is-not-there"], "{}: the other is said to be missing", f.name);
+    assert_eq!(favourite.net.count(), 2, "{}: one request for each repository asked by name", f.name);
+    favourite.finish();
 }
 
 /// FRG-221: the account is checked: who the token belongs to.
@@ -435,7 +437,7 @@ fn case_statuses(f: &Forge) {
 /// The sha a branch is at, asked of the forge itself (past the helper): the commit the seed pushed.
 fn branch_sha(r: &Rig, f: &Forge, repo: &str, branch: &str) -> String {
     let url = if r.gitlab() { format!("{}/api/v4/projects/{}/repository/branches/{branch}", f.url, repo.replace('/', "%2F")) } else { format!("{}/api/v1/repos/{repo}/branches/{branch}", f.url) };
-    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
     let answer = r.dyn_net.http(&request).unwrap_or_else(|e| panic!("{}: the branch {branch}: {e:?}", f.name));
     let body = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, answer.body_base64.as_bytes()).expect("a base64 body");
     let json: Value = serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{}: the branch {branch} is no JSON: {e}", f.name));
@@ -933,7 +935,7 @@ fn serve(answers: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
 }
 
 fn request(account: &str, method: &str, url: &str, follow: bool, body: Option<&str>) -> HttpRequest {
-    HttpRequest { account: account.into(), method: method.into(), url: url.into(), headers: vec![], body: body.map(str::to_string), follow, to_blob: false, from_input: None, from_output: None }
+    HttpRequest { account: account.into(), method: method.into(), url: url.into(), headers: vec![], body: body.map(str::to_string), follow, to_blob: false, from_input: None, from_output: None, tail_bytes: None }
 }
 
 const MOVED: &str = "HTTP/1.1 301 Moved Permanently\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

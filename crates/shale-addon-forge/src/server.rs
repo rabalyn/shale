@@ -24,9 +24,9 @@ use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunParams, ForgeRunsParams,
-    ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_SEARCH,
-    FORGE_STATUSES, FORGE_VIEW,
+    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeJobLogParams, ForgeListParams, ForgeReposParams, ForgeRunParams,
+    ForgeRunsParams, ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_JOB_LOG, FORGE_LIST, FORGE_REPOS, FORGE_RUN,
+    FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -34,7 +34,7 @@ use std::sync::Arc;
 /// Our `ssp/hello`: protocol 1.0 to 1.3 and the features the add-on needs of the host: the stored credential, the account's record, the forge itself, the layout notes of Follow and the counts of a sync (EXT-004).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::SYNC_CONFIRM])
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE, feature::HTTP_READ, feature::HTTP_TAIL, feature::VAULT_LAYOUT, feature::SYNC_CONFIRM])
 }
 
 /// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
@@ -151,6 +151,7 @@ impl ForgeService {
             FORGE_VIEW => self.view(params),
             FORGE_ACT => self.act(net, params),
             FORGE_ACT_LOOKUP => typed(params, |p: ForgeActLookupParams| e.act_lookup(net, &p.account, &p.action, &p.since)),
+            FORGE_JOB_LOG => typed(params, |p: ForgeJobLogParams| e.job_log(net, &p)),
             methods::SYNC => self.sync(net, params, &|_| false),
             _ => return Handled::Unknown,
         })

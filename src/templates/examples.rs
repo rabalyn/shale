@@ -10,6 +10,7 @@
 use super::escape::yaml_double;
 use super::model::NOTES_DIR;
 use super::rules;
+use crate::git::{TreeGuard, TreeLock};
 use crate::i18n::tr;
 use crate::vault_state::{self, AddressBook, BookKind, FolderRule, VaultData, VaultSettings};
 use std::io;
@@ -251,7 +252,8 @@ pub struct Added {
 
 /// Write the example files below `templates/notes/` of the vault at `root`; a file that exists is skipped and never changed (TPL-073).
 /// Returns (written, skipped).
-pub fn write_files(root: &Path) -> io::Result<(usize, usize)> {
+pub fn write_files(tree: &TreeGuard, root: &Path) -> io::Result<(usize, usize)> {
+    tree.covers(root)?;
     let (mut written, mut skipped) = (0, 0);
     for f in files() {
         let path = under(root, &format!("{NOTES_DIR}/{}.md", f.id));
@@ -269,8 +271,8 @@ pub fn write_files(root: &Path) -> io::Result<(usize, usize)> {
 
 /// "Add the example templates" in a vault that is there (TPL-073): the files, and with `with_rules` and `with_book` the rules and the
 /// book, in `settings` (the caller saves them). Nothing is overwritten and no existing rule or book is changed.
-pub fn add_to_vault(root: &Path, settings: &mut VaultSettings, with_rules: bool, with_book: bool) -> io::Result<Added> {
-    let (files, skipped) = write_files(root)?;
+pub fn add_to_vault(tree: &TreeGuard, root: &Path, settings: &mut VaultSettings, with_rules: bool, with_book: bool) -> io::Result<Added> {
+    let (files, skipped) = write_files(tree, root)?;
     let mut added = Added { files, skipped, ..Added::default() };
     if with_rules || with_book {
         for f in folders().iter().filter(|f| !f.starts_with(NOTES_DIR)) {
@@ -292,9 +294,12 @@ pub fn create(root: &Path) -> io::Result<()> {
     for f in folders() {
         std::fs::create_dir_all(under(root, &f))?;
     }
-    write_files(root)?;
+    // held until the settings are written too
+    let lock = TreeLock::for_vault(root);
+    let tree = lock.try_hold().ok_or_else(|| io::Error::other(tr("templates-tree-busy")))?;
+    write_files(&tree, root)?;
     let path = VaultData::settings_path(root);
-    let loaded = vault_state::load::<VaultSettings>(&path);
+    let loaded = vault_state::load_held::<VaultSettings>(&tree, &path);
     let mut settings = loaded.value;
     if settings.address_books.is_empty() {
         settings.address_books.push(address_book());
