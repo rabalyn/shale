@@ -298,3 +298,22 @@ fn txt_008_select_all_takes_every_text_of_the_open_item_also_a_commits_message()
         assert!(missing.is_empty(), "{kind:?}: painted but not copied: {missing:?}\n{copied:?}");
     }
 }
+
+// spec: TXT-012
+#[test]
+fn txt_012_the_tab_key_does_not_stop_at_the_texts_of_the_forge_detail() {
+    for (kind, id) in [(ItemKind::Issue, "1"), (ItemKind::Pull, "103")] {
+        let mut h = open(kind, id);
+        let ctx = h.ctx.clone();
+        let stops = crate::text_select::ui_tests::tab_stops(&ctx, |events| {
+            h.frame(events);
+        });
+        let pane = h.rect("forge:detail-content").expect("the pane");
+        for shown in ["opened by", "updated"] {
+            let text = h.painted.iter().find(|(t, r)| t.contains(shown) && pane.contains(r.center())).unwrap_or_else(|| panic!("`{shown}`: {:?}", h.text)).1;
+            assert!(!stops.iter().any(|r| r.rect.contains(text.center())), "{kind:?}: the Tab key stops at the text `{shown}`");
+        }
+        let open_button = h.rect("forge:open-browser").expect("the button");
+        assert!(stops.iter().any(|r| r.rect.intersects(open_button)), "{kind:?}: the buttons are stops");
+    }
+}

@@ -201,12 +201,13 @@ pub(crate) fn inside_region(ctx: &egui::Context) -> bool {
 }
 
 /// What a selectable text senses besides what it senses anyway: a drag, except on a touch screen, where a drag
-/// scrolls.
+/// scrolls. The drag makes it no stop of the Tab key (TXT-012).
 pub(crate) fn sense(ui: &Ui, sense: Sense) -> Sense {
     if ui.input(|i| i.has_touch_screen()) {
         sense
     } else {
-        sense | Sense::drag()
+        // (`Sense::drag()` is focusable too; a text that is only selected by dragging is not a control)
+        sense | (Sense::drag() - Sense::FOCUSABLE)
     }
 }
 
