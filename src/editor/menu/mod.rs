@@ -197,9 +197,13 @@ fn apply_lf(entry: Entry, text: &str, sel: Range<usize>) -> Option<Out> {
             }
             // `![[picture|]]`, in front of the width when the embed has one
             let written = &text[picture.range.clone()];
-            let bar = picture.range.start + written.find('|').unwrap_or(written.len() - 2);
-            let cursor = bar + 1;
-            (format!("{}|{}", &text[..bar], &text[bar..]), cursor..cursor)
+            let found = written.find('|');
+            // in front of an escaped bar, and escaped like it or like the table row (LINK-085)
+            let escaped = found.is_some_and(|p| written[..p].ends_with('\\'));
+            let at_bar = picture.range.start + found.map_or(written.len() - 2, |p| p - usize::from(escaped));
+            let bar = if escaped { "\\|" } else { markdown::bar_at(text, picture.range.start) };
+            let cursor = at_bar + bar.len();
+            (format!("{}{bar}{}", &text[..at_bar], &text[at_bar..]), cursor..cursor)
         }
         Entry::MakeCarousel => {
             let picture = picture_at(text, at)?;
