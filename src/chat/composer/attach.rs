@@ -343,9 +343,12 @@ fn below(path: &str, dir: &str) -> bool {
 /// here, on the worker thread, and the names and street addresses in it are findings too, as in publishing and the push of git
 /// sync (SITE-100). A list that was cut at its limit is a finding of its own, for every file, so the check step is needed.
 pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, contacts: KnownSource, cap: u64, cancel: &AtomicBool) -> Result<Prepared, String> {
-    let (abs, on_disk) = checked_path(root, Path::new(&c.rel))?;
-    // read with a cap, while reading: the server's limit (`cap`), and for a note the 4 MB of the check
-    let bytes = match read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap }) {
+    // read with a cap, while reading: the server's limit (`cap`), and for a note the 4 MB of the check; as one state of the vault (DATA-041)
+    let (on_disk, read) = crate::one_state::read::<_, String>(root, crate::one_state::Side::Window, &|| cancel.load(Ordering::SeqCst), &|| {}, || {
+        let (abs, on_disk) = checked_path(root, Path::new(&c.rel))?;
+        Ok((on_disk, read_within(&abs, if c.note { cap.min(NOTE_CAP) } else { cap })))
+    })?;
+    let bytes = match read {
         Ok(b) => b,
         Err(CapError::Over) if c.note => return Err("This note is too large to be checked for personal data, so it is not sent.".into()),
         Err(CapError::Over) => return Err(too_big_words(on_disk, cap)),
@@ -399,11 +402,17 @@ pub enum ReadError {
     /// the file is not the one that was confirmed: its size or its bytes changed since
     Changed,
     Failed(String),
+    /// the files of the vault did not come to one state (a sync, a restore, a move, an unfinished pull): ask again later
+    Busy(String),
 }
 
 /// Read the file **now** and give its bytes only if they are those that were confirmed (CHAT-524): the size is looked at
-/// before the bytes are read, and the hash after.
+/// before the bytes are read, and the hash after. The bytes are of one state of the vault (DATA-041).
 pub fn read_confirmed(root: &Path, c: &Candidate, confirmed: &Prepared, cap: u64, cancel: &AtomicBool) -> Result<Vec<u8>, ReadError> {
+    crate::one_state::read::<_, String>(root, crate::one_state::Side::Window, &|| cancel.load(Ordering::SeqCst), &|| {}, || Ok(read_once(root, c, confirmed, cap, cancel))).map_err(ReadError::Busy)?
+}
+
+fn read_once(root: &Path, c: &Candidate, confirmed: &Prepared, cap: u64, cancel: &AtomicBool) -> Result<Vec<u8>, ReadError> {
     let (abs, size) = checked_path(root, Path::new(&c.rel)).map_err(ReadError::Failed)?;
     if size != confirmed.size {
         return Err(ReadError::Changed);
@@ -1072,5 +1081,22 @@ mod tests {
         composer.draft(&chat).text = "see %%[[A.txt]]%% and <!-- ![[A.txt]] -->".into();
         composer.refresh_links(&|t| resolve(&vault, t));
         assert!(composer.links(&chat).is_empty() && composer.candidates(&chat).is_empty());
+    }
+
+    // spec: DATA-041
+    // Read without `one_state::read` in `prepare` or in `read_confirmed` and the held file is read.
+    #[test]
+    fn data_041_a_file_of_a_chat_is_not_read_while_the_files_of_the_vault_are_being_changed() {
+        let (dir, _v) = vault_with("data041-chat", &[("a/Doc.txt", b"whole")]);
+        let no = AtomicBool::new(false);
+        let c = cand(dir.path(), "a/Doc.txt");
+        let seen = prepare(dir.path(), &c, &env(), KnownSource::empty(), FALLBACK_CAP, &no).unwrap();
+        let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(dir.path()));
+        tree.set_reader_wait(std::time::Duration::from_millis(20));
+        let held = tree.try_hold().expect("free");
+        assert_eq!(prepare(dir.path(), &c, &env(), KnownSource::empty(), FALLBACK_CAP, &no), Err(crate::one_state::busy_words()));
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no), Err(ReadError::Busy(crate::one_state::busy_words())));
+        drop(held);
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), b"whole");
     }
 }

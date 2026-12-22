@@ -6256,3 +6256,41 @@ fn txt_011_select_all_of_the_open_message_takes_its_headers_and_whole_body_also_
     }
     assert!(!copied.contains("Lunch plans"), "nothing of the list beside it: {copied:?}");
 }
+
+// spec: DATA-041
+// Read with `read_for_attachment` in `MailView::read_to_attach` (without `one_state::at_once`) and the held file is attached; drop the `unsaved` check and the old text of
+// the unsaved note is attached; drop `save_before_send` in `attach_vault_files` and the menu refuses instead of attaching the typed text.
+#[test]
+fn data_041_a_vault_file_is_attached_whole_or_not_at_all_and_typed_text_is_saved_first() {
+    let (mut w, _smtp) = compose_world("attach-one-state", 0);
+    std::fs::write(w.dir.join("Plan.md"), "saved\n").unwrap();
+    std::fs::write(w.dir.join("data.bin"), [1u8, 2, 3]).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.settle();
+    // a sync, a restore or a move has the files: nothing is read, and the mail stays as it is
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&w.dir));
+    let held = tree.try_hold().expect("free");
+    assert!(!w.app.mail.attach_from_vault("data.bin"));
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert_eq!(c.error, Some(crate::one_state::busy_words()));
+    assert!(c.draft.attachments.is_empty());
+    drop(held);
+    assert!(w.app.mail.attach_from_vault("data.bin"));
+    // typed text that is only in memory: the view refuses, the menu of the file list saves it first
+    let note = PathBuf::from("Plan.md");
+    w.app.open(&note, false);
+    let doc = w.app.notes.get_mut(&note).unwrap();
+    doc.text.push_str("typed\n");
+    doc.dirty = true;
+    doc.last_edit = crate::scheduler::now();
+    w.app.mail.vault.as_mut().expect("the mail view knows the vault").unsaved = vec![note.clone()];
+    assert!(!w.app.mail.attach_from_vault("Plan.md"));
+    assert_eq!(w.app.mail.compose.as_ref().unwrap().draft.attachments.len(), 1);
+    w.app.attach_vault_files(std::slice::from_ref(&note));
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert_eq!(c.draft.attachments.len(), 2, "{:?}", c.error);
+    assert!(String::from_utf8_lossy(&c.draft.attachments[1].data).contains("typed"));
+    assert!(std::fs::read_to_string(w.dir.join(&note)).unwrap().contains("typed"));
+}

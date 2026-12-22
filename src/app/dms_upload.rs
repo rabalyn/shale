@@ -98,9 +98,14 @@ impl ShaleApp {
             self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so nothing is sent");
             return;
         };
+        // text of the file that is only in memory is saved first, else nothing is sent (DATA-039)
+        if let Err(why) = self.save_before_send(std::slice::from_ref(&request.rel)) {
+            self.toast(format!("Paperless: {why}"));
+            return;
+        }
         let title = meta.title.clone().unwrap_or_else(|| upload_ui::default_title(&request.rel));
         let c = ctx.clone();
-        match upload_ui::start(&self.busy, &base, token, request.abs.clone(), meta.clone(), move || c.request_repaint()) {
+        match upload_ui::start(&self.busy, &base, token, root.clone(), request.abs.clone(), meta.clone(), move || c.request_repaint()) {
             Some(job) => self.dms.uploads.push(Running { request, vault: root, base, title, meta, job }),
             None => self.toast("This file is being uploaded already"),
         }

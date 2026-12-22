@@ -140,8 +140,8 @@ fn failure_words(job: &Value) -> String {
 /// for the account's server (`aud` `did:web:<its host>`, `lxm` `com.atproto.repo.uploadBlob`);
 /// then `getJobStatus`, which needs no token, is asked every `Api::video_poll` until the job is
 /// `JOB_STATE_COMPLETED` with its blob or `JOB_STATE_FAILED` with its error.
-pub fn bluesky_embed(api: &mut Api, video: &DraftVideo) -> Result<Value, ActionError> {
-    let prepared = prepare(&video.path, MAX_VIDEO_BYTES)?;
+pub fn bluesky_embed(api: &mut Api, video: &DraftVideo, vault: Option<&Path>) -> Result<Value, ActionError> {
+    let prepared = super::actions::from_vault(vault, &video.path, || prepare(&video.path, MAX_VIDEO_BYTES))?;
     // the size and the length from ffprobe, when it is there
     let info = (api.probe)(&video.path);
     if let Some(secs) = info.as_ref().and_then(|i| i.duration).filter(|d| *d > BLUESKY_MAX_SECONDS) {

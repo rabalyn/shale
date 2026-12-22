@@ -415,6 +415,7 @@ impl Compose {
             language: self.language.clone(),
             video: self.video.clone(),
             info: info.clone(),
+            vault: None,
             key: String::new(),
         };
         let what = format!("{:?}", (&d.text, &d.cw, d.visibility, d.reply_to.as_ref().map(|p| &p.id), d.quote.as_ref().map(|p| &p.id), &d.pictures, &d.poll, d.schedule, &d.language, &d.video));
@@ -553,7 +554,8 @@ impl SocialState {
         }
         c.stage = Stage::Sending;
         c.error = None;
-        let (draft, feed) = (c.draft(e.account.network, &info), c.feed.clone());
+        let (mut draft, feed) = (c.draft(e.account.network, &info), c.feed.clone());
+        draft.vault = self.vault.clone();
         // the file says "may be out already" before the job starts: a crash before the answer must not lead to a second post without a warning (SOC-085)
         let told = self.keep.save_now(c, std::slice::from_ref(e), crate::scheduler::now());
         self.messages.extend(told);

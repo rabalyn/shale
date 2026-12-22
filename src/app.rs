@@ -3027,6 +3027,23 @@ impl ShaleApp {
         }
     }
 
+    /// Before the vault files `files` are sent somewhere: text of one of them that is only in memory is saved first. `Err`: it could not be saved, in words;
+    /// nothing is sent then (DATA-039, DATA-041). Never waits for the lock of the files.
+    pub(crate) fn save_before_send(&mut self, files: &[PathBuf]) -> Result<(), String> {
+        if !files.iter().any(|f| self.is_dirty_at(f)) {
+            return Ok(());
+        }
+        if self.unsaved_while_busy() {
+            return Err(crate::i18n::tr("flush-busy"));
+        }
+        // a buffer of another file that could not be saved does not hold this send back
+        let _ = self.flush_all();
+        match files.iter().find(|f| self.is_dirty_at(f)) {
+            Some(f) => Err(crate::i18n::tr_args("flush-failed", &[("name", &crate::vault::rel_to_string(f))])),
+            None => Ok(()),
+        }
+    }
+
     /// Unsaved text exists and the lock on the files is taken: a start that would be tried again waits, without blocking the window for the wait limit (DATA-039).
     pub(crate) fn unsaved_while_busy(&self) -> bool {
         !self.dirty_buffers().is_empty() && self.sync.tree.try_hold().is_none()

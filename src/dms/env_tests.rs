@@ -236,7 +236,7 @@ fn dms_049_the_upload_job_sends_the_title_and_the_owner_and_the_users_are_listed
     std::fs::write(&file, unique_pdf("Shale env job")).unwrap();
     let meta = UploadMeta { title: Some("Shale env job".into()), owner: Some(admin), ..UploadMeta::default() };
     let busy = crate::busy::Busy::default();
-    let job = super::upload_ui::start(&busy, &server(), Secret::new(&token()), file, meta, || {}).expect("the task starts");
+    let job = super::upload_ui::start(&busy, &server(), Secret::new(&token()), dir.path().to_path_buf(), file, meta, || {}).expect("the task starts");
     let (uploaded, sha256) = job.recv_timeout(std::time::Duration::from_secs(180)).expect("an answer in time").expect("no panic").expect("the upload works");
     let Uploaded::Done { id } = uploaded else { panic!("{uploaded:?}") };
     let (status, detail) = api_get(&format!("/api/documents/{id}/?fields=title,owner"));
