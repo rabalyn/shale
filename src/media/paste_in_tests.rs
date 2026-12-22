@@ -85,21 +85,23 @@ fn media_033_folders_links_network_paths_and_missing_files_are_refused() {
     let (v, out) = folders("refuse");
     let folder = out.join("folder");
     std::fs::create_dir(&folder).unwrap();
-    let mut refused = vec![folder, out.join("gone.png"), PathBuf::from("relative.png"), PathBuf::from("//server/share/x.png"), PathBuf::from("\\\\?\\GLOBALROOT\\x")];
+    let refused = vec![folder, out.join("gone.png"), PathBuf::from("relative.png"), PathBuf::from("//server/share/x.png"), PathBuf::from("\\\\?\\GLOBALROOT\\x")];
     #[cfg(unix)]
-    {
-        let target = file(&out, "target.txt", b"secret");
-        let link = out.join("link.txt");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        refused.push(link);
-        refused.push(PathBuf::from("/dev/null"));
-    }
+    let refused = [refused, unix_only(&out)].concat();
     for path in refused {
         assert!(refusal(&path).is_some(), "{path:?}");
         let done = copy(&v, vec![path.clone()]);
         assert!(done.put.is_empty() && done.failed.len() == 1, "{path:?}: {done:?}");
     }
     assert!(media_files(&v).is_empty());
+}
+
+/// A symbolic link and a device: refused too.
+#[cfg(unix)]
+fn unix_only(out: &Path) -> Vec<PathBuf> {
+    let link = out.join("link.txt");
+    std::os::unix::fs::symlink(file(out, "target.txt", b"secret"), &link).unwrap();
+    vec![link, PathBuf::from("/dev/null")]
 }
 
 #[test]
