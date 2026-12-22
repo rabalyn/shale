@@ -5,7 +5,6 @@ use super::intake::{self, Choice, Taken};
 use super::outside::Library;
 use crate::busy::Cancel;
 use eframe::egui::ColorImage;
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -122,11 +121,8 @@ fn name_of(path: &Path) -> String {
 
 /// Whether two small files hold the same bytes.
 fn same_small(a: &Path, b: &Path) -> bool {
-    let read = |p: &Path| {
-        let mut out = vec![];
-        std::fs::File::open(p).and_then(|f| f.take(super::dedup::MIN_SIZE).read_to_end(&mut out)).ok().map(|_| out)
-    };
-    matches!((read(a), read(b)), (Some(x), Some(y)) if x == y)
+    let hash = super::dedup::hash_file;
+    matches!((hash(a), hash(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The file of `small` (vault-relative paths below the media folder) that is a copy of `src` by its name and bytes. The index of equal files

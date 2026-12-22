@@ -6283,6 +6283,7 @@ mod tests {
     }
 
     // spec: MEDIA-033
+    // spec: MEDIA-033, EDIT-019
     #[test]
     fn media_033_pasted_files_are_handed_to_the_window_with_the_place_and_go_in_as_one_undo_step() {
         let (v, _d) = vault_for_tests("paste-insert");

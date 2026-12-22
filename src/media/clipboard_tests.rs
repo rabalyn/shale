@@ -128,6 +128,7 @@ fn media_033_a_png_of_the_clipboard_is_decoded_pixel_for_pixel() {
 
 /// The real clipboard of the system: on Windows and macOS in the normal run; on Linux only for `scripts/clipboard-test.sh`, which starts a
 /// private display (DEV-053). One test, so that nothing else of this binary writes the clipboard at the same time.
+// spec: MEDIA-033, DEV-053
 #[test]
 fn media_033_the_real_clipboard_gives_files_and_pictures() {
     if cfg!(target_os = "linux") && std::env::var_os("SHALE_CLIPBOARD_TEST").is_none() {
