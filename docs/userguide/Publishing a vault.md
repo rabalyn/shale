@@ -15,7 +15,7 @@ and files they show.
 # Nothing is published unless you say so
 
 Publishing is **off** for every vault. A vault that has not turned it on, or that has no chosen note, writes a site with one **hello-world page** (it says it was published with Shale and that no notes are chosen yet, with the time, how to publish notes and a link to this note, and nothing of your vault), so you can see that publishing and your server's build work. You turn it on, choose
-the notes and say where to publish in **Settings → Publishing** (below). All of it is the vault's own setting in
+the notes and say where to publish in **Settings → Add-ons → Publishing** (below). All of it is the vault's own setting in
 `<vault>/.shale/settings.json` (it travels with the vault, [[Vault settings]]), in a `publish` section, which you can
 also edit by hand:
 
@@ -77,7 +77,7 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 - Never written: files and folders that start with a dot (`.shale`, `.trash`), conflict copies (`Name (conflict
   2026-11-20 1005).md`), temporary files, and mail originals (`.eml`, `.ics`).
 - A media file outside the vault (`![[@Videos/clip.mp4]]` or a `file://` link, [[Sounds and videos]]) is copied only
-  when **Settings → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
+  when **Settings → Add-ons → Publishing → Include files from outside the vault** is ticked (off by default: copying makes the
   file public) and the file is found on this computer. Otherwise, and when it is not found, the page shows the file's
   name instead and the build has a warning.
 - Only pictures (PNG, JPEG, GIF, WebP, AVIF, BMP, icons and SVG), sounds, videos, PDFs and plain documents (text,
@@ -161,7 +161,7 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
 
 # Publish from Shale
 
-Open **Settings → Publishing**. With the switch off the page shows only the switch. With it on:
+Open **Settings → Add-ons → Publishing**. With the switch off the page shows only the switch. With it on:
 
 ![[settings-publishing.webp]]
 
@@ -227,7 +227,7 @@ answer is `--take-over`.
 **An address that this computer has not confirmed.** The address and branch are part of the vault's settings, which
 travel with the vault, so the first time this computer publishes to an address, Shale asks "Publish to this address?"
 and sends nothing until you say so; it does not look at the address by itself before that. Typing the address in
-Settings → Publishing counts as your answer. On the command line `shale publish site` stops and says to repeat it with
+Settings → Add-ons → Publishing counts as your answer. On the command line `shale publish site` stops and says to repeat it with
 `--confirm-target`. A vault that you copied or that came from someone else therefore never publishes unseen.
 
 **Pictures, sound and video.** The audio and video files go to the server's **Git LFS** store, the way git sync does it
@@ -283,7 +283,7 @@ cookie** for a wiki that sends you to a company sign-in page (SSO, an identity p
 ([[#Signing in with a browser session]]).
 
 The push is done by the **XWiki add-on**, which ships with Shale and is switched on from the start (Settings → Add-ons).
-Open **Settings → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
+Open **Settings → Add-ons → Publishing**, under the heading **Push to an XWiki**, and tick **Push notes of this vault to an XWiki**.
 With the switch off the page shows only the switch. With it on:
 
 ![[settings-xwiki.webp]]
@@ -616,7 +616,7 @@ login cannot work. Instead Shale uses the session your browser has after you sig
    the address of the wiki.
 3. Copy the value of **JSESSIONID**, and of the cookies **username**, **password**, **validation** and **rememberme** if they
    are there.
-4. In **Settings → Publishing → Push to an XWiki** choose **Browser session cookie**, paste them as
+4. In **Settings → Add-ons → Publishing → Push to an XWiki** choose **Browser session cookie**, paste them as
    `JSESSIONID=…; username=…` (a whole `Cookie:` line copied from the Network tab works too) and choose **Save the cookie**.
    Anything that is not a cookie, and any line break, is refused. On the command line:
    `echo "JSESSIONID=…" | shale publish xwiki --cookie-stdin`; without a keyring `SHALE_XWIKI_COOKIE` is read for the run.

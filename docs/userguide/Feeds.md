@@ -137,7 +137,7 @@ your own.
   not. A GIF is added as a picture.
 - **A picture or video of your vault is sent whole.** While a sync, a restore, a move or an import is changing files, or while an
   unfinished pull has not been repaired, the post is not sent and stays in the box.
-- **Language**: the box has a **Language** list (it starts with **Settings → Feeds → Post language**, which
+- **Language**: the box has a **Language** list (it starts with **Settings → Add-ons → Feeds → Post language**, which
   starts as the language of your system). It is sent with the post so others can filter by it; choose
   "No language" to send none. The next post of the account starts with the language you chose last (Shale keeps it, also after a restart).
 - **A poll** (Mastodon only): **Add poll** gives you two or more options (the server says how many and
@@ -180,7 +180,7 @@ again to allow writing" and opens **Edit** for that account: sign in once more a
 
 Every post a feed brings in is kept in a local search index. The sidebar search (Ctrl+Shift+F)
 lists matching posts under the notes and mail, and the keyboard reaches them ([[Search and pickers]]); `from:ada`, `text:`, `in:`,
-`link:` and `date:2026-11` limit a word to one part (all of it in [[Search syntax]]). Settings → Feeds → Post search index
+`link:` and `date:2026-11` limit a word to one part (all of it in [[Search syntax]]). Settings → Add-ons → Feeds → Post search index
 shows how many posts are indexed, **Rebuild**s or **Clear…**s it.
 
 # Save to vault

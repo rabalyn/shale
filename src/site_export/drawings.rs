@@ -35,13 +35,13 @@ pub(super) fn draw(env: &Env, rel: &Path, warnings: &mut Vec<String>) -> Result<
 }
 
 /// Whether the file a picture names may be read for the site: a file of the vault passes the privacy test (SITE-106), a file from outside the vault only
-/// when Settings → Publishing allows those files (SITE-096). A file that is not found is nothing to hold back.
+/// when Settings → Add-ons → Publishing allows those files (SITE-096). A file that is not found is nothing to hold back.
 fn picture_allowed(env: &Env, drawing: &Path, shown: &Shown, said: &Said) -> bool {
     let (name, why) = match shown {
         Shown::Vault(rel) => (rel_to_string(rel), privacy_refusal(env.private_files, rel)),
         Shown::Outside(Outside::Found { abs, .. }) => {
             let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            (name, (!env.outside_media && !crate::web_images::is_cache_file(abs)).then_some("files from outside the vault are only published when Settings → Publishing says so"))
+            (name, (!env.outside_media && !crate::web_images::is_cache_file(abs)).then_some("files from outside the vault are only published when Settings → Add-ons → Publishing says so"))
         }
         _ => return true,
     };

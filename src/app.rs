@@ -979,7 +979,7 @@ pub struct ShaleApp {
     pub addons_field: crate::addons::setting::FolderField,
     /// the one-time move of the source folders into the addons folder (ADDON-020)
     pub addons_move: addons_move::MoveState,
-    /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
+    /// Settings → Add-ons → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
     pub sink_marks: sink_marks::SinkMarks,
@@ -1669,7 +1669,7 @@ impl ShaleApp {
             Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming" | "chat-compose" | "chat-emoji" | "chat-edit" | "chat-delete" | "chat-reply" | "chat-thread-box" | "chat-confirm")) => {
                 self.show_chat_demo(v)
             }
-            // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
+            // Settings → Add-ons → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
             // the forge views with the made-up accounts: issues with a detail, the hostile issue, pull requests with CI, commits
             Some(v @ ("forge" | "forge-hostile" | "forge-pulls" | "forge-commits")) => self.show_forge_demo(v),
@@ -4173,7 +4173,7 @@ impl ShaleApp {
         if let Some(n) = tex.blocked_by().first() {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
-        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
         // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
         crate::one_state::Mark::now(&v.root)?;
         let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
@@ -4715,7 +4715,11 @@ impl ShaleApp {
     /// Open the Settings dialog at the setting `id` of the table (`settings::registry`): its tab, scrolled to the row, which pulses (BOOK-033).
     pub fn open_setting(&mut self, id: &str) {
         let Some(entry) = crate::settings::registry::entry(id) else { return };
-        self.open_settings(entry.tab);
+        match entry.tab {
+            // an add-on that is not there opens the Add-ons page and says so (EXT-235)
+            SettingsTab::Addon(key) if !crate::settings::addon_tabs::is_host(key.id()) => self.open_addon_page(key.id(), None),
+            tab => self.open_settings(tab),
+        }
         if let Some(Modal::Settings { find, .. }) = &mut self.modal {
             find.go_to(entry.id.to_string());
         }

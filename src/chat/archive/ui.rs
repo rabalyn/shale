@@ -1,6 +1,6 @@
 //! The controls of the archive (CHAT-414): the menu of a message, the bar of a selection, the line
 //! that says where the last save went, the room's menu (archive automatically, search), the search
-//! box, the consent prompt, and the archive's part of Settings → Matrix. They only draw and say what
+//! box, the consent prompt, and the archive's part of Settings → Add-ons → Matrix. They only draw and say what
 //! was clicked; the window does it (`app/chat_archive.rs`).
 
 use super::consent;

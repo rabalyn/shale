@@ -74,7 +74,7 @@ fn hello_page(exported: i64) -> String {
     let (y, m, d) = crate::time::civil_from_days(days);
     let page = Page { title: HELLO_TITLE, tags: &[], lastmod: None };
     format!(
-        "{}This page was published with Shale. It shows that publishing and the build of the site work.\n\nNo notes are chosen for publishing yet.\n\nTo publish notes, open Settings → Publishing in Shale for your vault, turn publishing on, choose notes (all notes, folders or tags, or `publish: true` in a note) and publish again. [How publishing works]({HELLO_GUIDE})\n\nExported at {y:04}-{m:02}-{d:02} {} UTC.\n",
+        "{}This page was published with Shale. It shows that publishing and the build of the site work.\n\nNo notes are chosen for publishing yet.\n\nTo publish notes, open Settings → Add-ons → Publishing in Shale for your vault, turn publishing on, choose notes (all notes, folders or tags, or `publish: true` in a note) and publish again. [How publishing works]({HELLO_GUIDE})\n\nExported at {y:04}-{m:02}-{d:02} {} UTC.\n",
         front::front_matter(&page, "", &|v| v.to_string()),
         crate::time::hhmm(sod)
     )

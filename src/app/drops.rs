@@ -614,7 +614,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         // files dropped through the window system (X11, macOS, Windows)
         let (dropped, hovering_files) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), !i.raw.hovered_files.is_empty()));
-        // the setup of the LaTeX export and Settings → LaTeX take the files first: a logo or a set of
+        // the setup of the LaTeX export and Settings → Add-ons → LaTeX take the files first: a logo or a set of
         // templates is not something to import into the vault (TEX-017)
         let tex_target = self.tex_drop_target();
         // files dropped on the compose box of the Feeds tab became pictures there (SOC-058)

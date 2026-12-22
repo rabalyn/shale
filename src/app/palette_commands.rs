@@ -141,10 +141,16 @@ impl ShaleApp {
 
     /// Open Settings on a tab chosen from a list.
     fn palette_settings_tab(&mut self, flow: &Flow) {
+        // the tabs in the order of the list: the pages below Add-ons follow it (EXT-230)
+        let mut tabs = SettingsTab::ALL.to_vec();
+        if let Some(at) = tabs.iter().position(|t| *t == SettingsTab::Addons) {
+            let pages = crate::settings::addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons);
+            tabs.splice(at + 1..=at, pages.iter().map(|p| SettingsTab::Addon(p.key())));
+        }
         match flow.choice(0) {
-            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect(), header: String::new(), footer: String::new() }),
+            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: tabs.iter().map(|t| t.label().to_string()).collect(), header: String::new(), footer: String::new() }),
             Some(i) => {
-                if let Some(tab) = SettingsTab::ALL.get(i).copied() {
+                if let Some(tab) = tabs.get(i).copied() {
                     self.open_settings(tab);
                 }
             }

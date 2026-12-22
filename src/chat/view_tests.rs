@@ -836,7 +836,7 @@ fn chat_461_the_right_click_menu_of_a_room_in_the_tab_list_has_each_entry_and_as
     assert!(asks.contains(&Ask::OpenFolder(dir)), "{asks:?}");
     open(&mut h);
     let asks = h.click(&format!("ctx-settings:{DEV}"));
-    assert!(asks.contains(&Ask::Accounts), "Settings → Matrix: {asks:?}");
+    assert!(asks.contains(&Ask::Accounts), "Settings → Add-ons → Matrix: {asks:?}");
     open(&mut h);
     let asks = h.click(&format!("ctx-auto:{DEV}"));
     assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");

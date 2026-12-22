@@ -1,4 +1,4 @@
-//! Settings → Sync → "What is not synced": the editor of the vault's `.gitignore`, Shale's default rules, the list of
+//! Settings → Add-ons → Sync → "What is not synced": the editor of the vault's `.gitignore`, Shale's default rules, the list of
 //! files that wait for the person's check before a push, and the files that are tracked and ignored at once
 //! (#836, SYNC-088…SYNC-096, ZAM-011, ZAM-082).
 
@@ -91,7 +91,7 @@ impl ShaleApp {
         match ignore::apply_defaults(&tree, &root, &self.ignore_sources().rules()) {
             Ok(true) => {
                 self.sync.ignore.forget();
-                self.toast("Shale added its rules for personal data to .gitignore (Settings → Sync shows them)");
+                self.toast("Shale added its rules for personal data to .gitignore (Settings → Add-ons → Sync shows them)");
             }
             Ok(false) => {}
             Err(e) => self.toast(e),
@@ -170,7 +170,7 @@ impl ShaleApp {
         self.try_ignore_edit(f);
     }
 
-    /// The part of Settings → Sync that edits `.gitignore` and holds the push check (SYNC-088).
+    /// The part of Settings → Add-ons → Sync that edits `.gitignore` and holds the push check (SYNC-088).
     pub(crate) fn ignore_settings_ui(&mut self, ui: &mut Ui) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         if self.sync.ignore.doc.is_none() {

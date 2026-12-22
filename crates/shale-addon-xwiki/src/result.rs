@@ -73,7 +73,7 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     let would = if dry_run { "would be " } else { "" };
     let mut lines: Vec<SinkLine> = Vec::new();
     if dry_run && cfg.old_settings {
-        lines.push(line(LineLevel::Info, None, "One home from the old settings: add it as a row on Settings → Publishing".to_string()));
+        lines.push(line(LineLevel::Info, None, "One home from the old settings: add it as a row on Settings → Add-ons → Publishing".to_string()));
     }
     if lay.groups.len() > 1 {
         lines.extend(by_home(lay, out, dry_run));

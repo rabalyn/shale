@@ -223,7 +223,7 @@ fn hist_007_a_note_without_versions_and_a_window_without_history_say_so_in_words
     assert!(w.has_text("The history is switched off"), "{:?}", w.hl.text);
     let b = w.panel_rect("settings");
     w.click(b.center());
-    assert!(matches!(w.t.app.modal, Some(Modal::Settings { tab: crate::app::SettingsTab::Sync, .. })), "the button opens Settings → Sync");
+    assert!(matches!(w.t.app.modal, Some(Modal::Settings { tab, .. }) if tab == crate::app::SettingsTab::Addon(crate::settings::addon_tabs::SYNC)), "the button opens Settings → Add-ons → Sync");
     w.t.app.modal = None;
     w.t.app.cfg.history.enabled = true;
     // a note that was never saved has no versions yet

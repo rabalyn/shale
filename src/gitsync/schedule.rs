@@ -167,7 +167,7 @@ impl ShaleApp {
         }
         self.sync.last_report = Some(report.clone());
         if newly_blocked {
-            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Sync)", report.blocked.len()));
+            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
         }
         self.refresh_lfs();
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {

@@ -186,7 +186,7 @@ impl ShaleApp {
                 theme::problem(ui, e);
             }
             _ => {
-                theme::hint(ui, "A repository of its own, never the one this vault syncs with. Sign in as for git sync: a token for https:// addresses (Settings → Sync keeps it for the server and user name) or an SSH key; a password in the address is refused.");
+                theme::hint(ui, "A repository of its own, never the one this vault syncs with. Sign in as for git sync: a token for https:// addresses (Settings → Add-ons → Sync keeps it for the server and user name) or an SSH key; a password in the address is refused.");
             }
         }
         if left {

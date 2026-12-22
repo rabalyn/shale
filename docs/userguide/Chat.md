@@ -6,7 +6,7 @@ created: 2026-11-26T19:52:22+01:00
 ![[chat-rooms.webp]]
 
 Read your Matrix rooms next to your notes. The **Chat** icon (a speech bubble) is in the ribbon once
-a Matrix account has been added in **Settings → Matrix**. Back to [[Start here]].
+a Matrix account has been added in **Settings → Add-ons → Matrix**. Back to [[Start here]].
 
 It shows rooms, threads, replies, edits, deleted messages, reactions, pictures and files, and you can write
 (see **Writing messages** below: messages, replies, thread replies, reactions, and editing and deleting your own
@@ -20,13 +20,13 @@ Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
 Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you sign in or open a chat account, not a part of Shale itself. It is not installed by default. Install it in **Settings → Add-ons** and switch it on, and everything below works.
 
-- **If it is not installed or is switched off**, **Settings → Matrix** says so: "Matrix chat needs the add-on Matrix, which is not installed." (or "… which is switched off."), with a button, **Click here to install Matrix** (or **Click here to enable Matrix**), that opens the add-on's page. Your accounts stay on the list, shown as not connected, and nothing of them is lost; they connect again when the add-on is on. The `shale matrix-versions`, `matrix-signin`, `matrix-signout`, `matrix-whoami` and `matrix-accounts` commands also need it: without it they say so and exit with a failure.
+- **While it is switched off**, its page **Settings → Add-ons → Matrix** says "Matrix is switched off." with the button **Click here to enable Matrix**, and what is on the page is shown but cannot be changed. Your accounts stay on the list, shown as not connected, and nothing of them is lost; they connect again when the add-on is on. The `shale matrix-versions`, `matrix-signin`, `matrix-signout`, `matrix-whoami` and `matrix-accounts` commands also need it: without it they say so and exit with a failure.
 - **Accounts from an earlier Shale move over by themselves.** The first time the chat starts after the update, your accounts, their local stores (with the device keys and the verification) and their saved sessions are moved into the add-on's own place. Nothing is copied, nothing needs signing in again, and if a step fails the old data stay where they were and Shale tries again at the next start.
 - **It reaches only your servers.** The add-on talks to the server of each account, the account service that server names for the sign-in, and its media server, and to nothing else. When a server sends it on to another address, Shale asks first, as for every connection ([[Connection security and keys]]): **Allow redirects to the new server for this connector**, **This is the new address of my server** (the account then uses the new server) or **Refuse**. After you answer, or after a sign-in, the add-on starts again at the next quiet moment so that it can reach the new server.
 
 # Accounts
 
-**Settings → Matrix** lists the accounts and signs in to new ones.
+**Settings → Add-ons → Matrix** lists the accounts and signs in to new ones.
 
 ![[chat-settings.webp]]
 
@@ -44,7 +44,7 @@ Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you s
   the server ended shows why and **Sign in again**, which keeps the messages you had not sent yet and puts them back into their boxes once you are signed in again. When
   **Sign out**, **Forget locally** or **Remove** would delete messages that were not sent yet (held ones, ones that did not leave, text you typed in a box, files that were not
   handed over), Shale first asks **Delete unsent messages?** and says how many; **Cancel** (or Esc) changes nothing. While the sign-out runs, the boxes of that account are off and keep their text; if the sign-out fails they work again.
-- **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
+- **Add demo account** (under Advanced; on its own when no Matrix client can be had, with the reason) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 
 The first account puts the Chat icon in the ribbon; like Mail and Feeds it can be placed in the
@@ -59,7 +59,7 @@ Which of the connections and the encryption of Chat resist a future quantum comp
 ![[chat-verify.webp]]
 
 A new device cannot read the encrypted messages that were sent before it existed. Under each account
-in **Settings → Matrix**, and in a banner above a room, Shale says whether **this device is verified**
+in **Settings → Add-ons → Matrix**, and in a banner above a room, Shale says whether **this device is verified**
 and whether the **key backup** is on, and offers two ways:
 
 - **Use another device**: another device that is signed in to the same account shows a request; accept
@@ -161,7 +161,7 @@ Try it without an account: `shale --screenshot out.png --view chat` shows made-u
 
 ![[chat-compose.webp]]
 
-You can write in any room of a signed-in account, and in the demo account's rooms (**Settings → Matrix → Advanced → Add
+You can write in any room of a signed-in account, and in the demo account's rooms (**Settings → Add-ons → Matrix → Advanced → Add
 demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
 that you know who can read it.
 
@@ -183,9 +183,9 @@ that you know who can read it.
   comment, or write the sign in code (`%%`), and it can go. Code, in backticks or a fenced block, keeps its signs.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
   every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
-  **Settings → Matrix → Sending → Show a preview below the box**.
+  **Settings → Add-ons → Matrix → Sending → Show a preview below the box**.
 - **Ctrl+Enter** (Cmd+Enter on macOS) sends and **Enter** adds a line; the hint under the box says which. Choose
-  **Enter** to send and Shift+Enter for a new line in **Settings → Matrix → Sending**. Enter never sends while an
+  **Enter** to send and Shift+Enter for a new line in **Settings → Add-ons → Matrix → Sending**. Enter never sends while an
   input method (for Japanese, Chinese, Korean) has its candidate list open. The **Send** button works with either setting.
 - The **formatting bar** above the box has the buttons Bold, Italic, Code, Code block, Quote, List and Link. They write
   **Markdown into the text** and nothing else (no HTML, nothing that only Shale knows), so what a button writes is what
@@ -216,7 +216,7 @@ that you know who can read it.
 ![[chat-link-list.webp]]
 
 - **Undo window**: after the send key or **Send**, the message is **not** sent. It waits on your computer for 5 seconds
-  (**Settings → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
+  (**Settings → Add-ons → Matrix → Sending → Undo window**, 0 to 30; 0 sends at once). A line under the timeline says "Sending in 4 s…"
   with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave
   in the order you wrote them, also when you change room, tab or view meanwhile (the line then names the room). When you
   close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
@@ -245,7 +245,7 @@ that you know who can read it.
 - **Messages that wait for their account** (an account that is missing from the settings): when an account disappears from the settings while messages were held or not
   confirmed, Shale does not drop them and does not send them through another account. It writes them to the same file at once (so the file now holds the Matrix user ID
   and the room's name too, readable like the rest), says "2 messages for @you:example.org were not sent…" and shows a line **"2 messages wait for an account that is not in the
-  settings."** with **Show…** at the top of the chat view, in the chat pane of the sidebar and in Settings → Matrix. The window **Messages that wait for their account** lists each
+  settings."** with **Show…** at the top of the chat view, in the chat pane of the sidebar and in Settings → Add-ons → Matrix. The window **Messages that wait for their account** lists each
   one with its user, its room, the text and **Copy** and **Delete…**. When the account is there again, under the same id or when you sign in again as the same Matrix user, the
   messages go back into their boxes with a notice and are **never sent by themselves**. Text you merely typed stays in its box for as long as Shale runs and is never written to the
   file. If the file cannot be written (a full disk, a file of a newer Shale), Shale says that the messages are kept only until Shale is closed.
@@ -313,15 +313,15 @@ that you know who can read it.
   except that a send **fails** when a person *you verified* has a new device that is not signed by them, or has a new identity.
   Shale then says whose device or identity it is and offers **Withdraw verification…** or **Pin the new identity…** (each asks first, naming
   the person), then **Retry**; it never does either by itself and never sends to that device without one of them. The switch
-  **Settings → Matrix → Sending → Exclude insecure devices when sending** (off by default, as in Element X) sends keys only to
+  **Settings → Add-ons → Matrix → Sending → Exclude insecure devices when sending** (off by default, as in Element X) sends keys only to
   devices that their owner has signed and shows messages of devices that are not cross-signed as unreadable; the box then says
   "Devices that are not cross-signed cannot read your messages." Changing it ends the connection of the accounts and builds it
   again; messages that wait are not lost.
-- **Read receipts** (**Settings → Matrix → Sending → Read receipts**, `off` by default): `private` or `public` tells the
+- **Read receipts** (**Settings → Add-ons → Matrix → Sending → Read receipts**, `off` by default): `private` or `public` tells the
   server that you read the room **only** for the room that is open in the focused window, scrolled to its last message, after it was shown for 2 seconds. Never for a room in the
   background and never by the archive. With `off` Shale's own unread counts still reset when you read a room here; other clients
   keep showing it as unread.
-- **Typing notices** (**Settings → Matrix → Sending → Tell the room while I type**, off by default): when on, the room sees that you type
+- **Typing notices** (**Settings → Add-ons → Matrix → Sending → Tell the room while I type**, off by default): when on, the room sees that you type
   (at most one notice every 4 seconds, ended when the box is idle for 5 seconds, sent, emptied, left or the account goes offline).
   Off sends nothing, not even the end of a notice. The notices of others are not shown.
 - **Saving a chat to notes stays read-only** toward the server: archiving, searching and the notification center never send a
@@ -435,25 +435,25 @@ already written stay. Nothing is written before the consent.
   - What you write above the first message of a note stays; a message you edited is not touched until it changes
     on the server.
 - **Attachments of an automatically archived room** are saved too, by themselves and in the background
-  (Settings → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
+  (Settings → Add-ons → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
   file goes into the chat folder's `data/` folder like one you save by hand and is linked in its message; until then, and for good
   when it failed, the message says `Attachment not saved`. A file larger than **Largest file saved by itself**
   (250 MB by default), or one whose size the message does not give, is left alone; save it by hand from its
-  message, whatever its size. The room's header and Settings → Matrix say how many files are still being
+  message, whatever its size. The room's header and Settings → Add-ons → Matrix say how many files are still being
   saved and which ones could not be, with **Retry**. A file is saved once: restarting Shale or the sync
   never fetches it again. Switch the setting off and nothing is fetched, unless a room says otherwise (below).
 - **Right-click a room** in the room list (the Chat tab or the sidebar's Chat pane) for its archive menu:
   **Archive this room automatically** (ticked while on; switching it on asks for the consent, as the ⋯ menu does),
   **Save attachments** (**On**, **Off** or **As the account**, which says what the account's setting is now),
   **Search this room's history**, **Open the room's archive folder** (only when the room has one; your file manager
-  shows it), **Archive settings…** (Settings → Matrix), and at the end the room's notification setting and
+  shows it), **Archive settings…** (Settings → Add-ons → Matrix), and at the end the room's notification setting and
   **Add to favourites** / **Remove from favourites**. A room's own choice for attachments overrules the
   account's setting for that room only, so a room can save its files while the account does not, or the other way
   round. It is kept with the room's automatic archive, so the choices are dimmed until the room is archived, and
   **Stop** brings the room back to **As the account**.
 
 ![[chat-archive-settings.webp]]
-- The folder (`Chat` by default) is set in Settings → Matrix. Chat notes are private for
+- The folder (`Chat` by default) is set in Settings → Add-ons → Matrix. Chat notes are private for
   [[Publishing a vault|publishing]]: "all notes" leaves them out unless "chats" is ticked.
 - **Search**: the notes are found by the search of the vault, also by their properties
   (`type:chat-archive room:Development`, `in:Development`, or `room-id:"…"` for exactly one room; see [[Search syntax]]).
@@ -473,7 +473,7 @@ back with the sync, not at your click.
 
 - **What you wrote under it stays, and Shale asks.** If you wrote under the message, or changed it, in its note, your text is kept
   between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
-  the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
+  the sender's. A window asks (when you are not typing, and from **Settings → Add-ons → Matrix → Deleted messages → Show**): "This message was
   deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
   the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
   steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. When Shale finds no note in your vault outside the trash that holds the message (a copy in the trash is not your note), it cannot tell what you wrote below it: then no older draft is removed, only the text you chose to delete, and the report says how many earlier versions may still hold it. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
@@ -485,7 +485,7 @@ back with the sync, not at your click.
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
   message (every version stays, only the text goes), and the old data is deleted from the repository. This
-  runs in the background, at most once an hour; **Settings → Matrix → Deleted messages → Purge now** runs it at
+  runs in the background, at most once an hour; **Settings → Add-ons → Matrix → Deleted messages → Purge now** runs it at
   once (it says how many deletions wait). It never runs during a [[Git sync|sync]].
 - **Every version of the history is searched, whatever the note was called then.** A note that you moved or renamed
   has its earlier versions under the earlier name; Shale finds the message in them by its block id (`m-` and 16
@@ -497,13 +497,13 @@ back with the sync, not at your click.
   version that cannot be read as text or written back in its encoding, one that starts with two byte order marks,
   one larger than 64 MB, a chat note that is not known to be the same note, and a quoted, indented or hand-made copy
   of the message's block (Shale does not change a copy it did not write). The history is then not said to be clean:
-  the deletion leaves the queue with a **report** in Settings → Matrix → Deleted messages (notes and counts, never
+  the deletion leaves the queue with a **report** in Settings → Add-ons → Matrix → Deleted messages (notes and counts, never
   the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: a copy of a message
   that has lost its block id, and attachments saved under an earlier name. A UTF-16 note that holds the message (with or without a byte order mark) is only counted, never read or changed.
 
 **What the clean-up of your files could not do is named.** When a message is deleted, Shale cleans every note that holds it: the note itself, other notes that quote or copy it, and the
 copies in the trash. A note in a single-byte encoding (Windows-1252, ISO-8859-1 and the like) is cleaned in its own encoding, with every other byte as it was; a byte order mark stays.
-A note that Shale **cannot clean** is left exactly as it is and is named in the **report** (Settings → Matrix → Deleted messages), and a toast says so once: a note in UTF-16 or another
+A note that Shale **cannot clean** is left exactly as it is and is named in the **report** (Settings → Add-ons → Matrix → Deleted messages), and a toast says so once: a note in UTF-16 or another
 form that cannot be read as text and may hold the message (a note that does not hold it is not named), a note that cannot be read at all, a note that another program saved while Shale
 cleaned it, a text that the note's encoding cannot hold, and a folder that cannot be listed. For such a note nothing is rewritten in the history (a save would write the text there again),
 and the status never says that everything is clean while a line of the report is open. **Shale keeps such a deletion in a small list** on this computer (next to the queue of the purge, never a text) and tries the note again when Shale starts and then every hour: when you have saved the note as UTF-8 again (or moved it), the deletion is made, the history is queued, and the entry goes. A note that still cannot be changed keeps its entry and says nothing new; so does a note somewhere in the vault that cannot be read and may hold the message (the entry stays until it can be told that nothing holds it). If Shale was closed, or the history queue could not be written, after the note was changed, the retry makes good what is missing (the saved file of such a message is not found again: delete it yourself). Messages that you deleted and whose note is in UTF-16 are asked for by Shale all the same, so the note is named. While the list has entries the status says that the history is not clean. Until a note is clean, nothing else is written into it: a sync leaves that day's note out, and says so, and a save into it stops with a message. The lines of the report stay until you press **Dismiss report**. **A saved attachment** of the deleted message is removed only when no note names it; a note in a single-byte encoding that names it keeps it, and a file that stays
@@ -548,7 +548,7 @@ folder (and a Syncthing or Nextcloud copy of it) sees it, but your git server do
 **The git history that other devices and the server already have** is a different matter: removing text from
 it means rewriting the history and replacing it on the server (a **force push**), which Shale otherwise never
 does. So it is **off** until you turn on **Also purge deleted chat messages from the synced history (rewrites
-history and force-pushes)** in Settings → Matrix → Deleted messages, by typing the sentence
+history and force-pushes)** in Settings → Add-ons → Matrix → Deleted messages, by typing the sentence
 `I agree to rewrite the synced history`. Even then Shale **asks before every run**: it shows how many commits it
 rewrites and where it pushes, and does it only when you say **Rewrite and push**. The push is made only while
 the server still is as it was when you were asked; if it moved, nothing happens and Shale says so. Every commit
@@ -560,6 +560,6 @@ that is off, the old history is still there.
 **What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten, and Shale does not touch them either: when a stash still holds deleted text, the message of the purge or of the next sync says so and how to drop it), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
-Related: [[Settings reference]] lists what Settings → Matrix keeps.
+Related: [[Settings reference]] lists what Settings → Add-ons → Matrix keeps.
 
 Saved chat notes and the pictures and files saved with them are readable only by you (file mode 0600 on Linux and macOS; on Windows the access list names only you). A note you edit later keeps that.
