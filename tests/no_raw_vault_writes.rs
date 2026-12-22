@@ -197,6 +197,7 @@ const WRITES: &[&str] = &[
     "create_new(",
     "create_new_private(",
     "replace_unchanged_with(",
+    "remove_if_unchanged_in(",
     "copy_new(",
     "rename_noreplace(",
     "keep_beside(",

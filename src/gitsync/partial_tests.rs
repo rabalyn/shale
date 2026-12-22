@@ -386,3 +386,21 @@ fn sync_200_with_sync_off_the_history_snapshot_puts_the_files_right_and_records_
     assert_eq!(t.env.git(&t.b, &["log", "--diff-filter=D", "--name-only", "--format=", "HEAD"]), "");
     assert!(!note(&t));
 }
+
+// spec: SYNC-200, DATA-003
+#[test]
+fn sync_200_a_file_saved_while_an_added_one_is_taken_back_stays() {
+    let t = two("partial-gap", "none", false);
+    t.env.git(&t.b, &["fetch", "-q", "origin"]);
+    let ours = t.env.git(&t.b, &["rev-parse", "HEAD"]);
+    let theirs = t.env.git(&t.b, &["rev-parse", "refs/remotes/origin/main"]);
+    super::interrupted::begin_ff(&t.env.git, &t.b, &ours, &theirs, &[]).unwrap();
+    // git wrote the added file; another program saves it just as it is taken away again
+    write(&t.b, "new.md", "added\n");
+    let p = t.b.join("new.md");
+    let armed = shale_fsio::fault::arm(shale_fsio::fault::Step::Rename, 0, shale_fsio::fault::Fault::Run(Box::new(move || std::fs::write(p, "typed\n").unwrap())));
+    let held = TreeLock::default();
+    super::put_right_left_over(&held.hold(), &t.env.git, &t.b, "2026-11-14 1200").unwrap();
+    drop(armed);
+    assert_eq!(read(&t.b, "new.md"), "typed\n");
+}
