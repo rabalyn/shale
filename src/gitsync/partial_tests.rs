@@ -457,3 +457,66 @@ fn sync_200_a_name_the_disk_refuses_is_never_seen_as_a_deletion() {
     a_refused_name("refused-disk-ff", &long, false, &long[..40]);
     a_refused_name("refused-disk-merge", &long, true, &long[..40]);
 }
+
+// spec: SYNC-202
+#[cfg(unix)]
+#[test]
+fn sync_202_the_sender_is_warned_once_and_the_file_is_still_sent() {
+    let env = Env::new("unportable-sent");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "kept.md", "old\n");
+    env.sync(&a);
+    write(&a, "a: b.md", "made by another program\n");
+    let sent = env.sync(&a);
+    assert_eq!(sent.unportable, vec![PathBuf::from("a: b.md")]);
+    assert!(sent.pushed && sent.summary().contains("a: b.md") && sent.summary().contains("not allowed on Windows"), "{}", sent.summary());
+    write(&a, "a: b.md", "changed\n");
+    assert_eq!(env.sync(&a).unportable, Vec::<PathBuf>::new(), "the remote has it already");
+}
+
+// spec: SYNC-202, SYNC-200
+#[test]
+fn sync_202_the_receiver_is_told_which_file_and_a_rename_on_the_other_device_ends_it() {
+    let env = Env::new("unportable-received");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "kept.md", "old\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    let blob = env.git(&a, &["rev-parse", "HEAD:kept.md"]);
+    let commit = |args: &[&str]| {
+        env.git(&a, &[&["-c", "core.protectNTFS=false", "update-index"], args].concat());
+        env.git(&a, &["-c", "core.protectNTFS=false", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "x"]);
+        env.git(&a, &["push", "-q", "origin", "HEAD:main"]);
+    };
+    commit(&["--add", "--cacheinfo", &format!("100644,{blob},git~1")]);
+    let failure = env.try_sync(&b).expect_err("git refuses the name");
+    let told = super::names::explain(&failure).unwrap_or_else(|| panic!("no explanation for {failure}"));
+    assert!(told.contains("git~1") && told.contains("Rename it on the computer that has it"), "{told}");
+
+    commit(&["--force-remove", "git~1"]);
+    commit(&["--add", "--cacheinfo", &format!("100644,{blob},fine.md")]);
+    env.sync(&b);
+    assert_eq!(read(&b, "fine.md"), "old\n");
+}
+
+// spec: SYNC-202
+#[test]
+fn sync_202_a_name_the_disk_refuses_is_explained_with_gits_own_text() {
+    let env = Env::new("unportable-long");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "kept.md", "old\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    let long = format!("{}.md", "n".repeat(300));
+    let blob = env.git(&a, &["rev-parse", "HEAD:kept.md"]);
+    env.git(&a, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{long}")]);
+    env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "long"]);
+    env.git(&a, &["push", "-q", "origin", "HEAD:main"]);
+    let failure = env.try_sync(&b).expect_err("the disk refuses the name");
+    assert_eq!(super::names::refused(&failure), vec![(long, true)], "{failure}");
+}

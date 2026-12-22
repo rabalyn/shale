@@ -154,6 +154,25 @@ impl InputFolder {
         Ok(())
     }
 
+    /// Empties the input folder for another try (DATA-040): what a try that read the vault in the middle of a change left there is gone.
+    pub fn clear(&mut self) -> Result<(), String> {
+        let dir = self.dirs.input();
+        let empty = || -> io::Result<()> {
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    fs::remove_dir_all(entry.path())?;
+                } else {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+            Ok(())
+        };
+        empty().map_err(|e| format!("{} could not be emptied ({e})", dir.display()))?;
+        (self.prepared, self.fonts) = (Prepared::default(), 0);
+        Ok(())
+    }
+
     /// The host file `source` as `rel`: a hard link, or a copy when no link can be made. A symbolic link in the way is followed to the file it names, so the helper never
     /// gets a link that points out of the folder.
     pub fn put_file(&mut self, rel: &str, source: &Path) -> Result<(), String> {

@@ -1170,3 +1170,19 @@ toolbar-preset-remove = Take this colour out
 toolbar-preset-add = Add a colour
 toolbar-preset-defaults = Defaults
 toolbar-preset-defaults-tip = Back to the standard colours
+
+# SYNC-202: names that not every computer takes
+name-problem-chars = { $chars } is not allowed on Windows
+name-problem-control = control characters are not allowed on Windows
+name-problem-dot-space = a name can't end in a dot or a space on Windows
+name-problem-reserved = { $name } is a reserved name on Windows
+name-problem-long = the name is too long
+name-problem-git = git does not allow it, because a disk can take it for the folder .git
+name-problem-other = the disk of this computer does not take this name
+sync-name-refused = This computer cannot write the file "{ $path }": { $reason }. Rename it on the computer that has it, then sync there and here.
+sync-name-unportable = Not every computer can take the file "{ $path }": { $reason }. Rename it, or their sync stops.
+sync-name-more =
+    { $count ->
+        [one] (and { $shown } more file)
+       *[other] (and { $shown } more files)
+    }

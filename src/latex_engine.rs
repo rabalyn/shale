@@ -105,6 +105,16 @@ pub fn fill(folder: &mut InputFolder, job: &Job<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// [`fill`] as one state of the vault the set is in (DATA-040), on the worker thread: the folder is filled again when a sync or another holder of the files may have
+/// changed them meanwhile. A compile against no set reads nothing of a vault.
+fn fill_one_state(folder: &mut InputFolder, job: &Job<'_>, cancel: &Cancel) -> Result<(), String> {
+    let Some(set) = &job.set else { return fill(folder, job) };
+    crate::one_state::read(&set.vault, crate::one_state::Side::Window, &|| cancel.is_cancelled(), &|| {}, || {
+        folder.clear()?;
+        fill(folder, job)
+    })
+}
+
 /// The last lines of a log.
 fn tail_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -145,7 +155,8 @@ impl Compiler for AddonCompiler {
         if let Ok(work) = WorkDir::new() {
             ensure_font_names(&tex, work.path(), opts.cancel.as_deref());
         }
-        tracing::info_span!("flow.tex_export.stage", peer = "disk").in_scope(|| fill(ticket.folder(), job)).map_err(|e| CompileError::said(format!("The files of the compile could not be put together ({e})")))?;
+        let cancel = Cancel::from(opts.cancel.clone().unwrap_or_default());
+        tracing::info_span!("flow.tex_export.stage", peer = "disk").in_scope(|| fill_one_state(ticket.folder(), job, &cancel)).map_err(|e| CompileError::said(format!("The files of the compile could not be put together ({e})")))?;
         let prepared = ticket.folder().prepared();
         tracing::info!(linked = prepared.linked, copied = prepared.copied, bytes_copied = prepared.bytes_copied, written = prepared.written, "latex input folder");
         if let Some(latex) = ticket.latex_mut() {
@@ -153,7 +164,6 @@ impl Compiler for AddonCompiler {
             latex.run_seconds = Some(opts.timeout.as_secs().clamp(1, MAX_RUN_SECONDS));
             latex.font_overrides = opts.fonts.iter().map(|f| f.line.clone()).collect();
         }
-        let cancel = Cancel::from(opts.cancel.clone().unwrap_or_default());
         let progress = |p: &TaskProgress| {
             if let (Some(labeller), Some(step)) = (&opts.progress, &p.step) {
                 labeller.step(step);
@@ -230,7 +240,13 @@ mod tests {
         std::fs::write(&bib, vec![b'b'; 3 << 20]).unwrap();
         let opts = Options { bib_files: vec![bib], ..Options::default() };
         let files: [(&str, &[u8]); 2] = [("pic.png", b"png"), ("Font-Regular.otf", b"font")];
-        let job = Job { source: "\\documentclass{my}", files: &files, set: Some(SetFolders { tex: set.join("tex"), logo: Some(set.join("logo")) }), placeholder_logo: Some(("tuda_logo.pdf".into(), b"%PDF-1.4".to_vec())), opts: &opts };
+        let job = Job {
+            source: "\\documentclass{my}",
+            files: &files,
+            set: Some(SetFolders { tex: set.join("tex"), logo: Some(set.join("logo")), vault: dir.join("") }),
+            placeholder_logo: Some(("tuda_logo.pdf".into(), b"%PDF-1.4".to_vec())),
+            opts: &opts,
+        };
         let mut folder = InputFolder::create(&dir.join("data")).unwrap();
         fill(&mut folder, &job).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(listing(&folder.dirs().input()), ["Font-Regular.otf", "lit.bib", "main.tex", "pic.png", "set/logo/tuda_logo.pdf", "set/tex/inner/more.sty", "set/tex/my.cls", "tuda_logo.pdf"]);
@@ -243,6 +259,43 @@ mod tests {
         let up: [(&str, &[u8]); 1] = [("../out.png", b"x")];
         let bad = Job { files: &up, set: None, placeholder_logo: None, ..bad };
         assert!(fill(&mut InputFolder::create(&dir.join("data")).unwrap(), &bad).is_err());
+    }
+
+    /// A helper that is never started: the test looks at what was filled before.
+    struct NoHelper;
+
+    impl crate::extension::launch::Launcher for NoHelper {
+        fn launch(&mut self) -> std::io::Result<crate::extension::launch::Link> {
+            Err(std::io::Error::other("no helper in this test"))
+        }
+    }
+
+    // spec: DATA-040
+    #[test]
+    fn data_040_the_set_of_a_compile_is_linked_again_from_an_empty_folder_when_a_sync_came_in_between() {
+        let dir = test_dir::TestDir::new("latex-engine-one-state");
+        let set = dir.join("templates").join("tex").join("s");
+        std::fs::create_dir_all(set.join("tex")).unwrap();
+        std::fs::write(set.join("tex").join("my.cls"), b"class").unwrap();
+        std::fs::write(set.join("tex").join("other.sty"), b"style").unwrap();
+        let reads = crate::one_state::holder_in_the_middle(&dir.join(""), "templates/tex/s/tex/my.cls");
+        let opts = Options::default();
+        let job = Job { source: "x", files: &[], set: Some(SetFolders { tex: set.join("tex"), logo: None, vault: dir.join("") }), placeholder_logo: None, opts: &opts };
+        let tex = Tex::new(crate::pdf::tex::engine::Kind::System, dir.join("no-tex"));
+        let engine = crate::extension::engine::testkit::latex_engine(60, 10, 1 << 20);
+        let folder = InputFolder::create(&dir.join("data")).unwrap();
+        let ticket = Ticket::new(engine, folder, Box::new(NoHelper)).with_latex(LatexOptions::new(&dir.join("no-tex").display().to_string()));
+        let e = compiler_of(ticket, tex).take().expect("a compiler").compile(&job).unwrap_err();
+        assert!(e.headline.contains("did not start"), "the folder was filled, the run started: {}", e.headline);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2, "filled again after the sync");
+
+        // the second try starts from an empty folder, with every file of the set
+        let reads = crate::one_state::holder_in_the_middle(&dir.join(""), "templates/tex/s/tex/my.cls");
+        let mut folder = InputFolder::create(&dir.join("data")).unwrap();
+        fill_one_state(&mut folder, &job, &Cancel::default()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(listing(&folder.dirs().input()), ["main.tex", "set/tex/my.cls", "set/tex/other.sty"]);
+        assert_eq!(folder.prepared().linked + folder.prepared().copied, 2, "the counts are of the last try");
     }
 
     // spec: EXT-268, TEX-004

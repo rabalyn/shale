@@ -15,6 +15,7 @@ mod cycle;
 mod foreign;
 pub mod movein;
 pub mod moveout;
+pub mod names;
 mod own_merge;
 pub mod schedule;
 pub mod wizard;

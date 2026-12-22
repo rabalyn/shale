@@ -68,6 +68,9 @@ pub struct Report {
     /// Files of the other devices that a merge left over from before (an older Shale, a cut-off sync) had deleted, and that the sync wrote again from the remote's version
     /// before it pushed (vault-relative, SYNC-120).
     pub brought_back: Vec<String>,
+    /// Files this sync sends for the first time whose names not every computer takes (vault-relative, SYNC-202). The sync
+    /// sends them; the person is told.
+    pub unportable: Vec<PathBuf>,
 }
 
 impl Report {
@@ -93,6 +96,9 @@ impl Report {
             parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
+        }
+        if let Some(warning) = super::names::warning(&self.unportable) {
+            parts.push(warning);
         }
         if let Some(first) = self.shelved.first() {
             parts.push(format!("{} file(s) with conflict markers from a merge that was cut off were kept in {} (they may hold what you typed)", self.shelved.len(), first.parent().unwrap_or(first).display()));
@@ -222,6 +228,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         foreign::before_push(git, vault, opts, &ident, tree, push_base.as_deref(), report)?;
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
+        report.unportable = super::names::unportable(vault, &unpushed);
         for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
             if !report.blocked.iter().any(|b| b.at == f.at) {
                 report.blocked.push(f);
