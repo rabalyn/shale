@@ -225,7 +225,9 @@ fn build_041_the_benchmark_job_runs_after_the_release_on_all_three_systems_and_c
 // spec: BUILD-024
 #[test]
 fn build_024_every_action_is_pinned_by_commit() {
-    for l in workflow().lines().filter(|l| l.trim_start().starts_with("- uses: ") || l.trim_start().starts_with("uses: ")) {
+    let all = workflow() + &read(".github/workflows/tests.yml");
+    // a workflow of this repository (`./.github/workflows/...`) is the tagged commit's own, so it has no pin
+    for l in all.lines().filter(|l| l.trim_start().starts_with("- uses: ") || l.trim_start().starts_with("uses: ")).filter(|l| !l.trim_start().starts_with("uses: ./")) {
         let at = l.split('@').nth(1).unwrap_or_else(|| panic!("not pinned: {l}"));
         let sha = &at[..40];
         assert!(sha.chars().all(|c| c.is_ascii_hexdigit()) && at[40..].trim_start().starts_with("# "), "not pinned by commit: {l}");
@@ -242,8 +244,10 @@ fn build_012_github_does_not_repeat_checks_that_ran_before() {
     assert!(!linux.contains("cargo test"), "Forgejo's build job tested this commit before the tag was mirrored");
     assert!(linux.contains("cargo build --profile dist --locked") && linux.contains("name: Package"), "the Linux build and download stay");
     assert!(linux.contains("check-release.sh"), "the release check stays");
+    let tests = read(".github/workflows/tests.yml");
+    assert!(job(&tests, "archive").contains("cargo nextest archive --release --locked"));
     for name in ["macos", "windows"] {
-        assert!(job(&wf, name).contains("cargo test --release --locked"), "{name} is tested nowhere else");
+        assert!(job(&wf, &format!("{name}-tests")).contains("uses: ./.github/workflows/tests.yml"), "{name} is tested nowhere else");
     }
     let ci = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
     assert!(ci.contains("cargo test --release --locked"), "the Forgejo build job tests the tagged commit");
