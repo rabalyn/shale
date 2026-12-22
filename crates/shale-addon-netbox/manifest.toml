@@ -46,13 +46,14 @@ account = true
 # The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, ..., EXT-104). The address is the host's `url`: the address
 # of the NetBox, with the path it is served below, if any (NBX-002).
 [account_schema]
+sync = false
 
 [[account_schema.fields]]
 id = "token"
 label = "API token"
 kind = "secret"
 required = true
-help = "A token without write permission is enough; its user needs the \"view\" permission of the types you search. It is kept in the system's keyring and never written to a file."
+help = "A token without write permission is enough; its user needs the \"view\" permission of the types you search."
 
 [[account_schema.fields]]
 id = "search_devices"

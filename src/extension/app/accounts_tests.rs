@@ -724,3 +724,44 @@ fn ext_390_an_add_on_that_is_off_or_not_installed_says_so_in_words_and_a_calenda
     let other: shale_source_protocol::Manifest = serde_json::from_value(json!({"id": "zammad", "version": "0.1.0", "protocol": {"min": "1.0", "max": "1.1"}})).unwrap();
     assert!(super::accounts::form_needs(&other).is_empty());
 }
+
+/// The tail of the manifest of an add-on that only answers: it has accounts and nothing to sync.
+const NEVER_SYNCS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[account_schema]
+sync = false
+";
+
+// spec: EXT-453
+#[test]
+fn ext_453_no_sync_of_an_add_on_that_never_syncs_is_started_by_any_way() {
+    for (tag, tail, syncs) in [("neversync", NEVER_SYNCS, false), ("syncsasbefore", PAPER_ACCOUNTS, true)] {
+        let mut f = with_settings(tag, tail);
+        let vault = TestDir::new(&format!("{tag}-vault"));
+        let root = vault.to_path_buf();
+        let (enabled, addons, w) = (vec!["paper".to_string()], addons_with("paper", "a1"), waker());
+        // (claimed here, so that the device rule is not what holds a run back)
+        f.app.claim(&root, "paper", "laptop").unwrap();
+        let env = RunEnv { enabled: &enabled, waker: &w };
+        let by_hand = f.app.sync_by_hand(&addons, "paper", "a1", &root, &env);
+        assert_eq!(by_hand.is_ok(), syncs, "{by_hand:?}");
+        if syncs {
+            wait_for("the run of the control", || f.script.seen(methods::SYNC).len() == 1);
+            continue;
+        }
+        assert!(by_hand.unwrap_err().contains("nothing to sync"));
+        let now = Instant::now();
+        for at in [now, now + Duration::from_secs(2 * 3600)] {
+            assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, at).is_empty());
+        }
+        f.app.refresh_when_stale(&addons, &enabled, Some(&root), "laptop", &w, (now + Duration::from_secs(3 * 3600), "paper"));
+        assert!(f.app.sync_now(&addons, "paper", "a1", &root, true, &env).is_err());
+        f.app.queue.push(super::queue::Entry { addon: "paper".to_string(), account: "a1".to_string(), vault: root.clone(), work: super::queue::Work::Sync { confirmed: false, manual: true } });
+        assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, now).is_empty());
+        assert!(f.app.queue.is_empty(), "what waited is dropped");
+        assert!(f.made.lock().unwrap().is_empty(), "the add-on is not even started for a sync");
+        assert!(f.script.seen(methods::SYNC).is_empty());
+    }
+}

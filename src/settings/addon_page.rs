@@ -44,7 +44,9 @@ fn accounts_extras(manifest: &Manifest, name: &str, tab: SettingsTab, id: &str) 
         return Vec::new();
     }
     let anchor = addon_accounts::anchor_of(id);
-    let help = "accounts account add edit remove sign in sync token url folder".to_string();
+    // (nothing to sync and no folder for an add-on that only answers, EXT-453)
+    let synced = if manifest.syncs_accounts() { " sync folder" } else { "" };
+    let help = format!("accounts account add edit remove sign in token url{synced}");
     let fields = manifest.account_schema.iter().flat_map(|s| s.fields.iter().map(|f| f.label.clone()));
     std::iter::once("Accounts".to_string()).chain(fields).map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone() }).collect()
 }
@@ -59,9 +61,9 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
         // the host's own page has no manifest, and an add-on that is not installed has none to read
         let has_manifest = p.state != PageState::NotInstalled && p.id != super::clipper_page::ID;
         if let Some(manifest) = has_manifest.then(|| app.manifest(&p.id)).flatten() {
-            out.extend(accounts_extras(&manifest, &page::name_of(&p.id), tab, &p.id));
+            out.extend(accounts_extras(&manifest, &app.shown_name(&p.id), tab, &p.id));
             let importers = crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id);
-            out.extend(importers.flat_map(|i| importer_extras(&page::name_of(&p.id), tab, &p.id, &i)));
+            out.extend(importers.flat_map(|i| importer_extras(&app.shown_name(&p.id), tab, &p.id, &i)));
         }
     }
     out

@@ -40,13 +40,14 @@ account = true
 # The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, ..., EXT-104). The address is the host's `url`: the address
 # of the Immich, with the path it is served below, if any (IMM-002).
 [account_schema]
+sync = false
 
 [[account_schema.fields]]
 id = "api_key"
 label = "API key"
 kind = "secret"
 required = true
-help = "A key with the permissions asset.read and asset.view, and asset.download to download originals; album.read is optional, for the albums on the card. It is kept in the system's keyring and never written to a file."
+help = "A key with the permissions asset.read and asset.view, and asset.download to download originals; album.read is optional, for the albums on the card."
 
 [[account_schema.fields]]
 id = "search_content"

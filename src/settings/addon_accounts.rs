@@ -5,9 +5,9 @@
 //! (`app/addons.rs`).
 
 use super::anchor::anchor;
+use crate::addon_settings::shown_name;
 use crate::extension::accounts::form::{secret_fields, Form, RowState};
 use crate::extension::accounts::model::{default_of, MAX_SYNC_HOURS};
-use crate::extension::app::page::name_of;
 use crate::extension::app::AddonAccounts;
 use crate::i18n::tr;
 use crate::logins::Login;
@@ -273,25 +273,11 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
             ui.add(egui::TextEdit::singleline(&mut f.account.url).id_salt(("addon-account", &id, "url")).hint_text("https://…"));
         });
     }
-    ui.horizontal(|ui| {
-        ui.label("Folder");
-        ui.add(egui::TextEdit::singleline(&mut f.account.folder).id_salt(("addon-account", &id, "folder")).hint_text("empty: the add-on's own"));
-    });
-    theme::hint(ui, "The folder is below the addons folder of the vault.");
-    crate::clickable::pointer(ui.checkbox(&mut f.account.sync_on_start, "Sync when Shale starts"));
-    ui.horizontal(|ui| {
-        ui.label("Sync every");
-        ui.add(egui::DragValue::new(&mut f.account.sync_hours).range(0..=MAX_SYNC_HOURS));
-        ui.label("hours (0: not regularly)");
-    });
-    for s in secret_fields(manifest) {
-        ui.horizontal(|ui| {
-            ui.label(&s.label);
-            let hint = if f.editing { "empty: keep the stored one" } else { "" };
-            crate::secrets::password_edit(ui, f.secrets.entry(s.id.clone()).or_default(), hint, 260.0);
-        });
-        theme::hint(ui, "It is kept in the system keyring and never shown to the add-on.");
+    // (an add-on that only answers keeps no notes and is never synced, EXT-453)
+    if manifest.syncs_accounts() {
+        sync_ui(ui, f, &id);
     }
+    secrets_ui(ui, f, manifest);
     let schema = manifest.account_schema.clone().unwrap_or_default();
     let salt = format!("addon-account-{id}");
     for sf in schema.fields.iter().filter(|sf| sf.kind != FieldKind::Secret) {
@@ -328,6 +314,36 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
     });
 }
 
+/// Where the notes of an account go and when they are fetched.
+fn sync_ui(ui: &mut Ui, f: &mut Form, id: &str) {
+    ui.horizontal(|ui| {
+        ui.label("Folder");
+        ui.add(egui::TextEdit::singleline(&mut f.account.folder).id_salt(("addon-account", id, "folder")).hint_text("empty: the add-on's own"));
+    });
+    theme::hint(ui, "The folder is below the addons folder of the vault.");
+    crate::clickable::pointer(ui.checkbox(&mut f.account.sync_on_start, "Sync when Shale starts"));
+    ui.horizontal(|ui| {
+        ui.label("Sync every");
+        ui.add(egui::DragValue::new(&mut f.account.sync_hours).range(0..=MAX_SYNC_HOURS));
+        ui.label("hours (0: not regularly)");
+    });
+}
+
+/// The secrets of an account, each with what the manifest says about it (EXT-104) and where the host keeps it.
+fn secrets_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest) {
+    for s in secret_fields(manifest) {
+        ui.horizontal(|ui| {
+            ui.label(&s.label);
+            let hint = if f.editing { "empty: keep the stored one" } else { "" };
+            crate::secrets::password_edit(ui, f.secrets.entry(s.id.clone()).or_default(), hint, 260.0);
+        });
+        if let Some(help) = manifest.account_schema.iter().flat_map(|a| &a.fields).find(|a| a.id == s.id).and_then(|a| a.help.as_deref()) {
+            theme::hint(ui, help);
+        }
+        theme::hint(ui, "It is kept in the system keyring and never shown to the add-on.");
+    }
+}
+
 /// The buttons of the manifest's account actions (EXT-104, #1101, EXT-390): each makes its call in the background (a spinner beside it, no second press while it
 /// runs) from the account as the form holds it, with the secret typed or the stored one, and what it said is written under the buttons; a new account has them too.
 fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
@@ -361,11 +377,21 @@ pub fn anchor_of(id: &str) -> String {
     format!("addon-accounts.{id}")
 }
 
+/// What the button **Remove** of an account says: an add-on that never syncs has written no notes (EXT-453).
+fn removal_text(manifest: &shale_source_protocol::Manifest) -> &'static str {
+    if manifest.syncs_accounts() {
+        "Its notes stay in the vault; its stored secrets are removed"
+    } else {
+        "Its stored key is removed"
+    }
+}
+
 /// Draws the accounts of every add-on in `views`, and the form when there is one; what the person did.
 pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, registry: &[Login]) -> Vec<Action> {
     let mut actions = Vec::new();
     for v in views {
-        let name = name_of(&v.id);
+        // (the add-on's own name where its manifest has one, EXT-232)
+        let name = shown_name(v.manifest.name.as_deref(), &v.id);
         theme::section(ui, format!("Accounts of {name}"));
         // (the search finds the accounts of each add-on by a row of its own, `addon_page::extras`, which names this anchor)
         anchor(ui, &anchor_of(&v.id), |ui| {
@@ -389,7 +415,7 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, r
                     if v.manifest.capabilities.oauth && crate::clickable::pointer(ui.small_button("Sign in")).on_hover_text("Sign in through the add-on's steps").clicked() {
                         actions.push(Action::SignIn(v.id.clone(), a.id.clone()));
                     }
-                    if crate::clickable::pointer(ui.small_button("Remove")).on_hover_text("Its notes stay in the vault; its stored secrets are removed").clicked() {
+                    if crate::clickable::pointer(ui.small_button("Remove")).on_hover_text(removal_text(&v.manifest)).clicked() {
                         actions.push(Action::Remove(v.id.clone(), a.id.clone()));
                     }
                     if r.syncing || r.waiting {

@@ -57,6 +57,8 @@ fn nbx_006_the_card_paths_are_the_pages_of_the_types() {
 #[test]
 fn nbx_002_the_form_has_the_token_and_one_checkbox_for_each_type() {
     let schema = manifest().account_schema.expect("an account schema");
+    // the add-on only answers: nothing of it is synced (EXT-453)
+    assert!(!schema.sync);
     let secret = &schema.fields[0];
     assert_eq!((secret.id.as_str(), &secret.kind), ("token", &FieldKind::Secret));
     let help = secret.help.as_deref().unwrap_or_default();

@@ -41,7 +41,7 @@ id = "token"
 label = "Access token"
 kind = "secret"
 required = true
-help = "A personal access token of the forge. A token that may only read is enough to read (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository). It is kept in the system's keyring and never written to a file."
+help = "A personal access token of the forge. A token that may only read is enough to read (GitHub fine-grained: Issues and Pull requests read; GitLab read_api; Gitea and Forgejo read:issue and read:repository)."
 
 [[account_schema.fields]]
 id = "kind"
