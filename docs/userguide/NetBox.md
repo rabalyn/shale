@@ -14,11 +14,17 @@ Link to the devices, addresses and networks of your [NetBox](https://netbox.dev)
 3. Choose the **types to search**. Devices, virtual machines, IP addresses, prefixes, VLANs and sites are on; racks, circuits, clusters and tenants are off.
 4. **Check the account** says which version of NetBox answers and which of the chosen types the token may view. NetBox older than 4.1 works but is not tested.
 
+![[settings-netbox.webp]]
+
 You can have several accounts, one for each NetBox.
 
 # Link to an object
 
 Type `[[n ` and the start of a name, an address or a serial number. Each chosen type is asked for at most five matches, and the list shows the best eight, those whose name begins with your text first. A row shows the name, the type, and the status and site (for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
+
+![[netbox-list.webp]]
+
+You can also open the list without typing the prefix: **NetBox** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]).
 
 The letter **n** is only the default: change it under **Settings → Add-ons → NetBox → Prefix after [[**.
 
@@ -26,7 +32,11 @@ A type your token may not view is left out of the list. If none can be searched,
 
 # The card
 
-Resting the pointer on a link to an object of one of your accounts shows its card: status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, vCPUs, memory and disk, VRF, VLAN, DNS name, what an address is assigned to, provider, tenant, description, tags and when it was last changed, whichever of them the object has. Comments and custom fields are not read. If the card cannot be had, it says whether the object is gone, the token may not view it or was refused, or the server cannot be reached.
+Resting the pointer on a link to an object of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, vCPUs, memory and disk, VRF, VLAN, DNS name, what an address is assigned to, provider, tenant, description, tags and when it was last changed, whichever of them the object has. Comments and custom fields are not read. If the card cannot be had, it says whether the object is gone, the token may not view it or was refused, or the server cannot be reached.
+
+Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
+
+![[netbox-card.webp]]
 
 # What leaves your computer
 

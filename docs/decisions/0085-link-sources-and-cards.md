@@ -1,8 +1,8 @@
 # ADR-0085: Link sources and link cards: an add-on answers a search after `[[x ` and says what an address leads to; NetBox and Immich are the first two
 
-- **Status**: Proposed (2026-12-22). The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
+- **Status**: Accepted (2026-12-22). The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
 - **Date**: 2026-12-22
-- **Specs**: EXT-430 to EXT-452 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-009 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-010 ([`docs/spec/immich.md`](../spec/immich.md)), all SHOULD BE
+- **Specs**: EXT-430 to EXT-452 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-010 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-012 ([`docs/spec/immich.md`](../spec/immich.md)); the status of each row is in those files
 - **Issues**: #1584 (the shared part), #1585 (NetBox), #1586 (Immich); related: #1583 (menus that list the link sources), #1579, #1336
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (the protocol, no secret to an add-on), [ADR-0063](0063-store-the-same-file-once.md) (the same file once), [ADR-0064](0064-network-allowlist-and-socket-relay.md) and [ADR-0065](0065-one-connection-broker.md) (the host sends every request), [ADR-0077](0077-addon-sdk-and-two-classes.md) (the SDK), [ADR-0081](0081-forge-accounts-addon.md) (links are plain https addresses)
 

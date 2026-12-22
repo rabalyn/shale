@@ -14,13 +14,27 @@ Link to the pictures of your [Immich](https://immich.app) photo library from you
 3. **Search by what is in the picture** is on. It works only if the server has smart search switched on.
 4. **Check the account** says which version of Immich answers, which of the permissions the key has, and whether search by content works.
 
+![[settings-immich.webp]]
+
 You can have several accounts, one for each Immich.
 
 # Link to a picture or download it
 
-Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on. The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
+Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on.
+
+![[immich-list.webp]]
+
+You can also open the list without typing the prefix: **Immich** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]). The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
+
+![[immich-insert.webp]]
 
 A row of a picture also offers **Download**, which saves the picture into your vault and links to that file: press its button, or turn the whole list to Download with **Alt+Shift+L** (you can change the key). A video can only be linked.
+
+The first download into a vault asks you once, on this computer. The web link is written at once and becomes the picture when the file has arrived. Undoing a finished download takes two steps of **Ctrl+Z**: the first brings back the web link, the second the text before it.
+
+The file goes into the media folder, named after the original. An existing file is never overwritten, and a picture that the vault already has is stored only once and linked.
+
+A download that arrives incomplete is not saved: the web link stays and you can pick again. Shale knows this from the checksum or the size of the file, when the server says one. Otherwise it reads the file to its end, which it can only do for JPEG, PNG, WebP and GIF, so a HEIC or RAW original with neither is refused too. A picture of an external library that has changed since Immich's last scan is refused until Immich has scanned it again.
 
 The letter **i** is only the default: change it under **Settings → Add-ons → Immich → Prefix after [[**.
 
@@ -31,11 +45,17 @@ On the add-on's page you choose what a download saves, and you can change both f
 - **Size**: the original, or a copy of at most 1024, 2048 (the default) or 4096 pixels on the long side.
 - **Location**: **remove** (the default) saves the picture without the place where it was taken; **keep** leaves it in.
 
-For HEIC and RAW files there are limits: the original is saved only with its location. Without the location you get only a smaller picture, as large as the server's preview, or its full-size picture if the administrator of the server switched that on. Some other files, such as animated pictures, can likewise be saved only as they are.
+While the list stands on Download, **Alt+Shift+S** goes to the next size and **Alt+Shift+G** keeps or removes the location. You can change both keys under **Settings → Keybindings**.
+
+For HEIC, AVIF and RAW files there are limits: the original is saved only with its location. Without the location you get only a smaller picture, as large as the server's preview, or its full-size picture if the administrator of the server switched that on. The other choices are refused with a sentence that says what is possible. Some other files, such as animated pictures or very large ones, have the same limits.
 
 # The card
 
-Resting the pointer on a link to a picture of one of your accounts shows its card: file name, date taken, place in words, camera and lens, exposure, size, albums, people, tags and description, whichever of them there are. The coordinates are never shown, and hidden people are left out. If the card cannot be had, it says whether the picture is gone, the key may not view it or was refused, or the server cannot be reached.
+Resting the pointer on a link to a picture of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows file name, date taken, place in words, camera and lens, exposure, size, albums, people, tags and description, whichever of them there are. The coordinates are never shown, and hidden people are left out. If the card cannot be had, it says whether the picture is gone, the key may not view it or was refused, or the server cannot be reached.
+
+Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
+
+![[immich-card.webp]]
 
 # What leaves your computer
 

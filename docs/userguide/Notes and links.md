@@ -71,7 +71,7 @@ Back to [[Start here]].
   (Ctrl+V) does the same. See [[Sounds and videos]] for the links a linked file gets.
 - Type `[[p ` and a name to link a person ([[Tags and people]]).
 - **Insert a link without typing a prefix:** the command palette (Ctrl+Shift+P) has **Insert a link from …** for Paperless (when the vault
-  has a server) and for the forges (when their add-on is on). A list with its own search field opens at the cursor; selected text is searched
+  has a server), for the forges and for every add-on that is a link source, such as [[NetBox]] and [[Immich]] (when their add-on is on). A list with its own search field opens at the cursor; selected text is searched
   for first and becomes the label of the link. Nothing changes until you pick, and one undo takes the link away. Esc closes the list.
 - **Links to the things on a server:** an add-on can be a *link source* with a letter of its own after `[[`, which you choose on the add-on's
   page in Settings. Type `[[`, the letter, a space and at least 2 characters: a moment after your last key Shale asks the server of each
