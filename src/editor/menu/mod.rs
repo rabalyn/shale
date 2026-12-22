@@ -4,6 +4,7 @@
 //! place that was clicked (EDIT-323). The popup itself is `popup.rs`.
 
 pub(crate) mod popup;
+pub(crate) mod preview;
 
 use crate::format::{self, Cmd, Out};
 use crate::lists;
@@ -312,6 +313,13 @@ fn block(text: &str, at: usize, make: impl Fn(&str, Range<usize>) -> Option<Out>
     let (start, end) = line(text, at);
     let content = start + markers(&text[start..end]);
     let (left, right) = (text[content..at.max(content)].trim(), text[at.max(content)..end].trim());
+    // a quote, callout or list item is not split: the block goes behind it, or in front of it when its first line
+    // was clicked at the start (EDIT-323)
+    if let Some((first, last)) = container(text, start) {
+        if !(start == first && left.is_empty() && !right.is_empty()) {
+            return Some(placed(text, last..last, "\n\n", body, select));
+        }
+    }
     Some(if !left.is_empty() && !right.is_empty() {
         let head = format!("{}\n\n", &text[..at]);
         let base = head.len();
@@ -325,6 +333,55 @@ fn block(text: &str, at: usize, make: impl Fn(&str, Range<usize>) -> Option<Out>
     } else {
         placed(text, end..end, "\n\n", body, select)
     })
+}
+
+/// The quote, callout or list item that holds the line starting at `at`: the start of its first line and the end of its
+/// last, with the lines that continue it without their mark.
+fn container(text: &str, at: usize) -> Option<(usize, usize)> {
+    let lines = markdown::lines_with_offsets(text);
+    let here = lines.iter().rposition(|(start, _)| *start <= at)?;
+    let line = |i: usize| lines[i].1;
+    let blank = |i: usize| line(i).trim().is_empty();
+    let indent = |i: usize| line(i).len() - line(i).trim_start().len();
+    let quoted = |i: usize| quote_prefix(line(i)).is_some();
+    let item = |i: usize| lists::list_prefix(line(i)).is_some();
+    // a line that goes on with the paragraph above without saying so
+    let lazy = |i: usize| {
+        let l = line(i).trim_start();
+        !blank(i) && !item(i) && heading_level(l).is_none() && !["```", "~~~", "|", "---", "$$"].iter().any(|m| l.starts_with(m))
+    };
+    let mut last = here;
+    let first = if quoted(here) {
+        let first = (0..here).rev().take_while(|&i| quoted(i)).last().unwrap_or(here);
+        while last + 1 < lines.len() && (quoted(last + 1) || lazy(last + 1)) {
+            last += 1;
+        }
+        first
+    } else {
+        let first = if item(here) {
+            here
+        } else if !blank(here) && indent(here) > 0 {
+            (0..here).rev().find(|&i| !blank(i) && (item(i) && indent(i) < indent(here) || indent(i) == 0)).filter(|&i| item(i))?
+        } else {
+            return None;
+        };
+        let deeper = |i: usize| !blank(i) && indent(i) > indent(first);
+        let mut next = last + 1;
+        while next < lines.len() {
+            if blank(next) {
+                next += 1;
+                continue;
+            }
+            // after a blank line only what is indented belongs to the item still
+            if !(deeper(next) || next == last + 1 && lazy(next)) {
+                break;
+            }
+            last = next;
+            next += 1;
+        }
+        first
+    };
+    Some((lines[first].0, lines[last].0 + line(last).len()))
 }
 
 /// A row or column more in the table at `at`, as the buttons of the grid make it (EDIT-025).

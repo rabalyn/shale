@@ -41,9 +41,10 @@ impl ShaleApp {
     }
 
     /// Do `pick`, in the open note whose text it was opened on.
-    pub(crate) fn editor_menu_pick(&mut self, ctx: &egui::Context, pick: Pick) {
-        let (rel, sel) = (pick.at.rel.clone(), pick.at.sel.clone());
-        let Some(text) = self.notes.get(&rel).map(|d| d.text.clone()).filter(|t| *t == *pick.at.text) else { return };
+    pub(crate) fn editor_menu_pick(&mut self, ctx: &egui::Context, mut pick: Pick) {
+        let rel = pick.at.rel.clone();
+        let Some(text) = self.notes.get(&rel).map(|d| d.text.clone()).filter(|t| popup::carry(&mut pick.at, t)) else { return };
+        let sel = pick.at.sel.clone();
         let active = self.tabbar.active;
         let Some(tab) = self.tabbar.tabs.get_mut(active).filter(|t| t.editor.id == pick.at.editor && !t.reading) else { return };
         let request = match &pick.what {
@@ -59,5 +60,135 @@ impl ShaleApp {
         };
         tab.editor.menu_place(ctx, &text, sel);
         self.thesis_request(&rel, request);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::data_tests::{app_in, type_text};
+    use crate::editor::menu::popup::Target;
+    use std::path::Path;
+
+    fn frame(app: &mut ShaleApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.run_frame(ui));
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+        texts
+    }
+
+    // spec: EDIT-327, DATA-001
+    #[test]
+    fn edit_327_an_autosave_with_a_preview_shown_writes_only_the_note() {
+        let (mut app, d) = app_in("edit-327-autosave", &[("N.md", b"- one\n")]);
+        app.open(Path::new("N.md"), false);
+        let ctx = egui::Context::default();
+        app.ctx = Some(ctx.clone());
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        type_text(&mut app, "N.md", "- one two\n");
+        // the first frame saves it and stamps its properties
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let editor = app.tabbar.tabs[app.tabbar.active].editor.id;
+        let text = app.notes[Path::new("N.md")].text.to_string();
+        // typed just now: the autosave is not due yet
+        let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
+        (doc.dirty, doc.last_edit) = (true, std::time::Instant::now());
+        let at = text.find("two").unwrap();
+        popup::open(&ctx, egui::pos2(500.0, 200.0), Target { editor, rel: "N.md".into(), text: Arc::new(text.clone()), sel: at..at, grid: false });
+        let entry = crate::i18n::tr("menu-another-item");
+        let at = (0..4).map(|_| frame(&mut app, &ctx, vec![])).last().unwrap().into_iter().find(|(t, _)| *t == entry).expect("the menu is shown").1.center();
+        let mut shown = Vec::new();
+        for _ in 0..4 {
+            shown = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        assert!(shown.iter().any(|(t, _)| *t == crate::i18n::tr("menu-preview")), "the preview is shown: {shown:?}");
+        // now it is due, while the preview is shown
+        app.notes.get_mut(Path::new("N.md")).unwrap().last_edit = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        app.autosave();
+        let written = crate::fsutil::read_to_string(d.join("N.md")).unwrap();
+        assert_eq!(crate::note_props::unstamped(&written), "- one two\n", "the preview is not written");
+        let doc = &app.notes[Path::new("N.md")];
+        assert_eq!((crate::note_props::unstamped(&doc.text).as_ref(), doc.dirty), ("- one two\n", false));
+    }
+
+    /// Open the menu of a note starting as `start`, let the autosave stamp its properties under it and choose "another item".
+    fn choose_after_a_stamp(tag: &str, start: &str) {
+        let (mut app, d) = app_in(tag, &[("N.md", start.as_bytes())]);
+        app.open(Path::new("N.md"), false);
+        let ctx = egui::Context::default();
+        app.ctx = Some(ctx.clone());
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let editor = app.tabbar.tabs[app.tabbar.active].editor.id;
+        let text = app.notes[Path::new("N.md")].text.to_string();
+        let at = text.find("two").unwrap();
+        // the last key was just now: the autosave comes while the menu is open
+        let typed = text.replace("two", "two2");
+        type_text(&mut app, "N.md", &typed);
+        app.notes.get_mut(Path::new("N.md")).unwrap().last_edit = std::time::Instant::now();
+        popup::open(&ctx, egui::pos2(500.0, 200.0), Target { editor, rel: "N.md".into(), text: Arc::new(typed.clone()), sel: at..at, grid: false });
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        app.notes.get_mut(Path::new("N.md")).unwrap().last_edit = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        app.autosave();
+        let stamped = app.notes[Path::new("N.md")].text.to_string();
+        assert_ne!(stamped, typed, "the save stamped the properties");
+        let entry = crate::i18n::tr("menu-another-item");
+        let shown = (0..3).map(|_| frame(&mut app, &ctx, vec![])).last().unwrap();
+        let p = shown.into_iter().find(|(t, _)| *t == entry).expect("the menu is still open").1.center();
+        for pressed in [true, false] {
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+        }
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let new = app.notes[Path::new("N.md")].text.to_string();
+        assert!(crate::note_props::unstamped(&new).starts_with("- one two2\n- "), "another item behind the clicked one: {new:?}");
+        frame(&mut app, &ctx, vec![egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+        frame(&mut app, &ctx, vec![]);
+        let undone = app.notes[Path::new("N.md")].text.to_string();
+        assert_eq!(crate::note_props::unstamped(&undone), crate::note_props::unstamped(&stamped), "one undo step");
+        drop(d);
+    }
+
+    // spec: EDIT-327, DATA-001
+    #[test]
+    fn edit_327_a_stamp_of_the_properties_keeps_the_menu_open_and_the_pick_lands() {
+        choose_after_a_stamp("edit-327-stamp", "---\ncreated: 2020-01-01T00:00:00+00:00\nmodified: 2020-01-01T00:00:00+00:00\n---\n- one two\n");
+        // the first stamp of a note without properties
+        choose_after_a_stamp("edit-327-first-stamp", "- one two\n");
+    }
+
+    // spec: EDIT-327
+    #[test]
+    fn edit_327_a_place_is_carried_over_a_change_of_the_properties_only() {
+        let at = |text: &str, sel: std::ops::Range<usize>| Target { editor: egui::Id::unique("e"), rel: "N.md".into(), text: Arc::new(text.to_string()), sel, grid: false };
+        let old = "---\na: 1\n---\nbody\n";
+        let mut t = at(old, 15..17);
+        assert!(popup::carry(&mut t, "---\na: 1234\n---\nbody\n"));
+        assert_eq!((t.sel.clone(), &t.text[t.sel.clone()]), (18..20, "dy"));
+        let mut t = at("body\n", 0..0);
+        assert!(popup::carry(&mut t, "---\na: 1\n---\nbody\n"));
+        assert_eq!(t.sel, 13..13);
+        for (sel, now) in [(15..17, "---\na: 2\n---\nbodyx\n"), (15..17, "x\n---\na: 1\n---\nbody\n"), (4..5, "---\na: 2\n---\nbody\n"), (4..17, "---\na: 2\n---\nbody\n")] {
+            let mut t = at(old, sel.clone());
+            assert!(!popup::carry(&mut t, now), "{sel:?} {now:?}");
+            assert_eq!((t.sel, t.text.as_str()), (sel, old), "left as it was");
+        }
     }
 }

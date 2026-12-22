@@ -278,11 +278,14 @@ section of Settings → Keybindings that holds them.
 - A **right click** on the text of a note opens Cut, Copy, Paste, Select all, **Insert ▸** and **Format ▸** (the
   toolbar's and the thesis bar's commands and the templates), done at the clicked place in one undo step, with
   entries that fit the place on top (table rows and columns, list items, quote lines, carousel pictures, headings,
-  captions, Copy code); what would break the place is off with its reason (EDIT-321 to EDIT-326, #1579, #1213).
+  captions, Copy code); what would break the place is off with its reason. An entry under the pointer or reached with
+  the arrow keys is **previewed** in the note, marked as such and only painted (EDIT-321 to EDIT-327, #1579, #1213).
 
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
   ![The heading list of the right-click menu](userguide/z_media/screenshots/editor-menu-headings.webp)
+
+  ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)
 
   ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.webp)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
