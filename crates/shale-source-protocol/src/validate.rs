@@ -427,6 +427,7 @@ mod tests {
             catalogue: None,
             links: vec![],
             default_enabled: false,
+            icon: None,
             name: None,
             note_types: vec![],
         };

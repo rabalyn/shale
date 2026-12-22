@@ -160,9 +160,20 @@ pub struct Manifest {
     /// The name the host shows for the add-on ("DokuWiki"); none: the id as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Which of the host's icons the add-on has in the ribbon (EXT-417): a name the host knows ("ticket"); none or another: the
+    /// neutral one. A value that is no text is ignored, so it never refuses the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "text_or_nothing")]
+    pub icon: Option<String>,
     /// The note types of the add-on, as data only (EXT-157, TOML `[[note_types]]`): the host checks every entry and skips the bad ones (EXT-158).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub note_types: Vec<super::note_types::NoteTypeDecl>,
+}
+
+fn text_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) => Some(s),
+        _ => None,
+    })
 }
 
 impl Manifest {
@@ -454,6 +465,7 @@ pub(crate) mod fixtures {
             catalogue: None,
             links: vec![],
             default_enabled: false,
+            icon: None,
             name: None,
             note_types: vec![],
         }

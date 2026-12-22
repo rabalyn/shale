@@ -88,6 +88,9 @@ inside a quote keeps its levels (see [[Notes and links]]), a signature starts wi
 `<number> <title> files` (named like the note) in `addons/Zammad-Tickets/data/<year>/<month>/` and linked below their article; a picture that was
 pasted into the mail stands in the text where it was pasted, and is not listed below again; a file over the limit (25 MB by default)
 is not downloaded and the note links back to the ticket; a tiny signature logo that came before is not saved again.
+A file is not downloaded a second time while Shale knows that it wrote it for that attachment and the file still holds the
+same content. If you changed the file, yours stays as it is and the attachment is saved next to it under a new name (`…-2`);
+it is never overwritten.
 
 **Your own text is yours.** Everything below `## My notes`, other properties and your own tags are kept byte
 for byte. If you edit what the sync owns (an article's text, the state) and the ticket changes later,
@@ -95,7 +98,7 @@ the note is written anew and **your version is kept** as `<name> (my edit <date 
 
 # The tickets view
 
-**Zammad Tickets** in the sidebar shows the tickets as one tree: your Zammad **account**, below it the **groups** (a group `Support::Level 1` is the branch `Level 1` below `Support`; tickets without a group are under **No group**, last), below a group the **years** and **months** the tickets were created in (newest first), and in a month the tickets, newest first. Tickets without a readable creation date are under **No date**, last in their group.
+**Zammad Tickets** in the sidebar shows the tickets as one tree (open it with the ticket icon in the ribbon, which is there when you have an account and this vault uses the add-on, see [[Window layout]]): your Zammad **account**, below it the **groups** (a group `Support::Level 1` is the branch `Level 1` below `Support`; tickets without a group are under **No group**, last), below a group the **years** and **months** the tickets were created in (newest first), and in a month the tickets, newest first. Tickets without a readable creation date are under **No date**, last in their group.
 
 - A ticket row shows its title, its state and its **age since it was created**: "today", "3 d", "5 mo" or "2 y" (whole days up to the same day of the next month, then whole months, then whole years). A ticket that is open has a filled dot, a pending one a ring and a closed one a tick, so you do not need the colour to tell them apart; pending and closed tickets are also a little quieter.
 - Every branch shows how many of its tickets are open of all of them (`4/31`; hover for "4 open of 31"). Only tickets of the type open count as open; pending, closed and tickets whose state type Shale does not know yet count in the total. Until a sync has written the state type into the notes (the first sync after an update does that for every ticket), the open count can be too low.

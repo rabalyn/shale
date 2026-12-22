@@ -12,6 +12,7 @@
 //! * [`source_link`]: "Open in <add-on>" from the address a family names (EXT-125): the link at the top of a note, the button, the menu entry
 //!   and the command, all from one checked address.
 //! * [`panel`]: the declarative panel in the right sidebar.
+//! * [`ribbon`]: the icon in the ribbon of an add-on that is in use in the vault (EXT-417).
 //! * [`forms`]: the form of an action (or a compose form) drawn from its schema, the host's confirmation of a destructive action
 //!   and the undo of an undoable one.
 //! * [`sign_in`]: the sign-in steps as a dialog.
@@ -25,6 +26,7 @@ pub mod forms;
 pub mod pane;
 pub mod panel;
 pub mod register;
+pub(crate) mod ribbon;
 pub mod sign_in;
 pub mod source_link;
 pub mod tree;
@@ -32,6 +34,8 @@ pub mod view;
 
 #[cfg(test)]
 mod panel_links_ui_tests;
+#[cfg(test)]
+mod ribbon_tests;
 #[cfg(test)]
 mod source_link_ui_tests;
 #[cfg(test)]

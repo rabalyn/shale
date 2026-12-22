@@ -49,6 +49,8 @@ mod merge_tests;
 #[cfg(test)]
 mod owned_tests;
 #[cfg(test)]
+mod proof_tests;
+#[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]
 mod rewrite_tests;
