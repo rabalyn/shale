@@ -386,7 +386,7 @@ fn reduce(bytes: &[u8], format: Format, meta: &Meta, side: u32, location: Locati
     let facts = tags::facts(&meta.exif);
     let img = decode_upright(bytes, facts.orientation, side)?;
     let exif = tags::write(&facts.picture(false), &facts.shot, &gps);
-    let (out, made_as) = encode(&img, format, exif.as_deref(), meta.icc.as_deref())?;
+    let out = encode(&img, format, exif.as_deref(), meta.icc.as_deref())?;
     let wanted = (!gps.is_empty()).then(|| check::Coords::wanted(&meta.exif, &gps));
     if !check::clean(&out, wanted.as_ref()) {
         return Err(Refusal::NotCertain);
@@ -412,7 +412,7 @@ fn decode_upright(bytes: &[u8], orientation: Option<u16>, side: u32) -> Result<D
 
 /// Encode anew: PNG for a PNG, a GIF and whatever is see-through, else JPEG (WebP can only be written without loss,
 /// which would make a photo several times as large). The container is then built from the same allow-list.
-fn encode(img: &DynamicImage, source: Format, exif: Option<&[u8]>, icc: Option<&[u8]>) -> Result<(Vec<u8>, Format), Refusal> {
+fn encode(img: &DynamicImage, source: Format, exif: Option<&[u8]>, icc: Option<&[u8]>) -> Result<Vec<u8>, Refusal> {
     let see_through = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < u8::MAX);
     let gray = !img.color().has_color();
     // a profile of another colour space (CMYK, decoded as RGB) would give wrong colours
@@ -422,12 +422,12 @@ fn encode(img: &DynamicImage, source: Format, exif: Option<&[u8]>, icc: Option<&
     let made = if see_through || matches!(source, Format::Png | Format::Gif) {
         let encoder = image::codecs::png::PngEncoder::new(&mut out);
         encoder.write_image(img.as_bytes(), img.width(), img.height(), img.color().into()).map_err(|_| Refusal::Broken)?;
-        png::rebuild(&out, exif, icc).map(|b| (b, Format::Png))
+        png::rebuild(&out, exif, icc)
     } else {
         let flat = if gray { DynamicImage::ImageLuma8(img.to_luma8()) } else { DynamicImage::ImageRgb8(img.to_rgb8()) };
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
         encoder.write_image(flat.as_bytes(), flat.width(), flat.height(), flat.color().into()).map_err(|_| Refusal::Broken)?;
-        jpeg::rebuild(&out, exif, icc).map(|b| (b, Format::Jpeg))
+        jpeg::rebuild(&out, exif, icc)
     };
     made.ok_or(Refusal::Broken)
 }
