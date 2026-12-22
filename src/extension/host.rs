@@ -873,6 +873,14 @@ impl Supervisor {
             // a service of the host (EXT-055): its handler answers; without one an error value, so the extension goes on
             Ok(Checked::ServiceRequest(r)) => {
                 let features = lock(&self.shared.negotiated).as_ref().map(|n| n.features.clone()).unwrap_or_default();
+                // one whose work may take long is answered by the handler on a thread of its own (EXT-171)
+                let r = match (&self.cfg.services, &self.link) {
+                    (Some(handler), Some(live)) => match handler.take_over(r, &lock(&self.shared.accounts), &features, &live.out) {
+                        Some(r) => r,
+                        None => return,
+                    },
+                    _ => r,
+                };
                 let started = Instant::now();
                 let outcome = match &self.cfg.services {
                     Some(handler) => handler.handle(&r, &lock(&self.shared.accounts), &features),

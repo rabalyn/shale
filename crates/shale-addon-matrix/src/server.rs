@@ -3,7 +3,7 @@
 //! chat requests are answered by the [`Service`](crate::service::Service). What the add-on asks of the host (`net/allow`) is a request of its own whose
 //! answer the SDK's reader routes back ([`request_async`] waits for it in async code).
 
-use crate::net::Route;
+use crate::net::{BoxFuture, Route};
 use crate::service::Service;
 use shale_addon_sdk::hello::{self, V1_2};
 use shale_addon_sdk::threaded::{self, Answer, Call, Handled, Options};
@@ -31,11 +31,16 @@ pub fn hello() -> Hello {
 
 /// A request to the host from async code: the SDK calls back with the answer once its reader routed it, which wakes the task that waits here.
 pub async fn request_async(out: &Outbox, method: &str, params: impl serde::Serialize) -> Answer {
+    request_now(out, method, params).await
+}
+
+/// A request that goes out **with this call**, not when the answer is first awaited: two of them reach the host in the order they were made.
+pub fn request_now(out: &Outbox, method: &str, params: impl serde::Serialize) -> BoxFuture<'static, Answer> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     out.request_with(method, params, move |answer| {
         let _ = tx.send(answer);
     });
-    rx.await.unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")))
+    Box::pin(async move { rx.await.unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection"))) })
 }
 
 /// The chat service as the SDK's loop sees it.
@@ -76,9 +81,21 @@ pub fn serve<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, ro
 pub fn serve_with<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
     let out = Arc::new(Outbox::new(writer));
     let service = Service::start_with(out.clone(), dir, route, resolver)?;
+    serve_started(reader, &out, service)
+}
+
+/// Tests (and the host's tests, feature `fake`): [`serve_with`] for the pretend homeserver of this computer, which speaks `http`.
+#[cfg(any(test, feature = "fake"))]
+pub fn serve_pretend<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
+    let out = Arc::new(Outbox::new(writer));
+    let service = Service::start_configured(out.clone(), dir, Route::Direct, resolver, |root, services| crate::Config::for_test(root, crate::SIGN_IN_TIMEOUT, services))?;
+    serve_started(reader, &out, service)
+}
+
+fn serve_started<R: Read>(reader: R, out: &Arc<Outbox>, service: Arc<Service>) -> Result<(), String> {
     // a request of its own thread: a media file or a sign-in may wait for minutes
     let options = Options { thread_name: "shale-matrix-request".into(), stack_size: None };
-    threaded::serve(reader, &out, &Arc::new(Matrix(service.clone())), &options);
+    threaded::serve(reader, out, &Arc::new(Matrix(service.clone())), &options);
     service.shutdown();
     Ok(())
 }

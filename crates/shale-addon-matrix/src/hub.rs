@@ -220,7 +220,7 @@ impl Hub {
                 match changes.recv().await {
                     Ok(SessionChange::TokensRefreshed) => {
                         if let Some(tokens) = watched.session_tokens() {
-                            if let Err(message) = sessions.save(&account, None, &Session { tokens, store_key: store_key.clone() }) {
+                            if let Err(message) = sessions.save(&account, None, &Session { tokens, store_key: store_key.clone() }).await {
                                 out.failed(AccountCommand::KeepSignIn, format!("The renewed sign-in could not be saved: {message}"));
                             }
                         }

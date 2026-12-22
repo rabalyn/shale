@@ -257,14 +257,17 @@ fn window_on(dir: &TestDir, sessions: Arc<Handover>) -> Window {
 }
 
 fn new_sessions() -> Arc<Handover> {
-    Arc::new(Handover::new(Box::new(|_, _, _| {})))
+    Arc::new(Handover::new(Box::new(|_, _, _| super::sessions::kept())))
 }
 
 impl Signed {
     fn open(dir: &TestDir) -> Signed {
         let saved = Arc::new(Mutex::new(Vec::new()));
         let log = saved.clone();
-        let sessions = Arc::new(Handover::new(Box::new(move |_, _, session| log.lock().unwrap_or_else(|e| e.into_inner()).push(session.tokens.access_token.clone()))));
+        let sessions = Arc::new(Handover::new(Box::new(move |_, _, session| {
+            log.lock().unwrap_or_else(|e| e.into_inner()).push(session.tokens.access_token.clone());
+            super::sessions::kept()
+        })));
         Signed { window: window_on(dir, sessions), accounts: Vec::new(), saved }
     }
 

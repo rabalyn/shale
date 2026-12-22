@@ -27,11 +27,12 @@ use crate::extension::services::{Dispatch, ServiceHandler};
 use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::Value;
-use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
+use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{feature, methods, Manifest, NoteLayout, PendingProposal};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most bytes of one file of a proposal (EXT-101): a file over it is refused, whatever the account's own cap says (the add-on
@@ -419,6 +420,14 @@ impl Services {
 }
 
 impl ServiceHandler for Services {
+    fn take_over(&self, request: Request, accounts: &HashSet<String>, features: &[String], out: &Sender<Message>) -> Option<Request> {
+        let chat = lock(&self.chat).clone();
+        match chat {
+            Some(c) => c.take_over(request, accounts, features, out),
+            None => Some(request),
+        }
+    }
+
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
         if ChatServices::handles(&request.method) {
             let chat = lock(&self.chat).clone();

@@ -857,7 +857,7 @@ fn a_rebase_abort_that_git_refuses_in_the_adoption_stops_the_sync_and_the_next_o
     assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n");
     assert_eq!(read(&d.b, "Shared (conflict 2026-11-14 1200).md"), "shared by a\nb's line\n");
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
-    assert!(!objects(&d.env, &d.b).contains("hunter2"), "{}", d.env.git(&d.b, &["reflog", "--all", "--format=%gd %H %gs"]) + &d.env.git(&d.b, &["for-each-ref"]) + &d.env.git(&d.b, &["fsck", "--lost-found", "--no-reflogs"]));
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "{}", d.env.git(&d.b, &["reflog", "--all", "--format=%gd %H %gs"]) + d.env.git(&d.b, &["for-each-ref"]).as_str() + d.env.git(&d.b, &["fsck", "--lost-found", "--no-reflogs"]).as_str());
     assert!(!d.b.join(".git").join("shale-rebase.json").exists());
     assert_no_markers(&d.b);
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));

@@ -1,8 +1,9 @@
 //! Where the secrets of an account come from and go to (CHAT-005, EXT-171): the crate has no keyring. The host reads the access and refresh
 //! tokens and the store's passphrase from its keyring and hands them over in `account/open`; a session that is made or renewed goes back in the
-//! notification `account/session`. [`Sessions`] is that seam: the protocol server's is [`Handover`], a program that runs the crate in process
+//! request `account/session`, whose answer says whether the host kept it. [`Sessions`] is that seam: the protocol server's is [`Handover`], a program that runs the crate in process
 //! may give its own (the keyring of the window).
 
+use crate::net::BoxFuture;
 use matrix_sdk::SessionTokens;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -20,6 +21,14 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// Whether a session was kept: `Err` says why not, in words.
+pub type Kept = BoxFuture<'static, Result<(), String>>;
+
+/// The answer of a `save` that is kept at once.
+pub fn kept() -> Kept {
+    Box::pin(std::future::ready(Ok(())))
+}
+
 /// The session of each account, kept by whoever runs the crate.
 pub trait Sessions: Send + Sync {
     /// Whether a session can be kept at all (a keyring that refuses says no: nothing is signed in then, CHAT-230).
@@ -28,14 +37,15 @@ pub trait Sessions: Send + Sync {
     }
     /// The session of an account, or why there is none (in words).
     fn load(&self, account: &str) -> Result<Session, String>;
-    /// Keep the session of an account (a new sign-in, or renewed tokens); `device_id` is known after a sign-in.
-    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Result<(), String>;
+    /// Keep the session of an account (a new sign-in, or renewed tokens); `device_id` is known after a sign-in. The saving **starts with this call**,
+    /// not when the answer is first awaited, so calls are kept in the order they are made.
+    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Kept;
     /// Forget the session of an account.
     fn clear(&self, account: &str);
 }
 
-/// What `save` tells: the account, its device and its session, for the notification `account/session`.
-pub type Saved = Box<dyn Fn(&str, Option<&str>, &Session) + Send + Sync>;
+/// What `save` tells: the account, its device and its session, for the request `account/session`; the answer says whether it was kept.
+pub type Saved = Box<dyn Fn(&str, Option<&str>, &Session) -> Kept + Send + Sync>;
 
 /// The sessions of the protocol server: those the host handed over in `account/open`, held in memory only, and every `save` is told to the host,
 /// which keeps it in its keyring (EXT-171). Nothing is written to a file.
@@ -60,10 +70,10 @@ impl Sessions for Handover {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned().ok_or_else(|| "The host gave no sign-in for this account: it is not signed in on this computer any more.".to_string())
     }
 
-    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Result<(), String> {
+    /// The session is held here whatever the answer: a running account goes on when the host could not keep it.
+    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Kept {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), session.clone());
-        (self.saved)(account, device_id, session);
-        Ok(())
+        (self.saved)(account, device_id, session)
     }
 
     fn clear(&self, account: &str) {
@@ -86,12 +96,18 @@ mod tests {
         type Told = Vec<(String, Option<String>, Session)>;
         let told: Arc<Mutex<Told>> = Arc::default();
         let sink = told.clone();
-        let sessions = Handover::new(Box::new(move |account, device, session| sink.lock().unwrap().push((account.to_string(), device.map(str::to_string), session.clone()))));
+        let sessions = Handover::new(Box::new(move |account, device, session| {
+            sink.lock().unwrap().push((account.to_string(), device.map(str::to_string), session.clone()));
+            kept()
+        }));
         assert!(sessions.load("a1").unwrap_err().contains("no sign-in"));
         sessions.put("a1", session("ACCESS-1"));
         assert_eq!(sessions.load("a1").unwrap(), session("ACCESS-1"));
         assert!(told.lock().unwrap().is_empty(), "what the host gave is not given back");
-        sessions.save("a1", Some("DEV"), &session("ACCESS-2")).unwrap();
+        let answer = sessions.save("a1", Some("DEV"), &session("ACCESS-2"));
+        // (the saving started with the call: nothing has awaited the answer)
+        assert_eq!(told.lock().unwrap().len(), 1);
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(answer).unwrap();
         assert_eq!(sessions.load("a1").unwrap().tokens.access_token, "ACCESS-2");
         assert_eq!(told.lock().unwrap().as_slice(), [("a1".to_string(), Some("DEV".to_string()), session("ACCESS-2"))]);
         let shown = format!("{:?}", session("ACCESS-2"));

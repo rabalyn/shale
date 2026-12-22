@@ -5,8 +5,8 @@ use serde::de::DeserializeOwned;
 use shale_source_protocol::framing::{Message, Request, Response, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{Validate, ValidationError};
 use shale_source_protocol::{
-    check_build_id, check_timeline_changes, is_experimental, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, ForgeChanged, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, ACCOUNT_SESSION, CHAT_ROOMS,
-    CHAT_UPDATE, FORGE_CHANGED, MAX_STREAM_CHUNK, NET_ALLOW,
+    check_build_id, check_timeline_changes, is_experimental, kind_from_addon, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, ForgeChanged, Hello, Kind, NetAck, NetClose, NetData, Notify, TaskProgress, CHAT_ROOMS,
+    CHAT_UPDATE, FORGE_CHANGED, MAX_STREAM_CHUNK,
 };
 use std::collections::HashSet;
 
@@ -47,26 +47,6 @@ pub enum Checked {
     /// A request for a service of the host (`oauth/start`, `http/request`, ...).
     ServiceRequest(Request),
 }
-
-/// The requests of the host's services an extension may send (EXT-018, EXT-019, EXT-020, and the notes' list, their retirement and the
-/// per-vault state of EXT-102, EXT-103: a request that is not here is dropped and its sender waits for an answer that never comes).
-const SERVICES: [&str; 13] = [
-    methods::OAUTH_START,
-    methods::VAULT_PROPOSE,
-    methods::BLOB_PUT,
-    methods::NET_CONNECT,
-    methods::HTTP_REQUEST,
-    methods::HTTP_READ,
-    methods::VAULT_LIST,
-    methods::VAULT_RETIRE,
-    methods::VAULT_STATE,
-    // the plan and the copies of a sink run (EXT-134)
-    shale_source_protocol::SINK_ENTRIES,
-    shale_source_protocol::SINK_OPEN,
-    // a chat add-on keeps its session in Shale's keyring and asks for a host at run time (EXT-171, EXT-172)
-    ACCOUNT_SESSION,
-    NET_ALLOW,
-];
 
 /// The error value a refused request is answered with (EXT-005, EXT-055): a request the host drops leaves its sender waiting for ever, so it gets
 /// this instead. A method an extension may not send is `METHOD_NOT_FOUND`, any other refusal `INVALID_PARAMS`, and the message names the field.
@@ -120,7 +100,9 @@ fn known(field: &str, account: &str, accounts: &HashSet<String>) -> Result<(), V
 pub fn check(message: Message, accounts: &HashSet<String>) -> Result<Checked, ValidationError> {
     match message {
         Message::Response(r) => Ok(Checked::Response(r)),
-        Message::Request(r) if SERVICES.contains(&r.method.as_str()) => Ok(Checked::ServiceRequest(r)),
+        // the requests of the host's services (EXT-018, EXT-019, EXT-020, EXT-102, EXT-103, EXT-134, EXT-171, EXT-172), from the one table of what an add-on
+        // sends in which kind (EXT-455): a request that is not there is dropped and its sender would wait for an answer that never comes
+        Message::Request(r) if kind_from_addon(&r.method) == Some(Kind::Request) => Ok(Checked::ServiceRequest(r)),
         Message::Request(r) => Err(refuse("method", format!("{} is not a request an extension may send", r.method))),
         Message::Notification(n) => match n.method.as_str() {
             methods::CHANGES => {
