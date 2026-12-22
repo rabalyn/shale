@@ -39,7 +39,10 @@ fn sec_060_git_local_reads_the_system_and_the_persons_git_files_and_writes_the_v
     let env = lookup(&[("HOME", home.path())]);
     let stores = [store.clone()];
     let p = local(&GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &stores, temp: &temp, env: &env });
-    assert!(has(&p.read, Path::new("/usr")) && has(&p.read, Path::new("/etc")), "the system: {:?}", p.read);
+    // the system, and of `/etc` its entries and not the folder (SEC-101)
+    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
+    assert!(has(&p.read, Path::new("/usr")) && has(&p.read, &etc.join("gitconfig")) && has(&p.read, &etc.join("localtime")), "the system: {:?}", p.read);
+    assert!(!has(&p.read, Path::new("/etc")) && !has(&p.read, Path::new("/private/etc")), "never /etc whole: {:?}", p.read);
     for file in [".gitconfig", "work.conf", "nested.conf", "elsewhere.conf", ".gitignore_global"] {
         assert!(has(&p.read, &home.join(file)), "the configuration file {file} is read: {:?}", p.read);
     }
@@ -50,6 +53,70 @@ fn sec_060_git_local_reads_the_system_and_the_persons_git_files_and_writes_the_v
     assert!(!p.network && p.ports.is_empty(), "no network");
     assert!(!has(&p.read, &home.join(".ssh")) && !p.read.contains(&home.to_path_buf()), "no ssh keys, not the home: {:?}", p.read);
     assert_eq!(p.env, Env::Inherit, "the person's own variables reach git: the policy is about files and network");
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_git_reads_the_certificate_files_that_the_persons_configuration_names_and_not_the_repositorys() {
+    let dir = test_dir::TestDir::new("policy-git-ca");
+    let home = test_dir::TestDir::new("policy-git-ca-home");
+    let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[http]\n\tsslCAInfo = {ca}\n\tsslCAPath = ~/cas\n[http \"https://git.corp\"]\n\tsslCert = {cert}\n\tsslKey = {key}\n[core]\n\tattributesFile = {attr}\n\texcludesFile = ~/ignore\n",
+            ca = home.join("ca.pem").display(),
+            cert = home.join("client.pem").display(),
+            key = home.join("client.key").display(),
+            attr = home.join("attributes").display()
+        ),
+    )
+    .unwrap();
+    // the repository's own configuration names more, and none of it widens the sandbox: a vault is not trusted to do that
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    std::fs::write(vault.join(".git").join("config"), format!("[http]\n\tsslCAInfo = {0}/theirs.pem\n[core]\n\tattributesFile = {0}/theirs.attr\n", dir.display())).unwrap();
+    let env = lookup(&[("HOME", home.path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let mut lfs_ssh = remote(&run, &Remote::Ssh(None));
+    lfs_transfer(&mut lfs_ssh, &run);
+    let tls_files = ["ca.pem", "cas", "client.pem", "client.key"];
+    for (what, p, tls) in
+        [("local", local(&run), false), ("ssh", remote(&run, &Remote::Ssh(None)), false), ("https", remote(&run, &Remote::Web(443)), true), ("unknown", remote(&run, &Remote::Unknown), true), ("lfs over ssh", lfs_ssh, true)]
+    {
+        for file in ["attributes", "ignore"] {
+            assert!(has(&p.read, &home.join(file)), "{what}: {file} named by the person's configuration is read: {:?}", p.read);
+        }
+        // the person's TLS key is for the runs that use https: a filter of a repository runs in a local run and could copy it into the vault
+        for file in tls_files {
+            assert_eq!(has(&p.read, &home.join(file)), tls, "{what}: {file}: {:?}", p.read);
+        }
+        assert!(!p.read.iter().any(|r| r.starts_with(dir.join("theirs.pem")) || r.starts_with(dir.join("theirs.attr"))), "{what}: the repository's configuration widens nothing: {:?}", p.read);
+    }
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_the_lfs_transfer_gets_the_name_lookup_files_and_the_certificates_over_ssh_and_no_other_run_does() {
+    let _plain = crate::sandbox::policies::etc::without_scan();
+    let dir = test_dir::TestDir::new("policy-git-lfs");
+    let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
+    let env = lookup(&[]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
+    let lookup_files = ["resolv.conf", "hosts", "host.conf", "gai.conf", "services"];
+    let ssh = remote(&run, &Remote::Ssh(None));
+    assert!(!has(&ssh.read, &etc.join("ssl").join("certs")), "git over ssh has no certificate store of its own");
+    let mut lfs_ssh = ssh.clone();
+    lfs_transfer(&mut lfs_ssh, &run);
+    assert!(has(&lfs_ssh.read, &etc.join("ssl").join("certs")), "git-lfs talks https to the server whose remote is ssh");
+    for file in lookup_files {
+        assert!(has(&lfs_ssh.read, &etc.join(file)) && !has(&ssh.read, &etc.join(file)), "{file}: only the LFS transfer looks up names");
+    }
+    // a policy with no network is not widened (a remote in a folder of this computer)
+    let mut local_remote = remote(&run, &Remote::Local(vault.clone()));
+    let before = local_remote.read.clone();
+    lfs_transfer(&mut local_remote, &run);
+    assert_eq!(local_remote.read, before);
 }
 
 // spec: SEC-060

@@ -141,6 +141,22 @@ fn sync_079_every_case_has_words_a_fix_and_a_guide_section_that_exists() {
     assert!(other.words().contains("boom") && other.guide().is_none() && other.fix().is_none() && Problem::from_words(&other.words()).is_none());
 }
 
+// spec: SEC-101
+#[test]
+fn sec_101_a_failed_certificate_check_of_git_gets_the_hint_about_a_missing_store_when_there_is_one_to_give() {
+    // the text of git: the failure of the check, and a CA file that could not be read
+    for text in ["fatal: unable to access 'https://x/': SSL certificate problem: unable to get local issuer certificate", "fatal: unable to access 'https://x/': error setting certificate file: /etc/ssl/certs/ca-certificates.crt"] {
+        assert_eq!(super::test_sync::classify(text), Problem::Certificate, "{text}");
+    }
+    let base = "The server's certificate could not be checked";
+    let words = Problem::Certificate.words();
+    assert!(words.starts_with(base), "{words}");
+    match crate::sandbox::policies::etc::certificate_hint() {
+        Some(hint) => assert!(words.ends_with(&hint) && hint.contains("SSL_CERT_FILE"), "{words}"),
+        None => assert!(words.ends_with("valid certificate."), "{words}"),
+    }
+}
+
 // spec: SYNC-078
 #[test]
 fn sync_078_the_key_of_an_ssh_command_is_read_quoted_or_not() {

@@ -32,7 +32,10 @@ fn sec_060_the_port_of_an_address_is_its_own_or_the_one_of_its_scheme() {
 fn sec_060_curl_reads_the_system_and_no_home_and_writes_only_its_output_folder() {
     let out = Path::new("/work/out");
     let p = curl_with(&fetch("https://dav.example.org/cal/", Some(out)), &no_env);
-    assert!(p.read.contains(&PathBuf::from("/etc")) && p.read.contains(&PathBuf::from("/usr")), "the system and its certificates: {:?}", p.read);
+    // the system, and of `/etc` the certificate stores and not the folder (SEC-101)
+    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
+    assert!(p.read.contains(&etc.join("ssl").join("certs")) && p.read.contains(&PathBuf::from("/usr")), "the system and its certificates: {:?}", p.read);
+    assert!(!p.read.contains(&PathBuf::from("/etc")) && !p.read.contains(&PathBuf::from("/private/etc")), "never /etc whole: {:?}", p.read);
     assert!(p.read.iter().all(|r| !r.starts_with("/home") && !r.starts_with("/root") && !r.starts_with("/Users") && r != Path::new("/")), "no home: {:?}", p.read);
     assert_eq!(p.write, [PathBuf::from("/dev/null"), out.to_path_buf()], "its output folder and /dev/null");
     assert!(p.network && p.ports == [443], "https only: {:?}", p.ports);
