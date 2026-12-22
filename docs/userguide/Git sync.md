@@ -255,7 +255,9 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
 - **Downloading.** Media, PDFs and pictures from other computers arrive as pointers and are
   downloaded when you play or open them ("Not downloaded (12 MB) — Download" stands in place of a
   picture or PDF until then), or after every sync if you tick "Download Git LFS files after every sync"
-  (`sync.lfs_download`, see [[Settings reference]]).
+  (`sync.lfs_download`, see [[Settings reference]]). A file is either
+  downloaded whole or stays "not downloaded": when the disk is full or the download is damaged you
+  get the reason, and no part of a file is left behind to be synced.
 - **A file that is not downloaded is never used as if it were the picture.** The editor, the reading
   view and the preview say "Not downloaded" with a **Download** link, also for a PDF. The PDF,
   LaTeX, Word and site exports leave such a picture or PDF out and name it in their warnings (the

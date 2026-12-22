@@ -192,7 +192,22 @@ const LOCKED: &[&str] = &[
 ];
 
 /// What makes, replaces, renames or removes a file.
-const WRITES: &[&str] = &["write_atomic", "create_new(", "create_new_private(", "copy_new(", "rename_noreplace(", "keep_beside(", "save_private(", "fs::write(", "fs::rename(", "fs::copy(", "remove_file(", "remove_dir(", "remove_dir_all("];
+const WRITES: &[&str] = &[
+    "write_atomic",
+    "create_new(",
+    "create_new_private(",
+    "replace_unchanged_with(",
+    "copy_new(",
+    "rename_noreplace(",
+    "keep_beside(",
+    "save_private(",
+    "fs::write(",
+    "fs::rename(",
+    "fs::copy(",
+    "remove_file(",
+    "remove_dir(",
+    "remove_dir_all(",
+];
 
 /// What shows that a function runs under the vault's lock: the guard in its signature, or the lock
 /// taken or checked in its body.
