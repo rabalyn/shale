@@ -26,7 +26,7 @@ Each add-on has one entry:
   add-ons are part of the app, and in a Flatpak build they come from Flatpak; the page says which.
 - **It may**: what the add-on is allowed to do, such as reach the network, sign in through your browser, start programs or
   notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
-  add-on runs (Zammad and CalDAV need no network of their own: they reach your server only through Shale); an add-on without that file shows "not
+  add-on runs (Zammad, CalDAV, [[NetBox]] and [[Immich]] need no network of their own: they reach your server only through Shale); an add-on without that file shows "not
   known until it runs" and runs with the narrowest sandbox.
 - **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
   that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**

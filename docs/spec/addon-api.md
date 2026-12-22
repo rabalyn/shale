@@ -432,7 +432,7 @@ Proposed in [ADR-0077](../decisions/0077-addon-sdk-and-two-classes.md); the rows
 
 ## Link sources and link cards (EXT-430 to EXT-452)
 
-Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1584. The first users are [netbox.md](netbox.md) and [immich.md](immich.md).
+Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md). Issue: #1584. The first users are [netbox.md](netbox.md) and [immich.md](immich.md).
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
