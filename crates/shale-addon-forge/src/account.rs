@@ -24,7 +24,7 @@ pub struct AccountConfig {
     pub url: String,
     /// The address of the forge's API, without a trailing slash (FRG-004).
     pub api: String,
-    /// The repositories to follow, `owner/name` (on GitLab `group/subgroup/project`); none: those the token can see.
+    /// The favourites (`owner/name`, on GitLab `group/subgroup/project`): what is counted and indexed (FRG-290, FRG-293). They do not limit what the account lists.
     pub repos: Vec<String>,
     /// The account may write (FRG-007); off by default.
     pub write: bool,
@@ -136,7 +136,7 @@ pub fn repo_name_ok(name: &str) -> bool {
     name.len() <= 200 && segments.len() >= 2 && segments.iter().all(|s| !s.is_empty() && !matches!(*s, "." | "..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-')))
 }
 
-/// The names of the repositories to follow: the rows of the list (`{"name": …}`) or plain texts; one that is no repository name is left out.
+/// The names of the favourites (the setting `repos`): the rows of the list (`{"name": …}`) or plain texts; one that is no repository name is left out.
 fn repos_of(v: Option<&Value>) -> Vec<String> {
     // a list of rows, or one text of names separated by white space or commas
     let rows: Vec<Value> = match v {

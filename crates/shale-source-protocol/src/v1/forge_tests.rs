@@ -311,10 +311,10 @@ fn ext_302_the_read_requests_round_trip_and_leave_out_the_defaults() {
     let answer = ForgeListAnswer { items: vec![item()], next_page: Some(2), total: Some(120), stale: true, fetched_at: "2026-12-14T10:00:00Z".into(), approximate: true };
     round_trip(&answer);
     answer.validate().unwrap();
-    let repos = ForgeReposAnswer { repos: vec![ForgeRepo { account: "gh".into(), full_name: "a/b".into(), ..ForgeRepo::default() }], next_page: None };
+    let repos = ForgeReposAnswer { repos: vec![ForgeRepo { account: "gh".into(), full_name: "a/b".into(), ..ForgeRepo::default() }], next_page: None, missing: Vec::new() };
     round_trip(&repos);
     repos.validate().unwrap();
-    round_trip(&ForgeReposParams { account: "gh".into(), page: 3 });
+    round_trip(&ForgeReposParams { account: "gh".into(), page: 3, names: Vec::new() });
 
     let item_params = ForgeItemParams { account: "gh".into(), repo: "o/n".into(), kind: ForgeItemKind::Commit, id: "abc123".into() };
     round_trip(&item_params);
@@ -391,7 +391,7 @@ fn ext_302_a_check_refuses_bad_read_requests_and_answers_over_the_caps() {
     refused(&ForgeListAnswer { fetched_at: "today".into(), ..ForgeListAnswer::default() }, "fetched_at");
     refused(&ForgeCommentsAnswer { comments: vec![comment(); 101], ..ForgeCommentsAnswer::default() }, "comments");
     refused(&ForgeRunsAnswer { runs: vec![run(); 101], ..ForgeRunsAnswer::default() }, "runs");
-    refused(&ForgeReposAnswer { repos: vec![ForgeRepo { account: "gh".into(), ..ForgeRepo::default() }], next_page: None }, "full_name");
+    refused(&ForgeReposAnswer { repos: vec![ForgeRepo { account: "gh".into(), ..ForgeRepo::default() }], next_page: None, missing: Vec::new() }, "full_name");
     let mut huge = detail();
     huge.body_markdown = "x".repeat(MAX_FORGE_BODY + 1);
     refused(&ForgeItemAnswer { detail: huge, comments: vec![], comments_next_page: None, stale: false, fetched_at: String::new() }, "body_markdown");
@@ -686,4 +686,24 @@ fn ext_416_an_answer_is_at_most_200_clean_lines_of_at_most_500_characters() {
     assert!(!format!("{:?}", secret.validate()).contains("hunter2"), "the error does not echo the line");
     let text = format!("{secret:?}");
     assert!(!text.contains("hunter2") && text.contains('1') && text.contains("70000"), "{text}");
+}
+
+// spec: EXT-419
+#[test]
+fn ext_419_repositories_are_asked_by_name_and_the_fields_are_left_out_when_empty() {
+    let plain = ForgeReposParams { account: "gh".into(), page: 1, names: Vec::new() };
+    assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::json!({"account": "gh", "page": 1}), "what an older add-on gets is what it knows");
+    let named = ForgeReposParams { names: vec!["ada/shale".into(), "group/sub/project".into()], ..plain.clone() };
+    round_trip(&named);
+    named.validate().unwrap();
+    refused(&ForgeReposParams { names: vec!["ada/shale".into(); MAX_FORGE_NAMED + 1], ..plain.clone() }, "names");
+    refused(&ForgeReposParams { names: vec!["a b/x".into()], ..plain.clone() }, "names");
+
+    let answer = ForgeReposAnswer { repos: Vec::new(), next_page: None, missing: vec![ForgeRepoMissing { name: "ada/gone".into(), why: "It was not found.".into() }] };
+    round_trip(&answer);
+    answer.validate().unwrap();
+    let older: ForgeReposAnswer = serde_json::from_value(serde_json::json!({"repos": []})).unwrap();
+    assert!(older.missing.is_empty() && older.next_page.is_none());
+    assert!(serde_json::to_value(ForgeReposAnswer::default()).unwrap().get("missing").is_none());
+    refused(&ForgeReposAnswer { missing: vec![ForgeRepoMissing { name: "ada/x".into(), why: "a\u{202E}b".into() }], ..ForgeReposAnswer::default() }, "why");
 }

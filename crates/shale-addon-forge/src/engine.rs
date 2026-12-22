@@ -26,10 +26,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// After a refresh failed the entry is asked for again in this long (a forge that is down is not asked at every request).
 const RETRY_AFTER_ERROR_MS: u64 = 15_000;
 
-/// When the account follows no repository by name, the host's sidebar shows the first this many of the first page of the account's list (the same number as the window's
-/// `FOLLOWED_FALLBACK`), and these are the ones that are counted (#1417).
-const COUNTED_WITHOUT_SETTINGS: usize = 6;
-
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -74,14 +70,9 @@ fn counts_of(entry: &Entry) -> RepoCounts {
     }
 }
 
-/// Whether the sidebar shows the repository `name` (the `index`-th of the page `page` of the list), so its counts are worth asking for: the repositories the settings follow,
-/// else the first ones of the account (#1417, not every repository of the picker).
-fn is_counted(config: &AccountConfig, page: u32, index: usize, name: &str) -> bool {
-    if config.repos.is_empty() {
-        page == 1 && index < COUNTED_WITHOUT_SETTINGS
-    } else {
-        config.repos.iter().any(|r| r.eq_ignore_ascii_case(name))
-    }
+/// Whether the counts of the repository `name` are worth asking for: it is one of the account's favourites (FRG-293). A repository that is only browsed has none asked.
+fn is_counted(config: &AccountConfig, name: &str) -> bool {
+    config.repos.iter().any(|r| r.eq_ignore_ascii_case(name))
 }
 
 fn mismatch() -> ForgeError {
@@ -191,11 +182,12 @@ impl Engine {
         lock(&self.cache).contains(key)
     }
 
-    /// The account the host sent the settings of; its cache goes when what it asks the forge changed (FRG-111: no account's entries are another's).
+    /// The account the host sent the settings of; its cache goes when what it asks the forge changed (FRG-111: no account's entries are another's). A change of the favourites
+    /// alone changes no answer (they are asked by name), so it drops nothing (FRG-294).
     pub fn set_account(&self, config: AccountConfig) {
         let id = config.id.clone();
         let old = lock(&self.accounts).insert(id.clone(), Arc::new(config.clone()));
-        if old.is_some_and(|o| *o != config) {
+        if old.is_some_and(|o| AccountConfig { repos: config.repos.clone(), ..(*o).clone() } != config) {
             lock(&self.cache).drop_account(&id);
         }
     }
@@ -366,24 +358,24 @@ impl Engine {
     }
 
     /// The repositories of an account, answered at once. The counts of open pull requests that GitHub and GitLab do not give in the list are asked of the forge in the
-    /// background, one job for each repository the sidebar shows, and told to the host with `forge/changed` when they are there (#1417); until then (and when the forge
+    /// background, one job for each favourite among them, and told to the host with `forge/changed` when they are there (#1417); until then (and when the forge
     /// refuses) the count of such a repository is not known.
     pub fn repos(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeReposParams) -> Result<ForgeReposAnswer, ForgeError> {
-        let (account, page) = (p.account.clone(), p.page);
+        let account = p.account.clone();
         let served = self.serve(net, &Req::Repos(p))?;
         let answer = Engine::stamped(served, |p| if let Payload::Repos(a) = p { Some(a) } else { None }, |_, _, _| {})?;
-        Ok(self.with_counts(net, &account, page, answer))
+        Ok(self.with_counts(net, &account, answer))
     }
 
     /// Puts the counts the helper has into the repositories whose counts the list did not give, and queues the request of those that are not there or are stale.
-    fn with_counts(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, page: u32, mut answer: ForgeReposAnswer) -> ForgeReposAnswer {
+    fn with_counts(self: &Arc<Self>, net: &Arc<dyn Net>, account: &str, mut answer: ForgeReposAnswer) -> ForgeReposAnswer {
         let Ok(config) = self.account(account) else { return answer };
         if !matches!(config.kind, ForgeKind::Github | ForgeKind::Gitlab) {
             return answer;
         }
         let now = self.clock.now_ms();
-        for (index, repo) in answer.repos.iter_mut().enumerate() {
-            if repo.open_pulls.is_some() || !is_counted(&config, page, index, &repo.full_name) {
+        for repo in &mut answer.repos {
+            if repo.open_pulls.is_some() || !is_counted(&config, &repo.full_name) {
                 continue;
             }
             let req = Req::Counts(CountsParams { account: account.to_string(), repo: repo.full_name.clone() });

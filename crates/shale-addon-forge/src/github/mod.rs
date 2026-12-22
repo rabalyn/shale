@@ -8,7 +8,7 @@ pub(crate) mod map;
 pub(crate) mod write;
 
 use crate::account::Checked;
-use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::backend::{named_repos, Backend, Cx, Fetch, Listed};
 use crate::cache::RepoCounts;
 use crate::client::{encode, Reply};
 use crate::error::ForgeError;
@@ -208,24 +208,18 @@ impl Github {
 
 impl Backend for Github {
     fn repos(&self, cx: &Cx, p: &ForgeReposParams, etag: Option<&str>) -> Result<Fetch<ForgeReposAnswer>, ForgeError> {
-        if !cx.account.repos.is_empty() {
-            // the repositories the person follows, one request each; one that is gone is left out
-            let mut repos = Vec::new();
-            for name in cx.account.repos.iter().skip((p.page.saturating_sub(1) as usize) * 30).take(30) {
-                match cx.get(&format!("/repos/{}", cx.account.repo_path(name)), None) {
-                    Ok(reply) => repos.extend(map::repo(&p.account, &reply.json()?).ok()),
-                    Err(ForgeError::NotFound(_)) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            let next_page = (cx.account.repos.len() > p.page as usize * 30).then_some(p.page + 1);
-            return Ok(Fetch::Fresh { value: ForgeReposAnswer { repos, next_page }, etag: None });
+        if !p.names.is_empty() {
+            return named_repos(&p.names, |name| {
+                let reply = cx.get(&format!("/repos/{}", cx.account.repo_path(name)), None)?;
+                map::repo(&p.account, &reply.json()?).map_err(ForgeError::Parse)
+            });
         }
-        let reply = cx.get(&format!("/user/repos?per_page=30&page={}&sort=updated", p.page), etag)?;
+        // every repository the account can see, by full name so that a later page does not reorder an earlier one (FRG-291)
+        let reply = cx.get(&format!("/user/repos?per_page=30&page={}&sort=full_name&direction=asc", p.page), etag)?;
         fetched(&reply, || {
             let list = array(&reply)?;
             let repos = list.iter().filter_map(|v| map::repo(&p.account, v).ok()).collect();
-            Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, 30, list.len()) })
+            Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, 30, list.len()), missing: Vec::new() })
         })
     }
 

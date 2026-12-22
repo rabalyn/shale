@@ -138,7 +138,8 @@ pub fn allow_accounts(ids: &[String]) {
 /// What a request in flight is for.
 enum What {
     Branches(String, String, u32),
-    Repos(String),
+    Repos(String, u32),
+    Favourites(String, Vec<String>),
     List(ListKey),
     Item(ItemKey),
     /// A page of the comments of an item.
@@ -183,7 +184,8 @@ impl What {
     fn ident(&self) -> Option<String> {
         match self {
             What::Branches(a, r, page) => Some(format!("branches|{a}|{r}|{page}")),
-            What::Repos(a) => Some(format!("repos|{a}")),
+            What::Repos(a, page) => Some(format!("repos|{a}|{page}")),
+            What::Favourites(a, names) => Some(format!("favourites|{a}|{}", names.join(","))),
             What::List(k) => Some(format!("list|{k:?}")),
             What::Item(k) => Some(format!("item|{k:?}")),
             What::Comments(k, page) => Some(format!("comments|{k:?}|{page}")),
@@ -473,7 +475,8 @@ impl ProtocolForgeSource {
     fn fail(&mut self, what: What, why: String, too_big: bool) {
         let failed = match what {
             What::Branches(account, repo, page) => Failed::Branches { account, repo, page },
-            What::Repos(a) => Failed::Repos(a),
+            What::Repos(account, page) => Failed::Repos { account, page },
+            What::Favourites(account, names) => Failed::Favourites { account, names },
             What::List(k) => Failed::List(k),
             What::Item(k) => Failed::Item(k),
             What::Comments(k, _) => Failed::Comments(k),
@@ -502,7 +505,7 @@ impl ProtocolForgeSource {
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
         let account = match &cmd {
-            ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
+            ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Favourites { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
             ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } | ForgeCommand::JobLog { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
@@ -516,7 +519,8 @@ impl ProtocolForgeSource {
             ForgeCommand::Branches { account, repo, page } => {
                 self.send(shale_source_protocol::FORGE_BRANCHES, &shale_source_protocol::ForgeBranchesParams { account: account.clone(), repo: repo.clone(), page }, What::Branches(account, repo, page))
             }
-            ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page }, What::Repos(account)),
+            ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page, names: Vec::new() }, What::Repos(account, page)),
+            ForgeCommand::Favourites { account, names } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page: 1, names: names.clone() }, What::Favourites(account, names)),
             ForgeCommand::List(key) if key.r.kind == ItemKind::Run => {
                 // (the filter box of a list of runs names a branch: Enter asks for the runs of it, FRG-231)
                 let branch = Some(key.filter.query.trim().to_string()).filter(|b| !b.is_empty());
@@ -698,7 +702,13 @@ impl ProtocolForgeSource {
             What::Branches(account, repo, page) => {
                 answer_of::<shale_source_protocol::ForgeBranchesAnswer>(value).map(|a| ForgeUpdate::Branches { account: account.clone(), repo: repo.clone(), page: *page, branches: a.branches, next_page: a.next_page })
             }
-            What::Repos(account) => answer_of::<ForgeReposAnswer>(value).map(|a| ForgeUpdate::Repos { account: account.clone(), repos: a.repos.iter().map(repo_in).collect() }),
+            What::Repos(account, page) => answer_of::<ForgeReposAnswer>(value).map(|a| ForgeUpdate::Repos { account: account.clone(), page: *page, repos: a.repos.iter().map(repo_in).collect(), next_page: a.next_page }),
+            What::Favourites(account, names) => answer_of::<ForgeReposAnswer>(value).map(|a| ForgeUpdate::Favourites {
+                account: account.clone(),
+                names: names.clone(),
+                repos: a.repos.iter().map(repo_in).collect(),
+                missing: a.missing.into_iter().map(|m| (m.name, m.why)).collect(),
+            }),
             What::List(key) if key.r.kind == ItemKind::Run => answer_of::<ForgeRunsAnswer>(value).map(|a| self.runs_list(key, a)),
             What::List(key) => answer_of::<ForgeListAnswer>(value).map(|a| ForgeUpdate::List {
                 key: key.clone(),
