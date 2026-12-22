@@ -45,7 +45,7 @@ fn imm_002_the_form_has_the_key_and_search_by_content() {
     let credential = m.credential.expect("a credential");
     assert_eq!((credential.field.as_str(), credential.scheme), ("api_key", CredentialScheme::ApiKey));
     let schema = m.account_schema.expect("an account schema");
-    // the add-on only answers: nothing of it is synced (EXT-453)
+    // the add-on only answers: nothing of it is synced (EXT-456)
     assert!(!schema.sync);
     let fields = schema.fields;
     let shown: Vec<(&str, &FieldKind)> = fields.iter().map(|f| (f.id.as_str(), &f.kind)).collect();

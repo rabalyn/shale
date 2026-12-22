@@ -280,7 +280,7 @@ pub struct Env {
     /// The TeX Live repository to download from.
     pub repository: String,
     /// The LaTeX add-on that compiles the test document after an install or an update (EXT-275); none: the add-on is not installed or not switched on, and the test document is not
-    /// compiled (Settings → LaTeX says where the add-on comes from).
+    /// compiled (Settings → Add-ons → LaTeX says where the add-on comes from).
     pub latex: Option<Addon>,
 }
 

@@ -27,7 +27,7 @@ pub struct Pushing {
     pub job: busy::Job<Result<Report, String>>,
 }
 
-/// What Settings → Publishing keeps of the sinks of the add-ons.
+/// What Settings → Add-ons → Publishing keeps of the sinks of the add-ons.
 #[derive(Default)]
 pub struct SinksState {
     pub pushing: Vec<Pushing>,

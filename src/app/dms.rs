@@ -45,7 +45,7 @@ impl ShaleApp {
         let mut keep = true;
         let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
-            crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
+            crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Add-ons → Paperless works without it for plain links.");
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new("Allow").strong()).clicked() {
                     match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
@@ -72,7 +72,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so the document stays a link".to_string());
+            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so the document stays a link".to_string());
             return;
         };
         let c = ctx.clone();

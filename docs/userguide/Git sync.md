@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Keep a vault on several computers with git. Back to [[Start here]]. The easy way in is [[Turn on sync]]; this note is what runs behind it. A vault in a folder that Dropbox, Nextcloud or OneDrive syncs: [[Vaults in cloud and network folders]].
 
-- Needs `git` (see "Installing git" below if you have none). In Settings → Sync press **Turn on sync…** ([[Turn on sync]]),
+- Needs `git` (see "Installing git" below if you have none). In Settings → Add-ons → Sync press **Turn on sync…** ([[Turn on sync]]),
   or open **Advanced**, enter the URL of a git repository (`https://…`, `ssh://…`, `git@host:notes.git` or a folder path)
   and press **Connect** (a folder path may have spaces, like `…/Dropbox/My notes.git`; an address may not), or run `git init` in the vault folder yourself. An address with a password in it, and plain `http://`
   or `git://` (except on this computer), are refused: use the wizard's token, a credential helper or an SSH key.
@@ -17,7 +17,7 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   servers: **only use a repository you made yourself or know**, for instance not one that came in a zip file or from
   someone else's shared folder. **Use git sync** trusts it and keeps auto sync on; **Don't sync** turns
   "Sync this vault automatically" off for that vault and runs no git in that repository at all (the versions of your
-  notes are then kept outside the vault, as for a vault without `.git`). Settings → Sync has **Review and use it…**
+  notes are then kept outside the vault, as for a vault without `.git`). Settings → Add-ons → Sync has **Review and use it…**
   to decide again. Nothing is synced until you answer; Esc leaves the question for later and Shale asks again the
   next time you open the vault. A `.git` that Shale made itself, and a repository in a parent folder (which Shale
   does not use), are not asked about. Shale remembers the answer on this computer for that very `.git`: a copy of
@@ -43,7 +43,7 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
 - Only the files of the vault are synced. A picture, PDF, sound or video that a note links from
   outside the vault ([[Sounds and videos]]) stays where it is: it is not committed or uploaded, and
   another computer shows "Not found" or "Library … is not set up" until it has the file or the library
-  folder. Settings → Sync says how many files the vault links from outside.
+  folder. Settings → Add-ons → Sync says how many files the vault links from outside.
 - Links are not followed. When another computer or a git client puts a symbolic link into the
   repository (a folder `z_media` that points to `/somewhere/else`, say), Shale checks it out as a plain
   file holding the link's target, and Shale never writes a file through a link of the vault: saving a note,
@@ -78,7 +78,7 @@ others. What you typed or chose stays:
 
 # Installing git
 
-Settings → Sync starts with what it found: the git and the git-lfs of your computer (through `PATH`),
+Settings → Add-ons → Sync starts with what it found: the git and the git-lfs of your computer (through `PATH`),
 Shale's own git if you installed one, and which of them is in use.
 
 ![[settings-sync.webp]]
@@ -114,7 +114,7 @@ Shale's own git if you installed one, and which of them is in use.
 
 # What is not synced
 
-Settings → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
+Settings → Add-ons → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
 reads which files it leaves alone.
 
 - **Before a push Shale looks through what would go.** Notes, text files (up to 4 MB) and every file name are checked for
@@ -212,7 +212,7 @@ On Windows git is not confined yet.
   names a folder somewhere else, which git's sandbox does not reach: Shale says so. Use a clone of the repository as the vault.
 - A sync takes a lock in the vault's `.git` folder, so two computers that sync one vault on a
   network folder wait for each other. A folder that cannot hold a lock is said in the sync's line
-  in Settings → Sync: then do not sync the vault from two computers at the same time.
+  in Settings → Add-ons → Sync: then do not sync the vault from two computers at the same time.
 - The sync tells you what it did even when it fails after the merge (files that came in, conflict
   copies), and when an undo it tried did not work.
 
@@ -238,7 +238,7 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
   settings show whether it is. Without it the sync commits nothing, says why and where to get it
   (https://git-lfs.com; the package is called `git-lfs`), so that no media file lands in the
   history as a plain file.
-- **Store pictures, PDFs and media with Git LFS.** The button in Settings → Sync switches it on for
+- **Store pictures, PDFs and media with Git LFS.** The button in Settings → Add-ons → Sync switches it on for
   this repository: audio and video files (mp3, ogg, oga, opus, flac, m4a, aac, wav, mp4, m4v, mov,
   webm, mkv, avi, ogv), PDFs (pdf) and pictures (png, jpg, jpeg, webp, gif, bmp) are sent to LFS, any
   case, small screenshots too (a `.gitattributes` rule cannot look at the size). The rule has no folder in it, so the files below `addons/shared/` (or whatever your addons folder is called) go to LFS like all the others. SVG stays plain git: it is
@@ -250,7 +250,7 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
   (only Shale's own block in `.gitattributes` changes, and the sync commits it).
 - **Pictures and PDFs that are already in the history stay plain files** until they change; then the
   new version is stored in LFS. When you want the old ones in LFS too, press **Move existing pictures
-  and PDFs to Git LFS…** in Settings → Sync (it appears once the vault stores files with LFS). Shale
+  and PDFs to Git LFS…** in Settings → Add-ons → Sync (it appears once the vault stores files with LFS). Shale
   counts them first and asks with the number and the size ("Move 124 pictures and PDFs (312 MB) to
   Git LFS?"); on yes one commit stores them in LFS and the next sync uploads them. It runs in the
   background, rewrites no history and does nothing when everything is in LFS already. Every other

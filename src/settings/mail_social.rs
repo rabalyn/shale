@@ -1,4 +1,4 @@
-//! The Mail tab and the Feeds tab: the simple settings, and a button to each account dialog.
+//! The Mail page and the Feeds page: the simple settings, and a button to each account dialog; and the chat's settings on the Matrix add-on's page.
 
 use super::anchor::anchor;
 use super::Asks;
@@ -127,10 +127,6 @@ impl ShaleApp {
             }
             if a == crate::chat::accounts_ui::Action::ShowQuestions {
                 self.chat.archive.questions_show = true;
-                continue;
-            }
-            if let crate::chat::accounts_ui::Action::OpenAddon(id) = a {
-                self.open_addon_page(&id, None);
                 continue;
             }
             // Remove, Sign out and Forget locally ask first when they would delete messages that could not be sent (CHAT-575)

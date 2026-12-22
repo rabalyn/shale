@@ -10,7 +10,7 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 /// What a request says when the keyring has no secret for the login.
-const NOT_STORED: &str = "no login is stored for this sink: type it in Settings → Publishing and save it";
+const NOT_STORED: &str = "no login is stored for this sink: type it in Settings → Add-ons → Publishing and save it";
 
 /// The origin (`https://host[:port]`) of the address the person typed: https, or `http://` for this computer only (SEC-001), with no user name
 /// or password in it (SEC-010: such an address is not kept, and the message does not repeat it), no path.

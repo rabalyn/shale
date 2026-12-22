@@ -340,7 +340,7 @@ fn a_vault_without_sets_says_where_to_import_one_and_export_stays_off() {
     let mut t = T::new("dlg-nosets", usable());
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(t.shows("This vault has no template sets yet: import one in Settings → LaTeX → Template sets."), "{:?}", t.painted());
+    assert!(t.shows("This vault has no template sets yet: import one in Settings → Add-ons → LaTeX → Template sets."), "{:?}", t.painted());
     assert!(!dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy));
     click(&mut t, "export");
     assert!(t.app.modal.is_some() && dialog(&t).tex.as_ref().unwrap().job.is_none(), "Export does nothing without a kind");
@@ -417,7 +417,7 @@ fn without_a_tex_the_status_says_so_and_export_is_off_while_looking_it_is_off_to
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(t.shows("No TeX: install it in Settings → LaTeX"), "{:?}", t.painted());
+    assert!(t.shows("No TeX: install it in Settings → Add-ons → LaTeX"), "{:?}", t.painted());
     assert!(t.shows("no lualatex in PATH"), "and why: {:?}", t.painted());
     click(&mut t, "export");
     assert!(t.app.modal.is_some() && dialog(&t).tex.as_ref().unwrap().job.is_none() && !t.dir.join("exports/Plan.pdf").exists(), "Export is disabled");
@@ -805,7 +805,7 @@ mod fake {
         assert!(t.shows("The managed TeX Live misses: geometry") && !state.join("main.tex").exists());
         click(&mut t, "install-packages");
         // it runs as a job of the window, with its progress shown in the dialog
-        assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == super::super::settings_ui::TaskKind::Packages), "a job of Settings → LaTeX");
+        assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == super::super::settings_ui::TaskKind::Packages), "a job of Settings → Add-ons → LaTeX");
         assert!(dialog(&t).tex.as_ref().unwrap().installing.is_some() && has(&t, "installing") && !has(&t, "install-packages"), "{:?}", t.painted());
         assert!(!dialog(&t).tex.as_ref().unwrap().can_export(dialog(&t).busy()), "no export while it installs");
         until(&mut t, "the packages are installed and TeX was looked at again", |t| t.app.tex.task.is_none() && t.app.tex.detection.is_some() && dialog(t).tex.as_ref().unwrap().installing.is_none());

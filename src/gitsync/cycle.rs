@@ -29,7 +29,7 @@ pub fn connect(tree: &git::TreeGuard, git: &Git, vault: &Path, url: &str) -> Res
         // media files go to LFS from the first commit on (SYNC-017)
         lfs::prepare_new(tree, git, vault, lfs::Routes::Vault)?;
     } else if !known::is_trusted(vault) {
-        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
+        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Add-ons → Sync).".into());
     }
     let has_origin = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_origin {
@@ -163,7 +163,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         return Err("The vault is not a git repository".into());
     }
     if !known::is_trusted(vault) {
-        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
+        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Add-ons → Sync asks about it)".into());
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
@@ -330,7 +330,7 @@ fn note_left(vault: &Path, adopted: &purge::Adopted) -> String {
     let wrote = purge::store_dir(vault).and_then(|dir| purge::write_report(&dir, &adopted.remains, &adopted.refused, crate::time::now()).map_err(|e| e.to_string()));
     let what = format!("{versions} version(s) of notes and {} path(s) of a rewrite of the history could not be cleaned of a deleted chat message", adopted.refused.len());
     match wrote {
-        Ok(()) => format!("{what}; the report is in Settings → Matrix → Deleted messages"),
+        Ok(()) => format!("{what}; the report is in Settings → Add-ons → Matrix → Deleted messages"),
         Err(e) => format!("{what}; the report could not be kept ({e})"),
     }
 }

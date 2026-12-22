@@ -1,4 +1,4 @@
-//! "Move pictures and PDFs to Git LFS" in the window (SYNC-100, #936, ADR-0059). The button in Settings → Sync counts the
+//! "Move pictures and PDFs to Git LFS" in the window (SYNC-100, #936, ADR-0059). The button in Settings → Add-ons → Sync counts the
 //! pictures and PDFs that the repository holds as plain files (a job: it asks git), the person is asked with the count
 //! and the size, and one commit stores them in Git LFS (a second job, in the busy registry). History is never rewritten.
 

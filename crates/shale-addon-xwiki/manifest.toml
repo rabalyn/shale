@@ -14,7 +14,7 @@ max = "1.1"
 
 [capabilities]
 
-# The push of the notes to a stock XWiki (XWIKI-001 to XWIKI-100): the host draws the section below Settings → Publishing, the button, the palette and menu
+# The push of the notes to a stock XWiki (XWIKI-001 to XWIKI-100): the host draws the section below Settings → Add-ons → Publishing, the button, the palette and menu
 # entries and the commands `shale push xwiki/push`, `shale publish xwiki` and `shale export xwiki <out>` from this table.
 [[sinks]]
 id = "push"

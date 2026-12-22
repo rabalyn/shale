@@ -427,7 +427,7 @@ impl AddonsApp {
         self.form = None;
         let first = model::read(addons, &addon).is_empty();
         model::upsert(addons, &addon, account);
-        // (no computer syncs what is never synced, EXT-453)
+        // (no computer syncs what is never synced, EXT-456)
         if let (true, Some(root), true) = (first, vault, self.syncs_accounts(&addon)) {
             // (a vault whose folder cannot be written keeps no device: the scheduler then runs nothing there until it is claimed)
             let _ = self.claim_if_none(root, &addon, me);
@@ -601,7 +601,7 @@ impl AddonsApp {
         crate::addon_settings::shown_name(self.manifest(id).and_then(|m| m.name).as_deref(), id)
     }
 
-    /// Whether the accounts of add-on `id` have something to sync (EXT-453); one without a manifest has.
+    /// Whether the accounts of add-on `id` have something to sync (EXT-456); one without a manifest has.
     fn syncs_accounts(&self, id: &str) -> bool {
         self.manifest(id).is_none_or(|m| m.syncs_accounts())
     }
@@ -613,7 +613,7 @@ impl AddonsApp {
         if self.paused {
             return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
         }
-        // an add-on that only answers is never asked to sync, whoever asks (EXT-453)
+        // an add-on that only answers is never asked to sync, whoever asks (EXT-456)
         if !self.syncs_accounts(id) {
             return Err(format!("{} has nothing to sync: it only answers when you ask it", self.shown_name(id)));
         }
@@ -913,7 +913,7 @@ impl AddonsApp {
                     account,
                 })
                 .collect();
-            // (no computer syncs what is never synced: no "Sync now" and no device line, EXT-453)
+            // (no computer syncs what is never synced: no "Sync now" and no device line, EXT-456)
             let here = vault.filter(|_| manifest.syncs_accounts()).map(|root| self.syncs_here(root, &shipped.id, me));
             let chat = !crate::extension::chat::services::features(&shipped.id, Some(&manifest)).is_empty();
             out.push(AddonAccounts { id: shipped.id, manifest, rows, here, chat });

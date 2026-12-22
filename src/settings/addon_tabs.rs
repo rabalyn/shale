@@ -1,6 +1,6 @@
 //! The pages below Settings → Add-ons (EXT-230): the tab of an add-on is `SettingsTab::Addon(key)`, one for every add-on that can be switched on, installed or
 //! started. This file is the one list of those pages (the add-ons the installer knows, in the order of the names shown) and the key of a page. A page that the
-//! host makes itself (the web clipper, EXT-237) is added in [`host_pages`].
+//! host makes itself (the web clipper, EXT-237, and the services built into Shale, EXT-230) is added in [`host_pages`].
 
 use crate::addon_settings::addon_name;
 use crate::extension::app::AddonsApp;
@@ -25,7 +25,33 @@ impl Eq for AddonKey {}
 
 static KEYS: Mutex<Vec<AddonKey>> = Mutex::new(Vec::new());
 
+/// The key of the Matrix add-on's page, which the chat's openers and the search name (EXT-232).
+pub const MATRIX: AddonKey = AddonKey::fixed(crate::extension::chat::MATRIX, "Matrix");
+/// The key of the LaTeX add-on's page.
+pub const LATEX: AddonKey = AddonKey::fixed("latex", "LaTeX");
+/// The key of the CalDAV add-on's page.
+pub const CALDAV: AddonKey = AddonKey::fixed("caldav", "CalDAV");
+/// The keys of the pages the host makes for the services built into Shale (EXT-230). Their ids have a dot, which no add-on's id has.
+pub const PAPERLESS: AddonKey = AddonKey::fixed("shale.paperless", "Paperless");
+pub const MAIL: AddonKey = AddonKey::fixed("shale.mail", "Mail");
+pub const FEEDS: AddonKey = AddonKey::fixed("shale.feeds", "Feeds");
+pub const PUBLISHING: AddonKey = AddonKey::fixed("shale.publishing", "Publishing");
+pub const SYNC: AddonKey = AddonKey::fixed("shale.sync", "Sync");
+
+/// The services built into Shale that have a page of their own.
+pub const BUILT_IN: [AddonKey; 5] = [PAPERLESS, MAIL, FEEDS, PUBLISHING, SYNC];
+
+/// Whether `id` is a page that the host makes itself: it has no manifest and no switch.
+pub fn is_host(id: &str) -> bool {
+    id == super::clipper_page::ID || BUILT_IN.iter().any(|k| k.id == id)
+}
+
 impl AddonKey {
+    /// A key that the code names: equal to the key of the list with the same id.
+    const fn fixed(id: &'static str, name: &'static str) -> AddonKey {
+        AddonKey { id, name }
+    }
+
     /// The key of add-on `id` shown under `name`.
     pub fn named(id: &str, name: &str) -> AddonKey {
         let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
@@ -87,9 +113,12 @@ pub fn key_of(app: &AddonsApp, id: &str) -> AddonKey {
     AddonKey::named(id, &name_shown(app, id))
 }
 
-/// The pages the host makes itself, as entries of the list under their own names (EXT-230). The web clipper's page is added here (EXT-237).
+/// The pages the host makes itself, as entries of the list under their own names (EXT-230): the web clipper's (EXT-237) and those of the built-in services.
+/// They are always there and never dimmed.
 fn host_pages() -> Vec<PageEntry> {
-    vec![PageEntry { id: super::clipper_page::ID.to_string(), name: tr("clipper-page-name"), state: PageState::On }]
+    let clipper = PageEntry { id: super::clipper_page::ID.to_string(), name: tr("clipper-page-name"), state: PageState::On };
+    let built_in = BUILT_IN.iter().map(|k| PageEntry { id: k.id.to_string(), name: k.name.to_string(), state: PageState::On });
+    std::iter::once(clipper).chain(built_in).collect()
 }
 
 /// The add-ons of the index that are not installed (EXT-027, EXT-130): none until the index is downloaded (#1028).

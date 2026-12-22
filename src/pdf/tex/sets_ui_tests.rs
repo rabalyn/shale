@@ -1,4 +1,4 @@
-//! The template sets in Settings → LaTeX (TEX-024) driven through the whole window, headless: the
+//! The template sets in Settings → Add-ons → LaTeX (TEX-024) driven through the whole window, headless: the
 //! sets of the vault are listed, import, update, logo, test page and removal are buttons whose
 //! jobs and files are the real ones (the TeX of the test page is a fake).
 

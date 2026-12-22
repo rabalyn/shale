@@ -7,7 +7,7 @@ use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
 use super::addons::{self, Action};
 use super::anchor::anchor;
 use super::registry::Extra;
-use super::{addon_accounts, addon_fields, SettingsTab};
+use super::{addon_accounts, addon_fields, Asks, SettingsTab};
 use crate::app::ShaleApp;
 use crate::extension::app::page::{self, Page, Row};
 use crate::extension::app::AddonsApp;
@@ -44,7 +44,7 @@ fn accounts_extras(manifest: &Manifest, name: &str, tab: SettingsTab, id: &str) 
         return Vec::new();
     }
     let anchor = addon_accounts::anchor_of(id);
-    // (nothing to sync and no folder for an add-on that only answers, EXT-453)
+    // (nothing to sync and no folder for an add-on that only answers, EXT-456)
     let synced = if manifest.syncs_accounts() { " sync folder" } else { "" };
     let help = format!("accounts account add edit remove sign in token url{synced}");
     let fields = manifest.account_schema.iter().flat_map(|s| s.fields.iter().map(|f| f.label.clone()));
@@ -58,10 +58,13 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
     for p in addon_tabs::list(app, enabled) {
         let tab = SettingsTab::Addon(p.key());
         out.push(Extra { id: section_anchor(&p.id, "status"), tab, label: p.name.clone(), help: "add-on page settings status".to_string() });
-        // the host's own page has no manifest, and an add-on that is not installed has none to read
-        let has_manifest = p.state != PageState::NotInstalled && p.id != super::clipper_page::ID;
+        // a page of the host has no manifest, and an add-on that is not installed has none to read
+        let has_manifest = p.state != PageState::NotInstalled && !addon_tabs::is_host(&p.id);
         if let Some(manifest) = has_manifest.then(|| app.manifest(&p.id)).flatten() {
-            out.extend(accounts_extras(&manifest, &app.shown_name(&p.id), tab, &p.id));
+            // the accounts of Matrix are found by the rows of the chat (`chat.accounts`)
+            if p.id != addon_tabs::MATRIX.id() {
+                out.extend(accounts_extras(&manifest, &app.shown_name(&p.id), tab, &p.id));
+            }
             let importers = crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id);
             out.extend(importers.flat_map(|i| importer_extras(&app.shown_name(&p.id), tab, &p.id, &i)));
         }
@@ -104,10 +107,10 @@ fn state_line(r: &Row) -> String {
 
 impl ShaleApp {
     /// The page of the add-on `key` (EXT-232); whether a setting changed. `tab` is the dialog's tab, which the way back to Add-ons sets.
-    pub(super) fn addon_page_tab(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab) -> bool {
+    pub(super) fn addon_page_tab(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab, asks: &mut Asks) -> bool {
         let id = key.id();
-        if id == super::clipper_page::ID {
-            return self.clipper_page_ui(ui);
+        if addon_tabs::is_host(id) {
+            return self.host_page_ui(ui, key, tab, asks);
         }
         let Some(entry) = addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == id) else { return false };
         let mut changed = anchor(ui, &section_anchor(id, "status"), |ui| self.addon_status_ui(ui, &entry, tab));
@@ -115,8 +118,20 @@ impl ShaleApp {
             return changed;
         }
         // a switched-off add-on shows what is stored, dimmed, and cannot be changed (EXT-233)
-        changed |= ui.add_enabled_ui(entry.state == PageState::On, |ui| self.addon_config_ui(ui, &entry)).inner;
+        changed |= ui.add_enabled_ui(entry.state == PageState::On, |ui| self.addon_config_ui(ui, &entry, asks)).inner;
         changed
+    }
+
+    /// A page the host makes itself (EXT-230, EXT-237): the web clipper's and those of the built-in services. It has no status and is never dimmed.
+    fn host_page_ui(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab, asks: &mut Asks) -> bool {
+        match () {
+            _ if key == addon_tabs::PAPERLESS => self.paperless_tab(ui),
+            _ if key == addon_tabs::MAIL => self.mail_tab(ui, asks),
+            _ if key == addon_tabs::FEEDS => self.social_tab(ui, asks),
+            _ if key == addon_tabs::PUBLISHING => self.publishing_tab(ui, tab),
+            _ if key == addon_tabs::SYNC => self.sync_tab(ui, asks),
+            _ => self.clipper_page_ui(ui),
+        }
     }
 
     /// The `status` section: the name, what the add-on is doing, and for one that is off or not installed the note of EXT-187 with its button.
@@ -178,16 +193,26 @@ impl ShaleApp {
     }
 
     /// The sections below the status: `settings`, `accounts` and `sink.<id>` (EXT-232); the line "has no settings" when the add-on has none of them.
-    fn addon_config_ui(&mut self, ui: &mut Ui, entry: &PageEntry) -> bool {
+    fn addon_config_ui(&mut self, ui: &mut Ui, entry: &PageEntry, asks: &mut Asks) -> bool {
         let id = entry.id.as_str();
         let manifest = self.addons_app.manifest(id);
         let mut changed = anchor(ui, &section_anchor(id, "settings"), |ui| {
-            let fields = addon_fields::of(ui, &self.addons_app, &mut self.cfg.addons, id);
-            fields | addons::family_folders(ui, &self.addons_app, &mut self.cfg.addons, id)
+            let mut fields = addon_fields::of(ui, &self.addons_app, &mut self.cfg.addons, id);
+            fields |= addons::family_folders(ui, &self.addons_app, &mut self.cfg.addons, id);
+            // which TeX exports, the managed TeX Live and the template sets, which were the LaTeX tab (TEX-023)
+            if id == addon_tabs::LATEX.id() {
+                fields |= self.latex_tab(ui, asks);
+            }
+            fields
         });
         let has_folders = manifest.as_ref().is_some_and(|m| !addons::renamable(m).is_empty());
-        let (accounts, account_changed) = self.addon_accounts_ui(ui, id);
+        // the chat keeps the accounts of Matrix itself, so its own page draws them instead of the generic form (EXT-284)
+        let (accounts, account_changed) = if id == addon_tabs::MATRIX.id() { (true, anchor(ui, &section_anchor(id, "accounts"), |ui| self.chat_tab(ui))) } else { self.addon_accounts_ui(ui, id) };
         changed |= account_changed;
+        // the person's other addresses of each CalDAV account (CAL-047)
+        if id == addon_tabs::CALDAV.id() {
+            changed |= anchor(ui, "calendar.own_addresses", |ui| self.own_addresses_ui(ui));
+        }
         let importers = self.importers_of(id);
         for importer in &importers {
             let anchor_id = section_anchor(id, &importer.section());
@@ -202,7 +227,7 @@ impl ShaleApp {
         for engine in &engines {
             anchor(ui, &section_anchor(id, &format!("engine.{}", engine.decl.id)), |ui| self.engine_ui(ui, engine));
         }
-        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty() || !engines.is_empty()) {
+        if !(id == addon_tabs::LATEX.id() || addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty() || !engines.is_empty()) {
             theme::hint(ui, tr_args("addon-page-no-settings", &[("name", entry.name.as_str())]));
         }
         changed

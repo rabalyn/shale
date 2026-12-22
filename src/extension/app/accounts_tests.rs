@@ -734,9 +734,9 @@ scheme = \"token\"
 sync = false
 ";
 
-// spec: EXT-453
+// spec: EXT-456
 #[test]
-fn ext_453_no_sync_of_an_add_on_that_never_syncs_is_started_by_any_way() {
+fn ext_456_no_sync_of_an_add_on_that_never_syncs_is_started_by_any_way() {
     for (tag, tail, syncs) in [("neversync", NEVER_SYNCS, false), ("syncsasbefore", PAPER_ACCOUNTS, true)] {
         let mut f = with_settings(tag, tail);
         let vault = TestDir::new(&format!("{tag}-vault"));

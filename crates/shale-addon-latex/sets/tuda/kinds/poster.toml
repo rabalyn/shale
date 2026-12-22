@@ -1,6 +1,6 @@
 # TU Darmstadt, poster (class tudaposter), A0 by default (paper=a1, a2, ... for others). The text of
 # the note is set in two columns (columns); its headings are \section*, \subsection*, ... by nesting.
-# The department logo (Settings → LaTeX) goes into the title's info box, under the TU logo, right-aligned
+# The department logo (Settings → Add-ons → LaTeX) goes into the title's info box, under the TU logo, right-aligned
 # (the class's own \addTitleBoxLogo is broken in tudaposter, so the logo is added to the info box directly), and the text starts
 # one logo height lower so that the second logo does not cover it.
 # The TU logo is in the head of the title (logo=head): with logo=body it sat in the text area and the two columns ran into it (TEX-097).

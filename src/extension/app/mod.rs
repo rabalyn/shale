@@ -279,7 +279,7 @@ pub struct AddonsApp {
     batch_done: bool,
     /// Something the grants cover waits to be written or taken (EXT-118).
     pending: bool,
-    /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
+    /// The pushes and checks of the sinks and what the page of Settings → Add-ons → Publishing keeps of them (EXT-133, EXT-140).
     pub sinks: super::sink::state::SinksState,
     /// The checks of the engines of the installed add-ons, which their pages draw (EXT-221).
     pub engine_checks: super::engine::state::Checks,
@@ -423,7 +423,7 @@ impl AddonsApp {
         self.env.launchers.sink_launcher(addon, helper, caps, read, write)
     }
 
-    /// The sinks of the installed add-ons that are switched on, with the id of their add-on, in the order of the ids: what Settings → Publishing,
+    /// The sinks of the installed add-ons that are switched on, with the id of their add-on, in the order of the ids: what Settings → Add-ons → Publishing,
     /// the palette and the menu list (EXT-133, EXT-140).
     pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
         self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()

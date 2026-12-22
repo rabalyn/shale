@@ -133,7 +133,7 @@ impl Validate for AccountRecord {
 pub struct AccountSchema {
     #[serde(default)]
     pub fields: Vec<SchemaField>,
-    /// The accounts have something to sync; false: the add-on only answers (links, cards) and no sync is ever asked of it (EXT-453).
+    /// The accounts have something to sync; false: the add-on only answers (links, cards) and no sync is ever asked of it (EXT-456).
     #[serde(default = "syncs", skip_serializing_if = "is_true")]
     pub sync: bool,
 }
@@ -278,9 +278,9 @@ mod tests {
         assert_eq!(serde_json::from_value::<AccountSchema>(json!({})).unwrap(), AccountSchema::default());
     }
 
-    // spec: EXT-453
+    // spec: EXT-456
     #[test]
-    fn ext_453_accounts_sync_unless_the_manifest_says_they_do_not() {
+    fn ext_456_accounts_sync_unless_the_manifest_says_they_do_not() {
         let old: AccountSchema = serde_json::from_value(json!({"fields": []})).unwrap();
         assert!(old.sync, "a manifest without the word syncs as before");
         assert!(serde_json::to_value(&old).unwrap().get("sync").is_none(), "the default is not written");

@@ -329,7 +329,7 @@ fn ext_104_the_text_boxes_of_a_table_are_wide_enough_to_read_in_a_wide_and_in_a_
 fn ext_284_a_chat_add_on_shows_where_its_accounts_are_managed_and_no_account_list_or_form() {
     // (a manifest whose families name the chat events is a chat add-on, EXT-162; its accounts are the chat's)
     let mut w = W::new("chat", with_manifest("acct-chat", "paper", "families = [\"chat_event\"]", PAPER_ACCOUNTS));
-    assert!(w.shows("Accounts of Paper") && w.shows("The accounts of Paper are managed in Settings → Chat."), "{:?}", w.hl.text);
+    assert!(w.shows("Accounts of Paper") && w.shows("The accounts of Paper are managed by the chat, not here."), "{:?}", w.hl.text);
     assert!(!w.shows("No Paper account yet.") && !w.shows("Add account"), "the account of the settings file is not offered: {:?}", w.hl.text);
     assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
 }
@@ -486,9 +486,9 @@ kind = \"secret\"
 help = \"A token that may only read.\"
 ";
 
-// spec: EXT-453, EXT-104, EXT-232
+// spec: EXT-456, EXT-104, EXT-232
 #[test]
-fn ext_453_the_form_of_an_add_on_that_never_syncs_has_no_sync_and_no_folder() {
+fn ext_456_the_form_of_an_add_on_that_never_syncs_has_no_sync_and_no_folder() {
     let mut w = W::new("never-syncs", with_manifest("acct-never-syncs", "paper", "name = \"PaperBox\"", LINK_ONLY_ACCOUNTS));
     assert!(w.shows("Accounts of PaperBox") && w.shows("No PaperBox account yet."), "{:?}", w.hl.text);
     w.click("Add account");

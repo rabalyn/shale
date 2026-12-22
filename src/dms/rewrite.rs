@@ -1,5 +1,5 @@
 //! Rewrite Paperless links (DMS-060, DMS-061, ADR-0061, #972): after a server move the old address is kept as an alias of the new
-//! one (Settings → Paperless); this turns the links that use an alias into links on the base address. Only recognised links are
+//! one (Settings → Add-ons → Paperless); this turns the links that use an alias into links on the base address. Only recognised links are
 //! touched (DMS-061), nothing inside code spans or fenced blocks, and the dialog shows what will change before it does. The
 //! text work is here, tested without a window; the notes are written by the window (`app/dms.rs`, `edit_note_text`).
 

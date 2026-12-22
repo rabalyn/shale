@@ -2,10 +2,10 @@
 
 - **Status**: Accepted (owner decision, 2026-11-21)
 - **Date**: 2026-11-21
-- **Specs**: FORGE-003, FORGE-014, FORGE-020, BUILD-005, BUILD-012, BUILD-016, BUILD-017, BUILD-039
+- **Specs**: FORGE-003, FORGE-014, FORGE-020, BUILD-005, BUILD-012, BUILD-016, BUILD-017, BUILD-039, BUILD-081 to BUILD-083
 - **Issue**: #452, #453
 - **Amends**: [ADR-0017](0017-github-issues-forgejo-ci.md) §4 ("GitHub builds only releases")
-- **Amended by**: #1102 (BUILD-058, FORGE-036): see "Code scanning" at the end
+- **Amended by**: #1102 (BUILD-058, FORGE-036): see "Code scanning" at the end; #1597: see "Faster, split test runs" at the end
 
 ## Context
 
@@ -96,3 +96,19 @@ tools, and all 313 were judged noise), by the default suite for the languages th
 what does not ship; the Rust extractor reads no `cfg(test)` code. Its alerts are private: no script turns them into
 issues. `make-release.sh` refuses while one of high or critical severity is open on `main`, like it does for a red
 `main-check` (FORGE-020), and `--ignore-code-scanning` skips that. It runs once per push of `main`, i.e. per check tag.
+
+## Faster, split test runs (#1597, owner decision, 2026-12-22)
+
+The macOS and Windows runs took over four hours: a `dist` build, then `cargo test --release` compiling everything
+again, then all tests in one process per program, and Windows stopped at the first failing program, so the other
+crates' tests never ran there. This replaces points 1 and 2 above where they differ:
+
+- The tests of one system are in the reusable workflow `tests.yml`: compiled once into a nextest archive, run in
+  parts on several runners, every failure reported, a hanging test ended after 30 minutes (BUILD-081, BUILD-082).
+- `main-check.yml` is also the daily test run of the trial branch, started by hand; it makes no `dist` build. Its
+  cache is saved by `main` and by a run by hand on the trial branch (each in its own scope; GitHub limits a
+  repository to 10 GB and evicts the least recently used).
+- `build.yml` builds and tests in separate jobs side by side; the release needs all of them, and it still restores
+  no cache. Started by hand once a week it is the rehearsal of the shipped build (BUILD-083).
+- `cargo test` runs tests as threads of one process, `cargo nextest` one process each. Forgejo's Linux CI keeps
+  `cargo test --release`, so races between tests in one process are still looked for there, not on macOS and Windows.

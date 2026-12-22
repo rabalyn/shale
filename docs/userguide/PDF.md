@@ -302,7 +302,7 @@ pages, rendered in the background). PDFs dropped on the window go through [[Impo
 # Export with your university's LaTeX template: the guided setup
 
 Besides the built-in export, a note (or a folder, above) can be exported through a **LaTeX template**, for example the
-corporate design of the TU Darmstadt. You do not have to know what TeX is: **Settings → LaTeX → Set up
+corporate design of the TU Darmstadt. You do not have to know what TeX is: **Settings → Add-ons → LaTeX → Set up
 LaTeX export…** takes you through it in five steps, and it opens by itself the first time you choose
 **LaTeX template** in the export dialog of a vault where something is still missing (and from the
 **Set up…** button next to each hint of that dialog: no TeX, no templates, no logo). Each step says in
@@ -312,7 +312,7 @@ goes a step back and **Cancel** leaves, with the export dialog or Settings back 
 What it costs: the built-in export needs nothing. The LaTeX export needs a program called TeX, and if
 your computer has none that is new enough, Shale installs its own in a folder of its own: **about
 100 MB to download and 330 MB on disk**, shown before anything is downloaded. You can remove it again in
-Settings → LaTeX.
+Settings → Add-ons → LaTeX.
 
 ![[setup-tex.webp]]
 
@@ -338,7 +338,7 @@ Settings → LaTeX.
    library about LaTeX (the same page the tuda-ci README names, linked in the step with **Open that
    page**) in the university network. Give it to Shale by **dragging the file onto the window** (a PDF or
    a PNG), or type or paste where it is. **Later** skips the step: exports then carry a grey
-   placeholder and are not CI-conformant, and you can add the logo any time in Settings → LaTeX.
+   placeholder and are not CI-conformant, and you can add the logo any time in Settings → Add-ons → LaTeX.
 
    Below it is an optional second field, **Department logo**: if your department or institution (the
    HRZ, a faculty, …) has a logo of its own, give it the same way (**Use this department logo**). A file
@@ -371,18 +371,18 @@ Settings → LaTeX.
 
 The files you drop on the window while the setup is open belong to it: on the logo step a PDF or PNG
 becomes the university's logo (the department logo once that is there), on the templates step a `.zip`, a `.tar.gz` or a folder is imported as the templates; they
-are never imported into the vault as notes. The same works in Settings → LaTeX: a dropped archive or
+are never imported into the vault as notes. The same works in Settings → Add-ons → LaTeX: a dropped archive or
 folder is imported, a dropped PDF or PNG becomes the logo of the only set that has a logo slot (or of the
 set whose **Choose logo…** or **Choose department logo…** is open, for that logo).
 
 The setup opens by itself only once per vault (finishing or cancelling it both count); run it again from
-Settings → LaTeX whenever you like. The steps are the buttons of Settings → LaTeX (below), put in order.
+Settings → Add-ons → LaTeX whenever you like. The steps are the buttons of Settings → Add-ons → LaTeX (below), put in order.
 
 # LaTeX export: the TeX it needs
 
 A note can also be exported through LaTeX templates (the first ones are the TU Darmstadt classes
 `tuda-ci`; they are imported into your vault, and the export dialog uses them: see "LaTeX export:
-a note through a template" below). That needs **LuaLaTeX** and **biber**. **Settings → LaTeX** sets up
+a note through a template" below). That needs **LuaLaTeX** and **biber**. **Settings → Add-ons → LaTeX** sets up
 the TeX and checks it:
 
 ![[settings-latex.webp]]
@@ -475,7 +475,7 @@ templates/tex/tuda/
   README.md           a note for people browsing the vault
 ```
 
-**Settings → LaTeX → Template sets** lists the sets of the open vault with their name, version,
+**Settings → Add-ons → LaTeX → Template sets** lists the sets of the open vault with their name, version,
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
@@ -570,7 +570,7 @@ compile, never in your vault. Documents with the placeholder must not be used as
 
 Departments and institutions have a logo of their own, which documents show together with the
 university's. Every set has an optional second slot for it, `logo/department_logo.pdf` or `.png`.
-**Choose department logo…** (Settings → LaTeX → Template sets) takes the path of a PDF or PNG of at most
+**Choose department logo…** (Settings → Add-ons → LaTeX → Template sets) takes the path of a PDF or PNG of at most
 5 MB and copies it there (a PDF or PNG dropped on the window while its form is open does the same, and so
 does the second field of the logo step of the guided setup); a logo that was there goes to the vault's
 trash. **Remove department logo** moves it to the trash and clears the setting. The set's status says
@@ -743,7 +743,7 @@ always exported with the built-in engine.
   of the set: publication, report, exercise sheet, thesis, doctoral thesis, slides, letter, poster,
   scientific poster, leaflet and announcement for TU Darmstadt; Thesis (book) and Thesis (report) for the
   KOMA-Script set. A vault without a set says so and
-  points to Settings → LaTeX → Template sets.
+  points to Settings → Add-ons → LaTeX → Template sets.
 - The **fields** of the kind are text boxes, filled from the note's properties (below); a field
   with a star must have a value. The page size, margins, text size, title and page numbers are not
   in the dialog: the template decides them. **Table of contents** is there for the kinds that have
@@ -755,10 +755,10 @@ always exported with the built-in engine.
   **Bibliography** and the choice **Citation
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
-- A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
+- A line under the fields says which TeX is used, or **No TeX: install it in Settings → Add-ons → LaTeX**
   (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a flat grey
   rectangle where the university's logo goes and is not CI-conformant; it says to choose the logo in
-  Settings → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
+  Settings → Add-ons → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
   missing TeX, missing templates and a missing logo is a **Set up…** button that opens the guided setup
   (above) at that step.
 - **Export** writes the note as a LaTeX document and compiles it in the background: the dialog shows

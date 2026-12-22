@@ -75,7 +75,7 @@ impl PurgeState {
         let shown: Vec<&str> = fresh.iter().take(3).map(|l| l.as_str()).collect();
         let more = fresh.len().saturating_sub(shown.len());
         let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
-        (!fresh.is_empty()).then(|| format!("A deleted chat message is not cleaned everywhere: {}{tail}. It is not clean; the report in Settings → Matrix → Deleted messages stays until you dismiss it", shown.join("; ")))
+        (!fresh.is_empty()).then(|| format!("A deleted chat message is not cleaned everywhere: {}{tail}. It is not clean; the report in Settings → Add-ons → Matrix → Deleted messages stays until you dismiss it", shown.join("; ")))
     }
 
     /// Does a run of the queue or the new search for messages deleted earlier work on the repository (a sync, a snapshot and the vault's jobs wait for it)?
@@ -105,12 +105,12 @@ fn remains_words(remains: &[Remain]) -> String {
     let shown: Vec<String> = remains.iter().take(3).map(Remain::words).collect();
     let more = remains.len().saturating_sub(3);
     let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
-    format!("{}{tail}: the history is not clean of them, see the report in Settings → Matrix → Deleted messages", shown.join("; "))
+    format!("{}{tail}: the history is not clean of them, see the report in Settings → Add-ons → Matrix → Deleted messages", shown.join("; "))
 }
 
 /// What a status says while the lasting report has open lines (CHAT-578): the history is not said to be clean.
 fn open_words(lines: usize) -> Option<String> {
-    (lines > 0).then(|| format!("{lines} line(s) of the report in Settings → Matrix → Deleted messages are still open: what they name may still hold the deleted text"))
+    (lines > 0).then(|| format!("{lines} line(s) of the report in Settings → Add-ons → Matrix → Deleted messages are still open: what they name may still hold the deleted text"))
 }
 
 /// What the report says of what a run left: the paths and the versions, or none.

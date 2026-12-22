@@ -186,7 +186,7 @@ fn text_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Stri
 }
 
 impl Manifest {
-    /// Whether the add-on's accounts have something to sync (EXT-453): unless `account_schema.sync = false`.
+    /// Whether the add-on's accounts have something to sync (EXT-456): unless `account_schema.sync = false`.
     pub fn syncs_accounts(&self) -> bool {
         self.account_schema.as_ref().is_none_or(|s| s.sync)
     }

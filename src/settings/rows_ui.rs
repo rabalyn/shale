@@ -1,6 +1,6 @@
 //! A list of rows on the Settings pages (EXT-152, #1198): the fields of each row with the app's own widgets, "Remove" on every row and "Add a row"
 //! below, up to the list's maximum. The same drawing serves the settings of an add-on (`addon_fields.rs`, Settings → Add-ons) and the settings of a
-//! sink (`app/sinks_ui.rs`, Settings → Publishing). A row that the list refuses (the same value twice, folders that overlap) gets a message and
+//! sink (`app/sinks_ui.rs`, Settings → Add-ons → Publishing). A row that the list refuses (the same value twice, folders that overlap) gets a message and
 //! **nothing is saved** until it is put right: the edited rows are a draft in the window's memory, and only a draft the list accepts is handed
 //! back.
 

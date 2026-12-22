@@ -273,7 +273,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
             ui.add(egui::TextEdit::singleline(&mut f.account.url).id_salt(("addon-account", &id, "url")).hint_text("https://…"));
         });
     }
-    // (an add-on that only answers keeps no notes and is never synced, EXT-453)
+    // (an add-on that only answers keeps no notes and is never synced, EXT-456)
     if manifest.syncs_accounts() {
         sync_ui(ui, f, &id);
     }
@@ -377,7 +377,7 @@ pub fn anchor_of(id: &str) -> String {
     format!("addon-accounts.{id}")
 }
 
-/// What the button **Remove** of an account says: an add-on that never syncs has written no notes (EXT-453).
+/// What the button **Remove** of an account says: an add-on that never syncs has written no notes (EXT-456).
 fn removal_text(manifest: &shale_source_protocol::Manifest) -> &'static str {
     if manifest.syncs_accounts() {
         "Its notes stay in the vault; its stored secrets are removed"
@@ -397,7 +397,7 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, r
         anchor(ui, &anchor_of(&v.id), |ui| {
             // a chat add-on keeps its accounts in the chat, not in the settings this section reads and writes: no list and no form for them (EXT-284)
             if v.chat {
-                theme::hint(ui, format!("The accounts of {name} are managed in Settings → Chat."));
+                theme::hint(ui, format!("The accounts of {name} are managed by the chat, not here."));
                 return;
             }
             if v.rows.is_empty() {

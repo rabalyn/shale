@@ -68,7 +68,7 @@ impl ShaleApp {
     /// needs aliases: the old address of a moved server is kept as one.
     pub(crate) fn dms_rewrite_open(&mut self) {
         let Some(rec) = Recogniser::of(&self.vdata.settings.paperless).filter(|r| !r.aliases().is_empty()) else {
-            self.toast("Add the old address of the server as an alias first (Settings, Paperless)".to_string());
+            self.toast("Add the old address of the server as an alias first (Settings → Add-ons → Paperless)".to_string());
             return;
         };
         let note = self.tabbar.tabs.get(self.tabbar.active).and_then(|t| if let View::Note(rel) = &t.view { Some(rel.clone()) } else { None });
@@ -99,7 +99,7 @@ impl ShaleApp {
         let links: usize = d.plan.iter().map(|i| i.links).sum();
         let resp = crate::dialog::Dialog::new("paperless-rewrite", "Rewrite Paperless links").width(560.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, format!("Links to {} become links to {}.", d.rec.aliases().join(", "), d.rec.base()));
-            crate::theme::hint(ui, "Only links to the server's addresses are changed, and nothing in code. The old address stays an alias until you remove it in Settings, Paperless.");
+            crate::theme::hint(ui, "Only links to the server's addresses are changed, and nothing in code. The old address stays an alias until you remove it in Settings → Add-ons → Paperless.");
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(d.note.is_some(), |ui| ui.radio_value(&mut d.whole_vault, false, "This note"));
                 ui.radio_value(&mut d.whole_vault, true, "The whole vault");

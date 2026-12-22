@@ -140,7 +140,7 @@ skip. Switch it off with the **Focus timer** box in Settings → Notifications.
 # Feeds
 
 Each Mastodon or Bluesky account's **Notifications** feed ([[Feeds]]) is checked in the background every "Look for new
-posts" minutes (Settings → Feeds, 5 by default), also when no Feeds tab is open, as long as the source is on in Settings →
+posts" minutes (Settings → Add-ons → Feeds, 5 by default), also when no Feeds tab is open, as long as the source is on in Settings →
 Notifications. Every new notification makes one item: the place is "Notifications" with the account, the sender is the
 person who did it ("Ada and Bo" for several) and the title says what they did: "mentioned you", "replied to you", "boosted
 your post", "followed you". It never shows the text of a post. What was in the feed when Shale looked at it first (when it
