@@ -144,6 +144,19 @@ fn hash_pieces(file: &mut fs::File, len: u64, stop: &dyn Fn() -> bool) -> io::Re
     Ok((context.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect(), total))
 }
 
+/// The stamp of the file at `path` when it was read now and holds the bytes with `hash` and `len` bytes (IMP-101); never on the window's thread.
+pub(crate) fn prove_file(path: &Path, hash: &str, len: u64) -> Option<Stamp> {
+    match read_proved(path, hash, len, &|| false) {
+        Read::Proved(stamp) => Some(stamp),
+        _ => None,
+    }
+}
+
+/// Whether one `stat` still shows the plain file at `path` with the stamp `stamp`. Reads nothing.
+pub(crate) fn still(path: &Path, stamp: &Stamp) -> bool {
+    fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file).and_then(|m| Stamp::of(&m)).as_ref() == Some(stamp)
+}
+
 /// The files that workers proved: for the bytes (hash, size) the vault-relative file and its stamp when it was read.
 #[derive(Clone, Debug, Default)]
 pub struct Held {
@@ -165,8 +178,7 @@ impl Held {
     /// that is gone or one that was changed since is none). Reads nothing.
     pub(super) fn link(&self, root: &Path, hash: &str, len: u64) -> Option<PathBuf> {
         let (rel, stamp) = self.proved.get(&(hash.to_string(), len))?;
-        let meta = fs::symlink_metadata(root.join(rel)).ok().filter(fs::Metadata::is_file)?;
-        (Stamp::of(&meta).as_ref() == Some(stamp)).then(|| rel.clone())
+        still(&root.join(rel), stamp).then(|| rel.clone())
     }
 }
 

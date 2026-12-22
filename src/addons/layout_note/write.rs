@@ -160,6 +160,8 @@ struct Job<'a> {
     ctx: &'a Ctx<'a>,
     proposal: &'a LayoutProposal,
     identity: Vec<String>,
+    /// What names the item among all of the vault, for the record of its files (EXT-415).
+    item: String,
     month: Month,
     folder_value: Option<String>,
 }
@@ -210,7 +212,8 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     };
     let month = find::parse_month(&proposal.month).ok_or("layout: the month is not YYYY-MM")?;
     let folder_value = layout.files_folder_key.as_deref().and_then(|k| proposal.keys.iter().find(|x| x.key == k)).and_then(|k| identity_text(&k.value));
-    let job = Job { root, ctx, proposal, identity, month, folder_value };
+    let item = serde_json::json!([crate::vault::rel_to_string(ctx.account), layout.family_name(), identity]).to_string();
+    let job = Job { root, ctx, proposal, identity, item, month, folder_value };
     let mut got = Fetched::new(ctx.scratch)?;
     for _ in 0..ROUNDS {
         // no lock: what the plan needs is downloaded (SYNC-013), and nothing is written into the vault
@@ -220,7 +223,7 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
         // what the files may link in the vault is read here too, outside the lock (IMP-101, #1531): under it a file is only linked after one `stat`
         let mut reuse = Reuse::Never;
         if !p.plan.frozen {
-            let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
+            let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, item: &job.item, max_bytes: ctx.max_file_bytes };
             files::fetch(ctx.fetch, &target, proposal, &p.plan.fetch, &mut got)?;
             reuse = files::prove(&target, proposal, &p.plan.fetch, &got);
         }
@@ -262,7 +265,7 @@ fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: 
         let path = rel_of(p.path.as_deref().unwrap_or(root))?;
         return Ok(Attempt::Done(Written { path, change: if p.plan.foreign { Change::Foreign } else { Change::Frozen }, conflicts: 0, files_skipped: 0, text: None }));
     }
-    let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
+    let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, item: &job.item, max_bytes: ctx.max_file_bytes };
     let done = match files::place(&target, proposal, &p.plan.fetch, got, reuse)? {
         Placed::Done(d) => d,
         Placed::Missing => return Ok(Attempt::Again),
