@@ -453,7 +453,7 @@ pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of
 /// A crash while git wrote the files of a merge, before it was a merge: a file with git's conflict markers that `HEAD`'s version does not
 /// have goes to the git folder (`shelve`, reported) and is restored from `HEAD`; nothing else is touched (SYNC-124). The caller holds the tree lock.
 /// The file is replaced only while it still holds the text that was shelved (#1432, [`restore_marked`]).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn restore_marker_files(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, stamp: &str) -> Result<Saved, String> {
     let mut saved = Saved::default();
     restore_marker_files_where(tree, git, vault, stamp, &|_| Ok(true), &mut saved)?;
