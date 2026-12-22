@@ -522,9 +522,16 @@ impl NetService {
             return self.http_tail(&p);
         }
         if p.to_blob {
-            let Some((_, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
+            let Some((spool, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
             let (status, blob) = self.http_blob(&p, cap)?;
-            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob), large: None, tail_of: None };
+            // the body of an error is no file, and an add-on cannot release a blob: it is dropped here (EXT-101)
+            let blob = if (200..=299).contains(&status) {
+                Some(blob)
+            } else {
+                spool.remove(&blob);
+                None
+            };
+            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob, large: None, tail_of: None };
             return serde_json::to_value(response).map_err(|e| failed(e.to_string()));
         }
         let large = self.large_on.load(Ordering::SeqCst);
