@@ -1282,8 +1282,10 @@ impl NoteEditor {
     /// Draw the formatting toolbar (EDIT-026); a click is done to the text by the next `show`.
     /// While a table cell is edited in the grid the bar works on the text of the cell (EDIT-030).
     /// `colours` are the current colours of the two colour buttons, which the vault remembers (NAV-040): they
-    /// are put into the bar before it is drawn and taken back from it after.
-    pub fn toolbar(&mut self, ui: &mut Ui, text: &str, palettes: &crate::format_bar::Palettes, colours: &mut [[u8; 3]; 2]) {
+    /// are put into the bar before it is drawn and taken back from it after. What the app has to do itself is returned.
+    pub fn toolbar(&mut self, ui: &mut Ui, text: &str, palettes: &crate::format_bar::Palettes, colours: &mut [[u8; 3]; 2]) -> Option<crate::format_bar::Act> {
+        use crate::format_bar::Act;
+        use crate::note_entries::What;
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
@@ -1294,13 +1296,31 @@ impl NoteEditor {
         *colours = self.bar.colours();
         // a press on the bar (or on its popups) takes the keyboard from the cell's box: that does not end the editing
         let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
-        self.grid.hold = in_cell && pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx()));
-        if let Some(cmd) = bar.inner {
-            self.format_request = Some(cmd);
-            // the click took the keyboard from the text box: give it back
-            self.request_focus = !in_cell;
-            ui.ctx().request_repaint();
-        }
+        // (a row of a menu closes it in the frame of its release: the pick itself holds too)
+        self.grid.hold = in_cell && (bar.inner.is_some() || pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx())));
+        let cmd = match bar.inner? {
+            Act::Do(What::Cmd(cmd)) => cmd,
+            // in a cell the typed list of notes is the way there
+            Act::Do(What::LinkNote) if in_cell => crate::format::Cmd::WikiLink,
+            Act::Do(What::LinkNote) => {
+                self.open_link_list(crate::link_assist::NOTES);
+                return None;
+            }
+            Act::Do(What::LinkPerson) if !in_cell => {
+                self.open_link_list(crate::link_assist::PEOPLE);
+                return None;
+            }
+            Act::Do(What::Source(owner)) => {
+                self.open_link_list(&owner);
+                return None;
+            }
+            other => return Some(other),
+        };
+        self.format_request = Some(cmd);
+        // the click took the keyboard from the text box: give it back
+        self.request_focus = !in_cell;
+        ui.ctx().request_repaint();
+        None
     }
 
     /// The keyboard goes back to a text box that has none (EDIT-042): it dropped its selection while it had

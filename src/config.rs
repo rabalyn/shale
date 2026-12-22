@@ -537,6 +537,10 @@ pub struct Config {
     pub thesis_toolbar: bool,
     /// The size of the toolbar's buttons in percent of the base size (EDIT-026), 80–200.
     pub toolbar_size: u32,
+    /// The buttons chosen for the row of the formatting toolbar (EDIT-329), by name; none: the standard row, and the file has no key. A name of a newer
+    /// version is kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolbar_buttons: Option<Vec<String>>,
     /// The width of the link preview in points (EDIT-037); used within `link_preview::clamp_size`.
     pub link_preview_width: u32,
     /// The height of the link preview in points (EDIT-037).
@@ -801,6 +805,7 @@ impl Default for Config {
             format_toolbar: true,
             thesis_toolbar: false,
             toolbar_size: 110,
+            toolbar_buttons: None,
             link_preview_width: crate::link_preview::DEFAULT_WIDTH,
             link_preview_height: crate::link_preview::DEFAULT_HEIGHT,
             peek_hover_delay_ms: crate::link_preview::DEFAULT_HOVER_DELAY_MS,

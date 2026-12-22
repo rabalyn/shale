@@ -8,6 +8,8 @@
 //! 3. [`LinkAssist::after`] with the text box's output (popups, picking, safety net).
 
 mod at;
+mod at_names;
+pub use at_names::{NOTES, PEOPLE};
 
 use crate::editor::EditorAction;
 use crate::link_list;

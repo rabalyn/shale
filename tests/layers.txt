@@ -128,6 +128,7 @@ link_assist shared
 link_chip shared
 link_list shared
 link_prefix shared
+note_entries shared
 link_preview shared
 link_row shared
 linkage shared
@@ -364,7 +365,6 @@ focus_timer -> sidebar
 fold -> import
 fonts -> pdf
 format_bar -> script
-format_bar -> thesis
 git -> addons
 git -> app
 git -> data_usage

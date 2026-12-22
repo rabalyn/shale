@@ -1,6 +1,7 @@
 //! The list of a link source opened at a place in a text, without its prefix (EXT-444): what the palette and a menu call. It is the list of the typed prefix
 //! (the same rows, keys and drawing) with a search field of its own. The text is untouched until the pick, which is one change and one step of undo.
 
+use super::at_names::{wiki_link, Names, NOTES, PEOPLE};
 use super::LinkAssist;
 use crate::editor::{BoxOut, EditorAction};
 use crate::markdown;
@@ -18,6 +19,8 @@ pub(super) struct At {
     /// none until the first frame has read where the caret is
     place: Option<Place>,
     query: String,
+    /// the rows of the list of notes or of people
+    names: Names,
 }
 
 /// The place a pick is written at, with what stood there when the list was opened.
@@ -55,6 +58,12 @@ impl Place {
 enum Picked {
     Link(String),
     Document(crate::dms::completion::Row),
+    /// a note or a person by the text of its link; `new`: it has to be made
+    Name {
+        name: String,
+        person: bool,
+        new: bool,
+    },
 }
 
 impl LinkAssist {
@@ -65,7 +74,7 @@ impl LinkAssist {
         self.ext.close();
         self.dms.open = false;
         self.dms.flip = false;
-        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new() });
+        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new(), names: Names::default() });
     }
 
     /// A list at a place is asked for or open: its search field has the keyboard, which the text box does not take back.
@@ -77,11 +86,11 @@ impl LinkAssist {
     pub fn after_or_at(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
         let Some(at) = self.at.take() else { return self.after(ui, text, vault, output, typing, handled) };
         let out = BoxOut::of(output, self.sel(), ui.clip_rect());
-        self.at_list(ui, (note, text), &out, at)
+        self.at_list(ui, (note, text), vault, &out, at)
     }
 
     /// One frame of the list at a place: draw it, write the link of a pick, or close it (Esc, a click outside).
-    fn at_list(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), out: &BoxOut, mut at: At) -> (bool, Option<EditorAction>) {
+    fn at_list(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, out: &BoxOut, mut at: At) -> (bool, Option<EditorAction>) {
         let fresh = at.place.is_none();
         // (Esc was taken by the keys of the list, which closed it)
         // (another note in the same box is not the place the list was opened at)
@@ -101,6 +110,8 @@ impl LinkAssist {
         let (id, pos, before) = (self.id.with("at"), out.below(place.ch), at.query.clone());
         let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
             self.at_documents(ui, id, pos, &mut at.query)
+        } else if at.owner == NOTES || at.owner == PEOPLE {
+            self.at_name_rows(ui, id, pos, vault, &mut at)
         } else {
             let Some(drawn) = self.at_rows(ui, id, pos, &at.owner, &mut at.query) else {
                 self.close_at(ui, true);
@@ -147,6 +158,17 @@ impl LinkAssist {
         Some((link.map(Picked::Link), rect))
     }
 
+    /// The notes or the people for the search field.
+    fn at_name_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, vault: &crate::vault::Vault, at: &mut At) -> (Option<Picked>, Rect) {
+        let person = at.owner == PEOPLE;
+        self.fill_names(vault, person, &at.query, &mut at.names);
+        self.ext.open = true;
+        let keyed = self.ext_pick.take();
+        let (clicked, rect) = self.ext.popup(ui, id, pos, Some(&mut at.query));
+        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.listing.rows.get(i).map(|r| r.link.clone())));
+        (link.map(|name| Picked::Name { new: !at.names.exists(&name), name, person }), rect)
+    }
+
     /// The documents of the Paperless server for the search field.
     fn at_documents(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, query: &mut String) -> (Option<Picked>, Rect) {
         self.dms.poll(Some(query), Instant::now(), ui.ctx());
@@ -164,6 +186,16 @@ impl LinkAssist {
         let selected = Some(&text[place.range.clone()]).filter(|s| !s.trim().is_empty()).map(str::to_string);
         let (link, action) = match picked {
             Picked::Link(link) => (selected.map_or_else(|| link.clone(), |s| crate::link_prefix::with_label(&link, &s)), None),
+            Picked::Name { name, person, new } => {
+                let make = match (new, person) {
+                    (false, _) => None,
+                    (true, true) => Some(EditorAction::CreatePerson(name.clone())),
+                    (true, false) => Some(EditorAction::CreateLinkedNote { name: name.clone(), cursor: 0 }),
+                };
+                let line = text[..place.range.start].matches('\n').count();
+                let table = crate::table::find_tables(text).iter().any(|b| b.lines.contains(&line));
+                (wiki_link(&name, selected.as_deref(), table), make)
+            }
             Picked::Document(row) => {
                 // without a selection the same text as a pick in a typed list; with one, the link the app looks for when the file of a download has arrived (DMS-040)
                 let (link, title) = match selected {
@@ -178,6 +210,12 @@ impl LinkAssist {
         };
         let before = text.clone();
         text.replace_range(place.range.clone(), &link);
+        let end = markdown::byte_to_char(text, place.range.start + link.len());
+        // what has to be made is made after the link is written, as with a pick in the typed list
+        let action = action.map(|a| match a {
+            EditorAction::CreateLinkedNote { name, .. } => EditorAction::CreateLinkedNote { name, cursor: end },
+            other => other,
+        });
         let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, place.range.start + link.len())));
         self.sel().record_edit(ui.ctx(), &before, text, cursor);
         (true, action)

@@ -3533,7 +3533,7 @@ impl ShaleApp {
             KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
             a if a.is_thesis_button() => self.thesis_key(a),
             _ => {
-                if let Some(cmd) = crate::format_bar::cmd_of(a).filter(|_| bar) {
+                if let Some(cmd) = crate::note_entries::cmd_of(a).filter(|_| bar) {
                     self.tabbar.tabs[active].editor.key_format(cmd);
                 }
             }
