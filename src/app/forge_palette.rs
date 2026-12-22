@@ -25,10 +25,10 @@ fn issue_number(text: &str) -> Option<String> {
 
 impl ShaleApp {
     /// Puts the forge commands into the palette when there is an account, and takes them out when there is none; registers their handler (called when the box opens).
-    /// The repositories of the accounts are asked for now (once, and nothing waits), so that "open repo" can list them when it is chosen.
+    /// The favourites of the accounts are asked for now (once, and nothing waits).
     pub(crate) fn register_forge_palette(&mut self) {
         let accounts: Vec<String> = self.forge.accounts.iter().map(|a| a.entry.id.clone()).collect();
-        accounts.iter().for_each(|id| self.forge.want_repos(id));
+        accounts.iter().for_each(|id| self.forge.want_favourites(id));
         self.forge.offered.clear();
         let listed = if accounts.is_empty() { Vec::new() } else { commands() };
         self.palette.set_source(SOURCE, listed);
@@ -38,24 +38,18 @@ impl ShaleApp {
     fn run_forge_command(&mut self, flow: &Flow) {
         match flow.key.as_str() {
             "open_issue" => self.forge_palette_open_issue(flow),
-            "open_repo" => self.forge_palette_open_repo(flow),
+            "open_repo" => self.forge_palette_open_repo(),
             "refresh" => self.forge_palette_refresh(),
             _ => {}
         }
     }
 
-    /// The repositories a command offers as `(account id, repository, the words of the line)`: the followed ones of every account, then (with `all`) the others the
-    /// account's list holds. The words name the account when there are several.
-    fn forge_choices(&self, all: bool) -> Vec<(String, String, String)> {
+    /// The favourites of every account as `(account id, repository, the words of the line)`; the words name the account when there are several.
+    fn forge_choices(&self) -> Vec<(String, String, String)> {
         let several = self.forge.accounts.len() > 1;
         let mut out = Vec::new();
         for a in &self.forge.accounts {
-            let mut names = a.followed();
-            if all {
-                let others: Vec<String> = a.repos.iter().map(|r| r.full_name.clone()).filter(|n| !names.contains(n)).collect();
-                names.extend(others);
-            }
-            for name in names {
+            for name in a.followed() {
                 let words = if several { format!("{name} ({})", a.entry.name) } else { name.clone() };
                 out.push((a.entry.id.clone(), name, words));
             }
@@ -65,9 +59,9 @@ impl ShaleApp {
     }
 
     /// The repositories the running command offers: made when the flow asks its first question and kept until it ends, so the index of the answer names what was shown.
-    fn forge_offer(&mut self, flow: &Flow, all: bool) -> Vec<(String, String, String)> {
+    fn forge_offer(&mut self, flow: &Flow) -> Vec<(String, String, String)> {
         if flow.choice(0).is_none() {
-            self.forge.offered = self.forge_choices(all);
+            self.forge.offered = self.forge_choices();
         }
         self.forge.offered.clone()
     }
@@ -78,7 +72,7 @@ impl ShaleApp {
 
     /// "Forge: open issue…": the repository from a list of the followed ones, then the number; the issue opens in its list with its detail.
     fn forge_palette_open_issue(&mut self, flow: &Flow) {
-        let choices = self.forge_offer(flow, false);
+        let choices = self.forge_offer(flow);
         let Some(index) = flow.choice(0) else {
             if choices.is_empty() {
                 self.toast(crate::i18n::tr("forge-cmd-no-repos"));
@@ -103,21 +97,15 @@ impl ShaleApp {
         self.open_forge(r, false);
     }
 
-    /// "Forge: open repo…": the repository from the followed ones and the others the accounts list; its issues open.
-    fn forge_palette_open_repo(&mut self, flow: &Flow) {
-        let choices = self.forge_offer(flow, true);
-        let Some(index) = flow.choice(0) else {
-            if choices.is_empty() {
-                self.toast(crate::i18n::tr("forge-cmd-no-repos"));
-            } else {
-                let step = self.forge_pick_step(&choices);
-                self.palette.ask(step);
-            }
-            return;
-        };
-        self.forge.offered.clear();
-        if let Some((account, repo, _)) = choices.get(index) {
-            self.open_forge(ForgeRef::new(account, repo, ItemKind::Issue), false);
+    /// "Forge: open repo…": the forge view with the keyboard in its search field, where every repository the accounts list is found (FRG-302).
+    fn forge_palette_open_repo(&mut self) {
+        self.forge.nav.focus_search = true;
+        self.forge.nav.tree_shown = true;
+        let at = self.tabbar.tabs.iter().position(|t| t.view.is_forge());
+        match at.filter(|_| !self.tabbar.tabs[self.tabbar.active].view.is_forge()) {
+            Some(tab) => self.tabbar.active = tab,
+            None if at.is_none() => self.show_view(crate::app::View::forge(None), true),
+            None => {}
         }
     }
 

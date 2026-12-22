@@ -10,7 +10,7 @@
 //! - `mod.rs` (this file): the plain types and the source's interface.
 //! - `state`: [`state::ForgeState`], the one sub-state of the window: the accounts, the lists and details that arrived, what was asked, what is shown.
 //! - `text`: one-line fields and bodies made safe, relative times.
-//! - `sidebar`: the section "Forges" of the sidebar. `view`: the tab (the list and the detail pane); `list`, `detail`: their drawing.
+//! - `view`: the tab (the tree, the list and the detail pane); `nav`: the drawing of the tree; `tree`: its model; `list`, `detail`: their drawing.
 //! - `composer`: the writes (FRG-180 to FRG-187): the boxes for a comment, a new issue and a new pull request, the one-line confirms, the reactions, the preview and
 //!   the outcomes. `drafts`: the file of unsent texts. `secret`: the warning for text that looks like a token.
 //! - `index`: the typed, immutable snapshot of the index of the add-on (FRG-212); `search`: `g:` offline and the state machine of the server search (FRG-202); `completion`: the
@@ -53,23 +53,21 @@ mod job_log_tests;
 pub mod list;
 #[cfg(test)]
 mod list_tests;
+pub mod nav;
+#[cfg(test)]
+mod nav_tests;
 pub mod search;
 #[cfg(test)]
 mod search_tests;
 pub mod secret;
-pub mod sidebar;
-#[cfg(test)]
-mod sidebar_tests;
 #[cfg(test)]
 mod source_tests;
 pub mod state;
-// built for the tests until step 2 of #1568 draws it
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
 pub mod text;
 #[cfg(test)]
 mod text_tests;
-#[cfg(test)]
 pub mod tree;
 pub mod view;
 
@@ -126,7 +124,7 @@ pub struct AccountEntry {
     pub name: String,
     pub url: String,
     pub kind: Kind,
-    /// The repositories the person follows (`owner/name`), shown under the account in the sidebar.
+    /// The repositories the person follows (`owner/name`), shown first in the forge tree.
     pub repos: Vec<String>,
     /// The account may write (FRG-007): off by default; without it there is no composer and no write button.
     pub write: bool,
@@ -144,8 +142,6 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 4] = [ItemKind::Issue, ItemKind::Pull, ItemKind::Commit, ItemKind::Run];
-
     /// The word of the cache key (EXT-304).
     pub fn key_word(self) -> &'static str {
         match self {
@@ -156,7 +152,7 @@ impl ItemKind {
         }
     }
 
-    /// The translated name of the list (the sidebar entry and the tab).
+    /// The translated name of the list (the tree's leaf and the tab).
     pub fn title(self) -> String {
         match self {
             ItemKind::Issue => crate::i18n::tr("forge-kind-issues"),
@@ -390,7 +386,7 @@ pub enum ForgeCommand {
         key: ItemKey,
         page: u32,
     },
-    /// The jobs of the runs of a repository (the CI state of the sidebar).
+    /// The jobs of the runs of a repository (the CI state of the forge tree).
     Runs {
         account: String,
         repo: String,

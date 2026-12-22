@@ -1,10 +1,10 @@
 //! The forge tree as a model without drawing (FRG-295, #1568): favourites, then each account with its owners (on GitLab the group and its subgroups), repositories and the leaves
 //! Issues, Pull requests, Actions and Commits. It is made from what [`ForgeState`] holds, and kept until that changes; the folds and the walk over the rows are the ticket
-//! tree's ([`crate::addon_ui::tree`]). Step 2 of #1568 draws it; until then the module is built for the tests only (its `mod` line says so).
+//! tree's ([`crate::tree_kit`]). [`super::nav`] draws it.
 
 use super::state::{AccountRt, Favourite, ForgeState};
 use super::{ForgeCommand, ItemKind, Repo};
-use crate::addon_ui::tree::model::{Child, Foldable, Shape};
+use crate::tree_kit::{Child, Foldable, Shape};
 use std::collections::BTreeMap;
 
 const SEP: char = '\u{1f}';

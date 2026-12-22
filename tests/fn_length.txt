@@ -31,7 +31,7 @@ src/chat/fake.rs | demo | 119
 src/chat/fake.rs | new | 406
 src/chat/view.rs | room_view | 188
 src/cli/parse.rs | parse | 119
-src/config.rs | default | 104
+src/config.rs | default | 105
 src/data_usage/caches.rs | builtin | 152
 src/dialog.rs | show_inner | 120
 src/drawing.rs | continue_drag | 182

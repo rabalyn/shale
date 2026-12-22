@@ -105,6 +105,7 @@ macro_rules! source_actions {
     };
     (@scope MailView) => { Scope::MAIL_VIEW };
     (@scope ChatBox) => { Scope::CHAT_BOX };
+    (@scope ForgeTree) => { Scope::FORGE_TREE };
     (@consts $n:expr;) => {};
     (@consts $n:expr; $name:ident $($rest:ident)*) => {
         impl Action {
@@ -120,6 +121,7 @@ source_actions! {
     CHAT_ITALIC => "chat.italic", "Chat box: Italic button", ChatBox, ["Ctrl+I"];
     CHAT_CODE => "chat.code", "Chat box: Code button", ChatBox, ["Ctrl+E"];
     CHAT_LINK => "chat.link", "Chat box: Link button", ChatBox, ["Ctrl+K"];
+    FORGE_STAR => "forge.star", "Forge tree: favourite the chosen repository, or take it off", ForgeTree, ["S"];
     // Mail view: the Shift keys come before the bare key of the same letter (egui lets a bare key match with Shift held)
     MAIL_REPLY_ALL => "mail.reply_all", "Reply all", MailView, ["Shift+R"];
     MAIL_FORWARD => "mail.forward", "Forward", MailView, ["Shift+F"];

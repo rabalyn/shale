@@ -1,11 +1,10 @@
-//! Setting and unsetting a favourite repository (FRG-294, #1568): the account's `repos` value in the settings, written through the checked settings write. The view of step 2
-//! calls [`ShaleApp::set_forge_favourite`]; until then the module is built for the tests only (its `mod` line says so).
+//! Setting and unsetting a favourite repository (FRG-294, #1568): the account's `repos` value in the settings, written through the checked settings write. The star of the
+//! forge view calls [`ShaleApp::set_forge_favourite`].
 
 use super::ShaleApp;
 use crate::forge::ADDON;
+use crate::i18n::{tr, tr_args};
 use serde_json::{json, Value};
-
-const READ_ONLY: &str = "the settings file of this computer cannot be written";
 
 /// The `repos` value with `repo` in it or without it, in the form it was in (rows of `{"name"}` with what else they hold, names, or one text); none when nothing changes.
 /// A value that was not there becomes rows, the form the account's settings page writes.
@@ -56,11 +55,11 @@ impl ShaleApp {
         }
         self.check_settings_file();
         let refused = |app: &mut ShaleApp, why: String| {
-            app.toast(format!("The favourite {repo} was not changed: {why}"));
+            app.toast(tr_args("forge-favourite-not-changed", &[("repo", repo), ("why", why.as_str())]));
             false
         };
         if self.cfg.read_only {
-            return refused(self, READ_ONLY.to_string());
+            return refused(self, tr("forge-favourite-read-only"));
         }
         let Some(mut entry) = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).into_iter().find(|a| a.id == account) else { return false };
         let before = entry.values.get("repos").cloned();
@@ -79,7 +78,7 @@ impl ShaleApp {
                     crate::extension::accounts::model::upsert(&mut self.cfg.addons, ADDON, entry);
                 }
             }
-            return refused(self, saved.err().unwrap_or_else(|| READ_ONLY.to_string()));
+            return refused(self, saved.err().unwrap_or_else(|| tr("forge-favourite-read-only")));
         }
         self.settings_file_written();
         self.forge_records();

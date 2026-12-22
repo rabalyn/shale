@@ -1,15 +1,21 @@
-//! The forge tab: one repository's list of issues, pull requests, commits or runs, with the detail of the chosen item in a split on the right, or in the place of
-//! the list on a narrow window (FRG-133, FRG-135). Without an account, or without the add-on, it says so in words and offers the way to set it up (FRG-026).
+//! The forge tab (FRG-296): the tree of what the accounts hold on the left ([`super::nav`]), and beside it the chosen repository's list of issues, pull
+//! requests, commits or runs, with the detail of the chosen item in a split on the right, or in the place of the list in a narrow tab (FRG-133, FRG-135).
+//! In a tab too narrow for both, the tree or the list is shown. Without an account, or without the add-on, it says so in words and offers the way to set
+//! it up (FRG-026).
 //! What a click asks of the window comes back as [`Ask`]s, done after the frame.
 
 use super::detail;
 use super::list;
+use super::nav;
 use super::state::ForgeState;
 use super::text::line;
 use super::*;
 use crate::i18n::tr;
 use crate::theme;
+use crate::tree_kit;
 use eframe::egui::{self, RichText, Ui};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// A window narrower than this shows the detail in the place of the list.
 const NARROW: f32 = 760.0;
@@ -25,6 +31,20 @@ pub enum Ask {
     OpenAddon(String),
     /// open the note that Follow made of an item (FRG-203): its vault-relative path
     OpenNote(std::path::PathBuf),
+    /// the search over everything with these words after the forges' prefix (FRG-202)
+    Search(String),
+    /// make a repository a favourite of its account, or take it off (FRG-294, FRG-298)
+    Favourite { account: String, repo: String, on: bool },
+}
+
+/// What the view reads and keeps of the window.
+pub struct Env<'a> {
+    /// The open vault: the folds are its own.
+    pub vault: Option<&'a Path>,
+    /// The folds of the trees of the vault (EXT-122).
+    pub folds: &'a mut BTreeMap<String, Vec<String>>,
+    /// The width of the tree, shared with the ticket tree.
+    pub width: &'a mut Option<u32>,
 }
 
 /// The title of a forge tab.
@@ -36,14 +56,50 @@ pub fn title(r: Option<&ForgeRef>) -> String {
 }
 
 /// The tab of list `r` (none: not chosen yet).
-pub fn show(ui: &mut Ui, st: &mut ForgeState, r: Option<&ForgeRef>) -> Vec<Ask> {
+pub fn show(ui: &mut Ui, st: &mut ForgeState, r: Option<&ForgeRef>, env: &mut Env) -> Vec<Ask> {
     st.rects.clear();
     let mut asks = Vec::new();
     let chosen = r.filter(|r| st.account(&r.account).is_some());
-    match chosen {
-        Some(r) => with_account(ui, st, r, &mut asks),
-        None => none_chosen(ui, st, &mut asks),
+    if st.accounts.is_empty() {
+        none_chosen(ui, st, &mut asks);
+        return asks;
     }
+    // (taken out for the frame: the tree is drawn from the state and writes its own)
+    let mut nav = std::mem::take(&mut st.nav);
+    if st.addon_note.is_some() {
+        setup_note(ui, st, &mut asks);
+    }
+    if ui.available_width() < tree_kit::NARROW_BELOW {
+        match chosen {
+            Some(r) if !nav.tree_shown => {
+                let back = ui.button(tr("forge-back-tree"));
+                st.rects.push(("forge:back-tree".into(), back.rect));
+                if back.clicked() {
+                    nav.tree_shown = true;
+                }
+                with_account(ui, st, r, &mut asks);
+            }
+            _ => {
+                nav::show(ui, st, &mut nav, chosen, env.vault, env.folds, &mut asks);
+            }
+        }
+    } else {
+        let mut dragging = nav.dragging;
+        tree_kit::split(ui, &mut dragging, env.width, |ui, tree| {
+            if tree {
+                nav::show(ui, st, &mut nav, chosen, env.vault, env.folds, &mut asks);
+                return;
+            }
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| match chosen {
+                Some(r) => with_account(ui, st, r, &mut asks),
+                None => {
+                    theme::hint(ui, tr("forge-choose"));
+                }
+            });
+        });
+        nav.dragging = dragging;
+    }
+    st.nav = nav;
     asks
 }
 
@@ -67,8 +123,6 @@ fn setup_note(ui: &mut Ui, st: &mut ForgeState, asks: &mut Vec<Ask>) {
                 if b.clicked() {
                     asks.push(Ask::OpenAddon(ADDON.into()));
                 }
-            } else {
-                ui.label(RichText::new(crate::i18n::tr("forge-choose")).color(pal.muted));
             }
         }
     }
@@ -89,9 +143,6 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
         ui.label(RichText::new(title(Some(r))).strong().size(15.0));
         ui.label(RichText::new(format!("{} ({})", account.0, account.1.label())).color(pal.muted).size(12.5));
     });
-    if st.addon_note.is_some() {
-        setup_note(ui, st, asks);
-    }
     if r.kind == ItemKind::Commit {
         branch_picker(ui, st, r);
     }

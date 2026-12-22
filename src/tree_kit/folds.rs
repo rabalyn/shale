@@ -4,7 +4,7 @@
 //! may still be loading, an account may be away); choices go only when the list is full and a new choice needs room. The size is bounded and
 //! a damaged file loses entries, not the state.
 
-use super::model::{Foldable, Shape};
+use super::{Foldable, Shape};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most choices that are kept.

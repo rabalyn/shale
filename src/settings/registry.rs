@@ -262,6 +262,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("addons_move_yes", "the vaults whose source folders may move: the question when a vault is opened, and Move now in Settings → Vault"),
     ("show_left", "the left panel is toggled in the window"),
     ("show_right", "the right sidebar is toggled in the window"),
+    ("forge_icon_placed", "set by Shale when the Forges icon is first brought to the ribbon (FRG-301)"),
     ("sidebars", "arranged in the window: the context menu of the ribbon and the sidebar"),
     ("file_sort", "chosen in the file tree"),
     ("settings_tab_width", "dragged: the border of the tab list"),

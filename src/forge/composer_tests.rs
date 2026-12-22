@@ -128,8 +128,8 @@ fn frg_183_a_double_click_makes_one_request_and_a_key_repeat_on_send_makes_one()
     h.plan.lock().unwrap().hold = true;
     preview(&mut h, "once");
     let p = h.rect("forge:comment:send").unwrap().center();
-    h.click_at(p, false);
-    h.click_at(p, false);
+    h.click_at(p);
+    h.click_at(p);
     assert_eq!(h.acts().len(), 1, "the second press found a write on its way: {:?}", h.text);
     assert!(h.has("Sending…") && h.rect("forge:comment:send").is_none(), "Send is gone while the write is in flight");
     // the same at the level of the box: a press that finds no preview does nothing, however often it comes

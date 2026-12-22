@@ -390,6 +390,7 @@ mod thread_ui_tests;
 mod time;
 mod today;
 mod trash;
+mod tree_kit;
 mod tree_rows;
 #[cfg(test)]
 mod typing_cost_ui_tests;

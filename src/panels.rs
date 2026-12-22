@@ -42,7 +42,8 @@ impl ShaleApp {
             crate::sidebar::Item::Tags => self.tags_panel(ui),
             crate::sidebar::Item::Source(s) => {
                 use crate::sidebar_sources::Pane;
-                match s.descriptor().pane {
+                let Some(pane) = s.descriptor().pane else { return };
+                match pane {
                     // a click on a message opens it in the Mail tab (LAY-030)
                     Pane::Mail => {
                         if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
@@ -74,16 +75,6 @@ impl ShaleApp {
                         let clicked = crate::fonts::with_area(ui, &font, |ui| self.side.panes.social.show(ui, &mut self.social, &self.cfg.social_accounts));
                         if let Some((feed, post)) = clicked {
                             self.actions.push(Action::open_feed_post(feed, post));
-                        }
-                    }
-                    // a click on a repository's entry opens its list in a forge tab (FRG-132)
-                    Pane::Forge => {
-                        let out = self.side.panes.forge.show(ui, &mut self.forge);
-                        if let Some(p) = out.pick {
-                            self.forge_ask(crate::forge::view::Ask::Open { r: p.r, new_tab: p.new_tab });
-                        }
-                        if let Some(addon) = out.open_addon {
-                            self.open_addon_page(&addon, None);
                         }
                     }
                     // a click on a room opens it in a chat tab (CHAT-109)

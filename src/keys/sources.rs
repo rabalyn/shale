@@ -1,5 +1,5 @@
-//! The registry of the key scopes of sources (EXT-047): the scope of the mail view and the scope of
-//! the chat's input box each are an entry under a key `<addon-id>/<name>` (`shale/mail_view`,
+//! The registry of the key scopes of sources (EXT-047): the scope of the mail view, the scope of
+//! the chat's input box and the one of the forge tree each are an entry under a key `<addon-id>/<name>` (`shale/mail_view`,
 //! `shale/chat_box`), and `keys::Scope::Source` holds a [`SourceScope`], the handle to it. The scopes
 //! of the core (everywhere, the file list, the note view, ...) stay variants of `keys::Scope`.
 //!
@@ -54,6 +54,15 @@ pub fn builtin() -> Registry<ScopeDesc> {
     let all = [
         ScopeDesc { key: core("mail_view"), label: "Mail view", reserved: &[EguiKey::Enter, EguiKey::Escape], isolated: false, overlaps_main_views: true, text_input: false, shown_as: Where::MailView },
         ScopeDesc { key: core("chat_box"), label: "Chat input box (text box has the keyboard)", reserved: &[], isolated: true, overlaps_main_views: false, text_input: true, shown_as: Where::ChatBox },
+        ScopeDesc {
+            key: core("forge_tree"),
+            label: "Forge tree (it has the keyboard: arrows, Home, End and Enter walk it, Tab goes on to the list)",
+            reserved: &[EguiKey::Enter, EguiKey::Escape, EguiKey::ArrowLeft, EguiKey::ArrowRight, EguiKey::ArrowUp, EguiKey::ArrowDown, EguiKey::Home, EguiKey::End, EguiKey::Tab],
+            isolated: true,
+            overlaps_main_views: false,
+            text_input: false,
+            shown_as: Where::ForgeTree,
+        },
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in scopes do not clash");
@@ -81,6 +90,7 @@ impl SourceScope {
     // the built-in scopes, in the order `builtin` registers them (checked by a test)
     pub const MAIL_VIEW: SourceScope = SourceScope(0);
     pub const CHAT_BOX: SourceScope = SourceScope(1);
+    pub const FORGE_TREE: SourceScope = SourceScope(2);
 
     /// The scope of a key.
     #[cfg(test)]
@@ -102,6 +112,8 @@ impl Scope {
     pub const MAIL_VIEW: Scope = Scope::Source(SourceScope::MAIL_VIEW);
     /// The scope of the chat's input box (CHAT-522).
     pub const CHAT_BOX: Scope = Scope::Source(SourceScope::CHAT_BOX);
+    /// The scope of the tree of the forge view while it has the keyboard (FRG-297).
+    pub const FORGE_TREE: Scope = Scope::Source(SourceScope::FORGE_TREE);
 
     /// The registry entry of a scope of a source.
     pub fn source_desc(self) -> Option<&'static ScopeDesc> {

@@ -281,7 +281,7 @@ pub struct Snapshot {
     keys: BTreeMap<String, usize>,
     /// the hosts that have an address in the snapshot, in lower case: an address of another host is refused before anything else is done
     hosts: Vec<String>,
-    /// the time and the CI state of the newest commit of a repository (in lower case), by account: the sidebar looks at it in every frame (FRG-233)
+    /// the time and the CI state of the newest commit of a repository (in lower case), by account: the tree looks at it in every frame (FRG-233)
     heads: HashMap<String, HashMap<String, (i64, Ci)>>,
 }
 
@@ -331,7 +331,7 @@ impl Snapshot {
     }
 
     /// The CI state of the newest commit of a repository of an account (FRG-233): the commit the sync saw last on its default branch. None when the index holds no commit of it
-    /// or no state of that commit (the sync could not read it, or there is none): then the sidebar asks the runs.
+    /// or no state of that commit (the sync could not read it, or there is none): then the tree asks the runs.
     pub fn head_ci(&self, account: &str, repo: &str) -> Option<Ci> {
         self.heads.get(account)?.get(&repo.to_ascii_lowercase()).map(|(_, ci)| *ci).filter(|ci| *ci != Ci::None)
     }

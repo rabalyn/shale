@@ -55,6 +55,8 @@ pub struct SideState {
     pub(crate) panes: PaneStates,
     /// the icons of the add-ons that are in use (EXT-417)
     pub(crate) addons: AddonIcons,
+    /// Is the forge add-on in use in the open vault: its icon is drawn then (FRG-301).
+    pub(crate) forge_in_use: bool,
 }
 
 /// The state of the views of the right sidebar that are companions of a main view: the account,
@@ -66,7 +68,6 @@ pub(crate) struct PaneStates {
     pub calendar: crate::calendar::sidebar_pane::CalendarPane,
     pub social: crate::social::sidebar_pane::SocialPane,
     pub chat: crate::chat::sidebar_pane::ChatPane,
-    pub forge: crate::forge::sidebar::ForgePane,
 }
 
 /// A drop of Files, Search or Tags on the other side that waits for the answer to "Move or copy?".
@@ -138,6 +139,10 @@ impl SideState {
 
     /// Is the icon drawn: an add-on's only while the add-on is in use in the vault (EXT-417).
     pub(crate) fn shows(&self, item: Item) -> bool {
+        // (the Forges icon is a source of the host, and follows the same rule, FRG-301)
+        if item == Item::FORGE {
+            return self.forge_in_use;
+        }
         !matches!(item, Item::Addon(id) if !self.addons.in_use.contains_key(id))
     }
 

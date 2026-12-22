@@ -4,6 +4,7 @@
 
 use super::item::{Item, StateType};
 use crate::time::MONTHS;
+pub use crate::tree_kit::{Child, Foldable, Shape};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
@@ -53,13 +54,6 @@ impl Counts {
     }
 }
 
-/// A child of a branch: another branch (its place in [`Tree::branches`]) or an item (its place in the list the tree was built from).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Child {
-    Branch(usize),
-    Item(usize),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     /// Names the branch in the saved fold state: the same for the same branch in every build.
@@ -80,20 +74,6 @@ pub struct Tree {
     pub branches: Vec<Branch>,
     /// The accounts, by name.
     pub roots: Vec<usize>,
-}
-
-/// What the folds need of a branch.
-pub trait Foldable {
-    fn key(&self) -> &str;
-    fn default_open(&self) -> bool;
-}
-
-/// A tree that [`super::flat`] walks and [`super::folds`] folds: the ticket tree and the forge tree (FRG-295).
-pub trait Shape {
-    type Branch: Foldable;
-    fn roots(&self) -> &[usize];
-    fn branches(&self) -> &[Self::Branch];
-    fn children(branch: &Self::Branch) -> &[Child];
 }
 
 impl Foldable for Branch {
