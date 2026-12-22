@@ -12,7 +12,7 @@ use std::time::Duration;
 impl ShaleApp {
     /// Takes the accounts as the settings have them now. What belongs to one that changed or is gone is forgotten.
     fn sync_link_sources(&mut self) {
-        let sources = self.addons_app.link_sources(&self.cfg.addons, &self.cfg.enabled_addons);
+        let sources = self.addons_app.link_sources(&self.cfg.addons, &self.cfg.logins, &self.cfg.enabled_addons);
         let changed = self.link_preview.cards.set_sources(sources);
         for (addon, account) in &changed {
             self.addons_app.link_asker.forget(addon, account);
@@ -50,7 +50,7 @@ impl ShaleApp {
         let link = link_for(&key.addon);
         let c = ctx.clone();
         link.set_waker(Arc::new(move || c.request_repaint()));
-        self.addons_app.ask_link_card(link, key, &source.record);
+        self.addons_app.ask_link_card(link, key, &source.record, crate::time::now());
         // the window starts the helper at its next frame
         ctx.request_repaint();
     }
@@ -61,7 +61,7 @@ impl ShaleApp {
             self.sync_link_sources();
         }
         let now = crate::time::now();
-        for (key, answer) in self.addons_app.poll_links() {
+        for (key, answer) in self.addons_app.poll_links(now) {
             self.link_preview.cards.answered(&key, answer, now);
             ctx.request_repaint();
         }

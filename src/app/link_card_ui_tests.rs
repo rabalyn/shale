@@ -211,3 +211,24 @@ fn ext_440_removing_the_account_closes_its_card_and_forgets_it() {
     assert!(w.app.link_preview.open.is_none());
     assert!(w.app.link_preview.cards.is_empty());
 }
+
+// spec: EXT-437, EXT-194
+#[test]
+fn ext_437_an_account_with_a_shared_login_has_the_logins_address_and_a_changed_login_forgets() {
+    let mut w = W::new("card-login", ALL);
+    let account = json!({"accounts": [{"id": "a1", "name": "Work", "login": "l1", "sync_on_start": false}]});
+    w.app.cfg.addons.insert("card-login".to_string(), account);
+    let login = crate::logins::Login { id: "l1".into(), name: "Box".into(), url: "https://box.example.org/".into(), user: "ann".into() };
+    w.app.cfg.logins = vec![login];
+    w.settle();
+    w.cursor_on(1);
+    w.shift_k();
+    w.until("Card of");
+    assert_eq!(w.asked(), vec![address(1)]);
+    let told = w.script.seen(shale_source_protocol::methods::INVOKE);
+    assert!(told.iter().any(|p| p.pointer("/record/url").and_then(Value::as_str) == Some("https://box.example.org")), "{told:?}");
+    w.app.cfg.logins[0].url = "https://other.example.org".into();
+    w.settle();
+    assert!(w.app.link_preview.open.is_none());
+    assert!(w.app.link_preview.cards.is_empty());
+}
