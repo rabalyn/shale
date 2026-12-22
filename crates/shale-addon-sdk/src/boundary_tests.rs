@@ -1,12 +1,12 @@
-//! EXT-250 (#1269, ADR-0077 decision 2): the boundary of the SDK. It depends on `shale-source-protocol`, `serde` and `serde_json` only; its code names no
+//! EXT-250 (#1269, ADR-0077 decision 2): the boundary of the SDK. It depends on `shale-source-protocol`, `serde`, `serde_json`, `base64` and `sha2` only; its code names no
 //! file, socket, process or environment (only the stdio the helper was started with, threads and clocks for the waits); the host never depends on it; and it
 //! follows the version of Shale (`version.workspace = true`, so the guard of the one version, #1270, can list it). The checks read the manifests as text
-//! (no `toml` crate: the SDK has no dependency but the three) and the sources, in the style of `no_io_tests.rs` of the protocol crate.
+//! (no `toml` crate: the SDK has no dependency but those) and the sources, in the style of `no_io_tests.rs` of the protocol crate.
 
 use std::path::{Path, PathBuf};
 
 /// The only crates the SDK may depend on (EXT-250).
-const ALLOWED: [&str; 3] = ["serde", "serde_json", "shale-source-protocol"];
+const ALLOWED: [&str; 5] = ["base64", "serde", "serde_json", "sha2", "shale-source-protocol"];
 
 /// The `std` modules that reach outside the process, and crates that do the same. `std::io` (stdio and the pipes), `std::thread`, `std::time` and
 /// `std::sync` are what the loops need and are allowed.
@@ -152,7 +152,7 @@ fn ext_250_the_dependency_reader_sees_every_table_and_form() {
 
 // spec: EXT-250
 #[test]
-fn ext_250_the_sdk_depends_on_the_protocol_serde_and_serde_json_only() {
+fn ext_250_the_sdk_depends_on_the_protocol_and_its_named_crates_only() {
     let manifest = sdk_manifest();
     let deps = dependencies(&manifest);
     let mut names: Vec<&str> = deps.iter().map(|(_, n)| n.as_str()).collect();

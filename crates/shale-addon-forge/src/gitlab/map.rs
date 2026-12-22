@@ -247,7 +247,7 @@ pub fn commit_detail(ctx: Ctx, v: &Value) -> Result<ForgeItemDetail, String> {
         merged: false,
         reactions: vec![],
         milestone: None,
-        commit: Some(ForgeCommitInfo { message: whole, additions: count(stats, "additions"), deletions: count(stats, "deletions"), files_changed: 0 }),
+        commit: Some(ForgeCommitInfo { message: whole, additions: count(stats, "additions"), deletions: count(stats, "deletions"), files_changed: None }),
     })
 }
 

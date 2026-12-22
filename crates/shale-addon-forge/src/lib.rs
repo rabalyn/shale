@@ -51,6 +51,8 @@ pub const ID: &str = "forge";
 pub const MANIFEST: &str = include_str!("../manifest.toml");
 
 #[cfg(test)]
+mod big_tests;
+#[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]
 mod guard_tests;

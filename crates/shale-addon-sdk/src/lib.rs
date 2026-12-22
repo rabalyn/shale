@@ -6,18 +6,20 @@
 //! * [`threaded`] is the same for an add-on whose requests run on threads of their own (a chat client, a compiler).
 //! * [`host`] is the [`Host`] trait (`call`, `notify`, `cancelled`, `wait`) the add-on's logic is written against, and typed wrappers
 //!   for the methods an add-on calls (`http/request`, `net/connect`, `net/allow`, the keyring's `account/session`, `progress`, the vault).
+//! * [`large`] reads a big answer the host kept (`http-read`, EXT-110) and checks it.
 //! * [`retry`] is the retry wait with its attempt count; cancellation is [`Host::cancelled`] and the registry of [`serve::Conn`].
 //! * [`manifest`] builds a manifest the host's check accepts, and [`hello`] builds the add-on's `ssp/hello`.
 //! * `testing` (feature `testing`) is the one fake host; `conformance` (the same feature) is the kit every add-on runs (EXT-252).
 //!
 //! **The boundary (EXT-250).** The SDK is compiled into each add-on's own helper, never loaded at run time. It speaks only the add-on's
 //! half of the protocol: no file, no socket, no process, no environment, only the stdio the helper was started with. It holds no secret
-//! and no host power, and the host never depends on it. It depends on `shale-source-protocol`, `serde` and `serde_json` only; a guard
-//! test (`boundary_tests.rs`) checks both.
+//! and no host power, and the host never depends on it. It depends on `shale-source-protocol`, `serde`, `serde_json`, `base64` and `sha2`
+//! only; a guard test (`boundary_tests.rs`) checks both.
 
 pub mod error;
 pub mod hello;
 pub mod host;
+pub mod large;
 mod long;
 pub mod manifest;
 pub mod retry;

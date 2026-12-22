@@ -775,6 +775,7 @@ forge-no-match = Nothing matches.
 forge-loading = Loading…
 forge-retry = Try again
 forge-failed = The forge did not answer: { $why }
+forge-too-big = The forge's answer is too big for Shale to show.
 forge-not-running = The forge add-on is not running. What was loaded is shown.
 forge-footer-approx = { $shown } shown. The count is not exact because Shale combines or filters the results
 forge-footer-count = { $shown } of { $total }

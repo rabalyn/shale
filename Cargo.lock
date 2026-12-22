@@ -7378,8 +7378,10 @@ dependencies = [
 name = "shale-addon-sdk"
 version = "0.9.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "shale-source-protocol",
 ]
 

@@ -185,14 +185,13 @@ pub fn commit_item(ctx: Ctx, v: &Value) -> Result<ForgeItem, String> {
     })
 }
 
-/// A commit with its message and what it changed.
-pub fn commit_detail(ctx: Ctx, v: &Value) -> Result<ForgeItemDetail, String> {
+/// A commit with its message and what it changed. `files` is the number of files it changes, none when not known.
+pub fn commit_detail(ctx: Ctx, v: &Value, files: Option<u32>) -> Result<ForgeItemDetail, String> {
     let item = commit_item(ctx, v)?;
     let message = text(v.get("commit").unwrap_or(&Value::Null), "message");
     let (whole, _) = sanitize::body(message);
     let (rest, body_truncated) = sanitize::body(message.split_once('\n').map_or("", |(_, rest)| rest.trim_start_matches(['\r', '\n'])));
     let stats = v.get("stats").unwrap_or(&Value::Null);
-    let files = v.get("files").and_then(Value::as_array).map_or(0, Vec::len);
     Ok(ForgeItemDetail {
         created: item.updated.clone(),
         item,
@@ -202,7 +201,7 @@ pub fn commit_detail(ctx: Ctx, v: &Value) -> Result<ForgeItemDetail, String> {
         merged: false,
         reactions: vec![],
         milestone: None,
-        commit: Some(ForgeCommitInfo { message: whole, additions: count(stats, "additions"), deletions: count(stats, "deletions"), files_changed: u32::try_from(files).unwrap_or(u32::MAX) }),
+        commit: Some(ForgeCommitInfo { message: whole, additions: count(stats, "additions"), deletions: count(stats, "deletions"), files_changed: files }),
     })
 }
 
