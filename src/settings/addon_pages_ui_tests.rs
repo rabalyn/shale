@@ -589,3 +589,24 @@ fn ext_235_no_text_names_a_tab_that_moved_below_add_ons() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+// spec: EXT-234
+#[test]
+fn ext_234_the_search_field_finds_no_setting_of_a_page_that_is_not_listed() {
+    let with = crate::extension::app::testkit::first_party("pages-234-listed");
+    let without = with_manifest("pages-234-unlisted", "paper", "", "");
+    for (tag, fixture, listed) in [("field-listed", with, true), ("field-unlisted", without, false)] {
+        let mut w = W::new(tag, fixture, &[], SettingsTab::Vault);
+        let key = |pressed, key, modifiers| eframe::egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        for event in [
+            key(true, egui::Key::F, egui::Modifiers::COMMAND),
+            key(false, egui::Key::F, egui::Modifiers::COMMAND),
+            eframe::egui::Event::Text("Matrix accounts and saving chats".to_string()),
+            key(true, egui::Key::Enter, egui::Modifiers::NONE),
+        ] {
+            w.hl.frame(&mut w.app, vec![event]);
+            w.hl.frames(&mut w.app, 2);
+        }
+        assert_eq!(w.current() == Some(SettingsTab::Addon(addon_tabs::MATRIX)), listed, "{tag}: {:?}", w.current());
+    }
+}
