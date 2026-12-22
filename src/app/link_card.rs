@@ -3,11 +3,12 @@
 
 use super::ShaleApp;
 use crate::extension::chat::link::link_for;
+use crate::i18n::tr_args;
 use crate::link_card::Key;
 use crate::link_preview::{Content, Target};
 use eframe::egui;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 impl ShaleApp {
     /// Takes the accounts as the settings have them now. What belongs to one that changed or is gone is forgotten.
@@ -57,6 +58,7 @@ impl ShaleApp {
 
     /// The frame's work of the cards: the accounts are followed while something is kept, and the answers are taken in.
     pub(super) fn link_card_tick(&mut self, ctx: &egui::Context) {
+        self.link_search_tick(ctx);
         if !self.link_preview.cards.is_empty() {
             self.sync_link_sources();
         }
@@ -70,8 +72,41 @@ impl ShaleApp {
         }
     }
 
-    /// Every card goes: the vault is another one (EXT-440).
+    /// The add-ons' link sources are listed as the settings have them now, before anything of the frame is drawn (EXT-448). A letter after
+    /// `[[` that another one has is said once (EXT-024).
+    pub(super) fn follow_link_searches(&mut self, ctx: &egui::Context) {
+        let c = ctx.clone();
+        let clashes = self.addons_app.follow_link_searches(&self.cfg.addons, &self.cfg.logins, &self.cfg.enabled_addons, move || c.request_repaint());
+        for (name, prefix) in clashes {
+            self.toast(tr_args("link-search-clash", &[("prefix", prefix.as_str()), ("name", name.as_str())]));
+        }
+    }
+
+    /// The frame's work of the searches: nothing wakes the window but the end of the pause after a key and an answer that is out (EXT-435).
+    fn link_search_tick(&mut self, ctx: &egui::Context) {
+        let c = ctx.clone();
+        let link = move |addon: &str| {
+            let link = link_for(addon);
+            let c = c.clone();
+            link.set_waker(Arc::new(move || c.request_repaint()));
+            link
+        };
+        let tick = self.addons_app.tick_link_searches(Instant::now(), crate::time::now(), link);
+        // (a request: the window starts the helper at its next frame)
+        if tick.answered || tick.sent {
+            ctx.request_repaint();
+        }
+        if tick.waiting {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if let Some(wait) = tick.wake_in {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    /// Every card and search goes: the vault is another one (EXT-440).
     pub(super) fn forget_link_cards(&mut self) {
+        self.addons_app.link_searches.clear();
         self.link_preview.cards = Default::default();
         self.addons_app.link_asker = Default::default();
     }
@@ -80,3 +115,7 @@ impl ShaleApp {
 #[cfg(test)]
 #[path = "link_card_ui_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "link_search_ui_tests.rs"]
+mod search_tests;

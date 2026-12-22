@@ -139,11 +139,12 @@ impl LinkAssist {
     /// The rows of a source of the registry for the search field; none when the source is gone.
     fn at_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, owner: &str, query: &mut String) -> Option<(Option<Picked>, Rect)> {
         let found = crate::link_prefix::found(owner, query)?;
-        self.ext.update(&found);
+        // (no prefix was typed here, so there are no notes below the hits)
+        self.ext.update(&found, Vec::new);
         self.ext.open = true;
-        let keyed = self.ext_pick.take().and_then(|link| self.ext.listing.rows.iter().find(|r| r.link == link).map(|r| r.link.clone()));
+        let keyed = self.ext_pick.take().and_then(|link| self.ext.rows().find(|r| r.link == link).map(|r| r.link.clone()));
         let (clicked, rect) = self.ext.popup(ui, id, pos, Some(query));
-        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.listing.rows.get(i).map(|r| r.link.clone())));
+        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.rows().nth(i).map(|r| r.link.clone())));
         Some((link.map(Picked::Link), rect))
     }
 

@@ -51,6 +51,14 @@ pub trait Source: Send + Sync {
 
     /// A number that moves when what [`Source::list`] reads changes: a list that is open is made again then.
     fn revision(&self) -> u64;
+
+    /// Whether the rows come from a server while the person types (EXT-435): notes are then listed below them (EXT-436).
+    fn asks_server(&self) -> bool {
+        false
+    }
+
+    /// The list that asked is gone.
+    fn closed(&self) {}
 }
 
 /// How a source is named where it is offered: a menu, the palette.
@@ -325,6 +333,10 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// the notes below the hits of a source that asks a server (EXT-436), set off by a line; they are picked like rows
+    pub notes: Vec<Row>,
+    /// the source of the open list, told when it closes
+    source: Option<Arc<dyn Source>>,
     /// the byte where the query of the list starts (after its `[[`)
     pub start: Option<usize>,
     /// what the rows were made for: the owner, the typed text and the numbers of the registry and the source
@@ -332,27 +344,36 @@ pub struct Open {
 }
 
 impl Open {
-    /// Makes the rows again when the typed text, the registry or what the source reads changed; true when it did.
-    pub fn update(&mut self, found: &Found) -> bool {
+    /// Makes the rows again when the typed text, the registry or what the source reads changed; true when it did. `notes` gives the rows below
+    /// the source's own.
+    pub fn update(&mut self, found: &Found, notes: impl FnOnce() -> Vec<Row>) -> bool {
         let key = (found.owner.clone(), found.typed.clone(), found.revision, found.source.revision());
         if self.made.as_ref() == Some(&key) {
             return false;
         }
         // (for the same text and owner the row the person is on stays the one they are on, found by its link: a sync batch or another view moves the revision under their hands)
         let same_text = self.made.as_ref().is_some_and(|(owner, typed, ..)| *owner == key.0 && *typed == key.1);
-        let on = if same_text { self.picked_link() } else { None };
+        // (a note that was on top only for want of hits gives the top to the first hit)
+        let on = if same_text && (self.sel > 0 || !self.listing.rows.is_empty()) { self.picked_link() } else { None };
         let mut listing = found.source.list(&found.typed);
         listing.rows.truncate(MAX_ROWS);
         self.listing = listing;
-        self.sel = on.and_then(|link| self.listing.rows.iter().position(|r| r.link == link)).unwrap_or(0);
+        self.notes = notes();
+        self.source = Some(Arc::clone(&found.source));
+        self.sel = on.and_then(|link| self.rows().position(|r| r.link == link)).unwrap_or(0);
         self.made = Some(key);
         true
+    }
+
+    /// Everything that can be picked, in the order it is drawn: the source's rows, then the notes.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.listing.rows.iter().chain(&self.notes)
     }
 
     /// The link of the row the person is on: what Enter would write. Keys name the row by it, not by its place, because the rows can be made again between the key and
     /// the pick (FRG-204).
     pub fn picked_link(&self) -> Option<String> {
-        self.listing.rows.get(self.sel).map(|r| r.link.clone())
+        self.rows().nth(self.sel).map(|r| r.link.clone())
     }
 
     /// The list is not wanted (the query is another one or the box lost it).
@@ -361,6 +382,10 @@ impl Open {
         self.start = None;
         self.made = None;
         self.listing = Listing::default();
+        self.notes.clear();
+        if let Some(source) = self.source.take() {
+            source.closed();
+        }
     }
 
     /// Draws the list at `pos`, with a search field for one that was opened at a place: the heading, the rows, the muted line and the keys. Only text is drawn: what a
@@ -378,26 +403,41 @@ impl Open {
                     ui.label(RichText::new(&self.listing.header).small().color(p.muted));
                 }
                 for (i, row) in self.listing.rows.iter().enumerate() {
-                    let mut job = LayoutJob::default();
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    job.append(&row.label, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
-                    if !row.detail.is_empty() {
-                        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
-                    }
-                    let r = ui.selectable_label(i == self.sel, job);
-                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row_words(row)));
-                    if r.clicked() {
+                    if draw_row(ui, row, i == self.sel) {
                         clicked = Some(i);
                     }
                 }
                 if let Some(hint) = &self.listing.hint {
                     ui.label(RichText::new(hint).small().color(p.muted));
                 }
+                if !self.notes.is_empty() {
+                    ui.separator();
+                }
+                for (i, row) in self.notes.iter().enumerate() {
+                    let i = self.listing.rows.len() + i;
+                    if draw_row(ui, row, i == self.sel) {
+                        clicked = Some(i);
+                    }
+                }
                 ui.label(RichText::new(crate::i18n::tr("link-prefix-keys")).small().color(p.faint));
             });
         });
         (clicked, area.response.rect)
     }
+}
+
+/// One row, drawn; true when it was clicked.
+fn draw_row(ui: &mut Ui, row: &Row, selected: bool) -> bool {
+    let p = theme::palette();
+    let mut job = LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    job.append(&row.label, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
+    if !row.detail.is_empty() {
+        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
+    }
+    let r = ui.selectable_label(selected, job);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, row_words(row)));
+    r.clicked()
 }
 
 /// The words a screen reader reads for a row.

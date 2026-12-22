@@ -216,6 +216,7 @@ mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
 mod link_row;
+mod link_search;
 mod linkage;
 mod lists;
 mod logins;
