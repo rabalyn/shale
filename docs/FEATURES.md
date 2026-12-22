@@ -1191,6 +1191,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - Drag the border between two views up or down to change their heights (they start equal; a
   view never gets lower than a small minimum).
 - A middle click on the **Mail**, **Feeds** or **Calendar** icon opens that view in a new tab.
+- **An icon for an add-on that is in use** (EXT-417, ZAM-127, #1091): an add-on with a view of its own (Zammad) that is
+  switched on, has an account and is used by the open vault has an icon in the ribbon, with the name and one of Shale's icons
+  from its manifest. A click shows the view, a middle click opens a new tab; it is moved, removed and restored like the others,
+  and keeps its place while it is away. No add-on is started for it.
 - Right-click an icon (in the ribbon or in a view's menubar) for a menu: **Remove from the
   ribbon** / **Remove from this view**, **Restore …** for every icon removed earlier, and
   **Reset layout** (the default icons, order, heights and sidebar widths). The last icon of the ribbon cannot

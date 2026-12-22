@@ -4503,7 +4503,7 @@ impl ShaleApp {
         }
         // the Alt keys of the ribbon (KEY-015): what a click on the item or the sidebar toggle does
         if self.modal.is_none() {
-            if let Some(&item) = action.and_then(KeyAction::ribbon_slot).and_then(|n| self.side.layout.ribbon.get(n)) {
+            if let Some(item) = action.and_then(KeyAction::ribbon_slot).and_then(|n| self.side.drawn_ribbon().nth(n)) {
                 self.ribbon_click(item);
             } else if is(KeyAction::SidebarLeft) {
                 self.toggle_left_sidebar();

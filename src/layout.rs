@@ -51,6 +51,10 @@ pub enum Icon {
     Thread,
     /// the focus timer: a stopwatch (FOCUS-007)
     FocusTimer,
+    /// the ticket of an add-on's icon (EXT-417)
+    Ticket,
+    /// an add-on that names no icon the host knows: a puzzle piece (EXT-417)
+    Addon,
     Keymap,
     Unlinked,
     Trash,
@@ -78,6 +82,34 @@ fn paint_forge(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
     for dot in [base, left, right] {
         p.circle_filled(dot, w * 0.07, c);
     }
+}
+
+/// A clock face with its hands.
+fn paint_history(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    p.circle_stroke(cx, w * 0.34, s);
+    p.line_segment([cx, cx + Vec2::new(0.0, -w * 0.2)], s);
+    p.line_segment([cx, cx + Vec2::new(w * 0.15, w * 0.08)], s);
+}
+
+/// A ticket (EXT-417): the card with a notch in each side and the line where it is torn.
+fn paint_ticket(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    let (l, r, t, b) = (cx.x - w * 0.38, cx.x + w * 0.38, cx.y - w * 0.24, cx.y + w * 0.24);
+    let n = w * 0.09;
+    p.add(Shape::closed_line(
+        vec![Pos2::new(l, t), Pos2::new(r, t), Pos2::new(r, cx.y - n), Pos2::new(r - n, cx.y), Pos2::new(r, cx.y + n), Pos2::new(r, b), Pos2::new(l, b), Pos2::new(l, cx.y + n), Pos2::new(l + n, cx.y), Pos2::new(l, cx.y - n)],
+        s,
+    ));
+    for y in [-0.14_f32, 0.0, 0.14] {
+        p.line_segment([cx + Vec2::new(w * 0.1, (y - 0.04) * w), cx + Vec2::new(w * 0.1, (y + 0.04) * w)], s);
+    }
+}
+
+/// A puzzle piece (EXT-417): a square with a knob on top and one on the right.
+fn paint_puzzle(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    let body = Rect::from_min_max(Pos2::new(cx.x - w * 0.34, cx.y - w * 0.14), Pos2::new(cx.x + w * 0.14, cx.y + w * 0.34));
+    p.rect_stroke(body, CornerRadius::same(1), s, StrokeKind::Middle);
+    p.circle_stroke(Pos2::new(body.center().x, body.min.y - w * 0.09), w * 0.1, s);
+    p.circle_stroke(Pos2::new(body.max.x + w * 0.09, body.center().y), w * 0.1, s);
 }
 
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -329,12 +361,9 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.line_segment([Pos2::new(cx.x - w * 0.31 + w * x, y), Pos2::new(cx.x - w * 0.31 + w * (x + len), y)], s);
             }
         }
-        Icon::History => {
-            // a clock face with its hands
-            p.circle_stroke(cx, w * 0.34, s);
-            p.line_segment([cx, cx + Vec2::new(0.0, -w * 0.2)], s);
-            p.line_segment([cx, cx + Vec2::new(w * 0.15, w * 0.08)], s);
-        }
+        Icon::Ticket => paint_ticket(p, cx, w, s),
+        Icon::Addon => paint_puzzle(p, cx, w, s),
+        Icon::History => paint_history(p, cx, w, s),
         Icon::Thread => {
             // a line through three dots: the mails of a thread
             p.line_segment([cx + Vec2::new(0.0, -w * 0.3), cx + Vec2::new(0.0, w * 0.3)], s);
@@ -711,6 +740,12 @@ impl ShaleApp {
             Item::Unlinked => self.actions.push(Action::ShowView(View::Unlinked)),
             Item::Trash => self.actions.push(Action::ShowView(View::Trash)),
             Item::Source(s) => self.actions.push(Action::ShowView(s.view())),
+            // a tab that shows the add-on's view already, with whatever is open in it, is the one to go to (EXT-417)
+            Item::Addon(id) => {
+                let Some(addon) = self.side.addons.in_use.get(id) else { return };
+                let there = self.tabbar.tabs.iter().map(|t| &t.view).find(|v| addon.shows(Some(v))).cloned();
+                self.actions.extend(there.or_else(|| addon.open()).map(Action::ShowView));
+            }
             Item::Import => self.open_import(vec![], vec![], None),
             Item::Drawing => {
                 let f = self.current_folder();

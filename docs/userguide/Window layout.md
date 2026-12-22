@@ -18,6 +18,10 @@ of **views**.
   ([[Mail]], [[Feeds]], [[Calendar]]).
 - The settings button at the bottom opens Settings; its **Help** section has **Open user guide**
   (F1), which opens this guide (see [[Start here]]).
+- An add-on that you use in the vault has an icon of its own that opens its view, at first at the end of the ribbon, for example
+  the ticket of [[Zammad]]. It is there when the add-on is switched on, has an account and this vault uses it, and it goes
+  when one of these ends; where you put it, or that you removed it, is remembered. A click shows the view, a middle click opens
+  it in a new tab.
 - Right-click an icon: **Remove from the ribbon** / **Remove from this view**, **Restore …** for
   every icon removed earlier, and **Reset layout**. The last icon cannot be removed.
 
