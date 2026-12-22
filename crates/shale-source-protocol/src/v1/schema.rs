@@ -16,6 +16,10 @@ open_enum! {
         Bearer = "bearer",
         /// `Authorization: Basic` with the account's user name and the value.
         Basic = "basic",
+        /// `x-api-key: <value>` (EXT-443).
+        ApiKey = "api-key",
+        /// `Authorization: Token <value>`, or `Bearer <value>` when the value begins with `bearer_prefix` (EXT-443).
+        AuthToken = "auth-token",
     }
 }
 
@@ -37,6 +41,9 @@ pub struct CredentialDecl {
     /// host of the server (`github.com` to `api.github.com`, FRG-112). Both are plain host names; the server is reached at port 443 over https.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub own_hosts: std::collections::BTreeMap<String, String>,
+    /// With `auth-token`: a value that begins with this is sent as `Bearer` instead of `Token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearer_prefix: Option<String>,
 }
 
 /// The fields the host owns in every account (EXT-104); a schema field of the same id is refused.
@@ -44,6 +51,8 @@ pub const HOST_ACCOUNT_FIELDS: [&str; 6] = ["id", "name", "url", "folder", "sync
 
 /// The most records a list field may be declared to hold.
 pub const MAX_RECORDS: u32 = 10_000;
+/// The longest `bearer_prefix` of a credential, in bytes.
+pub const MAX_BEARER_PREFIX: usize = 32;
 
 /// One field of the account form (EXT-104). A `list` field holds records, each a row of `fields` (of the other kinds,
 /// except `secret`); a field of another kind has no `fields`.
@@ -204,6 +213,14 @@ impl Validate for CredentialDecl {
             (_, Some(_)) => return Err(fail("credential.user_field", "only basic has a user name")),
             (_, None) => {}
         }
+        if let Some(p) = &self.bearer_prefix {
+            if self.scheme != CredentialScheme::AuthToken {
+                return Err(fail("credential.bearer_prefix", "goes only with auth-token"));
+            }
+            if p.is_empty() || p.len() > MAX_BEARER_PREFIX || !p.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(fail("credential.bearer_prefix", "is not a short word of visible ASCII characters"));
+            }
+        }
         check_len("credential.hosts", self.hosts.len(), MAX_SMALL_LIST)?;
         check_len("credential.own_hosts", self.own_hosts.len(), MAX_SMALL_LIST)?;
         for h in self.hosts.iter().chain(self.own_hosts.keys()).chain(self.own_hosts.values()) {
@@ -301,7 +318,7 @@ mod tests {
     }
 
     fn credential() -> CredentialDecl {
-        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()], own_hosts: Default::default() }
+        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()], own_hosts: Default::default(), bearer_prefix: None }
     }
 
     // spec: EXT-094
@@ -346,6 +363,22 @@ mod tests {
         assert!(CredentialDecl { hosts: vec!["https://h/".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["a b".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["h".into(); MAX_SMALL_LIST + 1], ..credential() }.validate().is_err());
+    }
+
+    // spec: EXT-443
+    #[test]
+    fn ext_443_the_two_key_schemes_read_and_a_bearer_prefix_goes_only_with_auth_token() {
+        let c: CredentialDecl = serde_json::from_value(json!({"field": "token", "scheme": "auth-token", "bearer_prefix": "nbt_"})).unwrap();
+        c.validate().unwrap();
+        assert_eq!((c.scheme.clone(), c.bearer_prefix.as_deref()), (CredentialScheme::AuthToken, Some("nbt_")));
+        let key: CredentialDecl = serde_json::from_value(json!({"field": "key", "scheme": "api-key"})).unwrap();
+        key.validate().unwrap();
+        assert_eq!(key.scheme, CredentialScheme::ApiKey);
+        assert!(serde_json::to_value(&key).unwrap().get("bearer_prefix").is_none());
+        assert!(CredentialDecl { scheme: CredentialScheme::ApiKey, ..c.clone() }.validate().is_err());
+        for bad in [String::new(), "a b".into(), "x".repeat(MAX_BEARER_PREFIX + 1)] {
+            assert!(CredentialDecl { bearer_prefix: Some(bad), ..c.clone() }.validate().is_err());
+        }
     }
 
     // spec: FRG-112

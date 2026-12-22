@@ -5,6 +5,8 @@ use crate::link_prefix::*;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+const SHOWN: Shown = Shown { name: "Test", icon: "test" };
+
 /// A source that counts how often it is asked and lists one row per typed word.
 #[derive(Default)]
 struct Counting {
@@ -31,7 +33,7 @@ fn source() -> Arc<Counting> {
 // spec: EXT-315, EXT-024
 #[test]
 fn ext_024_a_query_belongs_to_the_prefix_and_a_blank_and_nothing_else() {
-    register("lp-a", "tqa", None, source());
+    register("lp-a", SHOWN, "tqa", None, source());
     let found = |q: &str| context(q).map(|f| (f.owner, f.typed));
     assert_eq!(found("tqa shale"), Some(("lp-a".into(), "shale".into())));
     assert_eq!(found("TQA Shale"), Some(("lp-a".into(), "Shale".into())), "any case");
@@ -48,10 +50,10 @@ fn ext_024_a_query_belongs_to_the_prefix_and_a_blank_and_nothing_else() {
 // spec: EXT-024
 #[test]
 fn ext_024_shale_keeps_p_and_d_and_the_first_add_to_declare_a_prefix_keeps_it_while_the_second_waits_for_another_one() {
-    register("lp-p", "p", None, source());
-    register("lp-d", "D", None, source());
-    register("lp-one", "tqb", None, source());
-    register("lp-two", "tqb", None, source());
+    register("lp-p", SHOWN, "p", None, source());
+    register("lp-d", SHOWN, "D", None, source());
+    register("lp-one", SHOWN, "tqb", None, source());
+    register("lp-two", SHOWN, "tqb", None, source());
     let clashing: Vec<(String, String)> = clashes().into_iter().filter(|(o, _)| o.starts_with("lp-")).collect();
     assert_eq!(clashing.iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>(), ["lp-p", "lp-d", "lp-two"], "{clashing:?}");
     assert_eq!(prefix_of("lp-one").as_deref(), Some("tqb"));
@@ -59,14 +61,14 @@ fn ext_024_shale_keeps_p_and_d_and_the_first_add_to_declare_a_prefix_keeps_it_wh
     assert_eq!(context("tqb x").map(|f| f.owner), Some("lp-one".into()));
     assert!(context("p x").is_none_or(|f| !f.owner.starts_with("lp-")) && context("d x").is_none_or(|f| !f.owner.starts_with("lp-")), "`[[p ` and `[[d ` are Shale's");
     // the second one still installs: the person picks another prefix for it
-    register("lp-two", "tqb", Some(" tqc "), source());
+    register("lp-two", SHOWN, "tqb", Some(" tqc "), source());
     assert_eq!(prefix_of("lp-two").as_deref(), Some("tqc"));
     assert_eq!(context("tqc y").map(|f| f.owner), Some("lp-two".into()));
     assert!(!clashes().iter().any(|(o, _)| o == "lp-two"));
     // a choice that is not a prefix, or is taken, leaves it waiting; an empty choice is the declared prefix
-    register("lp-two", "tqb", Some("t q"), source());
+    register("lp-two", SHOWN, "tqb", Some("t q"), source());
     assert_eq!(prefix_of("lp-two"), None);
-    register("lp-two", "tqb", Some("  "), source());
+    register("lp-two", SHOWN, "tqb", Some("  "), source());
     assert_eq!(prefix_of("lp-two"), None, "the declared prefix is still lp-one's");
     for owner in ["lp-p", "lp-d", "lp-one", "lp-two"] {
         unregister(owner);
@@ -77,7 +79,7 @@ fn ext_024_shale_keeps_p_and_d_and_the_first_add_to_declare_a_prefix_keeps_it_wh
 #[test]
 fn frg_207_the_rows_are_made_when_the_text_the_registry_or_the_source_changes_and_not_in_every_frame() {
     let src = source();
-    register("lp-open", "tqd", None, src.clone());
+    register("lp-open", SHOWN, "tqd", None, src.clone());
     let mut open = Open::default();
     let found = |q: &str| context(q).expect("a source");
     assert!(open.update(&found("tqd one two")));
@@ -91,9 +93,9 @@ fn frg_207_the_rows_are_made_when_the_text_the_registry_or_the_source_changes_an
     assert_eq!((open.sel, open.listing.rows.len()), (0, 1), "the choice starts again");
     src.revision.store(5, Ordering::Relaxed);
     assert!(open.update(&found("tqd one")), "what the source reads changed");
-    register("lp-other", "tqe", None, source());
+    register("lp-other", SHOWN, "tqe", None, source());
     assert!(!open.update(&found("tqd one")), "another add-on registering changes nothing here");
-    register("lp-open", "tqd", None, src.clone());
+    register("lp-open", SHOWN, "tqd", None, src.clone());
     assert!(open.update(&found("tqd one")), "the source was registered again");
     assert_eq!(src.asked.load(Ordering::Relaxed), 4);
     open.close();
@@ -162,7 +164,7 @@ impl Source for Shifting {
 #[test]
 fn frg_204_when_the_rows_are_made_again_for_the_same_text_the_row_the_person_is_on_stays_and_a_row_that_is_gone_starts_the_choice_again() {
     let src = Arc::new(Shifting { revision: AtomicU64::new(0) });
-    register("lp-shift", "tqs", None, src.clone());
+    register("lp-shift", SHOWN, "tqs", None, src.clone());
     let mut open = Open::default();
     let found = || context("tqs words").expect("a source");
     assert!(open.update(&found()));
@@ -186,4 +188,43 @@ fn frg_204_when_the_rows_are_made_again_for_the_same_text_the_row_the_person_is_
     open.close();
     assert_eq!(open.picked_link(), None, "a closed list has no row");
     unregister("lp-shift");
+}
+
+// spec: EXT-434, EXT-448, EXT-315
+#[test]
+fn ext_434_the_registry_lists_every_source_with_name_icon_and_the_prefix_in_force_and_one_with_a_clash_stays_without_one() {
+    register_own("lp-own", Shown { name: "Own", icon: "own" }, "tqo");
+    register("lp-taker", SHOWN, "tqo", None, source());
+    register("lp-chosen", SHOWN, "tqm", Some("tqn"), source());
+    let listed: Vec<Entry> = entries().into_iter().filter(|e| ["lp-own", "lp-taker", "lp-chosen"].contains(&e.owner.as_str())).collect();
+    let entry = |owner: &str| listed.iter().find(|e| e.owner == owner).cloned().expect("listed");
+    assert_eq!(entry("lp-own"), Entry { owner: "lp-own".into(), name: "Own".into(), icon: "own".into(), prefix: Some("tqo".into()) });
+    assert_eq!(entry("lp-taker").prefix, None, "the prefix is taken: listed without one");
+    assert_eq!(entry("lp-chosen").prefix.as_deref(), Some("tqn"), "the chosen prefix is the one in force");
+    assert!(clashes().iter().any(|(o, _)| o == "lp-taker"), "and the clash is reported");
+    assert!(context("tqo x").is_none_or(|f| f.owner != "lp-taker"), "an own source is not asked through the list of the add-ons");
+    assert!(found("lp-own", "x").is_none());
+    assert_eq!(found("lp-taker", "x").map(|f| f.typed).as_deref(), Some("x"), "a source without a prefix can still be opened at a place");
+    for owner in ["lp-own", "lp-taker", "lp-chosen"] {
+        unregister(owner);
+    }
+}
+
+// spec: EXT-446
+#[test]
+fn ext_446_a_help_text_names_the_prefix_in_force_and_no_fixed_letter() {
+    let help = "Type [[{prefix} name ({prefix}).";
+    assert_eq!(in_help(help, "lp-help", None, Some("tqh")), "Type [[tqh name (tqh).", "the declared one while nothing is registered or chosen");
+    assert_eq!(in_help(help, "lp-help", Some("tqi"), Some("tqh")), "Type [[tqi name (tqi).");
+    register("lp-help", SHOWN, "tqh", Some("tqj"), source());
+    assert_eq!(in_help(help, "lp-help", Some("tqj"), Some("tqh")), "Type [[tqj name (tqj).", "the one in force");
+    unregister("lp-help");
+}
+
+// spec: EXT-444
+#[test]
+fn ext_444_the_selected_text_takes_the_place_of_the_label_and_cannot_end_it() {
+    assert_eq!(with_label("[shale#1](https://example.test/1)", "the fix"), "[the fix](https://example.test/1)");
+    assert_eq!(with_label("[a](https://example.test/1)", "x](https://evil.example.test/)"), format!("[{}](https://example.test/1)", label_text("x](https://evil.example.test/)")));
+    assert_eq!(with_label("plain", "label"), "plain", "what is no link stays as it is");
 }

@@ -14,6 +14,8 @@ pub const PAPERLESS_CHECK: Key = Key::new("paperless-check");
 /// What the window knows of the Paperless settings.
 #[derive(Default)]
 pub struct DmsState {
+    /// the prefix Paperless has in the registry of link sources; none while it is not listed
+    pub(crate) listed: Option<String>,
     pub form: Option<Form>,
     /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
     pub downloads: Vec<super::fetch::Running>,

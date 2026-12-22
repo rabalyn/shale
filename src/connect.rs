@@ -47,6 +47,10 @@ pub enum Credentials {
     Token(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
     /// `Cookie: <cookies>` (the pasted session of a sink, EXT-135); asked for at each request, already cleaned to `name=value` pairs.
     Cookie(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `x-api-key: <value>` (EXT-443).
+    ApiKey(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `Authorization: Token <value>`, or `Bearer <value>` when the value begins with `bearer_prefix` (EXT-443).
+    AuthToken { secret: Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>, bearer_prefix: Option<String> },
 }
 
 impl Credentials {
@@ -73,6 +77,8 @@ impl std::fmt::Debug for Credentials {
             Credentials::Bearer(_) => "Credentials::Bearer(..)",
             Credentials::Token(_) => "Credentials::Token(..)",
             Credentials::Cookie(_) => "Credentials::Cookie(..)",
+            Credentials::ApiKey(_) => "Credentials::ApiKey(..)",
+            Credentials::AuthToken { .. } => "Credentials::AuthToken(..)",
         })
     }
 }

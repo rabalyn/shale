@@ -100,7 +100,8 @@ fn own_address(decl: &CredentialDecl, base: &str) -> String {
 pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
     let name = if account.name.trim().is_empty() { account.id.as_str() } else { account.name.trim() };
     let key = redirect_key(addon, &account.id);
-    let mut grant = Grant::new().named(name).keyed(&key).own_url(&own_address(decl, &account.base())).map_err(|e| format!("the address of the account: {e}"))?;
+    let address = own_address(decl, &account.base());
+    let mut grant = Grant::new().named(name).keyed(&key).own_url(&address).map_err(|e| format!("the address of the account: {e}"))?.below(&address);
     for host in &decl.hosts {
         grant = grant.extra(host, &[443]);
     }
@@ -136,6 +137,8 @@ fn net_account_for(addon: &str, decl: &CredentialDecl, account: &Account, login:
             };
             Credentials::Basic { user: user.to_string(), password }
         }
+        (CredentialScheme::ApiKey, _) => Credentials::ApiKey(token_source(addon, &account.id, &decl.field, run.cloned())),
+        (CredentialScheme::AuthToken, _) => Credentials::AuthToken { secret: token_source(addon, &account.id, &decl.field, run.cloned()), bearer_prefix: decl.bearer_prefix.clone() },
         (CredentialScheme::Other(s), _) => return Err(format!("the credential scheme {s:?} is not one this Shale knows")),
     };
     Ok(NetAccount { connect: ConnectAccount { grant, credentials }, streams: None })

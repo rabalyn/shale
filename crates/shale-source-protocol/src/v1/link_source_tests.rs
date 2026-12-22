@@ -1,0 +1,142 @@
+use crate::v1::*;
+use crate::validate::Validate;
+use serde_json::json;
+
+fn refused<T: Validate>(v: &T, field: &str) {
+    let e = v.validate().unwrap_err();
+    assert!(e.field.contains(field), "{e}");
+}
+
+fn hit() -> LinkHit {
+    LinkHit { title: "switch-1".into(), detail: "rack A".into(), kind: "device".into(), url: "https://netbox.example.org/dcim/devices/1/".into(), file: false }
+}
+
+fn card() -> LinkCard {
+    LinkCard {
+        title: "switch-1".into(),
+        kind: "device".into(),
+        state: "active".into(),
+        fields: vec![LinkField { key: "site".into(), label: "Site".into(), text: "Home\nrack A".into() }],
+        tags: vec!["core".into()],
+        changed: "2026-12-22T10:00:00Z".into(),
+        picture: None,
+    }
+}
+
+fn source() -> LinkSourceDecl {
+    LinkSourceDecl { name: "NetBox".into(), icon: "server".into(), card_paths: vec!["/dcim/devices/{id}/".into()], insert: None }
+}
+
+fn reading_manifest() -> Manifest {
+    let v = json!({"id": "netbox", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "link_assist": "n", "read_only": true, "read_posts": ["/api/search/metadata"],
+        "link_source": {"name": "NetBox", "icon": "server", "card_paths": ["/dcim/devices/{id}/"]}});
+    serde_json::from_value(v).unwrap()
+}
+
+// spec: EXT-430
+#[test]
+fn ext_430_the_link_source_feature_and_its_methods_are_new_names_beside_the_frozen_list() {
+    assert_eq!(feature::LINK_SOURCE, "link-source");
+    assert!(!is_experimental(feature::LINK_SOURCE));
+    assert_eq!(LINK_METHODS, ["link/search", "link/card", "link/file"]);
+    for m in LINK_METHODS {
+        assert!(!methods::ALL.contains(&m));
+    }
+}
+
+// spec: EXT-431
+#[test]
+fn ext_431_a_search_answer_is_refused_as_a_whole_over_its_limits_and_the_error_holds_no_content() {
+    let ok = LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS] };
+    ok.validate().unwrap();
+    refused(&LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS + 1] }, "hits");
+    refused(&LinkHit { title: "é".repeat(MAX_LINK_LINE + 1), ..hit() }, "title");
+    refused(&LinkHit { title: String::new(), ..hit() }, "title");
+    refused(&LinkHit { url: String::new(), ..hit() }, "url");
+    refused(&LinkHit { url: "file:///etc/passwd".into(), ..hit() }, "url");
+    let e = LinkHit { detail: "hidden-word\n".into(), ..hit() }.validate().unwrap_err();
+    assert!(!e.to_string().contains("hidden-word"), "{e}");
+    let params = LinkSearchParams { account: "home".into(), query: "sw".into(), limit: 8 };
+    params.validate().unwrap();
+    refused(&LinkSearchParams { limit: 0, ..params.clone() }, "limit");
+    refused(&LinkSearchParams { limit: MAX_LINK_HITS as u32 + 1, ..params.clone() }, "limit");
+    refused(&LinkSearchParams { query: String::new(), ..params }, "query");
+}
+
+// spec: EXT-432
+#[test]
+fn ext_432_a_card_or_a_typed_reason_is_checked() {
+    let answer = LinkCardAnswer::Card(card());
+    answer.validate().unwrap();
+    assert_eq!(serde_json::from_value::<LinkCardAnswer>(serde_json::to_value(&answer).unwrap()).unwrap(), answer);
+    for word in ["gone", "forbidden", "refused_key", "offline", "moved"] {
+        let a: LinkCardAnswer = serde_json::from_value(json!({ "reason": word })).unwrap();
+        a.validate().unwrap();
+        assert_eq!(serde_json::to_value(&a).unwrap(), json!({ "reason": word }));
+    }
+    refused(&LinkCard { fields: vec![card().fields[0].clone(); MAX_LINK_FIELDS + 1], ..card() }, "fields");
+    refused(&LinkCard { tags: vec!["t".into(); MAX_LINK_TAGS + 1], ..card() }, "tags");
+    refused(&LinkCard { changed: "yesterday".into(), ..card() }, "changed");
+    refused(&LinkCard { picture: Some("ftp://x".into()), ..card() }, "picture");
+    let field = LinkField { text: "é".repeat(MAX_LINK_FIELD_TEXT), ..card().fields[0].clone() };
+    field.validate().unwrap();
+    refused(&LinkField { text: "é".repeat(MAX_LINK_FIELD_TEXT + 1), ..field.clone() }, "text");
+    refused(&LinkField { text: "a\u{7}".into(), ..field }, "text");
+}
+
+// spec: EXT-433
+#[test]
+fn ext_433_a_file_request_has_a_known_variant_and_its_name_is_a_plain_one() {
+    let params = LinkFileParams { account: "home".into(), url: "https://immich.example.org/photos/1".into(), variant: LinkVariant::Thumb };
+    params.validate().unwrap();
+    refused(&LinkFileParams { variant: LinkVariant::Other("huge".into()), ..params }, "variant");
+    let blob = BlobHandle { path: "a/b".into(), size: 1, sha256: "0".repeat(64) };
+    let answer = LinkFileAnswer { blob, name: "a.jpg".into() };
+    answer.validate().unwrap();
+    for bad in ["", "..", "a/b.jpg", "a\\b.jpg"] {
+        refused(&LinkFileAnswer { name: bad.into(), ..answer.clone() }, "name");
+    }
+}
+
+// spec: EXT-434
+#[test]
+fn ext_434_card_paths_are_plain_absolute_paths_with_id_segments() {
+    source().validate().unwrap();
+    for bad in ["dcim/{id}", "/dcim/{name}/", "/dcim/x{id}/", "/dcim/../{id}/", "/dcim//{id}/", "/a?q=1", "/a#b", "/a%2fb", "/a\\b", "/"] {
+        refused(&LinkSourceDecl { card_paths: vec![bad.into()], ..source() }, "card_paths");
+    }
+    refused(&LinkSourceDecl { card_paths: vec!["/a".into(); MAX_LINK_CARD_PATHS + 1], ..source() }, "card_paths");
+    refused(&LinkSourceDecl { name: String::new(), ..source() }, "name");
+    refused(&LinkSourceDecl { icon: "i".repeat(MAX_LINK_ICON + 1), ..source() }, "icon");
+}
+
+// spec: EXT-445
+#[test]
+fn ext_445_the_insert_of_a_source_has_a_checked_label_and_icon() {
+    let insert = LinkInsertDecl { label: "Picture from Immich".into(), icon: "image".into() };
+    LinkSourceDecl { insert: Some(insert.clone()), ..source() }.validate().unwrap();
+    refused(&LinkSourceDecl { insert: Some(LinkInsertDecl { label: "l".repeat(MAX_LINK_NAME + 1), ..insert.clone() }), ..source() }, "insert.label");
+    refused(&LinkSourceDecl { insert: Some(LinkInsertDecl { icon: String::new(), ..insert }), ..source() }, "insert.icon");
+    assert!(serde_json::to_value(source()).unwrap().get("insert").is_none());
+}
+
+// spec: EXT-434, EXT-442
+#[test]
+fn ext_442_read_posts_goes_only_with_read_only_and_takes_exact_paths() {
+    let m = reading_manifest();
+    m.validate().unwrap();
+    assert_eq!(serde_json::from_value::<Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
+    refused(&Manifest { read_only: false, ..m.clone() }, "read_posts");
+    refused(&Manifest { link_assist: None, ..m.clone() }, "link_assist");
+    for bad in ["api", "/api?x=1", "/api/../x", "/api/{id}", "/api/%2e"] {
+        refused(&Manifest { read_posts: vec![bad.into()], ..m.clone() }, "read_posts");
+    }
+    refused(&Manifest { capabilities: Capabilities { network: true, ..Capabilities::default() }, ..m }, "read_only");
+}
+
+// spec: EXT-433
+#[test]
+fn ext_433_the_full_picture_variant_has_the_wire_word_full() {
+    assert_eq!(serde_json::to_value(LinkVariant::Full).unwrap(), json!("full"));
+    assert_eq!(serde_json::from_value::<LinkVariant>(json!("full")).unwrap(), LinkVariant::Full);
+}

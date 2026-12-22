@@ -298,6 +298,9 @@ fn last_wanted() -> &'static Mutex<Option<Wanted>> {
     LAST.get_or_init(Default::default)
 }
 
+/// How the forge source is named in menus and the palette (EXT-434).
+const SHOWN: crate::link_prefix::Shown = crate::link_prefix::Shown { name: "Forges", icon: "forge" };
+
 /// Registers or takes back the sources that read the snapshot: the chips of notes, the `[[g ` completion and the style of its labels. It does something only when `wanted` is not
 /// what it was last time (a registration moves the number of the registry, which makes an open list again).
 pub fn sync_sources(wanted: &Wanted) {
@@ -312,7 +315,7 @@ pub fn sync_sources(wanted: &Wanted) {
         crate::link_chip::unregister(ADDON);
     }
     match wanted.prefix.as_deref().filter(|_| wanted.on) {
-        Some(prefix) => crate::link_prefix::register(ADDON, prefix, wanted.chosen.as_deref(), Arc::new(Links)),
+        Some(prefix) => crate::link_prefix::register(ADDON, SHOWN, prefix, wanted.chosen.as_deref(), Arc::new(Links)),
         None => {
             crate::link_prefix::unregister(ADDON);
         }
