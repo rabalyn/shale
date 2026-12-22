@@ -96,6 +96,8 @@ link to the new document next to the local one and records it in `.shale/paperle
   and choose **Upload anyway** or **Cancel**.
 - **It runs in the background**, listed in the corner indicator, where **Cancel** stops it before the file is sent; after that the server may
   still finish what it began. A message says how it ended and gives the address of the document.
+- **A file is sent whole.** While a sync, a restore, a move or an import is changing files, the upload waits (up to a minute), and while
+  an unfinished pull has not been repaired nothing is sent. Changes you typed into the file are saved first.
 - **Office files** (Word, Excel, PowerPoint, OpenDocument) are converted by Paperless only if Tika and Gotenberg are set up on the server.
   If the server refuses one, Shale says so; it never converts files itself (export a PDF and upload that).
 - **Only a file of the vault is sent.** A link to a file outside the vault is refused: copy it into the vault first. A file bigger than

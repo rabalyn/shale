@@ -337,6 +337,8 @@ that you know who can read it.
   front matter or note id; a note goes as `m.file` with its Markdown exactly as it is on disk, a picture as `m.image`. In an
   encrypted room the file is encrypted before it leaves.
 ![[chat-confirm.webp]]
+- **A file is sent whole.** While a sync, a restore, a move or an import is changing files, or while an unfinished pull has not
+  been repaired, it is not read: the question for the file says why, and nothing leaves. Changes you typed into the file are saved first.
 - **Every file asks first**: pressing Send opens a **question for each file**, one after the other, also for a file you sent a moment
   ago. It names the room and the account, whether the room is encrypted ("Encrypted: only the room's devices can read it", or
   "**NOT encrypted: the server and its administrators can read it**" in the warning colour), how many people will receive the file,
