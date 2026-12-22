@@ -1,4 +1,4 @@
-//! The Sync tab (git) and the Calendar tab.
+//! The Sync page (git, the file history), the Calendar tab and the other addresses of the CalDAV accounts, which are on the CalDAV add-on's page.
 
 use super::anchor::anchor;
 use super::Asks;
@@ -22,12 +22,11 @@ impl ShaleApp {
                 crate::theme::hint(ui, format!("{} configured", self.cfg.calendars.len()));
             });
         });
-        let week = anchor(ui, "calendar.week_start", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.calendar.week_starts_monday, "Calendar weeks start on Monday (otherwise Sunday)")).changed());
-        week | anchor(ui, "calendar.own_addresses", |ui| self.own_addresses_ui(ui))
+        anchor(ui, "calendar.week_start", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.calendar.week_starts_monday, "Calendar weeks start on Monday (otherwise Sunday)")).changed())
     }
 
     /// The other addresses of the person for each CalDAV account (CAL-047): one line of addresses, separated by commas, below the name of the account.
-    fn own_addresses_ui(&mut self, ui: &mut Ui) -> bool {
+    pub(super) fn own_addresses_ui(&mut self, ui: &mut Ui) -> bool {
         use crate::calendar::store::account_key;
         let mut accounts: Vec<String> = self.cfg.calendars.iter().filter_map(|c| self.calendar.server_login(c)).map(|(url, username)| account_key(&url, &username)).collect();
         accounts.sort();

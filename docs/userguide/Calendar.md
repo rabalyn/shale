@@ -101,7 +101,7 @@ The add-on sends your password only to the server of the login. If that server s
   event into the note, asking for each property.
 - **Declined events.** An event you declined is left out of the box that asks for an event in a template and is struck
   through in its planner. It counts as declined only when every address of yours that was invited declined: the user name of
-  a CalDAV account, when it is an e-mail address, and the addresses you add under Settings → Calendar → "Your other
+  a CalDAV account, when it is an e-mail address, and the addresses you add under Settings → Add-ons → CalDAV → "Your other
   addresses" (a shared or functional address, for each account). If a shared address declined and your own address did not,
   the event stays, and the box shows each of your addresses with its reply.
 

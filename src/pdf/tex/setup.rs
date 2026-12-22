@@ -2,7 +2,7 @@
 //! a test page, for people who are not firm in TeX but want to use a university's templates. This
 //! file is the state and what the steps do; the dialog is `setup_ui`, and what needs the window
 //! (the vault for the test page, the dialogs it returns to) is in `app/tex_setup.rs`. The steps
-//! reuse what Settings → LaTeX has: the install (`install`, with its consent text and progress),
+//! reuse what Settings → Add-ons → LaTeX has: the install (`install`, with its consent text and progress),
 //! the import of a set (`import`), the logo slot (`sets::choose_logo`) and the writer; there is no
 //! second way to do any of it.
 
@@ -248,7 +248,7 @@ pub fn test_page(vault: &Vault, set: &SetInfo) -> Result<(String, Document), Str
     Ok((id.clone(), doc))
 }
 
-/// What a file dropped on the setup or on Settings → LaTeX is for.
+/// What a file dropped on the setup or on Settings → Add-ons → LaTeX is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
     /// A PDF or a PNG: the logo.
@@ -523,7 +523,7 @@ impl TexState {
         }
     }
 
-    /// Files dropped on Settings → LaTeX: an archive or folder is imported as a set, a PDF or PNG
+    /// Files dropped on Settings → Add-ons → LaTeX: an archive or folder is imported as a set, a PDF or PNG
     /// becomes the logo of the set whose "Choose logo…" or "Choose department logo…" is open (the
     /// slot it asks for), else the logo of the only set that has a logo slot. Returns what to tell the person when nothing was taken.
     pub fn settings_drop(&mut self, ctx: &eframe::egui::Context, cfg: &TexConfig, paths: &[PathBuf]) -> Option<String> {

@@ -98,7 +98,7 @@ type NameCache = Mutex<Option<(Instant, BTreeMap<u64, String>, BTreeMap<u64, Str
 pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + Send + Sync + 'static) -> Backend {
     let names: NameCache = Mutex::new(None);
     Arc::new(move |query| {
-        let token = token().ok_or_else(|| "no token yet (Settings, Paperless)".to_string())?;
+        let token = token().ok_or_else(|| "no token yet (Settings → Add-ons → Paperless)".to_string())?;
         let client = Client::new(&base, token).map_err(|e| short_words(&e))?;
         let hits = client.search(query, MAX_LIST).map_err(|e| short_words(&e))?;
         let (correspondents, types) = names_for(&client, &names, &hits);

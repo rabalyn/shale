@@ -279,7 +279,7 @@ fn dms_036_an_error_is_one_muted_line_in_short_words_and_never_the_servers_text(
     assert_eq!(short_words(&Error::Server(503)), "server problem", "(a 5xx is tried again with a back-off first, DMS-022)");
     // no token in the keyring
     let none = server_backend("http://127.0.0.1:9".into(), || None);
-    assert_eq!(none("abc").unwrap_err(), "no token yet (Settings, Paperless)");
+    assert_eq!(none("abc").unwrap_err(), "no token yet (Settings → Add-ons → Paperless)");
     assert_eq!(short_words(&Error::Network("the certificate is not trusted".into())), "certificate not trusted");
     // and the line carries the header
     let ctx = egui::Context::default();

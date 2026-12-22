@@ -980,7 +980,7 @@ impl ChatSource for FakeSource {
     }
 }
 
-/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Matrix the way the real
+/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Add-ons → Matrix the way the real
 /// one does, without a server or a thread, so that the settings can be shown and tried without an account
 /// (`--view chat-settings`) and every kind of answer is built by code that always compiles. At `Restore` it brings back
 /// three accounts: one that is fine, one whose saved sign-in cannot be restored and one whose session the server ended.

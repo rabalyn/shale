@@ -3,6 +3,7 @@
 //! a click goes to the setting: its tab is shown, the page scrolls to it and a box pulses around
 //! it (`anchor`). Ctrl+F, or `/` while no text field has the keyboard, focuses the field.
 
+use super::addon_tabs::AddonKey;
 use super::anchor;
 use super::registry::{self, Hit};
 use super::SettingsTab;
@@ -18,6 +19,8 @@ const VISIBLE_ROWS: f32 = 9.0;
 /// The state of the field and its list of results.
 #[derive(Default)]
 pub struct Find {
+    /// The add-ons whose pages are not listed: their settings are not found (EXT-234).
+    pub(super) absent: Vec<AddonKey>,
     query: String,
     /// The result the keys are on.
     sel: usize,
@@ -87,11 +90,18 @@ impl Find {
     /// recorded or asked about, and the keys belong to that.
     pub fn show(&mut self, ui: &mut Ui, keymap: &Keymap, tab: &mut SettingsTab, keys: &mut KeyDialog, locked: bool, extras: &[registry::Extra]) {
         let ctx = ui.ctx().clone();
+        let absent = self.absent.clone();
         if !locked && *tab != SettingsTab::Keybindings && take_search_keys(ui) {
             self.focus = true;
         }
         let focused = ctx.memory(|m| m.has_focus(field_id()));
-        let mut hits = registry::search(&self.query, keymap, extras);
+        // the settings on the page of an add-on that is not installed are not found: there is no page (EXT-234)
+        let search = |query: &str| {
+            let mut hits = registry::search(query, keymap, extras);
+            hits.retain(|h| !matches!(h.tab, SettingsTab::Addon(key) if absent.contains(&key)));
+            hits
+        };
+        let mut hits = search(&self.query);
         self.sel = self.sel.min(hits.len().saturating_sub(1));
         // the keys of the list are taken before the field sees them
         let (mut picked, mut moved) = (None, false);
@@ -119,7 +129,7 @@ impl Find {
         if field.changed() {
             self.sel = 0;
             self.open = true;
-            hits = registry::search(&self.query, keymap, extras);
+            hits = search(&self.query);
         }
         let mut open = self.open && !locked && !self.query.trim().is_empty();
         let mut sel = self.sel;

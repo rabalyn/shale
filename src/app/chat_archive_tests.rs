@@ -948,9 +948,9 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     s.app.chat_ask(Ask::Search(chat.clone()));
     assert!(s.app.tabbar.tabs[s.app.tabbar.active].view.chat_ref() == Some(&chat));
     assert!(s.app.chat.archive.search_open && s.app.chat.archive.search_focus);
-    // Archive settings…: Settings → Matrix
+    // Archive settings…: Settings → Add-ons → Matrix
     s.app.chat_ask(Ask::Accounts);
-    assert!(matches!(s.app.modal, Some(Modal::Settings { tab: SettingsTab::Chat, .. })));
+    assert!(matches!(s.app.modal, Some(Modal::Settings { tab, .. }) if tab == SettingsTab::Addon(crate::settings::addon_tabs::MATRIX)));
 }
 
 // spec: SYNC-145, CHAT-420

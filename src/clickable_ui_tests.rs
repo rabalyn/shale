@@ -219,10 +219,10 @@ fn lay_038_the_dialogs_have_button_cursors_and_hover_looks() {
         SettingsTab::Vim,
         SettingsTab::Appearance,
         SettingsTab::Fonts,
-        SettingsTab::Publishing,
+        SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING),
         SettingsTab::Calendar,
-        SettingsTab::Mail,
-        SettingsTab::Social,
+        SettingsTab::Addon(crate::settings::addon_tabs::MAIL),
+        SettingsTab::Addon(crate::settings::addon_tabs::FEEDS),
         SettingsTab::Search,
         SettingsTab::Import,
         SettingsTab::Data,
@@ -345,7 +345,7 @@ fn check_sync_page(scene: &str, git_missing: bool, detection: crate::git::manage
         w.app.sync.managed = managed;
         w.app.sync.remote = remote.map(String::from);
         w.app.sync.setup.advanced = advanced;
-        w.app.open_settings(SettingsTab::Sync);
+        w.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     });
 }
 

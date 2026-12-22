@@ -1,4 +1,4 @@
-//! Settings → LaTeX (TEX-001 to TEX-003): which TeX is used, the managed TeX Live (install after
+//! Settings → Add-ons → LaTeX (TEX-001 to TEX-003): which TeX is used, the managed TeX Live (install after
 //! consent, update, remove), a test compile, and the template sets of the vault (`sets_ui`). The
 //! state is one small struct of the window; every slow thing (finding a TeX, the install, the
 //! test, an import) is a background job.
@@ -312,9 +312,12 @@ fn intro(ui: &mut Ui, st: &mut TexState) {
 }
 
 /// The note that the LaTeX add-on is not installed or is switched off, with the button that opens its page (EXT-275, EXT-187): the LaTeX export and the templates need it.
-/// Nothing when the add-on is there.
+/// Nothing when the add-on is there, and nothing on a page that is read-only because the add-on is off: its status says so (EXT-233).
 pub(super) fn addon_note(ui: &mut Ui, st: &mut TexState) {
     let Err(note) = st.latex.clone() else { return };
+    if !ui.is_enabled() {
+        return;
+    }
     if crate::pdf::export_dialog::engine_note_row(ui, &note, "latex-addon", true, &mut |_, r| r) {
         st.open_addon_asked = Some(note.addon);
     }

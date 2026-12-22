@@ -1,4 +1,4 @@
-//! The description lines of a sink under its fields on Settings → Publishing (EXT-150, XWIKI-057): a sink whose manifest says `describe = true` is
+//! The description lines of a sink under its fields on Settings → Add-ons → Publishing (EXT-150, XWIKI-057): a sink whose manifest says `describe = true` is
 //! asked `sink/describe` with the settings as typed now and a sample note, and the lines it answers are drawn as hints. A change of what is typed
 //! asks again (one request at a time, the newest settings win, `extension/sink/describing.rs`); the request is quiet (no entry in the busy list)
 //! and never waits on a timer.
