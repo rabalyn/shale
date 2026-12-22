@@ -119,6 +119,10 @@ fn arrived_whole(bytes: &[u8], said: &LinkFileAnswer) -> bool {
 
 /// The answer of one `link/file`: checked, read out of the spool and removed from it in every case.
 fn file(job: &FileJob, variant: LinkVariant, cancel: &Cancel) -> Result<Blob, Failed> {
+    // (cancelled just as the answer before this request came: nothing more is asked for)
+    if cancel.is_cancelled() {
+        return Err(Failed::Cancelled);
+    }
     // (an original that is kept as it came is not decoded: it may be as large as any file of an add-on)
     let as_it_came = variant == LinkVariant::Original && job.request.choice.size == Size::Original && job.request.choice.location == Location::Keep;
     let max = if as_it_came { MAX_FILE_BYTES } else { MAX_REMADE_PICTURE_BYTES as u64 };
