@@ -291,7 +291,7 @@ fn data_038_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_fre
     w.app.sync.tree_wait = Some(GUARD);
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     state.request();
-    w.app.flush_all();
+    let _ = w.app.flush_all();
     assert!(w.app.notes[&note].dirty, "nothing was saved while the lock was held");
     drop(held);
     let lock = w.app.sync.tree.clone();

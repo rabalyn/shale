@@ -133,7 +133,10 @@ impl ShaleApp {
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         // the notes as they are now, and the rules as they are now: the publish reads both from the vault's files
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            self.toast(unsaved.message());
+            return;
+        }
         if let Err(e) = self.vdata.save() {
             self.toast(e);
             return;

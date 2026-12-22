@@ -365,14 +365,8 @@ impl ShaleApp {
 
     /// Writes what is typed and not saved yet, and the settings, as a push does before it reads the vault (XWIKI-184); an error names the notes that could not be written.
     pub(crate) fn save_open_notes(&mut self) -> Result<(), String> {
-        self.flush_all();
-        self.vdata.save()?;
-        let unsaved: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| p.display().to_string()).collect();
-        if unsaved.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("{} could not be saved, so nothing was sent", unsaved.join(", ")))
-        }
+        self.flush_all().map_err(|u| if u.busy { u.message() } else { format!("{} could not be saved, so nothing was sent", u.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")) })?;
+        self.vdata.save()
     }
 
     /// Marks the notes `keys` (XWIKI-182). **Every note is checked first**: the text it would have is the note plus the mark and nothing else ([`links::mark_check`]); one that

@@ -204,7 +204,8 @@ Open **Settings → Publishing**. With the switch off the page shows only the sw
   cancelled or fails leaves the repository as it was. The same is `shale publish site --vault <vault folder>` on
   the command line (it prints the same summary; see below). Only one publish of a vault runs at a time: a second
   one (the button, the command line or another Shale) stops (after at most half a second) with "Another publish of this vault is running"
-  and changes nothing.
+  and changes nothing. The open notes are saved first: when they cannot be (the files of the vault are busy, or a save
+  fails), nothing is published and Shale says so ([[Notes and links#When some text is not saved yet]]).
 - **Who published last**: the page reads the branch's last commit and says from which computer and when it was
   published. **Check the target** asks again.
 

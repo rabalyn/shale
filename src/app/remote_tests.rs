@@ -92,6 +92,29 @@ fn cli_035_unsaved_typing_is_on_disk_before_the_command_runs() {
     assert!(!w.app.notes[Path::new("N.md")].dirty);
 }
 
+// spec: DATA-039, CLI-035
+#[test]
+fn data_039_a_command_that_reads_the_notes_does_not_run_while_they_are_unsaved() {
+    let mut w = W::new("unsaved", |v| std::fs::write(v.join("N.md"), "disk\n").unwrap());
+    w.app.sync.tree_wait = Some(std::time::Duration::from_millis(50));
+    w.app.open(Path::new("N.md"), false);
+    let doc = w.app.notes.get_mut(Path::new("N.md")).unwrap();
+    doc.text = "typed\n".into();
+    doc.dirty = true;
+    let at = w.vault.to_string_lossy().into_owned();
+    let args = ["export", "docx", "N.md", "-o", "N.docx", "--instance", "require", "--vault", &at];
+    let lock = w.app.sync.tree.try_hold().expect("the files are free");
+    let failure = w.send(&args).1.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Busy);
+    assert_eq!(failure.message, crate::i18n::tr("flush-busy"));
+    assert!(w.app.notes[Path::new("N.md")].dirty);
+    drop(lock);
+    // it runs now (with or without pandoc on this computer), and the text is on disk first
+    let (_, sent) = w.send(&args);
+    assert!(sent.unwrap().err().is_none_or(|f| f.message != crate::i18n::tr("flush-busy")));
+    assert!(!w.app.notes[Path::new("N.md")].dirty);
+}
+
 // spec: CLI-035, CLI-013, CLI-018
 #[test]
 fn cli_035_a_command_that_changes_the_vault_takes_the_windows_own_lock_and_gives_it_back_as_shared() {

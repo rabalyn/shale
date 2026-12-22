@@ -38,7 +38,9 @@ impl ShaleApp {
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         // the notes as they are now and the settings as they are now: the push reads both from the vault's files (EXT-133)
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         if let Err(e) = self.vdata.save() {
             self.toast(e);
             return;

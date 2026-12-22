@@ -81,7 +81,7 @@ fn dev_050_opening_the_guide_is_no_edit_and_f1_opens_an_unchanged_copy_without_a
     f1(&mut hl, &mut app);
     assert_eq!(open_root(&app), Some(copy.clone()));
     // the vault wrote its own state into the copy: still no edit
-    app.flush_all();
+    let _ = app.flush_all();
     f1(&mut hl, &mut app);
     assert!(app.modal.is_none(), "an unchanged copy opens without a question");
     assert_eq!(crate::userguide::compare(crate::userguide::tests::SAMPLE, &copy).unwrap(), Default::default());
