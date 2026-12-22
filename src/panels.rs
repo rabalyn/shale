@@ -15,6 +15,11 @@ use std::sync::Arc;
 
 impl ShaleApp {
     pub fn left_sidebar(&mut self, ui: &mut Ui) {
+        // the file list, the search results and the tags can be copied (TXT-006)
+        crate::text_select::view(ui, egui::Id::unique("left-sidebar-text"), |ui| self.left_body(ui));
+    }
+
+    fn left_body(&mut self, ui: &mut Ui) {
         match self.left_view() {
             Some(LeftPanel::Files) => self.file_explorer(ui),
             Some(LeftPanel::Search) => self.search_panel(ui),
@@ -36,6 +41,10 @@ impl ShaleApp {
     /// companion of a main view (LAY-028). A copy of Files, Search or Tags draws the same state
     /// as the one on the other side (LAY-024); Mail has a state of its own (LAY-031).
     pub(crate) fn movable_view_body(&mut self, ui: &mut Ui, item: crate::sidebar::Item) {
+        crate::text_select::view(ui, egui::Id::unique(("pane-text", item.tip())), |ui| self.pane_text(ui, item));
+    }
+
+    fn pane_text(&mut self, ui: &mut Ui, item: crate::sidebar::Item) {
         match item {
             crate::sidebar::Item::Files => self.file_explorer(ui),
             crate::sidebar::Item::Search => self.search_panel(ui),
@@ -189,6 +198,9 @@ impl ShaleApp {
                 }
                 if ui.button("Trash…").on_hover_text("What is in the trash of this vault, to put back").clicked() {
                     self.actions.push(Action::OpenTrash);
+                    ui.close();
+                }
+                if crate::text_select::more_entries(ui) {
                     ui.close();
                 }
             });
@@ -385,6 +397,9 @@ impl ShaleApp {
                     self.actions.push(Action::Trash(f.clone()));
                     ui.close();
                 }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
+                }
             });
         }
     }
@@ -405,6 +420,9 @@ impl ShaleApp {
                     ui.ctx().copy_text(t.display().to_string());
                     ui.close();
                 }
+            }
+            if crate::text_select::more_entries(ui) {
+                ui.close();
             }
         });
     }
@@ -493,6 +511,9 @@ impl ShaleApp {
                     self.actions.push(Action::Trash(rel.clone()));
                     ui.close();
                 }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
+                }
             });
         }
     }
@@ -522,6 +543,13 @@ impl ShaleApp {
 
     /// The panel of one view of the right sidebar (LAY-003).
     pub fn right_panel_body(&mut self, ui: &mut Ui, panel: RightPanel) {
+        match crate::text_views::of_panel(panel) {
+            crate::text_views::Text::Shown => crate::text_select::view(ui, egui::Id::unique(("panel-text", panel)), |ui| self.panel_text(ui, panel)),
+            crate::text_views::Text::Not(_) => self.panel_text(ui, panel),
+        }
+    }
+
+    fn panel_text(&mut self, ui: &mut Ui, panel: RightPanel) {
         // the panel of a source is drawn by its registry entry (EXT-047)
         if let RightPanel::Source(source) = panel {
             (source.descriptor().body)(self, ui, source.key());

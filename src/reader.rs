@@ -818,7 +818,8 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
     let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
     let aligned = matches!(align, Some(markdown::Align::Center | markdown::Align::Right | markdown::Align::Justify));
     let size = if aligned { Vec2::new(ui.available_width().max(galley.size().x), galley.size().y) } else { galley.size() };
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let sense = crate::text_select::sense(ui, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, TEXT_WITH_LINKS));
     // where the galley's origin is: its middle or its right edge when it is laid out around them
     let anchor = match align {
@@ -826,7 +827,7 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
         Some(markdown::Align::Right) => Pos2::new(rect.right(), rect.min.y),
         _ => rect.min,
     };
-    ui.painter().galley(anchor, galley.clone(), theme::palette().text);
+    crate::text_select::paint(ui, &resp, anchor, galley.clone(), theme::palette().text);
     crate::reader_find::paint_block(ui, &galley, anchor, None);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
@@ -945,6 +946,7 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
             crate::math::paint::paint(&ui.painter().with_clip_rect(ui.clip_rect()), &f, pos, theme::palette().text);
             // the formula itself is what a right click opens the menu on (EDIT-151)
             let drawn = Rect::from_min_size(pos - Vec2::new(0.0, f.layout.ascent), size);
+            crate::text_select::gather(ui.ctx(), rect, None, tex.trim());
             if let (Some((rel, hit)), true) = (menu, resp.secondary_clicked()) {
                 if let Some(p) = resp.interact_pointer_pos().filter(|p| drawn.contains(*p)) {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit());
@@ -954,7 +956,7 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
         Err(why) => {
             let shown = egui::Frame::new().fill(theme::palette().code_bg).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(code_job("", tex.trim_end(), base * 0.9)).on_hover_text(format!("This formula cannot be typeset: {why}"));
+                crate::text_select::label(ui, egui::Label::new(code_job("", tex.trim_end(), base * 0.9))).on_hover_text(format!("This formula cannot be typeset: {why}"));
             });
             if let Some((rel, hit)) = menu {
                 let resp = ui.interact(shown.response.rect, shown.response.id.with("formula-menu"), Sense::click());
@@ -1141,6 +1143,14 @@ pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32
 /// With `extras.folds` (EDIT-095) the blocks that are folded are drawn as their first line and a badge and
 /// every foldable block has its marker; without, nothing is folded and no marker is drawn.
 pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
+    // the whole text is one thing that Select all and the right-click menu are about, unless it is a part of one (TXT-003)
+    if extras.nested.is_some() || crate::text_select::inside_region(ui.ctx()) {
+        return show_blocks(ui, text, vault, rel, caches, look, extras);
+    }
+    crate::text_select::region(ui, egui::Id::unique(("note-text", rel)), |ui| show_blocks(ui, text, vault, rel, caches, look, extras))
+}
+
+fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
     let nested = extras.nested;
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
@@ -1241,7 +1251,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
     // a very large note: what is far from the visible part is not drawn, a space of the height it had is left (EDIT-102)
-    let heights = (nested.is_none() && lines.len() >= CULL_LINES).then(|| {
+    // (while Select all holds, or a selection is made in the note, everything is drawn, so that a copy lacks nothing, TXT-005)
+    let heights = (nested.is_none() && lines.len() >= CULL_LINES && !crate::text_select::keeps_all(ui)).then(|| {
         let key = HeightsKey { text: crate::fold_ui::hash_of(text), width: ui.available_width().to_bits(), base: base.to_bits(), badges: frame.as_ref().map(|f| f.view.badges.clone()).unwrap_or_default() };
         let id = ui.scope_id().with(("reader-heights", rel));
         let shared = ui.data_mut(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Heights>>>(id)).unwrap_or_default();
@@ -1321,7 +1332,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
-                        ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing)));
                     }
                 });
                 i = c.lines.end;
@@ -1488,8 +1499,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                             in_box = Some((rect, resp.on_hover_text("Unfold").clicked()));
                         }
                         None => {
-                            let (pos, galley, _) = egui::Label::new(code_job(&word, code.trim_end(), base * 0.9)).layout_in_ui(ui);
-                            ui.painter().galley(pos, galley.clone(), theme::palette().text);
+                            let sense = crate::text_select::sense(ui, Sense::hover());
+                            let (pos, galley, resp) = egui::Label::new(code_job(&word, code.trim_end(), base * 0.9)).sense(sense).layout_in_ui(ui);
+                            crate::text_select::paint(ui, &resp, pos, galley.clone(), theme::palette().text);
                             crate::reader_find::paint_block(ui, &galley, pos, None);
                         }
                     }
@@ -1601,7 +1613,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let (job, spans, maths) = inline_job(line[level..].trim_start(), &shift(&line_links, level + (line[level..].len() - line[level..].trim_start().len())), size, theme::palette().heading, false);
                 let shown = ui.horizontal_top(|ui| {
                     if let Some(n) = extras.numbers.get(&i) {
-                        ui.label(egui::RichText::new(n).size(size).color(theme::palette().muted));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(n).size(size).color(theme::palette().muted)));
                     }
                     inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
@@ -1622,7 +1634,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     let t = line.trim_start();
                     let digits = t.bytes().take_while(|c| c.is_ascii_digit()).count();
                     if digits > 0 {
-                        ui.label(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent)));
                     }
                     let mut d = done;
                     if crate::clickable::pointer(ui.checkbox(&mut d, "")).clicked() {
@@ -1637,7 +1649,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             } else if let Some((marker, rest_off)) = list_marker(line) {
                 ui.horizontal_top(|ui| {
                     ui.add_space(indent + 4.0);
-                    ui.label(egui::RichText::new(marker).size(base).color(theme::palette().accent));
+                    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(marker).size(base).color(theme::palette().accent)));
                     let (job, spans, maths) = inline_job(&line[rest_off..], &shift(&line_links, rest_off), base, theme::palette().text, false);
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
@@ -1682,7 +1694,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
 
 /// The line under a Mermaid block that stays code, with the reason (MERM-003).
 fn mermaid_not_drawn(ui: &mut Ui, why: &str, base: f32) {
-    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint)));
 }
 
 /// How far one level of a quote is from the next in the reading view.
@@ -1789,8 +1801,10 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
         thesis::merge(links, inside)
     };
     let laid = crate::table::layout_with(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)), &more);
-    let (rect, resp) = ui.allocate_exact_size(laid.size(), Sense::click());
-    crate::table::paint(ui.painter(), rect.min, &laid);
+    // the cells sense a drag below the table: a click, the hover and the right click stay the table's
+    let (id, rect) = ui.allocate_space(laid.size());
+    paint_table(ui, id, rect.min, &laid);
+    let resp = ui.interact(rect, id, Sense::click());
     // the matches of the find bar in the cells (EDIT-138)
     for (r, row) in laid.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
@@ -1819,6 +1833,20 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
         }
     }
     ui.add_space(base * 0.4);
+}
+
+/// [`crate::table::paint`] with cells whose text can be selected; the copied cells of a row are apart by a tab (TXT-004).
+fn paint_table(ui: &mut Ui, table: egui::Id, origin: Pos2, laid: &crate::table::Laid) {
+    let (painter, clip) = (ui.painter().clone(), ui.clip_rect());
+    let sense = crate::text_select::sense(ui, Sense::hover());
+    crate::table::paint_with(&painter, origin, laid, |_, anchor, cell, (r, c)| {
+        let room = laid.cell_rect(origin, r, c);
+        let response = ui.interact(room, table.with((r, c)), sense);
+        let galley = if c + 1 < laid.cells[r].len() { crate::text_select::cell_tail(&cell.galley, ui.ctx()) } else { cell.galley.clone() };
+        ui.set_clip_rect(clip.intersect(room));
+        crate::text_select::paint(ui, &response, anchor, galley, egui::Color32::PLACEHOLDER);
+        ui.set_clip_rect(clip);
+    });
 }
 
 /// The action of the body of a callout or a `<details>` block, told in the offsets of the note: `to_note` moves a byte of the body there.
@@ -2008,7 +2036,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let label = ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            let label = crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().muted).small()));
             if outside.is_some() {
                 label.on_hover_text(crate::media::outside::NOT_SYNCED);
             }
@@ -2041,7 +2069,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             FileKind::Note => {
                 // a note on a slide of a carousel: its name, which opens it (a note embedded on a line of its own is drawn by `transclude`, LINK-019)
                 let name = vault.file(target).map(|f| f.display_name()).unwrap_or_default();
-                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
+                if crate::text_select::link(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
                     *out = Some(open());
                 }
             }
@@ -2067,18 +2095,18 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                         if total > pages.len() && ask.page.is_none() {
                             // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
                             let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
-                            ui.label(egui::RichText::new(words).color(theme::palette().muted));
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(words).color(theme::palette().muted)));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(egui::RichText::new("Rendering PDF…").color(theme::palette().muted));
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new("Rendering PDF…").color(theme::palette().muted)));
                         });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
                     crate::pdf::view::PdfState::Failed(e) => {
-                        ui.label(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted)));
                     }
                 }
             }
@@ -2126,7 +2154,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
@@ -2198,7 +2226,7 @@ mod tests {
         assert!(done.sections.iter().chain(&plain.sections).all(|s| s.format.font_id == FontId::new(14.0, FontFamily::Monospace)), "the same monospace font in both");
     }
 
-    pub(super) fn shapes_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+    pub(crate) fn shapes_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
         fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
             match s {
                 egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),

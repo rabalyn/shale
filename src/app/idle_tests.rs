@@ -182,8 +182,7 @@ fn perf_021_the_session_state_is_saved_by_a_frame_it_asked_for_and_then_the_wind
     // nothing moved since: no more frame for the state, only the safety frame
     assert!(!w.app.state_tick.2);
     let asked = w.run(Duration::from_secs(600));
-    let calm: Vec<_> = asked.waits.iter().rev().take(6).collect();
-    assert!(calm.len() == 6 && calm.iter().all(|d| **d >= Duration::from_secs(59)), "it settles to the safety frame: {:?}: {:?}", asked.waits, asked.causes);
+    assert!(calm(&asked), "it settles to the safety frame: {:?}: {:?}", asked.waits, asked.causes);
 }
 
 // spec: PERF-021
@@ -649,7 +648,7 @@ fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_
     let asked = w.run(Duration::from_secs(60));
     assert!(w.app.notes[&rel].dirty, "a sync holds the tree: nothing is saved into the middle of it");
     // the waits grow (0.1, 0.2, 0.4 ... 3.2 s, then 5 s each): about 17 tries, not 600 at a tenth of a second
-    assert!(asked.frames <= 25, "{} frames in a minute of a held save; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
+    assert!(asked.frames <= 25, "{} frames in a minute of a held save; causes {:?}; waits {:?}; notices {:?}", asked.frames, asked.causes, asked.waits, w.app.toasts);
     drop(held);
     // the release wakes the window: the save is in the first frame after it, with no wait of the backoff in between (PERF-027)
     w.hl.frames(&mut w.app, 1);
@@ -665,6 +664,18 @@ fn perf_027_a_polled_window_polls_every_three_seconds_and_not_every_tenth_of_a_s
     let asked = w.run(Duration::from_secs(60));
     // the scan of the vault folder is due every 3 s (twenty in a minute) and a frame takes in its result, so a few frames each
     let short = asked.waits.iter().filter(|d| **d < Duration::from_secs(1)).count();
-    assert!(short <= 6, "waits of under a second: {short}; {}", named(&asked));
+    assert!(short <= 6, "waits of under a second: {short}; {}; notices {:?}", named(&asked), w.app.toasts);
     assert!(asked.frames <= 20 * 4, "{}", named(&asked));
+}
+
+// spec: DATA-022
+#[test]
+fn data_022_a_window_shows_what_is_told_for_the_process() {
+    let mut w = W::new("idle-told");
+    // as the window of the program does: the other windows of this test process leave these notices alone
+    w.app.process_notices = true;
+    let said = format!("told to the window of {}", w.dir.display());
+    crate::device_local::tell(vec![said.clone()]);
+    w.hl.frames(&mut w.app, 1);
+    assert!(w.app.toasts.iter().any(|(m, _)| *m == said), "{:?}", w.app.toasts);
 }

@@ -15,7 +15,7 @@ fn text(k: &str, v: &str) -> LayoutKey {
 }
 
 fn section(id: &str, body: &str) -> LayoutSection {
-    LayoutSection { id: id.into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: body.into() } }
+    LayoutSection { id: id.into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: body.into() }, callout: None }
 }
 
 /// A ticket with these sections (id, body).

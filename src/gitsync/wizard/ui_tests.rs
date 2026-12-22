@@ -371,7 +371,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
     use super::diagnose::{Agent, Facts};
     use super::test_sync::Problem;
     let mut t = T::new("diagnosis");
-    let guide = t.root.join("guide-data");
+    let guide = crate::known_vaults::canonical(&t.root).join("guide-data");
     const FILES: crate::userguide::Files = &[("Start here.md", b"# Start\n"), ("Git sync sign-in problems.md", b"# The key is locked: add it to the ssh-agent\n\nsteps\n"), (".shale/settings.json", b"{}")];
     t.app.guide = crate::userguide::Places { files: FILES, root: Some(guide.clone()) };
     // the line under Sync now: the diagnosis instead of git's text, and a link; git's own message for anything else
@@ -1075,4 +1075,34 @@ fn job_010_closing_the_wizard_stops_its_call_at_the_next_safe_point_and_keeps_no
     let host = base.trim_start_matches("http://").to_string();
     assert!(crate::secrets::git_token(&format!("http://{host}"), "ada").is_none(), "no token was kept");
     let _ = seen.join();
+}
+
+// spec: DATA-039, SYNC-072
+#[test]
+fn data_039_the_wizard_asks_no_server_while_text_is_unsaved() {
+    let mut t = T::new("unsaved");
+    t.open_wizard();
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("Note.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "typed\n".to_string().into();
+    doc.dirty = true;
+    let url = t.root.join("nowhere.git").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.wizard_connect(&mut w, &ctx, url.clone(), None);
+    assert!(!w.busy() && w.message.is_some() && t.app.notes[note].dirty);
+    // the test sync of the last step waits too, and asks again in a later frame
+    w.test = Test::Pending;
+    t.app.sync.setup.wizard = Some(w);
+    t.app.wizard_tick(&ctx);
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    assert_eq!(w.test, Test::Pending);
+    assert!(!t.app.sync.running());
+    drop(lock);
+    w.test = Test::Idle;
+    t.app.wizard_connect(&mut w, &ctx, url, None);
+    assert!(w.busy() && !t.app.notes[note].dirty);
 }

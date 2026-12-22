@@ -114,7 +114,8 @@ impl ShaleApp {
         self.keep_step(&mut out, "the open files", tr("keep-name-files"), |a| {
             // (with nothing unsaved there is nothing to wait for: no lock is asked for, and no message that a sync is in the way)
             if !a.dirty_buffers().is_empty() {
-                a.flush_all();
+                // (what stays unsaved goes to the recovery folder in the next steps, DATA-011)
+                let _ = a.flush_all();
             }
             Vec::new()
         });

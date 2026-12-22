@@ -88,7 +88,7 @@ fn sync_161_closing_a_peek_while_the_files_are_busy_keeps_the_typed_text_and_sav
     assert!(app.notes[rel].dirty, "the text is still to be saved");
     assert_eq!(app.notes[rel].text, "typed\n");
     drop(lock);
-    app.flush_all();
+    let _ = app.flush_all();
     let saved = std::fs::read_to_string(d.join("Card.md")).unwrap();
     assert!(saved.ends_with("typed\n"), "{saved}");
     assert!(!app.notes[rel].dirty);

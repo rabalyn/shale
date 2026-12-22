@@ -252,3 +252,68 @@ fn frg_280_an_answer_that_is_too_big_is_said_so_with_the_browser_where_the_list_
     }
     assert_eq!(log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Item(_))).count(), 2, "each item is asked once");
 }
+
+// spec: TXT-008
+#[test]
+fn txt_008_a_drag_in_the_forge_detail_selects_the_body_and_the_comments_and_ctrl_c_copies_them() {
+    let mut h = open(ItemKind::Issue, "1");
+    let at = |h: &H, shown: &str| h.painted.iter().find(|(t, _)| t.contains(shown)).unwrap_or_else(|| panic!("`{shown}`: {:?}", h.text)).1;
+    let (from, to) = (at(&h, "The body of 1.").left_center() + egui::vec2(0.5, 0.0), at(&h, "Comment 1 on 1.").right_center() + egui::vec2(4.0, 0.0));
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(from)], vec![button(from, true)], vec![egui::Event::PointerMoved(from.lerp(to, 0.5))], vec![egui::Event::PointerMoved(to)], vec![button(to, false)], vec![], vec![egui::Event::Copy], vec![]]
+    {
+        h.frame(events);
+    }
+    let copied = h.copied.clone().expect("something is copied");
+    for part in ["The body of 1.", "a list item", "Comment 1 on 1."] {
+        assert!(copied.contains(part), "{part}: {copied:?}");
+    }
+    assert!(!copied.contains("**"), "no mark-up: {copied:?}");
+}
+
+// spec: TXT-005, TXT-008
+#[test]
+fn txt_008_select_all_takes_every_text_of_the_open_item_also_a_commits_message() {
+    use crate::text_select::ui_tests::not_copied;
+    let commit = commit_sha(1);
+    for (kind, id, part) in [(ItemKind::Commit, commit.as_str(), "with a second paragraph."), (ItemKind::Issue, "1", "Comment 1 on 1."), (ItemKind::Pull, "103", "The body of 103.")] {
+        let mut h = open(kind, id);
+        let at = h.painted.iter().find(|(t, _)| t.contains("opened by") || t.contains(part)).expect("a text of the item").1.center();
+        let button = |button, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![button(egui::PointerButton::Secondary, true)]);
+        h.frame(vec![button(egui::PointerButton::Secondary, false)]);
+        h.frame(vec![]);
+        let entry = h.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+        let press = |pressed| egui::Event::PointerButton { pos: entry, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(entry)], vec![press(true)], vec![press(false)], vec![], vec![], vec![egui::Event::Copy], vec![]] {
+            h.frame(events);
+        }
+        let copied = h.copied.clone().expect("something is copied");
+        assert!(copied.contains(part), "{part}: {copied:?}");
+        let pane = h.rect("forge:detail-content").expect("the pane");
+        // buttons and the badges of the item (state, labels, checks chips) are no text of it
+        let drawn = ["Open in browser", "Copy link", "Copy as Markdown link", "addons", "search", "build · ✓ passed", "＋", "Follow", "Close", "Labels…", "👍 2", "❤ 1", "🚀 1", "review", "lint · × failed", "build · ✓ passed"];
+        let missing = not_copied(&h.painted, pane, &copied, &drawn);
+        assert!(missing.is_empty(), "{kind:?}: painted but not copied: {missing:?}\n{copied:?}");
+    }
+}
+
+// spec: TXT-012
+#[test]
+fn txt_012_the_tab_key_does_not_stop_at_the_texts_of_the_forge_detail() {
+    for (kind, id) in [(ItemKind::Issue, "1"), (ItemKind::Pull, "103")] {
+        let mut h = open(kind, id);
+        let ctx = h.ctx.clone();
+        let stops = crate::text_select::ui_tests::tab_stops(&ctx, |events| {
+            h.frame(events);
+        });
+        let pane = h.rect("forge:detail-content").expect("the pane");
+        for shown in ["opened by", "updated"] {
+            let text = h.painted.iter().find(|(t, r)| t.contains(shown) && pane.contains(r.center())).unwrap_or_else(|| panic!("`{shown}`: {:?}", h.text)).1;
+            assert!(!stops.iter().any(|r| r.rect.contains(text.center())), "{kind:?}: the Tab key stops at the text `{shown}`");
+        }
+        let open_button = h.rect("forge:open-browser").expect("the button");
+        assert!(stops.iter().any(|r| r.rect.intersects(open_button)), "{kind:?}: the buttons are stops");
+    }
+}

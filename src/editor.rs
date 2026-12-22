@@ -16,6 +16,9 @@ mod chip_ui_tests;
 #[cfg(test)]
 mod citation_ui_tests;
 mod cite;
+mod context_menu;
+#[cfg(test)]
+mod context_menu_tests;
 mod embeds;
 mod find_ui;
 mod format;
@@ -27,6 +30,7 @@ mod insert_assist_ui_tests;
 mod layouter;
 #[cfg(test)]
 mod link_prefix_ui_tests;
+pub(crate) mod menu;
 mod mermaid_ui;
 mod page_keys;
 #[cfg(test)]
@@ -967,6 +971,10 @@ pub struct NoteEditor {
     peeked: Option<(usize, Pos2)>,
     /// The fix of the malformed label that starts at this byte, done by the next frame (EDIT-199)
     label_fix: Option<usize>,
+    /// an entry of the right-click menu to do at the start of the next frame (EDIT-321)
+    menu_request: Option<crate::editor::menu::popup::Pick>,
+    /// the selection a right press found: the text box moves its cursor to the press and drops it (EDIT-321)
+    menu_before: Option<CCursorRange>,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
     /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
@@ -1142,6 +1150,8 @@ impl NoteEditor {
             cite_cache: Default::default(),
             peeked: None,
             label_fix: None,
+            menu_request: None,
+            menu_before: None,
             pending_cursor: None,
             paste_markdown: false,
             pending_mark_end: None,
@@ -2217,8 +2227,10 @@ impl NoteEditor {
     /// Show the editor. Returns (text changed, action).
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
+        let (painted, rel) = (crate::editor::menu::preview::begin(ui), note.rel);
         let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
+        self.paint_menu_preview(ui, painted, (rel, text), fonts);
         shown
     }
 
@@ -2234,6 +2246,7 @@ impl NoteEditor {
         egui::Area::new(self.id.with("peek")).order(egui::Order::Foreground).fixed_pos(pos + Vec2::new(0.0, 14.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 fix = cite::peek_ui(ui, mark, &view, true);
+                crate::editor::menu::popup::more_entries(ui);
                 ui.label(egui::RichText::new("Esc closes").small().color(theme::palette().faint));
             });
         });
@@ -2716,7 +2729,7 @@ impl NoteEditor {
             self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action));
         }
         // paint the tables over their hidden text
-        self.paint_tables(ui, &view, &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
+        self.paint_tables_and_menu(ui, (&view, text), &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
         if let Some((note, new_tab)) = self.query.paint(ui, &view, rel, &planned, max_w) {
             action = Some(EditorAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });

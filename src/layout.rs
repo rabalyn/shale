@@ -1100,6 +1100,17 @@ impl ShaleApp {
             View::Source(s) => (s.descriptor().area)(self, area),
             _ => {}
         }
+        // the text of a view can be copied (TXT-006): the list says which
+        match crate::text_views::of_view(&view) {
+            crate::text_views::Text::Shown => {
+                let id = egui::Id::unique(("view-text", std::mem::discriminant(&view)));
+                crate::text_select::view(ui, id, |ui| self.central_view(ui, view));
+            }
+            crate::text_views::Text::Not(_) => self.central_view(ui, view),
+        }
+    }
+
+    fn central_view(&mut self, ui: &mut Ui, view: View) {
         match view {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),

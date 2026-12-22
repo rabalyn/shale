@@ -229,9 +229,11 @@ impl NoteEditor {
     }
 
     /// Paint the tables over their hidden text (EDIT-024): grids with their buttons, and the menu of a formula in a cell.
-    pub(super) fn paint_tables(&mut self, ui: &mut Ui, view: &View, tc: &TableCx, rel: &Path, right_click: Option<Pos2>) {
+    pub(super) fn paint_tables(&mut self, ui: &mut Ui, view: &View, tc: &TableCx, rel: &Path, right_click: Option<Pos2>) -> Option<Option<usize>> {
         let TableCx { preview, tables, table_keys, folds } = *tc;
         self.grid.begin_frame();
+        // the right click on a grid: the end of the clicked cell's text in the note, or none in the box of a cell being edited
+        let mut clicked = None;
         if let Some(raw) = preview.as_ref().filter(|_| !tables.is_empty()) {
             let painter = ui.painter().with_clip_rect(ui.clip_rect());
             let now_text = view.text().to_string();
@@ -244,6 +246,13 @@ impl NoteEditor {
                 let ordinal = t.ordinal;
                 crate::table::paint(&painter, origin, &t.laid);
                 // the cell being edited has its own text box: its formula is the one under the pointer in that text (EDIT-151)
+                if let Some(p) = right_click {
+                    if self.grid.edited_math_hit(ordinal, p).is_some() {
+                        clicked = Some(None);
+                    } else if let Some((row, col, _)) = t.laid.cell_at(origin, p) {
+                        clicked = Some(crate::table::cell_end(&now_text, &t.block, row, col).map(|b| view.to_note_byte(b)));
+                    }
+                }
                 let hit = right_click.and_then(|p| match self.grid.edited_math_hit(ordinal, p) {
                     Some(h) => h.map(|h| (p, h)),
                     None => crate::reader::table_math_hit(&t.laid, origin, p, &crate::table::byte_range(&now_text, &t.block.lines)).map(|h| (p, h)),
@@ -257,6 +266,7 @@ impl NoteEditor {
             }
         }
         self.grid.end_frame();
+        clicked
     }
 
     /// Underline the `{{…}}` of a template note that is no placeholder in the warning colour, with the hover text that it stays as

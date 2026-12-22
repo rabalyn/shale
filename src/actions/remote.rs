@@ -2,12 +2,12 @@
 //! params and the answer of `actions/run` (CLI-016). The request names the action by its id (CLI-002) with
 //! what was typed; the answer is the outcome the action returned, or the failure, in the shape of CLI-007.
 
-use super::lock::VaultLock;
 use super::{Ctx, Env, Failure, Outcome};
 use crate::busy::{Busy, Cancel, Job, Key};
 use crate::cli::exit::Exit;
 use crate::cli::parse::{Global, Invocation};
 use crate::cli::table;
+use crate::vault_lock::VaultLock;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, TryRecvError};

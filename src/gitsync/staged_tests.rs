@@ -448,3 +448,16 @@ fn sync_153_a_vault_that_is_connected_keeps_as_well_and_a_folder_without_git_has
     sync(&env.git, &v, &env.opts("laptop"), &TreeLock::default()).unwrap();
     assert_eq!(kept_text(&env, &v, "Note.md"), STAGED_TEXT.trim_end());
 }
+
+// spec: SYNC-153
+#[test]
+fn sync_153_a_notice_about_a_vault_that_is_not_shown_names_it() {
+    let env = Env::new("staged-named");
+    let (mine, other) = (env.folder("mine"), env.folder("other"));
+    let kept = Kept { vault: mine.clone(), reference: "refs/shale/staged/2026-01-02-030405".into(), files: 1, git_dir: None };
+    assert_eq!(kept.words_for(Some(&mine)), kept.words(), "the vault that is open is not named");
+    for open in [Some(other.as_path()), None] {
+        let said = kept.words_for(open);
+        assert!(said.contains(&mine.display().to_string()) && said.contains(&kept.words()), "{said}");
+    }
+}

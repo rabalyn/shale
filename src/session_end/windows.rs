@@ -10,6 +10,7 @@ use super::State;
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::Sender;
+use std::sync::OnceLock;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -49,12 +50,15 @@ fn run(state: &'static State, wait: Duration, made: &Sender<Option<isize>>) {
 
 /// A top-level window that is never shown (no `WS_VISIBLE`, no `ShowWindow`) and has no size: it exists to get the messages.
 fn make_window() -> Option<HWND> {
+    // A class belongs to the process and its name is taken for as long as the process lives: registering it a second time fails
+    // (ERROR_CLASS_ALREADY_EXISTS). So it is registered once, for every window of this process; all of them have the same procedure.
+    static REGISTERED: OnceLock<bool> = OnceLock::new();
     let class: Vec<u16> = "ShaleSessionEnd".encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: the class and window title are NUL-terminated and live through the calls; the class names this thread's own procedure
     unsafe {
         let instance = GetModuleHandleW(null());
-        let wc = WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: instance, lpszClassName: class.as_ptr(), ..Default::default() };
-        if RegisterClassW(&wc) == 0 {
+        let registered = *REGISTERED.get_or_init(|| RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: instance, lpszClassName: class.as_ptr(), ..Default::default() }) != 0);
+        if !registered {
             return None;
         }
         let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPED, 0, 0, 0, 0, null_mut(), null_mut(), instance, null());

@@ -12,7 +12,7 @@ crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/sync.rs | run | 125
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/app.rs | build_with | 243
-src/app.rs | run_frame | 120
+src/app.rs | run_frame | 119
 src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 120
@@ -66,7 +66,7 @@ src/mail/sidebar_pane.rs | show | 109
 src/mail/ui.rs | handle | 257
 src/mail/view.rs | handle_keys | 126
 src/mail/view.rs | list_pane | 167
-src/mail/view.rs | reading_pane | 247
+src/mail/view.rs | reading_pane | 244
 src/mail/view.rs | show | 119
 src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214
@@ -89,7 +89,7 @@ src/pdf/write.rs | finish | 147
 src/picker.rs | show | 124
 src/reader.rs | embed | 122
 src/reader.rs | painted | 207
-src/reader.rs | show | 486
+src/reader.rs | show_blocks | 487
 src/search_form/view.rs | show | 105
 src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105

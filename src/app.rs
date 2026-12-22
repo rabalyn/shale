@@ -286,6 +286,7 @@ mod drops;
 mod drops_prove_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
+mod editor_menu_pick;
 pub(crate) mod engine_check;
 mod events;
 #[cfg(test)]
@@ -308,6 +309,8 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+#[cfg(test)]
+mod one_state_tests;
 mod paperless_token;
 #[cfg(test)]
 mod paperless_token_tests;
@@ -331,6 +334,8 @@ mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
 mod sinks_ui;
+#[cfg(test)]
+mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
 mod book_asks;
 #[cfg(test)]
@@ -462,6 +467,7 @@ impl egui::DroppedFile for ScriptDrop {
 }
 
 pub use crate::settings::SettingsTab;
+use buffers::Unsaved;
 pub use rescan_watch::WatchState;
 
 pub enum Modal {
@@ -862,7 +868,7 @@ pub struct ShaleApp {
     /// the vault being read on a worker thread, behind the start screen's spinner (NET-019)
     pub vault_load: vault_load::VaultLoad,
     /// the lock the window holds on the open vault, shared (CLI-013): a sync from the command line waits for it
-    pub vault_lock: Option<crate::actions::lock::VaultLock>,
+    pub vault_lock: Option<crate::vault_lock::VaultLock>,
     /// whether Shale starts at login, read from the system when the setting is first drawn (CFG-090)
     pub autostart: Option<bool>,
     /// which known vaults have their folder (VAULT-038), looked up off the UI thread
@@ -927,6 +933,9 @@ pub struct ShaleApp {
     pub social: crate::social::state::SocialState,
     /// The add-ons: which are installed or ship, which are on, the hosts that were started (EXT-086).
     pub addons_app: crate::extension::app::AddonsApp,
+    /// Tests: this window shows what is told for the process as a whole ([`ShaleApp::takes_process_notices`]).
+    #[cfg(test)]
+    pub process_notices: bool,
     /// what is drawn for the add-ons: filters, the form of an action, the panels, the requests that wait (EXT-017, EXT-090)
     pub addon_ui: crate::addon_ui::AddonUi,
     /// The Paperless settings of the vault being typed (DMS-025).
@@ -1483,6 +1492,8 @@ impl ShaleApp {
                 s
             },
             // (a window that keeps nothing starts no add-on, and the helpers it lists are those next to the program)
+            #[cfg(test)]
+            process_notices: false,
             addons_app: {
                 let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
                 // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
@@ -1838,20 +1849,36 @@ impl ShaleApp {
         self.persist_config || self.config_kept
     }
 
+    /// What is told for the process as a whole is this window's: a process of Shale has one window.
+    #[cfg(not(test))]
+    fn takes_process_notices(&self) -> bool {
+        true
+    }
+
+    /// A test process runs many windows, and one would take what another test waits for, or show it where a test counts
+    /// the frames of a resting window: only a window whose test asks for it takes them.
+    #[cfg(test)]
+    fn takes_process_notices(&self) -> bool {
+        self.process_notices
+    }
+
     /// What the person has to be told each frame by the keyring (SEC-011) and by the safe file functions: an interrupted save that the sweep settled, the look at hidden names
     /// that were too young, and what the file system cannot promise (DATA-013, DATA-022, DATA-025).
     fn file_safety_tick(&mut self, ctx: &egui::Context) {
-        // secrets the keyring refused to keep (SEC-011)
-        for m in crate::secrets::take_notices() {
-            self.toast(m);
-        }
-        // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
-        for m in crate::device_local::take_notices() {
-            self.toast(m);
+        if self.takes_process_notices() {
+            // secrets the keyring refused to keep (SEC-011)
+            for m in crate::secrets::take_notices() {
+                self.toast(m);
+            }
+            // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
+            for m in crate::device_local::take_notices() {
+                self.toast(m);
+            }
         }
         // a staged version that was kept before Shale replaced it (SYNC-153)
-        for k in crate::git::staged::take() {
-            self.toast(k.words());
+        let open = self.vault.as_ref().map(|v| v.root.as_path());
+        for m in crate::git::staged::take(open).iter().map(|k| k.words_for(open)).collect::<Vec<_>>() {
+            self.toast(m);
         }
         if let Some(vault) = &self.vault {
             match self.sweep_retry.due(Instant::now()) {
@@ -1957,7 +1984,8 @@ impl ShaleApp {
         }
         // with nothing unsaved the lock of the vault that is left is not asked for: a job of that vault may hold it (SYNC-146)
         if self.first_dirty_buffer(Path::new("")).is_some() {
-            self.flush_all();
+            // (what stays unsaved is looked at below)
+            let _ = self.flush_all();
         }
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
@@ -2969,11 +2997,27 @@ impl ShaleApp {
         }
     }
 
-    pub fn flush_all(&mut self) {
+    /// Save every open buffer now. `Err`: some text is still only in memory (the files were busy, or a save failed); whoever reads, sends, converts, moves or
+    /// replaces the vault's files next must not go on then (DATA-039).
+    pub(crate) fn flush_all(&mut self) -> Result<(), Unsaved> {
         // after the wait limit nothing is saved into the merge: the buffers stay dirty. A move of the source folders that ended is followed first: the
         // paths are read from the buffers afterwards, so they are saved at the new places (#1372)
-        let Some(tree) = self.hold_sync_tree_following() else { return };
-        self.flush_dirty(&tree);
+        let tree = self.hold_sync_tree_following();
+        if let Some(tree) = &tree {
+            tree.own_save();
+            self.flush_dirty(tree);
+        }
+        let files = self.dirty_buffers();
+        if files.is_empty() {
+            Ok(())
+        } else {
+            Err(Unsaved { busy: tree.is_none(), files })
+        }
+    }
+
+    /// Unsaved text exists and the lock on the files is taken: a start that would be tried again waits, without blocking the window for the wait limit (DATA-039).
+    pub(crate) fn unsaved_while_busy(&self) -> bool {
+        !self.dirty_buffers().is_empty() && self.sync.tree.try_hold().is_none()
     }
 
     /// Save every dirty buffer; the caller holds the tree lock.
@@ -2990,6 +3034,8 @@ impl ShaleApp {
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
         let Some(tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
+        // every frame, and only the open texts: no reader has to start again for it (DATA-040)
+        tree.own_save();
         let (now, wait, limit) = (crate::scheduler::now(), autosave_wait(), autosave_limit());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
@@ -3663,7 +3709,8 @@ impl ShaleApp {
             return self.open_export_board_dialog(rel);
         }
         if !drawing {
-            self.flush_all();
+            // (only the dialog opens: the export flushes again and stops when text is unsaved, DATA-039)
+            let _ = self.flush_all();
             if let Some(book) = self.vault.as_ref().and_then(|v| crate::pdf::book::book_of_note(v, rel)) {
                 if let Some(d) = self.book_note_dialog(book, false) {
                     self.open_modal(Modal::Export(Box::new(d)));
@@ -3746,7 +3793,8 @@ impl ShaleApp {
         if self.refuse_for_dialog() {
             return;
         }
-        self.flush_all();
+        // (only the dialog opens: the export flushes again and stops when text is unsaved, DATA-039)
+        let _ = self.flush_all();
         let text = self.note_text(rel);
         let Some(v) = &self.vault else { return };
         let name = v.file(rel).map(|f| f.display_name()).unwrap_or_else(|| rel.to_string_lossy().into_owned());
@@ -3770,7 +3818,8 @@ impl ShaleApp {
         if self.refuse_for_dialog() {
             return;
         }
-        self.flush_all();
+        // (only the dialog opens: the export flushes again and stops when text is unsaved, DATA-039)
+        let _ = self.flush_all();
         if let Some(d) = self.folder_export_dialog(dir) {
             self.open_modal(Modal::Export(Box::new(d)));
         }
@@ -3801,7 +3850,7 @@ impl ShaleApp {
 
     /// Lay a folder's book out as a job (BOOK-010).
     pub fn start_book_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
-        self.flush_all();
+        self.flush_all().map_err(|u| u.message())?;
         let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
         // the fonts are those of the top folder note (BOOK-022)
         let top = Self::book_top_note(d);
@@ -3851,7 +3900,7 @@ impl ShaleApp {
     /// free, the export can be stopped before the next picture, and nothing is written until it is done.
     pub fn start_note_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
         use crate::pdf::note_export::{NoteExport, What, Work};
-        self.flush_all();
+        self.flush_all().map_err(|u| u.message())?;
         if !d.drawing {
             self.refuse_unreadable(&d.rel)?;
         }
@@ -3865,6 +3914,8 @@ impl ShaleApp {
         };
         let engine = if d.typst().is_some() { Some(self.typst_ticket(d)?) } else { None };
         let v = self.vault.as_ref().ok_or("No vault is open")?;
+        // taken before the drawing is read: the job proves that its pictures belong to what is read here (DATA-040)
+        let mark = crate::one_state::Mark::now(&v.root)?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
                 Some(doc) => doc.scene_as_closed().into_owned(),
@@ -3876,7 +3927,7 @@ impl ShaleApp {
         };
         let work = Work { root: v.root.clone(), rel: d.rel.clone(), name: d.name.clone(), opts, what };
         let ctx = ctx.clone();
-        d.note = Some(NoteExport::start(d.busy(), work, move || ctx.request_repaint()).ok_or("Another PDF export is still running")?);
+        d.note = Some(NoteExport::start(d.busy(), work, mark, move || ctx.request_repaint()).ok_or("Another PDF export is still running")?);
         self.remember_export_engine(false, d);
         Ok(())
     }
@@ -4090,7 +4141,7 @@ impl ShaleApp {
 
     /// Export through LaTeX: write the note as the chosen kind now, compile it as a job.
     pub fn start_tex_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
-        self.flush_all();
+        self.flush_all().map_err(|u| u.message())?;
         let engine = match self.tex.detection.as_ref().map(|det| det.selected(self.cfg.tex.engine)) {
             Some(Ok(e)) => e.clone(),
             Some(Err(why)) => return Err(format!("No TeX can be used: {why}")),
@@ -4112,6 +4163,10 @@ impl ShaleApp {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
         let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
+        crate::one_state::Mark::now(&v.root)?;
+        let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
+        held.own_save();
         let doc = match &d.book {
             // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
             // a board: the board and its cards' notes (BOARD-031)
@@ -4129,6 +4184,7 @@ impl ShaleApp {
                 crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
         };
+        drop(held);
         let ctx = ctx.clone();
         if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());
@@ -4159,7 +4215,8 @@ impl ShaleApp {
 
     pub fn close_tab(&mut self, i: usize) {
         if i < self.tabbar.tabs.len() {
-            self.flush_all();
+            // (the buffer of a closed tab stays and is saved by the autosave: nothing is dropped)
+            let _ = self.flush_all();
             self.undo.flush_all();
             self.remember_closed_tab(i);
             let closed = self.tabbar.tabs.remove(i);
@@ -5016,8 +5073,7 @@ impl ShaleApp {
         self.feed_ticks(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
-        self.formula_menu_tick(ui.ctx());
-        self.dms_links_tick(ui.ctx());
+        self.context_menus_tick(ui.ctx());
         self.pick_tick(ui.ctx());
         self.update_dialogs(ui.ctx());
         self.handle_drops(ui);
@@ -5634,7 +5690,7 @@ pub(crate) mod tests {
         assert_eq!(app.notes[Path::new("Source.md")].text, want);
         let v = app.vault.as_ref().unwrap();
         assert!(v.exists(&format!("{today}Plan"), None), "the link reaches the note");
-        app.flush_all();
+        let _ = app.flush_all();
         assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(d.join("Source.md")).unwrap()), want, "saved");
         assert!(app.vault.as_ref().unwrap().backlinks(Path::new(&format!("{today}Plan.md"))).iter().any(|(p, _)| p == Path::new("Source.md")), "a backlink");
         // a relative link (LINK-010) is made where it points, with the prefix, and rewritten alike
@@ -5667,7 +5723,7 @@ pub(crate) mod tests {
         assert!(std::fs::read_to_string(d.join(&rel)).unwrap().contains("[x]"));
         app.open(Path::new("Notes and links.md"), false);
         app.new_drawing(Path::new(""), Some(PathBuf::from("Notes and links.md")));
-        app.flush_all();
+        let _ = app.flush_all();
         let ideas = std::fs::read_to_string(d.join("Notes and links.md")).unwrap();
         assert!(ideas.contains("![[Drawing.excalidraw]]"));
     }
@@ -5794,7 +5850,7 @@ pub(crate) mod tests {
         app.open_canvas_read_only(canvas, false);
         assert_eq!(app.current_path().as_deref(), Some(canvas));
         assert!(app.drawings[canvas].read_only.is_some());
-        app.flush_all();
+        let _ = app.flush_all();
         // convert: a plugin drawing next to it, shown in the canvas's tab; the canvas is unchanged
         let to = app.convert_canvas(canvas, false).unwrap();
         assert_eq!(to, Path::new("Maps/Map.excalidraw.md"));

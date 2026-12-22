@@ -319,16 +319,36 @@ pub fn byte_range(text: &str, lines: &Range<usize>) -> Range<usize> {
     start..end
 }
 
+/// The byte of `text` where the text of the cell `(row, col)` of `block` ends; row 0 is the header.
+pub fn cell_end(text: &str, block: &Block, row: usize, col: usize) -> Option<usize> {
+    let number = block.table_lines().start + if row == 0 { 0 } else { row + 1 };
+    let (start, line) = *markdown::lines_with_offsets(text).get(number)?;
+    let cell = cell_ranges(line).get(col)?.clone();
+    let written = line[cell.clone()].trim_end();
+    Some(start + cell.start + if written.is_empty() { 1.min(cell.len()) } else { written.len() })
+}
+
 /// A change of a table's source text made by the buttons of the editor's grid (EDIT-025).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edit {
     /// a new empty column after column `n` (from 0), with `---` in the delimiter row
     InsertColumn(usize),
+    /// a new empty column in front of the first (EDIT-324)
+    InsertColumnFirst,
     DeleteColumn(usize),
     /// a new empty row after data row `n` (from 0), or `None`: right below the header
     InsertRow(Option<usize>),
     /// delete data row `n` (from 0); the header cannot be deleted
     DeleteRow(usize),
+}
+
+/// A new first cell of a line, the pipe in front written as the line has it.
+fn with_cell_first(line: &str, text: &str) -> String {
+    let body = line.trim_start();
+    let indent = &line[..line.len() - body.len()];
+    let rest = body.strip_prefix('|').unwrap_or(body);
+    let gap = if rest.starts_with(' ') || body.starts_with('|') { "" } else { " " };
+    format!("{indent}| {text} |{gap}{rest}")
 }
 
 /// A cell to put after cell `col` of a line: the pipe and the text, written like its neighbours.
@@ -395,6 +415,11 @@ pub fn edit_source(src: &str, edit: Edit) -> Option<String> {
                     _ => "",
                 };
                 *l = with_cell_after(l, after, text);
+            }
+        }
+        Edit::InsertColumnFirst => {
+            for (i, l) in lines.iter_mut().enumerate() {
+                *l = with_cell_first(l, if i == 1 { "---" } else { "" });
             }
         }
         Edit::DeleteColumn(col) if col < ncols && ncols > 1 => {
@@ -497,6 +522,10 @@ fn sizes_after(sizes: &Sizes, ncols: usize, nrows: usize, edit: Edit) -> Sizes {
         Edit::InsertColumn(after) if cols_fit => {
             let w = s.cols[after];
             s.cols.insert(after + 1, w);
+        }
+        Edit::InsertColumnFirst if cols_fit => {
+            let w = s.cols[0];
+            s.cols.insert(0, w);
         }
         Edit::DeleteColumn(col) if cols_fit => {
             s.cols.remove(col);
@@ -761,6 +790,13 @@ pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32,
 /// Paint a laid-out table with its top left corner at `origin`: a filled header, lines between
 /// all cells, the text clipped to its cell.
 pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
+    paint_with(painter, origin, laid, |painter, anchor, cell, _| {
+        painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+    });
+}
+
+/// [`paint`] with the text of each cell painted by `text` (the painter is clipped to the cell).
+pub(crate) fn paint_with(painter: &egui::Painter, origin: Pos2, laid: &Laid, mut text: impl FnMut(&egui::Painter, Pos2, &LaidCell, (usize, usize))) {
     let size = laid.size();
     let line = Stroke::new(1.0, theme::palette().faint.gamma_multiply(0.6));
     let head = Rect::from_min_size(origin, Vec2::new(size.x, laid.heights[0]));
@@ -772,7 +808,7 @@ pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
             let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(laid.widths[c], laid.heights[r]));
             let cell_painter = painter.with_clip_rect(rect);
             let anchor = laid.anchor(origin, r, c);
-            cell_painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+            text(&cell_painter, anchor, cell, (r, c));
             // the formulas and the pictures of the cell, in the room their hidden text has (EDIT-048, EDIT-114)
             for m in &cell.maths {
                 if let Ok(f) = &m.formula {

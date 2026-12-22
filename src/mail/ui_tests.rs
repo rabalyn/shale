@@ -110,6 +110,8 @@ struct W {
     underlined: Vec<String>,
     /// Where the last frame painted each text.
     text_rects: Vec<(String, Rect)>,
+    /// What was put on the clipboard last.
+    copied: Option<String>,
     /// What the last frame filled: rectangles and their colour.
     fills: Vec<(Rect, Color32)>,
     /// The size of the window the frames are run in.
@@ -148,7 +150,7 @@ impl W {
         app.show_view(View::mail(), false);
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], fills: vec![], size: Vec2::new(1500.0, 900.0) };
+        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], copied: None, fills: vec![], size: Vec2::new(1500.0, 900.0) };
         w.until("the mail store opens", |a| a.mail.ready_store().is_some());
         w
     }
@@ -166,6 +168,11 @@ impl W {
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
         let mut texts = vec![];
         let mut text_rects = vec![];
         let mut fills = vec![];
@@ -1503,6 +1510,7 @@ fn fifty_thousand_messages_lay_out_only_the_visible_rows_and_a_steady_frame_runs
         texts: vec![],
         underlined: vec![],
         text_rects: vec![],
+        copied: None,
         fills: vec![],
         size: Vec2::new(1500.0, 900.0),
     };
@@ -6221,4 +6229,30 @@ fn mail_256_a_mail_taken_back_after_files_arrived_puts_the_old_copy_away_when_th
     assert!(trashed(&w, FROM_OLD, &id), "{:?}", trash_names(&w));
     let c = compose_of(&w);
     assert!(c.old_copies.is_empty() && c.saved_account.as_deref() == Some(FROM_NEW));
+}
+
+// spec: TXT-011
+#[test]
+fn txt_011_select_all_of_the_open_message_takes_its_headers_and_whole_body_also_what_is_scrolled_away() {
+    let mut w = W::new("select-all", true);
+    let body = (0..200).map(|i| format!("body line {i}")).collect::<Vec<_>>().join("\r\n");
+    w.server.state().add_message("INBOX", dated("Long letter", "Dora <dora@x.de>", &body, 14), NOW - 3600);
+    w.sync_and_wait();
+    w.open_mail("Long letter");
+    w.frame(vec![]);
+    let at = w.text_rects.iter().find(|(t, _)| t.starts_with("body line 0")).expect("the body is painted").1.left_top() + Vec2::new(10.0, 5.0);
+    let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.frame(vec![button(at, PointerButton::Secondary, true)]);
+    w.frame(vec![button(at, PointerButton::Secondary, false)]);
+    w.settle();
+    let entry = w.text_rects.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+    w.click_at(entry, Modifiers::NONE);
+    w.frame(vec![Event::Copy]);
+    w.frame(vec![]);
+    let copied = w.copied.clone().expect("copied");
+    for part in ["Long letter", "dora@x.de", "body line 0", "body line 199"] {
+        assert!(copied.contains(part), "{part}: {copied:?}");
+    }
+    assert!(!copied.contains("Lunch plans"), "nothing of the list beside it: {copied:?}");
 }

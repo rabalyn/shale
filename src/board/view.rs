@@ -992,7 +992,12 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
     if selected && !card.drawing {
         link_handle(ui, rect, card, st);
     }
-    resp.context_menu(|ui| card_menu(ui, rect, card, env.vault, acts));
+    resp.context_menu(|ui| {
+        card_menu(ui, rect, card, env.vault, acts);
+        if crate::text_select::more_entries(ui) {
+            ui.close();
+        }
+    });
     if resp.clicked() {
         if ui.input(|i| i.modifiers.ctrl || i.modifiers.command) {
             acts.push(Act::OpenTab(card.rel.clone()));

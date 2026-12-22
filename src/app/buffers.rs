@@ -13,6 +13,25 @@ use std::path::{Path, PathBuf};
 /// The open texts to rescue (as bytes, by path) and the ones that could not be (by path, with the reason).
 pub(crate) type Rescue = (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>);
 
+/// What [`ShaleApp::flush_all`] could not save: these buffers hold text that is only in memory (DATA-039).
+#[derive(Debug)]
+pub(crate) struct Unsaved {
+    /// The lock of the vault's files was not free within the wait limit, so nothing was saved.
+    pub busy: bool,
+    /// The buffers that are still unsaved, at least one.
+    pub files: Vec<PathBuf>,
+}
+
+impl Unsaved {
+    /// What the person is told by the action that did not run.
+    pub fn message(&self) -> String {
+        match self.files.first() {
+            Some(first) if !self.busy => crate::i18n::tr_args("flush-failed", &[("name", &rel_to_string(first))]),
+            _ => crate::i18n::tr("flush-busy"),
+        }
+    }
+}
+
 /// The enum of the kinds and the list of all of them, from one list of names.
 macro_rules! buffer_kinds {
     ($($kind:ident),+ $(,)?) => {

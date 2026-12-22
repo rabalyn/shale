@@ -1370,7 +1370,7 @@ mod tests {
         assert_eq!(h.last, DialogResult::Export);
         // this dialog's own export: the spinner and the line, Export off, Cancel still there
         let root = test_dir::TestDir::new("dialog-note-job");
-        d.note = NoteExport::start(&busy, Work { root: root.to_path_buf(), rel: PathBuf::from("x.md"), name: "X".into(), opts, what: What::Note("x\n".into()) }, || {});
+        d.note = NoteExport::start(&busy, Work { root: root.to_path_buf(), rel: PathBuf::from("x.md"), name: "X".into(), opts, what: What::Note("x\n".into()) }, crate::one_state::Mark::now(&root).unwrap(), || {});
         assert!(d.note_working());
         h.last = DialogResult::Open;
         h.frame(&mut d, vec![]);

@@ -143,7 +143,9 @@ pub fn write_clip(tree: &crate::git::TreeGuard, root: &Path, addons: &str, folde
 /// [`write_clip`] with the path limit of the system as a parameter, so the rule of Windows is tested everywhere
 /// (ADDON-026).
 pub fn write_clip_limited(tree: &crate::git::TreeGuard, root: &Path, addons: &str, folder: &str, clip: &Clip, now: i64, limit: Option<usize>) -> Result<Written, Cannot> {
-    tree.covers(&crate::known_vaults::canonical(root))?;
+    // in the stored form of its path, once, for everything below: the lock of the vault is compared by it (SYNC-145)
+    let root = &crate::known_vaults::canonical(root);
+    tree.covers(root)?;
     let place = Place::new(root, addons, folder, now)?;
     let dir = place.notes_rel(root)?;
     let data = place.data_rel(root)?;

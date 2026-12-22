@@ -1,5 +1,7 @@
 ---
 created: 2026-11-16T18:29:35+01:00
+features:
+  - Selecting and copying text
 ---
 **Ctrl+E** switches between editing and the reading view of a note. Back to [[Start here]].
 
@@ -17,6 +19,12 @@ alternative while you edit is the Markdown preview in [[Editor]].
 ![[table-reading.webp]]
 
 ![[math-reading.webp]]
+
+# Selecting and copying
+
+Drag over the text to select it, across headings, lists, tables and code. A double click takes a word, a triple click a line, and **Ctrl+C** copies (macOS: Cmd+C). A plain click still follows a link or ticks a box. Right-click for **Copy** and **Select all**, which takes the whole note, also the parts that are not on the screen. A drag that you scroll along (with the wheel, or by dragging past the edge) keeps what went out of sight.
+
+The same works in tickets, forge items, chat messages, mail, feeds, lists, panels and dialogs. An open mail message, an open post and an open calendar event are one thing each: **Select all** takes their headers and whole text. Buttons, badges (such as labels, states and reactions), drawings and players are not text and are not copied. In a list, **Copy line** in the right-click menu copies the row under the pointer.
 
 # Carousel
 

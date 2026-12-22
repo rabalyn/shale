@@ -255,6 +255,7 @@ mod notes_vault_tests;
 mod notice_stack;
 mod notify;
 mod oauth_loopback;
+mod one_state;
 mod open_sources;
 #[cfg(test)]
 mod open_sources_tests;
@@ -375,7 +376,9 @@ mod test_net;
 mod text_buffer;
 mod text_memo;
 mod text_menu;
+mod text_select;
 mod text_view;
+mod text_views;
 mod theme;
 #[cfg(test)]
 mod theme_switch_ui_tests;
@@ -415,6 +418,7 @@ mod utf8_tests;
 mod vault;
 mod vault_cache;
 mod vault_check;
+mod vault_lock;
 mod vault_menu;
 #[cfg(test)]
 mod vault_menu_tests;

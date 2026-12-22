@@ -95,7 +95,7 @@ fn data_026_a_capture_into_an_open_note_with_a_byte_order_mark_adds_the_text_and
     assert!(!app.notes[rel].text.contains('\u{feff}'), "the buffer holds no mark");
     // the break: the save of the buffer (`save_checked`, `write_form`) uses no mark: the saved file has none
     app.capture_write(&mut window(rel, "buy milk")).unwrap();
-    app.flush_all();
+    let _ = app.flush_all();
     assert!(app.notes[rel].text.contains("buy milk") && !app.notes[rel].dirty);
     let text = marked_text_of_tasks(&root);
     assert!(text.contains("# Inbox\n") && text.contains("buy milk") && text.contains("- old\n"), "{text:?}");

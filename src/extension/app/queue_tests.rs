@@ -611,12 +611,14 @@ fn ext_412_a_retention_that_waits_does_not_begin_when_it_was_switched_off_meanwh
     r.retention(None);
     r.f.script.hold(&[]);
     r.release();
-    let (_, answers) = r.until(0, 2);
+    // the sync queued behind the retention starts in the frame that takes the retention away: wait for its end too
+    let (done, answers) = r.until(1, 2);
     let said: Vec<_> = answers.iter().map(|a| (a.account.as_str(), a.result.clone())).collect();
     assert_eq!(said, [("a1", Ok(0)), ("a2", Err(RETENTION_OFF.to_string()))], "the one that began is answered by the add-on, the one that waited with the words");
     assert!(RETENTION_OFF.contains("switched off") && RETENTION_OFF.contains("yes") && RETENTION_OFF.contains("nothing was retired"), "{RETENTION_OFF}");
     assert_eq!(r.f.script.seen(methods::USAGE_PRUNE).len(), 1, "the add-on was never asked to retire anything for the second account");
-    assert_eq!(r.f.script.events(), ["start:usage/prune:a1", "end:usage/prune:a1"]);
+    assert_eq!(done.len(), 1, "the sync of a2");
+    assert_eq!(r.f.script.events(), ["start:usage/prune:a1", "end:usage/prune:a1", "start:sync:a2", "end:sync:a2"]);
     assert!(!r.f.app.has_waiting());
 }
 

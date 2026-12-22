@@ -257,7 +257,7 @@ A row of buttons centred above the text of a note (not in the reading view): **B
 split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
 task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
 view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel and callout buttons have no key until you give them one (Settings → Keybindings, "Note: Image carousel button" and "Note: Callout button", which opens the menu).
+embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The image carousel button has the key Alt+Shift+M (none on macOS); the callout button has no key until you give it one (Settings → Keybindings, "Note: Callout button", which opens the menu). Everything here is also in [[#The right-click menu]].
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.
@@ -278,6 +278,41 @@ embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** butt
 - Settings → Editor → Editing, "Show formatting toolbar" turns the toolbar off; "Toolbar button size"
   makes its buttons bigger or smaller (80 % to 200 %, 110 % by default).
 - For a thesis a second row can be switched on under the toolbar: [[#The thesis bar]].
+
+# The right-click menu
+
+A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Insert ▸** and
+**Format ▸**.
+
+![[editor-menu.webp]]
+
+![[editor-menu-headings.webp]]
+
+![[editor-menu-preview.webp]]
+
+A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
+selection. Paste does what Ctrl+V does, with pictures, files and links.
+
+- **Insert**: a link to a note, a web link, a file or picture, an image carousel, a heading, a list, a quote, a
+  callout, a table, a code block, a formula, a horizontal rule, a page break, a template, and, while the thesis bar
+  is shown, the entries of [[#The thesis bar]].
+- **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
+  formatting. Each entry does what the toolbar button does and shows its key.
+- It all happens **where you clicked**: a link goes between those two characters, a table or a rule splits the line
+  there. One Ctrl+Z takes it back. A quote, callout or list item is never cut in two: a block goes behind it.
+- **Preview**: rest the pointer on an entry, or go through the menu with the arrow keys, and the note shows how
+  it would look, marked **Preview**. Nothing is changed or saved until you choose the entry; Esc or a click
+  outside closes the menu and the preview with it. Entries that first ask for something (a link, a formula, a
+  citation, a template) have none.
+- **What fits the place** is on top: rows and columns in a table, another item or a sub-item in a list, another
+  line in a quote or callout, another picture in a carousel, a heading of the same level or one deeper on a heading,
+  a caption or a carousel on a picture, **Copy code** in a code block.
+- The **heading** list marks the level of the section you clicked in ("this section", "one deeper", "one higher") and
+  ticks the level of a heading line.
+- An entry that would break what you clicked in is greyed out and says why: in the properties, a code block, a
+  formula, or a table cell.
+- On a formula or a Paperless link the menu has its own entries first. In a table, right-click a cell that you are
+  not editing.
 
 # Colours
 

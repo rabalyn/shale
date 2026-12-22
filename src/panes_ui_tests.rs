@@ -333,7 +333,7 @@ impl W {
             doc.text = (0..150).map(|i| format!("line number {i}\n")).collect::<String>().into();
             doc.dirty = true;
         }
-        self.app.flush_all();
+        let _ = self.app.flush_all();
         self.frames(3);
     }
 
@@ -601,17 +601,17 @@ fn the_state_is_written_every_few_seconds_only_when_it_changed_and_not_at_every_
     // (only the state is written here, never the global config: that is what `save_config` does too)
     w.app.persist_config = true;
     w.app.vdata.save().unwrap();
-    w.app.state_tick.0 = std::time::Instant::now();
+    w.app.state_tick.0 = crate::scheduler::now();
     w.select_in(0, 12, 12);
     let on_disk = || crate::fsutil::read_to_string(&path).unwrap();
     assert!(!on_disk().contains("\"cursor\": [\n"), "frames alone write nothing: {}", on_disk());
-    w.app.state_tick.0 = std::time::Instant::now() - std::time::Duration::from_secs(6);
+    w.app.state_tick.0 = crate::scheduler::now() - std::time::Duration::from_secs(6);
     w.frames(1);
     assert!(on_disk().contains("12"), "a cursor that moved is written after the pause: {}", on_disk());
     // nothing changed: the file is not touched again, however many frames run
     let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(30));
-    w.app.state_tick.0 = std::time::Instant::now() - std::time::Duration::from_secs(6);
+    w.app.state_tick.0 = crate::scheduler::now() - std::time::Duration::from_secs(6);
     w.frames(1);
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamp);
 }

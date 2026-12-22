@@ -26,6 +26,16 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// The notice for a window that shows the vault `open`: [`words`](Self::words), with the vault named when it is another one (the window left it, or
+    /// closed it, while the sync that kept the version still ran). The command to get a file back works in that vault's folder only.
+    pub fn words_for(&self, open: Option<&Path>) -> String {
+        let shown = open.is_some_and(|o| crate::known_vaults::canonical(o) == crate::known_vaults::canonical(&self.vault));
+        if shown {
+            return self.words();
+        }
+        crate::i18n::tr_args("staged-kept-vault", &[("vault", &self.vault.display().to_string()), ("message", &self.words())])
+    }
+
     /// The message for the person, in the language of this thread. No file name, no content.
     pub fn words(&self) -> String {
         let files = self.files.to_string();
@@ -46,8 +56,13 @@ pub(crate) fn tell(kept: Kept) {
     crate::jobs::wake_window();
 }
 
-/// What was kept since the last call, for the window.
-pub fn take() -> Vec<Kept> {
+/// What was kept since the last call, for the window, which shows the vault `open`. A process of Shale has one window, so all of it
+/// is that window's, also what was kept in a vault it has left. The tests run many windows in one process: there a window takes only
+/// what is of its own vault, so that it cannot take what another test waits for.
+pub fn take(open: Option<&Path>) -> Vec<Kept> {
+    if cfg!(test) {
+        return open.map(take_for).unwrap_or_default();
+    }
     std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()))
 }
 

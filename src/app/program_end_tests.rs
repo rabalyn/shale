@@ -214,6 +214,19 @@ fn data_038_after_the_end_of_a_session_the_window_draws_nothing_and_saves_nothin
     assert_eq!(count_holding(&recovery, "later"), 0);
 }
 
+// spec: DEV-041, DATA-038
+#[test]
+fn data_038_a_scan_that_runs_when_the_session_ends_is_not_waited_for() {
+    let (mut w, state, _recovery) = window("scan-at-end");
+    w.app.rescan.due_now();
+    w.hl.frames(&mut w.app, 1);
+    assert!(w.app.rescan.in_flight(), "a scan runs, and only a later frame takes its result in");
+    state.request();
+    logic(&mut w);
+    // no frame takes it in from here on: a wait for it (the end of each of these tests) would never be over
+    assert_eq!(w.app.busy_jobs(), Vec::<&str>::new());
+}
+
 // spec: DATA-028, CHAT-509
 #[test]
 fn data_028_held_chat_messages_are_sent_now_without_a_question() {
@@ -291,7 +304,7 @@ fn data_038_a_wait_for_the_lock_ends_at_once_when_the_system_has_asked_and_a_fre
     w.app.sync.tree_wait = Some(GUARD);
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     state.request();
-    w.app.flush_all();
+    let _ = w.app.flush_all();
     assert!(w.app.notes[&note].dirty, "nothing was saved while the lock was held");
     drop(held);
     let lock = w.app.sync.tree.clone();

@@ -403,3 +403,34 @@ fn ext_123_a_closed_details_block_opens_in_the_window_and_the_note_is_not_writte
     assert!(shows_text(&w, "hidden detail text"), "{:?}", w.hl.text);
     assert_eq!((std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap()), before);
 }
+
+// spec: TXT-007
+#[test]
+fn txt_007_a_drag_in_a_ticket_pane_copies_across_its_articles_and_select_all_takes_the_whole_item() {
+    let _now = pin();
+    let mut w = pane_window("paneselect", "uipaneselect", &[]);
+    w.click("Paper jam");
+    assert!(w.shows("Thanks, it works now."), "{:?}", w.hl.text);
+    let start = |w: &W, part: &str| w.hl.text.iter().find(|(t, _)| t.contains(part)).unwrap_or_else(|| panic!("{part}: {:?}", w.hl.text)).1;
+    let (from, to) = (start(&w, "error code 17") + Vec2::new(0.5, 6.0), start(&w, "Thanks, it works now.") + Vec2::new(120.0, 6.0));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from.lerp(to, 0.5))], vec![Event::PointerMoved(to)], vec![button(to, false)], vec![]] {
+        w.hl.frame(&mut w.app, events);
+    }
+    let copy = |w: &mut W| {
+        let mut out = w.hl.frame(&mut w.app, vec![Event::Copy]);
+        out.platform_output.commands.extend(w.hl.frame(&mut w.app, vec![]).platform_output.commands);
+        out.platform_output.commands.into_iter().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t) } else { None }).expect("something is copied")
+    };
+    let copied = copy(&mut w);
+    assert!(copied.contains("error code 17") && copied.contains("Thanks, it"), "{copied:?}");
+    assert!(!copied.contains("call Max back"), "only what was dragged over: {copied:?}");
+    let at = start(&w, "error code 17") + Vec2::new(20.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Secondary);
+    w.hl.frames(&mut w.app, 3);
+    w.click("Select all");
+    let all = copy(&mut w);
+    for part in ["Paper jam", "error code 17", "Thanks, it works now.", "call Max back"] {
+        assert!(all.contains(part), "{part}: {all:?}");
+    }
+}

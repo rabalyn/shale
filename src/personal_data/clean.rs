@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The file, below the vault's `.shale` folder.
-pub const FILE: &str = "personal-scan.json";
+pub const FILE: &str = crate::one_state::SCAN_CACHE_FILE;
 
 /// Bump when a detector changes: older results are then not used. 3: files are read as the vault reads them (Windows-1252, UTF-16), so every
 /// earlier "clean" result, made from a lossy reading, is dropped (#1487).

@@ -168,6 +168,12 @@ pub struct HistoryState {
 }
 
 impl HistoryState {
+    /// How many snapshots wait (a test's look).
+    #[cfg(test)]
+    pub(super) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     pub fn now(&self) -> u64 {
         #[cfg(test)]
         if let Some(t) = self.fake_now {
@@ -683,7 +689,12 @@ impl ShaleApp {
             return;
         }
         // what is on the screen is saved first, so the pre-restore snapshot holds it
-        self.flush_all();
+        // (only the note to restore matters: the old version must not take the place of text that is not saved)
+        if let Err(unsaved) = self.flush_all() {
+            if self.is_dirty_at(rel) {
+                return self.toast(unsaved.message());
+            }
+        }
         let then = Then::Restore { rel: rel.to_path_buf(), commit: v.commit.clone(), path: v.path.clone() };
         self.history.queue.push_front(Queued { req: Request::new(Reason::Save, vec![rel.to_path_buf()]), then: Some(then), scheduled: false });
         self.history.not_before = 0;
