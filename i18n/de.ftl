@@ -1149,3 +1149,19 @@ menu-off-exists = Die Notiz hat das schon
 menu-off-nothing = Hier gibt es nichts zu tun
 menu-off-no-selection = Nichts ist ausgewählt
 menu-off-grid = Zum Einfügen in die Zelle klicken
+
+# SYNC-202: Namen, die nicht jeder Computer annimmt
+name-problem-chars = { $chars } ist unter Windows nicht erlaubt
+name-problem-control = Steuerzeichen sind unter Windows nicht erlaubt
+name-problem-dot-space = unter Windows darf ein Name nicht mit einem Punkt oder Leerzeichen enden
+name-problem-reserved = { $name } ist unter Windows ein reservierter Name
+name-problem-long = der Name ist zu lang
+name-problem-git = git lässt ihn nicht zu, weil ein Datenträger ihn für den Ordner .git halten kann
+name-problem-other = der Datenträger dieses Computers nimmt diesen Namen nicht an
+sync-name-refused = Dieser Computer kann die Datei „{ $path }“ nicht schreiben: { $reason }. Benennen Sie sie auf dem Computer um, der sie hat, und synchronisieren Sie dort und hier.
+sync-name-unportable = Nicht jeder Computer kann die Datei „{ $path }“ annehmen: { $reason }. Benennen Sie sie um, sonst bleibt dort die Synchronisierung stehen.
+sync-name-more =
+    { $count ->
+        [one] (und { $shown } weitere Datei)
+       *[other] (und { $shown } weitere Dateien)
+    }
