@@ -49,7 +49,9 @@ vault** and, next to it, a link back to the document in Paperless, for example
 `[[z_media/2026/12/261202_Rechnung.pdf]] ([Rechnung in Paperless](https://paperless.example/documents/12/details))`.
 
 - **Which one:** the **A picked document** setting decides; a note can say `paperless: link` or `paperless: download` in its front
-  matter, and **Alt+Shift+L** on a pick takes the other one of the two.
+  matter, and **Alt+Shift+L** on a pick (a key you can change in the keybindings) takes the other one of the two.
+- **Without typing the prefix:** the command palette has **Insert a link from Paperless**: a list with its own search field opens at the
+  cursor, and selected text becomes the label of the link.
 - **Only the archived PDF** is downloaded, never a Word or Excel original. The file is checked from its first bytes, may be at most
   100 MB, and its name is made from the title (never from what the server says) and saved in the media folder of the vault, like
   any other attachment.

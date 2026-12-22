@@ -67,9 +67,12 @@ Back to [[Start here]].
   picture, PDF, sound or video, linked where it is, as **Settings → Import → Files from outside the
   vault** says; with **Ask** (the start value) the picker asks "Copy into the vault" (C or Enter) or
   "Link where it is" (L) after you pick, and Esc goes back to the list. The last line of the picker says what a
-  pick does now; **Alt+Shift+L** changes it for this pick only. Pasting files copied in a file manager
+  pick does now; **Alt+Shift+L** (or the key you gave the action **Switch link and download for this pick**) changes it for this pick only. Pasting files copied in a file manager
   (Ctrl+V) does the same. See [[Sounds and videos]] for the links a linked file gets.
 - Type `[[p ` and a name to link a person ([[Tags and people]]).
+- **Insert a link without typing a prefix:** the command palette (Ctrl+Shift+P) has **Insert a link from …** for Paperless (when the vault
+  has a server) and for the forges (when their add-on is on). A list with its own search field opens at the cursor; selected text is searched
+  for first and becomes the label of the link. Nothing changes until you pick, and one undo takes the link away. Esc closes the list.
 - After `[[Note#` (or `[[#` for this note) the list shows that note's headings, indented by level
   and with their numbers, and typing narrows it; picking one inserts the heading's text. After `[[Note#^` the list shows the block IDs of that note, each with the start of its block, and then the paragraphs and list items that have no ID yet (marked with a plus): pick one and Shale writes a new short ID such as `^k3x9ab` at the end of that block, in that note, and completes the link.
 - In these lists ↓ / ↑ or Ctrl+J / Ctrl+K move the highlight; Enter, Tab or a click picks the entry.
