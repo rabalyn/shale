@@ -263,7 +263,7 @@ fn ext_151_the_helper_gets_the_whole_plan_and_only_the_chosen_notes_are_opened_a
     assert_eq!(marks, [("B.md".to_string(), Some(hash('b'))), ("A.md".to_string(), Some(hash('a')))], "B keeps its mark, A's is new");
 }
 
-// spec: EXT-156
+// spec: EXT-156, XWIKI-159
 #[test]
 fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
     use shale_source_protocol::{SinkMode, SinkOutside};

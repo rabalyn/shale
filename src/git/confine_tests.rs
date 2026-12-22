@@ -111,6 +111,10 @@ fn sec_101_only_the_lfs_transfer_of_a_call_gets_the_files_of_the_name_lookup() {
     }
     // never the machine's own gitconfig, whose includes would name more
     git.env.push((OsString::from("GIT_CONFIG_SYSTEM"), OsString::from("/dev/null")));
+    // cargo names the certificate store of the machine in these for what it starts, and a store a variable names is read by every run (#1034)
+    for name in ["SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH"] {
+        git.env.push((OsString::from(name), OsString::new()));
+    }
     let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
     let reads = |args: &[&str], file: &str| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();

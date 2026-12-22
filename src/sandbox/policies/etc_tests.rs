@@ -255,9 +255,10 @@ mod layouts {
         link(&bundle, &dir.join("nix/store/abc-etc/etc/ssl/certs/ca-bundle.crt"));
         link(&dir.join("nix/store/abc-etc/etc"), &etc.join("static"));
         link(Path::new("../static/ssl/certs"), &etc.join("ssl/certs"));
-        link(&bundle, &etc.join("ssl/cert.pem"));
         assert_eq!(extra(&dir, Need::CURL, &["nix"]), Vec::<PathBuf>::new());
         assert_eq!(extra(&dir, Need::CURL, &[]), vec![real(&bundle)], "without /nix covered, the one file of the store is named, not the store");
+        link(&bundle, &etc.join("ssl/cert.pem"));
+        assert_eq!(extra(&dir, Need::CURL, &[]), Vec::<PathBuf>::new(), "a listed entry that leads to the same file covers it");
         assert_eq!(real(&etc.join("ssl/certs")), real(&dir.join("nix/store/abc-etc/etc/ssl/certs")), "the entry leads into the store");
     }
 
