@@ -216,12 +216,12 @@ pub fn show(ctx: &egui::Context) -> Option<Pick> {
                 if ui.button(EDIT).clicked() {
                     choice = Some(Choice::Edit);
                 }
-                chose_text = crate::text_select::more_entries(ui);
+                chose_text = crate::text_select::more_entries(ui) | crate::editor::menu::popup::more_entries(ui);
             });
         });
     });
     ctx.data_mut(|d| d.insert_temp(id(), Some(Open { rect: Some(area.response.rect), ..open.clone() })));
-    let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
+    let pressed_outside = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|p| !area.response.rect.contains(p) && !crate::editor::menu::popup::on_popup(ctx, p));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if choice.is_some() || chose_text || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close(ctx);
