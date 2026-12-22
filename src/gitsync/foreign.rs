@@ -11,7 +11,7 @@
 //!   more, and then the push goes on. A file that cannot be written does not keep the others away.
 
 use super::cycle::Report;
-use crate::git::{commit, history, lfs, names, rev, Git, Options, TreeLock};
+use crate::git::{commit, history, lfs, names, rev, staged, Git, Options, TreeLock};
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -175,7 +175,8 @@ fn in_the_way(vault: &Path, path: &Path) -> Result<Option<PathBuf>, Cant> {
 /// Write the file `m` as the remote's tip has it, only where nothing is on the disk (never over a file, a link or a folder). A plain file that holds exactly these bytes is
 /// already there, which counts as written (an ignored path, which `git add -A` does not take, would else stay in the way for ever). A pointer of LFS is written as the file
 /// when this repository holds it, as `resolve` does (SYNC-022); the mode is the one a new file gets.
-fn write_back(git: &Git, vault: &Path, m: &Missing) -> Result<(), Cant> {
+fn write_back(tree: &crate::git::TreeGuard, git: &Git, vault: &Path, m: &Missing) -> Result<(), Cant> {
+    tree.covers(vault).map_err(|e| Cant::other(e.to_string(), false))?;
     if !safe_name(&m.path) {
         return Err(Cant::other("its name is not one that is safe to write, so it was left alone", false));
     }
@@ -232,11 +233,11 @@ fn short_advice(cant: &Cant, short: &str, path: &Path) -> String {
 /// Write every missing file back, stage those that are there with literal paths and commit them once with Shale's message; a file that cannot be written does not keep the others
 /// away. The first that could not be is the error (with how many are left), after the others are committed and named in the report. A crash after the writes leaves files that
 /// the next sync's `add -A` commits, except an ignored path: there the file in the place with exactly these bytes counts as written and is staged then (`write_back`).
-fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing: &[Missing], base: &str, report: &mut Report) -> Result<(), String> {
+fn bring_back(held: &crate::git::TreeGuard, (git, vault): (&Git, &Path), opts: &Options, ident: &[String], missing: &[Missing], base: &str, report: &mut Report) -> Result<(), String> {
     let mut ready: Vec<&Path> = vec![];
     let mut failed: Vec<(&Missing, Cant)> = vec![];
     for m in missing {
-        match write_back(git, vault, m) {
+        match write_back(held, git, vault, m) {
             Ok(()) => ready.push(&m.path),
             Err(mut cant) => {
                 // (a look right now: where something stands, no command that would overwrite it)
@@ -246,6 +247,10 @@ fn bring_back(git: &Git, vault: &Path, opts: &Options, ident: &[String], missing
         }
     }
     if !ready.is_empty() {
+        let specs: Vec<OsString> = ready.iter().map(|p| names::literal(p)).collect();
+        for chunk in specs.chunks(CHUNK) {
+            staged::keep(held, git, vault, &[chunk])?;
+        }
         for chunk in ready.chunks(CHUNK) {
             let mut a: Vec<OsString> = ["add", "--force", "--"].iter().map(OsString::from).collect();
             a.extend(chunk.iter().map(|p| names::literal(p)));
@@ -279,8 +284,8 @@ pub(super) fn before_push(git: &Git, vault: &Path, opts: &Options, ident: &[Stri
     if missing.is_empty() {
         return Ok(());
     }
-    let _tree = tree.hold();
-    bring_back(git, vault, opts, ident, &missing, base, report)?;
+    let held = tree.hold();
+    bring_back(&held, (git, vault), opts, ident, &missing, base, report)?;
     match left_over(git, vault, base)?.first() {
         Some(m) => Err(stuck(missing.len(), 1, m, &Cant::other("it is still missing after it was written", false), base)),
         None => Ok(()),

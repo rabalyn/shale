@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::fake_server::{HEAD_SHA, REPO};
-use crate::testkit::{config, item_params, list_params, rig, ACCOUNT};
+use crate::testkit::{config, item_params, list_params, rig, Rig, ACCOUNT};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeListFilter, ForgeStateFilter};
 
@@ -68,7 +68,7 @@ fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_da
     statuses.validate().unwrap();
     let names: Vec<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
     assert_eq!((names, statuses.state), (vec!["lab/build", "lab/lint", "check"], ForgeCiState::Pending), "a pending status keeps the commit pending");
-    let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
+    let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }).unwrap();
     repos.validate().unwrap();
     assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, None, true), "GitHub's list has no honest count of issues: it is asked for in the background (FRG-132)");
     let found = r.engine.search(&r.net, shale_source_protocol::ForgeSearchParams { account: ACCOUNT.into(), query: "hostile".into(), kind: None, page: 1 }).unwrap();
@@ -77,23 +77,42 @@ fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_da
     assert!(r.fake.requests().iter().any(|q| q.starts_with("GET /search/issues?q=hostile&per_page=30&page=1")));
 }
 
+// spec: FRG-291, FRG-292, EXT-419
 #[test]
-fn frg_100_the_repositories_the_person_follows_are_asked_for_one_by_one_and_one_that_is_gone_is_left_out() {
+fn frg_292_favourites_are_asked_by_name_and_one_that_is_gone_is_said_to_be_missing_while_the_others_answer() {
     let r = rig();
-    let mut followed = config(ACCOUNT);
-    followed.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
-    r.engine.set_account(followed);
-    let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
-    assert_eq!(repos.repos.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
-    assert_eq!(r.fake.requests(), ["GET /repos/labowner/forge-lab", "GET /repos/labowner/gone"]);
-    // new settings drop what the account had cached: its entries were of the old settings
-    assert!(r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
-    r.engine.set_account(config(ACCOUNT));
-    assert!(!r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
-    // the same settings again keep them
-    r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
-    r.engine.set_account(config(ACCOUNT));
-    assert!(r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
+    let mut chosen = config(ACCOUNT);
+    chosen.repos = vec![REPO.to_string()];
+    r.engine.set_account(chosen);
+    let listed = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!(listed.repos.len(), 1);
+    assert_eq!(r.fake.requests(), ["GET /user/repos?per_page=30&page=1&sort=full_name&direction=asc"], "the favourites do not limit the list: it is the forge's list of the account");
+    let named = shale_source_protocol::ForgeReposParams { names: vec!["labowner/gone".into(), REPO.into()], ..repos_page() };
+    let answer = r.engine.repos(&r.net, named.clone()).unwrap();
+    answer.validate().unwrap();
+    assert_eq!(answer.repos.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
+    assert_eq!(answer.missing.len(), 1);
+    assert_eq!(answer.missing[0].name, "labowner/gone");
+    assert!(!answer.missing[0].why.is_empty(), "why it is missing is said in words");
+    assert_eq!(answer.next_page, None);
+    assert_eq!(r.fake.requests()[1..], ["GET /repos/labowner/gone", "GET /repos/labowner/forge-lab"]);
+    // the named ask has its own cache entry, not the page's
+    assert!(r.engine.cached(&Req::Repos(named).key()) && Req::Repos(repos_page()).key() != Req::Repos(shale_source_protocol::ForgeReposParams { names: vec![REPO.into()], ..repos_page() }).key());
+}
+
+// spec: FRG-294
+#[test]
+fn frg_294_a_change_of_the_favourites_alone_keeps_what_is_cached_and_a_change_of_the_account_does_not() {
+    let r = rig();
+    r.engine.repos(&r.net, repos_page()).unwrap();
+    let key = Req::Repos(repos_page()).key();
+    let mut chosen = config(ACCOUNT);
+    chosen.repos = vec![REPO.to_string()];
+    r.engine.set_account(chosen.clone());
+    assert!(r.engine.cached(&key), "a favourite changes no answer");
+    chosen.poll_minutes += 1;
+    r.engine.set_account(chosen);
+    assert!(!r.engine.cached(&key), "new settings drop what the account had cached: its entries were of the old settings");
 }
 
 #[test]
@@ -145,18 +164,26 @@ fn frg_104_a_confirmed_write_drops_the_item_with_its_comments_and_the_list_of_it
 }
 
 fn repos_page() -> shale_source_protocol::ForgeReposParams {
-    shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }
+    shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }
 }
 
-// spec: FRG-132
+fn rig_with_favourite() -> Rig {
+    let r = rig();
+    let mut chosen = config(ACCOUNT);
+    chosen.repos = vec![REPO.to_string()];
+    r.engine.set_account(chosen);
+    r
+}
+
+// spec: FRG-132, FRG-293
 #[test]
 fn frg_132_github_counts_come_after_the_list_by_two_requests_and_the_issues_are_the_repos_count_less_the_pull_requests() {
-    let r = rig();
+    let r = rig_with_favourite();
     let first = r.engine.repos(&r.net, repos_page()).unwrap();
     assert_eq!((first.repos[0].open_issues, first.repos[0].open_pulls), (None, None), "the list is answered without waiting for the counts, and a count that is not there is not 0");
-    assert_eq!(r.fake.requests(), ["GET /user/repos?per_page=30&page=1&sort=updated"], "nothing is asked before the job runs");
-    assert_eq!(r.engine.exec().pending(), 1, "one job for the one repository the sidebar shows");
-    // what the host is looking at changes meanwhile: the counts are for the sidebar, not for a list, so the job stays
+    assert_eq!(r.fake.requests(), ["GET /user/repos?per_page=30&page=1&sort=full_name&direction=asc"], "nothing is asked before the job runs");
+    assert_eq!(r.engine.exec().pending(), 1, "one job for the one favourite");
+    // what the host is looking at changes meanwhile: the counts are for the favourites, not for a list, so the job stays
     r.engine.set_view(vec![format!("gh/{REPO}/issue/")]);
     assert_eq!(r.engine.exec().pending(), 1);
     assert_eq!(r.engine.exec().run_pending(), 1);
@@ -176,7 +203,7 @@ fn frg_132_github_counts_come_after_the_list_by_two_requests_and_the_issues_are_
 #[test]
 fn frg_132_a_repository_with_none_one_or_many_pull_requests_has_that_count_and_the_subtraction_never_goes_below_0() {
     for (open, issues) in [(0, 105), (1, 104), (137, 0)] {
-        let r = rig();
+        let r = rig_with_favourite();
         r.fake.server(|s| s.open_pulls = Some(open));
         r.engine.repos(&r.net, repos_page()).unwrap();
         r.engine.exec().run_pending();
@@ -187,35 +214,30 @@ fn frg_132_a_repository_with_none_one_or_many_pull_requests_has_that_count_and_t
     }
 }
 
-// spec: FRG-132
+// spec: FRG-293
 #[test]
-fn frg_132_only_the_followed_repositories_are_counted_and_a_count_that_fails_is_not_known_and_never_an_error_of_the_list() {
-    let r = rig();
-    let mut followed = config(ACCOUNT);
-    followed.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
-    r.engine.set_account(followed);
-    let list = r.engine.repos(&r.net, repos_page()).unwrap();
-    assert_eq!(list.repos.len(), 1);
-    assert_eq!(r.engine.exec().pending(), 1, "one job for the one followed repository the forge still has");
-    r.engine.exec().run_pending();
-    assert_eq!(r.fake.requests()[2..], ["GET /repos/labowner/forge-lab/pulls?state=open&per_page=1", "GET /repos/labowner/forge-lab"]);
-    // no repository is followed by name: the first 6 of the first page are what the sidebar shows, so only those are counted; their counts fail here (the pretend forge
-    // knows one repository only), and that leaves them unknown
+fn frg_293_only_favourites_are_counted_and_a_count_that_fails_is_not_known_and_never_an_error_of_the_list() {
+    // no favourite: nothing is counted, however many repositories the account lists
     let r = rig();
     let many: Vec<_> = (1..=8).map(|n| json!({"full_name": format!("labowner/r{n}"), "open_issues_count": 7})).collect();
     r.fake.server(|s| s.overrides.insert("/user/repos".into(), serde_json::Value::Array(many).to_string()));
     let list = r.engine.repos(&r.net, repos_page()).unwrap();
+    assert_eq!((list.repos.len(), r.engine.exec().pending()), (8, 0), "a repository that is only looked through has no count asked");
+    // two favourites among them (one spelled in another case): only those, whose counts fail here (the pretend forge knows one repository only)
+    let mut chosen = config(ACCOUNT);
+    chosen.repos = vec!["LabOwner/R7".to_string(), "labowner/r2".to_string()];
+    r.engine.set_account(chosen);
+    let list = r.engine.repos(&r.net, repos_page()).unwrap();
     list.validate().unwrap();
-    assert_eq!((list.repos.len(), r.engine.exec().pending()), (8, 6), "the picker's repositories are not counted");
-    assert_eq!(r.engine.exec().run_pending(), 6);
-    assert_eq!(r.fake.count(), 7, "the list and one request for each of the 6, which the forge answered 404");
+    assert_eq!(r.engine.exec().pending(), 2);
+    assert_eq!(r.engine.exec().run_pending(), 2);
     assert!(r.fake.notices().is_empty(), "unknown stays unknown: nothing changed for the host");
     let after = r.engine.repos(&r.net, repos_page()).unwrap();
     assert!(after.repos.iter().all(|x| (x.open_issues, x.open_pulls) == (None, None)), "{after:?}");
     assert_eq!(r.engine.exec().pending(), 0, "a failed count is not asked again at once");
     r.clock.advance(std::time::Duration::from_secs(16));
     r.engine.repos(&r.net, repos_page()).unwrap();
-    assert_eq!(r.engine.exec().pending(), 6, "after a while it is");
+    assert_eq!(r.engine.exec().pending(), 2, "after a while it is");
 }
 
 fn run_body(status: &str, conclusion: Option<&str>) -> String {

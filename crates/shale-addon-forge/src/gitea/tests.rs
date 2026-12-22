@@ -121,21 +121,37 @@ fn frg_160_the_open_issues_of_forgejo_and_gitea_are_the_same_plain_rows_with_the
 }
 
 #[test]
-fn frg_160_repositories_come_from_the_users_repositories_and_the_followed_ones_one_by_one() {
+fn frg_160_repositories_come_from_the_users_repositories_and_the_favourites_are_asked_by_name() {
     let b = bench(Flavour::Forgejo17);
-    let Fetch::Fresh { value, .. } = Gitea.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap() else { panic!("fresh") };
+    let Fetch::Fresh { value, .. } = Gitea.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }, None).unwrap() else { panic!("fresh") };
     value.validate().unwrap();
     assert_eq!(value.repos.len(), 1);
     let repo = &value.repos[0];
     assert_eq!((repo.full_name.as_str(), repo.default_branch.as_str(), repo.private, repo.open_issues, repo.open_pulls), (REPO, "main", true, Some(100), Some(5)));
     assert_eq!(repo.url, "https://forge.example/labowner/forge-lab");
-    assert_eq!(b.fake.requests(), ["GET /user/repos?limit=30&page=1"]);
-    // followed repositories: one request each, and one that is gone (a plain-text 404) is left out
-    let mut followed = bench(Flavour::Gitea127);
-    followed.account.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
-    let Fetch::Fresh { value, .. } = Gitea.repos(&followed.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap() else { panic!("fresh") };
+    assert_eq!(b.fake.requests(), ["GET /user/repos?limit=30&page=1&order_by=alphabetically"], "Forgejo sorts by owner and name");
+    // favourites do not limit the list; asked by name, one request each, and one that is gone (a plain-text 404) is said to be missing
+    let mut chosen = bench(Flavour::Gitea127);
+    chosen.account.repos = vec![REPO.to_string()];
+    let names = vec![REPO.to_string(), "labowner/gone".to_string()];
+    let Fetch::Fresh { value, .. } = Gitea.repos(&chosen.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names }, None).unwrap() else { panic!("fresh") };
+    value.validate().unwrap();
     assert_eq!(value.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
-    assert_eq!(followed.fake.requests(), [format!("GET /repos/{REPO}"), "GET /repos/labowner/gone".to_string()]);
+    assert_eq!(value.missing.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["labowner/gone"]);
+    assert_eq!(chosen.fake.requests(), [format!("GET /repos/{REPO}"), "GET /repos/labowner/gone".to_string()]);
+}
+
+// spec: FRG-291
+#[test]
+fn frg_291_a_forgejo_too_old_for_the_order_by_full_name_is_asked_by_name_and_gitea_takes_no_order() {
+    let old = bench(Flavour::Forgejo15);
+    old.fake.server(|s| s.old_repo_order = true);
+    let Fetch::Fresh { value, .. } = Gitea.repos(&old.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 2, names: Vec::new() }, None).unwrap() else { panic!("fresh") };
+    value.validate().unwrap();
+    assert_eq!(old.fake.requests(), ["GET /user/repos?limit=30&page=2&order_by=alphabetically", "GET /user/repos?limit=30&page=2&order_by=name"]);
+    let gitea = bench(Flavour::Gitea127);
+    Gitea.repos(&gitea.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() }, None).unwrap();
+    assert_eq!(gitea.fake.requests(), ["GET /user/repos?limit=30&page=1"]);
 }
 
 // spec: FRG-160, FRG-168
@@ -506,7 +522,7 @@ fn frg_008_a_full_read_session_of_every_forge_sends_only_get_and_no_login_and_th
         r.engine.set_account(account);
         let net = &r.net;
         let mut out = Vec::new();
-        out.push(format!("{:?}", r.engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1 })));
+        out.push(format!("{:?}", r.engine.repos(net, ForgeReposParams { account: ACCOUNT.into(), page: 1, names: Vec::new() })));
         for kind in [ForgeItemKind::Issue, ForgeItemKind::Pull, ForgeItemKind::Commit, ForgeItemKind::Run] {
             out.push(format!("{:?}", r.engine.list(net, params(kind, 1))));
         }
@@ -706,4 +722,15 @@ fn frg_141_any_of_two_labels_is_the_labels_parameter_and_all_of_two_is_the_same_
     p.filter.labels = vec!["bug".into()];
     b.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/issues?state=open&type=issues&sort=recentupdate&labels=bug&limit=30&page=1"), json!([row(7, &["bug"])]).to_string()));
     assert!(!b.list_with(&p).0.answer.approximate);
+}
+
+// spec: FRG-291, FRG-292
+#[test]
+fn frg_291_a_forge_that_cannot_be_reached_fails_the_list_and_the_favourites_alike() {
+    let b = bench(Flavour::Forgejo17);
+    b.fake.server(|s| s.unreachable = true);
+    for names in [Vec::new(), vec![REPO.to_string()]] {
+        let e = Gitea.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1, names }, None).map(|_| ()).expect_err("a failure");
+        assert!(e.to_string().contains("could not reach"), "{e}");
+    }
 }

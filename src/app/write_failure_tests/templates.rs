@@ -145,7 +145,7 @@ fn make_note_from_template() -> (World, Expect) {
 fn note_from_template(w: &mut World) {
     let t = Template::parse("mine/hello", "---\ntemplate:\n  name: Hello\n  kind: [new-note]\n---\nHello\n").unwrap();
     let made = Expanded { text: MADE.to_string(), cursor: MADE.len(), file_name: "From template".to_string() };
-    w.app.make_template_note(&t, Path::new(""), &made);
+    w.app.make_template_note(&t, Path::new(""), made);
 }
 
 // spec: DATA-035

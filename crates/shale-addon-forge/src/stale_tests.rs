@@ -166,8 +166,7 @@ fn frg_104_a_read_that_began_before_a_change_of_the_account_is_not_kept_after_it
     let r = seeded();
     let net: Arc<dyn Net> = hooked(&r, |e, _| {
         let mut changed = config(ACCOUNT);
-        changed.write = true;
-        changed.repos = vec!["labowner/other".into()];
+        changed.poll_minutes += 1;
         e.set_account(changed);
     });
     let answer = r.engine.list(&net, list_params(ForgeItemKind::Issue, 1)).unwrap();

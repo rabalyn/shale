@@ -392,10 +392,14 @@ mod chat_questions_tests;
 mod chat_tests;
 mod event_people;
 mod forge;
+// built for the tests until step 2 of #1568 calls it
+#[cfg(test)]
+mod forge_favourite;
 mod forge_palette;
 #[cfg(test)]
 mod forge_tests;
 mod idle;
+pub(crate) mod new_note_kept;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
 mod open_program_tests;
@@ -480,6 +484,8 @@ pub enum Modal {
         name: String,
         error: Option<String>,
     },
+    /// a new note that waits for the vault's files (SYNC-164)
+    NewNoteKept(Box<new_note_kept::KeptNote>),
     NewFolder {
         parent: PathBuf,
         name: String,
@@ -1843,6 +1849,10 @@ impl ShaleApp {
         for m in crate::device_local::take_notices() {
             self.toast(m);
         }
+        // a staged version that was kept before Shale replaced it (SYNC-153)
+        for k in crate::git::staged::take() {
+            self.toast(k.words());
+        }
         if let Some(vault) = &self.vault {
             match self.sweep_retry.due(Instant::now()) {
                 crate::device_local::Due::Now => self.start_sweep(&vault.root),
@@ -2616,12 +2626,17 @@ impl ShaleApp {
     /// Make the empty note `name` (empty: "Untitled", no `/` as a path, PAL-021) in `folder` through
     /// [`note_create::create`] (PAL-024), with the date prefix of CFG-043, and say so, without opening it.
     pub(crate) fn make_single_note(&mut self, folder: &Path, name: &str) -> Option<PathBuf> {
+        let tree = self.hold_for_new_note()?;
+        self.make_single_note_held(&tree, folder, name)
+    }
+
+    /// [`ShaleApp::make_single_note`] under `tree`.
+    pub(crate) fn make_single_note_held(&mut self, tree: &TreeGuard, folder: &Path, name: &str) -> Option<PathBuf> {
         let typed = name.trim().replace('/', "-");
         let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix_in(folder, if typed.is_empty() { "Untitled" } else { &typed })) };
-        let tree = self.hold_for_new_note()?;
-        let made = self.write_note(&tree, |root| note_create::create(&tree, root, folder, named.as_deref()));
+        let made = self.write_note(tree, |root| note_create::create(tree, root, folder, named.as_deref()));
         if let Ok(rel) = &made {
-            self.stamp_book_note(&tree, rel);
+            self.stamp_book_note(tree, rel);
         }
         self.say_made(made, if typed.is_empty() { "Untitled" } else { &typed })
     }

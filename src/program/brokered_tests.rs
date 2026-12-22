@@ -28,14 +28,78 @@ fn sec_067_a_broker_that_cannot_start_is_an_error_with_a_reason_and_leaves_nothi
     assert!(after <= before, "the endpoint folder of the failed start is removed: {before} then {after}");
 }
 
-// spec: SEC-067
-#[cfg(unix)]
+// spec: SEC-103
 #[test]
-fn sec_067_a_socket_path_curl_cannot_take_is_refused() {
-    assert!(is_plain(Path::new("/run/user/1000/shale-broker-1000/12-0/s.sock")));
-    for bad in ["relative/s.sock", "/tmp/with space/s.sock", "/tmp/a%20b/s.sock", "/tmp/a?b/s.sock", "/tmp/ü/s.sock"] {
-        assert!(!is_plain(Path::new(bad)), "{bad}");
+fn sec_103_a_folder_of_any_name_is_usable_and_a_path_that_is_none_is_refused() {
+    for good in ["/run/user/1000/shale-broker-1000/12-0/s.sock", "/home/Jane Doe/tmp ü/s.sock", "/tmp/a%20b?c#d/s.sock", "/tmp/o'Brien \"x\" $y/s.sock"] {
+        assert!(usable_text(good, false), "{good}");
     }
+    for bad in ["relative/s.sock", "", "/tmp/a\nb/s.sock", "/tmp/a\0b"] {
+        assert!(!usable_text(bad, false), "{bad:?}");
+    }
+    let tail = r"\AppData\Local\Temp\shale-broker-user\12-0\e1\broker.sock";
+    for name in ["someone", "RUNNER~1", "Jane Doe", "Jürgen", "o'Brien", "a&b%c", "x(1)#;=!,"] {
+        assert!(usable_text(&format!(r"C:\Users\{name}{tail}"), true), "{name}");
+    }
+    for bad in [r"relative\s.sock", r"\\server\share\s.sock", r"\\?\C:\a\s.sock", "C:/a/s.sock", r"C:\", r"C:\a?b\s.sock", "C:\\a\"b\\s.sock", r"C:\a:b\s.sock", "C:\\a\rb"] {
+        assert!(!usable_text(bad, true), "{bad:?}");
+    }
+}
+
+// spec: SEC-103
+#[test]
+fn sec_103_an_endpoint_outside_its_folder_is_refused_with_the_path_in_the_reason() {
+    let dir = std::env::temp_dir().join("Jane Doe ~1").join("run");
+    assert_eq!(refuse_endpoint(&dir.join("e0").join("broker.sock"), &dir), None);
+    for out in [std::env::temp_dir().join("broker.sock"), dir.clone(), dir.join("..").join("broker.sock"), dir.with_file_name("run2").join("broker.sock")] {
+        let why = refuse_endpoint(&out, &dir).unwrap_or_default();
+        assert!(why.contains("not inside its own folder") && why.contains(&out.display().to_string()), "{why}");
+    }
+}
+
+/// A folder name with what a URL, a shell and a profile folder of Windows may hold. Windows forbids `" : * ?` in names.
+const ODD_NAME: &str = if cfg!(windows) { "ü o'B %41&;~1#(x)" } else { "ü o'B %41&;~1#?:\"$" };
+
+/// Run `cmd`, a program told to use the proxy socket that `listener` holds, and give the first byte it sends: `None` when the program
+/// ended without ever connecting.
+fn first_byte_at(listener: &crate::broker::UnixListener, mut cmd: Command) -> Option<u8> {
+    listener.set_nonblocking(true).unwrap();
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    loop {
+        // the program waits for the answer to its greeting, so one that connected is still running
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_nonblocking(false).unwrap();
+            let mut first = [0u8; 1];
+            stream.read_exact(&mut first).unwrap();
+            drop(stream);
+            child.wait().unwrap();
+            return Some(first[0]);
+        }
+        if child.try_wait().unwrap().is_some() {
+            return listener.accept().ok().map(|_| 0);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+// spec: SEC-103, SEC-071
+#[test]
+fn sec_103_curl_and_git_reach_a_socket_in_a_folder_of_any_name() {
+    let root = test_dir::TestDir::for_sockets("brk-odd");
+    let folder = root.join(ODD_NAME);
+    std::fs::create_dir(&folder).unwrap();
+    let socket = folder.join("s.sock");
+    assert!(is_usable(&socket), "{}", socket.display());
+    let listener = crate::broker::UnixListener::bind(&socket).unwrap_or_else(|e| panic!("no socket at {}: {e}", socket.display()));
+
+    let mut curl = Command::new("curl");
+    curl.arg("-q").args(crate::sandbox::curl::proxy_args(&socket)).arg("http://example.invalid/");
+    assert_eq!(first_byte_at(&listener, curl), Some(5), "curl speaks SOCKS5 to {}", socket.display());
+
+    let mut git = Command::new("git");
+    crate::sandbox::policies::git::through_broker(&mut git, &socket);
+    git.args(["ls-remote", "https://example.invalid/x.git"]).current_dir(&*root).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", root.join("no-config")).env("GIT_TERMINAL_PROMPT", "0");
+    assert_eq!(first_byte_at(&listener, git), Some(5), "git speaks SOCKS5 to {}", socket.display());
 }
 
 // spec: SEC-067
@@ -63,16 +127,6 @@ fn sec_067_the_last_place_for_the_endpoint_is_the_short_tmp_whatever_the_temp_fo
     let bases = bases();
     assert_eq!(bases.last().map(PathBuf::as_path), Some(Path::new("/tmp")));
     assert!(bases.contains(&crate::userdirs::temp_dir()));
-}
-
-// spec: SEC-067
-#[cfg(windows)]
-#[test]
-fn sec_067_a_windows_socket_path_curl_and_git_cannot_take_is_refused() {
-    assert!(is_plain(Path::new(r"C:\Users\someone\AppData\Local\Temp\shale-broker-x\12-0\e1-ff\broker.sock")));
-    for bad in [r"relative\s.sock", r"C:\with space\s.sock", r"C:\a%20b\s.sock", r"C:\a?b\s.sock", r"C:\ü\s.sock", r"\\server\share\s.sock", "C:/a/s.sock", r"C:\"] {
-        assert!(!is_plain(Path::new(bad)), "{bad}");
-    }
 }
 
 // spec: SEC-067

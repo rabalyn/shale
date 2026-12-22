@@ -346,6 +346,12 @@ pub fn store_dir(vault: &Path) -> Result<PathBuf, String> {
     Ok(queue_dir(&id))
 }
 
+/// [`store_dir`] for the window's thread: it does not wait for the lock (PERF-027).
+pub fn try_store_dir(vault: &Path) -> Result<PathBuf, String> {
+    let id = super::history::try_ensure_vault_id(vault)?;
+    Ok(queue_dir(&id))
+}
+
 /// [`store_dir`] for a caller that holds the vault's lock.
 pub fn store_dir_held(tree: &crate::git::TreeGuard, vault: &Path) -> Result<PathBuf, String> {
     let id = super::history::ensure_vault_id_held(tree, vault)?;
@@ -477,7 +483,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 }
 
 /// Run a command with extra environment and a text on its standard input.
-fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
+pub(super) fn exec(mut cmd: super::GitCommand, env: &[(&str, String)], input: Option<Vec<u8>>) -> Result<Out, String> {
     #[cfg(test)]
     super::history::GIT_RUNS.with(|c| c.set(c.get() + 1));
     for (k, v) in env {
@@ -1559,8 +1565,10 @@ pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
     }
-    let _tree = tree.hold();
+    let held = tree.hold();
     let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()], None)?;
+    // (and what only the staging area holds as a commit, SYNC-153)
+    super::staged::keep(&held, &repo.git, &repo.vault, &[])?;
     let reset = repo.run(&os(&["reset", "--hard", "--quiet", &note.orig]))?;
     if !reset.ok {
         return Err(format!("a rebase of the sync was cut off and git could not reset the files: {}; your texts are kept as copies", reset.stderr));

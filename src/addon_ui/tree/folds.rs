@@ -4,7 +4,7 @@
 //! may still be loading, an account may be away); choices go only when the list is full and a new choice needs room. The size is bounded and
 //! a damaged file loses entries, not the state.
 
-use super::model::{Branch, Tree};
+use super::model::{Foldable, Shape};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most choices that are kept.
@@ -41,26 +41,26 @@ impl Folds {
         self.chosen.iter().map(|(k, o)| format!("{}{k}", if *o { '+' } else { '-' })).collect()
     }
 
-    pub fn is_open(&self, b: &Branch) -> bool {
-        self.chosen.get(&b.key).copied().unwrap_or(b.default_open)
+    pub fn is_open<B: Foldable>(&self, b: &B) -> bool {
+        self.chosen.get(b.key()).copied().unwrap_or(b.default_open())
     }
 
     /// Records the person's choice for `b`; whether the state changed. When the list is full, the choices of branches that `tree` does not
     /// have go first; if there is still no room the choice is not kept.
-    pub fn set(&mut self, b: &Branch, open: bool, tree: &Tree) -> bool {
-        if self.chosen.get(&b.key) == Some(&open) {
+    pub fn set<T: Shape>(&mut self, b: &T::Branch, open: bool, tree: &T) -> bool {
+        if self.chosen.get(b.key()) == Some(&open) {
             return false;
         }
-        if !self.chosen.contains_key(&b.key) {
+        if !self.chosen.contains_key(b.key()) {
             if self.chosen.len() >= MAX_FOLDS {
-                let there: BTreeSet<&String> = tree.branches.iter().map(|b| &b.key).collect();
-                self.chosen.retain(|k, _| there.contains(k));
+                let there: BTreeSet<&str> = tree.branches().iter().map(Foldable::key).collect();
+                self.chosen.retain(|k, _| there.contains(k.as_str()));
             }
-            if self.chosen.len() >= MAX_FOLDS || b.key.chars().count() > MAX_KEY {
+            if self.chosen.len() >= MAX_FOLDS || b.key().chars().count() > MAX_KEY {
                 return false;
             }
         }
-        self.chosen.insert(b.key.clone(), open);
+        self.chosen.insert(b.key().to_string(), open);
         true
     }
 
@@ -73,7 +73,7 @@ impl Folds {
 mod tests {
     use super::*;
     use crate::addon_ui::tree::item::StateType;
-    use crate::addon_ui::tree::model::{build, tests::item};
+    use crate::addon_ui::tree::model::{build, tests::item, Branch, Tree};
 
     fn tree() -> Tree {
         build(&[item("A", &["G"], Some((2026, 11, 5)), StateType::Open, "a"), item("A", &["G"], Some((2025, 5, 5)), StateType::Open, "b")])

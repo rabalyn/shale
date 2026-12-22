@@ -325,7 +325,7 @@ impl ShaleApp {
         }
         let made = flow.expand();
         match flow.target {
-            Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, &made),
+            Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, made),
             Target::Insert { note, replace } => self.insert_expanded(&flow.template.name, &note, replace, made),
             Target::Capture { .. } => {}
         }
@@ -333,15 +333,10 @@ impl ShaleApp {
 
     /// The note of a template (TPL-008): in the folder it was chosen in, else the template's own `folder`, else the top of the vault;
     /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
-    pub(in crate::app) fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
+    pub(crate) fn make_template_note(&mut self, t: &Template, folder: &Path, made: tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
         // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
-        let Some(rel) = self.create_note_as(&folder, &made.file_name, false, Some(&made.text), !t.own_filename) else { return };
-        // counted from the end: the note as written may differ from the text before the cursor (the stamps of VAULT-045)
-        let after = made.text[made.cursor..].chars().count();
-        if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
-            tab.editor.pending_cursor = Some(doc.text.chars().count().saturating_sub(after));
-        }
+        self.make_or_keep_note(&folder, super::new_note_kept::KeptWhat::Template { own_filename: t.own_filename, made });
     }
 
     /// ✎: open the template for editing; a shipped one is copied into the vault first (TPL-022).

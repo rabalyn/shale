@@ -65,14 +65,21 @@ pub struct Endpoint {
     accept: Option<JoinHandle<()>>,
 }
 
-/// The longest name [`unique_name`] gives: `e`, a counter and the nanoseconds, in hex (#1248: the socket path must stay short).
-const MAX_NAME_BYTES: usize = 1 + 16 + 1 + 8;
+/// The longest name [`unique_name`] gives (#1248: the socket path must stay short): `e`, a counter and the nanoseconds, in hex. On
+/// Windows `e` and a counter of at most four digits: a socket path there starts below the person's profile folder, and a longer name
+/// left no room for a user name of more than ten characters (SEC-103).
+const MAX_NAME_BYTES: usize = if cfg!(windows) { 1 + 4 } else { 1 + 16 + 1 + 8 };
 
 /// A name for the endpoint's folder, new in the run's own folder (which is fresh for each run, so no process id is needed).
 fn unique_name() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    if cfg!(windows) {
+        // the broker process makes one endpoint, in a folder that is new for its run
+        return format!("e{:x}", n & 0xffff);
+    }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    format!("e{:x}-{nanos:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+    format!("e{n:x}-{nanos:x}")
 }
 
 /// The longest path the run's folder may have, so that the socket path (the folder, the endpoint's folder and

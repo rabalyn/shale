@@ -196,6 +196,8 @@ const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", 
 /// `(file, function, reason)`: functions that write without showing the lock. The reason says why
 /// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
 const UNLOCKED: &[(&str, &str, &str)] = &[
+    ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
+    ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
     ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/addons/layout_note/files.rs", "put_picked", "only reached from functions that hold the guard: `files::place`"),
     ("src/addons/migrate.rs", "remove_empty_folders", "only reached from functions that hold the guard: `migrate::run`"),
@@ -289,7 +291,6 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/taken_in.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/conflict_file.rs", "create_again", "only reached from functions that hold the guard: the cycle of the sync"),
     ("src/gitsync/conflict_file.rs", "keep_copy", "only reached from functions that hold the guard: the cycle of the sync"),
-    ("src/gitsync/foreign.rs", "write_back", "only reached from functions that hold the guard: the cycle of the sync"),
     ("src/gitsync/interrupted.rs", "begin", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/gitsync/movein.rs", "copy_check_and_place", "only reached from functions that hold the guard: `move_in`"),
@@ -338,11 +339,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/vault.rs", "settle_taken", "only reached from functions that hold the guard: `settle_hidden`"),
     ("src/vault.rs", "settle_trash_copy", "only reached from functions that hold the guard: `Vault::trash`"),
     ("src/vault_state.rs", "keep_copy", "the copy of the vault settings is made by their save, which holds the guard; other callers keep copies of Shale's own files"),
-    (
-        "src/vault_state.rs",
-        "load_with",
-        "renames a damaged settings or state file aside when it is read: it never writes over a file (`rename_noreplace`), and the readers cannot all wait for the lock (a choice the owner has to confirm, #1367)",
-    ),
+    ("src/vault_state.rs", "set_aside_outside", "only for a file outside every `.shale` folder: settings and lists of the computer"),
     ("src/vault_state.rs", "rescue_settings", "the target is in no vault: Shale's data folder (the rescue folder)"),
     ("src/vault_state.rs", "save_as", "writes Shale's own files; a vault's settings are written by their save with the guard, or by `examples::create` under the lock"),
     ("src/vault_state.rs", "set_aside_rescue", "the target is in no vault: Shale's data folder (the rescue folder)"),

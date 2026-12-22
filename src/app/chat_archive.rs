@@ -89,7 +89,7 @@ impl NoteIo for AppIo<'_> {
     fn purge_store(&self) -> io::Result<PathBuf> {
         match self.tree {
             Some(tree) => crate::git::purge::store_dir_held(tree, &self.vault.root),
-            None => crate::git::purge::store_dir(&self.vault.root),
+            None => crate::git::purge::try_store_dir(&self.vault.root),
         }
         .map_err(io::Error::other)
     }

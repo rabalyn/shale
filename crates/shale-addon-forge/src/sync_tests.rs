@@ -78,7 +78,7 @@ fn frg_201_a_first_run_reads_the_followed_repository_whole_and_sends_it_once_wit
     assert_eq!(cursor, RepoCursor { since_ms: newest_ms() - OVERLAP_MS, full_ms: START_MS, commits_ms: START_MS });
 }
 
-// spec: FRG-201
+// spec: FRG-201, FRG-293
 #[test]
 fn frg_201_without_a_list_of_repositories_nothing_is_indexed_and_no_request_is_made() {
     let rig = rig();
@@ -141,7 +141,7 @@ fn frg_201_a_lost_damaged_or_newer_token_is_a_full_run_so_cursor_and_data_cannot
     }
 }
 
-// spec: FRG-201
+// spec: FRG-201, FRG-293
 #[test]
 fn frg_201_a_repository_that_is_taken_out_of_the_list_is_dropped_with_a_reset_and_no_upserts() {
     let rig = rig();

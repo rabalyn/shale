@@ -10,7 +10,7 @@ use super::foreign;
 use super::interrupted;
 use super::own_merge;
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, names, purge, rev, same_name, taken_in, Git, Options, TreeLock, REMOTE};
+use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, names, purge, rev, same_name, staged, taken_in, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -208,7 +208,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         same_name::refuse_result(git, vault, local.as_deref(), remote_tip.as_deref())?;
         if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
-                commit_clashes(git, vault, opts, &ident, &held, local.as_deref(), &theirs)?;
+                commit_clashes(git, vault, opts, tree, &ident, &held, Heads { local: local.as_deref(), theirs: &theirs })?;
                 let local = rev(git, vault, "HEAD")?;
                 tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
                 // another machine may have set LFS up (SYNC-019)
@@ -287,7 +287,13 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     }
     // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
     let pair_names = same_name::head_pair_names(git, vault)?;
-    same_name::unstage(git, vault, &pair_names)?;
+    // SYNC-153: before anything replaces what is staged
+    {
+        // held over the look, the keep and the reset of the index, not over the add (SYNC-146)
+        let tree = tree.hold();
+        staged::keep(&tree, git, vault, &[])?;
+        same_name::unstage(git, vault, &pair_names)?;
+    }
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
@@ -325,7 +331,8 @@ fn note_left(vault: &Path, adopted: &purge::Adopted) -> String {
 
 /// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
 /// and the file must not be lost or turned into a conflict copy later. Nothing else of the holding window ends.
-fn commit_clashes(git: &Git, vault: &Path, opts: &Options, ident: &[String], held: &[PathBuf], local: Option<&str>, theirs: &str) -> Result<(), String> {
+fn commit_clashes(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident: &[String], held: &[PathBuf], heads: Heads) -> Result<(), String> {
+    let Heads { local, theirs } = heads;
     if held.is_empty() {
         return Ok(());
     }
@@ -340,10 +347,15 @@ fn commit_clashes(git: &Git, vault: &Path, opts: &Options, ident: &[String], hel
     if clash.is_empty() {
         return Ok(());
     }
+    let specs: Vec<OsString> = clash.iter().map(|p| names::literal(p)).collect();
+    // held over the keep and the add that replaces what is staged
+    let held_tree = tree.hold();
+    staged::keep(&held_tree, git, vault, &[&specs])?;
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().map(OsString::from).collect();
-    add.extend(clash.iter().map(|p| names::literal(p)));
+    add.extend(specs);
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
+    drop(held_tree);
     let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())

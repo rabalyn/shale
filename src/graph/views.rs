@@ -784,12 +784,12 @@ impl Graphs {
         problems
     }
 
-    /// The lock on the vault's files, which the writes of the views hold (SYNC-146).
     /// The lock the writes of the views take: the window's, else the one of the store's vault.
     fn lock(&self) -> Option<crate::git::TreeLock> {
         self.tree.clone().or_else(|| self.store.as_ref().map(|s| crate::git::TreeLock::for_vault(&s.root)))
     }
 
+    /// The lock on the vault's files, which the writes of the views hold (SYNC-146).
     pub fn set_tree(&mut self, tree: crate::git::TreeLock) {
         self.tree = Some(tree);
     }

@@ -146,3 +146,17 @@ fn sync_162_the_state_files_are_not_moved_without_the_guard_and_are_read_in_the_
     assert!(!state.exists(), "moved");
     assert!(base.join(id).join(crate::vault_state::STATE_FILE).is_file());
 }
+
+// spec: SYNC-164
+#[test]
+fn sync_164_the_name_typed_for_a_new_note_in_the_palette_is_kept_while_the_files_are_busy() {
+    let (mut app, d) = window("palette-note", &[]);
+    let mut flow = crate::palette::Flow::new("shale", "note.new", Default::default());
+    flow.answers = vec![crate::palette::Answer::Text("Ideas".into()), crate::palette::Answer::Folder(Default::default())];
+    let lock = held(&app);
+    app.run_shale_command(&flow);
+    assert!(!d.join("Ideas.md").exists(), "nothing was made");
+    let Some(super::Modal::NewNoteKept(note)) = &app.modal else { panic!("the name is not kept") };
+    assert_eq!(note.texts(), ("Ideas", ""));
+    drop(lock);
+}

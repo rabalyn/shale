@@ -22,28 +22,52 @@ const MAX_COMMENTS: usize = 2000;
 const MAX_POSTED: usize = 20;
 /// The most repositories of an account the window keeps.
 const MAX_REPOS: usize = 2000;
-/// The most followed repositories of an account that the sidebar shows when the settings name none.
-const FOLLOWED_FALLBACK: usize = 6;
+/// What a favourite that was asked by name is (FRG-292).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Favourite {
+    Found(Repo),
+    /// Gone, renamed or not readable: the words why.
+    Missing(String),
+}
 
 /// What the window holds of one account.
 #[derive(Clone, Debug)]
 pub struct AccountRt {
     pub entry: AccountEntry,
+    /// The repositories of the pages read so far, in the forge's order (FRG-291).
     pub repos: Vec<Repo>,
+    /// The pages of `repos` that arrived; 0: the account's list was not read.
+    pub pages: u32,
+    pub next_page: Option<u32>,
+    /// What was answered of the favourites, by the name in small letters (FRG-292).
+    pub answered: HashMap<String, Favourite>,
 }
 
 impl AccountRt {
-    /// The repositories the sidebar shows under the account: the ones the settings follow, or the first ones the account has.
-    pub fn followed(&self) -> Vec<String> {
-        if self.entry.repos.is_empty() {
-            self.repos.iter().take(FOLLOWED_FALLBACK).map(|r| r.full_name.clone()).collect()
-        } else {
-            self.entry.repos.clone()
-        }
+    pub fn new(entry: AccountEntry) -> AccountRt {
+        AccountRt { entry, repos: Vec::new(), pages: 0, next_page: None, answered: HashMap::new() }
     }
 
+    /// The repositories the sidebar shows under the account: its favourites (FRG-290), in the settings' order.
+    pub fn followed(&self) -> Vec<String> {
+        self.entry.repos.clone()
+    }
+
+    pub fn is_favourite(&self, name: &str) -> bool {
+        self.entry.repos.iter().any(|r| r.eq_ignore_ascii_case(name))
+    }
+
+    /// What was answered of the favourite `name`.
+    pub fn favourite(&self, name: &str) -> Option<&Favourite> {
+        self.answered.get(&name.to_ascii_lowercase())
+    }
+
+    /// The repository `name`, from the favourites' answers or from the pages read.
     pub fn repo(&self, name: &str) -> Option<&Repo> {
-        self.repos.iter().find(|r| r.full_name == name)
+        match self.favourite(name) {
+            Some(Favourite::Found(r)) => Some(r),
+            _ => self.repos.iter().find(|r| r.full_name == name),
+        }
     }
 }
 
@@ -168,9 +192,14 @@ pub struct ForgeState {
     /// The keys drawn in this frame; the next [`ForgeState::tick`] tells the source when they differ from the ones it knows.
     visible: Vec<String>,
     last_view: Vec<String>,
-    /// The accounts whose repositories the source said changed while a request for them was in flight: that answer may be older than the change, so they are asked
+    /// The requests of repositories that the source said changed while they were in flight: that answer may be older than the change, so they are asked
     /// once more when it comes (or fails), not once for every notice.
     repos_dirty: HashSet<String>,
+    /// Counts the changes of what the tree is made of (FRG-295); built for the tests with the tree until step 2 of #1568.
+    #[cfg(test)]
+    pub(super) tree_revision: u64,
+    #[cfg(test)]
+    pub(super) tree: super::tree::Cache,
     /// The repositories the palette command that is running offered, as `(account id, repository, the words of the line)`: the answer is an index into this, so a list that
     /// changes while the box is open cannot make it name another repository.
     pub offered: Vec<(String, String, String)>,
@@ -255,6 +284,10 @@ impl ForgeState {
             visible: Vec::new(),
             last_view: Vec::new(),
             repos_dirty: HashSet::new(),
+            #[cfg(test)]
+            tree_revision: 0,
+            #[cfg(test)]
+            tree: Default::default(),
             offered: Vec::new(),
             demo: false,
             accounts_seen: false,
@@ -391,6 +424,9 @@ impl ForgeState {
 
     /// Makes the accounts match the settings: a new entry is added, a removed one is dropped with everything held of it (FRG-010), and the order is the settings'.
     pub fn sync_accounts(&mut self, entries: &[AccountEntry]) {
+        if !self.accounts.iter().map(|a| &a.entry).eq(entries.iter()) {
+            self.tree_changed();
+        }
         let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
         for id in &gone {
             self.lists.retain(|k, _| k.r.account != *id);
@@ -405,14 +441,28 @@ impl ForgeState {
         self.accounts.retain(|a| !gone.contains(&a.entry.id));
         for e in entries {
             match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
-                Some(a) => a.entry = e.clone(),
-                None => self.accounts.push(AccountRt { entry: e.clone(), repos: Vec::new() }),
+                Some(a) => {
+                    a.entry = e.clone();
+                    a.answered.retain(|name, _| e.repos.iter().any(|r| r.eq_ignore_ascii_case(name)));
+                }
+                None => self.accounts.push(AccountRt::new(e.clone())),
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
     }
 
+    /// What the tree is made of changed.
+    fn tree_changed(&mut self) {
+        #[cfg(test)]
+        {
+            self.tree_revision += 1;
+        }
+    }
+
     fn send(&mut self, cmd: ForgeCommand) {
+        if matches!(cmd, ForgeCommand::Repos { .. } | ForgeCommand::Favourites { .. }) {
+            self.tree_changed();
+        }
         if let Some(s) = self.source.as_mut() {
             s.command(cmd);
         }
@@ -426,10 +476,18 @@ impl ForgeState {
         }
     }
 
-    /// The repositories of an account, once (the sidebar shows them).
+    /// The favourites of an account and the first page of its list, each once (the sidebar and the palette show them).
     pub fn want_repos(&mut self, account: &str) {
-        if self.account(account).is_some_and(|a| a.repos.is_empty()) {
+        self.want_favourites(account);
+        if self.account(account).is_some_and(|a| a.pages == 0) {
             self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
+        }
+    }
+
+    /// The favourites of an account that were not answered yet, asked by name: no page of the list is needed (FRG-292).
+    pub fn want_favourites(&mut self, account: &str) {
+        for cmd in self.account(account).map(|a| favourite_requests(a, false)).unwrap_or_default() {
+            self.ask(cmd);
         }
     }
 
@@ -681,18 +739,8 @@ impl ForgeState {
         let now = crate::scheduler::now();
         match update {
             ForgeUpdate::Running(on) => self.running = on,
-            ForgeUpdate::Repos { account, mut repos } => {
-                self.asked.remove(&req_id(&ForgeCommand::Repos { account: account.clone(), page: 1 }));
-                self.ask_again_if_changed(&account);
-                for r in &mut repos {
-                    r.full_name = text::line(&r.full_name);
-                    r.description = text::line(&r.description);
-                }
-                if let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == account) {
-                    repos.truncate(MAX_REPOS);
-                    a.repos = repos;
-                }
-            }
+            ForgeUpdate::Repos { account, page, repos, next_page } => self.repos_arrived(account, page, repos, next_page),
+            ForgeUpdate::Favourites { account, names, repos, missing } => self.favourites_arrived(account, names, repos, missing),
             ForgeUpdate::Branches { account, repo, page, branches, next_page } => self.branches_arrived(account, repo, page, branches, next_page),
             ForgeUpdate::List { key, mut items, next_page, total, approximate, stale, fetched } => {
                 let id = req_id(&ForgeCommand::List(key.clone()));
@@ -858,12 +906,20 @@ impl ForgeState {
     /// key `<account>//repos` is the account's list of repositories, whose counts the source asks the forge for after it answered (#1417): the sidebar asks for it again.
     fn changed(&mut self, account: &str, keys: &[String]) {
         if keys.contains(&format!("{account}//repos")) {
-            let cmd = ForgeCommand::Repos { account: account.into(), page: 1 };
-            if self.asked.contains(&req_id(&cmd)) {
-                self.repos_dirty.insert(account.to_string());
-            } else {
-                self.failed.remove(&req_id(&cmd));
-                self.ask(cmd);
+            // the favourites and, when the list was read, its first page; what is on its way is asked once more when it arrives
+            let mut cmds = self.account(account).map(|a| favourite_requests(a, true)).unwrap_or_default();
+            let first = ForgeCommand::Repos { account: account.into(), page: 1 };
+            if self.account(account).is_some_and(|a| a.pages > 0) || self.asked.contains(&req_id(&first)) {
+                cmds.push(first);
+            }
+            for cmd in cmds {
+                let id = req_id(&cmd);
+                if self.asked.contains(&id) {
+                    self.repos_dirty.insert(id);
+                } else {
+                    self.failed.remove(&id);
+                    self.ask(cmd);
+                }
             }
         }
         let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
@@ -895,8 +951,12 @@ impl ForgeState {
     }
 
     fn fail(&mut self, what: Failed, why: String, too_big: bool) {
+        if matches!(what, Failed::Repos { .. } | Failed::Favourites { .. }) {
+            self.tree_changed();
+        }
         let cmd = match what {
-            Failed::Repos(account) => ForgeCommand::Repos { account, page: 1 },
+            Failed::Repos { account, page } => ForgeCommand::Repos { account, page },
+            Failed::Favourites { account, names } => ForgeCommand::Favourites { account, names },
             Failed::Branches { account, repo, page } => ForgeCommand::Branches { account, repo, page },
             Failed::List(key) => ForgeCommand::List(key),
             Failed::Item(key) => ForgeCommand::Item(key),
@@ -933,20 +993,86 @@ impl ForgeState {
         } else {
             self.too_big.remove(&id);
         }
-        if let ForgeCommand::Repos { account, .. } = &cmd {
-            if self.repos_dirty.contains(account) {
-                self.failed.remove(&id);
-                self.ask_again_if_changed(account);
-            }
+        if matches!(cmd, ForgeCommand::Repos { .. } | ForgeCommand::Favourites { .. }) && self.repos_dirty.contains(&id) {
+            self.failed.remove(&id);
+            self.ask_again_if_changed(cmd);
         }
     }
 
-    /// The answer (or failure) of the repositories of `account` came after the source had said they changed: asks exactly once more.
-    fn ask_again_if_changed(&mut self, account: &str) {
-        if self.repos_dirty.remove(account) {
-            self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
+    /// The answer (or failure) of a request of repositories came after the source had said they changed: asks exactly once more.
+    fn ask_again_if_changed(&mut self, cmd: ForgeCommand) {
+        if self.repos_dirty.remove(&req_id(&cmd)) {
+            self.asked.remove(&req_id(&cmd));
+            self.ask(cmd);
         }
     }
+
+    /// A page of the account's list arrived (FRG-291). A first page that is the start of what is held brings the newer counts and keeps the later pages.
+    fn repos_arrived(&mut self, account: String, page: u32, mut repos: Vec<Repo>, next_page: Option<u32>) {
+        let cmd = ForgeCommand::Repos { account: account.clone(), page };
+        self.asked.remove(&req_id(&cmd));
+        self.tree_changed();
+        repos.iter_mut().for_each(clean_repo);
+        if let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == account) {
+            let next_page = next_page.filter(|n| *n > page);
+            if page <= 1 {
+                if a.pages > 1 && a.repos.len() >= repos.len() && repos.iter().zip(&a.repos).all(|(new, old)| new.full_name == old.full_name) {
+                    a.repos.iter_mut().zip(repos).for_each(|(old, new)| *old = new);
+                } else {
+                    a.repos = repos;
+                    a.pages = 1;
+                    a.next_page = next_page;
+                }
+            } else if a.next_page == Some(page) {
+                let held: HashSet<String> = a.repos.iter().map(|r| r.full_name.clone()).collect();
+                a.repos.extend(repos.into_iter().filter(|r| !held.contains(&r.full_name)));
+                a.pages = page;
+                a.next_page = next_page;
+            }
+            a.repos.truncate(MAX_REPOS);
+            if a.repos.len() >= MAX_REPOS {
+                a.next_page = None;
+            }
+        }
+        self.ask_again_if_changed(cmd);
+    }
+
+    /// Favourites that were asked by name arrived (FRG-292): a name that is neither there nor said to be missing is one an older add-on did not answer.
+    fn favourites_arrived(&mut self, account: String, names: Vec<String>, repos: Vec<Repo>, missing: Vec<(String, String)>) {
+        let cmd = ForgeCommand::Favourites { account: account.clone(), names: names.clone() };
+        self.asked.remove(&req_id(&cmd));
+        self.tree_changed();
+        if let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == account) {
+            for name in names {
+                let found = repos.iter().find(|r| r.full_name.eq_ignore_ascii_case(&name)).cloned();
+                let answer = match found {
+                    Some(mut r) => {
+                        clean_repo(&mut r);
+                        Favourite::Found(r)
+                    }
+                    None => Favourite::Missing(match missing.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                        Some((_, why)) => text::line(why),
+                        None => crate::i18n::tr("forge-favourite-not-listed"),
+                    }),
+                };
+                if a.is_favourite(&name) {
+                    a.answered.insert(name.to_ascii_lowercase(), answer);
+                }
+            }
+        }
+        self.ask_again_if_changed(cmd);
+    }
+}
+
+fn clean_repo(r: &mut Repo) {
+    r.full_name = text::line(&r.full_name);
+    r.description = text::line(&r.description);
+}
+
+/// The requests for the favourites of `a` by name, a whole chunk for each: `all` of them, or those that were not answered.
+fn favourite_requests(a: &AccountRt, all: bool) -> Vec<ForgeCommand> {
+    let names: Vec<String> = a.entry.repos.iter().filter(|n| shale_source_protocol::check_forge_repo("name", n).is_ok() && (all || a.favourite(n).is_none())).cloned().collect();
+    names.chunks(shale_source_protocol::MAX_FORGE_NAMED).map(|c| ForgeCommand::Favourites { account: a.entry.id.clone(), names: c.to_vec() }).collect()
 }
 
 /// Puts what the forge returned for a write into the detail it is about: the new comment at the end of the timeline, the item as it is now, the reactions.

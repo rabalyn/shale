@@ -86,7 +86,7 @@ fn frg_132_a_count_that_is_not_known_is_not_drawn_and_a_zero_is() {
     let (mut h, _log) = H::silent();
     let numbers = |h: &H| h.text.iter().filter(|t| t.parse::<u32>().is_ok()).cloned().collect::<Vec<String>>();
     for (issues, pulls, drawn) in [(None, None, vec![]), (Some(0), None, vec!["0"]), (None, Some(7), vec!["7"]), (Some(35), Some(0), vec!["35", "0"])] {
-        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(issues, pulls)] });
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { page: 1, next_page: None, account: FORGEJO.into(), repos: vec![repo_with(issues, pulls)] });
         h.pane_frame(vec![]);
         h.pane_frame(vec![]);
         assert_eq!(numbers(&h), drawn, "{issues:?} and {pulls:?} open: {:?}", h.text);
@@ -100,7 +100,7 @@ fn frg_132_when_the_source_says_the_repositories_changed_the_sidebar_asks_for_th
     let asked = |account: &str| log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Repos { account: a, .. } if a == account)).count();
     h.pane_frame(vec![]);
     assert_eq!((asked(FORGEJO), asked(GITHUB)), (1, 1), "each account's repositories are asked for once");
-    h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
+    h.extra.lock().unwrap().push(ForgeUpdate::Repos { page: 1, next_page: None, account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
     h.pane_frame(vec![]);
     h.pane_frame(vec![]);
     assert_eq!(asked(FORGEJO), 1, "answered, so not asked again by itself");
@@ -123,7 +123,7 @@ fn frg_132_a_change_that_comes_while_the_repositories_are_on_their_way_asks_once
         let (mut h, log) = H::silent();
         let asked = || log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::Repos { account, .. } if account == FORGEJO)).count();
         h.pane_frame(vec![]);
-        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { page: 1, next_page: None, account: FORGEJO.into(), repos: vec![repo_with(Some(3), None)] });
         h.pane_frame(vec![]);
         h.pane_frame(vec![]);
         assert_eq!(asked(), 1);
@@ -139,11 +139,11 @@ fn frg_132_a_change_that_comes_while_the_repositories_are_on_their_way_asks_once
             assert_eq!(asked(), 2, "a request is on its way: no second one for the second notice");
         }
         // the answer arrives; it may be older than the second notice, so exactly one more request follows in that case
-        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(4))] });
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { page: 1, next_page: None, account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(4))] });
         h.pane_frame(vec![]);
         h.pane_frame(vec![]);
         assert_eq!(asked(), if second_notice { 3 } else { 2 });
-        h.extra.lock().unwrap().push(ForgeUpdate::Repos { account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(5))] });
+        h.extra.lock().unwrap().push(ForgeUpdate::Repos { page: 1, next_page: None, account: FORGEJO.into(), repos: vec![repo_with(Some(3), Some(5))] });
         h.pane_frame(vec![]);
         h.pane_frame(vec![]);
         assert_eq!(asked(), if second_notice { 3 } else { 2 }, "and then no more");

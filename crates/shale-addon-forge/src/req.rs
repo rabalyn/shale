@@ -60,7 +60,7 @@ impl Req {
     /// of a list drops every page of it, and the account is always the first part (FRG-111).
     pub fn key(&self) -> String {
         match self {
-            Req::Repos(p) => format!("{}//repos?p={}", p.account, p.page),
+            Req::Repos(p) => format!("{}//repos?p={}&n={}", p.account, p.page, p.names.join(",")),
             Req::List(p) => format!("{}?f={:?}&p={}&n={}", forge_key(&p.account, &p.repo, p.kind, ""), p.filter, p.page, p.per_page),
             Req::Detail(p) => forge_key(&p.account, &p.repo, p.kind, &p.id),
             Req::Comments(p) => format!("{}/comments?p={}", forge_key(&p.account, &p.repo, p.kind, &p.id), p.page),

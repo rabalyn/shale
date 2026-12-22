@@ -299,7 +299,7 @@ pub fn create(root: &Path) -> io::Result<()> {
     let tree = lock.try_hold().ok_or_else(|| io::Error::other(tr("templates-tree-busy")))?;
     write_files(&tree, root)?;
     let path = VaultData::settings_path(root);
-    let loaded = vault_state::load::<VaultSettings>(&path);
+    let loaded = vault_state::load_held::<VaultSettings>(&tree, &path);
     let mut settings = loaded.value;
     if settings.address_books.is_empty() {
         settings.address_books.push(address_book());

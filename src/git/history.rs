@@ -314,8 +314,24 @@ pub fn ensure_vault_id_held(tree: &TreeGuard, vault: &Path) -> Result<String, St
 /// How long the writing of a vault's ID waits for the vault's lock.
 const ID_WAIT: Duration = Duration::from_secs(2);
 
+/// What the writing of a vault's ID says while another holder has the vault's lock.
+pub(crate) const ID_BUSY: &str = "the vault's ID could not be written: the files of the vault are busy, try again in a moment";
+
 fn id_guard(vault: &Path) -> Result<TreeGuard, String> {
-    TreeLock::for_vault(vault).hold_for(ID_WAIT).ok_or_else(|| "the vault's ID could not be written: the files of the vault are busy, try again in a moment".to_string())
+    TreeLock::for_vault(vault).hold_for(ID_WAIT).ok_or_else(|| ID_BUSY.to_string())
+}
+
+/// [`id_guard`] for the window's thread: tried once, never waited for (PERF-027).
+fn try_id_guard(vault: &Path) -> Result<TreeGuard, String> {
+    TreeLock::for_vault(vault).try_hold().ok_or_else(|| ID_BUSY.to_string())
+}
+
+/// [`ensure_vault_id`] for the window's thread: it does not wait, and says [`ID_BUSY`] when the ID would have to be written while the lock is held.
+pub fn try_ensure_vault_id(vault: &Path) -> Result<String, String> {
+    match vault_id(vault) {
+        Some(i) => Ok(i),
+        None => ensure_vault_id_held(&try_id_guard(vault)?, vault),
+    }
 }
 
 fn new_id() -> String {
@@ -338,6 +354,14 @@ pub fn locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, Stri
     Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(local_git_dir(vault, history_root)?) })
 }
 
+/// [`locate`] for the window's thread: it does not wait, and says [`ID_BUSY`] when the ID would have to be written while the lock is held.
+pub fn try_locate(git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
+    if super::uses_repo(vault) {
+        return Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None });
+    }
+    Ok(Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: Some(try_local_git_dir(vault, history_root)?) })
+}
+
 /// [`locate`] for a caller that holds the vault's lock.
 pub fn locate_held(tree: &TreeGuard, git: &Git, vault: &Path, history_root: &Path) -> Result<Repo, String> {
     if super::uses_repo(vault) {
@@ -352,6 +376,11 @@ pub fn locate_held(tree: &TreeGuard, git: &Git, vault: &Path, history_root: &Pat
 /// uses it too.
 pub fn local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, String> {
     local_git_dir_with(vault, history_root, |id| write_id(&id_guard(vault)?, vault, id))
+}
+
+/// [`local_git_dir`] for the window's thread: it does not wait (see [`try_locate`]).
+pub fn try_local_git_dir(vault: &Path, history_root: &Path) -> Result<PathBuf, String> {
+    local_git_dir_with(vault, history_root, |id| write_id(&try_id_guard(vault)?, vault, id))
 }
 
 /// [`local_git_dir`] for a caller that holds the vault's lock.
@@ -625,6 +654,12 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
         return Ok(Outcome::Unchanged);
     }
     let in_vault = repo.git_dir.is_none();
+    if in_vault {
+        // SYNC-153: what only the person's staging area holds, of the paths that are taken now
+        let mut groups: Vec<&[OsString]> = plan.globs.iter().map(Vec::as_slice).collect();
+        groups.push(&plan.literal);
+        super::staged::keep(tree, &repo.git, &repo.vault, &groups)?;
+    }
     if !plan.literal.is_empty() {
         let mut a = osv!["add", "-A", "--"].to_vec();
         a.extend(plan.literal.iter().cloned());

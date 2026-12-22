@@ -2263,3 +2263,40 @@ fn lang_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_co
     assert!(p.shows(Show::Modals, "Gut"), "the good file is offered");
     assert!(!p.shows(Show::Modals, "no name") && crate::i18n::languages().iter().all(|(tag, _)| tag != "aa"), "the broken one is not");
 }
+
+// spec: SYNC-164
+#[test]
+fn sync_164_the_new_folder_dialog_keeps_the_typed_name_while_the_files_are_busy() {
+    let mut p = P::new("newfolder-busy", &[]);
+    p.app.sync.tree_wait = Some(std::time::Duration::from_millis(50));
+    p.app.modal = Some(Modal::NewFolder { parent: PathBuf::new(), name: String::new() });
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Plans");
+    let lock = p.app.sync.tree.try_hold().expect("the files are free");
+    p.click(Show::Modals, "Create");
+    assert!(matches!(&p.app.modal, Some(Modal::NewFolder { name, .. }) if name == "Plans"), "the dialog stays with the name");
+    assert!(!p.dir.join("Plans").exists());
+    assert!(p.app.toasts.iter().any(|(m, _)| m.contains(&crate::i18n::tr("templates-tree-busy"))));
+    drop(lock);
+    p.click(Show::Modals, "Create");
+    assert!(p.app.modal.is_none() && p.dir.join("Plans").is_dir());
+}
+
+// spec: SYNC-164
+#[test]
+fn sync_164_a_note_of_a_template_is_kept_while_the_files_are_busy_and_made_once_they_are_free() {
+    const MADE: &str = "Answered text\n";
+    let mut p = P::new("template-busy", &[]);
+    p.app.cfg.date_prefix_new_notes = false;
+    let t = crate::templates::Template::parse("mine/hello", "---\ntemplate:\n  name: Hello\n  kind: [new-note]\n---\nHello\n").unwrap();
+    let lock = p.app.sync.tree.try_hold().expect("the files are free");
+    p.app.make_template_note(&t, Path::new(""), crate::templates::Expanded { text: MADE.into(), cursor: 0, file_name: "Typed title".into() });
+    p.look(Show::Modals);
+    assert!(!p.dir.join("Typed title.md").exists());
+    p.click(Show::Modals, "Create");
+    assert!(matches!(p.app.modal, Some(Modal::NewNoteKept(_))), "still busy: the dialog stays");
+    drop(lock);
+    p.click(Show::Modals, "Create");
+    assert!(p.app.modal.is_none());
+    assert!(std::fs::read_to_string(p.dir.join("Typed title.md")).unwrap().contains(MADE));
+}

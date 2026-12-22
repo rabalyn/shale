@@ -99,6 +99,20 @@ pub struct ForgeReposParams {
     pub account: String,
     #[serde(default = "one")]
     pub page: u32,
+    /// Ask for these repositories by name instead of a page of the list (EXT-419): at most [`MAX_FORGE_NAMED`]. An older add-on does not know the field and answers
+    /// page `page` of its list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+}
+
+/// The most repositories one `forge/repos` asks for by name (EXT-419).
+pub const MAX_FORGE_NAMED: usize = 30;
+
+/// A repository that was asked for by name and is not in the answer, and why in words (EXT-419).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRepoMissing {
+    pub name: String,
+    pub why: String,
 }
 
 /// The answer of `forge/repos`.
@@ -108,6 +122,9 @@ pub struct ForgeReposAnswer {
     /// The next page, when there is one.
     #[serde(default)]
     pub next_page: Option<u32>,
+    /// Of the repositories asked for by name, the ones that are gone or cannot be read (EXT-419). Left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<ForgeRepoMissing>,
 }
 
 /// A page of repository branch names for the commit picker.
@@ -639,13 +656,19 @@ impl ForgeActResult {
 impl Validate for ForgeReposParams {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("forge.repos.account", &self.account)?;
+        check_len("forge.repos.names", self.names.len(), MAX_FORGE_NAMED)?;
+        self.names.iter().try_for_each(|n| check_forge_repo("forge.repos.names", n))?;
         check_page("forge.repos.page", self.page)
     }
 }
 
 impl Validate for ForgeReposAnswer {
     fn validate(&self) -> Result<(), ValidationError> {
-        check_list("forge.repos", &self.repos, ForgeRepo::check)
+        check_list("forge.repos", &self.repos, ForgeRepo::check)?;
+        check_list("forge.repos.missing", &self.missing, |m| {
+            check_forge_repo("forge.repos.missing", &m.name)?;
+            check_forge_line("forge.repos.missing.why", &m.why, MAX_FORGE_MESSAGE, false)
+        })
     }
 }
 

@@ -22,8 +22,19 @@ pub(super) fn found(system: Result<Engine, &str>, managed: Result<Engine, &str>,
     Detection { system: system.map_err(String::from), managed: managed.map_err(String::from), managed_bytes: bytes }
 }
 
+/// An absolute folder of this system made of `parts`: a TeX with a relative folder is refused, and `/usr/bin` is relative on Windows.
+fn on_the_root(parts: &[&str]) -> PathBuf {
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+    parts.iter().fold(root, |path, part| path.join(part))
+}
+
+/// Where the programs of the TeX of the computer are in these tests.
+fn system_bin() -> PathBuf {
+    on_the_root(&["usr", "bin"])
+}
+
 pub(super) fn good(kind: Kind, missing: &[&str]) -> Engine {
-    let mut e = Engine::new(kind, PathBuf::from(if kind == Kind::System { "/usr/bin" } else { "/data/texlive/bin/x86_64-linux" }));
+    let mut e = Engine::new(kind, if kind == Kind::System { system_bin() } else { on_the_root(&["data", "texlive", "bin", "x86_64-linux"]) });
     e.kernel = "2025-11-01".into();
     e.missing = missing.iter().map(|s| s.to_string()).collect();
     e
@@ -174,7 +185,7 @@ fn nav_048_the_sections_of_the_latex_page_have_the_section_gap_above_their_headi
 #[test]
 fn a_usable_tex_is_shown_with_its_kind_kernel_and_folder_and_a_system_tex_with_missing_packages_is_flagged() {
     let mut t = T::new("system", found(Ok(good(Kind::System, &[])), Err("not installed"), None));
-    assert!(t.shows("Using the TeX of this computer (LaTeX kernel 2025-11-01)") && t.shows("/usr/bin"), "{:?}", t.painted());
+    assert!(t.shows("Using the TeX of this computer (LaTeX kernel 2025-11-01)") && t.shows(&system_bin().display().to_string()), "{:?}", t.painted());
     assert!(!t.shows("It misses"));
     t.app.tex.detection = Some(found(Ok(good(Kind::System, &["roboto", "xcharter"])), Err("not installed"), None));
     t.app.cfg.tex.engine = TexChoice::System;

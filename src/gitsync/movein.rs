@@ -9,16 +9,17 @@
 //! git, so it belongs in a background job (JOB-001).
 
 use super::moveout::{copy_dir, fingerprint, lock_file_in};
-use crate::git::history::{local_git_dir, local_git_dir_held, vault_id, WORKTREE_FILE};
+use crate::git::history::{local_git_dir_held, try_local_git_dir, vault_id, WORKTREE_FILE};
 use crate::git::{Git, TreeGuard, TreeLock};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The git directory of the vault's local-only history, if there is one (it has a `HEAD`) and the
-/// vault has no `.git` yet. Writes nothing into the vault.
+/// vault has no `.git` yet. Never waits for the vault's lock: it is asked on the window's thread (a copy of a
+/// vault, which is what would be written for, has no history either way).
 pub fn local_history_of(vault: &Path, history_root: &Path) -> Option<PathBuf> {
-    local_history_with(vault, || local_git_dir(vault, history_root))
+    local_history_with(vault, || try_local_git_dir(vault, history_root))
 }
 
 /// [`local_history_of`] for a caller that holds the vault's lock.

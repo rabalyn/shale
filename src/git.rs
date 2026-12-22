@@ -673,6 +673,7 @@ pub fn commit_move(tree: &TreeGuard, git: &Git, vault: &Path, opts: &Options, pa
     if specs.is_empty() {
         return Ok(None);
     }
+    staged::keep(tree, git, vault, &[&specs])?;
     // an ignored path makes `git add` refuse that path; the others are added all the same
     let mut add: Vec<OsString> = ["add", "-A", "--ignore-errors", "--"].iter().map(OsString::from).collect();
     add.extend(specs.iter().cloned());
@@ -809,6 +810,7 @@ pub mod purge;
 pub mod same_name;
 pub mod scan;
 pub mod sources;
+pub mod staged;
 pub mod status;
 pub mod taken_in;
 mod tree_lock;
