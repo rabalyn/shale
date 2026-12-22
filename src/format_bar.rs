@@ -11,6 +11,9 @@ use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::ops::Range;
 
+/// Paints the icon with a name of the host's icon set into a rectangle.
+pub type PaintNamed<'a> = dyn Fn(&egui::Painter, Rect, &str, egui::Color32) + 'a;
+
 /// The colours the palettes offer (the settings, EDIT-028), the size of the buttons and what the menus need of the app.
 pub struct Palettes<'a> {
     /// the Alt keys to show on the buttons while Alt is held (KEY-016)
@@ -28,7 +31,7 @@ pub struct Palettes<'a> {
     /// draws the list of templates in the Insert menu and returns the picked one
     pub templates: &'a dyn Fn(&mut Ui) -> Option<String>,
     /// paints the icon that a link source names
-    pub icon: &'a dyn Fn(&egui::Painter, Rect, &str, egui::Color32),
+    pub icon: &'a PaintNamed<'a>,
 }
 
 /// What a click in the toolbar or in one of its menus asks for.
@@ -472,7 +475,7 @@ fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a
 }
 
 /// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false.
-fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool, icon: Option<&dyn Fn(&egui::Painter, Rect, &str, egui::Color32)>) -> bool {
+fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool, icon: Option<&PaintNamed>) -> bool {
     let key = note_entries::key_of(keys, item.action);
     // room for the icon in front of the name, as in the list of callouts
     let name = if icon.is_some() { format!("      {}", item.name) } else { item.name.clone() };
@@ -815,7 +818,7 @@ impl FormatBar {
                 p.rect_filled(Rect::from_min_size(Pos2::new(g.left() + s, g.bottom() - s), Vec2::new(g.width() - 2.0 * s, 3.0 * s)), s, rgb(last));
             }
         });
-        let menu_tip = tr(if mark { "toolbar-highlight-colours" } else { "toolbar-font-colours" });
+        let menu_tip = if mark { tr("toolbar-highlight-colours") } else { tr("toolbar-font-colours") };
         let resp = tool_part(ui, (sc, 13.0), CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 }, false, true, &menu_tip, |p, r, c, s| caret(p, r.center(), c, s));
         ui.spacing_mut().item_spacing.x = gap;
         let (m, r) = (main.rect, resp.rect);
@@ -869,7 +872,7 @@ impl FormatBar {
             pick = Some(None);
         }
         let open = &mut self.picker_open[which];
-        if ui.button(tr(if *open { "toolbar-custom-colour-open" } else { "toolbar-custom-colour" })).clicked() {
+        if ui.button(if *open { tr("toolbar-custom-colour-open") } else { tr("toolbar-custom-colour") }).clicked() {
             *open = !*open;
         }
         if *open {
