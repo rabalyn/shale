@@ -81,3 +81,30 @@ fn edit_328_what_is_shown_for_a_link_source_opens_its_list_and_follows_a_new_pre
     }
     crate::link_prefix::unregister(owner);
 }
+
+// spec: EDIT-331, EXT-445
+#[test]
+fn edit_331_what_a_source_inserts_is_behind_the_insert_list_with_its_label_icon_prefix_and_the_download_key() {
+    let (owner, plain) = ("edit-331-list", "edit-331-list-plain");
+    let shown = crate::link_prefix::Shown { name: "Echo", icon: "link" };
+    let found = |o: &str| inserts().into_iter().find(|i| i.what == What::Insert(o.to_string()));
+    crate::link_prefix::register(plain, shown, "tqlh", None, std::sync::Arc::new(Nothing));
+    for (chosen, syntax) in [(None, "[[tqla "), (Some("tqlb"), "[[tqlb ")] {
+        crate::link_prefix::register(owner, shown, "tqla", chosen, std::sync::Arc::new(Nothing));
+        crate::link_prefix::offer_insert(owner, Some(crate::link_prefix::Shown { name: "Picture from Echo", icon: "server" }));
+        let item = found(owner).expect("the insert is listed");
+        assert_eq!((item.name.as_str(), item.icon.as_str(), item.syntax.as_str()), ("Picture from Echo", "server", syntax));
+        assert_eq!(item.action, Some(Action::LinkDownload));
+        assert!(actions().any(|a| a == Action::LinkDownload), "its key is looked up");
+        assert_eq!(item.tooltip(&[(Action::LinkDownload, "Alt+Shift+L".to_string())]), format!("Picture from Echo: {} (Alt+Shift+L)", syntax.trim_end()));
+    }
+    // behind every entry of Shale's own, and nothing else is there
+    let list = inserts();
+    let after = list.iter().position(|i| i.what == What::Template).expect("the template") + 1;
+    assert!(list.iter().skip(after).all(|i| matches!(i.what, What::Insert(_))), "{list:?}");
+    assert!(list.iter().skip(after).any(|i| i.what == What::Insert(owner.to_string())), "{list:?}");
+    assert!(found(plain).is_none(), "a source without an insert is not listed");
+    crate::link_prefix::unregister(owner);
+    assert!(found(owner).is_none(), "gone with its source");
+    crate::link_prefix::unregister(plain);
+}

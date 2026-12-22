@@ -270,6 +270,8 @@ and **⋯** (**More buttons**).
   `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
   [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
   and the reading view, a new page in the PDF, see [[PDF]]) and template.
+  At the end, an add-on can offer something to insert, such as **Picture from Immich**: it opens the add-on's search
+  with Download chosen.
 - **⋯** has **Plain highlight** (it writes Markdown's `==text==`; the highlighter button in the row writes a colour), `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
   (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
   not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
@@ -319,7 +321,7 @@ selection. Paste does what Ctrl+V does, with pictures, files and links.
   only the note link (around the words) and the web link can be chosen.
 - **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
   carousel, table, callout, code block, formula, horizontal rule, page break, template), and, while the thesis bar is
-  shown, the entries of [[#The thesis bar]].
+  shown, the entries of [[#The thesis bar]]. What an add-on can insert, such as **Picture from Immich**, is there too.
 - **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
   formatting. Each entry does what the toolbar button does and shows
   what you can type for it and its key.

@@ -1319,6 +1319,10 @@ impl NoteEditor {
                 self.open_link_list(&owner);
                 return None;
             }
+            Act::Do(What::Insert(owner)) => {
+                self.open_link_download(&owner);
+                return None;
+            }
             other => return Some(other),
         };
         self.format_request = Some(cmd);

@@ -18,7 +18,7 @@ You can have several accounts, one for each Immich.
 
 # Link to a picture or download it
 
-Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on. The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen.
+Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on. The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
 
 A row of a picture also offers **Download**, which saves the picture into your vault and links to that file: press its button, or turn the whole list to Download with **Alt+Shift+L** (you can change the key). A video can only be linked.
 

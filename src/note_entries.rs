@@ -55,6 +55,8 @@ pub enum What {
     LinkPerson,
     /// the search list of the link source of this owner (EXT-444)
     Source(String),
+    /// something to insert from the link source of this owner: its list with Download chosen (EXT-445)
+    Insert(String),
 }
 
 /// One entry of the list.
@@ -80,6 +82,7 @@ pub fn actions() -> impl Iterator<Item = Action> {
         Action::NoteReference,
         Action::NoteLabel,
         Action::NoteCopyCode,
+        Action::LinkDownload,
     ])
 }
 
@@ -171,16 +174,27 @@ pub fn sources() -> Vec<Item> {
     crate::link_prefix::entries()
         .into_iter()
         .map(|e| {
-            let syntax = e.prefix.as_ref().map_or_else(String::new, |p| format!("[[{p} "));
+            let syntax = typed(e.prefix.as_deref());
             Item { icon: e.icon.to_string(), ..Item::new(e.name.clone(), syntax, None, What::Source(e.owner.clone())) }
         })
         .collect()
 }
 
-/// The entries of the insert list in their order (EDIT-331); the callouts are a list of their own. What an add-on can insert
-/// is added behind them here.
+/// What is typed to open the list of a source with this prefix; nothing for one without.
+fn typed(prefix: Option<&str>) -> String {
+    prefix.map_or_else(String::new, |p| format!("[[{p} "))
+}
+
+/// The entries of the insert list in their order (EDIT-331); the callouts are a list of their own. Behind them stands what the
+/// link sources in use can insert (EXT-445): the typed way to it is the prefix and then the key that switches to Download.
 pub fn inserts() -> Vec<Item> {
-    vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()]
+    let mut list = vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()];
+    list.extend(crate::link_prefix::entries().into_iter().filter_map(|e| {
+        let insert = e.insert?;
+        let item = Item::new(insert.label, typed(e.prefix.as_deref()), Some(Action::LinkDownload), What::Insert(e.owner));
+        Some(Item { icon: insert.icon, ..item })
+    }));
+    list
 }
 
 /// The columns of a menu row: the name, what is typed (monospace) and the key bound now.

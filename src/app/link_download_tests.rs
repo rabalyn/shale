@@ -740,6 +740,34 @@ fn ext_445_insert_opens_the_list_with_download_chosen() {
     assert_eq!(w.saved().len(), 1);
 }
 
+// spec: EDIT-331, EXT-445, EXT-441
+#[test]
+fn edit_331_a_download_picked_from_the_insert_menu_is_written_and_undone_like_any_other() {
+    let mut w = W::new("dl-menu-undo", "dmq").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    // (the menu is long when other tests of the process have sources that offer an insert)
+    w.hl.set_size(egui::vec2(1500.0, 4000.0));
+    w.hl.frames(&mut w.app, 4);
+    let what = crate::note_entries::What::Insert(w.addon.to_string());
+    let entry = crate::note_entries::inserts().into_iter().find(|i| i.what == what).expect("the add-on's insert is listed");
+    let label = entry.tooltip(&w.app.entry_keys());
+    w.click("Insert");
+    w.click(&label);
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].editor.assist.ext.open);
+    w.hl.frame(&mut w.app, vec![Event::Text("find".into())]);
+    w.until("Photo.jpg");
+    assert!(w.app.tabbar.tabs[w.app.tabbar.active].editor.assist.ext.downloading(), "Download is chosen");
+    assert_eq!(w.text(), BEFORE);
+    w.press(Key::Enter, Modifiers::NONE);
+    w.finished();
+    assert_eq!(w.text(), format!("{BEFORE}{}", embed_of(&w.vault, &w.saved()[0])));
+    w.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.text(), W::placeholder("Photo.jpg"), "one step takes the embed back");
+    w.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.text(), BEFORE, "and one the pick");
+}
+
 // spec: EXT-445
 #[test]
 fn ext_445_the_palette_has_a_command_for_a_source_that_offers_an_insert() {

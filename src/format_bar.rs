@@ -511,7 +511,7 @@ fn enabled_entry(item: &Item, cell: bool) -> bool {
     match &item.what {
         What::Cmd(cmd) => enabled_in(*cmd, cell),
         What::Formula => true,
-        What::Template | What::LinkPerson | What::Source(_) => !cell,
+        What::Template | What::LinkPerson | What::Source(_) | What::Insert(_) => !cell,
         What::LinkNote => true,
     }
 }
@@ -577,7 +577,12 @@ fn heading_list(ui: &mut Ui, keys: &Keys, level: u8) -> Option<Act> {
 /// The list behind Insert ▾ (EDIT-331).
 fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
+    // what a source can insert stands below a line
+    let mut parted = false;
     for item in note_entries::inserts() {
+        if matches!(item.what, What::Insert(_)) && !std::mem::replace(&mut parted, true) {
+            ui.separator();
+        }
         let enabled = enabled_entry(&item, cell);
         match item.what {
             What::Cmd(Cmd::Callout(_)) => submenu(ui, palettes.keys, &item, !cell, |ui| out = callout_list(ui, cell, palettes.keys).or(out.take())),
@@ -587,7 +592,7 @@ fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
                 }
             }),
             _ => {
-                if item_row(ui, palettes.keys, &item, false, enabled, None) {
+                if item_row(ui, palettes.keys, &item, false, enabled, (!item.icon.is_empty()).then_some(palettes.icon)) {
                     out = Some(Act::Do(item.what.clone()));
                 }
             }

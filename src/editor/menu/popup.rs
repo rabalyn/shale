@@ -44,6 +44,8 @@ pub enum What {
     Template(String),
     /// the search list of notes, of people or of a link source at the place (an owner for `open_link_list`)
     LinkList(String),
+    /// the list of the link source of this owner with Download chosen (EXT-445)
+    LinkDownload(String),
 }
 
 #[derive(Clone, Debug)]
@@ -338,7 +340,7 @@ fn ask(ui: &mut Ui, at: &Target, env: &Env, (what, item, cell_off): (What, Item,
     }
 }
 
-/// [`ask`] for a link source: its icon in front of the name. Off in a table cell of the grid.
+/// [`ask`] for a link source, or for what it can insert: its icon in front of the name. Off in a table cell of the grid.
 fn source(ui: &mut Ui, at: &Target, env: &Env, (what, item): (What, &Item), out: &mut Option<What>) {
     let (a, b) = (super::Place::of(&at.text, at.sel.start), super::Place::of(&at.text, at.sel.end));
     let why = a.closed().or_else(|| b.closed()).or_else(|| (at.grid && (a.table || b.table)).then_some(Why::TableCell)).map(reason);
@@ -470,7 +472,12 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
     ui.menu_button(tr("menu-list"), |ui| cmds(ui, &super::LISTS, out));
     cmds(ui, &[Cmd::Quote], out);
     ui.separator();
+    // what a source can insert stands below a line
+    let mut parted = false;
     for item in note_entries::inserts() {
+        if matches!(item.what, note_entries::What::Insert(_)) && !std::mem::replace(&mut parted, true) {
+            ui.separator();
+        }
         match item.what {
             note_entries::What::Cmd(Cmd::Callout(_)) => {
                 ui.menu_button(list(ui, env, &item), |ui| {
@@ -491,7 +498,10 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
                     }
                 });
             }
-            _ => ask(ui, at, env, (What::Formula, item, false), out),
+            note_entries::What::Formula => ask(ui, at, env, (What::Formula, item, false), out),
+            note_entries::What::Insert(ref owner) => source(ui, at, env, (What::LinkDownload(owner.clone()), &item), out),
+            // the entries of Link to, which this list does not have
+            note_entries::What::LinkNote | note_entries::What::LinkPerson | note_entries::What::Source(_) => {}
         }
     }
     if env.thesis {

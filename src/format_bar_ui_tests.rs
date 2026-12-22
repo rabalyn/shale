@@ -2373,7 +2373,184 @@ fn edit_331_the_insert_menu_of_the_toolbar_lists_the_entries_of_the_one_list() {
     let mut fx = Fx::new("insert-list", "one two three\n");
     fx.click("Insert");
     let drawn: Vec<String> = painted(&mut fx).into_iter().map(|(t, _)| t).collect();
-    for item in crate::note_entries::inserts() {
+    // (not what sources insert: a test beside this one may register one after the menu was drawn; the tests below prove those)
+    for item in crate::note_entries::inserts().into_iter().filter(|i| !matches!(i.what, crate::note_entries::What::Insert(_))) {
         assert!(drawn.contains(&item.name), "{} in {drawn:?}", item.name);
     }
+}
+
+/// One row with a file, so that the list can stand on Download.
+struct Files;
+
+const FILE_URL: &str = "https://files.example.test/a.jpg";
+
+impl crate::link_prefix::Source for Files {
+    fn list(&self, _: &str) -> crate::link_prefix::Listing {
+        let download = crate::link_file::Download { account: "a1".into(), url: FILE_URL.into(), title: "a.jpg".into() };
+        let row = crate::link_prefix::Row { label: "a.jpg".into(), detail: String::new(), link: crate::link_prefix::markdown_link("a.jpg", FILE_URL), download: Some(download) };
+        crate::link_prefix::Listing { header: "Files".into(), rows: vec![row], hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+/// A source `owner` that offers "Picture from Echo" as an insert.
+fn offer_echo(owner: &str, prefix: &str) {
+    let shown = crate::link_prefix::Shown { name: "Echo", icon: "link" };
+    crate::link_prefix::register(owner, shown, prefix, None, std::sync::Arc::new(Files));
+    crate::link_prefix::offer_insert(owner, Some(crate::link_prefix::Shown { name: "Picture from Echo", icon: "server" }));
+}
+
+impl Fx {
+    /// What the entry of [`offer_echo`] says in the toolbar's menu: its name, what is typed and the key bound now.
+    fn insert_tip(&self, prefix: &str) -> String {
+        let key = self.app.keymap.hint(crate::keys::Action::LinkDownload).expect("a key");
+        format!("Picture from Echo: [[{prefix} ({key})")
+    }
+
+    /// The window is tall enough for the menus, whatever other tests of the process have registered.
+    fn tall(&mut self) {
+        self.hl.set_size(egui::vec2(1500.0, 4000.0));
+        self.hl.frames(&mut self.app, 4);
+    }
+
+    /// The list of a source is open and stands on Download.
+    fn on_download(&self) -> bool {
+        let assist = &self.editor().assist;
+        assist.place_open() && assist.ext.open && assist.ext.downloading()
+    }
+
+    fn undo_steps(&mut self) -> (usize, usize) {
+        self.app.undo.of(Path::new(NOTE)).steps()
+    }
+
+    /// Right-click at the char `ch` of the note, open Insert ▸ and give back what it paints.
+    fn insert_submenu(&mut self, ch: usize) -> Vec<(String, egui::Rect)> {
+        let (galley, pos) = self.editor().last_layout().expect("the note was drawn");
+        let at = pos + galley.pos_from_cursor(CCursor::new(ch)).center().to_vec2() + egui::vec2(1.0, 0.0);
+        self.hl.click(&mut self.app, at, PointerButton::Secondary);
+        self.hl.frames(&mut self.app, 3);
+        // (the toolbar's Insert is painted first, the entry of the menu above it)
+        let texts = painted(self);
+        let insert = texts.iter().rfind(|(t, _)| t == "Insert").unwrap_or_else(|| panic!("no Insert: {texts:?}")).1.center();
+        for _ in 0..4 {
+            self.hl.frame(&mut self.app, vec![Event::PointerMoved(insert)]);
+        }
+        painted(self)
+    }
+}
+
+/// The entry of Insert ▸ as it is painted, behind the room for its icon.
+const ECHO_ROW: &str = "      Picture from Echo";
+
+// spec: EDIT-331, EXT-445
+#[test]
+fn edit_331_the_toolbar_offers_what_a_source_inserts_with_its_prefix_and_key_and_a_pick_opens_the_list_on_download() {
+    use crate::keys::{Action, Binding};
+    let owner = "edit-331-toolbar";
+    let mut fx = Fx::new("insert-source", "one two three\n");
+    offer_echo(owner, "tqlc");
+    fx.app.keymap.set(Action::LinkDownload, Binding::parse("Alt+Shift+Z").unwrap()).unwrap();
+    fx.tall();
+    fx.select(4, 4);
+    let steps = fx.undo_steps();
+    fx.click("Insert");
+    let label = fx.insert_tip("tqlc");
+    assert!(label.contains("Z)"), "the key bound now: {label}");
+    assert!(fx.has(&label), "{label} is in Insert");
+    let texts = painted(&mut fx);
+    assert!(texts.iter().any(|(t, _)| t == ECHO_ROW) && texts.iter().any(|(t, _)| t == "[[tqlc "), "{texts:?}");
+    fx.click(&label);
+    assert!(fx.on_download(), "the list is open with Download chosen");
+    assert_eq!(fx.text(), "one two three\n", "nothing is written before the pick");
+    fx.escape();
+    assert!(!fx.editor().assist.place_open() && !fx.editor().assist.ext.open, "Esc closes it");
+    assert_eq!((fx.text().as_str(), fx.undo_steps()), ("one two three\n", steps), "text and undo are as they were");
+    crate::link_prefix::unregister(owner);
+    fx.hl.frames(&mut fx.app, 2);
+    fx.click("Insert");
+    assert!(fx.has(&tip(Cmd::Table)), "the menu is open");
+    assert!(!fx.has(&label), "no entry for a source that is gone");
+    assert!(!painted(&mut fx).iter().any(|(t, _)| t == "[[tqlc "));
+}
+
+// spec: EDIT-331, EXT-445
+#[test]
+fn edit_331_in_a_table_cell_what_a_source_inserts_is_off_in_the_toolbar() {
+    let owner = "edit-331-cell";
+    let mut fx = Fx::table("insert-source-cell");
+    offer_echo(owner, "tqle");
+    fx.tall();
+    fx.edit_cell("one two");
+    fx.click("Insert");
+    let label = fx.insert_tip("tqle");
+    fx.click(&label);
+    assert!(!fx.editor().assist.place_open(), "a click opens no list");
+    assert_eq!(fx.text(), CELLS);
+    assert_eq!(fx.editor().editing_cell(), Some((1, 0)));
+    crate::link_prefix::unregister(owner);
+}
+
+// spec: EDIT-331, EXT-445
+#[test]
+fn edit_331_the_right_click_menu_offers_what_a_source_inserts_and_the_pick_is_at_the_clicked_place_one_undo_step() {
+    let owner = "edit-331-menu";
+    let mut fx = Fx::new("insert-source-menu", "one two three\n");
+    offer_echo(owner, "tqld");
+    fx.tall();
+    let key = fx.app.keymap.hint(crate::keys::Action::LinkDownload).expect("a key");
+    let steps = fx.undo_steps();
+    let pick = |fx: &mut Fx| {
+        let texts = fx.insert_submenu(4);
+        for shown in [ECHO_ROW, "[[tqld ", key.as_str()] {
+            assert!(texts.iter().any(|(t, _)| t == shown), "{shown}: {texts:?}");
+        }
+        let row = texts.iter().find(|(t, _)| t == ECHO_ROW).expect("the entry").1.center();
+        fx.hl.click(&mut fx.app, row, PointerButton::Primary);
+        fx.hl.frames(&mut fx.app, 4);
+        assert!(fx.on_download(), "the list is open with Download chosen");
+        assert_eq!(fx.text(), "one two three\n", "nothing is written before the pick");
+    };
+    pick(&mut fx);
+    fx.escape();
+    assert!(!fx.editor().assist.place_open(), "Esc closes it");
+    assert_eq!((fx.text().as_str(), fx.undo_steps()), ("one two three\n", steps), "text and undo are as they were");
+    // a pick in the list writes at the clicked place (no add-on answers the download: the web link stays)
+    pick(&mut fx);
+    fx.press(egui::Key::Enter, egui::Modifiers::NONE);
+    let link = crate::link_prefix::markdown_link("a.jpg", FILE_URL);
+    assert_eq!(fx.text(), format!("one {link}two three\n"));
+    fx.press(egui::Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(fx.text(), "one two three\n", "one undo step");
+    crate::link_prefix::unregister(owner);
+    fx.hl.frames(&mut fx.app, 2);
+    let texts = fx.insert_submenu(4);
+    assert!(texts.iter().any(|(t, _)| t == "| --- |"), "the submenu is open: {texts:?}");
+    assert!(!texts.iter().any(|(t, _)| t == ECHO_ROW || t == "[[tqld "), "no entry for a source that is gone: {texts:?}");
+}
+
+// spec: EDIT-331, EXT-445
+#[test]
+fn edit_331_in_a_table_cell_of_the_grid_the_right_click_menu_has_what_a_source_inserts_off() {
+    let owner = "edit-331-menu-cell";
+    let mut fx = Fx::table("insert-source-menu-cell");
+    offer_echo(owner, "tqlg");
+    fx.tall();
+    let cell = painted(&mut fx).into_iter().find(|(t, _)| t == "one two").expect("the cell is painted").1.center();
+    fx.hl.click(&mut fx.app, cell, PointerButton::Secondary);
+    fx.hl.frames(&mut fx.app, 3);
+    let texts = painted(&mut fx);
+    let insert = texts.iter().rfind(|(t, _)| t == "Insert").unwrap_or_else(|| panic!("no Insert: {texts:?}")).1.center();
+    for _ in 0..4 {
+        fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(insert)]);
+    }
+    let texts = painted(&mut fx);
+    let row = texts.iter().find(|(t, _)| t == ECHO_ROW).unwrap_or_else(|| panic!("no entry: {texts:?}")).1.center();
+    fx.hl.click(&mut fx.app, row, PointerButton::Primary);
+    fx.hl.frames(&mut fx.app, 4);
+    assert!(!fx.editor().assist.place_open(), "a click opens no list");
+    assert_eq!(fx.text(), CELLS);
+    crate::link_prefix::unregister(owner);
 }
