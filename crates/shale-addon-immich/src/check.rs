@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 const MAX_PERMISSION: usize = 60;
 
 /// The permissions the add-on uses, and what is missing without each.
-const NEEDED: [(&str, &str); 3] = [("asset.read", "pictures cannot be searched and cards cannot be shown"), ("asset.view", "no small or reduced pictures can be shown or downloaded"), ("asset.download", "originals cannot be downloaded")];
+const NEEDED: [(&str, &str); 3] =
+    [("asset.read", "pictures cannot be searched and cards cannot be shown"), ("asset.view", "the reduced copies that the server makes cannot be downloaded"), ("asset.download", "originals cannot be downloaded")];
 
 /// The endings of the permissions that change something.
 const WRITES: [&str; 4] = [".create", ".update", ".delete", ".upload"];

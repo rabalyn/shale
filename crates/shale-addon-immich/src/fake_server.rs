@@ -76,9 +76,13 @@ fn error(status: u16, message: &str) -> HttpResponse {
     answer(status, json!({"message": message, "error": "Error", "statusCode": status}).to_string().as_bytes())
 }
 
-/// The answer to a request into the spool: the body is there, whatever the status.
+/// The answer to a request into the spool: a blob for a 200, the status alone for an error, as the host does.
 fn spooled(status: u16) -> HttpResponse {
-    serde_json::from_value(json!({"status": status, "headers": [], "body_base64": "", "blob": {"path": "b1", "size": 3, "sha256": "a".repeat(64)}})).expect("an HTTP answer")
+    let mut answer = json!({"status": status, "headers": [], "body_base64": ""});
+    if status == 200 {
+        answer["blob"] = json!({"path": "b1", "size": 3, "sha256": "a".repeat(64)});
+    }
+    serde_json::from_value(answer).expect("an HTTP answer")
 }
 
 fn holds(value: &Value, wanted: &str) -> bool {

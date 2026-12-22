@@ -52,7 +52,7 @@ impl Failure {
         match self {
             Failure::Refused => "Immich refused the key.".into(),
             Failure::Forbidden(permission) if permission.is_empty() => "This key may not do this.".into(),
-            Failure::Forbidden(permission) => format!("This key may not {permission}."),
+            Failure::Forbidden(permission) => format!("This key lacks the permission {permission}."),
             Failure::Gone => "Immich did not find it, or hides it from this key.".into(),
             Failure::SmartOff => "Immich has smart search switched off.".into(),
             Failure::Busy => "Immich asks to slow down. Try again in a moment.".into(),
@@ -146,8 +146,8 @@ pub fn search(net: &dyn Net, account: &str, url: String, question: &Value) -> Re
     json_of(net, &request(account, "POST", url, Some(question.to_string()), false))
 }
 
-/// `GET` of a file into the host's spool, never through memory. The body of an error goes there too, so only the status tells;
-/// `permission` is the one this address needs.
+/// `GET` of a file into the host's spool, never through memory. An error is answered with its status alone (EXT-101), so only the
+/// status tells; `permission` is the one this address needs.
 pub fn file(net: &dyn Net, account: &str, url: String, permission: &str) -> Result<BlobHandle, Failure> {
     let answer = send(net, &request(account, "GET", url, None, true))?;
     match answer.status {

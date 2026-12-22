@@ -77,8 +77,8 @@ fn imm_005_a_video_is_not_downloaded() {
 fn imm_010_a_missing_file_permission_and_picture_are_said() {
     let mut f = one("a.jpg", "image/jpeg", "IMAGE");
     f.permissions = vec!["asset.read"];
-    assert_eq!(ask(&f, LinkVariant::Original).unwrap_err(), "This key may not asset.download.");
-    assert_eq!(ask(&f, LinkVariant::Thumb).unwrap_err(), "This key may not asset.view.");
+    assert_eq!(ask(&f, LinkVariant::Original).unwrap_err(), "This key lacks the permission asset.download.");
+    assert_eq!(ask(&f, LinkVariant::Thumb).unwrap_err(), "This key lacks the permission asset.view.");
     let path = format!("assets/{}/original", id(1));
     for (fault, words) in [
         (Fault::Status(400), "Immich did not find it, or hides it from this key."),

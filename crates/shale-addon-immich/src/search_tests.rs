@@ -92,10 +92,10 @@ fn imm_010_a_refused_key_and_a_missing_permission_are_said() {
     assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "Immich refused the key.");
     f.bad_key = false;
     f.permissions = vec!["asset.view"];
-    assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "This key may not asset.read.");
+    assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "This key lacks the permission asset.read.");
     f.faults.insert("search/metadata".into(), Fault::Message(400, "Missing required permission: asset.read"));
     f.faults.insert("search/smart".into(), Fault::Status(404));
-    assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "This key may not asset.read.");
+    assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "This key lacks the permission asset.read.");
     f.faults.insert("search/metadata".into(), Fault::Status(404));
     assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "This address answers, but not as an Immich.");
     f.faults.insert("search/metadata".into(), Fault::Host("the certificate is not valid for secret-host"));
