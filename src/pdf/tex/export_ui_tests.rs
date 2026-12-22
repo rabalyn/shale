@@ -587,6 +587,13 @@ fn data_040_no_latex_document_is_made_while_somebody_changes_the_files() {
     assert_eq!(why, crate::one_state::busy_words());
     assert!(d.tex.as_ref().unwrap().job.is_none());
     drop(held);
+    // nor while a pull of the sync has not finished (SYNC-200)
+    let git = t.app.vault.as_ref().unwrap().root.join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join(crate::git::MERGE_NOTE), "{}").unwrap();
+    let why = t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap_err();
+    assert_eq!(why, crate::i18n::tr("pull-pending"));
+    assert!(d.tex.as_ref().unwrap().job.is_none());
 }
 
 // spec: TEX-052
