@@ -253,10 +253,10 @@ fn ext_452_what_shale_cannot_be_sure_of_is_refused_and_saved_only_as_it_came() {
 fn ext_452_a_still_gif_is_reduced_to_png_and_its_location_is_neither_read_nor_carried() {
     let gif = encoded(&image::DynamicImage::new_rgb8(3, 2), image::ImageFormat::Gif);
     let made = remake(&gif, Source::Original, Choice::default()).unwrap();
-    assert_eq!((made.extension, made.pixels), (Some("png"), Some((3, 2))));
+    assert_eq!((Format::of(&made.bytes), made.pixels), (Some(Format::Png), Some((3, 2))));
     assert_eq!(remake(&gif, Source::Original, choice(Size::Px1024, Location::Keep)).unwrap_err(), Refusal::CannotKeep);
     let same = remake(&gif, Source::Original, choice(Size::Original, Location::Keep)).unwrap();
-    assert_eq!((same.location, same.extension), (Told::Unknown, Some("gif")));
+    assert_eq!((same.location, Format::of(&same.bytes)), (Told::Unknown, Some(Format::Gif)));
 }
 
 #[test]

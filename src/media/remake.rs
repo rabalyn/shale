@@ -190,8 +190,6 @@ pub enum Told {
 #[derive(Clone, Debug)]
 pub struct Made {
     pub bytes: Vec<u8>,
-    /// The extension that fits the content; `None` for a file of an unknown kind that is saved as it came.
-    pub extension: Option<&'static str>,
     /// Width and height as shown (turned upright); `None` when a file saved as it came can't be measured.
     pub pixels: Option<(u32, u32)>,
     pub location: Told,
@@ -345,7 +343,7 @@ fn unchanged(bytes: &[u8]) -> Made {
         _ => Told::Unknown,
     };
     let pixels = meta.map(|m| upright(m.width, m.height, tags::facts(&m.exif).orientation));
-    Made { bytes: bytes.to_vec(), extension: format.map(Format::extension), pixels, location, incomplete }
+    Made { bytes: bytes.to_vec(), pixels, location, incomplete }
 }
 
 fn upright(width: u32, height: u32, orientation: Option<u16>) -> (u32, u32) {
@@ -371,7 +369,7 @@ fn strip(bytes: &[u8], format: Format, meta: &Meta) -> Result<Made, Refusal> {
         return Err(Refusal::NotCertain);
     }
     let pixels = Some(upright(meta.width, meta.height, facts.orientation));
-    Ok(Made { bytes: out, extension: Some(format.extension()), pixels, location: Told::Removed, incomplete: false })
+    Ok(Made { bytes: out, pixels, location: Told::Removed, incomplete: false })
 }
 
 /// *Reduced*: decoded, turned upright, scaled (never enlarged) and encoded anew.
@@ -398,7 +396,7 @@ fn reduce(bytes: &[u8], format: Format, meta: &Meta, side: u32, location: Locati
         (Location::Keep, false) => Told::Kept,
         (Location::Keep, true) => Told::NoneFound,
     };
-    Ok(Made { bytes: out, extension: Some(made_as.extension()), pixels: Some((img.width(), img.height())), location: told, incomplete: false })
+    Ok(Made { bytes: out, pixels: Some((img.width(), img.height())), location: told, incomplete: false })
 }
 
 fn decode_upright(bytes: &[u8], orientation: Option<u16>, side: u32) -> Result<DynamicImage, Refusal> {

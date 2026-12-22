@@ -2906,7 +2906,7 @@ impl NoteEditor {
                     if follow_ok {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    let paperless = Self::web_hover(&resp, (view.char_rect(under), hp.x), w, ctrl_to_follow);
+                    let paperless = Self::web_hover(resp, (view.char_rect(under), hp.x), w, ctrl_to_follow);
                     if paperless && resp.secondary_clicked() {
                         crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url);
                     }

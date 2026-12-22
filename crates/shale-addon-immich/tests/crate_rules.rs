@@ -27,7 +27,7 @@ fn imm_001_the_crate_has_one_helper_and_the_manifest_next_to_it() {
 #[test]
 fn imm_001_the_manifest_is_read_only_and_asks_for_no_network() {
     let m = manifest();
-    assert_eq!((m.id.as_str(), m.name.as_str(), m.version.as_str()), ("immich", "Immich", env!("CARGO_PKG_VERSION")));
+    assert_eq!((m.id.as_str(), m.name.as_deref(), m.version.as_str()), ("immich", Some("Immich"), env!("CARGO_PKG_VERSION")));
     assert!(m.read_only);
     assert_eq!(m.read_posts, ["/api/search/metadata", "/api/search/smart"]);
     assert!(!m.capabilities.network);

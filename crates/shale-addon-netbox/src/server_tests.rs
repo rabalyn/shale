@@ -90,6 +90,6 @@ fn ext_252_the_netbox_helper_conforms_to_the_protocol() {
     let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
     // the shipped file names no target: the build adds it for each platform
     manifest.targets.push("x86_64-unknown-linux-gnu".into());
-    let subject = Subject { id: crate::ID.into(), start: Box::new(|| Helper::in_process(|reader, writer| serve(reader, writer))), manifest, retry: RetryPolicy::DEFAULT };
+    let subject = Subject { id: crate::ID.into(), start: Box::new(|| Helper::in_process(serve)), manifest, retry: RetryPolicy::DEFAULT };
     assert_conforms(&subject);
 }

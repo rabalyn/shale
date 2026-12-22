@@ -28,7 +28,7 @@ fn nbx_001_the_crate_has_one_helper_and_the_manifest_next_to_it() {
 #[test]
 fn nbx_001_the_manifest_is_read_only_and_asks_for_no_network() {
     let m = manifest();
-    assert_eq!((m.id.as_str(), m.name.as_str(), m.version.as_str()), ("netbox", "NetBox", env!("CARGO_PKG_VERSION")));
+    assert_eq!((m.id.as_str(), m.name.as_deref(), m.version.as_str()), ("netbox", Some("NetBox"), env!("CARGO_PKG_VERSION")));
     assert!(m.read_only);
     assert!(!m.capabilities.network);
     assert_eq!(m.link_assist.as_deref(), Some("n"));
