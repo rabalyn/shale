@@ -69,6 +69,10 @@ pub(crate) fn pick_text(row: &Row, base: &str) -> String {
     format!("[{label}]({base}/documents/{}/details)", row.id)
 }
 
+/// The name of this link source, and its owner in the registry of link sources (`link_prefix`, EXT-434).
+pub(crate) const NAME: &str = "Paperless";
+pub(crate) const OWNER: &str = "paperless";
+
 /// The words of an error for the muted line (DMS-036): never the server's own text (SEC-041).
 pub(crate) fn short_words(e: &Error) -> String {
     match e {
@@ -373,13 +377,17 @@ impl Completion {
 
     /// Draw the list at `pos` (DMS-034, DMS-038): the header, the rows or one muted line. Only text is drawn: what the server said
     /// never renders as markup. Returns the row clicked.
-    pub(crate) fn popup(&self, ui: &Ui, id: egui::Id, pos: egui::Pos2) -> Option<usize> {
+    pub(crate) fn popup(&self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> (Option<usize>, egui::Rect) {
         let mut clicked = None;
         let p = theme::palette();
-        egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
+        let switch = crate::keys::link_switch(ui.ctx()).hint().map(|k| format!(" · {k}: the other of link and download")).unwrap_or_default();
+        let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(260.0);
-                ui.label(RichText::new("Paperless").small().color(p.muted));
+                ui.label(RichText::new(NAME).small().color(p.muted));
+                if let Some(query) = search {
+                    crate::link_prefix::search_field(ui, id, query);
+                }
                 for (i, row) in self.rows.iter().enumerate() {
                     let mut job = LayoutJob::default();
                     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -397,13 +405,13 @@ impl Completion {
                 if let Some(line) = self.status_line() {
                     ui.label(RichText::new(line).small().color(p.muted));
                 }
-                ui.label(RichText::new("↑↓ or Ctrl+J/K to move · Enter or click to pick · Alt+Shift+L: the other of link and download · Esc to close").small().color(p.faint));
+                ui.label(RichText::new(format!("↑↓ or Ctrl+J/K to move · Enter or click to pick{switch} · Esc to close")).small().color(p.faint));
                 if self.flip {
                     ui.label(RichText::new("This pick does the other one of link and download").small().color(p.muted));
                 }
             });
         });
-        clicked
+        (clicked, area.response.rect)
     }
 }
 

@@ -401,6 +401,7 @@ mod forge_tests;
 #[cfg(test)]
 mod forge_view_tests;
 mod idle;
+mod link_palette;
 pub(crate) mod new_note_kept;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
@@ -4925,6 +4926,8 @@ impl ShaleApp {
         // the colours of the people: counted in the background, and the snapshot the editor, the reader and the cards ask (PPL-008)
         self.person_colours_tick();
         crate::properties_ui::set_week_monday(ctx, self.cfg.calendar.week_starts_monday);
+        self.keymap.publish_link_switch(ctx);
+        self.list_paperless_source();
         if let Some(v) = self.vault.as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
@@ -5156,6 +5159,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
+        EditorAction::Say(message) => app_actions.push(Action::Toast(message)),
         EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),

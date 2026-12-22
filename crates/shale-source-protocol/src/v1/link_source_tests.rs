@@ -133,3 +133,10 @@ fn ext_442_read_posts_goes_only_with_read_only_and_takes_exact_paths() {
     }
     refused(&Manifest { capabilities: Capabilities { network: true, ..Capabilities::default() }, ..m }, "read_only");
 }
+
+// spec: EXT-433
+#[test]
+fn ext_433_the_full_picture_variant_has_the_wire_word_full() {
+    assert_eq!(serde_json::to_value(LinkVariant::Full).unwrap(), json!("full"));
+    assert_eq!(serde_json::from_value::<LinkVariant>(json!("full")).unwrap(), LinkVariant::Full);
+}

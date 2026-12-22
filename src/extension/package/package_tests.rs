@@ -1,7 +1,7 @@
 //! Tests of the packages and installing (EXT-026 to EXT-030, EXT-032, EXT-036, EXT-037, EXT-081 to EXT-083). Packages
 //! are built here: a tar.gz of a manifest and a helper, a checksum file, and a signature of a key made from a test seed.
 
-use super::compat::{speaks, widened};
+use super::compat::{speaks, widened, widened_reads};
 use super::file::{plain_id, verify_and_unpack, Context, Downloaded, Expected, MAX_PACKAGE};
 use super::index::{Entry, Index, MAX_INDEX, NAMESPACE};
 use super::installer::{installer, Kind, Request, Shipped};
@@ -12,7 +12,7 @@ use crate::digest::sha256_hex;
 use crate::unpack_tests::{tar_entry, tar_gz};
 use crate::update::kind::Os;
 use crate::update::sshsig::testing::{public, sign};
-use shale_source_protocol::{Capabilities, ProtocolRange, ProtocolVersion};
+use shale_source_protocol::{Capabilities, Manifest, ProtocolRange, ProtocolVersion};
 use std::path::{Path, PathBuf};
 use test_dir::TestDir;
 
@@ -514,6 +514,44 @@ fn ext_028_widening_names_what_was_off_and_is_on_now() {
     assert!(widened(&all, &none).is_empty(), "less is not asked");
     assert!(widened(&all, &all).is_empty());
     assert_eq!(widened(&Capabilities { network: true, ..Default::default() }, &Capabilities { network: true, oauth: true, ..Default::default() }), ["oauth"]);
+}
+
+/// Installs `zammad` at `version` with `head` as the top-level keys of its manifest.
+fn install_reading(env: &Env, tag: &str, version: &str, head: &str) -> Outcome {
+    let e = exp("zammad", version);
+    let text = format!("{head}\n{}", good_manifest("zammad", version, ""));
+    let files = write_files(&env.dir, tag, &e, &archive(&text, &linux().helper_name("zammad"), &[]), SEED, &e.namespace());
+    env.store().install(&e, &files.downloaded(), &env.ctx(version), false).unwrap()
+}
+
+// spec: EXT-028, EXT-442
+#[test]
+fn ext_442_an_update_that_may_write_more_names_the_key_and_a_narrower_one_does_not() {
+    let reading = |head: &str| toml::from_str::<Manifest>(&format!("{head}\n{}", good_manifest("zammad", SHALE, ""))).unwrap();
+    let never = reading("");
+    let only = reading("read_only = true");
+    let search = reading("read_only = true\nread_posts = [\"/api/search\"]");
+    let other = reading("read_only = true\nread_posts = [\"/api/other\"]");
+    assert_eq!(widened_reads(&only, &never), Some("read_only"));
+    assert_eq!(widened_reads(&search, &never), Some("read_only"));
+    assert_eq!(widened_reads(&only, &search), Some("read_posts"));
+    assert_eq!(widened_reads(&search, &other), Some("read_posts"));
+    for (old, new) in [(&search, &only), (&search, &search), (&never, &only), (&never, &search), (&never, &never)] {
+        assert_eq!(widened_reads(old, new), None);
+    }
+}
+
+// spec: EXT-028, EXT-442
+#[test]
+fn ext_442_an_update_that_drops_read_only_or_adds_a_post_path_asks_again() {
+    let env = Env::new("442-ask");
+    assert!(matches!(install_reading(&env, "v1", SHALE, "read_only = true"), Outcome::Installed(_)));
+    let Outcome::AsksAgain(staged) = install_reading(&env, "v2", NEXT, "read_only = true\nread_posts = [\"/api/search\"]") else { panic!("a new post path should ask") };
+    assert_eq!(staged.added, ["read_posts"]);
+    env.store().discard(*staged);
+    let Outcome::AsksAgain(staged) = install_reading(&env, "v3", NEXT, "") else { panic!("dropping read_only should ask") };
+    assert_eq!(staged.added, ["read_only"]);
+    assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE), "the old version is still the one in use");
 }
 
 #[test]

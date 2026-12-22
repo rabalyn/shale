@@ -205,6 +205,8 @@ open_enum!(
     LinkVariant {
         Thumb = "thumb",
         Preview = "preview",
+        /// The largest picture that the server made of an original which Shale can't open.
+        Full = "full",
         Original = "original",
     }
 );

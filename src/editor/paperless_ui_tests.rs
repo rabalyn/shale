@@ -150,3 +150,42 @@ fn dms_036_an_error_is_one_muted_line_and_typing_goes_on() {
     frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
     assert_eq!(text, "[[d rechn\n");
 }
+
+// spec: EXT-444, DMS-037
+#[test]
+fn ext_444_the_paperless_list_opens_at_a_place_and_the_selection_is_the_label_of_the_link() {
+    let (backend, _) = two_rows();
+    let (mut ed, mut h, v, _d, mut text) = setup("ext444d", Some(backend));
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("see Gas".into())]);
+    ed.set_selection(&h.ctx, egui::text::CCursorRange::two(egui::text::CCursor::new(4), egui::text::CCursor::new(7)));
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    ed.open_link_list(crate::dms::completion::OWNER);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while ed.assist.dms.rows.is_empty() {
+        assert!(std::time::Instant::now() < end, "the list did not come: {:?}", h.texts);
+        frame(&mut ed, &mut h, &v, &mut text, vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(text, "see Gas", "nothing is written before the pick");
+    let (_, action) = h.frame(&mut ed, &mut text, &v, Path::new(REL), vec![key(Key::Enter)]);
+    assert_eq!(text, "see [Gas](https://paperless.example/documents/11/details)");
+    assert!(matches!(action, Some(EditorAction::PaperlessPick { id: 11, ref title, .. }) if title == "Gas"), "the app decides link or download");
+}
+
+// spec: EXT-447, DMS-039
+#[test]
+fn ext_447_the_rebound_switch_key_works_the_old_one_does_not_and_the_line_shows_the_new_one() {
+    let (backend, _) = two_rows();
+    let (mut ed, mut h, v, _d, mut text) = setup("ext447", Some(backend));
+    let mut keymap = crate::keys::Keymap::from_overrides(&Default::default());
+    keymap.set(crate::keys::Action::LinkDownload, crate::keys::Binding::parse("Alt+Shift+F9").unwrap()).unwrap();
+    keymap.publish_link_switch(&h.ctx);
+    let hint = crate::keys::link_switch(&h.ctx).hint().unwrap();
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d rech", |e| !e.assist.dms.rows.is_empty());
+    assert!(shown(&h, &format!("{hint}: the other of link and download")), "{:?}", h.texts);
+    let chord = |k: Key| Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::ALT | Modifiers::SHIFT };
+    frame(&mut ed, &mut h, &v, &mut text, vec![chord(Key::L)]);
+    assert!(!ed.assist.dms.flip, "the old key switches nothing");
+    frame(&mut ed, &mut h, &v, &mut text, vec![chord(Key::F9)]);
+    assert!(ed.assist.dms.flip, "the new key does");
+}

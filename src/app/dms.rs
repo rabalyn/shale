@@ -56,6 +56,24 @@ impl ShaleApp {
         }
     }
 
+    /// Paperless is a link source of the registry while the vault has a server (EXT-434, DMS-030); the registry is touched only when that changes.
+    pub(crate) fn list_paperless_source(&mut self) {
+        use crate::dms::completion::{NAME, OWNER};
+        let settings = &self.vdata.settings.paperless;
+        let prefix = settings.is_configured().then(|| settings.prefix_or_default());
+        if self.dms.listed.as_deref() == prefix {
+            return;
+        }
+        let prefix = prefix.map(str::to_string);
+        match &prefix {
+            Some(p) => crate::link_prefix::register_own(OWNER, crate::link_prefix::Shown { name: NAME, icon: "paperless" }, p),
+            None => {
+                crate::link_prefix::unregister(OWNER);
+            }
+        }
+        self.dms.listed = prefix;
+    }
+
     /// Every frame: take in the downloads that have ended (DMS-040).
     pub(crate) fn dms_tick(&mut self, ctx: &Context) {
         // the views recognise Paperless links and ask for their previews through the context (DMS-057, DMS-059)
