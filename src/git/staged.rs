@@ -26,6 +26,16 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// The notice for a window that shows the vault `open`: [`words`](Self::words), with the vault named when it is another one (the window left it, or
+    /// closed it, while the sync that kept the version still ran). The command to get a file back works in that vault's folder only.
+    pub fn words_for(&self, open: Option<&Path>) -> String {
+        let shown = open.is_some_and(|o| crate::known_vaults::canonical(o) == crate::known_vaults::canonical(&self.vault));
+        if shown {
+            return self.words();
+        }
+        crate::i18n::tr_args("staged-kept-vault", &[("vault", &self.vault.display().to_string()), ("message", &self.words())])
+    }
+
     /// The message for the person, in the language of this thread. No file name, no content.
     pub fn words(&self) -> String {
         let files = self.files.to_string();

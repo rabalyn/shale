@@ -1076,6 +1076,7 @@ paperless-token-not-removed = Das Paperless-Token von { $server } liegt noch im 
 
 staged-kept = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es weitergemacht hat. Eine Datei zurückholen: git show { $ref }:DATEI
 staged-kept-moved = Im Git-Zwischenspeicher (Staging-Bereich) lag eine Version von { $files } Datei(en), die in keinem Commit und nicht in der Datei war. Shale hat sie als { $ref } aufbewahrt, bevor es den Verlauf verschoben hat. Eine Datei zurückholen: git --git-dir="{ $dir }" show { $ref }:DATEI
+staged-kept-vault = Im Vault { $vault }: { $message }
 
 # The right-click menu of the note editor (EDIT-321).
 menu-cut = Ausschneiden
