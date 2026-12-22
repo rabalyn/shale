@@ -134,6 +134,8 @@ your own.
   a minute; Bluesky's video service does the same, and Shale waits for it (up to five minutes). Bluesky takes videos up to ten minutes: with ffmpeg installed Shale checks that before it uploads, and sends the picture's size so the video is not drawn with bars. Before
   it uploads, Bluesky is asked whether your account may upload a video now and its answer is shown if
   not. A GIF is added as a picture.
+- **A picture or video of your vault is sent whole.** While a sync, a restore, a move or an import is changing files, or while an
+  unfinished pull has not been repaired, the post is not sent and stays in the box.
 - **Language**: the box has a **Language** list (it starts with **Settings → Feeds → Post language**, which
   starts as the language of your system). It is sent with the post so others can filter by it; choose
   "No language" to send none. The next post of the account starts with the language you chose last (Shale keeps it, also after a restart).

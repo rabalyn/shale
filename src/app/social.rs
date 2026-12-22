@@ -251,6 +251,7 @@ impl ShaleApp {
         let mut open = self.open_feed_refs();
         open.extend(self.feeds_notify_refs(ctx));
         let accounts = self.cfg.social_accounts.clone();
+        self.social.vault = self.vault.as_ref().map(|v| v.root.clone());
         self.social.tick(ctx, &accounts, &open, Instant::now());
         self.social.start_fetches(ctx, &accounts);
         let free = matches!(self.modal, None | Some(Modal::Import(_)));

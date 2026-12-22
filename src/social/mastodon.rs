@@ -12,7 +12,9 @@ use super::schedule::Scheduled;
 use super::video::{self, DraftVideo};
 use super::*;
 use crate::html_markdown::html_to_markdown;
+use crate::social::actions::from_vault;
 use serde_json::json;
+use std::path::Path;
 
 const REDIRECT: &str = "urn:ietf:wg:oauth:2.0:oob";
 const SCOPE: &str = "read write";
@@ -428,9 +430,9 @@ pub fn send(server: &str, token: &str, d: &Draft, poll: std::time::Duration) -> 
     if d.video.is_some() && !d.pictures.is_empty() {
         return Err("A post has pictures or a video, not both.".into());
     }
-    let mut media = d.pictures.iter().map(|p| upload(&server, token, p, d.info.image_bytes, poll)).collect::<Result<Vec<_>, _>>()?;
+    let mut media = d.pictures.iter().map(|p| upload(&server, token, p, d.vault.as_deref(), d.info.image_bytes, poll)).collect::<Result<Vec<_>, _>>()?;
     if let Some(v) = &d.video {
-        media.push(upload_video(&server, token, v, d.info.video_bytes, poll)?);
+        media.push(upload_video(&server, token, v, d.vault.as_deref(), d.info.video_bytes, poll)?);
     }
     // the same key for a retry of the same draft: the server answers with the post it made the first time (SOC-057)
     let key = format!("Idempotency-Key: {}", d.key);
@@ -444,15 +446,15 @@ pub fn send(server: &str, token: &str, d: &Draft, poll: std::time::Duration) -> 
 
 /// One picture with its description → the id of the media attachment. A server that processes
 /// the picture later (`url` still null) is asked again until it is ready.
-fn upload(server: &str, token: &str, pic: &DraftPicture, limit: u64, poll: std::time::Duration) -> Result<String, ActionError> {
-    let prepared = prepare(&pic.path, Network::Mastodon, limit)?;
+fn upload(server: &str, token: &str, pic: &DraftPicture, vault: Option<&Path>, limit: u64, poll: std::time::Duration) -> Result<String, ActionError> {
+    let prepared = from_vault(vault, &pic.path, || prepare(&pic.path, Network::Mastodon, limit))?;
     let file = TempFile::new(&prepared.bytes, prepared.ext)?;
     upload_file(server, token, &file, prepared.mime, &pic.alt, poll, 30)
 }
 
 /// The video → the id of its media attachment; the server converts it, which takes a while (asked every `poll`, up to 5 minutes at the real pace).
-fn upload_video(server: &str, token: &str, v: &DraftVideo, limit: u64, poll: std::time::Duration) -> Result<String, ActionError> {
-    let prepared = video::prepare(&v.path, limit)?;
+fn upload_video(server: &str, token: &str, v: &DraftVideo, vault: Option<&Path>, limit: u64, poll: std::time::Duration) -> Result<String, ActionError> {
+    let prepared = from_vault(vault, &v.path, || video::prepare(&v.path, limit))?;
     upload_file(server, token, &prepared.file, prepared.mime, &v.alt, poll, 300)
 }
 
@@ -758,6 +760,7 @@ mod tests {
             language: String::new(),
             video: None,
             info: InstanceInfo::defaults(Network::Mastodon),
+            vault: None,
             key: "keymasto0000a".into(),
         }
     }
@@ -1150,5 +1153,24 @@ mod tests {
         assert!(c.thread_view(&gone).is_err());
         assert!(c.thread_view(&Post { id: "../x".into(), ..post }).unwrap_err().contains("bad post id"));
         assert_eq!(handle.join().unwrap(), ["GET /api/v1/statuses/3/context", "GET /api/v1/statuses/9/context"]);
+    }
+
+    // spec: DATA-041
+    // Call `prepare` in `upload` or `video::prepare` in `upload_video` without `from_vault` and the held file is read and the upload is tried.
+    #[test]
+    fn data_041_a_picture_or_video_of_the_vault_is_not_read_for_a_post_while_the_files_are_being_changed() {
+        let d = test_dir::TestDir::new("data-041-social");
+        std::fs::write(d.join("a.png"), crate::social::actions::tests::png(20, 20, false)).unwrap();
+        std::fs::write(d.join("a.mp4"), b"\0\0\0\x18ftypisom\0\0\x02\0isommp41").unwrap();
+        let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&d));
+        tree.set_reader_wait(std::time::Duration::from_millis(20));
+        let _held = tree.try_hold().expect("free");
+        let vault = Some(d.to_path_buf());
+        let picture = Draft { pictures: vec![DraftPicture { path: d.join("a.png"), alt: String::new() }], vault: vault.clone(), ..draft("x") };
+        let video = Draft { video: Some(DraftVideo { path: d.join("a.mp4"), alt: String::new() }), vault, ..draft("x") };
+        for post in [picture, video] {
+            let e = send("http://127.0.0.1:9", "tok", &post, std::time::Duration::ZERO).unwrap_err().to_string();
+            assert_eq!(e, crate::one_state::busy_words());
+        }
     }
 }
