@@ -119,6 +119,15 @@ pub struct Manifest {
     /// The prefix of `[[` link completion fed by `remote_search` (ADR-0056, decision 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_assist: Option<String>,
+    /// The add-on's link source (feature `link-source`, EXT-434, TOML `[link_source]`); its letter after `[[` is `link_assist`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_source: Option<super::link_source::LinkSourceDecl>,
+    /// The add-on only reads (EXT-442): the host's broker sends `GET` and `HEAD` for it, and `POST` to the paths of `read_posts`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// The paths below the account's address that a `read_only` add-on may `POST` to, word for word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_posts: Vec<String>,
     /// The one letter that starts a query of the search over everything for this extension's items (`z:`); none: the
     /// extension's items are found by a query with no prefix only (EXT-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,6 +462,9 @@ pub(crate) mod fixtures {
             }],
             targets: vec!["x86_64-unknown-linux-gnu".into()],
             link_assist: Some("mail".into()),
+            link_source: None,
+            read_only: false,
+            read_posts: vec![],
             search_prefix: Some("e".into()),
             credential: None,
             note_layout: None,

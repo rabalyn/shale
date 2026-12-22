@@ -29,6 +29,8 @@ mod held_keys;
 mod insert_assist_ui_tests;
 mod layouter;
 #[cfg(test)]
+mod link_at_ui_tests;
+#[cfg(test)]
 mod link_prefix_ui_tests;
 pub(crate) mod menu;
 mod mermaid_ui;
@@ -888,6 +890,8 @@ pub enum EditorAction {
     AddBlockId { note: String, line: usize, text: String, id: String },
     /// pasted pictures / files were saved in the media folder (EDIT-019): refresh the file list and say what was saved
     Pasted(String),
+    /// something the person asked of the editor was not done: say why
+    Say(String),
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
     /// the text is held back and comes back with [`NoteEditor::pending_paste`]
     AskLiftHeadings(String),
@@ -2205,6 +2209,12 @@ impl NoteEditor {
         ui.ctx().data_mut(|d| d.insert_temp(key, placed));
     }
 
+    /// Opens the list of the link source `owner` (an owner of [`crate::link_prefix::entries`]) at the caret or selection in the next frame (EXT-444). The note is
+    /// untouched until the pick.
+    pub fn open_link_list(&mut self, owner: &str) {
+        self.assist.ask_at(owner);
+    }
+
     /// Give the editor the settings of the window before it is drawn: the tab of a note and the
     /// peek of a card of a board (BOARD-013) edit the same way.
     pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings, media: &crate::media::MediaPlayer) {
@@ -2421,11 +2431,11 @@ impl NoteEditor {
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again
             self.focus_retry = 3;
-        } else if self.request_focus {
+        } else if self.request_focus && !self.assist.place_open() {
             self.restore_selection(ui.ctx(), text);
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             self.focus_retry = 3;
-        } else if self.focus_retry > 0 {
+        } else if self.focus_retry > 0 && !self.assist.place_open() {
             if ui.ctx().memory(|m| m.has_focus(self.id)) {
                 self.focus_retry = 0;
             } else {
@@ -2937,7 +2947,7 @@ impl NoteEditor {
             }
         }
 
-        let (c, a) = self.assist.after(ui, text, vault, &output, self.typing(), media_handled);
+        let (c, a) = self.assist.after_or_at(ui, (rel, text), vault, &output, self.typing(), media_handled);
         changed |= c;
         if a.is_some() {
             action = a;

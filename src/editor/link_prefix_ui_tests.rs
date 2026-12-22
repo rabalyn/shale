@@ -8,6 +8,7 @@ use egui::Event;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+const SHOWN: link_prefix::Shown = link_prefix::Shown { name: "Test forges", icon: "test" };
 const REL: &str = "Start here.md";
 const ONE: &str = "https://git.example.test/ada/shale/issues/12";
 const TWO: &str = "https://git.example.test/ada/shale/issues/13";
@@ -41,7 +42,7 @@ impl Source for TwoRows {
 fn setup(tag: &str, prefix: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String, Arc<TwoRows>) {
     let (v, d) = vault_for_tests(tag);
     let source = Arc::<TwoRows>::default();
-    link_prefix::register(tag, prefix, None, source.clone());
+    link_prefix::register(tag, SHOWN, prefix, None, source.clone());
     let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
     ed.request_focus = true;
     let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -162,7 +163,7 @@ impl Source for Shifting {
 fn frg_204_enter_writes_the_link_the_person_looked_at_when_the_rows_are_made_again_and_nothing_when_that_row_is_gone() {
     let (v, _d) = vault_for_tests("lpui-shift");
     let source = Arc::new(Shifting { revision: std::sync::atomic::AtomicU64::new(0) });
-    link_prefix::register("lpui-shift", "tqs", None, source.clone());
+    link_prefix::register("lpui-shift", SHOWN, "tqs", None, source.clone());
     let mut ed = NoteEditor::new(egui::Id::unique("lpui-shift".to_string()));
     ed.request_focus = true;
     let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
@@ -182,7 +183,7 @@ fn frg_204_enter_writes_the_link_the_person_looked_at_when_the_rows_are_made_aga
 
     // the row is gone when Enter comes: nothing is written in that frame, and the list stays on its first row
     let source = Arc::new(Shifting { revision: std::sync::atomic::AtomicU64::new(0) });
-    link_prefix::register("lpui-shift", "tqs", None, source.clone());
+    link_prefix::register("lpui-shift", SHOWN, "tqs", None, source.clone());
     let mut text = String::new();
     let mut ed = NoteEditor::new(egui::Id::unique("lpui-shift2".to_string()));
     ed.request_focus = true;

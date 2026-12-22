@@ -104,6 +104,7 @@ impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
+        net.limit_to_reads(manifest);
         // what a write that ended badly left of its downloads goes with the start of the add-on
         let _ = std::fs::remove_dir_all(spool.dir().with_file_name("addon-scratch"));
         // the core splits a layout note into parts only with the layout of the add-on that wrote it, so a rewrite by the host (a rename that points a link at another file) is no

@@ -125,6 +125,7 @@ the settings themselves in [[Settings reference]].
 | Languages | The language of the window: System, English, Deutsch or a language file you added ([[Translating Shale]]) | none | none |
 | Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); the actions `global.focus_sidebar` and `global.focus_editor` have no default key, use the panes by number | none | Everywhere |
 | Links | Link to a note and web link buttons ([[Notes and links]]) | `Alt+L` `Alt+W` | Note view |
+| Link or download | Switch link and download for this pick, in the list of Paperless documents and in the file picker ([[Paperless]], [[Notes and links]]); `note.link_download` | `Alt+Shift+L` | Note view |
 | Link preview | Preview the link under the cursor, in vim normal mode ([[Editor]]) | `Shift+K` | Vim-style editing, normal mode |
 | Lists | Bullet list, numbered list and task buttons ([[Editor]]) | `Alt+U` `Alt+O` `Alt+T` | Note view |
 | List windows | The pickers, the quick switcher and the font list: next, previous, open, close, and the sources of the search of everything | `↓` `Ctrl+J` `↑` `Ctrl+K` `Enter` `Esc` `Shift+Tab` `Tab` `Ctrl+Shift+G` | List windows (pickers, quick switcher) |

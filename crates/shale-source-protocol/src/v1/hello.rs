@@ -190,6 +190,10 @@ pub mod feature {
     /// `forge/act`, `forge/act_lookup` and `forge/job_log`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, EXT-416, #1329, #1335, #1501). Used only when both sides list it.
     pub const FORGE: &str = "forge";
 
+    /// The manifest's `[link_source]` and the requests `link/search`, `link/card` and `link/file` (EXT-430 to EXT-434, #1584). Used only when both sides list it;
+    /// within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const LINK_SOURCE: &str = "link-source";
+
     /// The add-on keeps the `send_id` of a message, edit or file command in its account's own store after the client stored the request, returns it on the outcome, and
     /// answers `chat/stored` (EXT-414, #1545). Used only when both sides list it; it needs `chat-send`. Within a major it changes only by adding. It is not one of
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.

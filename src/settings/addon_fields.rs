@@ -14,6 +14,7 @@ use crate::extension::app::AddonsApp;
 use crate::theme;
 use eframe::egui::{self, Ui};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 /// The anchor of a field: `addons.<add-on id>.<field>`.
 pub fn anchor_id(addon: &str, field: &str) -> String {
@@ -27,6 +28,7 @@ pub fn extras(app: &AddonsApp, addons: &Map<String, Value>) -> Vec<Extra> {
     let mut out = Vec::new();
     for shipped in app.installed() {
         let Some(section) = app.settings.section(&shipped.id) else { continue };
+        let section = with_prefix(section, app, addons, &shipped.id);
         let name = name_of(&shipped.id);
         let tab = super::SettingsTab::Addon(super::addon_tabs::key_of(app, &shipped.id));
         out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab, label: format!("{name}: {}", f.label), help: f.description.clone() }));
@@ -138,13 +140,27 @@ pub fn of(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>, id: &st
     let mut changed = false;
     if let Some(section) = app.settings.section(id) {
         theme::section(ui, "Settings");
-        changed |= show(ui, id, section, addons);
+        changed |= show(ui, id, &with_prefix(section, app, addons, id), addons);
     } else if let Some(why) = app.settings.refusal(id) {
         let name = name_of(id);
         theme::section(ui, "Settings");
         theme::problem(ui, format!("The settings of {name} are not available: {why}. What is written for it in the settings file is kept as it is."));
     }
     changed
+}
+
+/// `section` with `{prefix}` of its help texts filled in with the prefix in force for the add-on (EXT-446).
+fn with_prefix<'a>(section: &'a Section, app: &AddonsApp, addons: &Map<String, Value>, id: &str) -> Cow<'a, Section> {
+    if !section.fields.iter().any(|f| f.description.contains("{prefix}")) {
+        return Cow::Borrowed(section);
+    }
+    let chosen = addons.get(id).and_then(|v| v.get("link_prefix")).and_then(Value::as_str);
+    let declared = app.manifest(id).and_then(|m| m.link_assist);
+    let mut section = section.clone();
+    for f in &mut section.fields {
+        f.description = crate::link_prefix::in_help(&f.description, id, chosen, declared.as_deref());
+    }
+    Cow::Owned(section)
 }
 
 /// Whether add-on `id` has settings, or a refused schema, to draw.

@@ -326,10 +326,10 @@ pub fn server_grant(kind: &str, url: &str) -> Result<Grant, String> {
     Ok(Grant::new().named(&format!("{kind} {key}")).keyed(&key).own(&o.host, &[o.port]).approved(&crate::connector_hosts::approved(&key)))
 }
 
-/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, a header named like a token): it goes only to the own server.
+/// Whether a header line carries a login (`Authorization`, `Cookie`, `Proxy-Authorization`, `x-api-key`, a header named like a token): it goes only to the own server.
 fn is_login_header(line: &str) -> bool {
     let name = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
-    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization") || name.ends_with("token")
+    matches!(name.as_str(), "authorization" | "cookie" | "proxy-authorization" | "x-api-key") || name.ends_with("token")
 }
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
@@ -1717,7 +1717,7 @@ pub(crate) mod tests {
     // spec: XWIKI-047
     #[test]
     fn sec_051_a_cookie_and_a_token_header_are_login_headers_that_stay_with_the_own_server() {
-        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "X-Form-Token: t", "Authorization: Basic x"] {
+        for line in ["Cookie: JSESSIONID=x", "cookie:a=b", "X-Form-Token: t", "X-Api-Key: k", "Authorization: Basic x"] {
             assert!(is_login_header(line), "{line}");
         }
         assert!(!is_login_header("Accept: application/xml") && !is_login_header("Content-Type: application/xml"));

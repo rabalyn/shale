@@ -419,6 +419,7 @@ actions! {
     NoteFind => "note.find", "Find in the note (opens the find bar)", NoteView, ["Ctrl+F"];
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
+    LinkDownload => "note.link_download", "Switch link and download for this pick", Editor, ["Alt+Shift+L"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
@@ -582,6 +583,35 @@ pub const FOCUS_PANES: [Action; 10] = [Action::FocusPane0, Action::FocusPane1, A
 /// The actions of the first ten ribbon items, in order (KEY-015).
 pub const RIBBON_SLOTS: [Action; 10] =
     [Action::RibbonSlot1, Action::RibbonSlot2, Action::RibbonSlot3, Action::RibbonSlot4, Action::RibbonSlot5, Action::RibbonSlot6, Action::RibbonSlot7, Action::RibbonSlot8, Action::RibbonSlot9, Action::RibbonSlot10];
+
+/// The keys of [`Action::LinkDownload`] in force, for the lists of a text box, which has no keymap (EXT-447): the window puts them into the context
+/// ([`Keymap::publish_link_switch`]); where nothing did, the default.
+#[derive(Clone)]
+pub struct LinkSwitch(Vec<Binding>);
+
+fn link_switch_id() -> eframe::egui::Id {
+    eframe::egui::Id::unique("key-link-download")
+}
+
+pub fn link_switch(ctx: &eframe::egui::Context) -> LinkSwitch {
+    ctx.data(|d| d.get_temp::<LinkSwitch>(link_switch_id())).unwrap_or_else(|| LinkSwitch(Keymap::from_overrides(&Default::default()).bindings(Action::LinkDownload)))
+}
+
+impl LinkSwitch {
+    /// Takes the key out of the frame's input if it was pressed, with the character it typed (Option+Shift+L is a letter on a Mac).
+    pub fn take(&self, input: &mut InputState) -> bool {
+        let pressed = self.0.iter().any(|b| b.0.len() == 1 && consume_exact(input, b.0[0]));
+        if pressed {
+            input.events.retain(|e| !matches!(e, Event::Text(_)));
+        }
+        pressed
+    }
+
+    /// The key as the line under a list shows it; none while the action has no key.
+    pub fn hint(&self) -> Option<String> {
+        self.0.first().map(Binding::display)
+    }
+}
 
 /// Ctrl chords of text editing, which a Global binding must not swallow.
 const RESERVED_TEXT: [(bool, Key); 7] = [(false, Key::A), (false, Key::C), (false, Key::V), (false, Key::X), (false, Key::Z), (false, Key::Y), (true, Key::Z)];
@@ -776,6 +806,12 @@ impl Keymap {
     /// them, `None` for an action that is not bound.
     pub fn hint(&self, a: Action) -> Option<String> {
         (!self.bindings(a).is_empty()).then(|| self.display(a))
+    }
+
+    /// Makes the key of the link and download switch known to the text boxes (see [`link_switch`]).
+    pub fn publish_link_switch(&self, ctx: &eframe::egui::Context) {
+        let keys = LinkSwitch(self.bindings(Action::LinkDownload));
+        ctx.data_mut(|d| d.insert_temp(link_switch_id(), keys));
     }
 
     /// Take the key press of `a` out of the frame's input: true when one of its bindings (single
@@ -1105,7 +1141,8 @@ mod tests {
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
         // (+ the favourite key of the forge tree, FRG-297)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1);
+        // (+ note.link_download, EXT-447)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
