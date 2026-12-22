@@ -1,8 +1,8 @@
 # Spec: the NetBox add-on (NBX)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1585. The add-on `netbox` finds the objects of a NetBox for `[[n ` and shows their attributes in a card.
-The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-443 in [addon-api.md](addon-api.md); this file says only what is NetBox's own.
+Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1585. The add-on `netbox` finds the objects of a NetBox for `[[n ` (the default letter, EXT-446) and shows their attributes in a card.
+The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-447 in [addon-api.md](addon-api.md); this file says only what is NetBox's own.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|

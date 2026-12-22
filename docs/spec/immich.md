@@ -1,8 +1,8 @@
 # Spec: the Immich add-on (IMM)
 
 **IS NOW** = true of the code today · **SHOULD BE** = agreed target. Format: [ADR-0001](../decisions/0001-spec-driven-development.md).
-Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1586. The add-on `immich` finds the pictures of an Immich server for `[[i `, shows a card and names the file for a download.
-The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-443 in [addon-api.md](addon-api.md); this file says only what is Immich's own.
+Design: [ADR-0085](../decisions/0085-link-sources-and-cards.md) (Proposed). Issue: #1586. The add-on `immich` finds the pictures of an Immich server for `[[i ` (the default letter, EXT-446), shows a card and names the file for a download.
+The list, the card, the caches, the limits and the download are the shared part, EXT-430 to EXT-447 in [addon-api.md](addon-api.md); this file says only what is Immich's own.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
@@ -10,7 +10,7 @@ The list, the card, the caches, the limits and the download are the shared part,
 | IMM-002 | **An account** is the address of the server, a name, the key (scheme `api-key`, EXT-443) and whether to search by content. The form names the permissions: `asset.read` and `asset.view`, and `asset.download` only for originals. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-003 | **The search** asks by file name and by description, and by content when the account has it on: at most 3 requests for one text, at most 8 hits each, no picture twice. When the server has content search off, the add-on says so once in a muted line and does not ask for it again until it starts anew. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-004 | **A row** shows the file name, the date it was taken, and the city when there is one; a video is marked as one. With the owner's yes to Q2 of ADR-0085 it also has a small picture, asked for only for rows that are drawn, at most 4 at once. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
-| IMM-005 | **Link or Download**: every row of a picture offers both. Enter, Tab and a click link; Alt+Shift+L turns the open list to Download and back, as for `[[d ` (DMS-039), and each row has a Download button for the pointer and for touch. A video can only be linked. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
+| IMM-005 | **Link or Download**: every row of a picture offers both. Enter, Tab and a click link; the key of EXT-447 turns the open list to Download and back, as for `[[d ` (DMS-039), and each row has a Download button for the pointer and for touch. A video can only be linked. The manifest declares the insert "Picture from Immich" (EXT-445). (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-006 | **The link** is `<address>/photos/<id>` with the file name without its ending as the label, or the description when there is a short one. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-007 | **The card** shows the file name, date taken, place in words, camera and lens, size in pixels and bytes, albums and people when the key may see them, and the description. Coordinates are never shown and never leave the add-on. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
 | IMM-008 | **What a download saves** is Q1 of ADR-0085. Recommended and specified so until the owner says otherwise: the reduced picture, decoded and written anew by Shale, so no metadata of the source is left whatever the server sent; "Original" is a choice of its own that says that the file may hold the place where it was taken, and its bytes are saved unchanged. `size=fullsize` is never asked for, because it may be the original. (#1586) | SHOULD BE | planned: `crates/shale-addon-immich` | |
