@@ -601,13 +601,14 @@ impl MailView {
     /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     /// Take what a paste offers: files and pictures are handed to the window, which copies them into the vault and attaches them. Files that
     /// cannot be attached for their size are refused before anything is copied.
-    fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect, asking: bool) {
+    pub(super) fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect) {
         use crate::media::clipboard::{claim, submit, Claim};
         use crate::media::paste_in::{Item, Request, To};
-        if asking || self.compose.is_none() || !crate::media::clipboard::focus_in(ctx, body) {
+        // nothing is attached while the draft is asked about or encrypted
+        if !crate::media::clipboard::focus_in(ctx, body) {
             return;
         }
-        let Some(c) = self.compose.as_mut() else { return };
+        let Some(c) = self.compose.as_mut().filter(|c| c.ask.is_none() && c.crypting.is_none()) else { return };
         let to = To::Mail { draft: c.draft.id.clone() };
         match claim(ctx, crate::media::clipboard_image) {
             Some(Claim::Files(files)) => {
@@ -667,7 +668,6 @@ impl MailView {
         // the account of a draft that is not in the settings: it is named as such in From, never as the first account (MAIL-255)
         let away_title = self.compose.as_ref().filter(|c| !accounts.iter().any(|a| a.0 == c.draft.account)).map(|c| format!("Not in the settings: {}", self.account_title(&c.draft.account)));
         let have_vault = self.vault.is_some();
-        self.paste_attachments(&ctx, body, asking);
         let Some(c) = self.compose.as_mut() else { return out };
         ui.painter().line_segment([body.left_top(), body.right_top()], egui::Stroke::new(1.0, theme::palette().border));
         ui.scope_builder(UiBuilder::new().max_rect(body.shrink2(Vec2::new(18.0, 10.0))), |ui| {
