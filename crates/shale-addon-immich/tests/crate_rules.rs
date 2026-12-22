@@ -44,7 +44,10 @@ fn imm_002_the_form_has_the_key_and_search_by_content() {
     let m = manifest();
     let credential = m.credential.expect("a credential");
     assert_eq!((credential.field.as_str(), credential.scheme), ("api_key", CredentialScheme::ApiKey));
-    let fields = m.account_schema.expect("an account schema").fields;
+    let schema = m.account_schema.expect("an account schema");
+    // the add-on only answers: nothing of it is synced (EXT-453)
+    assert!(!schema.sync);
+    let fields = schema.fields;
     let shown: Vec<(&str, &FieldKind)> = fields.iter().map(|f| (f.id.as_str(), &f.kind)).collect();
     assert_eq!(shown, [("api_key", &FieldKind::Secret), ("search_content", &FieldKind::Checkbox)]);
     assert_eq!(fields[1].default.as_ref().and_then(|d| d.as_bool()), Some(true));

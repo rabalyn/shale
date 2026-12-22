@@ -58,7 +58,7 @@ id = "token"
 label = "API token"
 kind = "secret"
 required = true
-help = "A Zammad user token with the permission ticket.agent (Profile, Token access). It is kept in the system's keyring and never written to a file."
+help = "A Zammad user token with the permission ticket.agent (Profile, Token access)."
 
 # The queries that choose the tickets (ZAM-013): without one nothing is synced.
 [[account_schema.fields]]
