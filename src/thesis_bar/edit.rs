@@ -359,7 +359,8 @@ pub fn site(text: &str, sel: Range<usize>) -> Option<Site> {
         if let Some(j) = inner.find("]]") {
             let rest = &inner[j + 2..];
             if rest.is_empty() || rest.starts_with("{#") {
-                let (target, alias) = inner[..j].split_once('|').map_or((&inner[..j], ""), |(a, b)| (a, b));
+                let (target, alias) = markdown::wiki_split(&inner[..j]);
+                let alias = alias.unwrap_or("");
                 let stem = target.rsplit('/').next().unwrap_or(target);
                 let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
                 let at = off + (line.len() - t.len()) + 3 + j + 2;

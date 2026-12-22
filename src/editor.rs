@@ -1577,7 +1577,8 @@ impl NoteEditor {
     fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
         let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
-        let Some(new) = crate::file_drag::links::insert_at(text, byte, links) else { return false };
+        let links = markdown::fit_to_row(text, byte, links);
+        let Some(new) = crate::file_drag::links::insert_at(text, byte, &links) else { return false };
         let end = byte + new.len() - text.len();
         let before = text.clone();
         self.commit(ui, text, new, end..end, hist);
@@ -1829,9 +1830,9 @@ impl NoteEditor {
     /// A pasted picture or list of media files becomes a link to the file saved in the media folder
     /// (EDIT-019): the paste event is turned into a paste of the link, so the text box (or vim's `p`)
     /// puts it in as any other paste. Other pastes are left alone.
-    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault) -> Option<EditorAction> {
+    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault, in_row: bool) -> Option<EditorAction> {
         let said = if std::mem::take(&mut self.paste_markdown) { self.paste_markdown_now(ui, vault, crate::media::clipboard_html) } else { None };
-        self.paste_media_with(ui, vault, crate::media::clipboard_image).or(said)
+        self.paste_media_with(ui, vault, in_row, crate::media::clipboard_image).or(said)
     }
 
     /// Paste as Markdown (CLIP-056): the clipboard's web page, through the converter of the clips, is pasted at the
@@ -1861,7 +1862,7 @@ impl NoteEditor {
 
     /// `paste_media` with the clipboard's picture given: a pasted text that is only an `<img>` tag
     /// (a picture copied in a browser) is replaced by that picture if the clipboard has one.
-    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
+    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, in_row: bool, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
         if !ui.ctx().memory(|m| m.has_focus(self.id)) {
             return None;
         }
@@ -1921,6 +1922,9 @@ impl NoteEditor {
                     _ => None,
                 };
                 if let Some(mut links) = links {
+                    if in_row {
+                        links = markdown::escape_bars(&links);
+                    }
                     if linewise {
                         links.push('\n');
                     }
@@ -1940,13 +1944,16 @@ impl NoteEditor {
     }
 
     /// The answer to [`EditorAction::AskOutsideFiles`]: the files are brought into the note at the cursor.
-    fn paste_files_chosen(&mut self, ui: &mut Ui, vault: &Vault) -> Option<EditorAction> {
+    fn paste_files_chosen(&mut self, ui: &mut Ui, vault: &Vault, in_row: bool) -> Option<EditorAction> {
         let (text, how) = self.pending_files.take()?;
         let mut tree = None;
         if crate::media::pasted_files(&text).is_some_and(|f| f.iter().any(|f| crate::media::intake::copies(how, f))) && !crate::media::take_tree(&mut tree, &vault.root) {
             return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
         }
         let (mut links, msg) = crate::media::paste_text_to_links(tree.as_ref(), &vault.root, vault.libraries(), &text, how, crate::media::local_date())?;
+        if in_row {
+            links = markdown::escape_bars(&links);
+        }
         if self.vim_enabled && self.vim.paste_pending {
             links.push('\n');
         }
@@ -2395,13 +2402,15 @@ impl NoteEditor {
             action = keys.action.take();
         }
         let media_handled = keys.handled;
-        if let Some(a) = self.paste_media(ui, vault) {
+        // the links a paste makes are written for the place: in a table row their bar is escaped (LINK-085)
+        let in_row = markdown::in_table_row(text, self.selection_bytes(ui.ctx(), text).start);
+        if let Some(a) = self.paste_media(ui, vault, in_row) {
             action = Some(a);
         }
         if let Some(a) = self.hold_paste_without_h1(ui) {
             action = Some(a);
         }
-        if let Some(a) = self.paste_files_chosen(ui, vault) {
+        if let Some(a) = self.paste_files_chosen(ui, vault, in_row) {
             action = Some(a);
         }
         if let Some(t) = self.pending_paste.take() {
@@ -4356,6 +4365,25 @@ mod tests {
         assert_eq!(click_100_percent_with((2, 2)).1, (2, 2), "the cursor before the link stays");
         assert_eq!(click_100_percent_with((4, 1)).1, (4, 1), "a selection before the link stays");
         assert_eq!(click_100_percent_with((26, 23)).1, (27, 24), "a selection behind the link moves as a whole");
+    }
+
+    // spec: LINK-085
+    #[test]
+    fn link_085_links_dropped_into_a_table_row_get_an_escaped_bar() {
+        let (v, _d) = vault_for_tests("drop-row");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("| a |\n|---|\n| x |\n\nplain");
+        let mut ed = NoteEditor::new(egui::Id::unique("drop-row"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        let at = text.find("x |").unwrap() + 1;
+        ed.insert_links(Some(at), "[[Plan|words]]".into());
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert!(text.contains("[[Plan\\|words]]"), "{text:?}");
+        let end = text.chars().count();
+        ed.insert_links(Some(end), "[[Plan|words]]".into());
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert!(text.ends_with("[[Plan|words]]"), "outside a table the bar stays as it is: {text:?}");
     }
 
     // spec: EDIT-052
@@ -6451,7 +6479,7 @@ mod tests {
             let _ = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.memory_mut(|m| m.request_focus(ed.id));
-                    action = ed.paste_media_with(ui, &v, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
+                    action = ed.paste_media_with(ui, &v, false, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
                 });
             });
             action

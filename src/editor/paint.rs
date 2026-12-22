@@ -102,6 +102,7 @@ impl NoteEditor {
             let range_in_note = view.to_note_bytes(range.clone());
             if text.get(range_in_note.clone()) == now_text.get(range.clone()) {
                 let link = markdown::embed_with_width(&text[range_in_note.clone()], w);
+                let link = markdown::fit_to_row(text, range_in_note.start, &link).into_owned();
                 // the cursor and the selection move with the text (EDIT-052)
                 let old = markdown::byte_to_char(text, range_in_note.start)..markdown::byte_to_char(text, range_in_note.end);
                 let new_len = link.chars().count();

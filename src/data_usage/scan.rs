@@ -156,7 +156,7 @@ fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &Has
     while let Some(start) = rest.find("[[") {
         let after = &rest[start + 2..];
         let Some(end) = after.find("]]") else { break };
-        let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
+        let target = crate::markdown::wiki_split(&after[..end]).0.split('#').next().unwrap_or_default().trim();
         let target = Path::new(target);
         // the files of the media folder, and those of an addon's `data/` folder (ADDON-009, the pictures and files of a source)
         if (media.holds(target) || sizes.contains_key(target)) && linked.insert(target.to_path_buf()) {

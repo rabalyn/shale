@@ -513,6 +513,8 @@ impl LinkAssist {
                         action = Some(EditorAction::CreatePerson(name.clone()));
                     }
                     let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
+                    // `Note|Alias` in a table row (LINK-085)
+                    let name = markdown::fit_to_row(text, qstart_byte, &name).into_owned();
                     let closes = text[cur_byte..].starts_with("]]");
                     let insert = if closes { name.clone() } else { format!("{name}]]") };
                     text.replace_range(qstart_byte..cur_byte, &insert);
@@ -804,6 +806,7 @@ impl LinkAssist {
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let link = crate::dms::completion::pick_text(&row, self.dms.base());
         let start = qstart_byte - 2;
+        let link = markdown::fit_to_row(text, start, &link).into_owned();
         text.replace_range(start..end, &link);
         self.set_cursor_byte(ui, text, start + link.len());
         self.dms.open = false;
@@ -853,8 +856,9 @@ impl LinkAssist {
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        text.replace_range(start..end, &row.link);
-        self.set_cursor_byte(ui, text, start + row.link.len());
+        let link = markdown::fit_to_row(text, start, &row.link).into_owned();
+        text.replace_range(start..end, &link);
+        self.set_cursor_byte(ui, text, start + link.len());
         self.ext.close();
         ui.ctx().request_repaint();
         (true, None)
@@ -1189,6 +1193,7 @@ impl LinkAssist {
                     } else {
                         0
                     };
+                let link = markdown::fit_to_row(text, begin, &link).into_owned();
                 text.replace_range(begin..end, &link);
                 self.set_cursor_byte(ui, text, begin + link.len());
                 self.media.active = false;
@@ -1308,6 +1313,35 @@ mod tests {
         assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "no “Create” for a name an alias has: {:?}", assist.ac_items);
         assist.fill_suggestions(&vault, "Plan", "");
         assert_eq!(assist.ac_items[0], ("Plan".to_string(), true), "the note itself comes first");
+    }
+
+    // spec: LINK-085, LINK-021
+    #[test]
+    fn link_085_an_alias_picked_in_a_table_row_is_written_with_an_escaped_bar() {
+        let dir = test_dir::TestDir::new("test-alias-row");
+        std::fs::write(dir.join("Plan.md"), "---\naliases: [Roadmap]\n---\n").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let mut ed = crate::editor::NoteEditor::new(egui::Id::unique("alias-row"));
+        ed.request_focus = true;
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let (mut time, mut undo) = (0.0, crate::undo::Histories::default());
+        let mut frame = |ed: &mut crate::editor::NoteEditor, text: &mut String, events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, text, &vault, crate::editor::Note { rel: Path::new("Top.md"), undo: &mut undo }, &crate::fonts::EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut ed, &mut text, vec![]);
+        frame(&mut ed, &mut text, vec![egui::Event::Text("| a |\n|---|\n| [[Roadm".into())]);
+        frame(&mut ed, &mut text, vec![]);
+        frame(&mut ed, &mut text, vec![key(egui::Key::Enter)]);
+        assert_eq!(text, "| a |\n|---|\n| [[Plan\\|Roadmap]]");
     }
 
     // spec: VAULT-052, LINK-021
