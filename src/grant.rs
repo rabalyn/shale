@@ -29,6 +29,9 @@ pub struct Grant {
     key: Option<String>,
     /// every host: for an address that another person named, where the public-internet rule (SEC-050) is the limit
     any: bool,
+    /// the path of the account's address, without a trailing slash; empty when the address is only the server
+    #[serde(default)]
+    base_path: String,
 }
 
 /// A host as the grant compares it; text that is no host (a number-like text such as `2130706433`, a zone id, a broken
@@ -132,6 +135,19 @@ impl Grant {
     pub fn own_url(self, url: &str) -> Result<Grant, String> {
         let o = Origin::parse(url)?;
         Ok(self.own(&o.host, &[o.port]))
+    }
+
+    /// Keep the path of the account's address, below which the paths of `read_posts` are (EXT-442).
+    pub fn below(mut self, address: &str) -> Grant {
+        let rest = address.trim().split_once("://").map_or("", |(_, rest)| rest);
+        let path = rest.find(['/', '?', '#']).map_or("", |at| &rest[at..]);
+        self.base_path = path.trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The path [`Grant::below`] kept.
+    pub fn base_path(&self) -> &str {
+        &self.base_path
     }
 
     /// The connector or account in messages: its display name, else its own server, else "this connection".

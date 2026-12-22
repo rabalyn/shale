@@ -1,0 +1,324 @@
+//! Link sources (feature `link-source`, #1584, EXT-430 to EXT-434, ADR-0085): the three requests of the host, `link/search`, `link/card` and `link/file`, their params and answers, and the
+//! manifest's `[link_source]` with the checks of the keys that go with it (`read_only`, `read_posts`). All texts are plain text, never Markdown.
+//!
+//! Every answer is checked with [`Validate`] and refused as a whole when it is over a limit; the errors name the field and quote no content. That the address of a hit is on the
+//! account's own server, and that a text is cleaned before it is drawn, is the host's part.
+
+use super::forge::{check_forge_body, check_forge_line, check_forge_time, check_forge_url};
+use super::model::{BlobHandle, Manifest};
+use crate::validate::{check_id, check_len, fail, Validate, ValidationError, MAX_ID};
+use serde::{Deserialize, Serialize};
+
+/// Host to add-on: what a text finds on the server ([`LinkSearchParams`], answered with [`LinkSearchAnswer`]).
+pub const LINK_SEARCH: &str = "link/search";
+/// Host to add-on: what an address leads to ([`LinkCardParams`], answered with [`LinkCardAnswer`]).
+pub const LINK_CARD: &str = "link/card";
+/// Host to add-on: the file behind an address ([`LinkFileParams`], answered with [`LinkFileAnswer`]).
+pub const LINK_FILE: &str = "link/file";
+
+/// The requests of a link source, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen.
+pub const LINK_METHODS: [&str; 3] = [LINK_SEARCH, LINK_CARD, LINK_FILE];
+
+/// The most hits of one `link/search`.
+pub const MAX_LINK_HITS: usize = 20;
+/// The most characters of one line of a hit or a card (title, detail, kind, state, label, tag, query, file name).
+pub const MAX_LINK_LINE: usize = 200;
+/// The most fields of a card.
+pub const MAX_LINK_FIELDS: usize = 24;
+/// The most characters of the text of a field.
+pub const MAX_LINK_FIELD_TEXT: usize = 500;
+/// The most tags of a card.
+pub const MAX_LINK_TAGS: usize = 20;
+/// The most forms of address in `card_paths`.
+pub const MAX_LINK_CARD_PATHS: usize = 32;
+/// The most paths in `read_posts`.
+pub const MAX_READ_POSTS: usize = 16;
+/// The longest form of address and the longest path of `read_posts`, in bytes.
+pub const MAX_LINK_PATH: usize = 200;
+/// The most characters of the name of a source and of the label of its insert.
+pub const MAX_LINK_NAME: usize = 60;
+/// The most characters of the name of an icon.
+pub const MAX_LINK_ICON: usize = 32;
+
+/// The part of a form of address that stands for a number or a name.
+const ID_SEGMENT: &str = "{id}";
+
+fn check_address(field: &str, url: &str) -> Result<(), ValidationError> {
+    if url.is_empty() {
+        return Err(fail(field, "is empty"));
+    }
+    check_forge_url(field, url)
+}
+
+/// The params of `link/search`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkSearchParams {
+    pub account: String,
+    pub query: String,
+    /// The most hits the host wants: 1 to [`MAX_LINK_HITS`].
+    pub limit: u32,
+}
+
+impl Validate for LinkSearchParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("link_search.account", &self.account)?;
+        check_forge_line("link_search.query", &self.query, MAX_LINK_LINE, false)?;
+        if self.limit == 0 || self.limit as usize > MAX_LINK_HITS {
+            return Err(fail("link_search.limit", format!("is not between 1 and {MAX_LINK_HITS}")));
+        }
+        Ok(())
+    }
+}
+
+/// One thing that was found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkHit {
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub kind: String,
+    pub url: String,
+    /// The thing can be downloaded with `link/file`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
+}
+
+impl Validate for LinkHit {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_forge_line("link_hit.title", &self.title, MAX_LINK_LINE, false)?;
+        check_forge_line("link_hit.detail", &self.detail, MAX_LINK_LINE, true)?;
+        check_forge_line("link_hit.kind", &self.kind, MAX_LINK_LINE, true)?;
+        check_address("link_hit.url", &self.url)
+    }
+}
+
+/// The answer of `link/search`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkSearchAnswer {
+    pub hits: Vec<LinkHit>,
+}
+
+impl Validate for LinkSearchAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_len("link_search.hits", self.hits.len(), MAX_LINK_HITS)?;
+        self.hits.iter().try_for_each(Validate::validate)
+    }
+}
+
+/// The params of `link/card`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCardParams {
+    pub account: String,
+    pub url: String,
+}
+
+impl Validate for LinkCardParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("link_card.account", &self.account)?;
+        check_address("link_card.url", &self.url)
+    }
+}
+
+/// One field of a card: `key` is stable, `label` and `text` are what is read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkField {
+    pub key: String,
+    pub label: String,
+    pub text: String,
+}
+
+impl Validate for LinkField {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("link_card.fields.key", &self.key)?;
+        check_forge_line("link_card.fields.label", &self.label, MAX_LINK_LINE, false)?;
+        if self.text.chars().count() > MAX_LINK_FIELD_TEXT {
+            return Err(fail("link_card.fields.text", format!("is longer than {MAX_LINK_FIELD_TEXT} characters")));
+        }
+        check_forge_body("link_card.fields.text", &self.text, MAX_LINK_FIELD_TEXT * 4)
+    }
+}
+
+/// What an address leads to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCard {
+    pub title: String,
+    pub kind: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub fields: Vec<LinkField>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The time of the last change (RFC 3339), or empty.
+    #[serde(default)]
+    pub changed: String,
+    /// The address to ask `link/file` for the picture of the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+impl Validate for LinkCard {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_forge_line("link_card.title", &self.title, MAX_LINK_LINE, false)?;
+        check_forge_line("link_card.kind", &self.kind, MAX_LINK_LINE, false)?;
+        check_forge_line("link_card.state", &self.state, MAX_LINK_LINE, true)?;
+        check_len("link_card.fields", self.fields.len(), MAX_LINK_FIELDS)?;
+        self.fields.iter().try_for_each(Validate::validate)?;
+        check_len("link_card.tags", self.tags.len(), MAX_LINK_TAGS)?;
+        self.tags.iter().try_for_each(|t| check_forge_line("link_card.tags", t, MAX_LINK_LINE, false))?;
+        check_forge_time("link_card.changed", &self.changed)?;
+        self.picture.iter().try_for_each(|url| check_address("link_card.picture", url))
+    }
+}
+
+open_enum!(
+    /// Why there is no card.
+    LinkNoCard {
+        Gone = "gone",
+        Forbidden = "forbidden",
+        RefusedKey = "refused_key",
+        Offline = "offline",
+    }
+);
+
+/// The answer of `link/card`: `{"card": {…}}` or `{"reason": "gone"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkCardAnswer {
+    Card(LinkCard),
+    Reason(LinkNoCard),
+}
+
+impl Validate for LinkCardAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        match self {
+            LinkCardAnswer::Card(card) => card.validate(),
+            // (a word of a newer peer is kept, only its length is bounded: the host shows its general words for it)
+            LinkCardAnswer::Reason(why) => check_len("link_card.reason", why.as_str().len(), MAX_ID),
+        }
+    }
+}
+
+open_enum!(
+    /// Which form of a file.
+    LinkVariant {
+        Thumb = "thumb",
+        Preview = "preview",
+        Original = "original",
+    }
+);
+
+/// The params of `link/file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkFileParams {
+    pub account: String,
+    pub url: String,
+    pub variant: LinkVariant,
+}
+
+impl Validate for LinkFileParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("link_file.account", &self.account)?;
+        check_address("link_file.url", &self.url)?;
+        match self.variant {
+            LinkVariant::Other(_) => Err(fail("link_file.variant", "is not a variant of this protocol version")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The answer of `link/file`: a blob of the host's spool (EXT-101) and the name of the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkFileAnswer {
+    pub blob: BlobHandle,
+    pub name: String,
+}
+
+impl Validate for LinkFileAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.blob.validate()?;
+        check_forge_line("link_file.name", &self.name, MAX_LINK_LINE, false)?;
+        if self.name.contains(['/', '\\']) || matches!(self.name.as_str(), "." | "..") {
+            return Err(fail("link_file.name", "is not a plain file name"));
+        }
+        Ok(())
+    }
+}
+
+/// `[link_source.insert]`: the source is offered as something to insert as well (EXT-445).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkInsertDecl {
+    pub label: String,
+    pub icon: String,
+}
+
+/// The manifest's `[link_source]` (EXT-434). The letter after `[[` is the manifest's `link_assist`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkSourceDecl {
+    pub name: String,
+    /// A name of the host's icon set.
+    pub icon: String,
+    /// The forms of address that have a card, such as `/dcim/devices/{id}/`.
+    #[serde(default)]
+    pub card_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert: Option<LinkInsertDecl>,
+}
+
+fn check_named(name_field: &str, name: &str, icon_field: &str, icon: &str) -> Result<(), ValidationError> {
+    check_forge_line(name_field, name, MAX_LINK_NAME, false)?;
+    check_forge_line(icon_field, icon, MAX_LINK_ICON, false)
+}
+
+/// An absolute path of plain segments (letters, digits, `-`, `_`, `.`, `~`; no `.` or `..`, none empty but the last), with `{id}` as a whole segment where `ids` says so.
+/// No query, fragment, percent-encoding or backslash: what is compared is what is sent.
+fn is_plain_path(path: &str, ids: bool) -> bool {
+    let Some(rest) = path.strip_prefix('/') else { return false };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let plain = |s: &str| !s.is_empty() && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'));
+    path.len() <= MAX_LINK_PATH && rest.split('/').all(|s| (ids && s == ID_SEGMENT) || plain(s))
+}
+
+fn check_paths(field: &str, paths: &[String], max: usize, ids: bool) -> Result<(), ValidationError> {
+    check_len(field, paths.len(), max)?;
+    if paths.iter().all(|p| is_plain_path(p, ids)) {
+        Ok(())
+    } else {
+        Err(fail(field, "has an entry that is not a plain absolute path"))
+    }
+}
+
+impl Validate for LinkSourceDecl {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_named("manifest.link_source.name", &self.name, "manifest.link_source.icon", &self.icon)?;
+        check_paths("manifest.link_source.card_paths", &self.card_paths, MAX_LINK_CARD_PATHS, true)?;
+        self.insert.iter().try_for_each(|i| check_named("manifest.link_source.insert.label", &i.label, "manifest.link_source.insert.icon", &i.icon))
+    }
+}
+
+/// The checks of `[link_source]`, `read_only` and `read_posts` of a manifest (EXT-434, EXT-442). An add-on that only reads has no sinks, which write to a server, and no
+/// `network` capability, which would let its helper pass the broker by.
+pub fn check_link_manifest(m: &Manifest) -> Result<(), ValidationError> {
+    if let Some(source) = &m.link_source {
+        source.validate()?;
+        if m.link_assist.is_none() {
+            return Err(fail("manifest.link_assist", "is required with link_source"));
+        }
+    }
+    if !m.read_posts.is_empty() && !m.read_only {
+        return Err(fail("manifest.read_posts", "goes only with read_only"));
+    }
+    check_paths("manifest.read_posts", &m.read_posts, MAX_READ_POSTS, false)?;
+    if m.read_only && m.capabilities.network {
+        return Err(fail("manifest.read_only", "does not go with the network capability"));
+    }
+    if m.read_only && !m.sinks.is_empty() {
+        return Err(fail("manifest.read_only", "does not go with sinks"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "link_source_tests.rs"]
+mod tests;

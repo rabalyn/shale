@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{check_id, check_len, check_text, Validate, MAX_TEXT};
-use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
+use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, Manifest, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
 use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK, MAX_TAIL_READ};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -113,6 +113,8 @@ pub struct NetService {
     passed: Mutex<HashMap<String, Vec<String>>>,
     /// The output folder of a sink run and the most bytes of a body taken from it (EXT-134): none while the service serves no sink run.
     outputs: Mutex<Option<(std::path::PathBuf, u64)>>,
+    /// Set for an add-on that only reads (EXT-442): the paths it may `POST` to.
+    read_only: Mutex<Option<Vec<String>>>,
 }
 
 /// The input folder of a sink run and what a body may be taken from it.
@@ -133,6 +135,13 @@ struct Large {
 impl NetService {
     pub fn new() -> NetService {
         NetService::default()
+    }
+
+    /// Holds the add-on to its manifest's `read_only` and `read_posts` (EXT-442). It only narrows: a manifest without `read_only` changes nothing.
+    pub fn limit_to_reads(&self, manifest: &Manifest) {
+        if manifest.read_only {
+            *lock(&self.read_only) = Some(manifest.read_posts.clone());
+        }
     }
 
     /// The headers of an answer that start with `X` which the helper of `account` gets: the sink's `response_headers` (EXT-135). No other is passed on.
@@ -377,6 +386,10 @@ impl NetService {
             StreamKind::Tls => Kind::Tls,
             StreamKind::Other(name) => return Err(invalid(format!("the host opens no stream of kind {name:?}"))),
         };
+        // a stream is a way to send anything: an add-on that only reads gets none
+        if lock(&self.read_only).is_some() {
+            return Err(failed("this add-on only reads: it gets no streams"));
+        }
         let account = self.account(&p.account)?;
         let Some(streams) = account.streams else { return Err(failed("this account has no stream connections")) };
         let others_opening = self.opening.fetch_add(1, Ordering::SeqCst);
@@ -448,6 +461,7 @@ impl NetService {
         }
         req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
+        req.read_only = lock(&self.read_only).clone();
         req.tail = p.tail_bytes.map(|t| t as usize);
         let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
         let mut reply = request(&account, &req).map_err(failed)?;
