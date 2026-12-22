@@ -99,4 +99,25 @@ mod tests {
         let blob: shale_source_protocol::BlobHandle = serde_json::from_value(answer["blob"].clone()).unwrap();
         assert_eq!(spool.take(&blob, 1000).unwrap().len(), 100);
     }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_body_shorter_than_its_content_length_is_an_error_and_leaves_no_blob() {
+        use std::io::{Read, Write};
+        if !has_curl() {
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = crate::test_net::accept(&listener).unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc").unwrap();
+        });
+        let (fetch, _net, spool, _dir) = setup("short", &base, 1 << 20);
+        let err = fetch.fetch(&request(&format!("{base}/file")), 1000).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+        assert_eq!(spool.size(), 0);
+        server.join().unwrap();
+    }
 }

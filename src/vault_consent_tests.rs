@@ -65,3 +65,32 @@ fn ext_449_one_asker_s_yes_is_no_yes_for_another() {
     assert!(!given("link-consent-test-askers-b", &root));
     assert!(!given("paperless-consent", &root));
 }
+
+// spec: EXT-441
+#[test]
+fn ext_441_a_full_disk_at_any_write_step_leaves_the_old_or_the_new_answers() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let kept = || {
+        let dir = test_dir::TestDir::new("vault-consent-full");
+        let file = dir.path().join("consent.txt");
+        give_in(&file, Path::new("vault a")).unwrap();
+        (dir, file)
+    };
+    let (_dir, file) = kept();
+    // (a fault that never fires, to learn the steps)
+    let armed = fault::arm(Step::MoveRemove, usize::MAX, Fault::Error);
+    give_in(&file, Path::new("vault b")).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    assert!(steps.contains(&Step::Write) && steps.contains(&Step::Rename), "{steps:?}");
+    for (i, step) in steps.iter().enumerate() {
+        let (dir, file) = kept();
+        let armed = fault::arm(*step, steps[..i].iter().filter(|s| *s == step).count(), Fault::NoSpace);
+        let result = give_in(&file, Path::new("vault b"));
+        drop(armed);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text == "vault a\n" || text == "vault a\nvault b\n", "{step:?}: {text:?}");
+        assert!(result.is_err() || text.ends_with("vault b\n"), "{step:?}: a yes that is said to be kept is kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "{step:?}: a temporary file is left");
+    }
+}
