@@ -291,19 +291,19 @@ fn choosing_a_logo_copies_it_into_the_slot_records_it_and_trashes_the_one_it_rep
     let from = v.join("Downloads").join("any name.pdf");
     std::fs::create_dir_all(from.parent().unwrap()).unwrap();
     std::fs::write(&from, a_pdf()).unwrap();
-    assert_eq!(choose_logo(&v, &set(), &from).unwrap(), "mylogo.pdf");
+    assert_eq!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &from).unwrap(), "mylogo.pdf");
     assert_eq!(std::fs::read(dir.join("logo/mylogo.pdf")).unwrap(), a_pdf());
     assert_eq!(set().logo, LogoStatus::Present("mylogo.pdf".into()));
     assert_eq!(set().settings.logo.as_deref(), Some("mylogo.pdf"), "recorded in settings.toml");
     assert!(std::fs::read_to_string(dir.join("settings.toml")).unwrap().contains("mylogo.pdf"));
     assert_eq!(LogoStatus::Present("mylogo.pdf".into()).text(), "logo: mylogo.pdf");
     // the same file again changes nothing and trashes nothing
-    choose_logo(&v, &set(), &from).unwrap();
+    choose_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &from).unwrap();
     assert!(!v.join(".trash").exists());
     // a PNG replaces the PDF; the PDF goes to the vault's trash, so exactly one logo is in the slot
     let png = v.join("logo.png");
     std::fs::write(&png, PNG).unwrap();
-    assert_eq!(choose_logo(&v, &set(), &png).unwrap(), "mylogo.png");
+    assert_eq!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &png).unwrap(), "mylogo.png");
     assert!(!dir.join("logo/mylogo.pdf").exists() && dir.join("logo/mylogo.png").is_file());
     let day = std::fs::read_dir(v.join(".trash")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(std::fs::read(day.join("templates/tex/mine/logo/mylogo.pdf")).unwrap(), a_pdf());
@@ -320,12 +320,12 @@ fn a_logo_that_is_not_a_pdf_or_png_or_too_big_or_for_a_set_without_a_slot_is_ref
     let set = read_set("mine", &dir).unwrap();
     let text = v.join("logo.txt");
     std::fs::write(&text, "not a picture").unwrap();
-    assert!(choose_logo(&v, &set, &text).unwrap_err().contains("PDF or a PNG"));
-    assert!(choose_logo(&v, &set, &v.join("missing.pdf")).is_err());
-    assert!(choose_logo(&v, &set, &v).unwrap_err().contains("not a file"));
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &text).unwrap_err().contains("PDF or a PNG"));
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &v.join("missing.pdf")).is_err());
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &v).unwrap_err().contains("not a file"));
     let big = v.join("big.pdf");
     std::fs::write(&big, vec![b'%'; (MAX_LOGO + 1) as usize]).unwrap();
-    assert!(choose_logo(&v, &set, &big).unwrap_err().contains("at most 5 MB"));
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &big).unwrap_err().contains("at most 5 MB"));
     assert!(!dir.join("logo").exists() || std::fs::read_dir(dir.join("logo")).unwrap().next().is_none(), "nothing was put in the slot");
     let no_slot = make_set(&v, "plain", &META.replace("logo_file = \"mylogo\"\n", ""), &[]);
     let plain = read_set("plain", &no_slot).unwrap();
@@ -333,7 +333,7 @@ fn a_logo_that_is_not_a_pdf_or_png_or_too_big_or_for_a_set_without_a_slot_is_ref
     assert_eq!(LogoStatus::NotNeeded.text(), "no logo needed");
     let pdf = v.join("ok.pdf");
     std::fs::write(&pdf, a_pdf()).unwrap();
-    assert!(choose_logo(&v, &plain, &pdf).unwrap_err().contains("no logo slot"));
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &plain, &pdf).unwrap_err().contains("no logo slot"));
 }
 
 // spec: TEX-035
@@ -347,44 +347,44 @@ fn a_department_logo_is_chosen_removed_and_refused_like_the_tu_logo_and_in_a_set
     let from = v.join("Downloads").join("any name.pdf");
     std::fs::create_dir_all(from.parent().unwrap()).unwrap();
     std::fs::write(&from, a_pdf()).unwrap();
-    assert_eq!(choose_department_logo(&v, &set(), &from).unwrap(), "department_logo.pdf");
+    assert_eq!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &from).unwrap(), "department_logo.pdf");
     assert_eq!(std::fs::read(dir.join("logo/department_logo.pdf")).unwrap(), a_pdf());
     assert_eq!(set().department_logo.as_deref(), Some("department_logo.pdf"));
     assert_eq!(set().settings.department_logo.as_deref(), Some("department_logo.pdf"), "recorded in settings.toml");
     assert_eq!(set().settings.logo, None, "the TU logo's setting is not touched");
     assert_eq!(set().department_logo_text().as_deref(), Some("department logo: department_logo.pdf"));
     // the same file again changes nothing and trashes nothing
-    choose_department_logo(&v, &set(), &from).unwrap();
+    choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &from).unwrap();
     assert!(!v.join(".trash").exists());
     // a PNG replaces the PDF, which goes to the vault's trash
     let png = v.join("hrz.png");
     std::fs::write(&png, PNG).unwrap();
-    assert_eq!(choose_department_logo(&v, &set(), &png).unwrap(), "department_logo.png");
+    assert_eq!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &png).unwrap(), "department_logo.png");
     assert!(!dir.join("logo/department_logo.pdf").exists() && dir.join("logo/department_logo.png").is_file());
     let day = std::fs::read_dir(v.join(".trash")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(std::fs::read(day.join("templates/tex/plain/logo/department_logo.pdf")).unwrap(), a_pdf());
     // the TU logo's slot is another file: choosing one leaves the department logo, and the other way round
     let with_slot = make_set(&v, "mine", META, &[("article", MINIMAL_KIND)]);
     let mine = read_set("mine", &with_slot).unwrap();
-    choose_logo(&v, &mine, &from).unwrap();
-    choose_department_logo(&v, &read_set("mine", &with_slot).unwrap(), &png).unwrap();
+    choose_logo(crate::git::TreeGuard::shared_test(), &v, &mine, &from).unwrap();
+    choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &read_set("mine", &with_slot).unwrap(), &png).unwrap();
     let both = read_set("mine", &with_slot).unwrap();
     assert_eq!((both.logo.clone(), both.department_logo.as_deref()), (LogoStatus::Present("mylogo.pdf".into()), Some("department_logo.png")));
     // refused: not a PDF or PNG, a folder, too big; the slot stays as it was
     let text = v.join("logo.txt");
     std::fs::write(&text, "not a picture").unwrap();
-    assert!(choose_department_logo(&v, &set(), &text).unwrap_err().contains("PDF or a PNG"));
-    assert!(choose_department_logo(&v, &set(), &v.join("missing.pdf")).is_err());
-    assert!(choose_department_logo(&v, &set(), &v).unwrap_err().contains("not a file"));
+    assert!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &text).unwrap_err().contains("PDF or a PNG"));
+    assert!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &v.join("missing.pdf")).is_err());
+    assert!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &v).unwrap_err().contains("not a file"));
     let big = v.join("big.pdf");
     std::fs::write(&big, vec![b'%'; (MAX_LOGO + 1) as usize]).unwrap();
-    assert!(choose_department_logo(&v, &set(), &big).unwrap_err().contains("at most 5 MB"));
+    assert!(choose_department_logo(crate::git::TreeGuard::shared_test(), &v, &set(), &big).unwrap_err().contains("at most 5 MB"));
     assert_eq!(set().department_logo.as_deref(), Some("department_logo.png"));
     // removed: to the vault's trash, the setting cleared
-    remove_department_logo(&v, &set()).unwrap();
+    remove_department_logo(crate::git::TreeGuard::shared_test(), &v, &set()).unwrap();
     assert!(!dir.join("logo/department_logo.png").exists() && set().department_logo.is_none() && set().settings.department_logo.is_none());
     assert_eq!(std::fs::read(day.join("templates/tex/plain/logo/department_logo.png")).unwrap(), PNG);
-    remove_department_logo(&v, &set()).unwrap();
+    remove_department_logo(crate::git::TreeGuard::shared_test(), &v, &set()).unwrap();
 }
 
 // spec: TEX-035
@@ -497,7 +497,7 @@ mod fake {
         // with a logo in the slot the logo folder is searched and no placeholder is made
         let logo = v.join("l.pdf");
         std::fs::write(&logo, a_pdf()).unwrap();
-        choose_logo(&v, &set, &logo).unwrap();
+        choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &logo).unwrap();
         let set = read_set("mine", &dir).unwrap();
         let out = compile_with_set(&set, "x", &[], &through_the_add_on(&f)).unwrap();
         assert!(!out.placeholder_logo);
@@ -581,14 +581,14 @@ fn sec_056_a_linked_logo_folder_or_set_folder_gets_no_logo_and_no_settings() {
     if !crate::test_links::link_dir(&behind, &dir.join("logo")) {
         return;
     }
-    assert!(choose_logo(&v, &set, &from).is_err());
+    assert!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &from).is_err());
     assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
-    assert!(change_settings_in(&v, &dir, |_| {}).is_ok(), "the settings file itself is not behind a link");
+    assert!(change_settings_in(crate::git::TreeGuard::shared_test(), &v, &dir, |_| {}).is_ok(), "the settings file itself is not behind a link");
     let other = vault("logo-link-set");
     let linked_set = other.join(SETS_DIR).join("linked");
     std::fs::create_dir_all(linked_set.parent().unwrap()).unwrap();
     if crate::test_links::link_dir(&behind, &linked_set) {
-        assert!(change_settings_in(&other, &linked_set, |_| {}).is_err());
+        assert!(change_settings_in(crate::git::TreeGuard::shared_test(), &other, &linked_set, |_| {}).is_err());
         assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0);
     }
 }
@@ -614,13 +614,13 @@ fn data_032_a_logo_is_recorded_in_what_settings_toml_holds_now_and_not_in_the_co
     // another program changes the file after the window read the set (a plain edit, no fault needed)
     write_settings(&dir, &SetSettings { author: "Grace".into(), department: "Navy".into(), ..SetSettings::default() });
     // the break: in `choose_logo` write `SetSettings { logo: Some(name.clone()), ..set.settings.clone() }` (the copy of the window): author "Ada" comes back and the department is gone
-    choose_logo(&v, &set, &from).unwrap();
+    choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &from).unwrap();
     let s = load_settings(&dir).unwrap();
     assert_eq!((s.author.as_str(), s.department.as_str(), s.logo.as_deref()), ("Grace", "Navy", Some("mylogo.pdf")));
     // a file that cannot be parsed is an error and stays
     std::fs::write(dir.join("settings.toml"), "accent = [").unwrap();
     // the break: in `change_settings_in` answer a parse error with `SetSettings::default()`: the file is replaced
-    let e = change_settings_in(&v, &dir, |s| s.author = "x".into()).unwrap_err();
+    let e = change_settings_in(crate::git::TreeGuard::shared_test(), &v, &dir, |s| s.author = "x".into()).unwrap_err();
     assert!(e.contains("settings.toml"), "{e}");
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = [");
 }
@@ -640,7 +640,7 @@ fn data_032_a_settings_toml_that_another_program_saves_between_the_read_and_the_
         // the break: in `change_settings_in` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(vault, &path, new.as_bytes())?` (the unchecked write): "Navy" is gone
         // (the logo is written first, which reads back once in the plain way)
         let armed = their_moments(&dir.join("settings.toml"), &[saves(&theirs)], plain, 1);
-        choose_logo(&v, &set, &from).unwrap();
+        choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &from).unwrap();
         drop(armed);
         let s = load_settings(&dir).unwrap();
         assert_eq!((s.department.as_str(), s.logo.as_deref()), ("Navy", Some("mylogo.pdf")), "plain {plain}");
@@ -655,7 +655,7 @@ fn data_032_a_settings_toml_that_another_program_saves_between_the_read_and_the_
     let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&settings_text(&SetSettings { author: format!("A{i}"), ..SetSettings::default() }).unwrap())).collect();
     // the break: in `change_settings_in` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
     let armed = their_moments(&dir.join("settings.toml"), &theirs, false, 0);
-    let e = change_settings_in(&v, &dir, |s| s.department = "x".into()).unwrap_err();
+    let e = change_settings_in(crate::git::TreeGuard::shared_test(), &v, &dir, |s| s.department = "x".into()).unwrap_err();
     drop(armed);
     assert!(e.contains("nothing was written"), "{e}");
     assert_eq!(load_settings(&dir).unwrap().author, format!("A{}", crate::vault::NOTE_TRIES - 1));
@@ -680,7 +680,7 @@ fn data_032_a_logo_file_that_appears_while_the_logo_is_written_goes_to_the_trash
             std::fs::write(&theirs, b"%PDF-their logo").unwrap();
         })),
     );
-    assert_eq!(choose_logo(&v, &set, &from).unwrap(), "mylogo.pdf");
+    assert_eq!(choose_logo(crate::git::TreeGuard::shared_test(), &v, &set, &from).unwrap(), "mylogo.pdf");
     drop(armed);
     assert_eq!(std::fs::read(dir.join("logo/mylogo.pdf")).unwrap(), a_pdf());
     let day = std::fs::read_dir(v.join(".trash")).unwrap().next().unwrap().unwrap().path();

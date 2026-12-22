@@ -48,7 +48,7 @@ fn sync_124_a_text_with_markers_saved_between_the_read_and_the_replace_is_shelve
         // (plain: the shelved file is written first, so the replace is the second read-back)
         // the break: in `restore_marked` write `head` with `crate::fsutil::write_atomic_in(vault, &vault.join(rel), head)` (the unchecked write): the second text is never shelved
         let armed = their_moments(&v.join("Note.md"), &[saves(&marked_text(1))], plain, 1);
-        let saved = restore_marker_files(&env.git, &v, STAMP).unwrap();
+        let saved = restore_marker_files(crate::git::TreeGuard::shared_test(), &env.git, &v, STAMP).unwrap();
         drop(armed);
         assert_eq!(read(&v, "Note.md"), "one\ntwo\n", "plain {plain}");
         let mut want = vec![MARKED.to_string(), marked_text(1)];
@@ -69,7 +69,7 @@ fn sync_124_a_file_that_the_person_resolved_meanwhile_is_left_alone_and_a_delete
         }
         // the break: in `restore_marked` drop the `if !has_markers(&now) { return Ok(()) }` look (the next round replaces the person's text with the commit's)
         let armed = their_moments(&v.join("Note.md"), &[saves("one\ntwo, resolved by hand\n")], plain, 1);
-        let saved = restore_marker_files(&env.git, &v, STAMP).unwrap();
+        let saved = restore_marker_files(crate::git::TreeGuard::shared_test(), &env.git, &v, STAMP).unwrap();
         drop(armed);
         assert_eq!(read(&v, "Note.md"), "one\ntwo, resolved by hand\n", "plain {plain}");
         assert_eq!(shelved_texts(&saved.shelved), vec![MARKED.to_string()]);
@@ -78,7 +78,7 @@ fn sync_124_a_file_that_the_person_resolved_meanwhile_is_left_alone_and_a_delete
         let v = marked(&env, "v");
         // the break: in `restore_marked` make the `NotFound` arm write the file (`create_new`): the deleted note is back
         let armed = their_moments(&v.join("Note.md"), &[None], plain, 1);
-        let saved = restore_marker_files(&env.git, &v, STAMP).unwrap();
+        let saved = restore_marker_files(crate::git::TreeGuard::shared_test(), &env.git, &v, STAMP).unwrap();
         drop(armed);
         assert!(!v.join("Note.md").exists(), "deleted meanwhile: it stays deleted, plain {plain}");
         assert_eq!(shelved_texts(&saved.shelved), vec![MARKED.to_string()]);
@@ -96,12 +96,12 @@ fn sync_124_a_file_with_markers_that_is_saved_at_every_try_is_an_error_and_the_n
     let theirs: Vec<Theirs> = (1..=NOTE_TRIES).map(|n| saves(&marked_text(n))).collect();
     // the break: in `restore_marked` read `for _ in 0..1` instead of `for _ in 0..NOTE_TRIES` (one text only is shelved) or end the loop with `Ok(())` (no error)
     let armed = their_moments(&v.join("Note.md"), &theirs, false, 0);
-    let e = restore_marker_files(&env.git, &v, STAMP).unwrap_err();
+    let e = restore_marker_files(crate::git::TreeGuard::shared_test(), &env.git, &v, STAMP).unwrap_err();
     drop(armed);
     assert!(e.contains("again and again"), "{e}");
     assert_eq!(read(&v, "Note.md"), marked_text(NOTE_TRIES), "the newest text is still in the file");
     // the next run, no fault: the newest text is shelved too, and the file gets the commit's text
-    let saved = restore_marker_files(&env.git, &v, STAMP).unwrap();
+    let saved = restore_marker_files(crate::git::TreeGuard::shared_test(), &env.git, &v, STAMP).unwrap();
     assert_eq!(read(&v, "Note.md"), "one\ntwo\n");
     assert_eq!(saved.shelved.len(), 1);
     assert_eq!(fs::read_to_string(&saved.shelved[0]).unwrap(), marked_text(NOTE_TRIES));

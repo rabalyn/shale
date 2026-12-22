@@ -70,7 +70,7 @@ fn history3(r: &Rig) {
     save(r, head());
     save(r, &secret_note());
     save(r, &later());
-    scrub_tree(&r.repo.vault, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &r.repo.vault, &[red()]).unwrap();
 }
 
 fn all(r: &Rig) -> String {
@@ -422,7 +422,7 @@ fn chat_573_a_blob_written_after_the_cut_stays_the_same_content_written_in_betwe
     history3(&r);
     write(&r.repo.vault, NOTE, &secret_note());
     g(&r.repo, &["-c", "user.name=a", "-c", "user.email=a@x", "stash", "push", "-q"]);
-    scrub_tree(&r.repo.vault, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &r.repo.vault, &[red()]).unwrap();
     let out = go(&r, &TreeLock::default());
     let Outcome::Left { remains, rest, .. } = out else { panic!("said: {out:?}") };
     assert!(matches!(*rest, Outcome::Purged { stashes: 1, .. }), "{rest:?}");
@@ -545,7 +545,7 @@ fn runs_of_a_purge(n: usize) -> usize {
     for i in 0..n {
         save(&r, &format!("{}\nversion {i}\n", secret_note()));
     }
-    scrub_tree(&r.repo.vault, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &r.repo.vault, &[red()]).unwrap();
     let before = history::GIT_RUNS.with(Cell::get);
     let out = go(&r, &TreeLock::default());
     let runs = history::GIT_RUNS.with(Cell::get) - before;
@@ -697,7 +697,7 @@ fn chat_573_a_commit_made_during_the_build_that_changes_an_older_commit_is_built
         put(&[(NOTE, secret_note()), ("Replies/Old.md", reply_lines(OTHER_ROOM, &[("Dev", SECRET)]))], "one");
         put(&[(NOTE, later())], "two");
         write(&repo.vault, NOTE, &later());
-        scrub_tree(&repo.vault, &[red()]).unwrap();
+        scrub_tree(crate::git::TreeGuard::shared_test(), &repo.vault, &[red()]).unwrap();
         let (done, again) = (Rc::new(Cell::new(false)), repo.clone());
         let d2 = done.clone();
         let hook = on_point(move |p| {

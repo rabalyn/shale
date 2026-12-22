@@ -106,7 +106,7 @@ fn vault_056_the_trash_tab_is_reached_from_the_sidebar_and_reread_each_time_it_i
     // something is trashed while the tab is not shown: showing it again reads the trash again
     std::fs::write(root(&w).join("Late.md"), "x\n").unwrap();
     w.app.vault.as_mut().unwrap().rescan();
-    w.app.vault.as_mut().unwrap().trash(Path::new("Late.md")).unwrap();
+    w.app.vault.as_mut().unwrap().trash(crate::git::TreeGuard::shared_test(), Path::new("Late.md")).unwrap();
     w.app.show_view(View::Empty, false);
     w.frames(2);
     w.app.actions.push(super::Action::ShowView(View::Trash));
@@ -118,7 +118,7 @@ fn vault_056_the_trash_tab_is_reached_from_the_sidebar_and_reread_each_time_it_i
 #[test]
 fn vault_059_a_folder_trashed_whole_is_one_row_that_restores_whole() {
     let mut w = window("trash-whole", &[("Proj/one.md", "1\n"), ("Proj/deep/two.md", "2\n")]);
-    w.app.vault.as_mut().unwrap().trash(Path::new("Proj")).unwrap();
+    w.app.vault.as_mut().unwrap().trash(crate::git::TreeGuard::shared_test(), Path::new("Proj")).unwrap();
     open_tab(&mut w);
     let folder = w.app.trash_view.items.iter().find(|i| i.whole.is_some()).expect("the folder is one item");
     assert_eq!(folder.orig, Path::new("Proj"));

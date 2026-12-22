@@ -1915,7 +1915,7 @@ mod tests {
 
     /// A note with a hit that has markup in it: a task, bold, a wiki link with an alias and a tag.
     fn with_rich_note(w: &mut W) {
-        w.app.vault.as_mut().unwrap().create_file(Path::new("Rich.md"), "- [ ] **zebra** with [[Some note|the alias]] and #idea\n").unwrap();
+        w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new("Rich.md"), "- [ ] **zebra** with [[Some note|the alias]] and #idea\n").unwrap();
         w.app.vault.as_mut().unwrap().rescan();
     }
 

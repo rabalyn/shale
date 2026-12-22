@@ -17,6 +17,7 @@
 use super::render::{self, anchor};
 use super::{transcript, NoteIo};
 use crate::git::purge::{self, merge_remains, Reason, Redaction, Remain};
+use crate::git::TreeGuard;
 use crate::git::{holding, names};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -182,7 +183,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     let mut also: Vec<String> = vec![];
     scrub_other_notes(io, &root, rel, event_id, &mut also, &mut left);
     // (a failure of the trash is in `left` already; the error is for the answer of a question, which tries again)
-    let _ = scrub_trash(&root, rel, event_id, &mut files, &mut also, &mut left);
+    let _ = scrub_trash(io.tree()?, &root, rel, event_id, &mut files, &mut also, &mut left);
     io.forget_undo(rel);
     io.forget_text(&texts_of(old_body));
     // the queue is made whatever the steps before did
@@ -265,7 +266,7 @@ pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, 
         }
         // (a text that the reading fails on is not cleaned, and the note is named: DATA-034)
         let panicked = std::cell::Cell::new(false);
-        match io.edit(n, &|text| caught(f, &panicked, text)) {
+        match io.edit(n, &|_, text| caught(f, &panicked, text)) {
             Ok(_) if panicked.get() => leave_open(left, n, Reason::ReadFailed),
             Ok(_) => also.push(names::key(n)),
             Err(e) => {
@@ -410,8 +411,8 @@ fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut V
 
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
 /// where it is, the files go. Their paths are added to what the history is purged of.
-fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
-    scrub_trash_with(root, rel, &anchor(event_id), &|t| super::follow::redact_text(t, event_id), files, also, left)
+fn scrub_trash(tree: &crate::git::TreeGuard, root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
+    scrub_trash_with(tree, root, (rel, &anchor(event_id)), &|t| super::follow::redact_text(t, event_id), files, also, left)
 }
 
 /// What [`clean_copy`] did with a copy.
@@ -426,7 +427,7 @@ enum CopyState {
 
 /// The copy `rel` (vault-relative) of a note, cleaned by `f` and written back in its own encoding by the checked writer (`vault::replace_file_bytes`: a copy that another program
 /// saved meanwhile is read again, at most `NOTE_TRIES` times, never overwritten). A copy that cannot be decoded is `Left` when its bytes may hold the block id `key`.
-fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>, failed: &crate::vault::FailedTexts, todo: &mut Vec<PathBuf>) -> io::Result<CopyState> {
+fn clean_copy(tree: &TreeGuard, root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>, failed: &crate::vault::FailedTexts, todo: &mut Vec<PathBuf>) -> io::Result<CopyState> {
     for _ in 0..crate::vault::NOTE_TRIES {
         let bytes = match crate::fsutil::read(root.join(rel)) {
             Ok(b) => b,
@@ -446,7 +447,7 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
         }
         // (the copy keeps its byte order mark or encoding, #1479; a text that its encoding cannot hold leaves it byte for byte)
         let Ok(new_bytes) = crate::vault::encode_note(&new, form) else { return Ok(CopyState::Left(Reason::FileUnencodable)) };
-        match crate::vault::replace_file_bytes(root, rel, &bytes, &new_bytes) {
+        match crate::vault::replace_file_bytes(tree, root, rel, &bytes, &new_bytes) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(CopyState::Cleaned),
             // (a third version that the replace kept as a conflict copy may hold the deleted text as well: it is cleaned too, #1433)
             Ok(crate::vault::BytesWrite::Changed { copy }) => todo.extend(copy),
@@ -459,7 +460,7 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
 
 /// [`scrub_trash`] for any change `f` of the text of a note's copy; `anchor` is the block id of the message. What cannot be cleaned or looked through is added to `left`; the error is the
 /// first copy that could not be written or file that could not be removed (the answer to a question tries again, CHAT-578).
-pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
+pub(super) fn scrub_trash_with(tree: &crate::git::TreeGuard, root: &Path, (rel, anchor): (&Path, &str), f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>, left: &mut Left) -> io::Result<()> {
     // nothing is read or removed through a link: not the trash, not a day, not a folder of a copy (SEC-032, SEC-047)
     let Some(trash) = purge::confined(root, Path::new(crate::vault::TRASH_DIR)) else { return Ok(()) };
     let days = match std::fs::read_dir(&trash) {
@@ -491,7 +492,7 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn
             // a conflict copy that a replace of a copy made holds the deleted text as well: it is scrubbed too, and listed (#1433)
             let mut todo = vec![in_day(&copy)];
             while let Some(copy_rel) = todo.pop() {
-                match clean_copy(root, &copy_rel, &key, f, &left.failed, &mut todo) {
+                match clean_copy(tree, root, &copy_rel, &key, f, &left.failed, &mut todo) {
                     Ok(CopyState::Cleaned) => also.push(names::key(&copy_rel)),
                     Ok(CopyState::Clean) => {}
                     Ok(CopyState::Left(reason)) => leave(left, &copy_rel, reason),
@@ -620,7 +621,7 @@ mod tests {
             assert!(t.starts_with("---"), "the text has no mark: {t:?}");
             t.contains("secret").then(|| t.replace("secret", "..."))
         };
-        scrub_trash_with(&d, &Path::new("Chat").join("Day.md"), "m-1", &f, &mut files, &mut also, &mut Left::default()).unwrap();
+        scrub_trash_with(crate::git::TreeGuard::shared_test(), &d, (&Path::new("Chat").join("Day.md"), "m-1"), &f, &mut files, &mut also, &mut Left::default()).unwrap();
         assert_eq!(std::fs::read(&marked).unwrap(), "\u{feff}---\ntype: chat-thread\n---\n... words\n".as_bytes());
         assert_eq!(std::fs::read(&plain).unwrap(), b"---\ntype: chat-thread\n---\n... words\n", "a copy without a mark gets none");
         assert_eq!(also.len(), 2);
@@ -638,7 +639,7 @@ mod tests {
 
     fn scrub_secret(d: &Path, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
         let f = |t: &str| t.contains("secret").then(|| t.replace("secret", "..."));
-        scrub_trash_with(d, &Path::new("Chat").join("Day.md"), "m-1", &f, files, also, &mut Left::default())
+        scrub_trash_with(crate::git::TreeGuard::shared_test(), d, (&Path::new("Chat").join("Day.md"), "m-1"), &f, files, also, &mut Left::default())
     }
 
     // spec: DATA-032, CHAT-445
@@ -745,7 +746,7 @@ mod tests {
         }
         let mut files = vec!["z_media/a.png".to_string()];
         let mut also = vec![];
-        scrub_trash(&d, Path::new("Chat/Day.md"), "$e:x", &mut files, &mut also, &mut Left::default()).unwrap();
+        scrub_trash(crate::git::TreeGuard::shared_test(), &d, Path::new("Chat/Day.md"), "$e:x", &mut files, &mut also, &mut Left::default()).unwrap();
         assert!(outside.join("a.png").exists(), "the file behind the link is not removed");
         assert!(variants(&d, &d.join(".trash").join("2026-11-28"), Path::new("z_media/a.png"), &mut vec![]).is_empty());
     }
@@ -755,9 +756,9 @@ mod tests {
     fn only_the_attachment_line_of_the_archive_names_the_file_to_delete_and_a_file_named_elsewhere_stays() {
         let (mut v, _d) = vault("chat-purge-attachment-only");
         let root = v.root.clone();
-        let theirs = crate::media::save_bytes(&root, "theirs.png", b"the message's own file", (2026, 11, 20)).unwrap();
-        let owners = crate::media::save_bytes(&root, "owners.png", b"somebody else's file", (2026, 11, 20)).unwrap();
-        let owners_linked = crate::media::save_bytes(&root, "linked.png", b"linked from a note", (2026, 11, 20)).unwrap();
+        let theirs = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "theirs.png", b"the message's own file", (2026, 11, 20)).unwrap();
+        let owners = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "owners.png", b"somebody else's file", (2026, 11, 20)).unwrap();
+        let owners_linked = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "linked.png", b"linked from a note", (2026, 11, 20)).unwrap();
         std::fs::write(root.join("Mine.md"), format!("a [picture](<{}>)\n", crate::vault::rel_to_string(&owners_linked).replace(' ', "%20"))).unwrap();
         // an older block whose text has a link line of its own: the one the archive wrote last is the attachment
         let body = format!("![[{}]]\n\n![[{}]]", crate::vault::rel_to_string(&owners), crate::vault::rel_to_string(&theirs));
@@ -795,14 +796,14 @@ mod tests {
         ];
         // the line that undoes the fix: let `linked_elsewhere` look for the full path in the notes only, as it did
         for (i, (linking, text)) in cases.iter().enumerate() {
-            let rel = crate::media::save_bytes(&root, &format!("p{i}.png"), b"picture", (2026, 11, 20)).unwrap();
+            let rel = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, &format!("p{i}.png"), b"picture", (2026, 11, 20)).unwrap();
             let (rel_text, name) = (crate::vault::rel_to_string(&rel), rel.file_name().unwrap().to_string_lossy().into_owned());
             std::fs::write(root.join(linking), text.replace("{rel}", &rel_text).replace("{name}", &name)).unwrap();
             after_deletion(&mut v, note, &format!("$e{i}:x"), &format!("![[{rel_text}]]")).unwrap();
             assert!(root.join(&rel).exists(), "{linking} uses the file, so it stays");
         }
         // nothing uses this one: it goes
-        let lone = crate::media::save_bytes(&root, "lone.png", b"picture", (2026, 11, 20)).unwrap();
+        let lone = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "lone.png", b"picture", (2026, 11, 20)).unwrap();
         after_deletion(&mut v, note, "$z:x", &format!("![[{}]]", crate::vault::rel_to_string(&lone))).unwrap();
         assert!(!root.join(&lone).exists());
     }

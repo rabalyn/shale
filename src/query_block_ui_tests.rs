@@ -166,7 +166,7 @@ fn query_034_the_block_follows_the_vault_without_a_click() {
     let doc = w.app.notes.get_mut(Path::new("Done Task.md")).unwrap();
     doc.text = ("---\nstatus: doing\n---\nBack again\n".to_string()).into();
     doc.dirty = true;
-    w.app.save_note(Path::new("Done Task.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Done Task.md"));
     let tab = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Note(r) if r == Path::new("Host.md"))).unwrap();
     w.app.tabbar.active = tab;
     w.shows("Done Task");
@@ -218,7 +218,7 @@ fn query_032_a_block_of_a_board_lane_follows_the_lane_and_a_missing_one_says_so(
     let doc = w.app.notes.get_mut(Path::new("Sprint.md")).unwrap();
     doc.text = (doc.text.replace("query: status:doing", "query: status:done")).into();
     doc.dirty = true;
-    w.app.save_note(Path::new("Sprint.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Sprint.md"));
     let tab = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Note(r) if r == Path::new("Host.md"))).unwrap();
     w.app.tabbar.active = tab;
     w.shows("Done Task");

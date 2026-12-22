@@ -531,7 +531,7 @@ mod tests {
             let rel = std::path::Path::new(name);
             // (a note of the vault is a file as well: the vocabulary is read from the files)
             if !self.vault.notes.contains_key(rel) {
-                self.vault.create_file(rel, "").unwrap();
+                self.vault.create_file(crate::git::TreeGuard::shared_test(), rel, "").unwrap();
             }
             self.vault.set_note_text(rel, text);
             self.frames(2);

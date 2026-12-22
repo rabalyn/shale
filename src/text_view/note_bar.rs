@@ -35,11 +35,11 @@ impl ShaleApp {
     /// Convert the note `rel` to UTF-8 on the person's click: the buffer is written as UTF-8 through the safe write, and the original
     /// bytes are kept in the trash first. Nothing is written when the file changed on disk since the note was opened.
     pub(crate) fn convert_note_to_utf8(&mut self, rel: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.notes.get_mut(rel)) else { return };
         let name = rel_to_string(rel);
         let text = doc.text.to_string();
-        match v.convert_note_to_utf8(rel, &text, doc.base) {
+        match v.convert_note_to_utf8(&tree, rel, &text, doc.base) {
             Ok(kept) => {
                 (doc.base, doc.dirty, doc.save_error) = (crate::vault::Stamp::of(&text), false, None);
                 doc.retry.clear();

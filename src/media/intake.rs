@@ -105,17 +105,17 @@ impl Taken {
 /// Bring `src` into a note: a file of the vault is linked in place; another file is linked where
 /// it is when `how` says so and it is a picture, PDF, sound or video; any other file is copied to
 /// the media folder (a number is added if the name is taken).
-pub fn bring(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
-    bring_with(vault_root, libraries, src, how, date, None)
+pub fn bring(tree: Option<&crate::git::TreeGuard>, vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32)) -> io::Result<Taken> {
+    bring_with(tree, vault_root, libraries, src, how, date, None)
 }
 
 /// [`bring`] for the Import dialog: a file whose bytes the vault holds already is not copied (IMP-104, IMP-102), as `reuse`
 /// finds it (IMP-101).
-pub fn bring_deduped(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), reuse: &super::dedup::Reuse) -> io::Result<Taken> {
-    bring_with(vault_root, libraries, src, how, date, Some(reuse))
+pub fn bring_deduped(tree: Option<&crate::git::TreeGuard>, vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), reuse: &super::dedup::Reuse) -> io::Result<Taken> {
+    bring_with(tree, vault_root, libraries, src, how, date, Some(reuse))
 }
 
-fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), deduped: Option<&super::dedup::Reuse>) -> io::Result<Taken> {
+fn bring_with(tree: Option<&crate::git::TreeGuard>, vault_root: &Path, libraries: &[Library], src: &Path, how: Choice, date: (i32, u32, u32), deduped: Option<&super::dedup::Reuse>) -> io::Result<Taken> {
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     let file = src.canonicalize()?;
     if let Ok(rel) = file.strip_prefix(&root) {
@@ -126,14 +126,23 @@ fn bring_with(vault_root: &Path, libraries: &[Library], src: &Path, how: Choice,
         let file = crate::fsutil::plain_path(file);
         return Ok(Taken::Linked { link: link_text(&file, &libraries), path: file });
     }
+    // from here on a file is copied into the vault, which needs the lock on its files (SYNC-160)
+    let Some(tree) = tree else { return Err(io::Error::new(io::ErrorKind::ResourceBusy, crate::i18n::tr("paste-tree-busy"))) };
     if let Some(reuse) = deduped {
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        return super::import_file_deduped(vault_root, src, date, reuse).map(|s| match s {
+        return super::import_file_deduped(tree, vault_root, src, date, reuse).map(|s| match s {
             super::dedup::Stored::New(rel) => Taken::Copied(rel),
             super::dedup::Stored::Reused(rel) => Taken::Reused { rel, name },
         });
     }
-    import_file(vault_root, src, date).map(Taken::Copied)
+    import_file(tree, vault_root, src, date).map(Taken::Copied)
+}
+
+/// Whether [`bring`] of `src` with `how` copies it into the vault, so that the caller takes the lock on the vault's files first
+/// (SYNC-160): every copy, and a file that is no picture, PDF, sound or video even where those are linked. A file of the vault
+/// is not told apart here; taking the lock for it is harmless.
+pub fn copies(how: Choice, src: &Path) -> bool {
+    how == Choice::Copy || src.canonicalize().map_or(true, |f| media_kind(&f).is_none())
 }
 
 /// Whether one of `files` is a picture, PDF, sound or video outside the vault: a file that could be
@@ -346,6 +355,18 @@ mod tests {
         }
     }
 
+    // spec: SYNC-160, SYNC-161
+    #[test]
+    fn sync_160_a_file_that_is_no_media_is_not_copied_without_the_lock_even_where_media_is_linked() {
+        let (vault, out) = (tmp("no-lock-vault"), tmp("no-lock-out"));
+        let src = out.join("notes.txt");
+        std::fs::write(&src, "x").unwrap();
+        assert!(copies(Choice::Link, &src), "the caller takes the lock first");
+        let err = bring(None, &vault, &[], &src, Choice::Link, (2026, 1, 1)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ResourceBusy);
+        assert_eq!(std::fs::read_dir(&*vault).unwrap().count(), 0, "nothing was copied");
+    }
+
     // spec: MEDIA-019, MEDIA-020, EDIT-003
     #[test]
     fn bring_links_in_place_copies_or_links_where_it_is_and_always_copies_other_files() {
@@ -364,29 +385,29 @@ mod tests {
         fs::write(outside.join("notes.txt"), b"t").unwrap();
         // in the vault: linked in place, whatever the choice
         for how in [Choice::Copy, Choice::Link] {
-            assert_eq!(bring(&vault, &libs, &vault.join("in.mp4"), how, date).unwrap(), Taken::InVault(PathBuf::from("in.mp4")));
+            assert_eq!(bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &vault.join("in.mp4"), how, date).unwrap(), Taken::InVault(PathBuf::from("in.mp4")));
         }
         // Copy: a copy in the media folder
-        let copied = bring(&vault, &libs, &outside.join("a.mp4"), Choice::Copy, date).unwrap();
+        let copied = bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &outside.join("a.mp4"), Choice::Copy, date).unwrap();
         assert_eq!(copied, Taken::Copied(PathBuf::from("z_media/2026/11/261122_a.mp4")));
         assert_eq!(copied.link(), "![[z_media/2026/11/261122_a.mp4]]");
         assert!(vault.join("z_media/2026/11/261122_a.mp4").is_file());
         // a file under a library folder is not linked by itself: Copy copies it
-        assert!(matches!(bring(&vault, &libs, &lib_dir.join("b.png"), Choice::Copy, date).unwrap(), Taken::Copied(_)));
+        assert!(matches!(bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &lib_dir.join("b.png"), Choice::Copy, date).unwrap(), Taken::Copied(_)));
         // Link: nothing is written into the vault
         let before: Vec<_> = walk(&vault);
-        let linked = bring(&vault, &libs, &outside.join("a.mp4"), Choice::Link, date).unwrap();
+        let linked = bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &outside.join("a.mp4"), Choice::Link, date).unwrap();
         let abs = crate::fsutil::plain_path(outside.join("a.mp4").canonicalize().unwrap());
         assert_eq!(linked, Taken::Linked { link: format!("![](<{}>)", file_uri(&abs)), path: abs });
-        let in_lib = bring(&vault, &libs, &lib_dir.join("b.png"), Choice::Link, date).unwrap();
+        let in_lib = bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &lib_dir.join("b.png"), Choice::Link, date).unwrap();
         assert_eq!(in_lib.link(), "![[@Lib/b.png]]");
         assert_eq!(walk(&vault), before, "linking writes nothing");
         // other files are copied, also when Link was chosen
-        let note = bring(&vault, &libs, &outside.join("notes.txt"), Choice::Link, date).unwrap();
+        let note = bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &outside.join("notes.txt"), Choice::Link, date).unwrap();
         assert_eq!(note, Taken::Copied(PathBuf::from("z_media/2026/11/261122_notes.txt")));
         assert_eq!(note.link(), "[[z_media/2026/11/261122_notes.txt]]");
         // a file that is not there is an error, not a link
-        assert!(bring(&vault, &libs, &outside.join("gone.mp4"), Choice::Link, date).is_err());
+        assert!(bring(Some(crate::git::TreeGuard::shared_test()), &vault, &libs, &outside.join("gone.mp4"), Choice::Link, date).is_err());
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {

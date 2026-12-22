@@ -3,6 +3,7 @@
 //! pseudonym salt of ZAM-048), so they travel with the vault. Each key is a registry name and each value is limited in
 //! size (the crate checks both). Large device-local data stays in the add-on's own data folder.
 
+use crate::git::TreeGuard;
 use crate::vault_state::VaultData;
 use serde_json::{Map, Value};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
@@ -20,6 +21,9 @@ pub struct StateService {
     /// old values back with its own next change).
     changed: Option<Arc<AtomicBool>>,
 }
+
+/// How long a `set` waits for the lock of the vault's files.
+const TREE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The settings key that holds the add-ons' values.
 const KEY: &str = "addons";
@@ -40,30 +44,48 @@ impl StateService {
         move |params| me.handle(params).and_then(|r| serde_json::to_value(r).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string())))
     }
 
+    /// A `set` of a caller that holds the lock of the vault's files already (SYNC-160): [`handle`](Self::handle) takes it itself and would wait for this caller.
+    pub fn set_held(&self, key: String, value: Value, tree: &TreeGuard) -> Result<VaultStateValue, RpcError> {
+        let gate = crate::vault_state::settings_gate();
+        let (data, _problems) = VaultData::load(&self.root);
+        self.store(data, key, value, tree, &gate)
+    }
+
+    /// Put `value` under `key` of this add-on into the settings read in `data` and write them.
+    fn store(&self, mut data: VaultData, key: String, value: Value, tree: &TreeGuard, gate: &crate::vault_state::SettingsGate) -> Result<VaultStateValue, RpcError> {
+        if !data.settings_writable() {
+            return Err(RpcError::new(INTERNAL_ERROR, "the vault's settings were written by a newer Shale and are not changed"));
+        }
+        let all = data.settings.other.entry(KEY.to_string()).or_insert_with(|| Value::Object(Map::new()));
+        let mine = all.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "addons in the vault's settings is not a table"))?.entry(self.id.clone()).or_insert_with(|| Value::Object(Map::new()));
+        mine.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "the settings of this add-on are not a table"))?.insert(key, value);
+        data.save_settings_with(gate, tree).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+        if let Some(flag) = &self.changed {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(VaultStateValue::default())
+    }
+
     pub fn handle(&self, params: &Value) -> Result<VaultStateValue, RpcError> {
         let op: VaultState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         // one read-change-write at a time, shared with the window's save of the settings (CFG-094): neither loses the other's change
-        // (this holds the gate only, not the vault's tree lock: the lock for add-on writes is another lane's work)
+        // a `set` writes, so it holds the lock of the vault's files; that lock comes before the gate, the order the window takes them in (SYNC-160)
+        let lock = crate::git::TreeLock::for_vault(&self.root);
+        let tree = match op {
+            VaultState::Set { .. } => Some(lock.hold_for(TREE_WAIT).ok_or_else(|| RpcError::new(INTERNAL_ERROR, "the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?),
+            _ => None,
+        };
         let gate = crate::vault_state::settings_gate();
-        let (mut data, _problems) = VaultData::load(&self.root);
+        let (data, _problems) = VaultData::load(&self.root);
         match op {
             VaultState::Get { key } => {
                 let value = data.settings.other.get(KEY).and_then(|a| a.get(&self.id)).and_then(|m| m.get(&key)).cloned();
                 Ok(VaultStateValue { value })
             }
             VaultState::Set { key, value } => {
-                if !data.settings_writable() {
-                    return Err(RpcError::new(INTERNAL_ERROR, "the vault's settings were written by a newer Shale and are not changed"));
-                }
-                let all = data.settings.other.entry(KEY.to_string()).or_insert_with(|| Value::Object(Map::new()));
-                let mine = all.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "addons in the vault's settings is not a table"))?.entry(self.id.clone()).or_insert_with(|| Value::Object(Map::new()));
-                mine.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "the settings of this add-on are not a table"))?.insert(key, value);
-                data.save_settings_with(&gate).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
-                if let Some(flag) = &self.changed {
-                    flag.store(true, Ordering::SeqCst);
-                }
-                Ok(VaultStateValue::default())
+                let tree = tree.as_ref().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "no lock was taken"))?;
+                self.store(data, key, value, tree, &gate)
             }
             VaultState::Unknown => Err(RpcError::new(INVALID_PARAMS, "not an operation of this protocol version")),
         }
@@ -78,6 +100,18 @@ mod tests {
     fn service(tag: &str) -> (Arc<StateService>, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("ext-state-{tag}"));
         (StateService::new(&d, "zammad"), d)
+    }
+
+    // spec: SYNC-161, SYNC-163, EXT-103
+    #[test]
+    fn sync_161_a_value_is_not_written_while_the_files_are_busy_and_the_add_on_is_told() {
+        let (s, d) = service("busy");
+        let held = crate::git::TreeLock::for_vault(&d).try_hold().unwrap();
+        assert!(s.handle(&json!({"op": "set", "key": "sync-device", "value": "laptop"})).is_err());
+        assert!(!VaultData::settings_path(&d).exists(), "nothing was written");
+        drop(held);
+        s.handle(&json!({"op": "set", "key": "sync-device", "value": "laptop"})).unwrap();
+        assert_eq!(s.handle(&json!({"op": "get", "key": "sync-device"})).unwrap().value, Some(json!("laptop")));
     }
 
     // spec: EXT-103

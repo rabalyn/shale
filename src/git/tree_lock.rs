@@ -249,6 +249,19 @@ impl TreeLock {
 }
 
 impl TreeGuard {
+    /// A guard for a test's own set-up writes: of a lock of its own, which covers every root. Only a test has it, so it is no way around the lock.
+    #[cfg(test)]
+    pub(crate) fn test() -> TreeGuard {
+        TreeLock::default().hold()
+    }
+
+    /// [`TreeGuard::test`] for a test's implementation of a trait that hands out a reference.
+    #[cfg(test)]
+    pub(crate) fn shared_test() -> &'static TreeGuard {
+        static GUARD: std::sync::OnceLock<TreeGuard> = std::sync::OnceLock::new();
+        GUARD.get_or_init(TreeGuard::test)
+    }
+
     /// Whether this guard is the one of the vault in `root` (the stored form of its path): an error in plain words when it is not, so a function
     /// that writes in `root` and was given the guard of another vault, or of none, writes nothing (SYNC-145). Never a panic.
     pub fn covers(&self, root: &Path) -> io::Result<()> {

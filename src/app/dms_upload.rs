@@ -155,7 +155,7 @@ impl ShaleApp {
             self.dms.uploaded.push((r, id, sha256));
             return;
         };
-        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), &sha256));
+        let recorded = origin::record(&tree, &root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), &sha256));
         let mut linked = false;
         let mut failed = None;
         if let Some((note, local)) = &r.request.local {

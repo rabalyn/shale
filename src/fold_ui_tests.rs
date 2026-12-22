@@ -1474,8 +1474,8 @@ fn edit_079_renaming_or_moving_one_note_keeps_the_stored_folds_of_all_the_others
     let dir = Path::new("dir");
     {
         let v = w.app.vault.as_mut().unwrap();
-        v.create_file(Path::new("C.md"), "# C\nx\ny").unwrap();
-        v.create_file(&dir.join("D.md"), "# D\nx\ny").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("C.md"), "# C\nx\ny").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &dir.join("D.md"), "# D\nx\ny").unwrap();
     }
     w.hl.frames(&mut w.app, 2);
     w.cursor_in("## Sub");

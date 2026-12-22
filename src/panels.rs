@@ -1024,34 +1024,6 @@ impl ShaleApp {
                     keep = false;
                 }
             }
-            Modal::NewFolder { parent, name } => {
-                let resp = crate::dialog::Dialog::new("new-folder", "New folder").width(380.0).show(&ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("Folder name").desired_width(f32::INFINITY));
-                    r.request_focus();
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.horizontal(|ui| {
-                        if (ui.button("Create").clicked() || enter) && !name.trim().is_empty() {
-                            match self.create_folder(parent, name) {
-                                Ok(rel) => {
-                                    let mut p = Some(rel.as_path());
-                                    while let Some(dir) = p.filter(|d| !d.as_os_str().is_empty()) {
-                                        self.tree.expanded.insert(dir.to_path_buf());
-                                        p = dir.parent();
-                                    }
-                                }
-                                Err(e) => self.toasts.push((format!("Could not create folder: {e}"), std::time::Instant::now())),
-                            }
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
-            }
             Modal::ConfirmTrash { rel } => {
                 // other notes that link to the file are named before it goes (VAULT-065)
                 let linkers = self.trash_linkers(rel);
@@ -1259,6 +1231,8 @@ impl ShaleApp {
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
+            | Modal::NewFolder { .. }
+            | Modal::NewNoteKept(_)
             | Modal::TemplateChanges(_)
             | Modal::CaptureMenu(_)
             | Modal::Capture(_)
@@ -1445,6 +1419,12 @@ impl ShaleApp {
         }
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
+        }
+        if let Modal::NewFolder { parent, name } = &mut modal {
+            keep = self.new_folder_dialog(&ctx, parent, name);
+        }
+        if let Modal::NewNoteKept(note) = &modal {
+            keep = self.kept_note_dialog(&ctx, note);
         }
         if let Some(k) = self.template_modals(&ctx, &mut modal) {
             keep = k;

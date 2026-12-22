@@ -31,7 +31,7 @@ fn app_with_remote(tag: &str) -> (ShaleApp, test_dir::TestDir, std::path::PathBu
     std::fs::create_dir_all(v.join("Adressbuch")).unwrap();
     crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
     crate::fsutil::write_atomic(&v.join("Adressbuch/Max.md"), b"---\ntype: person\n---\nMax\n").unwrap();
-    gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+    gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(v.clone()), view: None, keys: None }, false);
     app.sync.git = git.clone();
     (app, root, v, remote, git)
@@ -133,7 +133,7 @@ fn a_blocked_push_is_listed_and_push_anyway_lets_it_go() {
     let mut d = ignore::Doc::default();
     d.ensure_block(&app.ignore_sources().rules());
     d.set_on("/Adressbuch/", false);
-    ignore::write(&v, &d).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
     app.start_sync();
     wait(&mut app);
     let blocked = app.sync.last_report.clone().unwrap().blocked;
@@ -158,7 +158,7 @@ fn exclude_turns_shales_rule_back_on_and_the_rest_goes_to_the_remote() {
     let mut d = ignore::Doc::default();
     d.ensure_block(&app.ignore_sources().rules());
     d.set_on("/Adressbuch/", false);
-    ignore::write(&v, &d).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
     app.start_sync();
     wait(&mut app);
     assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1);
@@ -180,7 +180,7 @@ fn sync_140_exclude_writes_no_rule_for_a_file_whose_name_is_not_text_and_it_stay
     let mut d = ignore::Doc::default();
     d.ensure_block(&app.ignore_sources().rules());
     d.set_on("/Adressbuch/", false);
-    ignore::write(&v, &d).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
     let odd = crate::git::names::path_of(b"Pers\xe9.md").unwrap();
     std::fs::write(v.join(&odd), "---\ntype: person\n---\nMax\n").unwrap();
     app.start_sync();
@@ -319,7 +319,7 @@ fn sync_146_push_anyway_and_exclude_change_nothing_while_another_job_has_the_loc
     let mut d = ignore::Doc::default();
     d.ensure_block(&app.ignore_sources().rules());
     d.set_on("/Adressbuch/", false);
-    ignore::write(&v, &d).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
     app.start_sync();
     wait(&mut app);
     assert_eq!(app.sync.last_report.clone().unwrap().blocked.len(), 1);
@@ -338,4 +338,20 @@ fn sync_146_push_anyway_and_exclude_change_nothing_while_another_job_has_the_loc
     wait(&mut app);
     assert!(app.sync.last_report.clone().unwrap().pushed);
     assert!(run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch/Max.md"));
+}
+
+// spec: SYNC-161, SYNC-089
+#[test]
+fn sync_161_the_default_ignore_rules_are_not_written_while_the_files_are_busy() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("ignore-busy");
+    let file = v.join(".gitignore");
+    let _ = std::fs::remove_file(&file);
+    app.sync.tree_wait = Some(Duration::from_millis(50));
+    let lock = app.sync.tree.try_hold().expect("the files are free");
+    app.apply_default_ignore_rules();
+    assert!(!file.exists(), "nothing was written");
+    assert!(app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("templates-tree-busy")), "{:?}", app.toasts);
+    drop(lock);
+    app.apply_default_ignore_rules();
+    assert!(std::fs::read_to_string(&file).unwrap().contains(crate::git::ignore::BEGIN));
 }

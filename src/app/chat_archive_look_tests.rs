@@ -22,14 +22,14 @@ fn ask(s: &mut Setup) -> (PathBuf, String) {
     let note = written[0].path.clone();
     let id = anchor(&events[0].event_id);
     let with = std::fs::read_to_string(vault.root.join(&note)).unwrap().replacen(&format!(" ^{id}"), &format!("\n\nMY LINE ^{id}"), 1);
-    vault.edit_note(&note, |_| Some(with.clone())).unwrap();
+    vault.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(with.clone())).unwrap();
     assert_eq!(redact_block(vault, &note, &events[0].event_id).unwrap(), crate::chat::archive::follow::Redacted::Changed);
     (note, id)
 }
 
 /// The folder where this device keeps the answers about deleted messages.
 fn store(s: &Setup) -> PathBuf {
-    crate::git::purge::store_dir(&s.app.vault.as_ref().unwrap().root).expect("the store of the vault")
+    crate::git::purge::store_dir_held(crate::git::TreeGuard::shared_test(), &s.app.vault.as_ref().unwrap().root).expect("the store of the vault")
 }
 
 /// The state of the notes as the window works it out now.

@@ -67,7 +67,7 @@ fn sync_146_a_note_with_unsaved_text_is_left_as_it_is_while_another_job_holds_th
     assert_eq!(app.sync.tree.waits(), 0, "the window did not wait");
     drop(other_job);
     // the next save finds the other version: the typed text is a copy, the file is what the sync brought
-    app.save_note(rel);
+    app.save_note(crate::git::TreeGuard::shared_test(), rel);
     let copies = copies_of(&dir, "N");
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "typed while the sync ran\n");
@@ -100,7 +100,7 @@ fn sync_146_a_drawing_with_unsaved_edits_is_left_as_it_is_while_another_job_hold
     let doc = &app.drawings[rel];
     assert!(doc.dirty && doc.file_text().unwrap() == typed, "the edits are still in the drawing, unsaved");
     drop(other_job);
-    app.save_drawing(rel);
+    app.save_drawing(crate::git::TreeGuard::shared_test(), rel);
     let copies = copies_of(&dir, "D");
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), typed);

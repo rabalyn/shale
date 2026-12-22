@@ -127,7 +127,7 @@ impl ShaleApp {
             self.toast(tr("templates-tree-busy"));
             return false;
         };
-        let added = examples::add_to_vault(&root, &mut self.vdata.settings, ticks[0] && writable, ticks[1] && writable);
+        let added = examples::add_to_vault(&tree, &root, &mut self.vdata.settings, ticks[0] && writable, ticks[1] && writable);
         // the settings are saved by the caller, which takes the lock itself: not while this hold is still there
         drop(tree);
         match added {

@@ -338,7 +338,10 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     net.set_uploads(input.clone(), job.decl.limits.effective().1, Arc::new(move |name| made.lock().unwrap_or_else(|e| e.into_inner()).made(name)));
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
     // the helper never writes in the vault: the host looks at the state first and sets a damaged one aside (#1394)
-    let state_note = writeback::settle_state(&state_file)?;
+    // setting a damaged one aside writes in the vault (SYNC-160); this is a job's thread, so it waits for the lock
+    let Some(held) = files_of(&job.vault, cancel, Duration::ZERO, progress) else { return Err("cancelled while the files of the vault were busy: nothing was sent".into()) };
+    let state_note = writeback::settle_state(&held, &job.vault, &state_file)?;
+    drop(held);
     // the bytes the run is given: the state of the run replaces the file only if it still holds them (#1433)
     let given = writeback::given_state(&state_file);
     let params = SinkPush {
@@ -378,7 +381,17 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
+    let taken = match files_of(&job.vault, cancel, job.cancel_grace, progress) {
+        Some(held) => writeback::take(
+            &held,
+            &output,
+            &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() },
+        ),
+        None => {
+            result.outcome = SinkOutcome::Partly;
+            writeback::Taken { state: false, status: false, lines: vec![NOT_TAKEN.to_string()] }
+        }
+    };
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }
@@ -386,18 +399,49 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }
     if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {
-        let line = match super::export::copy_output(&output, to) {
-            Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
-            Err(why) => {
-                result.outcome = SinkOutcome::Failed;
-                (LineLevel::Error, why)
-            }
-        };
-        result.lines.push(SinkLine { level: line.0, entry: None, text: line.1, url: None });
+        export(&job.vault, &output, to, cancel, progress, &mut result);
     }
     spool.lock().unwrap_or_else(|e| e.into_inner()).finish();
     let _ = std::fs::remove_dir_all(&dirs.base);
     Ok(Report { result: result.cleaned(), cancelled, left_out: left_out.len() })
+}
+
+/// The mode `files`: what the helper wrote is copied into `to`, and the result says what came of it. A folder in the vault is written under the lock of its
+/// files, which this thread (a task's or a command's) waits for.
+fn export(vault: &Path, output: &Path, to: &Path, cancel: &Cancel, progress: &dyn Fn(&TaskProgress), result: &mut SinkResult) {
+    let inside = crate::vault::ExportPlace::lies_in(vault, to);
+    let tree = if inside { files_of(vault, cancel, Duration::ZERO, progress) } else { None };
+    let copied = if inside && tree.is_none() { Err("cancelled while the files of the vault were busy: nothing was copied".to_string()) } else { super::export::copy_output(tree.as_ref(), vault, output, to) };
+    let (level, text) = match copied {
+        Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
+        Err(why) => {
+            result.outcome = SinkOutcome::Failed;
+            (LineLevel::Error, why)
+        }
+    };
+    result.lines.push(SinkLine { level, entry: None, text, url: None });
+}
+
+/// What a run says when Cancel ended its wait to write back.
+const NOT_TAKEN: &str = "cancelled while the files of the vault were busy: what the add-on wrote back (the state of the pages) was not kept";
+
+/// What a run says while another holder has the files of the vault.
+pub(super) const WAITING: &str = "Waiting for the files of the vault, which are busy";
+
+/// The lock of the vault's files for a write of a run: waited for in steps, so that Cancel ends the wait (SYNC-167), and said once through `progress`.
+/// `after_cancel`: how long it still waits once Cancel was pressed.
+fn files_of(vault: &Path, cancel: &Cancel, after_cancel: Duration, progress: &dyn Fn(&TaskProgress)) -> Option<crate::git::TreeGuard> {
+    let lock = crate::git::TreeLock::for_vault(vault);
+    if let Some(guard) = lock.try_hold() {
+        return Some(guard);
+    }
+    progress(&TaskProgress { key: "sink-files".into(), label: WAITING.into(), step: None, cancellable: true });
+    while !cancel.is_cancelled() {
+        if let Some(guard) = lock.hold_for(Duration::from_millis(250)) {
+            return Some(guard);
+        }
+    }
+    lock.hold_for(after_cancel)
 }
 
 /// "Check the connection" (EXT-140): the helper's `sink/check`, one line back, as a task with Cancel. The helper has the same sandbox with

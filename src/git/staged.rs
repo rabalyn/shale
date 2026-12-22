@@ -7,7 +7,7 @@
 
 use super::history::Repo;
 use super::purge::{exec, STAGED};
-use super::{Git, Out};
+use super::{Git, Out, TreeGuard};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -65,16 +65,18 @@ thread_local!(pub(crate) static KEEP_RUNS: std::cell::Cell<usize> = const { std:
 
 /// Before Shale adds or resets in the vault's own repository: keep what only the staging area holds
 /// and say so. `groups` are the pathspec lists of the adds that follow; empty: every path.
-/// An error means the version is not kept, so the caller must not go on.
-pub fn keep(git: &Git, vault: &Path, groups: &[&[OsString]]) -> Result<(), String> {
-    if let Some(kept) = make(git, vault, groups)? {
+/// An error means the version is not kept, so the caller must not go on. `tree` is the held lock of
+/// the vault: the caller holds it over this and the add or reset (SYNC-160).
+pub fn keep(tree: &TreeGuard, git: &Git, vault: &Path, groups: &[&[OsString]]) -> Result<(), String> {
+    if let Some(kept) = make(tree, git, vault, groups)? {
         tell(kept);
     }
     Ok(())
 }
 
 /// [`keep`] without telling the person.
-pub(crate) fn make(git: &Git, vault: &Path, groups: &[&[OsString]]) -> Result<Option<Kept>, String> {
+pub(crate) fn make(tree: &TreeGuard, git: &Git, vault: &Path, groups: &[&[OsString]]) -> Result<Option<Kept>, String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
     let repo = Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
     keep_in(&repo, groups).map_err(|e| format!("A version that only git's staging area holds could not be kept, so nothing was added or reset ({e})"))
 }

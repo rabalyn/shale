@@ -263,7 +263,7 @@ fn chat_578_two_deletions_of_one_message_one_of_the_moved_note_and_one_of_the_ol
     let first = red(moved);
     let second = Redaction { also: vec![names::key(&path(moved))], ..red(old) };
     // (the note in the vault is clean, as the deletion makes it: only the history holds the text)
-    scrub_tree(&lab.vault, std::slice::from_ref(&first)).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &lab.vault, std::slice::from_ref(&first)).unwrap();
     lab.commit("clean");
     let out = lab.run(&[first.clone(), second.clone()]);
     let Outcome::Purged { .. } = out else { panic!("purged: {out:?}") };
@@ -466,7 +466,7 @@ fn chat_563_a_synced_purge_with_a_line_break_name_takes_the_text_from_the_other_
     let name = newline_note();
     let d = pair("pn-synced", &name);
     let red = red(&name);
-    scrub_tree(&d.a, std::slice::from_ref(&red)).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &d.a, std::slice::from_ref(&red)).unwrap();
     d.env.sync(&d.a);
     let repo = history::locate(&d.env.git, &d.a, &d.env.folder("data/history")).unwrap();
     let go = |consent: &Consent| run(&repo, &d.env.opts("a"), &TreeLock::default(), std::slice::from_ref(&red), consent).unwrap();

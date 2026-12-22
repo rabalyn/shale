@@ -58,7 +58,7 @@ fn snapshot(env: &Env, v: &Path, rel: &str) -> Result<history::Outcome, String> 
 }
 
 fn kept(env: &Env, v: &Path) -> Option<Kept> {
-    make(&env.git, v, &[]).unwrap()
+    make(crate::git::TreeGuard::shared_test(), &env.git, v, &[]).unwrap()
 }
 
 // spec: SYNC-153, SYNC-006
@@ -442,7 +442,7 @@ fn sync_153_a_vault_that_is_connected_keeps_as_well_and_a_folder_without_git_has
     let env = Env::new("staged-connect");
     let remote = env.bare();
     let v = env.folder("vault");
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
     write(&v, "Note.md", "one\n");
     stage_then_edit(&env, &v, "Note.md");
     sync(&env.git, &v, &env.opts("laptop"), &TreeLock::default()).unwrap();

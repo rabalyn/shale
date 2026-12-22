@@ -6,6 +6,7 @@
 
 use super::ShaleApp;
 use crate::drawing::DrawingDoc;
+use crate::git::TreeGuard;
 use crate::vault::rel_to_string;
 use std::path::{Path, PathBuf};
 
@@ -72,19 +73,19 @@ impl ShaleApp {
     }
 
     /// Save the buffer of `kind` at `rel` now.
-    fn save_buffer(&mut self, kind: BufferKind, rel: &Path) {
+    fn save_buffer(&mut self, tree: &TreeGuard, kind: BufferKind, rel: &Path) {
         match kind {
-            BufferKind::Note => self.save_note(rel),
-            BufferKind::Drawing => self.save_drawing(rel),
-            BufferKind::Text => self.save_text(rel),
+            BufferKind::Note => self.save_note(tree, rel),
+            BufferKind::Drawing => self.save_drawing(tree, rel),
+            BufferKind::Text => self.save_text(tree, rel),
         }
     }
 
-    /// Save every buffer with unsaved edits; the caller holds the tree lock.
-    pub(crate) fn flush_buffers(&mut self) {
+    /// Save every buffer with unsaved edits, under the caller's lock of the vault's files (SYNC-160).
+    pub(crate) fn flush_buffers(&mut self, tree: &TreeGuard) {
         for kind in BufferKind::ALL {
             for rel in self.dirty_of(*kind) {
-                self.save_buffer(*kind, &rel);
+                self.save_buffer(tree, *kind, &rel);
             }
         }
     }

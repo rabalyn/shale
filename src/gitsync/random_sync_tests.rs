@@ -91,7 +91,7 @@ impl Run {
             env.sync(d);
         }
         // the message is deleted on d0 (the text and the file), and that reaches the remote: its history holds the text
-        purge::scrub_tree(&devs[0], &[red()]).unwrap();
+        purge::scrub_tree(crate::git::TreeGuard::shared_test(), &devs[0], &[red()]).unwrap();
         env.sync(&devs[0]);
         Run { seed, env, remote, devs, rng: Rng::new(seed), typed: vec![], log: vec![], purged: false }
     }

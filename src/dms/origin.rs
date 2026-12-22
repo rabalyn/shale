@@ -3,6 +3,7 @@
 //! file. It is a plain record: it holds no secret, but it says which documents the vault holds, so it is on the git sync's ignore
 //! list and in its personal-data check (DMS-063). A file that is missing or does not read is an empty record.
 
+use crate::git::TreeGuard;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -63,7 +64,7 @@ fn read_record(root: &Path, p: &Path) -> std::io::Result<(Option<Vec<u8>>, Vec<O
 /// Add a file to the record (written whole and atomically); an entry for the same file is replaced. The record is read once and replaced only if it still holds
 /// the bytes that were read (`vault::write_file_bytes`, #1433): another download that saved it meanwhile keeps its entry, the record is read again and this
 /// entry is added to it, at most `NOTE_TRIES` times in all; then the answer is an error and nothing was written. A record that was deleted meanwhile is not made again.
-pub fn record(root: &Path, origin: Origin) -> std::io::Result<()> {
+pub fn record(tree: &TreeGuard, root: &Path, origin: Origin) -> std::io::Result<()> {
     let p = path(root);
     let rel = Path::new(".shale").join("paperless.json");
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -74,7 +75,7 @@ pub fn record(root: &Path, origin: Origin) -> std::io::Result<()> {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        match crate::vault::write_file_bytes(root, &rel, read.as_deref(), &bytes)? {
+        match crate::vault::write_file_bytes(tree, root, &rel, read.as_deref(), &bytes)? {
             crate::vault::BytesWrite::Written => return Ok(()),
             crate::vault::BytesWrite::Changed { .. } => {}
         }

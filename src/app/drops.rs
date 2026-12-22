@@ -283,9 +283,11 @@ impl ShaleApp {
     pub fn create_person(&mut self, name: &str) {
         let dir = self.vdata.settings.new_contact_folder();
         let other = self.vdata.settings.book_folders();
+        // tried once, never waited for (SYNC-160): busy, no note is made; the `[[p Name` link is in the text and makes it at a click
+        let Some(tree) = self.hold_for_new_note() else { return };
         let Some(v) = &mut self.vault else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
-        match crate::import::people::ensure_note(v, &dir, &other, &p) {
+        match crate::import::people::ensure_note(&tree, v, &dir, &other, &p) {
             Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
             Err(e) => self.toast(e),
         }
@@ -372,7 +374,7 @@ impl ShaleApp {
                 let free = rel_to_string(&folder);
                 let tags = import::parse_tags(&d.tags);
                 let source_dir = d.source_dir().to_string();
-                let mut opts = import::Options {
+                let opts = import::Options {
                     folder: if mode.is_some() { PathBuf::new() } else { folder.clone() },
                     addons_folder: self.vdata.settings.addons_folder.clone(),
                     mail_free: if mode == Some(crate::source_folders::Source::MailImport) { free.clone() } else { String::new() },
@@ -384,7 +386,6 @@ impl ShaleApp {
                     other_books: self.vdata.settings.book_folders(),
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
-                    tree: None,
                     ..Default::default()
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
@@ -399,13 +400,12 @@ impl ShaleApp {
                     return false;
                 };
                 if chains {
-                    self.flush_dirty();
+                    self.flush_dirty(&tree);
                 }
-                opts.tree = Some(&tree);
                 // the text a re-import replaces is kept in the history first (ADDON-012)
                 let replaced: Vec<PathBuf> = d.items.iter().filter(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some()).filter_map(|i| i.already.clone()).collect();
                 for p in &replaced {
-                    self.history_before_overwrite(p);
+                    self.history_before_overwrite(&tree, p);
                 }
                 let Some(v) = &mut self.vault else { return true };
                 // pandoc takes its time: the Word files are converted in a job first (IMP-035), and the files of the vault the import may link are read in
@@ -420,7 +420,7 @@ impl ShaleApp {
                     }
                 }
                 let opts = import::Options { reuse: d.proved.take().unwrap_or_default(), ..opts };
-                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
+                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(&tree, v, &d.items, &opts);
                 // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
                     self.reload_buffer(c);
@@ -555,11 +555,12 @@ impl ShaleApp {
         if self.add_to_open_note(note, &append) {
             return;
         }
-        let _own = if tree.is_some() {
-            None
+        let own;
+        let tree = if let Some(tree) = tree {
+            tree
         } else {
-            match self.hold_or_follow() {
-                TreeHold::Held(g) => Some(g),
+            own = match self.hold_or_follow() {
+                TreeHold::Held(g) => g,
                 // the lock was not free in time (a sync), or a move of the source folders had ended and was followed, which renames buffers: the links
                 // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
                 // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
@@ -578,11 +579,12 @@ impl ShaleApp {
                     }
                     return;
                 }
-            }
+            };
+            &own
         };
         let Some(v) = &mut self.vault else { return };
         // the file as it is now; one that can't be read is left alone
-        if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
+        if let Err(e) = v.edit_note(tree, note, |old| Some(join(old))) {
             self.links_not_added(note, &e.to_string());
         }
     }

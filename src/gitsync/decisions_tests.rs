@@ -25,7 +25,7 @@ fn site_093_the_decisions_hold_no_value_and_a_git_sync_never_commits_them() {
     assert_eq!(found.len(), 2);
     let mut memory = crate::personal_data::Memory::load(&v);
     memory.allow("publish", &found);
-    memory.save(&v).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &v).unwrap();
     let file = crate::fsutil::read_to_string(v.join(".shale/personal-data.json")).unwrap();
     // the salt, the fingerprints and the stamps are random or hashed digits, where four digits of a value turn up by chance:
     // they are checked for their form and taken out, and nothing else in the file may hold a piece of a value

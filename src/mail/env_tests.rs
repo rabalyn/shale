@@ -1091,7 +1091,7 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
         let m = all.iter().find(|m| m.subject == subject).unwrap_or_else(|| panic!("{subject} was not synced"));
         let mut items = vec![import::eml_item(store.read_raw(m).unwrap(), None)];
         import::find_continues(vault, &mut items);
-        let done = import::import(vault, &items, &options);
+        let done = import::import(crate::git::TreeGuard::shared_test(), vault, &items, &options);
         assert!(done.errors.is_empty(), "{:?}", done.errors);
         (done.notes[0].clone(), done)
     };
@@ -1120,7 +1120,7 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
     let mut batch_vault = crate::vault::Vault::open(&batch_dir).unwrap();
     let mut items: Vec<import::Item> = ["Re: Re: Thread root", "Re: Thread root", "Thread root"].iter().map(|s| import::eml_item(store.read_raw(all.iter().find(|m| m.subject == *s).unwrap()).unwrap(), None)).collect();
     import::find_continues(&batch_vault, &mut items);
-    let done = import::import(&mut batch_vault, &items, &options);
+    let done = import::import(crate::git::TreeGuard::shared_test(), &mut batch_vault, &items, &options);
     assert!(done.errors.is_empty() && done.touched.is_empty(), "{done:?}");
     let [bt, bo, br] = [&done.notes[0], &done.notes[1], &done.notes[2]];
     let read = |p: &Path| std::fs::read_to_string(batch_vault.abs(p)).unwrap();

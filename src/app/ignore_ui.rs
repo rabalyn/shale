@@ -83,7 +83,12 @@ impl ShaleApp {
     /// A file that has Shale's block is left as it is; no other line is touched.
     pub(crate) fn apply_default_ignore_rules(&mut self) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        match ignore::apply_defaults(&root, &self.ignore_sources().rules()) {
+        // waited for, unlike the other writes of the window: a sync that ran without these rules could push personal data (SYNC-089)
+        let Some(tree) = self.hold_sync_tree() else {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            return;
+        };
+        match ignore::apply_defaults(&tree, &root, &self.ignore_sources().rules()) {
             Ok(true) => {
                 self.sync.ignore.forget();
                 self.toast("Shale added its rules for personal data to .gitignore (Settings → Sync shows them)");
@@ -146,11 +151,11 @@ impl ShaleApp {
     /// for it, SYNC-146): false when another job has it, and then nothing was changed and the message says so.
     fn try_ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return true };
-        let Some(_tree) = self.try_hold_sync_tree() else {
+        let Some(tree) = self.try_hold_sync_tree() else {
             self.sync.ignore.message = Some((BUSY.to_string(), false));
             return false;
         };
-        match ignore::edit(&root, f) {
+        match ignore::edit(&tree, &root, f) {
             Ok(said) => self.sync.ignore.message = said.map(|s| (s, true)),
             Err(e) => self.sync.ignore.message = Some((e, false)),
         }
@@ -425,7 +430,7 @@ impl ShaleApp {
                 // the text stays in its field when the lock is not free (SYNC-146)
                 Act::RawSave(text) => match self.try_hold_sync_tree() {
                     None => self.sync.ignore.message = Some((BUSY.to_string(), false)),
-                    Some(_tree) => match ignore::write_raw(root, &self.sync.ignore.raw_opened, &text) {
+                    Some(tree) => match ignore::write_raw(&tree, root, &self.sync.ignore.raw_opened, &text) {
                         Ok(()) => {
                             self.sync.ignore.raw = None;
                             self.sync.ignore.doc = None;
@@ -489,7 +494,7 @@ impl ShaleApp {
             self.sync.ignore.message = Some((BUSY.to_string(), false));
             return;
         };
-        let approved = guard::approve(root, &blocked);
+        let approved = guard::approve(&tree, root, &blocked);
         drop(tree);
         match approved {
             Ok(()) => {

@@ -14,6 +14,7 @@
 
 use super::addon::{Job, SetFolders};
 use super::compile::{compile, CompileError, CompileOutput, Options};
+use crate::git::TreeGuard;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -296,7 +297,7 @@ pub fn save_settings(set_dir: &Path, s: &SetSettings) -> Result<(), String> {
 /// program saved it meanwhile its version stays and the change is made on it (so `change` may run more than once), at most `NOTE_TRIES` times in all; then it is an error
 /// and nothing was written. A file that cannot be parsed is an error and stays as it is; one that was deleted meanwhile is not made again; one that is not there is
 /// made. A link in the way (the set folder, `templates/tex`, the file) is an error and nothing is written behind it (SEC-047).
-pub fn change_settings_in(vault: &Path, set_dir: &Path, mut change: impl FnMut(&mut SetSettings)) -> Result<(), String> {
+pub fn change_settings_in(tree: &TreeGuard, vault: &Path, set_dir: &Path, mut change: impl FnMut(&mut SetSettings)) -> Result<(), String> {
     let path = set_dir.join("settings.toml");
     let rel = path.strip_prefix(vault).map_err(|_| "settings.toml could not be written (it is not in the vault)".to_string())?;
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -316,7 +317,7 @@ pub fn change_settings_in(vault: &Path, set_dir: &Path, mut change: impl FnMut(&
         if read.as_deref() == Some(new.as_bytes()) {
             return Ok(());
         }
-        match crate::vault::write_file_bytes(vault, rel, read.as_deref(), new.as_bytes()) {
+        match crate::vault::write_file_bytes(tree, vault, rel, read.as_deref(), new.as_bytes()) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(()),
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
             Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => return Err("settings.toml was deleted meanwhile; nothing was written".into()),
@@ -787,7 +788,7 @@ fn logo_extension(bytes: &[u8]) -> Option<&'static str> {
 /// Copy a PDF or PNG into `logo/` of the set as `<stem>.pdf` or `.png` (as the classes look for
 /// it, at most [`MAX_LOGO`] bytes, recognised by its first bytes). A logo that was there, of either
 /// kind, is moved to the vault's trash, not overwritten. Returns the file name in `logo/`.
-fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<String, String> {
+fn put_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<String, String> {
     let meta = std::fs::metadata(from).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
     if !meta.is_file() || meta.len() > MAX_LOGO {
         return Err(format!("{} is not a file of at most {} MB", from.display(), MAX_LOGO >> 20));
@@ -804,14 +805,14 @@ fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<Stri
         // whatever file the classes could pick instead is moved away first, so exactly one logo is there
         for old in ["pdf", "png"].map(|e| format!("{stem}.{e}")) {
             if std::fs::symlink_metadata(dir.join(&old)).is_ok() && !(old == name && crate::fsutil::read(dir.join(&old)).is_ok_and(|b| b == bytes)) {
-                trash_logo(vault, set, &old)?;
+                trash_logo(tree, vault, set, &old)?;
             }
         }
         // the name is free now: the logo is made only if it is still free (#1433); the same bytes already there are nothing to write
         if crate::fsutil::read(&target).is_ok_and(|b| b == bytes) {
             return Ok(name);
         }
-        match crate::vault::write_file_bytes(vault, rel, None, &bytes) {
+        match crate::vault::write_file_bytes(tree, vault, rel, None, &bytes) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(name),
             // a file appeared meanwhile: it goes to the trash too, and the logo is written again
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
@@ -822,36 +823,36 @@ fn put_logo(vault: &Path, set: &SetInfo, stem: &str, from: &Path) -> Result<Stri
 }
 
 /// Move a file of the set's `logo/` to the vault's trash.
-fn trash_logo(vault: &Path, set: &SetInfo, file: &str) -> Result<(), String> {
-    crate::vault::move_to_trash(vault, &Path::new(SETS_DIR).join(&set.id).join("logo").join(file)).map(|_| ()).map_err(|e| format!("the logo that is there could not be moved to the trash ({e})"))
+fn trash_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo, file: &str) -> Result<(), String> {
+    crate::vault::move_to_trash(tree, vault, &Path::new(SETS_DIR).join(&set.id).join("logo").join(file)).map(|_| ()).map_err(|e| format!("the logo that is there could not be moved to the trash ({e})"))
 }
 
 /// "Choose logo…": copy a PDF or PNG into `logo/` of the set (named `<logo_file>.pdf` or `.png`, as
 /// the classes look for it) and record it in `settings.toml`. A logo that was there is moved to
 /// the vault's trash, not overwritten. Returns the file name in `logo/`.
-pub fn choose_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
+pub fn choose_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
     let stem = set.meta.logo_file.as_deref().ok_or("this set has no logo slot")?;
-    let name = put_logo(vault, set, stem, from)?;
-    change_settings_in(vault, &set.dir, |s| s.logo = Some(name.clone()))?;
+    let name = put_logo(tree, vault, set, stem, from)?;
+    change_settings_in(tree, vault, &set.dir, |s| s.logo = Some(name.clone()))?;
     Ok(name)
 }
 
 /// "Choose department logo…" (TEX-035): the same for the department logo slot every set has,
 /// `logo/department_logo.pdf` or `.png`, recorded as `department_logo`.
-pub fn choose_department_logo(vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
-    let name = put_logo(vault, set, DEPARTMENT_LOGO, from)?;
-    change_settings_in(vault, &set.dir, |s| s.department_logo = Some(name.clone()))?;
+pub fn choose_department_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo, from: &Path) -> Result<String, String> {
+    let name = put_logo(tree, vault, set, DEPARTMENT_LOGO, from)?;
+    change_settings_in(tree, vault, &set.dir, |s| s.department_logo = Some(name.clone()))?;
     Ok(name)
 }
 
 /// "Remove department logo" (TEX-035): the file goes to the vault's trash and the setting is cleared.
-pub fn remove_department_logo(vault: &Path, set: &SetInfo) -> Result<(), String> {
+pub fn remove_department_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo) -> Result<(), String> {
     for old in ["pdf", "png"].map(|e| format!("{DEPARTMENT_LOGO}.{e}")) {
         if std::fs::symlink_metadata(set.dir.join("logo").join(&old)).is_ok() {
-            trash_logo(vault, set, &old)?;
+            trash_logo(tree, vault, set, &old)?;
         }
     }
-    change_settings_in(vault, &set.dir, |s| s.department_logo = None)
+    change_settings_in(tree, vault, &set.dir, |s| s.department_logo = None)
 }
 
 // ---------------------------------------------------------------- compiling against a set

@@ -12,6 +12,7 @@
 //! every run of an add-on that has an address-book family and when an own note changes, and knows no source.
 
 use super::matching::{link_to, MANUAL, NONE, OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
+use crate::git::TreeGuard;
 use crate::import::people::{clean_name, emails_in};
 use crate::markdown;
 use crate::properties::{self, Value};
@@ -336,7 +337,7 @@ enum Settled {
 /// Match the contact note `note` and write it only if it still holds the bytes that were read (`vault::replace_file_bytes`, #1432). When another program
 /// saved it in between, its text stays, the note is read again and the matching is made from the **new** text (a name that changed counts as one more of
 /// that name in `same`), at most `NOTE_TRIES` times in all. A note that was deleted meanwhile is skipped, not made again.
-fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>) -> Result<Settled, String> {
+fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>) -> Result<Settled, String> {
     let Read { path, mut bytes, mut text, mut form } = note;
     let rel = path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", path.display()))?;
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -346,7 +347,7 @@ fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, us
             return Ok(Settled::Same);
         }
         let out = crate::vault::encode_note(&new, form).map_err(|e| format!("could not write {}: {e}", path.display()))?;
-        match crate::vault::replace_file_bytes(root, rel, &bytes, &out) {
+        match crate::vault::replace_file_bytes(tree, root, rel, &bytes, &out) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(Settled::Changed),
             Ok(crate::vault::BytesWrite::Changed { .. }) => {}
             // deleted meanwhile: skipped
@@ -368,7 +369,7 @@ fn settle_note(root: &Path, own: &Own, note: Read, same: &mut HashMap<String, us
 /// replaced only if it still holds the bytes that were read (#1432: the run reads all notes first, so another program may save one before its turn): see
 /// [`settle_note`]. A note that is gone is skipped. A note that stays overtaken after the tries does not stop the others; the run then ends with an error that names it. Returns how many
 /// notes were changed.
-pub(crate) fn run(root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
+pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
     let mut read: Vec<Read> = Vec::new();
     for p in contacts {
         // (a note that was deleted after it was listed is skipped, like one that is deleted later: `settle_note`)
@@ -383,7 +384,7 @@ pub(crate) fn run(root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Re
     let (mut changed, mut overtaken) = (0, Vec::new());
     for n in read {
         let path = n.path;
-        match settle_note(root, own, n, &mut same)? {
+        match settle_note(tree, root, own, n, &mut same)? {
             Settled::Changed => changed += 1,
             Settled::Same => {}
             Settled::Overtaken => overtaken.push(path.display().to_string()),

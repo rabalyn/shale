@@ -147,7 +147,7 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
     if args.dry_run {
         return personal_dry_run(&vault, libraries, base, out, err);
     }
-    if let Some((url, branch)) = publish::unconfirmed_target(&vault, base) {
+    if let Some((url, branch)) = publish::unconfirmed_target(&vault, base)? {
         if !args.confirm_target {
             return Err(format!("{} Publish again with --confirm-target if the address is yours.", publish::unconfirmed_words(&url, &branch)).into());
         }

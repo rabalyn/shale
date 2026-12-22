@@ -54,7 +54,7 @@ fn real_pandoc() -> Option<PathBuf> {
     found
 }
 
-fn options(keep_docx: bool) -> Options<'static> {
+fn options(keep_docx: bool) -> Options {
     Options { folder: PathBuf::from("In"), tags: vec![], keep_original: false, keep_docx, people_dir: "Adressbuch".into(), other_books: vec![], header_list: false, cut: Default::default(), ..Default::default() }
 }
 
@@ -82,7 +82,7 @@ fn import_file(tag: &str, path: PathBuf, keep: bool) -> Option<(TempVault, Impor
         assert!(std::time::Instant::now() < end, "pandoc did not finish");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let done = import(&mut v, &d.items, &options(keep));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &d.items, &options(keep));
     Some((v, done))
 }
 
@@ -306,7 +306,7 @@ fn word_files_are_attachments_while_the_setting_is_off_items_with_pandoc_and_att
     assert_eq!(items[0].detail().split(" · ").next().unwrap(), "Plan.docx");
     // it is saved as an attachment
     let mut v = temp_vault("missing");
-    let done = import(&mut v, &items, &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(true));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     assert!(text.contains("type: files") && text.contains("- [[z_media/") && text.contains("Plan.docx]]"), "{text}");
@@ -478,7 +478,7 @@ fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
 // spec: SYNC-151, IMP-035
 #[cfg(unix)]
 #[test]
-fn sync_151_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {
+fn sync_151_a_word_import_places_nothing_under_the_guard_of_another_vault() {
     let dir = temp_dir("fake-busy");
     let root = temp_dir("fake-busy-vault");
     let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
@@ -486,16 +486,14 @@ fn sync_151_a_word_import_while_the_files_are_busy_makes_nothing_and_says_so() {
     let mut vault = Vault::open(&root).unwrap();
     let before = names_below(&root);
     let item = docx::docx_item(docx, Some(pandoc));
-    let lock = crate::git::TreeLock::for_vault(&root);
-    let held = lock.hold();
-    // the break: take the `try_hold` out of `import_item` and commit without the lock
-    let e = docx::import_item(&mut vault, &item, &Options::default()).unwrap_err();
-    assert_eq!(e, crate::i18n::tr("import-tree-busy"));
+    let other = temp_dir("fake-busy-other-vault");
+    let wrong = crate::git::TreeLock::for_vault(&other).hold();
+    // the break: take the `covers` out of `Prepared::commit` and the folder is made before the note is refused
+    assert!(docx::import_item(&wrong, &mut vault, &item, &Options::default()).is_err());
     assert_eq!(names_below(&root), before, "no folder and no note");
-    assert_eq!(lock.waits(), 0, "nothing waited for the lock");
-    drop(held);
-    docx::import_item(&mut vault, &item, &Options::default()).unwrap();
-    assert!(!lock.is_held(), "the lock is let go");
+    drop(wrong);
+    let lock = crate::git::TreeLock::for_vault(&root);
+    docx::import_item(&lock.hold(), &mut vault, &item, &Options::default()).unwrap();
     assert!(root.join("z_media").exists());
 }
 
@@ -532,7 +530,7 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     let pandoc = fake::script(&dir, "pandoc", r#"while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; esac; shift; done; printf '### Only text\n' > "$out""#);
     let docx = fake::word_file(&dir, "plain.docx");
     let mut it = docx::docx_item(docx.clone(), Some(pandoc.clone()));
-    let done = import(&mut v, std::slice::from_ref(&it), &options(false));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&it), &options(false));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let note = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     assert!(note.starts_with("---\ncreated: ") && note.contains("\nmodified: "), "the note is new, so it has both dates (VAULT-070): {note}");
@@ -545,7 +543,7 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     if let Source::Docx { lift, .. } = &mut it.source {
         *lift = false;
     }
-    let done = import(&mut v, &[it], &o);
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &o);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let folder = format!("{}/import_docx_plain", month_dir());
     assert!(text.contains("\ncreated: ") && text.contains("\nmodified: "), "a new note has both dates (VAULT-070): {text}");
@@ -562,14 +560,14 @@ fn a_failure_leaves_nothing_in_the_vault_and_names_the_file_and_the_first_line_o
     let pandoc = fake::script(&dir, "pandoc", "mkdir -p media; echo x > media/a.png; echo 'Error: the file is damaged' >&2; echo 'second line' >&2; exit 64");
     let docx = fake::word_file(&dir, "Broken one.docx");
     let it = docx::docx_item(docx, Some(pandoc));
-    let done = import(&mut v, &[it], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &options(true));
     assert!(done.notes.is_empty() && done.files.is_empty());
     assert_eq!(done.errors, vec!["pandoc could not read “Broken one.docx”: Error: the file is damaged"]);
     let all: Vec<_> = walk_names(&v.root);
     assert!(all.is_empty(), "nothing is left in the vault, not even a folder: {all:?}");
     // a program that cannot be started
     let gone = docx::docx_item(fake::word_file(&dir, "b.docx"), Some(dir.join("no-such-pandoc")));
-    let done = import(&mut v, &[gone], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[gone], &options(true));
     assert!(done.errors[0].starts_with("pandoc could not be started"), "{:?}", done.errors);
     assert!(walk_names(&v.root).is_empty());
 }
@@ -603,7 +601,7 @@ fn a_run_that_needs_more_than_the_memory_limit_has_the_limit_says_so_in_words_an
     );
     let pandoc = fake::script(&dir, "pandoc", &body);
     let it = docx::docx_item(fake::word_file(&dir, "Huge.docx"), Some(pandoc));
-    let done = import(&mut v, &[it], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &options(true));
     assert!(done.notes.is_empty() && done.files.is_empty());
     assert_eq!(done.errors, vec!["pandoc needed more than 2 GB of memory for “Huge.docx” and was stopped"]);
     let recorded = std::fs::read_to_string(&seen).unwrap();
@@ -657,7 +655,7 @@ fn a_note_that_cannot_be_written_takes_the_import_folder_out_again() {
     let docx = fake::word_file(&dir, "a.docx");
     // the note's folder is a file: the note cannot be made
     crate::fsutil::create_new(&v.root.join("In"), b"in the way").unwrap();
-    let done = import(&mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
     assert!(done.notes.is_empty() && done.errors.len() == 1 && done.errors[0].starts_with("could not write the note for “a.docx”"), "{:?}", done.errors);
     assert!(!v.root.join(format!("{}/import_docx_a", month_dir())).exists(), "the folder was taken out again");
 }

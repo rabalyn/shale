@@ -12,7 +12,7 @@ fn vault(tag: &str) -> (Vault, test_dir::TestDir) {
     (Vault::open(&d).unwrap(), d)
 }
 
-fn options(free: &str) -> Options<'static> {
+fn options(free: &str) -> Options {
     // a test runs on no window's thread: it reads the files it may link (IMP-101)
     Options { addons_folder: "addons".into(), mail_free: free.into(), social_free: free.into(), keep_original: true, reuse: crate::media::dedup::Reuse::Read, ..Default::default() }
 }
@@ -60,7 +60,7 @@ use crate::test_links::link_dir;
 fn addon_009_a_mail_goes_to_its_dated_folder_and_its_files_to_data_not_to_z_media() {
     let (mut v, _d) = vault("mail");
     let items = vec![mail_item()];
-    let Imported { notes, errors, .. } = import(&mut v, &items, &options(""));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     // the mail's own date (2026-11-13), not the day of the import
     let name = "2026-11-13 Neubau Hörsaal B – Pläne Stand 3";
@@ -83,7 +83,7 @@ fn addon_010_an_event_goes_by_its_start_and_a_mail_without_a_date_by_the_month_o
     let mut dateless = mail::parse(&crate::mail::tests::sample_eml());
     dateless.date = None;
     let items = vec![event_item(e, "Work".into(), None), email_item(dateless, ("d.eml".into(), vec![]))];
-    let Imported { notes, errors, .. } = import(&mut v, &items, &options(""));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     // 23:30 on the 31st is March in local time, whatever the zone is
     assert_eq!(notes[0], PathBuf::from("addons/Mail/2026/03/2026-03-31 Late.md"));
@@ -97,9 +97,9 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets
     let (mut v, _d) = vault("free");
     let items = vec![mail_item()];
     let o = options("Projekte/Neubau B");
-    let Imported { notes: first, errors, .. } = import(&mut v, &items, &o);
+    let Imported { notes: first, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
     assert!(errors.is_empty(), "{errors:?}");
-    let Imported { notes: second, errors, .. } = import(&mut v, &items, &o);
+    let Imported { notes: second, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
     assert!(errors.is_empty(), "{errors:?}");
     let name = "2026-11-13 Neubau Hörsaal B – Pläne Stand 3";
     assert_eq!(first, vec![PathBuf::from(format!("addons/Mail/Projekte/Neubau B/2026/11/{name}.md"))]);
@@ -109,7 +109,7 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets
     let files = files_below(&v.root.join("addons/Mail/data"));
     assert!(files.iter().any(|f| f.starts_with(&format!("2026/11/{name} files/"))) && files.iter().any(|f| f.starts_with(&format!("2026/11/{name} 1 files/"))), "{files:?}");
     // a free subfolder cannot be `data` (that is where the files go)
-    let Imported { notes, errors, .. } = import(&mut v, &items, &options("data"));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("data"));
     assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
 }
 
@@ -118,13 +118,13 @@ fn addon_013_a_free_subfolder_comes_before_the_date_levels_and_a_taken_name_gets
 fn addon_012_a_mail_imported_before_and_ticked_again_replaces_its_note_and_its_files() {
     let (mut v, _d) = vault("again");
     let items = vec![mail_item()];
-    let Imported { notes: first, errors, .. } = import(&mut v, &items, &options("Alt"));
+    let Imported { notes: first, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     // the person moved the note within the source folder (same name) and wrote into it
     let name = first[0].file_name().unwrap().to_owned();
     let moved = PathBuf::from("addons/Mail/Neu/2026/11").join(&name);
     std::fs::create_dir_all(v.abs(&moved).parent().unwrap()).unwrap();
-    v.rename(&first[0], &moved, true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), &first[0], &moved, true).unwrap();
     let edited = std::fs::read_to_string(v.abs(&moved)).unwrap()
         + "
 my edit
@@ -135,7 +135,7 @@ my edit
     mark_duplicates(&v, &mut again);
     assert_eq!(again[0].already.as_deref(), Some(moved.as_path()), "found by its identity anywhere below the source folder");
     again[0].include = true;
-    let Imported { notes, errors, touched, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { notes, errors, touched, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     // the same note, not a numbered one and not a new place; its text is the import's again
     assert_eq!(notes, vec![moved.clone()]);
@@ -156,7 +156,7 @@ my edit
 fn addon_012_a_mail_whose_text_changed_at_the_source_replaces_the_part_and_the_persons_line_goes_into_a_block() {
     let (mut v, _d, again, note, _attachment, edited) = imported_and_edited("again-changed", false);
     let again = corrected(again);
-    let Imported { errors, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     let now = std::fs::read_to_string(v.abs(&note)).unwrap();
     let (outside, blocks) = crate::own::blocks::extract(&now, &own_text::is_start);
@@ -171,7 +171,7 @@ fn addon_012_a_mail_whose_text_changed_at_the_source_replaces_the_part_and_the_p
 fn imported_and_edited(tag: &str, annotate: bool) -> (Vault, test_dir::TestDir, Vec<Item>, PathBuf, PathBuf, String) {
     let (mut v, d) = vault(tag);
     let items = vec![mail_item()];
-    let Imported { notes, errors, .. } = import(&mut v, &items, &options("Alt"));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     let note = notes[0].clone();
     let edited = std::fs::read_to_string(v.abs(&note)).unwrap() + "\nmy edit\n";
@@ -191,7 +191,7 @@ fn imported_and_edited(tag: &str, annotate: bool) -> (Vault, test_dir::TestDir, 
 #[test]
 fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before_it_replaces_them() {
     let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-trash", true);
-    let Imported { errors, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     let day = Path::new(crate::vault::TRASH_DIR).join(crate::today::today_string());
     // the line that undoes the fix: remove the `keep_replaced_note` call of `import` and the copy of `addon::save`
@@ -207,7 +207,7 @@ fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before
     let mut third = again.clone();
     mark_duplicates(&v, &mut third);
     third[0].include = true;
-    let Imported { errors, .. } = import(&mut v, &third, &options("Alt"));
+    let Imported { errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &third, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(copies(&v), before, "the same bytes need no copy");
 }
@@ -221,7 +221,7 @@ fn data_017_every_copy_is_made_before_anything_is_replaced_so_a_copy_that_fails_
     std::fs::create_dir_all(&blocked).unwrap();
     std::fs::write(blocked.join("Alt"), b"not a folder").unwrap();
     // the line that undoes the fix: save each file as it comes (the first version copied inside `addon::save`)
-    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(notes.is_empty(), "{notes:?}");
     assert!(errors.iter().any(|e| e.contains("a copy of the note could not be kept in the trash")), "{errors:?}");
     assert_eq!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person", "no attachment was replaced");
@@ -239,12 +239,12 @@ fn data_017_the_files_an_item_saves_are_named_for_every_source_and_only_a_note_t
     }
     // a note that is not there needs no copy
     let d = test_dir::TestDir::new("import-addon-keep-none");
-    addon::keep_before_replacing(&d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap();
+    addon::keep_before_replacing(crate::git::TreeGuard::shared_test(), &d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap();
     // one that cannot be looked at stops the item (a file where its folder should be)
     #[cfg(unix)]
     {
         std::fs::write(d.join("addons"), b"a file").unwrap();
-        let e = addon::keep_before_replacing(&d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap_err();
+        let e = addon::keep_before_replacing(crate::git::TreeGuard::shared_test(), &d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap_err();
         assert!(e.contains("could not be looked at"), "{e}");
     }
 }
@@ -255,7 +255,7 @@ fn data_017_when_the_copy_cannot_be_kept_nothing_is_replaced() {
     let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-no-trash", true);
     // the trash cannot be made: a file is where its folder should be
     std::fs::write(v.root.join(crate::vault::TRASH_DIR), b"not a folder").unwrap();
-    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(notes.is_empty(), "{notes:?}");
     assert!(errors.iter().any(|e| e.contains("could not be kept in the trash")), "{errors:?}");
     assert_eq!(std::fs::read_to_string(v.abs(&note)).unwrap(), edited, "the edited note is as it was");
@@ -263,7 +263,7 @@ fn data_017_when_the_copy_cannot_be_kept_nothing_is_replaced() {
     // only the note was edited: its copy cannot be kept either, and it is not replaced
     let (mut v, _d, again, note, _attachment, edited) = imported_and_edited("again-no-trash-note", false);
     std::fs::write(v.root.join(crate::vault::TRASH_DIR), b"not a folder").unwrap();
-    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &options("Alt"));
     assert!(notes.is_empty(), "{notes:?}");
     assert!(errors.iter().any(|e| e.contains("a copy of the note could not be kept in the trash")), "{errors:?}");
     assert_eq!(std::fs::read_to_string(v.abs(&note)).unwrap(), edited);
@@ -276,23 +276,23 @@ fn addon_006_a_path_that_fails_on_use_stops_that_item_names_the_setting_and_writ
     let items = vec![mail_item()];
     // a typed free subfolder that leaves the source folder
     for bad in ["..", "../x", "C:/x", "a/../../b"] {
-        let Imported { notes, files, errors, .. } = import(&mut v, &items, &options(bad));
+        let Imported { notes, files, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(bad));
         assert!(notes.is_empty() && files.is_empty(), "{bad}: {notes:?}");
         assert!(errors.len() == 1 && errors[0].contains("Mail import folder"), "{bad}: {errors:?}");
     }
     // an addons folder that is no folder name
     let o = Options { addons_folder: "../out".into(), ..options("") };
-    let Imported { notes, errors, .. } = import(&mut v, &items, &o);
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
     assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Addons folder"), "{errors:?}");
     // a saved post names its own setting
     let post = social_item(crate::social::demo::saved(&crate::social::demo::thread()[0]), "Mastodon", false);
-    let Imported { errors, .. } = import(&mut v, &[post], &Options { social_free: "..".into(), ..options("") });
+    let Imported { errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[post], &Options { social_free: "..".into(), ..options("") });
     assert!(errors.len() == 1 && errors[0].contains("Social import folder"), "{errors:?}");
     // a link inside the source folder that leads out of the vault: nothing is written through it
     let outside = test_dir::TestDir::new("import-addon-outside");
     std::fs::create_dir_all(d.join("addons/Mail")).unwrap();
     if link_dir(&outside, &d.join("addons/Mail/Escape")) {
-        let Imported { notes, errors, .. } = import(&mut v, &items, &options("Escape"));
+        let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options("Escape"));
         assert!(notes.is_empty() && errors.len() == 1 && errors[0].contains("Mail import folder"), "{notes:?} {errors:?}");
         assert!(files_below(&outside).is_empty(), "nothing was written outside the vault");
     }
@@ -306,7 +306,7 @@ fn soc_012_a_saved_post_goes_below_the_social_folder_by_its_date_and_its_picture
     let (mut v, _d) = vault("post");
     let posts = crate::social::demo::thread();
     let items = vec![social_item(crate::social::demo::saved(&posts[0]), "Mastodon", false)];
-    let Imported { notes, errors, .. } = import(&mut v, &items, &Options { social_free: "Feeds".into(), ..options("") });
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &Options { social_free: "Feeds".into(), ..options("") });
     assert!(errors.is_empty(), "{errors:?}");
     let (y, m) = layout::month_of(posts[0].created_at);
     assert!(notes[0].starts_with(format!("addons/Social/Feeds/{y:04}/{m:02}")), "{notes:?}");
@@ -366,8 +366,8 @@ fn imp_006_the_dialog_folder_is_the_part_below_the_source_folder_without_the_dat
 fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_folder() {
     let d = test_dir::TestDir::new("import-addon-save");
     let dir = Path::new("addons/Mail/data/2026/11/x files");
-    let a = addon::save(&d, dir, "../evil.md", b"1").unwrap();
-    let b = addon::save(&d, dir, "../evil.md", b"2").unwrap();
+    let a = addon::save(crate::git::TreeGuard::shared_test(), &d, dir, "../evil.md", b"1").unwrap();
+    let b = addon::save(crate::git::TreeGuard::shared_test(), &d, dir, "../evil.md", b"2").unwrap();
     assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/_evil.md.txt");
     assert_eq!(rel_to_string(&b), "addons/Mail/data/2026/11/x files/_evil.md 2.txt");
     assert_eq!(std::fs::read(d.join(&a)).unwrap(), b"1");
@@ -379,11 +379,11 @@ fn addon_011_a_saved_file_is_never_a_note_or_a_name_clash_and_stays_below_its_fo
 fn sec_091_a_file_of_a_mail_or_post_of_a_type_that_does_not_open_at_once_gets_the_download_suffix() {
     let d = test_dir::TestDir::new("import-addon-save-suffix");
     let dir = Path::new("addons/Mail/data/2026/11/x files");
-    let a = addon::save(&d, dir, "setup.pyz", b"1").unwrap();
+    let a = addon::save(crate::git::TreeGuard::shared_test(), &d, dir, "setup.pyz", b"1").unwrap();
     assert_eq!(rel_to_string(&a), "addons/Mail/data/2026/11/x files/setup.pyz.download");
-    let again = super::save_again::save(&d, dir, "setup.pyz", b"2", &mut Vec::new()).unwrap();
+    let again = super::save_again::save(crate::git::TreeGuard::shared_test(), &d, dir, "setup.pyz", b"2", &mut Vec::new()).unwrap();
     assert_eq!(again, a, "a re-import replaces the same file");
-    let pdf = addon::save(&d, dir, "report.pdf", b"3").unwrap();
+    let pdf = addon::save(crate::git::TreeGuard::shared_test(), &d, dir, "report.pdf", b"3").unwrap();
     assert_eq!(rel_to_string(&pdf), "addons/Mail/data/2026/11/x files/report.pdf");
 }
 
@@ -406,7 +406,7 @@ fn imp_102_a_mail_attachment_whose_bytes_the_vault_holds_is_linked_with_its_own_
         mail.attachments = vec![crate::mail::Attachment { name: "Bericht Q4.pdf".into(), data: data.clone(), ..Default::default() }];
     }
     item.att_on = vec![true];
-    let Imported { notes, errors, .. } = import(&mut v, &[item], &options(""));
+    let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     let text = std::fs::read_to_string(v.root.join(&notes[0])).unwrap();
     assert!(text.contains("- [[z_media/2026/11/261101_old.pdf|Bericht Q4.pdf]]"), "{text}");
@@ -420,7 +420,7 @@ fn imp_102_a_mail_attachment_whose_bytes_the_vault_holds_is_linked_with_its_own_
         mail.subject = "Other".into();
     }
     other.att_on = vec![true];
-    let Imported { errors, .. } = import(&mut v, &[other], &options(""));
+    let Imported { errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[other], &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     assert!(files_below(&v.root.join("addons/Mail/data")).iter().any(|f| f.ends_with("Plan.pdf")));
 }
@@ -434,13 +434,13 @@ fn imp_104_a_file_of_the_import_dialog_that_the_vault_holds_is_linked_with_its_n
     let pdf = src.join("Bericht Q4.pdf");
     std::fs::write(&pdf, &data).unwrap();
     let (items, _) = items_from_paths(std::slice::from_ref(&pdf));
-    let Imported { files, reused, errors, .. } = import(&mut v, &items, &options(""));
+    let Imported { files, reused, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(files.len(), 1, "the first file is new: {files:?}");
     assert!(files[0].to_string_lossy().ends_with("_Bericht Q4.pdf") && files[0].starts_with("z_media"), "IMP-004's naming: {files:?}");
     assert!(reused.is_empty());
     let (items, _) = items_from_paths(std::slice::from_ref(&pdf));
-    let Imported { files, reused, errors, .. } = import(&mut v, &items, &options(""));
+    let Imported { files, reused, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(""));
     assert!(errors.is_empty(), "{errors:?}");
     assert!(files.is_empty(), "{files:?}");
     assert_eq!(reused.len(), 1);
@@ -464,7 +464,7 @@ fn vault_with_copy(tag: &str, data: &[u8]) -> (Vault, test_dir::TestDir, test_di
 fn import_pdf_without_reading(v: &mut Vault, pdf: &Path, reuse: crate::media::dedup::Reuse) -> Imported {
     let (items, _) = items_from_paths(&[pdf.to_path_buf()]);
     crate::media::dedup::hooks::reset();
-    let done = import(v, &items, &Options { reuse, ..options("") });
+    let done = import(crate::git::TreeGuard::shared_test(), v, &items, &Options { reuse, ..options("") });
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(crate::media::dedup::hooks::read_so_far(), (0, 0), "no candidate is read on this thread");
     done
@@ -546,7 +546,7 @@ fn data_032_a_file_that_another_program_saves_before_a_re_import_replaces_it_goe
         // the break: in `save_again::save` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, &file, data)?` (the unchecked write): v2 is overwritten and is in no trash
         // `before` is 0: the copy of v1 to the trash (`copy_new`) reads nothing back, so the first read-back of the plain run is the one of the replace
         let armed = their_moments(&file, &[saves("v2")], plain, 0);
-        let rel = super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+        let rel = super::save_again::save(crate::git::TreeGuard::shared_test(), &d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
         drop(armed);
         assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"new", "plain {plain}");
         let trashed = bytes_below(&d.join(crate::vault::TRASH_DIR));
@@ -568,7 +568,7 @@ fn data_032_a_file_that_appears_meanwhile_is_kept_in_the_trash_and_a_file_that_i
     let theirs = file.clone();
     // the break: in `save_again::save` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, &file, data)?`: their file is overwritten and is in no trash
     let armed = fault::arm(Step::ReadBack, 0, Fault::Run(Box::new(move || std::fs::write(&theirs, "theirs").unwrap())));
-    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+    super::save_again::save(crate::git::TreeGuard::shared_test(), &d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
     drop(armed);
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
     assert_eq!(bytes_below(&d.join(crate::vault::TRASH_DIR)), [b"theirs".to_vec()]);
@@ -576,7 +576,7 @@ fn data_032_a_file_that_appears_meanwhile_is_kept_in_the_trash_and_a_file_that_i
     let (d, dir, file) = item_folder("import-again-deleted", Some(b"v1"));
     // the break: in `save_again::save` answer the `NotFound` of the replace with `return Err(e)` (the file stays deleted and the import fails)
     let armed = their_moments(&file, &[None], false, 0);
-    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+    super::save_again::save(crate::git::TreeGuard::shared_test(), &d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
     drop(armed);
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
 }
@@ -593,12 +593,12 @@ fn data_032_a_file_that_is_saved_at_every_try_is_not_replaced_and_the_name_is_ta
     // the break: in `save_again::save` read `for _ in 0..1` (one try), or end the function with `Ok(rel)` after the loop; or push the name into `used` inside the loop
     let armed = their_moments(&file, &theirs, false, 0);
     let mut used = Vec::new();
-    let e = super::save_again::save(&d, &dir, "report.pdf", b"new", &mut used).unwrap_err();
+    let e = super::save_again::save(crate::git::TreeGuard::shared_test(), &d, &dir, "report.pdf", b"new", &mut used).unwrap_err();
     drop(armed);
     assert!(e.to_string().contains("again and again"), "{e}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("saved {}", crate::vault::NOTE_TRIES - 1), "the file is as that program left it");
     assert_eq!(used, ["report.pdf"], "the name is taken once");
     // a file that already holds the new bytes is left alone
     std::fs::write(&file, b"new").unwrap();
-    super::save_again::save(&d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
+    super::save_again::save(crate::git::TreeGuard::shared_test(), &d, &dir, "report.pdf", b"new", &mut Vec::new()).unwrap();
 }

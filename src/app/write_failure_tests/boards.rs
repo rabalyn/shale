@@ -56,7 +56,7 @@ fn add_lane_unless_done(w: &mut World) {
 }
 
 fn save_board_buffer(w: &mut World) {
-    w.app.save_note(Path::new("Board.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Board.md"));
 }
 
 // spec: DATA-035
@@ -154,8 +154,8 @@ fn move_card(w: &mut World) {
 }
 
 fn save_both_buffers(w: &mut World) {
-    w.app.save_note(Path::new("Card.md"));
-    w.app.save_note(Path::new("Board.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Card.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Board.md"));
 }
 
 // spec: DATA-035

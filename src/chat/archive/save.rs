@@ -506,7 +506,7 @@ pub(crate) mod tests {
         let file = demo_events("report.pdf", "report.pdf");
         let note = save(&mut v, &job(&entry, &file, &no_bytes)).unwrap().note.unwrap();
         let foreign = text(&v, &note).replace("shale: check 1 ", "shale: check 2 ");
-        v.edit_note(&note, |_| Some(foreign.clone())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), &note, |_| Some(foreign.clone())).unwrap();
         let files_before = std::fs::read_dir(d.join("Chat")).map(|r| r.count()).unwrap_or(0);
         let bytes = |_: &Attachment| Some(Arc::new(b"%PDF".to_vec()));
         // the file of a message that the note holds: nothing is kept, and the person is told
