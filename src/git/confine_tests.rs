@@ -203,6 +203,85 @@ mod real {
         std::process::Command::new("git").arg("-C").arg(vault).args(args).envs(env.git.env.iter().cloned()).output().unwrap()
     }
 
+    fn set_up(env: &Env, dir: &Path, args: &[&str]) {
+        let o = plain(env, dir, args);
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    fn committed(env: &Env, name: &str, init: &[&str]) -> PathBuf {
+        let vault = env.folder(name);
+        set_up(env, &vault, init);
+        write(&vault, "a.md", "a\n");
+        set_up(env, &vault, &["add", "-A"]);
+        set_up(env, &vault, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);
+        vault
+    }
+
+    // spec: SYNC-203, SEC-060
+    #[test]
+    fn sync_203_a_vault_whose_git_leads_out_of_it_is_refused_with_words() {
+        if !ready() {
+            return;
+        }
+        let env = Env::new("confine-gitfile");
+        let main = committed(&env, "main", &["init", "--quiet"]);
+        set_up(&env, &main, &["worktree", "add", "--quiet", "-b", "other", "../linked"]);
+        let linked = main.parent().unwrap().join("linked");
+        let separate = committed(&env, "separate", &["init", "--quiet", "--separate-git-dir", "../store.git"]);
+        let symlinked = committed(&env, "symlinked", &["init", "--quiet"]);
+        let moved = symlinked.parent().unwrap().join("moved.git");
+        fs::rename(symlinked.join(".git"), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, symlinked.join(".git")).unwrap();
+        for vault in [&linked, &separate, &symlinked] {
+            crate::git::known::trust(vault).unwrap();
+            assert!(plain(&env, vault, &["status"]).status.success(), "the repository itself is fine");
+            let why = env.git.run(vault, &[OsStr::new("status")]).err().unwrap_or_else(|| panic!("{} is not refused", vault.display()));
+            assert!(why.contains("outside the vault") && why.contains("its own .git folder"), "{why}");
+        }
+        // a git directory inside the vault is within reach and works
+        let inside = committed(&env, "inside", &["init", "--quiet", "--separate-git-dir", ".store"]);
+        crate::git::known::trust(&inside).unwrap();
+        assert!(env.git.run(&inside, &[OsStr::new("status")]).unwrap().ok);
+    }
+
+    // spec: SYNC-203, SEC-060
+    #[test]
+    fn sync_203_a_git_file_or_link_of_a_vault_grants_nothing() {
+        if !ready() {
+            return;
+        }
+        let env = Env::new("confine-gitfile-hostile");
+        let ssh = env.folder("home/.ssh");
+        let other_vault = committed(&env, "other-vault", &["init", "--quiet"]);
+        let secret = env.folder("secret");
+        for folder in [&ssh, &other_vault.join(".git"), &secret] {
+            fs::write(folder.join("canary.txt"), CANARY).unwrap();
+        }
+        let link = env.folder("link-holder").join("link");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        for (name, gitfile, target) in [("to-ssh", Some(&ssh), &ssh), ("to-vault", Some(&other_vault), &other_vault), ("through-link", Some(&link), &secret), ("linked-dir", None, &secret)] {
+            let vault = env.folder(name);
+            match gitfile {
+                Some(to) => {
+                    let to = if to == &other_vault { other_vault.join(".git") } else { to.clone() };
+                    write(&vault, ".git", &format!("gitdir: {}\n", to.display()));
+                }
+                None => std::os::unix::fs::symlink(&secret, vault.join(".git")).unwrap(),
+            }
+            let policy = plan(&env.git, &vault, &[OsStr::new("status")]).policy;
+            for granted in policy.read.iter().chain(&policy.write) {
+                let real = fs::canonicalize(granted).unwrap_or_else(|_| granted.clone());
+                let target = fs::canonicalize(target).unwrap();
+                assert!(!real.starts_with(&target), "{name}: {} is granted", granted.display());
+            }
+            let file = if target == &other_vault { target.join(".git/canary.txt") } else { target.join("canary.txt") };
+            let mut cat = crate::program::confined("cat", &policy);
+            cat.arg(&file).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            let out = cat.output().unwrap();
+            assert!(!out.status.success() && !String::from_utf8_lossy(&out.stdout).contains(CANARY), "{name}: {out:?}");
+        }
+    }
+
     // spec: SEC-060, SEC-029, SEC-062
     #[test]
     fn sec_060_an_alias_or_a_filter_of_a_repository_cannot_read_a_file_outside_the_vault() {

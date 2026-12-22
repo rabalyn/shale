@@ -261,6 +261,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/extension/chat/migrate.rs", "move_account", "the target is in no vault: Shale's data folder"),
     ("src/extension/chat/migrate.rs", "run_with", "the target is in no vault: Shale's data folder"),
     ("src/extension/chat/migrate.rs", "write_list", "the target is in no vault: Shale's data folder"),
+    ("src/extension/engine/folder.rs", "clear", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
     ("src/extension/engine/folder.rs", "drop", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
     ("src/extension/engine/folder.rs", "put_file", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
     ("src/extension/engine/templates.rs", "check_set", "the target is in no vault: Shale's data folder (a template set)"),
