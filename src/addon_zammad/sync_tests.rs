@@ -141,7 +141,7 @@ fn zam_053_the_host_fetches_the_files_of_a_new_section_only_stores_a_file_the_va
     let n = rig.note(1);
     assert!(n.contains("attachments: [vpn client.log, shot.png, big.csv]\n"), "{n}");
     assert!(
-        n.contains("- [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]\n- ![[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-2-shot.png]]\n- Not downloaded: big.csv, 2.0 MB, [open in Zammad]("),
+        n.contains("> - [[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log]]\n> - ![[addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-2-shot.png]]\n> - Not downloaded: big.csv, 2.0 MB, [open in Zammad]("),
         "{n}"
     );
     let log = rig.root.join("addons/Zammad-Tickets/data/2026/11/10001 Ticket 1 about printers files/100-1-vpn client.log");

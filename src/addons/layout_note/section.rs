@@ -11,6 +11,9 @@ use std::collections::HashMap;
 pub const NOT_DOWNLOADED: &str = "Not downloaded: ";
 /// The text of the link back to the source in the line of a file that was not downloaded.
 pub const OPEN_IN_SOURCE: &str = "[open in Zammad]";
+/// How the line of a section's block starts that says its body is a callout of this word (EXT-096). The host writes it, after the add-on's lines; a section
+/// without it (a note of an earlier Shale) has its body as it is.
+pub const CALLOUT_LINE: &str = "callout:";
 
 /// What became of the files of a proposal: by key, the Markdown that stands for the file (an embed, a link, the line of a
 /// `too_big` file), or `None` for a file that is left out (a repeated logo, a file the source does not give).
@@ -46,8 +49,13 @@ fn token(i: usize) -> String {
     format!("\u{e000}{i}\u{e001}")
 }
 
+/// A text with a quote mark before every line, a blank line too, so that nothing in it can end the quote.
+fn quoted(text: &str) -> String {
+    text.split('\n').map(|l| if l.trim().is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
+}
+
 /// The Markdown of one section: `## <n>. <heading>`, the fenced block, the body, then the lines of the files that are not
-/// in the body (EXT-096). `resolved` says what each file came to; a file not in it stands for nothing.
+/// in the body (EXT-096). With a callout, the body and those lines are quoted below `> [!<word>] <title>`. `resolved` says what each file came to; a file not in it stands for nothing.
 pub fn render(layout: &NoteLayout, n: usize, sec: &LayoutSection, proposal: &LayoutProposal, resolved: &Resolved) -> String {
     let slots: Vec<FileSlot> = proposal
         .files
@@ -84,14 +92,23 @@ pub fn render(layout: &NoteLayout, n: usize, sec: &LayoutSection, proposal: &Lay
         // a line that only held a file that is left out leaves nothing
         body = tidy(&body);
     }
-    let body = harmless(layout, &body);
-    let mut out = format!("## {n}. {}\n\n{}\n{}\n```", super::safe::heading(&sec.heading), layout.fence(), sec.block.join("\n"));
-    if !body.trim().is_empty() {
-        out.push_str(&format!("\n\n{body}"));
-    }
+    // (a lone `\r` ends a line for the reader of the note: every line end is `\n` before the lines are looked at or quoted)
+    let body = harmless(layout, &if sec.callout.is_some() { crate::own::canon::unix(&body) } else { body });
+    let mut block = sec.block.clone();
+    block.extend(sec.callout.as_ref().map(|c| format!("{CALLOUT_LINE} {}", c.word)));
+    let mut out = format!("## {n}. {}\n\n{}\n{}\n```", super::safe::heading(&sec.heading), layout.fence(), block.join("\n"));
     let lines: Vec<String> = (0..slots.len()).filter(|i| !used.contains(i)).filter_map(|i| md_of(i).map(|md| format!("- {md}"))).collect();
-    if !lines.is_empty() {
-        out.push_str(&format!("\n\n{}", lines.join("\n")));
+    let body = if body.trim().is_empty() { String::new() } else { body };
+    let parts: Vec<String> = [body, lines.join("\n")].into_iter().filter(|p| !p.is_empty()).collect();
+    match &sec.callout {
+        Some(c) => {
+            out.push_str(&format!("\n\n> [!{}] {}", c.word, super::safe::heading(&c.title)));
+            let content = crate::own::canon::trim_blank_edges(&parts.join("\n\n"));
+            if !content.is_empty() {
+                out.push_str(&format!("\n{}", quoted(&content)));
+            }
+        }
+        None => parts.iter().for_each(|p| out.push_str(&format!("\n\n{p}"))),
     }
     out
 }
@@ -151,11 +168,30 @@ fn markdown_file_link(s: &str) -> Option<usize> {
     Some(s0.len() - s.len() + 1 + close + 2 + end)
 }
 
-/// A section without its heading, the volatile lines of its block (`attachments:`) and the lines of the files that follow
-/// the body: what says whether the section is the same (ZAM-037).
+/// The compare form of a section written as a callout: the quote marks of the callout are taken off the lines that carry them exactly as the host writes
+/// them, after a blank line, so that the files in it are found as in a section without one. The head line and whatever follows the quote stay as they are,
+/// so a change of them counts. `lines` is the section without its heading; `word` is what its block says.
+fn unquoted<'a>(lines: Vec<&'a str>, fence: &str, word: &str) -> Vec<&'a str> {
+    let head = format!("> [!{word}]");
+    let Some(open) = lines.iter().position(|l| l.starts_with(fence)) else { return lines };
+    let Some(close) = lines[open + 1..].iter().position(|l| l.starts_with("```")).map(|c| open + 1 + c) else { return lines };
+    let Some(at) = lines[close + 1..].iter().position(|l| !l.trim().is_empty()).map(|a| close + 1 + a).filter(|&a| lines[a].starts_with(&head)) else { return lines };
+    let mut out = lines[..=at].to_vec();
+    out.push("");
+    let mut rest = at + 1;
+    while let Some(l) = lines.get(rest).and_then(|l| l.strip_prefix("> ").or_else(|| (l.trim_end() == ">").then_some(""))) {
+        out.push(l);
+        rest += 1;
+    }
+    out.extend_from_slice(&lines[rest..]);
+    out
+}
+
+/// A section without its heading, the volatile lines of its block (`attachments:`), the quote marks of its callout and the lines of the files that
+/// follow the body: what says whether the section is the same (ZAM-037).
 pub fn core(layout: &NoteLayout, section_text: &str) -> String {
     let fence = layout.fence();
-    let (mut out, mut in_block) = (Vec::new(), false);
+    let (mut out, mut in_block, mut callout) = (Vec::new(), false, None);
     for (i, l) in section_text.lines().enumerate() {
         if i == 0 {
             continue;
@@ -166,8 +202,13 @@ pub fn core(layout: &NoteLayout, section_text: &str) -> String {
             in_block = false;
         } else if in_block && layout.is_volatile_line(l) {
             continue;
+        } else if in_block {
+            callout = callout.or_else(|| l.strip_prefix(CALLOUT_LINE).map(str::trim));
         }
         out.push(l);
+    }
+    if let Some(word) = callout {
+        out = unquoted(out, &fence, word);
     }
     // the lines of the files follow the body after a blank line
     let run = out.iter().rev().take_while(|l| is_file_line(l)).count();
@@ -223,7 +264,7 @@ mod tests {
     use shale_source_protocol::{BodyKind, FileRequest, HttpRequest, SectionBody, TooBigFile};
 
     fn sec(id: &str, kind: BodyKind, text: &str) -> LayoutSection {
-        LayoutSection { id: id.into(), heading: "Max, 2026-10-14 08:00, mail".into(), block: vec![format!("id: {id}"), "sender: Customer".into()], body: SectionBody { kind, text: text.into() } }
+        LayoutSection { id: id.into(), heading: "Max, 2026-10-14 08:00, mail".into(), block: vec![format!("id: {id}"), "sender: Customer".into()], body: SectionBody { kind, text: text.into() }, callout: None }
     }
 
     fn file(key: &str, section: &str, content_id: Option<&str>, url_tail: Option<&str>) -> FileRequest {

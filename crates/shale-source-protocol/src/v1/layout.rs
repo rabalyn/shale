@@ -267,6 +267,18 @@ pub struct LayoutSection {
     /// The lines of the fenced block, the `id:` line first.
     pub block: Vec<String>,
     pub body: SectionBody,
+    /// The callout the host writes the body of the section into; none: the body stands as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callout: Option<SectionCallout>,
+}
+
+/// The callout of a section (EXT-096): `> [!<word>] <title>`, every line of the body and of the files below it quoted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionCallout {
+    /// The type word: lower case letters, digits and `-`, at most 32.
+    pub word: String,
+    /// The title, one line.
+    pub title: String,
 }
 
 /// A file of a section as a **request** (EXT-101): the host runs `request` only when the section is new or changed.
@@ -681,6 +693,15 @@ impl LayoutProposal {
                 return Err(fail("layout.sections.block", "does not start with the id line"));
             }
             s.block.iter().try_for_each(|l| check_line("layout.sections.block", l))?;
+            if let Some(c) = &s.callout {
+                if c.word.is_empty() || c.word.len() > 32 || !c.word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+                    return Err(fail("layout.sections.callout.word", "is not a word of lower case letters, digits and `-`"));
+                }
+                check_line("layout.sections.callout.title", &c.title)?;
+                if c.title.trim().is_empty() {
+                    return Err(fail("layout.sections.callout.title", "is empty"));
+                }
+            }
             if matches!(s.body.kind, BodyKind::Other(_)) {
                 return Err(fail("layout.sections.body.kind", "is not a kind of this protocol version"));
             }
@@ -764,7 +785,7 @@ mod tests {
     }
 
     fn section(id: &str, body: &str) -> LayoutSection {
-        LayoutSection { id: id.into(), heading: "Ann, 2026-11-02".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Html, text: body.into() } }
+        LayoutSection { id: id.into(), heading: "Ann, 2026-11-02".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Html, text: body.into() }, callout: None }
     }
 
     fn file(key: &str, section: &str) -> FileRequest {

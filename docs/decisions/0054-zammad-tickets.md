@@ -330,6 +330,11 @@ State has two homes (ADR-0005): the **notes** carry what is needed to continue (
    local time zone by the card view; the heading shows the local time at the moment of writing and
    is not rewritten when the zone changes (the `date` in the block is the truth).
 
+**Callouts (#1285, ZAM-134, 2026-12-14).** The body of each article and the lines of its files stand in a callout of its kind
+(`zammad-in`, `zammad-out`, `zammad-internal`, `zammad-system`) below the `zammad-article` block, so that scrolling through a ticket shows
+what one is reading. The add-on only names the callout; the host writes it and quotes every line. No existing note is converted: an
+unchanged article stays in the form it was written in.
+
 ### 5. The ticket card view and quote bars
 
 1. **A ticket note is drawn as cards** in the reading view when its `type` is `zammad-ticket` (a

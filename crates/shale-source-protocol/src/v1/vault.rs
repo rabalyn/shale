@@ -396,7 +396,13 @@ mod tests {
         assert!(VaultRetire { id: String::new(), ..trash.clone() }.validate().is_err());
         assert!(VaultRetire { account: String::new(), ..trash }.validate().is_err());
         let mut broken = replace;
-        broken.text.as_mut().unwrap().sections.push(super::super::LayoutSection { id: "s".into(), heading: "h".into(), block: vec![], body: super::super::SectionBody { kind: super::super::BodyKind::Text, text: String::new() } });
+        broken.text.as_mut().unwrap().sections.push(super::super::LayoutSection {
+            id: "s".into(),
+            heading: "h".into(),
+            block: vec![],
+            body: super::super::SectionBody { kind: super::super::BodyKind::Text, text: String::new() },
+            callout: None,
+        });
         assert!(broken.validate().is_err(), "the parts of the text are checked like a proposal's");
     }
 

@@ -488,11 +488,39 @@ pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeM
 /// ticket's own `created:` and `updated:` stay in the comparison.
 fn without_host_dates(text: &str) -> String {
     // (and without the check line that the host writes last, OWN-003: the golden files are the notes of the built-in renderer, which had none)
-    let text = crate::own::line::without_line(text);
+    // (and without the callouts of the articles, ZAM-134, which the built-in renderer did not write)
+    let text = without_callouts(&crate::own::line::without_line(text));
     let text = text.as_str();
     let front = crate::markdown::front_matter_lines(text);
     let person = text.starts_with("---\ntype: person\n");
     text.split_inclusive('\n').enumerate().filter(|(i, line)| !(*i < front && (line.starts_with("modified:") || (person && line.starts_with("created:"))))).map(|(_, l)| l).collect()
+}
+
+/// The text with every article written as before ZAM-134: without the `callout:` line of its block, the head of the callout and its quote marks.
+fn without_callouts(text: &str) -> String {
+    let (mut out, mut inside) = (Vec::new(), false);
+    for line in text.split('\n') {
+        if inside {
+            if let Some(rest) = line.strip_prefix("> ").or_else(|| (line == ">").then_some("")) {
+                out.push(rest);
+                continue;
+            }
+            inside = false;
+        }
+        if line.starts_with("callout: zammad-") {
+        } else if line.starts_with("> [!zammad-") {
+            inside = true;
+            // the blank line before the head stays only when something stands below it
+            if out.last() == Some(&"") {
+                out.pop();
+            }
+            out.push("\u{2}");
+        } else {
+            out.push(line);
+        }
+    }
+    let joined = out.join("\n");
+    joined.replace("\u{2}\n\n", "\n\n").replace("\n\u{2}\n", "\n\n").replace("\n\u{2}", "")
 }
 
 /// `notes` as [`same_server`] compares them but for the address: without the dates the host stamps (see [`without_host_dates`]).

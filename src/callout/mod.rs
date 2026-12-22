@@ -74,9 +74,16 @@ pub const WORDS: &[(Kind, &[&str])] = &[
 impl Kind {
     /// The type a word (the `info` of `[!Info]`) names, in any case; a built-in word first, then the vault's custom types (EDIT-162); an unknown word is `Note`.
     pub fn from_word(word: &str) -> Kind {
-        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or_else(|| custom::from_word(word).unwrap_or(Kind::Note), |(k, _)| *k)
+        WORDS
+            .iter()
+            .find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word)))
+            .map_or_else(|| custom::from_word(word).or_else(|| ARTICLE_WORDS.iter().find(|(_, w)| w.eq_ignore_ascii_case(word)).map(|(k, _)| *k)).unwrap_or(Kind::Note), |(k, _)| *k)
     }
 }
+
+/// The words of the four kinds of a Zammad article (ZAM-134), each drawn as a built-in type. The vault's custom types come first, so a vault can give
+/// these words its own colour and icon (EDIT-162).
+const ARTICLE_WORDS: &[(Kind, &str)] = &[(Kind::Info, "zammad-in"), (Kind::Success, "zammad-out"), (Kind::Warning, "zammad-internal"), (Kind::Quote, "zammad-system")];
 
 /// The head of a callout from the text of a quote line after its `>` marks (`[!info]- A title`):
 /// the type, the fold mark and the title (empty for none). `None` for a line that is no head: no

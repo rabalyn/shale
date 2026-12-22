@@ -38,7 +38,13 @@ fn ticket(tag: &str, customer: &str) -> LayoutProposal {
             LayoutKey { key: "articles".into(), value: KeyValue::Number(0.into()) },
         ],
         title: "Printer".into(),
-        sections: vec![LayoutSection { id: "11".into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec!["id: 11".into(), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: "The printer is broken.".into() } }],
+        sections: vec![LayoutSection {
+            id: "11".into(),
+            heading: "Ann, 2026-11-02 10:00, mail".into(),
+            block: vec!["id: 11".into(), "from: Ann".into()],
+            body: SectionBody { kind: BodyKind::Text, text: "The printer is broken.".into() },
+            callout: None,
+        }],
         name: "20264711 Printer".into(),
         month: "2026-10".into(),
         ..LayoutProposal::default()
