@@ -443,6 +443,18 @@ impl ChatState {
         }
     }
 
+    /// Gives a file to the source of its account, with the ID Shale makes for it when that source takes IDs (EXT-414). False when the account has no connection.
+    fn give_file(&mut self, chat: &ChatRef, name: &str, file: FileOut) -> bool {
+        let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == chat.account && a.problem.is_none() && a.has_source()) else { return false };
+        let send_id = a.takes_ids().then(|| crate::random::random_hex(16));
+        if let Some(id) = &send_id {
+            self.unconfirmed.gave_file(id, chat, name);
+        }
+        a.send_with_id(ChatCommand::SendFile { room: chat.room.clone(), file }, send_id);
+        a.in_flight += 1;
+        true
+    }
+
     /// Every frame: the check of the file whose dialog is shown, the reads after the confirmations, the files whose text has
     /// gone, and the progress of those on their way (CHAT-525, CHAT-528, CHAT-529).
     pub fn tick_files(&mut self) {
@@ -501,14 +513,7 @@ impl ChatState {
                     continue;
                 }
                 let file = file.clone();
-                let sent = match self.accounts.iter_mut().find(|a| a.entry.id == u.chat.account) {
-                    Some(a) if a.problem.is_none() && a.has_source() => {
-                        a.send(ChatCommand::SendFile { room: u.chat.room.clone(), file });
-                        a.in_flight += 1;
-                        true
-                    }
-                    _ => false,
-                };
+                let sent = self.give_file(&u.chat, &u.name, file);
                 if !sent {
                     self.messages.push(format!("{} was not sent: this account is not connected.", u.name));
                     continue;

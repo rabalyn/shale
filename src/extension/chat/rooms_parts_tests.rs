@@ -60,7 +60,11 @@ impl Shown {
 #[test]
 fn ext_309_a_list_without_a_part_and_what_is_not_a_list_pass_in_their_order_untouched() {
     let mut gather = RoomsParts::default();
-    let input = vec![whole("a", true, rooms(0..3)), whole("a", false, rooms(5..6)), Incoming::Chat(shale_source_protocol::ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".into() }, connection: None })];
+    let input = vec![
+        whole("a", true, rooms(0..3)),
+        whole("a", false, rooms(5..6)),
+        Incoming::Chat(shale_source_protocol::ChatNotification { account: "a".into(), notice: ChatNotice::Error { message: "x".into() }, connection: None, send_id: None }),
+    ];
     assert_eq!(gather.feed(1, input.clone(), []), input);
 }
 

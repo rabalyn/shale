@@ -210,3 +210,16 @@ fn which_failures_another_mirror_can_fix() {
     assert!(!can("cancelled"));
     assert!(!can("could not run curl (x) — is curl installed?"));
 }
+
+// spec: TEX-006, SEC-101
+#[test]
+fn a_hint_after_a_certificate_failure_keeps_the_exit_code_readable_and_77_is_no_mirror_s_fault() {
+    use super::ctan::another_mirror_can_help as can;
+    use crate::sandbox::policies::etc::with_store_hint;
+    // whatever the system says about its certificate store follows the curl text, which `curl_code` still reads
+    let sixty = with_store_hint(60, "the download of u failed: curl: (60) SSL certificate problem: unable to get local issuer certificate".into());
+    assert!(sixty.starts_with("the download of u failed: curl: (60)") && can(&sixty), "another mirror may have a certificate this computer trusts: {sixty}");
+    let seventy_seven = with_store_hint(77, "the download of u failed: curl: (77) error setting certificate file".into());
+    assert!(seventy_seven.starts_with("the download of u failed: curl: (77)") && !can(&seventy_seven), "a file this computer cannot read is no mirror's fault: {seventy_seven}");
+    assert_eq!(with_store_hint(7, "x curl: (7) refused".into()), "x curl: (7) refused", "no hint for another code");
+}

@@ -5,6 +5,7 @@
 //! system, its own install folder and the files it is named, writes only where it is told to, and has no network.
 
 pub mod broker;
+pub mod etc;
 pub mod git;
 
 use super::{Budget, Env, Policy};
@@ -34,6 +35,12 @@ pub fn system_read() -> Vec<PathBuf> {
         read.extend(MACOS_READ.iter().map(PathBuf::from));
     }
     read
+}
+
+/// [`system_read`] without `/etc` (and without `/private/etc` on macOS): the base of the programs that read only the entries of
+/// `/etc` they use (`curl` and `git`, SEC-101). Made from [`system_read`] by filtering, so a folder added there reaches them too.
+pub fn system_read_without_etc() -> Vec<PathBuf> {
+    system_read().into_iter().filter(|p| !etc::is_etc(p)).collect()
 }
 
 fn clean_env() -> Env {
@@ -177,10 +184,33 @@ fn test_writes() -> Vec<PathBuf> {
 
 /// The base of every policy: the system folders and the install folders of `program`; `/dev/null` is writable.
 fn base(program: &Path) -> Policy {
-    let mut read = system_read();
+    base_from(program, system_read())
+}
+
+/// [`base`] with the system folders `system` given.
+fn base_from(program: &Path, system: Vec<PathBuf>) -> Policy {
+    let mut read = system;
     read.extend(install_dirs(program));
     let write = std::iter::once(PathBuf::from("/dev/null")).chain(test_writes()).collect();
     Policy { read, write, env: clean_env(), ..Policy::default() }
+}
+
+/// The base of the policies of `curl` and `git` (SEC-101): the system folders without `/etc`, the install folders of `program`,
+/// and the entries of `/etc` that a run with `need` uses (never the folder itself); `/dev/null` is writable.
+pub fn narrow_base(program: &Path, need: etc::Need) -> Policy {
+    let mut p = base_from(program, system_read_without_etc());
+    add_etc(&mut p.read, need);
+    p
+}
+
+/// Add to `read` the entries of `/etc` that a run with `need` uses and `read` does not hold yet (SEC-101): the listed entries and
+/// the files that links of the certificate folders and the `Include` chain of `ssh_config` lead to outside of what `read` covers.
+pub fn add_etc(read: &mut Vec<PathBuf>, need: etc::Need) {
+    for entry in etc::Etc::system().read(need, read) {
+        if !read.contains(&entry) {
+            read.push(entry);
+        }
+    }
 }
 
 /// Put the private folder `home` in the environment of `cmd` as the home and the temporary folder, so a program
@@ -201,6 +231,12 @@ pub fn pandoc_query(pandoc: &Path) -> Policy {
 /// no network, a short CPU budget.
 pub fn version_query(program: &Path) -> Policy {
     Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(program) }
+}
+
+/// `curl --version` or the probe of a git (SEC-101): the program's own folders and the entries of `/etc` that every run reads, nothing
+/// written, no network, a short CPU budget. [`version_query`] is the same for the programs that read `/etc`.
+pub fn narrow_version_query(program: &Path) -> Policy {
+    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..narrow_base(program, etc::Need::BASE) }
 }
 
 /// The Word import (IMP-035): pandoc reads the Word file `input` (the tagged copy is in `work`), the Lua filter and

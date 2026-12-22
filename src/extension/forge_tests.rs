@@ -217,6 +217,15 @@ fn frg_130_a_failure_is_one_line_of_words_an_unreadable_answer_a_generic_one_and
     assert!(polled(&mut source).is_empty(), "still no answer, still no wait");
 }
 
+// spec: FRG-280
+#[test]
+fn frg_280_the_add_on_s_too_big_is_its_own_update_and_not_a_forge_that_did_not_answer() {
+    let (link, mut source) = rig();
+    source.command(ForgeCommand::List(list_key(1)));
+    link.complete(0, Err(RpcError::new(shale_source_protocol::ANSWER_TOO_BIG, "too big")));
+    assert_eq!(polled(&mut source), [ForgeUpdate::TooBig(Failed::List(list_key(1)))]);
+}
+
 // spec: FRG-012, FRG-130
 #[test]
 fn frg_012_an_item_with_a_control_or_direction_character_is_refused_by_the_check_and_a_hostile_body_arrives_as_text() {

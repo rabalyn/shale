@@ -251,13 +251,13 @@ impl FakeChat {
     }
 
     fn notice(end: &mut PipeEndpoint, account: &str, notice: ChatNotice) {
-        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection: None });
+        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection: None, send_id: None });
     }
 
     /// The outcome of a command: the number the command came with goes back on it, unchanged (#1532), unless this add-on does not know the field.
     fn outcome(&self, end: &mut PipeEndpoint, account: &str, notice: ChatNotice, connection: Option<u64>) {
         let connection = connection.filter(|_| self.returns_connection);
-        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection });
+        FakeChat::notify(end, CHAT_UPDATE, ChatNotification { account: account.to_string(), notice, connection, send_id: None });
     }
 
     fn answer(&self, r: &shale_source_protocol::framing::Request, end: &mut PipeEndpoint, builders: &mut HashMap<String, TimelineBuilder>, echoes: &mut usize) -> Result<Value, RpcError> {

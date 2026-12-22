@@ -295,3 +295,10 @@ the failed start, the cleanup after a normal end and after a killed trampoline, 
   container once the leases and the cleanup were designed.
 - **A Less-Privileged AppContainer, a copy of every input into a run folder, a permission on the vault, a permanent
   profile folder with the permissions in place.** Each weighed in "AppContainer (SEC-B14)" above.
+
+## Amendment 2026-12-16: `/etc` is not read whole by curl and git (#1246)
+
+The policies of this decision give every program the system folders, `/etc` among them. For `curl` and `git` that is
+narrowed: they read the named entries of `/etc` that they use and not the folder (SEC-101, ADR-0065 amendment of the
+same date). The other programs (pandoc, ffmpeg, gpg, the TeX tools, extension programs) keep the system folders as
+decided here.

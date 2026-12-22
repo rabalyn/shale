@@ -383,3 +383,16 @@ fn frg_115_two_labels_go_to_the_search_with_one_qualifier_for_or_and_one_each_fo
     let _ = Github.list(&b.cx(), &p, None);
     assert_eq!(b.fake.requests()[3], "GET /repos/labowner/forge-lab/issues?state=open&per_page=30&page=1&sort=updated&direction=desc&labels=bug");
 }
+
+// spec: FRG-280
+#[test]
+fn frg_280_a_link_that_does_not_name_the_last_page_leaves_the_number_of_files_unknown_never_1() {
+    let one = json!({"files": [{"filename": "a"}]});
+    let link = |last: &str| format!("<https://api.github.com/x?per_page=1&page=2>; rel=\"next\", <https://api.github.com/x?per_page=1&page={last}>; rel=\"last\"");
+    assert_eq!(files_of_commit(Some(&link("127")), &one), Some(127));
+    assert_eq!(files_of_commit(None, &one), Some(1), "no header: the answer holds every file");
+    for bad in [link("x"), link("0"), "<https://api.github.com/x?per_page=1&page=2>; rel=\"next\"".to_string(), "nonsense".to_string()] {
+        assert_eq!(files_of_commit(Some(&bad), &one), None, "{bad}");
+    }
+    assert_eq!(files_of_commit(None, &json!({})), None, "no list of files");
+}

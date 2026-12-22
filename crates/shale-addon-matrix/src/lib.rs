@@ -34,6 +34,7 @@ mod capped_media;
 #[cfg(test)]
 mod capped_media_tests;
 mod chat_follow;
+mod chat_ids;
 mod chat_map;
 mod chat_rt;
 #[cfg(test)]
@@ -82,7 +83,7 @@ pub use sessions::{Session, Sessions};
 
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
-use model::{ChatCommand, ChatUpdate, SendPolicy};
+use model::{ChatCommand, ChatUpdate, SendPolicy, Tag};
 use shale_source_protocol::AccountCommand;
 use std::fmt;
 use std::sync::mpsc::{channel, Receiver};
@@ -134,9 +135,9 @@ pub enum Command {
     /// Empty the SDK's cache of media of an account, and only that (CHAT-426): [`Event::MediaCacheCleared`].
     ClearMediaCache { account: String },
     /// A command of the chat view for an account's chat (CHAT-100, CHAT-501): it waits for [`Command::ChatStart`]
-    /// to be through when that is still under way. `connection` is the number of the host's connection that gave the command (EXT-165, #1532): it travels
-    /// with the command, also while the command waits for the start, and comes back on the outcome of a message, an edit or a file ([`ChatUpdate::Outcome`]).
-    Chat { account: String, command: ChatCommand, connection: Option<u64> },
+    /// to be through when that is still under way. `tag` is what the command came with (EXT-165, #1532, EXT-414): the number of the host's connection and the
+    /// message's ID travel with the command, also while it waits for the start, and come back on the outcome of a message, an edit or a file ([`ChatUpdate::Outcome`]).
+    Chat { account: String, command: ChatCommand, tag: Tag },
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
@@ -397,7 +398,7 @@ async fn run(hub: &Hub, command: Command) {
         },
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
-        Command::Chat { account, command, connection } => hub.chat_command(&account, command, connection).await,
+        Command::Chat { account, command, tag } => hub.chat_command(&account, command, tag).await,
         Command::SetPolicy(_) => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {

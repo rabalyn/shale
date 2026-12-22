@@ -73,7 +73,7 @@ fn push_run(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
         left_out_truncated: p.left_out_truncated,
     };
     if p.mode == SinkMode::Files {
-        return export::run(host, &run);
+        return export::run(host, &run, p.outside_truncated);
     }
     let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
     let previous: State = match files::read_state(&p.state) {
@@ -81,11 +81,8 @@ fn push_run(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
         Err(why) => return failed(SinkOutcome::Failed, why),
     };
     let (out, error) = push::run(host, &mut client, &run, previous);
-    // EXT-151: a note outside the home folder is said only when it was chosen
-    let mut outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
-    // XWIKI-159, EXT-156: the notes the host says are outside every home (not narrowed by `only`), after the ones of the plan
-    let known: HashSet<String> = outside.iter().cloned().collect();
-    outside.extend(p.outside.iter().filter(|o| !known.contains(&o.key)).map(|o| o.key.clone()));
+    // XWIKI-159, EXT-151, EXT-156: the same list as the export names
+    let outside = result::outside_keys(&lay, only.as_ref(), &p.outside);
     result::of(&cfg, &lay, &out, error.as_ref(), p.dry_run, &outside, p.outside_truncated)
 }
 

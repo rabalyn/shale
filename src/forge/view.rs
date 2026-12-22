@@ -7,7 +7,7 @@ use super::list;
 use super::state::ForgeState;
 use super::text::line;
 use super::*;
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui};
 
@@ -169,11 +169,11 @@ fn branch_pages(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     }
     let Some(page) = st.branches.get(r).map_or(Some(1), |data| data.next_page) else { return };
     let cmd = ForgeCommand::Branches { account: r.account.clone(), repo: r.repo.clone(), page };
-    if let Some(why) = st.failure(&cmd) {
+    if let Some(line) = st.failure_line(&cmd) {
         // (one row, as high as the button it takes the place of: the open list keeps the size it was opened with, and a second row would be cut off)
         let retry = ui
             .horizontal(|ui| {
-                ui.label(RichText::new(tr_args("forge-failed", &[("why", why)])).color(theme::palette().link_missing));
+                ui.label(RichText::new(line).color(theme::palette().link_missing));
                 ui.button(tr("forge-retry"))
             })
             .inner;

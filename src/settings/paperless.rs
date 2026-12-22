@@ -95,7 +95,7 @@ impl ShaleApp {
             } else if ui.button("Test connection").on_hover_text("Asks the server with the address and token above, without saving them").clicked() {
                 action = Some(Action::Test);
             }
-            if configured && ui.button("Remove the server").on_hover_text("Forgets the address and the token. Links and downloaded files in notes stay.").clicked() {
+            if configured && ui.button("Remove the server").on_hover_text(crate::i18n::tr("paperless-remove-hover")).clicked() {
                 action = Some(Action::Remove);
             }
         });
@@ -127,7 +127,7 @@ impl ShaleApp {
     }
 
     /// Check what is typed and keep it: the settings go to the vault, the token to the keyring (DMS-011, DMS-025).
-    fn paperless_save(&mut self, form: &mut Form) -> bool {
+    pub(crate) fn paperless_save(&mut self, form: &mut Form) -> bool {
         let built = match form.built() {
             Ok(b) => b,
             Err(e) => {
@@ -137,11 +137,12 @@ impl ShaleApp {
         };
         form.problem = None;
         let old = self.vdata.settings.paperless.url.clone();
-        if !old.is_empty() && old != built.url {
-            crate::secrets::paperless_clear(&old);
-        }
-        if !built.url.is_empty() && !form.token.is_empty() {
-            crate::secrets::paperless_save(&built.url, &form.token);
+        // a typed token that the keyring refuses is kept for this run only: the old entry is then left where it is
+        let stored = built.url.is_empty() || form.token.is_empty() || crate::secrets::paperless_save(&built.url, &form.token);
+        if stored && !old.is_empty() && old != built.url {
+            // the old server's token goes when the vault's settings file holds the new address and no other vault uses the old one (DMS-064, #1549), not before
+            let root = self.vdata.root.clone();
+            self.leaving.note_paperless(&root, &old);
         }
         form.token = crate::secret::Secret::default();
         form.url = built.url.clone();
@@ -174,11 +175,12 @@ impl ShaleApp {
         }
     }
 
-    /// Forget the server of this vault: its settings and its token (DMS-030).
-    fn paperless_remove(&mut self, root: &std::path::Path, form: &mut Form) {
+    /// Forget the server of this vault: its settings now, its token once the vault's settings file holds them (DMS-030, #1549).
+    pub(crate) fn paperless_remove(&mut self, root: &std::path::Path, form: &mut Form) {
         let url = std::mem::take(&mut self.vdata.settings.paperless.url);
         if !url.is_empty() {
-            crate::secrets::paperless_clear(&url);
+            // the token goes when the vault's settings file holds the settings without the server and no other vault uses it (DMS-030, DMS-064, #1549), not before
+            self.leaving.note_paperless(&self.vdata.root.clone(), &url);
         }
         self.vdata.settings.paperless = PaperlessVault::default();
         *form = Form::from_saved(root, &self.vdata.settings.paperless);

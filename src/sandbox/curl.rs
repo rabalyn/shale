@@ -4,7 +4,8 @@
 //! asked to do and gets a [`Policy`], which is built and tested on every system and kept only where the system can
 //! ([`crate::sandbox`]).
 //!
-//! A `curl` run reads the system (its libraries, the certificates, the resolver) and **nothing of the person's
+//! A `curl` run reads the system (its libraries, and of `/etc` only the entries it uses, SEC-101: the certificates, not the
+//! resolver, which the broker does for it) and **nothing of the person's
 //! home**, so a `file://` address, a `--config` or a `.curlrc` cannot reach it; it writes only in the folder of its
 //! output file (nowhere when the answer goes to standard output); it connects to the port of its address and to the port of the proxy the environment names; its environment
 //! is cleaned of everything but the proxy, the certificate and the system variables.
@@ -15,9 +16,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// What `curl` reads of the system: the folders every confined program gets ([`super::policies::system_read`]: its
-/// libraries and the certificate stores `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, the keychains of macOS) and the
-/// folder of the resolver that `/etc/resolv.conf` is a link into on a system with `systemd-resolved`.
+/// What the programs that read the system whole get besides what `curl` itself reads (SEC-101): the folders every confined program
+/// gets ([`super::policies::system_read`], `/etc` among them) and the folder of the resolver that `/etc/resolv.conf` is a link into on
+/// a system with `systemd-resolved`. Used by `tar` and the TeX tools (#1245); a `curl` run reads only the entries of `/etc` it uses
+/// ([`curl_with`]).
 pub fn system_read() -> Vec<PathBuf> {
     let mut read = super::policies::system_read();
     read.push(PathBuf::from("/run/systemd/resolve"));
@@ -187,7 +189,9 @@ pub struct Fetch<'a> {
 
 /// The policy of one `curl` run (SEC-060), with the proxy and the certificate files taken from `env`.
 pub fn curl_with(f: &Fetch, env: &dyn Fn(&str) -> Option<String>) -> Policy {
-    let mut read = system_read();
+    // the system folders and, of `/etc`, the entries of a download only (SEC-101): the loader's and the clock's files and the certificate stores
+    let mut read = super::policies::system_read_without_etc();
+    super::policies::add_etc(&mut read, super::policies::etc::Need::CURL);
     read.extend(f.read_also.iter().map(|p| p.to_path_buf()));
     // the person's own certificate files are read; they are named by the environment
     for name in CA_VARS {
@@ -244,7 +248,7 @@ pub fn check_version_text(text: &str) -> Result<(), String> {
 fn installed_version_ok() -> Result<(), String> {
     static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     OK.get_or_init(|| {
-        let mut cmd = crate::program::confined("curl", &super::policies::version_query(Path::new("curl")));
+        let mut cmd = crate::program::confined("curl", &super::policies::narrow_version_query(Path::new("curl")));
         let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         check_version_text(&String::from_utf8_lossy(&out.stdout))
     })

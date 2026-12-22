@@ -6,9 +6,11 @@
 
 use crate::host::Host;
 use crate::serve::Wire;
+use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
-use shale_source_protocol::{methods, negotiate, Changes, Hello, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue};
+use shale_source_protocol::{methods, negotiate, Changes, Hello, HttpChunk, HttpRead, HttpResponse, LargeBody, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue, MAX_READ_CHUNK};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -239,5 +241,35 @@ mod tests {
         assert!(by_step.cancelled());
         by_step.wait(Duration::from_secs(3));
         assert_eq!(by_step.waits, [Duration::from_secs(3)]);
+    }
+}
+
+/// What a host that agreed `http-read` does with big answers (EXT-110), for an add-on's pretend host: keeps a body over one line and
+/// serves it in chunks.
+#[derive(Debug, Default)]
+pub struct KeptAnswers {
+    bodies: Vec<Vec<u8>>,
+}
+
+impl KeptAnswers {
+    /// The answer as the host hands it on: whole up to 512 KiB, else kept, with its handle, size and SHA-256.
+    pub fn keep(&mut self, mut answer: HttpResponse) -> HttpResponse {
+        let body = base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).unwrap_or_default();
+        if body.len() <= MAX_READ_CHUNK {
+            return answer;
+        }
+        let sha256 = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+        answer.large = Some(LargeBody { handle: self.bodies.len() as u64 + 1, size: body.len() as u64, sha256 });
+        answer.body_base64 = String::new();
+        self.bodies.push(body);
+        answer
+    }
+
+    /// `http/read`: the chunk at the offset.
+    pub fn read(&self, read: &HttpRead) -> Result<HttpChunk, RpcError> {
+        let body = usize::try_from(read.handle).ok().and_then(|h| h.checked_sub(1)).and_then(|h| self.bodies.get(h)).ok_or_else(|| RpcError::new(INVALID_PARAMS, "no such answer"))?;
+        let from = usize::try_from(read.offset).unwrap_or(usize::MAX).min(body.len());
+        let to = from.saturating_add(MAX_READ_CHUNK).min(body.len());
+        Ok(HttpChunk { data_base64: base64::engine::general_purpose::STANDARD.encode(&body[from..to]), eof: to == body.len() })
     }
 }

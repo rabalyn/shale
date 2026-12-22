@@ -197,6 +197,8 @@ fn uses_secret(cfg: &Config, kind: &Kind) -> bool {
         Kind::Mail { id } => cfg.mail_accounts.iter().any(|a| a.id == *id),
         Kind::Social { server, handle } => cfg.social_accounts.iter().any(|e| e.account.server == *server && e.account.handle == *handle),
         Kind::Login { id } => cfg.logins.iter().any(|l| l.id == *id),
+        // (the token of a vault's Paperless server is settled by the save of that vault's settings, `app/paperless_token.rs`: this save leaves its notes waiting)
+        Kind::Paperless { .. } => false,
         Kind::Addon { addon, account, .. } => has_addon_account(cfg, addon, account),
     }
 }
@@ -215,14 +217,19 @@ pub(crate) fn save_settings(cfg: &mut Config, leaving: &mut Leaving, out: &mut c
     let saved = cfg.save(out);
     if out.in_file {
         if let Some(deletion) = leaving.settle(|kind| uses_secret(cfg, kind)) {
-            #[cfg(test)]
-            {
-                DELETIONS.with(|n| n.set(n.get() + 1));
-            }
-            crate::jobs::run(move || deletion.run(), |_| {});
+            start_deletion(deletion);
         }
     }
     saved
+}
+
+/// Runs a deletion of keyring entries on one job (the keyring may ask for a password, and another vault may be on a slow drive): the window's thread never waits for it.
+pub(crate) fn start_deletion(deletion: crate::secrets::leaving::Deletion) {
+    #[cfg(test)]
+    {
+        DELETIONS.with(|n| n.set(n.get() + 1));
+    }
+    crate::jobs::run(move || deletion.run(), |_| {});
 }
 
 #[cfg(test)]
