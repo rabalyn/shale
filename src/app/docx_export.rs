@@ -24,19 +24,21 @@ impl ShaleApp {
     }
 
     /// Run the export of the dialog as a job (DOCX-002). The text is the note as the window has it.
-    fn start_docx_export(&mut self, d: &mut DocxDialog, ctx: &egui::Context) -> Result<(), String> {
-        self.flush_all();
+    pub(super) fn start_docx_export(&mut self, d: &mut DocxDialog, ctx: &egui::Context) -> Result<(), String> {
+        self.flush_all().map_err(|u| u.message())?;
         if d.path.trim().is_empty() {
             return Err("Choose where to save the Word file".into());
         }
         let pandoc = d.pandoc.clone().ok_or(crate::import::docx::MISSING)?;
         self.refuse_unreadable(&d.rel)?;
         let v = self.vault.as_ref().ok_or("No vault is open")?;
+        // the job proves that the pictures it reads belong to the text read here (DATA-040)
+        let mark = crate::one_state::Mark::now(&v.root)?;
         let original = d.original.as_deref().filter(|_| d.use_original);
         let mut job = crate::docx_export::Job::new(pandoc, v, &d.rel, &self.note_text(&d.rel), original, d.toc, d.toc_break);
         job.web_images = d.web_images;
         let ctx = ctx.clone();
-        if !d.start(job, move || ctx.request_repaint()) {
+        if !d.start(job, mark, move || ctx.request_repaint()) {
             return Err("Another Word export is still running".into());
         }
         Ok(())

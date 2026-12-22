@@ -202,7 +202,7 @@ impl Sim {
                     self.w.app.autosave();
                 } else {
                     self.log.push("flush".into());
-                    self.w.app.flush_all();
+                    let _ = self.w.app.flush_all();
                 }
             }
             30..=49 => {
@@ -319,8 +319,8 @@ impl Sim {
 
     /// With every problem gone one flush saves everything that is still unsaved.
     fn settle(&mut self) {
-        self.w.app.flush_all();
-        self.w.app.flush_all();
+        let _ = self.w.app.flush_all();
+        let _ = self.w.app.flush_all();
         let dirty = self.w.app.dirty_buffers();
         assert!(dirty.is_empty(), "seed {}: still unsaved after the problems are gone: {dirty:?}", self.seed);
         if let Err(e) = self.check() {

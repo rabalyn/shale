@@ -283,7 +283,7 @@ pub fn layout(config: &AccountConfig, detail: &ForgeItemDetail, update: bool, no
         text.push_str(&format!("\n\n[Open on the forge]({})", link_target(&item.url)));
     }
     let short = item.repo.rsplit('/').next().unwrap_or(&item.repo);
-    let section = LayoutSection { id: SECTION_ID.into(), heading: "Description".into(), block: vec![format!("id: {SECTION_ID}")], body: SectionBody { kind: BodyKind::Markdown, text } };
+    let section = LayoutSection { id: SECTION_ID.into(), heading: "Description".into(), block: vec![format!("id: {SECTION_ID}")], body: SectionBody { kind: BodyKind::Markdown, text }, callout: None };
     LayoutProposal {
         keys,
         title: format!("{id} {title}").trim().to_string(),

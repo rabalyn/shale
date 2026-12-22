@@ -615,6 +615,13 @@ pub fn snapshot_held(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Reques
     let _flow = tracing::info_span!("flow.history_snapshot", peer = "git").entered();
     let made = ensure(repo)?;
     if repo.git_dir.is_none() {
+        // SYNC-200: a pull that did not finish is put right here too: with sync off no sync does it, and the history would stop without a word
+        match super::interrupted::put_right_left_over(tree, &repo.git, &repo.vault, &opts.stamp) {
+            Err(e) => return Ok(Outcome::Busy(format!("{e} (sync paused)"))),
+            // (told once; the next try commits)
+            Ok(saved) if !saved.shelved.is_empty() => return Ok(Outcome::Busy(saved.told("a pull that did not finish was put right (sync paused)".into()))),
+            Ok(_) => {}
+        }
         if let Err(e) = ensure_idle(&repo.git, &repo.vault) {
             return Ok(Outcome::Busy(e));
         }

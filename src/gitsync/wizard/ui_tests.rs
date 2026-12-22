@@ -1076,3 +1076,33 @@ fn job_010_closing_the_wizard_stops_its_call_at_the_next_safe_point_and_keeps_no
     assert!(crate::secrets::git_token(&format!("http://{host}"), "ada").is_none(), "no token was kept");
     let _ = seen.join();
 }
+
+// spec: DATA-039, SYNC-072
+#[test]
+fn data_039_the_wizard_asks_no_server_while_text_is_unsaved() {
+    let mut t = T::new("unsaved");
+    t.open_wizard();
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("Note.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "typed\n".to_string().into();
+    doc.dirty = true;
+    let url = t.root.join("nowhere.git").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.wizard_connect(&mut w, &ctx, url.clone(), None);
+    assert!(!w.busy() && w.message.is_some() && t.app.notes[note].dirty);
+    // the test sync of the last step waits too, and asks again in a later frame
+    w.test = Test::Pending;
+    t.app.sync.setup.wizard = Some(w);
+    t.app.wizard_tick(&ctx);
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    assert_eq!(w.test, Test::Pending);
+    assert!(!t.app.sync.running());
+    drop(lock);
+    w.test = Test::Idle;
+    t.app.wizard_connect(&mut w, &ctx, url, None);
+    assert!(w.busy() && !t.app.notes[note].dirty);
+}

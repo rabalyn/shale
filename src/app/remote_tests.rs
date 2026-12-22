@@ -2,12 +2,12 @@
 //! socket and the protocol are tested in `instance.rs` and `cli/instance.rs`.
 
 use super::{Options, ShaleApp};
-use crate::actions::lock::VaultLock;
 use crate::actions::remote::Request;
 use crate::actions::test_support::{git, hermetic_git};
 use crate::actions::{Failure, Outcome};
 use crate::instance::{self, CallError};
 use crate::ui_test_support::{poll_until, Headless};
+use crate::vault_lock::VaultLock;
 use std::path::{Path, PathBuf};
 
 struct W {
@@ -89,6 +89,29 @@ fn cli_035_unsaved_typing_is_on_disk_before_the_command_runs() {
     let (_, sent) = w.send(&["vault", "check", "--instance", "require", "--vault", &at]);
     assert_eq!(sent.unwrap().unwrap().exit(), crate::cli::exit::Exit::Done);
     assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(w.vault.join("N.md")).unwrap()), "typed\n");
+    assert!(!w.app.notes[Path::new("N.md")].dirty);
+}
+
+// spec: DATA-039, CLI-035
+#[test]
+fn data_039_a_command_that_reads_the_notes_does_not_run_while_they_are_unsaved() {
+    let mut w = W::new("unsaved", |v| std::fs::write(v.join("N.md"), "disk\n").unwrap());
+    w.app.sync.tree_wait = Some(std::time::Duration::from_millis(50));
+    w.app.open(Path::new("N.md"), false);
+    let doc = w.app.notes.get_mut(Path::new("N.md")).unwrap();
+    doc.text = "typed\n".into();
+    doc.dirty = true;
+    let at = w.vault.to_string_lossy().into_owned();
+    let args = ["export", "docx", "N.md", "-o", "N.docx", "--instance", "require", "--vault", &at];
+    let lock = w.app.sync.tree.try_hold().expect("the files are free");
+    let failure = w.send(&args).1.unwrap().unwrap_err();
+    assert_eq!(failure.exit, crate::cli::exit::Exit::Busy);
+    assert_eq!(failure.message, crate::i18n::tr("flush-busy"));
+    assert!(w.app.notes[Path::new("N.md")].dirty);
+    drop(lock);
+    // it runs now (with or without pandoc on this computer), and the text is on disk first
+    let (_, sent) = w.send(&args);
+    assert!(sent.unwrap().err().is_none_or(|f| f.message != crate::i18n::tr("flush-busy")));
     assert!(!w.app.notes[Path::new("N.md")].dirty);
 }
 

@@ -221,7 +221,9 @@ impl ShaleApp {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         let (git, tree, opts, ctx, job_root) = (self.sync.git.clone(), self.sync.tree.clone(), self.sync_options(), self.ctx.clone(), root.clone());
         let job = self.busy.spawn(
             LFS_SETUP,
@@ -1215,7 +1217,7 @@ mod tests {
     // spec: CLI-013
     #[test]
     fn cli_013_the_windows_sync_converts_its_vault_lock_and_gives_it_back() {
-        use crate::actions::lock::VaultLock;
+        use crate::vault_lock::VaultLock;
         let root = test_dir::TestDir::new("app-sync-vault-lock");
         let git = hermetic();
         let remote = root.join("remote.git");

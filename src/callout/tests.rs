@@ -341,3 +341,17 @@ fn edit_158_a_quote_in_a_callout_body_stays_a_quote_of_its_depth_in_every_export
     assert_eq!(blocks[2], Block::Quote(vec![q(1, "Am Freitag"), q(2, "tiefer")]), "{blocks:?}");
     assert!(matches!(blocks[3], Block::CalloutEnd(_)), "{blocks:?}");
 }
+
+// spec: ZAM-134, EDIT-158, EDIT-162
+#[test]
+fn zam_134_the_words_of_the_kinds_draw_as_built_in_types_and_a_vaults_own_type_wins() {
+    let cases = [("zammad-in", Kind::Info), ("zammad-out", Kind::Success), ("zammad-internal", Kind::Warning), ("ZAMMAD-SYSTEM", Kind::Quote), ("zammad-other", Kind::Note)];
+    super::custom::set(&[]);
+    for (word, kind) in cases {
+        assert_eq!(Kind::from_word(word), kind, "{word}");
+    }
+    super::custom::set(&[super::custom::CustomType { name: "zammad-in".into(), colour: "#e0a030".into(), ..Default::default() }]);
+    assert!(matches!(Kind::from_word("zammad-in"), Kind::Custom(_)));
+    assert_eq!(Kind::from_word("zammad-out"), Kind::Success);
+    super::custom::set(&[]);
+}

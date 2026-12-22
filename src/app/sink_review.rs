@@ -11,6 +11,8 @@ use crate::extension::sink::run::RunDirs;
 use crate::extension::sink::state::key_of;
 use crate::history::compare_ui::source_view;
 use crate::history::diff::{self, Side};
+use crate::one_state;
+use crate::publish_rules::rules;
 use crate::sinks::links::{self, Finder, Linked, Standing};
 use crate::sinks::review_window::Reviewed;
 use crate::sinks::review_window::{Go, LinkSource, Listing, Mode, Window};
@@ -280,18 +282,25 @@ impl ShaleApp {
             Ok(l) => l,
             Err(e) => return fail(ui, format!("{} cannot be started: {e}", decl.name)),
         };
-        let (mine, vault_settings, cache, ctx) = (settings::read(&self.vdata.settings, &addon, &decl.id), self.vdata.settings.clone(), self.sink_marks.doc_cache(), self.ctx.clone());
+        let (cache, ctx) = (self.sink_marks.doc_cache(), self.ctx.clone());
         let asked = keys.clone();
         let job = self.busy.spawn_cancellable(
             REVIEW.with(&key_of(&addon, &decl.id)),
             format!("Looking at what {} has…", decl.name),
             move |cancel| {
-                let vault = Vault::open(&root).map_err(|e| Failed::Plan(format!("could not open {}: {e}", root.display())))?;
-                let property = decl.note_property.clone().unwrap_or_default();
-                let overlay: HashMap<PathBuf, String> = mark.iter().filter_map(|k| vault.notes.get(&PathBuf::from(k)).map(|n| (PathBuf::from(k), links::marked(&n.text, &property)))).collect();
-                let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
-                let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: Some(&overlay) };
-                let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &crate::actions::sink::render, docs, &mut HashCache::default()).map_err(Failed::Plan)?;
+                // as the push reads it: one state of the vault (DATA-040)
+                let (built, mine) = one_state::read(&root, one_state::Side::Window, &|| cancel.is_cancelled(), &|| {}, || {
+                    let vault_settings = rules::read_settings(&root)?;
+                    let mine = settings::read(&vault_settings, &addon, &decl.id);
+                    let vault = Vault::open(&root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+                    let property = decl.note_property.clone().unwrap_or_default();
+                    let overlay: HashMap<PathBuf, String> = mark.iter().filter_map(|k| vault.notes.get(&PathBuf::from(k)).map(|n| (PathBuf::from(k), links::marked(&n.text, &property)))).collect();
+                    let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
+                    let docs = choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: Some(&overlay) };
+                    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &crate::actions::sink::render, docs, &mut HashCache::default())?;
+                    Ok::<_, String>((built, mine))
+                })
+                .map_err(Failed::Plan)?;
                 let mut hashes = built.plan.note_hashes();
                 hashes.retain(|k, _| keys.contains(k));
                 let left_out: Vec<(String, String)> = built.plan.left_out.iter().filter(|l| keys.contains(&l.key)).map(|l| (l.key.clone(), l.reason.clone())).collect();
@@ -365,14 +374,8 @@ impl ShaleApp {
 
     /// Writes what is typed and not saved yet, and the settings, as a push does before it reads the vault (XWIKI-184); an error names the notes that could not be written.
     pub(crate) fn save_open_notes(&mut self) -> Result<(), String> {
-        self.flush_all();
-        self.vdata.save()?;
-        let unsaved: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| p.display().to_string()).collect();
-        if unsaved.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("{} could not be saved, so nothing was sent", unsaved.join(", ")))
-        }
+        self.flush_all().map_err(|u| if u.busy { u.message() } else { format!("{} could not be saved, so nothing was sent", u.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")) })?;
+        self.vdata.save()
     }
 
     /// Marks the notes `keys` (XWIKI-182). **Every note is checked first**: the text it would have is the note plus the mark and nothing else ([`links::mark_check`]); one that

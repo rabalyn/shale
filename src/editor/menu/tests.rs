@@ -206,3 +206,27 @@ fn edit_322_every_button_of_the_toolbar_with_a_key_is_in_the_menu() {
         assert!(!label(cmd).starts_with("menu-"), "{cmd:?}");
     }
 }
+
+// spec: EDIT-323
+#[test]
+fn edit_323_a_block_goes_behind_a_quote_callout_or_list_item_and_no_word_leaves_it() {
+    let rule = |text: &str, word: &str| apply(Entry::Cmd(Cmd::Rule), text, text.find(word).unwrap()..text.find(word).unwrap()).expect("on").0;
+    assert_eq!(rule("> one two\n> three\n\nafter", "two"), "> one two\n> three\n\n---\n\nafter");
+    assert_eq!(rule("> [!note] t\n> body words\nlazy\n", "words"), "> [!note] t\n> body words\nlazy\n\n---\n");
+    assert_eq!(rule("- one two\n  more\n\n  still\n- next\n", "two"), "- one two\n  more\n\n  still\n\n---\n\n- next\n");
+    assert_eq!(rule("- a\n  b c\n- d\n", "c"), "- a\n  b c\n\n---\n\n- d\n");
+    assert_eq!(rule("1. a b\n\ntext\n", "b"), "1. a b\n\n---\n\ntext\n");
+    assert_eq!(rule("> a b\r\n> c\r\n", "b"), "> a b\r\n> c\r\n\r\n---\r\n");
+    // at the start of the first line it goes in front
+    assert_eq!(rule("> one\n> two\n", "one"), "---\n\n> one\n> two\n");
+    for text in ["> q w e\n> r t\n", "> [!tip]\n> q w\n> - e r\n", "- q w\n  e r\n"] {
+        for at in places(text) {
+            for entry in [Entry::Cmd(Cmd::Rule), Entry::Cmd(Cmd::Table), Entry::Cmd(Cmd::CodeBlock), Entry::Cmd(Cmd::PageBreak)] {
+                let Some((new, _)) = apply(entry, text, at..at) else { continue };
+                for line in text.lines() {
+                    assert!(new.lines().any(|l| l == line), "{entry:?} at {at} of {text:?} broke {line:?}: {new:?}");
+                }
+            }
+        }
+    }
+}

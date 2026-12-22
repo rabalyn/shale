@@ -290,7 +290,7 @@ impl ShaleApp {
 
     /// `git init` where needed, set `origin`, ask the server what it holds (a job).
     /// `trusted`: the keys of a new SSH server that the person confirmed (SYNC-085).
-    fn wizard_connect(&mut self, w: &mut Wizard, ctx: &egui::Context, url: String, trusted: Option<Vec<hostkey::HostKey>>) {
+    pub(super) fn wizard_connect(&mut self, w: &mut Wizard, ctx: &egui::Context, url: String, trusted: Option<Vec<hostkey::HostKey>>) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let git = self.sync.git.clone();
         let key = (w.method == Method::Ssh && w.local_remote.is_none()).then(|| w.chosen_key().map(|k| k.private.clone())).flatten();
@@ -309,7 +309,10 @@ impl ShaleApp {
         w.message = None;
         w.host_ask = None;
         // a local-only history moves into the new `.git` (SYNC-072): saved notes first, no snapshot beside it
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            w.say(unsaved.message(), false);
+            return;
+        }
         let (tree, history_root, guard) = (self.sync.tree.clone(), self.usage.places.history.clone(), self.sync.setup.joining.begin());
         self.wizard_job(w, "Asking the server what the repository holds…", ctx, move |c| {
             let _guard = guard;
@@ -392,7 +395,7 @@ impl ShaleApp {
                     git.env.push(("GIT_SSH_COMMAND".into(), cmd.into()));
                 }
                 self.sync.last = None;
-                if self.start_sync_with(git) {
+                if !self.unsaved_while_busy() && self.start_sync_with(git) {
                     w.test = Test::Running;
                 }
                 ctx.request_repaint_after(Duration::from_millis(100));
@@ -420,7 +423,9 @@ impl ShaleApp {
             self.toast("A sync or a snapshot is running; try again in a moment");
             return;
         }
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         let (git, tree, history_root, ctx) = (self.sync.git.clone(), self.sync.tree.clone(), self.usage.places.history.clone(), self.ctx.clone());
         let job_root = root.clone();
         let job = self.busy.spawn(
@@ -446,7 +451,9 @@ impl ShaleApp {
             self.toast("A sync or a snapshot is running; try again in a moment");
             return;
         }
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         let (git, tree, history_root, ctx) = (self.sync.git.clone(), self.sync.tree.clone(), self.usage.places.history.clone(), self.ctx.clone());
         let (job_root, job_url, guard) = (root.clone(), url.clone(), self.sync.setup.joining.begin());
         let job = self.busy.spawn(

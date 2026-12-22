@@ -31,8 +31,10 @@ use test_dir::TestDir;
 
 const ID: &str = shale_addon_forge::ID;
 
-/// The id of the account of the test: no other test names it, so the keyring entry of its token is the test's own.
+/// The ids of the accounts of the tests: each test that stores a token has its own. The keyring of the tests is one for the process, so with a shared id the end of
+/// one test took the token of another that still ran.
 const ACCOUNT: &str = "forge1467";
+const SYNC_ACCOUNT: &str = "forge1467sync";
 
 /// The token of the account. It is in the keyring only: the add-on never gets it.
 const TOKEN: &str = "ghp-1467-the-token-of-the-person";
@@ -71,11 +73,11 @@ impl Launchers for InProcess {
 }
 
 /// Takes the token out of the keyring of the tests when the test ends, also when it fails.
-struct Token;
+struct Token(&'static str);
 
 impl Drop for Token {
     fn drop(&mut self) {
-        crate::secrets::clear_addon_secret(ID, ACCOUNT, "token");
+        crate::secrets::clear_addon_secret(ID, self.0, "token");
     }
 }
 
@@ -145,7 +147,7 @@ fn ext_413_the_real_forge_add_on_behind_the_window_host_lists_rows_from_the_pret
     let record = record_of(&account, app.manifest(ID).as_ref());
     let mut addons = Map::new();
     model::upsert(&mut addons, ID, account);
-    let _token = Token;
+    let _token = Token(ACCOUNT);
     assert!(crate::secrets::set_addon_secret(ID, ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
 
     let enabled = vec![ID.to_string()];
@@ -205,7 +207,7 @@ fn frg_201_the_window_and_the_real_forge_helper_sync_a_repository_into_the_host_
 
     let schema = app.manifest(ID).and_then(|m| m.account_schema).expect("the manifest has an account schema");
     let mut account = Account::new(&schema);
-    account.id = ACCOUNT.to_string();
+    account.id = SYNC_ACCOUNT.to_string();
     account.name = "Forge".to_string();
     account.url = base;
     account.values.insert("kind".into(), json!("github"));
@@ -213,17 +215,17 @@ fn frg_201_the_window_and_the_real_forge_helper_sync_a_repository_into_the_host_
     let record = record_of(&account, app.manifest(ID).as_ref());
     let mut addons = Map::new();
     model::upsert(&mut addons, ID, account);
-    let _token = Token;
-    assert!(crate::secrets::set_addon_secret(ID, ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
+    let _token = Token(SYNC_ACCOUNT);
+    assert!(crate::secrets::set_addon_secret(ID, SYNC_ACCOUNT, "token", TOKEN), "the token goes into the keyring of the tests");
 
     let enabled = vec![ID.to_string()];
     let waker = waker();
     app.start(ID, &enabled, &waker).expect("the add-on starts");
     app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
     let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(Duration::from_secs(120)).expect("the add-on answered").expect("the request succeeded");
-    ask(methods::INVOKE, json!({"account": ACCOUNT, "action": "account", "record": record}));
+    ask(methods::INVOKE, json!({"account": SYNC_ACCOUNT, "action": "account", "record": record}));
     assert!(app.agreed(ID, feature::FORGE), "the window's host agreed the feature `forge` with the add-on");
-    let result: SyncResult = serde_json::from_value(ask(methods::SYNC, json!({"account": ACCOUNT, "collection": "*"}))).expect("a sync result");
+    let result: SyncResult = serde_json::from_value(ask(methods::SYNC, json!({"account": SYNC_ACCOUNT, "collection": "*"}))).expect("a sync result");
     result.validate().unwrap();
     let counts = result.counts.expect("the counts of the sync");
     assert_eq!((result.more, counts.new, counts.failed), (false, 2, 0), "{counts:?}");
@@ -231,8 +233,8 @@ fn frg_201_the_window_and_the_real_forge_helper_sync_a_repository_into_the_host_
 
     // the host takes the batches into the index of the add-on, with the cursor of the repository
     app.pump(&enabled);
-    let (issue, cursor) = app.index(ID).expect("the host wired the forge index").with(|index| (index.get(ACCOUNT, REPO, "issue/42").cloned(), Cursors::read(index.token(ACCOUNT, "*")).get(REPO)));
-    assert!(app.remove_account(&mut addons, ID, ACCOUNT, &enabled, &waker));
+    let (issue, cursor) = app.index(ID).expect("the host wired the forge index").with(|index| (index.get(SYNC_ACCOUNT, REPO, "issue/42").cloned(), Cursors::read(index.token(SYNC_ACCOUNT, "*")).get(REPO)));
+    assert!(app.remove_account(&mut addons, ID, SYNC_ACCOUNT, &enabled, &waker));
     app.pump(&[]);
 
     let issue = issue.expect("the host applied the issue batch");
@@ -240,6 +242,6 @@ fn frg_201_the_window_and_the_real_forge_helper_sync_a_repository_into_the_host_
     let Some(Payload::Other(payload)) = issue.payload else { panic!("the indexed issue carries a forge payload") };
     let issue: ForgeItem = serde_json::from_value(payload).expect("a forge issue payload");
     issue.check().unwrap();
-    assert_eq!((issue.account.as_str(), issue.repo.as_str(), issue.title.as_str()), (ACCOUNT, REPO, "Index this issue"));
+    assert_eq!((issue.account.as_str(), issue.repo.as_str(), issue.title.as_str()), (SYNC_ACCOUNT, REPO, "Index this issue"));
     assert!(cursor.is_some_and(|cursor| cursor.full_ms > 0), "the host kept the repository cursor");
 }

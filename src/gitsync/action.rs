@@ -48,8 +48,8 @@ pub fn outcome_of_report(vault: &std::path::Path, report: &super::Report) -> Out
 
 #[cfg(test)]
 mod tests {
-    use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env, git, hermetic_git};
+    use crate::vault_lock::VaultLock;
 
     /// A vault with a bare remote, one commit pushed and one new file.
     fn vault_with_remote(d: &test_dir::TestDir) -> (std::path::PathBuf, std::path::PathBuf) {

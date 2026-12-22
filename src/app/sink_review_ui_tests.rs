@@ -88,6 +88,18 @@ fn xwiki_179_a_link_that_would_be_plain_text_opens_the_window_and_the_failed_rev
     assert!(app.addons_app.sinks.pushing("xwiki/push").is_none(), "nothing is pushed until the person says so");
 }
 
+// spec: DATA-040, XWIKI-184
+#[test]
+fn data_040_a_review_reads_again_after_a_holder() {
+    let (_d, mut app, mut hl, root) = window("sink-review-one-state");
+    let reads = crate::one_state::holder_in_the_middle(&root, "Outside.md");
+    opened(&mut app, &mut hl);
+    poll_until("the second reading of the review", || {
+        hl.frame(&mut app, vec![]);
+        reads.load(std::sync::atomic::Ordering::SeqCst) == 2 && painted(&hl, "The review could not be made")
+    });
+}
+
 // spec: XWIKI-179, XWIKI-189
 #[test]
 fn xwiki_179_cancel_and_escape_leave_the_vault_the_results_and_the_push_as_they_were() {

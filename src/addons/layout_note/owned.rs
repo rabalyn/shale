@@ -114,7 +114,23 @@ pub fn section_verdict(layout: &NoteLayout, proposal: &LayoutProposal, e: Option
     let odd = entry(stored, &heading_part(&s.id)).is_some_and(|h| h.value != value(&heading_text(&x.text)));
     let (heading, shown) = x.text.split_once('\n').map_or((x.text.as_str(), ""), |(h, r)| (h, r));
     let cur = Current { body: &hashed, shown: Some(shown), heading: Some(heading), odd_heading: odd };
-    Some(with_rules(layout, |rules| decide(entry(stored, &section_part(&s.id)), &cur, &new, &x.blocks, rules)))
+    let decide_on = |new: &str| with_rules(layout, |rules| decide(entry(stored, &section_part(&s.id)), &cur, new, &x.blocks, rules));
+    let decision = decide_on(&new);
+    if s.callout.is_none() || matches!(decision, Decision::Keep | Decision::Adopt { .. }) {
+        return Some(decision);
+    }
+    // a section that an earlier Shale wrote has no callout: when the source gives what the note was made from, it stays as it is (EXT-097); the new form is
+    // for what is written from now on
+    Some(match (decide_on(&core(layout, &render_section(layout, x.n, &without_callout(s), proposal, &Resolved::default()))), decision) {
+        (plain @ (Decision::Keep | Decision::Adopt { .. }), _) => plain,
+        (Decision::Replace { block: None, .. }, Decision::Replace { value, .. }) => Decision::Replace { value, block: None },
+        (_, decision) => decision,
+    })
+}
+
+/// The section as an earlier Shale wrote it: the body without a callout.
+fn without_callout(s: &LayoutSection) -> LayoutSection {
+    LayoutSection { callout: None, ..s.clone() }
 }
 
 /// The same for an anonymising run (`vault/retire`, replace mode): what is the same stays, what differs is replaced, and no version of the person's is kept, because the
@@ -122,7 +138,9 @@ pub fn section_verdict(layout: &NoteLayout, proposal: &LayoutProposal, e: Option
 pub fn replace_verdict(layout: &NoteLayout, proposal: &LayoutProposal, e: Option<&Existing>, s: &LayoutSection) -> Option<Decision> {
     let x = e?.sections.iter().find(|x| x.id.as_deref() == Some(s.id.as_str()))?;
     let new = core(layout, &render_section(layout, x.n, s, proposal, &Resolved::default()));
-    Some(if core(layout, &x.text) == new { Decision::Keep } else { Decision::Replace { value: value(&new), block: None } })
+    let held = core(layout, &x.text);
+    let plain = || core(layout, &render_section(layout, x.n, &without_callout(s), proposal, &Resolved::default()));
+    Some(if held == new || (s.callout.is_some() && held == plain()) { Decision::Keep } else { Decision::Replace { value: value(&new), block: None } })
 }
 
 /// What an update does with the title line.

@@ -114,6 +114,30 @@ fn sync_165_publishing_says_that_the_files_are_busy_and_starts_nothing_without_t
     drop(lock);
 }
 
+// spec: DATA-039, SITE-065
+#[test]
+fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
+    let mut t = T::new("unsaved", ON, &[("A.md", "a note\n")]);
+    // the save before a publish gives up at once: a test never waits out the time limit (DEV-130)
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("A.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "a newer note\n".to_string().into();
+    doc.dirty = true;
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.toasts.clear();
+    t.app.start_publish(false);
+    assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && t.tip().is_empty());
+    assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("flush-busy")), "{:?}", t.app.toasts);
+    assert!(t.app.notes[note].dirty, "the text is still to be saved");
+    drop(lock);
+    t.app.start_publish(false);
+    t.wait();
+    assert!(!t.tip().is_empty(), "the site is published once the files are free: {:?}", t.app.toasts);
+    assert!(!t.app.notes[note].dirty);
+}
+
 // spec: SITE-051, SITE-071, CFG-020
 #[test]
 fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_switch_is_on() {
@@ -153,7 +177,7 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!t.shows("Hidden.md"));
     // the same notes, in the same order, as the dry run of the command
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::site_export::cli::export(&crate::site_export::cli::Args { vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &mut out, &mut err).unwrap();
+    crate::site_export::cli::export(&crate::site_export::cli::Args { data_dir: None, vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &Default::default(), &mut out, &mut err).unwrap();
     let dry: Vec<String> = String::from_utf8(out).unwrap().lines().filter_map(|l| l.strip_prefix("note ")).map(|l| l.split(" -> ").next().unwrap().to_string()).collect();
     let listed: Vec<String> = t.app.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
     assert_eq!(listed, dry);
@@ -352,7 +376,13 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     let other = Fixture::with("takeover-other", "\"all_notes\": true, \"url\": \"x\"", &[("Z.md", "from the other vault\n")]);
     other.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{\"enabled\": true, \"all_notes\": true, \"url\": {}, \"branch\": \"site\"}}}}", serde_json::to_string(&t.remote.to_string_lossy()).unwrap()));
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
-    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false }, &Cancel::default(), &|_| {}).unwrap();
+    let theirs = publish::publish(
+        &hermetic(false),
+        &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false, side: crate::one_state::Side::Window },
+        &Cancel::default(),
+        &|_| {},
+    )
+    .unwrap();
     // who is there is read from the server
     t.click("Check the target");
     t.wait();

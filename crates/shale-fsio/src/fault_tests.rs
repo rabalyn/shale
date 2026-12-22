@@ -1925,3 +1925,43 @@ fn data_022_a_third_version_that_comes_out_of_the_exchange_back_after_a_failed_l
     assert_eq!(fs::read(d.join(&hidden[0])).unwrap(), b"third");
     assert!(e.to_string().contains(&hidden[0]), "the error names the file: {e}");
 }
+
+// spec: DATA-003, DATA-022
+#[test]
+fn data_003_a_file_saved_while_a_streamed_replace_is_on_its_way_stays() {
+    let d = quiet_dir("replace-stream-race");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    // (the first rename of either way comes after the look at the file and before it is replaced)
+    let armed = fault::arm(Step::Rename, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    let big = vec![b'n'; 200_000];
+    let done = replace_unchanged_with(&d, &p, OLD, |f| f.write_all(&big)).unwrap();
+    drop(armed);
+    assert!(!done);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version is where it was");
+    assert_eq!(names(&d), vec![TARGET], "nothing of ours is left behind");
+    assert!(replace_unchanged_with(&d, &p, b"theirs", |f| f.write_all(&big)).unwrap());
+    assert_eq!(fs::read(&p).unwrap(), big);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022
+#[test]
+fn data_003_a_file_saved_after_the_look_is_not_removed() {
+    let d = quiet_dir("remove-race");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Rename, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    assert!(!remove_if_unchanged_in(&d, &p, OLD).unwrap());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    assert_eq!(names(&d), vec![TARGET]);
+    assert!(remove_if_unchanged_in(&d, &p, b"theirs").unwrap());
+    assert!(!remove_if_unchanged_in(&d, &p, b"theirs").unwrap(), "gone already");
+    assert_eq!(names(&d), Vec::<String>::new());
+}

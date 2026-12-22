@@ -259,7 +259,7 @@ type JoinJob = busy::Job<Result<bool, String>>;
 #[derive(Default)]
 pub struct Joining {
     count: Arc<AtomicUsize>,
-    pub(super) job: Option<(PathBuf, String, JoinJob)>,
+    pub(crate) job: Option<(PathBuf, String, JoinJob)>,
 }
 
 /// Counts a connecting job as running until it is dropped (also when the job panics).
