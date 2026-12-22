@@ -68,7 +68,7 @@ impl W {
     }
 
     fn cursor_at_end(&mut self) {
-        let end = self.text().chars().count();
+        let end = self.app.notes[Path::new("A.md")].text.chars().count();
         let id = self.app.tabbar.tabs[self.app.tabbar.active].editor.id;
         let mut state = egui::text_edit::TextEditState::load(self.hl.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(end))));
@@ -76,8 +76,14 @@ impl W {
         self.hl.frames(&mut self.app, 4);
     }
 
+    /// The text of the open note without the dates that a save adds.
     fn text(&self) -> String {
-        self.app.notes[Path::new("A.md")].text.clone()
+        crate::note_props::unstamped(&self.app.notes[Path::new("A.md")].text)
+    }
+
+    /// The same of a note on the disk.
+    fn on_disk(&self, name: &str) -> String {
+        crate::note_props::unstamped(&std::fs::read_to_string(self.vault.join(name)).unwrap())
     }
 
     /// The hit that the next search gives: a file of this name.
@@ -553,6 +559,22 @@ fn ext_441_a_note_that_lost_the_placeholder_keeps_its_text_and_the_message_names
 
 // spec: EXT-441
 #[test]
+fn ext_441_a_note_with_the_placeholder_twice_is_not_changed() {
+    let mut w = W::new("dl-twice", "dto").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    let (r, fetched) = w.take_arrival("Photo.jpg");
+    let twice = format!("{0}\n\n{0}", W::placeholder("Photo.jpg"));
+    let doc = w.app.notes.get_mut(Path::new("A.md")).unwrap();
+    doc.text = twice.clone().into();
+    doc.dirty = true;
+    w.app.link_arrived(r, fetched);
+    assert_eq!(w.text(), twice, "nobody can tell which of the two is meant");
+    assert_eq!(w.saved().len(), 1);
+    assert!(w.told("The note keeps its text"), "{:?}", w.app.toasts);
+}
+
+// spec: EXT-441
+#[test]
 fn ext_441_after_a_cancel_nothing_is_written() {
     let mut w = W::new("dl-cancel", "dqt").consent();
     w.hit("Photo.jpg");
@@ -585,7 +607,7 @@ fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_eit
     w.hl.frames(&mut w.app, 3);
     assert!(w.saved().is_empty(), "{:?}", w.saved());
     assert!(!second.join(crate::media::folder::DEFAULT_DIR).exists());
-    assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(w.vault.join("A.md")).unwrap()), W::placeholder("Photo.jpg"));
+    assert_eq!(w.on_disk("A.md"), W::placeholder("Photo.jpg"));
     assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE);
 }
 
@@ -611,7 +633,7 @@ fn ext_441_a_note_renamed_or_deleted_during_a_download_is_not_made_again_and_the
         assert_eq!(w.saved().len(), 1);
         assert!(w.painted("a.jpg") && w.painted("The note keeps its text"), "renamed: {renamed}");
         if renamed {
-            assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(w.vault.join("C.md")).unwrap()), W::placeholder("Photo.jpg"));
+            assert_eq!(w.on_disk("C.md"), W::placeholder("Photo.jpg"));
         }
     }
 }
@@ -1011,7 +1033,7 @@ fn ext_441_a_download_waits_while_the_files_are_in_use_and_is_saved_once_after()
     });
     w.hl.frames(&mut w.app, 5);
     assert!(w.saved().is_empty());
-    assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"));
+    assert_eq!(w.on_disk("A.md"), W::placeholder("Photo.jpg"));
     assert_eq!(w.text(), W::placeholder("Photo.jpg"));
     drop(held);
     w.finished();
@@ -1078,7 +1100,7 @@ fn ext_441_closing_or_changing_the_vault_while_a_download_waits_for_the_files_wr
         w.hl.frames(&mut w.app, 5);
         assert!(w.app.link_downloads.arrived.is_empty(), "{addon}");
         assert!(w.saved().is_empty() && saved_in(&second).is_empty(), "{addon}");
-        assert_eq!(std::fs::read_to_string(w.vault.join("A.md")).unwrap(), W::placeholder("Photo.jpg"), "{addon}");
+        assert_eq!(w.on_disk("A.md"), W::placeholder("Photo.jpg"), "{addon}");
         assert_eq!(std::fs::read_to_string(second.join("A.md")).unwrap(), BEFORE, "{addon}");
     }
 }
