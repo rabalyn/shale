@@ -208,6 +208,9 @@ mod link_card;
 mod link_chip;
 #[cfg(test)]
 mod link_chip_tests;
+// the link-source add-ons run as real helpers against the NetBox and the Immich of `tests/netbox-env/` and `tests/immich-env/`
+#[cfg(all(test, target_os = "linux"))]
+mod link_env_tests;
 mod link_file;
 mod link_list;
 mod link_prefix;
