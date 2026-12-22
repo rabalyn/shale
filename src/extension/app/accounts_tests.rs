@@ -755,6 +755,8 @@ fn ext_456_no_sync_of_an_add_on_that_never_syncs_is_started_by_any_way() {
         let now = Instant::now();
         for at in [now, now + Duration::from_secs(2 * 3600)] {
             assert!(f.app.schedule(&addons, &enabled, Some(&root), "laptop", &w, at).is_empty());
+            // (passed over, not tried and refused)
+            assert_eq!(f.app.scheduler.tried_at(&(root.clone(), ("paper".to_string(), "a1".to_string()))), None);
         }
         f.app.refresh_when_stale(&addons, &enabled, Some(&root), "laptop", &w, (now + Duration::from_secs(3 * 3600), "paper"));
         assert!(f.app.sync_now(&addons, "paper", "a1", &root, true, &env).is_err());

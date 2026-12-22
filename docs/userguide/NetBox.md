@@ -14,7 +14,7 @@ Link to the devices, addresses and networks of your [NetBox](https://netbox.dev)
 3. Choose the **types to search**. Devices, virtual machines, IP addresses, prefixes, VLANs and sites are on; racks, circuits, clusters and tenants are off.
 4. **Check the account** says which version of NetBox answers and which of the chosen types the token may view. NetBox older than 4.1 works but is not tested.
 
-![[settings-netbox.webp]]
+![Settings → Add-ons → NetBox: the page of the add-on with one made-up account opened for editing, its name, address and token, and the switches for the kinds of objects to search](z_media/screenshots/settings-netbox.webp)
 
 You can have several accounts, one for each NetBox.
 
@@ -22,7 +22,7 @@ You can have several accounts, one for each NetBox.
 
 Type `[[n ` and the start of a name, an address or a serial number. Each chosen type is asked for at most five matches, and the list shows the best eight, those whose name begins with your text first. A row shows the name, the type, and the status and site (for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
 
-![[netbox-list.webp]]
+![A note with "[[n core" typed at its end and the list below it: made-up objects of a NetBox, each with its kind and place](z_media/screenshots/netbox-list.webp)
 
 You can also open the list without typing the prefix: **NetBox** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]).
 
@@ -36,7 +36,7 @@ Resting the pointer on a link to an object of one of your accounts shows its car
 
 Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
 
-![[netbox-card.webp]]
+![The card of a link to a device in NetBox: its status, role, type, site, rack and serial number](z_media/screenshots/netbox-card.webp)
 
 # What leaves your computer
 

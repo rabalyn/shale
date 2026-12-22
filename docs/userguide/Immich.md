@@ -14,7 +14,7 @@ Link to the pictures of your [Immich](https://immich.app) photo library from you
 3. **Search by what is in the picture** is on. It works only if the server has smart search switched on.
 4. **Check the account** says which version of Immich answers, which of the permissions the key has, and whether search by content works.
 
-![[settings-immich.webp]]
+![Settings → Add-ons → Immich: the page of the add-on with one made-up account opened for editing, and the size and location a download starts with](z_media/screenshots/settings-immich.webp)
 
 You can have several accounts, one for each Immich.
 
@@ -22,11 +22,11 @@ You can have several accounts, one for each Immich.
 
 Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on.
 
-![[immich-list.webp]]
+![A note with "[[i lake" typed at its end and the list below it, turned to Download: each picture says the size and what happens to its location](z_media/screenshots/immich-list.webp)
 
 You can also open the list without typing the prefix: **Immich** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]). The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
 
-![[immich-insert.webp]]
+![The Insert menu of the formatting toolbar with the entry Picture from Immich](z_media/screenshots/immich-insert.webp)
 
 A row of a picture also offers **Download**, which saves the picture into your vault and links to that file: press its button, or turn the whole list to Download with **Alt+Shift+L** (you can change the key). A video can only be linked.
 
@@ -55,7 +55,7 @@ Resting the pointer on a link to a picture of one of your accounts shows its car
 
 Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
 
-![[immich-card.webp]]
+![The card of a link to a picture in Immich: the day it was taken, the place and the camera](z_media/screenshots/immich-card.webp)
 
 # What leaves your computer
 
