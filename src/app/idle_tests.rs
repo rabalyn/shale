@@ -182,8 +182,7 @@ fn perf_021_the_session_state_is_saved_by_a_frame_it_asked_for_and_then_the_wind
     // nothing moved since: no more frame for the state, only the safety frame
     assert!(!w.app.state_tick.2);
     let asked = w.run(Duration::from_secs(600));
-    let calm: Vec<_> = asked.waits.iter().rev().take(6).collect();
-    assert!(calm.len() == 6 && calm.iter().all(|d| **d >= Duration::from_secs(59)), "it settles to the safety frame: {:?}: {:?}", asked.waits, asked.causes);
+    assert!(calm(&asked), "it settles to the safety frame: {:?}: {:?}", asked.waits, asked.causes);
 }
 
 // spec: PERF-021

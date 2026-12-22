@@ -1080,6 +1080,7 @@ paperless-token-not-removed = The Paperless token of { $server } is still in the
 # A version that only git's staging area held was kept (SYNC-153). "git add" and the rest of the command stay as they are.
 staged-kept = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it went on. To get a file back: git show { $ref }:FILE
 staged-kept-moved = Git's staging area held a version of { $files } file(s) that was in no commit and not in the file. Shale kept it as { $ref } before it moved the history. To get a file back: git --git-dir="{ $dir }" show { $ref }:FILE
+staged-kept-vault = In the vault { $vault }: { $message }
 
 # The right-click menu of the note editor (EDIT-321).
 menu-cut = Cut

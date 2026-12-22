@@ -1876,8 +1876,9 @@ impl ShaleApp {
             }
         }
         // a staged version that was kept before Shale replaced it (SYNC-153)
-        for k in crate::git::staged::take(self.vault.as_ref().map(|v| v.root.as_path())) {
-            self.toast(k.words());
+        let open = self.vault.as_ref().map(|v| v.root.as_path());
+        for m in crate::git::staged::take(open).iter().map(|k| k.words_for(open)).collect::<Vec<_>>() {
+            self.toast(m);
         }
         if let Some(vault) = &self.vault {
             match self.sweep_retry.due(Instant::now()) {
