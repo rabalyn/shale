@@ -126,7 +126,8 @@ fn location_of(bytes: &[u8]) -> (Option<f64>, bool) {
         exif::Value::Rational(r) if r.len() == 3 => Some(r[0].to_f64() + r[1].to_f64() / 60.0 + r[2].to_f64() / 3600.0),
         _ => None,
     });
-    (latitude, read.fields().any(|f| f.tag.context() == Context::Gps))
+    let any = read.fields().any(|f| f.tag.context() == Context::Gps);
+    (latitude, any)
 }
 
 fn holds(bytes: &[u8], text: &str) -> bool {
