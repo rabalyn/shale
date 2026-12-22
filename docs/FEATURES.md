@@ -748,6 +748,19 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   links, templates, boards, drawings) and runs the after-create hooks of folder rules (PAL-024 to PAL-028).
 - The focus timer's key moved to **Ctrl+Alt+P**, because Ctrl+Shift+P is the palette's (KEY-074).
 
+## Selecting and copying text
+
+- Text can be selected by dragging in the views that show it: the reading view (across its blocks, tables and code),
+  tickets and forge items, chat messages, mail, feeds, lists, panels and dialogs. A double click selects a word, a
+  triple click a line. A plain click does what it did before (it opens, follows, folds or ticks); only a drag selects.
+- Ctrl+C (macOS: Cmd+C) copies the selection. It never takes the key from a text field or the editor that has the
+  keyboard.
+- The right-click menu has **Copy** and **Select all**. Select all takes the whole note, the one chat message, the open
+  item with its comments, or what a list or panel shows; rows and cards also have **Copy line**. A menu that a thing
+  already had keeps its entries and gets these in a group below them.
+- The text is copied as it is shown: table cells are separated by tabs, a formula is its source. Drawings and graphs
+  have no text to select, and hidden passwords and keys stay hidden.
+
 ## Find and replace in a note
 
 ![The find bar over a note: every match shaded, the current one stronger, "3 of 12" in the bar](userguide/z_media/screenshots/find-bar.webp)
