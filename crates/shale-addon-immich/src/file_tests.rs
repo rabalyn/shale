@@ -14,7 +14,7 @@ fn one(name: &str, mime: &str, kind: &str) -> FakeImmich {
 }
 
 fn ask(f: &FakeImmich, variant: LinkVariant) -> Result<LinkFileAnswer, String> {
-    run(f, &account(URL, json!({})), &url(1), &variant)
+    run(f, &account(URL, json!({})), &url(1), &variant).map_err(|e| e.message)
 }
 
 fn last(f: &FakeImmich) -> String {
