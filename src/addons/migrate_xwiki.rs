@@ -8,6 +8,7 @@
 //! done is the old block removed from the settings, so a start after a half-done move finishes the rest. A block that is there next to a sink block that
 //! the person made is never read: the new settings win. The notes are never touched.
 
+use crate::git::{TreeGuard, TreeLock};
 use crate::sinks::{settings, writeback};
 use crate::vault_state::{PublishSettings, VaultData};
 use serde_json::{Map, Value};
@@ -67,7 +68,11 @@ fn move_secrets(old: &Map<String, Value>) -> Result<(), String> {
 }
 
 /// Copies the old file `old` of `.shale/` to `new` when `new` is not there; the old one stays. Whether the new one is there now, read back the same.
-fn take_file(root: &Path, old: &Path, new: &Path, problems: &mut Vec<String>) -> bool {
+fn take_file(tree: &TreeGuard, root: &Path, old: &Path, new: &Path, problems: &mut Vec<String>) -> bool {
+    if let Err(e) = tree.covers(root) {
+        problems.push(e.to_string());
+        return false;
+    }
     if !old.is_file() || new.exists() {
         return new.exists() || !old.is_file();
     }
@@ -125,8 +130,17 @@ pub fn run_vault(root: &Path, data: &mut VaultData) -> Report {
         }
     }
     let shale = root.join(".shale");
-    done &= take_file(root, &shale.join(OLD_STATE), &writeback::state_path(root, ID, SINK), &mut report.problems);
-    done &= take_file(root, &shale.join(OLD_STATUS), &writeback::status_path(root, ID, SINK), &mut report.problems);
+    // two writes in the vault: under its lock, tried once (this runs on the window's thread); busy, they stay for the next opening
+    match TreeLock::for_vault(root).try_hold() {
+        Some(tree) => {
+            done &= take_file(&tree, root, &shale.join(OLD_STATE), &writeback::state_path(root, ID, SINK), &mut report.problems);
+            done &= take_file(&tree, root, &shale.join(OLD_STATUS), &writeback::status_path(root, ID, SINK), &mut report.problems);
+        }
+        None => {
+            report.problems.push(crate::i18n::tr("templates-tree-busy"));
+            done = false;
+        }
+    }
     if done && old.is_some() {
         data.settings.other.remove(OLD_BLOCK);
     }

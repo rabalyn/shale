@@ -4,6 +4,7 @@
 //! answer. The decisions are pure and in [`crate::media::shared_edit`].
 
 use super::{ShaleApp, View};
+use crate::git::TreeGuard;
 use crate::media::shared_edit::{self, Batch, Question, Reply, Verdict};
 use crate::vault::rel_to_string;
 use eframe::egui;
@@ -86,11 +87,14 @@ impl ShaleApp {
     }
 
     /// Do what the answer says for the open drawing `file`.
-    fn finish_shared_edit(&mut self, file: &Path, reply: Reply) {
+    pub(crate) fn finish_shared_edit(&mut self, file: &Path, reply: Reply) {
         match reply {
             Reply::All => {
                 self.shared_edit.approved.insert(file.to_path_buf());
-                self.save_drawing(file);
+                // the window never waits here: busy, the drawing stays dirty and the autosave saves it, with the answer remembered (SYNC-160)
+                if let Some(tree) = self.try_hold_sync_tree() {
+                    self.save_drawing(&tree, file);
+                }
             }
             Reply::Copy(note) => self.save_copy_for_note(file, &note),
             Reply::Cancel => {
@@ -109,15 +113,17 @@ impl ShaleApp {
             Some(Err(e)) => return self.toast(format!("Could not make a copy of “{}”: {e}", rel_to_string(file))),
             None => return,
         };
+        // one hold for the save of the note, the copy and the link (SYNC-160): busy, nothing is made, the drawing stays dirty and the question comes again
+        let Some(tree) = self.hold_sync_tree() else { return self.toast(format!("Could not make a copy of “{}”: the sync is still changing files", rel_to_string(file))) };
         // the note's own unsaved edits are written first, so its link is rewritten in what the person sees
-        self.save_note(note);
-        let dest = match self.write_copy(&text, note, file) {
+        self.save_note(&tree, note);
+        let dest = match self.write_copy(&tree, &text, note, file) {
             Ok(d) => d,
             Err(e) => return self.toast(format!("Could not make a copy of “{}”: {e}", rel_to_string(file))),
         };
         let rewrite = self.vault.as_ref().and_then(|v| v.retargeted_note_text(note, file, &dest));
         let linked = match rewrite {
-            Some((old, new)) => self.change_note(note, &|t| {
+            Some((old, new)) => self.change_note_held(&tree, note, &|t| {
                 if *t == old {
                     t.clone_from(&new);
                     true
@@ -137,10 +143,10 @@ impl ShaleApp {
     }
 
     /// Write the copy of the drawing `file` for `note` as a new file (never over one) and index it.
-    fn write_copy(&mut self, text: &str, note: &Path, file: &Path) -> Result<PathBuf, String> {
-        let _tree = self.hold_sync_tree().ok_or("the sync is still changing files")?;
+    fn write_copy(&mut self, tree: &TreeGuard, text: &str, note: &Path, file: &Path) -> Result<PathBuf, String> {
         let sources: Vec<PathBuf> = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder.split('/').collect()).collect();
         let v = self.vault.as_mut().ok_or("no vault is open")?;
+        tree.covers(&v.root).map_err(|e| e.to_string())?;
         let dest = shared_edit::copy_path(&v.root, note, file, &sources);
         let abs = v.abs_checked(&dest).map_err(|e| e.to_string())?;
         if let Some(dir) = abs.parent() {

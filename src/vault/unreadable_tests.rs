@@ -66,7 +66,7 @@ fn data_008_the_scan_marks_a_note_with_a_nul_unreadable_without_the_path_and_the
     v.rescan();
     for (name, bytes) in [("U16.md", &utf16), ("Nul.md", &nul)] {
         let rel = Path::new(name);
-        assert!(v.edit_note(rel, |_| Some("changed\n".into())).is_err(), "{name}");
+        assert!(v.edit_note(crate::git::TreeGuard::shared_test(), rel, |_| Some("changed\n".into())).is_err(), "{name}");
         assert_eq!(&fs::read(d.join(name)).unwrap(), bytes, "{name}: the bytes are untouched");
     }
     let names: Vec<String> = fs::read_dir(&*d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
@@ -83,7 +83,7 @@ fn data_008_a_save_over_a_file_that_became_a_note_with_a_nul_is_a_conflict_with_
     let theirs = Charset::encode_utf16(ASCII, true, false);
     fs::write(d.join("N.md"), &theirs).unwrap();
     // the break: in `disk_note_text` take out the first `if is_note && b.contains(&0)`: `theirs` is the text with its NUL characters, which the app would load as an editable note
-    let Saved::Conflict { copy, theirs: read } = v.save_checked(rel, "my edits\n", base).unwrap() else { panic!("a conflict") };
+    let Saved::Conflict { copy, theirs: read } = v.save_checked(crate::git::TreeGuard::shared_test(), rel, "my edits\n", base).unwrap() else { panic!("a conflict") };
     // the same reason as the index gives, without a path
     assert_eq!(read.unwrap_err(), "it is UTF-16, which Shale does not read as a note");
     assert_eq!(fs::read(d.join(&copy)).unwrap(), b"my edits\n", "the edits are in the copy");
@@ -91,9 +91,9 @@ fn data_008_a_save_over_a_file_that_became_a_note_with_a_nul_is_a_conflict_with_
     // a text with a NUL that someone asks to save is refused, nothing is written, and a note that is not a note keeps its way
     fs::write(d.join("N.md"), b"base\n").unwrap();
     // the break: in `encode_saved` skip `encode_note` for a note too (`Ok(Cow::Borrowed(text.as_bytes()))` at once)
-    assert!(v.save_checked(rel, "a\0b\n", base).is_err());
+    assert!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "a\0b\n", base).is_err());
     assert_eq!(fs::read(d.join("N.md")).unwrap(), b"base\n");
-    assert!(matches!(v.save_checked(Path::new("data.txt"), "a\0b", Stamp::default()).unwrap(), Saved::Written(_)), "a file that is no note is written as it is");
+    assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("data.txt"), "a\0b", Stamp::default()).unwrap(), Saved::Written(_)), "a file that is no note is written as it is");
 }
 
 // spec: DATA-008, #1487
@@ -107,19 +107,19 @@ fn data_008_no_writer_of_a_note_writes_a_nul_and_leaves_no_file() {
         assert_eq!((e.kind(), e.to_string().contains("line 2")), (io::ErrorKind::InvalidData, true), "{form:?}: {e}");
     }
     // a change of an existing note
-    assert!(v.edit_note(Path::new("Old.md"), |_| Some(nul.to_string())).is_err());
+    assert!(v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("Old.md"), |_| Some(nul.to_string())).is_err());
     assert_eq!(fs::read(d.join("Old.md")).unwrap(), b"old\n");
     // the new notes: the vault's two creators, and the typed one of the file list
     // the break: in `new_note_text` take out `check_note_text(content)?`
-    assert!(v.create_file(Path::new("A.md"), nul).is_err());
-    assert!(v.create_file_private(Path::new("B.md"), nul).is_err());
+    assert!(v.create_file(crate::git::TreeGuard::shared_test(), Path::new("A.md"), nul).is_err());
+    assert!(v.create_file_private(crate::git::TreeGuard::shared_test(), Path::new("B.md"), nul).is_err());
     // the break: in `note_create::make` take out the `check_note_text` call
-    assert!(crate::note_create::create_path(&d, Path::new(""), "C", Some(nul)).is_err());
+    assert!(crate::note_create::create_path(crate::git::TreeGuard::shared_test(), &d, Path::new(""), "C", Some(nul)).is_err());
     for name in ["A.md", "B.md", "C.md"] {
         assert!(!d.join(name).exists(), "{name} was not made");
     }
     // a file that is no note is made as it is
-    v.create_file(Path::new("t.txt"), "a\0b").unwrap();
+    v.create_file(crate::git::TreeGuard::shared_test(), Path::new("t.txt"), "a\0b").unwrap();
     assert_eq!(fs::read(d.join("t.txt")).unwrap(), b"a\0b");
 }
 

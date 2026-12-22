@@ -406,7 +406,7 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     let scratch = test_dir::TestDir::new("ext-116-scratch");
     let mut fetched = files::Fetched::new(&scratch).unwrap();
     files::fetch(None, &target, &p, &sections, &mut fetched).unwrap();
-    let files::Placed::Done(done) = files::place(&target, &p, &sections, &fetched, &crate::media::dedup::Reuse::Never).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
+    let files::Placed::Done(done) = files::place(crate::git::TreeGuard::shared_test(), &target, &p, &sections, &fetched, &crate::media::dedup::Reuse::Never).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
     assert!(got.contains("## 1. Ann \\<script> \\[[Priv]] Bcc: x, ") && got.contains("# Hi \\[[Secret]] !\\[[x.png]] \\<b>x\\</b> file\\:///etc/passwd\n"), "{got}");
     golden::check(&got);

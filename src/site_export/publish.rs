@@ -430,7 +430,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         return Err(Failure::Error(format!("The site has media files that go to Git LFS, but Git LFS is not installed on this computer. {}", lfs::INSTALL_HINT)));
     }
     if lfs_installed {
-        lfs::prepare_new(git, &dir, lfs::Routes::Site)?;
+        lfs::prepare_new(&crate::git::TreeLock::for_vault(&dir).hold(), git, &dir, lfs::Routes::Site)?;
     }
 
     step("Making the snapshot…");

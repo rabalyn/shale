@@ -872,7 +872,7 @@ mod tests {
         // the deletion is followed in the window: the steps run, what failed is in the report, the deletion is queued all the same
         for _ in 0..2 {
             let vault = app.vault.as_mut().unwrap();
-            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo };
+            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
             crate::chat::archive::purge::after_deletion(&mut io, Path::new(NOTE), EVENT, "The password is hunter2").unwrap();
         }
         let dir = purge::store_dir(&root).unwrap();

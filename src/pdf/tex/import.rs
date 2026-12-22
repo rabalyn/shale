@@ -325,7 +325,7 @@ fn clean_up(staging: &Path, made: &[PathBuf]) {
 fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) -> Result<(), String> {
     // the lock on the vault's files is held from before the first folder is made until the clean-up is done (SYNC-151): a folder is made only
     // under it, and one that was made for a set that was not placed is removed under it
-    let _lock = req.tree.hold_for(req.tree_wait).ok_or("the sync is still changing files in the vault: try again in a moment")?;
+    let lock = req.tree.hold_for(req.tree_wait).ok_or("the sync is still changing files in the vault: try again in a moment")?;
     let root = sets::sets_root(&req.vault);
     let mut made = vec![];
     for dir in [req.vault.join("templates"), root.clone()] {
@@ -364,7 +364,7 @@ fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) ->
             return Err("cancelled".into());
         }
         let rel = Path::new(sets::SETS_DIR).join(&imported.id);
-        let trashed = if existing.is_some() { Some(crate::vault::move_to_trash(&req.vault, &rel).map_err(|e| format!("the old files could not be moved to the trash ({e})"))?) } else { None };
+        let trashed = if existing.is_some() { Some(crate::vault::move_to_trash(&lock, &req.vault, &rel).map_err(|e| format!("the old files could not be moved to the trash ({e})"))?) } else { None };
         if let Err(e) = crate::fsutil::rename_noreplace(&staging, &target) {
             // put the old set back
             if let Some(t) = trashed {

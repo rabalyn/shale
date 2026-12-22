@@ -338,7 +338,8 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
     net.set_uploads(input.clone(), job.decl.limits.effective().1, Arc::new(move |name| made.lock().unwrap_or_else(|e| e.into_inner()).made(name)));
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
     // the helper never writes in the vault: the host looks at the state first and sets a damaged one aside (#1394)
-    let state_note = writeback::settle_state(&state_file)?;
+    // setting a damaged one aside writes in the vault (SYNC-160); this is a job's thread, so it waits for the lock
+    let state_note = writeback::settle_state(&crate::git::TreeLock::for_vault(&job.vault).hold(), &job.vault, &state_file)?;
     // the bytes the run is given: the state of the run replaces the file only if it still holds them (#1433)
     let given = writeback::given_state(&state_file);
     let params = SinkPush {
@@ -378,7 +379,11 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         // (the helper is ended here, with the host)
     };
     let mut result = outcome.cleaned();
-    let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() });
+    let taken = writeback::take(
+        &crate::git::TreeLock::for_vault(&job.vault).hold(),
+        &output,
+        &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, left_out: &left_notes, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields(), given: given.as_deref() },
+    );
     if let Some(why) = no_result.filter(|_| !job.dry_run && job.mode == SinkMode::Push) {
         say_no_result(&mut result, &why, &taken);
     }
@@ -386,7 +391,9 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }
     if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {
-        let line = match super::export::copy_output(&output, to) {
+        // a folder in the vault is written under the lock of its files, which this thread (a command's) waits for
+        let tree = crate::vault::ExportPlace::lies_in(&job.vault, to).then(|| crate::git::TreeLock::for_vault(&job.vault).hold());
+        let line = match super::export::copy_output(tree.as_ref(), &job.vault, &output, to) {
             Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
             Err(why) => {
                 result.outcome = SinkOutcome::Failed;

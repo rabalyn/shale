@@ -150,24 +150,24 @@ fn install_local(git: &Git, vault: &Path) -> Result<(), String> {
 
 /// A new repository: filter and `.gitattributes`, nothing to convert and nothing to commit (the
 /// first sync commits the file). Nothing happens without git-lfs (SYNC-017).
-pub(crate) fn prepare_new(git: &Git, vault: &Path, routes: Routes) -> Result<(), String> {
+pub(crate) fn prepare_new(tree: &TreeGuard, git: &Git, vault: &Path, routes: Routes) -> Result<(), String> {
     if git.lfs_version().is_none() {
         return Ok(());
     }
     install_local(git, vault)?;
-    write_block(vault, routes)
+    write_block(tree, vault, routes)
 }
 
 /// Put Shale's block of `routes` into `.gitattributes`: one read, the block derived from exactly those bytes ([`edit_attributes`]).
-fn write_block(vault: &Path, routes: Routes) -> Result<(), String> {
-    edit_attributes(vault, |current| with_block(current, routes).map(Some))
+fn write_block(tree: &TreeGuard, vault: &Path, routes: Routes) -> Result<(), String> {
+    edit_attributes(tree, vault, |current| with_block(current, routes).map(Some))
 }
 
 /// Change `.gitattributes` (#1433): it is read once, `change` makes the new text from exactly that text (`None`: nothing to change), and the file is replaced
 /// only if it still holds the bytes that were read (`vault::write_file_bytes`; a file that was not there is made only if it is still not there). When another
 /// program saved it meanwhile its version stays, the file is read again and `change` is applied to the **new** text (so `change` may run more than once), at most
 /// `NOTE_TRIES` times in all; then the answer is an error that says nothing was written. A file that was deleted meanwhile is not made again.
-fn edit_attributes(vault: &Path, mut change: impl FnMut(&str) -> Result<Option<String>, String>) -> Result<(), String> {
+fn edit_attributes(tree: &TreeGuard, vault: &Path, mut change: impl FnMut(&str) -> Result<Option<String>, String>) -> Result<(), String> {
     let words = |e: &dyn std::fmt::Display| format!("{ATTRIBUTES} could not be written: {e}");
     for _ in 0..crate::vault::NOTE_TRIES {
         // `.gitattributes` as a link would send the read, and the write, out of the vault: refused before the read (SEC-047)
@@ -185,7 +185,7 @@ fn edit_attributes(vault: &Path, mut change: impl FnMut(&str) -> Result<Option<S
         if new == text {
             return Ok(());
         }
-        match crate::vault::write_file_bytes(vault, Path::new(ATTRIBUTES), read.as_deref(), new.as_bytes()) {
+        match crate::vault::write_file_bytes(tree, vault, Path::new(ATTRIBUTES), read.as_deref(), new.as_bytes()) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(()),
             Ok(crate::vault::BytesWrite::Changed { copy }) => {
                 if let Some(copy) = copy {
@@ -206,14 +206,14 @@ pub fn setup(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result
         return Err("The vault is not a git repository".into());
     }
     let _flow = tracing::info_span!("flow.git_lfs_setup", peer = "sync").entered();
-    let _tree = tree.hold();
+    let held = tree.hold();
     ensure_idle(git, vault)?;
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     let ident = identity(git, vault)?;
     tracing::info_span!("flow.git_lfs_setup.install", peer = "git").in_scope(|| install_local(git, vault))?;
-    tracing::info_span!("flow.git_lfs_setup.attributes", peer = "vault").in_scope(|| write_block(vault, Routes::Vault))?;
+    tracing::info_span!("flow.git_lfs_setup.attributes", peer = "vault").in_scope(|| write_block(&held, vault, Routes::Vault))?;
     git.ok(vault, args!["add", "--", ATTRIBUTES])?;
     // only tracked files can be converted (a pattern without a match would make `git add` fail);
     // files not tracked yet are cleaned by the next sync's `git add`. Pictures and PDFs that are
@@ -370,7 +370,7 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
 pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
-    edit_attributes(vault, |current| {
+    edit_attributes(tree, vault, |current| {
         if !has_block(current) {
             return Ok(None);
         }
@@ -649,7 +649,7 @@ mod link_tests {
         let outside = test_dir::TestDir::new("lfs-attributes-link-outside");
         std::fs::write(outside.join("target"), "keep\n").unwrap();
         std::os::unix::fs::symlink(outside.join("target"), vault.join(super::ATTRIBUTES)).unwrap();
-        assert!(super::write_block(&vault, super::Routes::Vault).is_err());
+        assert!(super::write_block(crate::git::TreeGuard::shared_test(), &vault, super::Routes::Vault).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep\n", "the file behind the link is as it was");
     }
 

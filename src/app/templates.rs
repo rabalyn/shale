@@ -357,7 +357,7 @@ impl ShaleApp {
             };
             Some(g)
         };
-        let made = tpl::edit_path(&root, &tpl::shipped(), id);
+        let made = tpl::edit_path(tree.as_ref(), &root, &tpl::shipped(), id);
         // the note is opened without the lock: opening takes what it needs itself
         drop(tree);
         match made {
@@ -380,15 +380,15 @@ impl ShaleApp {
             return;
         };
         // what is open is saved, and the copy goes to the trash, under the tree lock (SYNC-013)
-        let Some(_tree) = self.hold_sync_tree() else { return };
-        self.flush_dirty();
+        let Some(tree) = self.hold_sync_tree() else { return };
+        self.flush_dirty(&tree);
         let rel = tpl::copy_rel(id);
         // typing that could not be saved must not go away with the buffer (#1372, DATA-009): the copy stays where it is
         if let Some(bad) = self.first_dirty_buffer(&rel).map(|k| rel_to_string(&k)) {
             self.toast(format!("“{bad}” has changes that could not be saved, so the original is not restored over it"));
             return;
         }
-        match source.restore(&root, id) {
+        match source.restore(&tree, &root, id) {
             Ok(in_trash) => {
                 self.trashed.push(in_trash);
                 self.drop_buffers_below(&rel);

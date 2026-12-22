@@ -242,7 +242,7 @@ impl ShaleApp {
             MailAction::Toast(t) => self.toast(t),
             MailAction::SaveAttachment { loaded, index } => {
                 // the window's thread never waits for the files of the vault (SYNC-147): the mail stays as it is and can be saved again
-                let Some(_tree) = self.try_hold_sync_tree() else {
+                let Some(tree) = self.try_hold_sync_tree() else {
                     self.toast(crate::i18n::tr("mail-tree-busy"));
                     return;
                 };
@@ -250,7 +250,7 @@ impl ShaleApp {
                     self.toast("Open a vault first to save the attachment into it.");
                     return;
                 };
-                match crate::media::save_bytes(&v.root, &crate::opener::remote_file_name(&att.name), &att.data, crate::media::local_date()) {
+                match crate::media::save_bytes(&tree, &v.root, &crate::opener::remote_file_name(&att.name), &att.data, crate::media::local_date()) {
                     Ok(rel) => {
                         // marked as coming from outside, so the system asks before it runs anything (SEC-035)
                         let _ = crate::opener::mark_downloaded(&v.root.join(&rel), None);

@@ -245,8 +245,12 @@ impl ShaleApp {
         if self.new_note_by_rule(book, &name) {
             return;
         }
-        let Some(rel) = self.make_note(book, &name, None) else { return };
-        let done = self.vault.as_mut().map(|v| v.edit_note(&rel, |text| Some(people::as_person(text, None))));
+        // one hold for the note and its keys (SYNC-160): busy, nothing is made and the link stays as it is
+        let Some(tree) = self.hold_for_new_note() else { return };
+        let named = self.with_date_prefix_in(book, &name);
+        let Some(rel) = self.make_note_held(&tree, book, &name, &named, None) else { return };
+        let done = self.vault.as_mut().map(|v| v.edit_note(&tree, &rel, |text| Some(people::as_person(text, None))));
+        drop(tree);
         if let Some(Err(e)) = done {
             let (shown, why) = (rel_to_string(&rel), e.to_string());
             self.toast(tr_args("person-created-failed", &[("name", shown.as_str()), ("why", why.as_str())]));

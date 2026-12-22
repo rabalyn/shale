@@ -3,6 +3,7 @@
 
 use crate::app::history::Original;
 use crate::app::{conflict_message, ShaleApp};
+use crate::git::TreeGuard;
 use crate::vault::{rel_to_string, Saved};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,8 +14,8 @@ impl ShaleApp {
     /// the buffer dirty and is shown once. After a `.bib` the bibliography is read again (its modified time moved, JOB-039). **The caller holds the tree
     /// lock** (SYNC-013): the save writes the file and, the first time, a snapshot of the original is made under it (`history_keep_original`); the lock is
     /// not re-entrant, so it is not taken here. `flush_all` and the autosave hold it; Save as UTF-8 takes it if it is free.
-    pub fn save_text(&mut self, rel: &Path) {
-        self.keep_original_of(rel);
+    pub fn save_text(&mut self, tree: &TreeGuard, rel: &Path) {
+        self.keep_original_of(tree, rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut())) else { return };
         if !doc.dirty {
             return;
@@ -37,7 +38,7 @@ impl ShaleApp {
         };
         // a file that Save as UTF-8 or Convert to UTF-8 changes: what is on disk goes to the trash first, as a note's does (DATA-008)
         let keep = doc.was.map(|set| format!("original, {}", set.name()));
-        let msg = match v.save_bytes_keeping(rel, &rendered.bytes, doc.base, keep.as_deref()) {
+        let msg = match v.save_bytes_keeping(tree, rel, &rendered.bytes, doc.base, keep.as_deref()) {
             Ok((Saved::Written(stamp), in_trash)) => {
                 kept = in_trash;
                 doc.settle(&rendered, stamp);
@@ -77,11 +78,11 @@ impl ShaleApp {
     /// The first write of a text file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034). It goes into
     /// the history; when the history cannot hold it (busy, an error, or it leaves the file out, #1403) the bytes go to the trash instead, and when that
     /// fails too the person is told and the save goes on: what was typed is never held back. Settled once, so that it does not come back at every autosave.
-    fn keep_original_of(&mut self, rel: &Path) {
+    fn keep_original_of(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
         if !self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty && !d.original_kept) {
             return;
         }
-        if let Err(why) = self.keep_original(rel, true) {
+        if let Err(why) = self.keep_original(tree, rel, true) {
             self.toast(format!("{why}; it is saved all the same"));
         }
         if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
@@ -93,9 +94,9 @@ impl ShaleApp {
     /// the vault's trash (and the person is told). `trash_when_failed`: the trash also takes it when the history was busy or failed (the first save); without it
     /// that is an error (a restore, which replaces nothing when it cannot keep the file). `Err` says in words why it is kept nowhere, with no full stop; a file
     /// that is not on disk has nothing to keep.
-    pub(crate) fn keep_original(&mut self, rel: &Path, trash_when_failed: bool) -> Result<(), String> {
+    pub(crate) fn keep_original(&mut self, tree: &TreeGuard, rel: &Path, trash_when_failed: bool) -> Result<(), String> {
         let name = rel_to_string(rel);
-        let why = match self.history_keep_original(rel) {
+        let why = match self.history_keep_original(tree, rel) {
             Original::Kept => return Ok(()),
             Original::Failed if !trash_when_failed => return Err(format!("“{name}” could not be kept in the history as it is now")),
             Original::Failed => "The history could not keep",
@@ -107,7 +108,7 @@ impl ShaleApp {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(format!("“{name}” as it was could not be kept in the history or in the trash ({e})")),
         };
-        match v.trash_bytes(rel, "original", &bytes) {
+        match v.trash_bytes(tree, rel, "original", &bytes) {
             Ok(kept) => {
                 self.toast(format!("{why} “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)));
                 Ok(())
@@ -117,10 +118,10 @@ impl ShaleApp {
     }
 
     /// Autosave: the text files whose edit has rested for `wait`, or whose first edit that is not saved is `limit` ago, are saved.
-    pub(crate) fn autosave_texts(&mut self, now: Instant, wait: Duration, limit: Duration) {
+    pub(crate) fn autosave_texts(&mut self, tree: &TreeGuard, now: Instant, wait: Duration, limit: Duration) {
         let due: Vec<PathBuf> = self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty && now >= d.retry.due(d.last_edit, wait, limit))).map(|(r, _)| r.clone()).collect();
         for rel in due {
-            self.save_text(&rel);
+            self.save_text(tree, &rel);
         }
     }
 

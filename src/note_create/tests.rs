@@ -19,10 +19,10 @@ fn names(dir: &TestDir, sub: &str) -> Vec<String> {
 #[test]
 fn pal_024_create_writes_an_empty_note_and_returns_its_path() {
     let dir = vault("empty");
-    let rel = create(&dir, Path::new("Notes"), Some("Plan")).unwrap();
+    let rel = create(crate::git::TreeGuard::shared_test(), &dir, Path::new("Notes"), Some("Plan")).unwrap();
     assert_eq!(rel, Path::new("Notes").join("Plan.md"));
     assert_eq!(std::fs::read_to_string(dir.join(&rel)).unwrap(), "", "an empty note");
-    let root = create(&dir, Path::new(""), Some("Top")).unwrap();
+    let root = create(crate::git::TreeGuard::shared_test(), &dir, Path::new(""), Some("Top")).unwrap();
     assert_eq!(root, PathBuf::from("Top.md"), "the root is the empty path");
 }
 
@@ -31,12 +31,12 @@ fn pal_024_create_writes_an_empty_note_and_returns_its_path() {
 fn pal_024_a_missing_folder_is_created_and_one_outside_the_vault_is_refused() {
     let dir = vault("folders");
     let deep = Path::new("A").join("B");
-    let rel = create(&dir, &deep, None).unwrap();
+    let rel = create(crate::git::TreeGuard::shared_test(), &dir, &deep, None).unwrap();
     assert_eq!(rel, deep.join("Untitled.md"));
     assert!(dir.join(&deep).is_dir(), "the folder was made");
     for outside in [PathBuf::from(".."), Path::new("..").join("x"), dir.join("abs")] {
         let before = names(&dir, "");
-        assert!(create(&dir, &outside, Some("Nope")).is_err(), "{} is refused", outside.display());
+        assert!(create(crate::git::TreeGuard::shared_test(), &dir, &outside, Some("Nope")).is_err(), "{} is refused", outside.display());
         assert_eq!(names(&dir, ""), before, "and no file is left");
     }
 }
@@ -45,7 +45,7 @@ fn pal_024_a_missing_folder_is_created_and_one_outside_the_vault_is_refused() {
 #[test]
 fn pal_021_an_empty_name_is_untitled_and_a_taken_name_is_numbered() {
     let dir = vault("numbering");
-    let at = |name: Option<&str>| create(&dir, Path::new(""), name).unwrap();
+    let at = |name: Option<&str>| create(crate::git::TreeGuard::shared_test(), &dir, Path::new(""), name).unwrap();
     assert_eq!(at(None), PathBuf::from("Untitled.md"));
     assert_eq!(at(Some("")), PathBuf::from("Untitled 1.md"));
     assert_eq!(at(Some("  ")), PathBuf::from("Untitled 2.md"));
@@ -58,7 +58,7 @@ fn pal_021_an_empty_name_is_untitled_and_a_taken_name_is_numbered() {
 #[test]
 fn pal_021_the_name_is_sanitised_as_vault_010() {
     let dir = vault("sanitise");
-    let at = |name: &str| create(&dir, Path::new("Notes"), Some(name)).unwrap();
+    let at = |name: &str| create(crate::git::TreeGuard::shared_test(), &dir, Path::new("Notes"), Some(name)).unwrap();
     assert_eq!(at("a:b*c"), Path::new("Notes").join("a-b-c.md"));
     assert_eq!(at("  ..dots.. "), Path::new("Notes").join("dots.md"));
     assert_eq!(at("one/two"), Path::new("Notes").join("one-two.md"), "a slash is not a path");
@@ -73,14 +73,14 @@ fn pal_026_a_hook_runs_after_the_write_and_before_the_caller_gets_the_path() {
     type Call = (PathBuf, PathBuf, PathBuf, String);
     let seen: Arc<Mutex<Vec<Call>>> = Arc::default();
     let (mine, log) = (dir.to_path_buf(), seen.clone());
-    on_created(move |root, folder, file| {
+    on_created(move |_, root, folder, file| {
         if !file.starts_with(&mine) {
             return Ok(());
         }
         log.lock().unwrap().push((root.to_path_buf(), folder.to_path_buf(), file.to_path_buf(), std::fs::read_to_string(file)?));
         std::fs::write(file, "from the hook\n")
     });
-    let rel = create(&dir, Path::new("Box"), Some("Hooked")).unwrap();
+    let rel = create(crate::git::TreeGuard::shared_test(), &dir, Path::new("Box"), Some("Hooked")).unwrap();
     let calls = seen.lock().unwrap().clone();
     assert_eq!(calls, [(dir.to_path_buf(), dir.join("Box"), dir.join(&rel), String::new())], "the hook got the vault, the folder and the written (empty) file");
     assert_eq!(std::fs::read_to_string(dir.join(&rel)).unwrap(), "from the hook\n", "its change is there when the caller gets the path");
@@ -92,14 +92,14 @@ fn pal_026_a_note_made_with_text_is_handed_to_the_hooks_and_a_drawing_is_not() {
     let dir = vault("hook-text");
     let seen: Arc<Mutex<Vec<(PathBuf, String)>>> = Arc::default();
     let (mine, log) = (dir.to_path_buf(), seen.clone());
-    on_created(move |root, folder, file| {
+    on_created(move |_, root, folder, file| {
         if root == mine {
             log.lock().unwrap().push((folder.to_path_buf(), std::fs::read_to_string(file)?));
         }
         Ok(())
     });
-    let rel = create_path(&dir, Path::new("Box"), "Sub/Templated", Some("text\n")).unwrap();
-    create_path(&dir, Path::new("Box"), "Pic.excalidraw", Some("{}")).unwrap();
+    let rel = create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Box"), "Sub/Templated", Some("text\n")).unwrap();
+    create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Box"), "Pic.excalidraw", Some("{}")).unwrap();
     let calls = seen.lock().unwrap().clone();
     assert_eq!(calls.len(), 1, "the note with text is handed to the hooks, the drawing is not");
     assert_eq!(calls[0].1, "text\n", "with the text it was made with");
@@ -113,16 +113,16 @@ fn pal_026_a_failing_hook_does_not_stop_the_creation() {
     let (mine, later) = (dir.to_path_buf(), Arc::new(AtomicBool::new(false)));
     on_created({
         let mine = mine.clone();
-        move |_, _, file| if file.starts_with(&mine) { Err(io::Error::other("a hook that fails")) } else { Ok(()) }
+        move |_, _, _, file| if file.starts_with(&mine) { Err(io::Error::other("a hook that fails")) } else { Ok(()) }
     });
     let flag = later.clone();
-    on_created(move |_, _, file| {
+    on_created(move |_, _, _, file| {
         if file.starts_with(&mine) {
             flag.store(true, Ordering::SeqCst);
         }
         Ok(())
     });
-    let rel = create(&dir, Path::new(""), Some("Still made")).unwrap();
+    let rel = create(crate::git::TreeGuard::shared_test(), &dir, Path::new(""), Some("Still made")).unwrap();
     assert!(dir.join(&rel).is_file(), "the note is there");
     assert!(later.load(Ordering::SeqCst), "and the hook after the failing one ran");
 }

@@ -242,7 +242,7 @@ fn ppl_018_a_changed_list_of_nodes_never_leaves_a_colour_on_the_wrong_node() {
     assert!(cached(&f).iter().any(Option::is_some));
     // the person's note goes: the link stays and the node is a missing note in the list of the same length; nothing else changed the colours
     let len = f.g.nodes.len();
-    f.vault.trash(Path::new("Anna.md")).unwrap();
+    f.vault.trash(crate::git::TreeGuard::shared_test(), Path::new("Anna.md")).unwrap();
     f.frame(vec![]);
     f.frame(vec![]);
     assert_eq!(f.g.nodes.len(), len, "the same number of nodes");

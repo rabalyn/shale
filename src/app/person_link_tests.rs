@@ -484,3 +484,19 @@ fn ppl_026_only_own_books_are_offered() {
     assert_eq!(ask.entries, [note_here(), Entry::Person(PathBuf::from("Mine")), Entry::Another]);
     assert_eq!(ask.options[1], "New person in Mine (no date prefix)");
 }
+
+// spec: SYNC-161
+#[test]
+fn sync_161_a_person_is_not_made_while_the_files_are_busy_and_the_link_stays() {
+    let mut w = W::new("busy", &[("Meeting.md", MEETING)]);
+    let ask = w.ask("Jane Roe");
+    let at = W::position(&ask, &person());
+    let lock = w.app.sync.tree.try_hold().expect("the files are free");
+    w.choose(&ask, at, None);
+    assert!(!w.exists("Adressbuch/Jane Roe.md"), "nothing was made");
+    assert_eq!(w.read("Meeting.md"), MEETING);
+    drop(lock);
+    w.choose(&ask, at, None);
+    assert!(w.exists("Adressbuch/Jane Roe.md"));
+    assert!(!w.exists("Adressbuch/Jane Roe 2.md"), "made once");
+}

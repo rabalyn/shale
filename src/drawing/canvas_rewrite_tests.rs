@@ -217,7 +217,7 @@ fn read(d: &test_dir::TestDir, rel: &str) -> String {
 #[test]
 fn edit_190_renaming_a_note_rewrites_the_file_node_and_every_link_form_in_the_text_node() {
     let (mut v, d) = vault("rename", "Overview.canvas");
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     assert_eq!(done.changed, [PathBuf::from("Overview.canvas")]);
     let expect = CANVAS.replace("\"file\":\"Notes/Plan.md\"", "\"file\":\"Notes/Scheme.md\"").replace("[[Plan]] [[Plan#Goals|the goals]] [[Plan#^abc]] [[Plan.md]]", "[[Scheme]] [[Scheme#Goals|the goals]] [[Scheme#^abc]] [[Scheme.md]]");
     assert_eq!(read(&d, "Overview.canvas"), expect, "the file node, the plain, heading, alias, block and .md links; the other file card, the other link, the escapes and the layout stay");
@@ -230,7 +230,7 @@ fn edit_190_renaming_a_note_rewrites_the_file_node_and_every_link_form_in_the_te
 #[test]
 fn edit_190_a_canvas_in_a_subfolder_follows_the_rename_with_paths_from_the_vault_root() {
     let (mut v, d) = vault("subfolder", "Notes/Maps/Overview.canvas");
-    v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     let after = read(&d, "Notes/Maps/Overview.canvas");
     assert!(after.contains("\"file\":\"Notes/Scheme.md\""), "a file node holds the path from the vault root: {after}");
     assert!(after.contains("[[Scheme]] [[Scheme#Goals|the goals]]"), "{after}");
@@ -241,7 +241,7 @@ fn edit_190_a_canvas_in_a_subfolder_follows_the_rename_with_paths_from_the_vault
 #[test]
 fn edit_190_moving_a_note_to_another_folder_rewrites_the_canvas_and_a_name_that_still_finds_it_stays() {
     let (mut v, d) = vault("move", "Overview.canvas");
-    let (to, done) = v.move_into(Path::new(OLD), Path::new("Archive")).unwrap();
+    let (to, done) = v.move_into(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Archive")).unwrap();
     assert_eq!(to, Path::new("Archive").join("Plan.md"));
     assert_eq!(done.changed, [PathBuf::from("Overview.canvas")]);
     let after = read(&d, "Overview.canvas");
@@ -254,7 +254,7 @@ fn edit_190_moving_a_note_to_another_folder_rewrites_the_canvas_and_a_name_that_
 #[test]
 fn edit_190_with_update_links_off_the_canvas_is_not_written() {
     let (mut v, d) = vault("off", "Overview.canvas");
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), false).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), false).unwrap();
     assert!(done.changed.is_empty(), "{done:?}");
     assert_eq!(read(&d, "Overview.canvas"), CANVAS);
 }
@@ -268,7 +268,7 @@ fn edit_190_a_canvas_changed_by_another_program_meanwhile_is_left_alone_and_repo
     let abs = d.join("Overview.canvas");
     std::fs::write(&abs, &changed).unwrap();
     std::fs::File::options().write(true).open(&abs).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     assert!(done.changed.is_empty(), "{done:?}");
     assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
     assert_eq!(v.failed_rewrites[0].0, Path::new("Overview.canvas"));
@@ -294,7 +294,7 @@ fn edit_190_a_canvas_that_another_program_saved_between_the_read_and_the_replace
     let abs = d.join("Overview.canvas");
     // the break: in `Vault::rewrite_checked` replace the `replace_file_bytes(...)` call by `fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?` (the unchecked write): their text is overwritten
     let armed = their_moments(&abs, &[saves(&saved_canvas(1))], false, 0);
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     drop(armed);
     assert_eq!(done.changed, [PathBuf::from("Overview.canvas")]);
     assert!(v.failed_rewrites.is_empty(), "{:?}", v.failed_rewrites);
@@ -314,7 +314,7 @@ fn edit_190_a_canvas_that_is_saved_at_every_try_is_reported_like_a_note_and_thei
     let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&saved_canvas(i))).collect();
     // the break: in `Vault::rewrite_checked` read `for _ in 0..1` instead of `for _ in 0..NOTE_TRIES` (one run, then the error: the text is the first, not the last), or end it with `Ok(())`
     let armed = their_moments(&d.join("Overview.canvas"), &theirs, false, 0);
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     drop(armed);
     assert!(done.changed.is_empty(), "{done:?}");
     assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
@@ -333,7 +333,7 @@ fn edit_190_a_canvas_that_another_program_deletes_between_the_read_and_the_repla
     }
     // the break: in `Vault::rewrite_checked` call `fsutil::replace_if_unchanged_in(&self.root, &abs, Some(&bytes), …)` (which writes a deleted file anew) instead of the checked replace of an existing file
     let armed = their_moments(&d.join("Overview.canvas"), &[None], false, 0);
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     drop(armed);
     assert!(done.changed.is_empty(), "{done:?}");
     assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
@@ -353,7 +353,7 @@ fn draw_017_a_drawing_that_another_program_saved_between_the_read_and_the_replac
     crate::fsutil::write_atomic(&d.join("Sketch.excalidraw"), scene("").as_bytes()).unwrap();
     v.rescan();
     let armed = their_moments(&d.join("Sketch.excalidraw"), &[saves(&scene(" and theirs"))], false, 0);
-    let done = v.rename(Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new(OLD), Path::new("Notes/Scheme.md"), true).unwrap();
     drop(armed);
     assert!(done.changed.contains(&PathBuf::from("Sketch.excalidraw")), "{done:?} {:?}", v.failed_rewrites);
     // the break: in `Vault::rewrite_checked` replace the checked replace by the unchecked write: "and theirs" is gone

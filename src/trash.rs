@@ -4,6 +4,7 @@
 //! [`crate::vault::Vault::restore`]); the Trash view is in `app/trash_ui.rs`.
 
 use crate::fsutil;
+use crate::git::TreeGuard;
 use crate::git::TreeLock;
 use crate::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::vault::rel_to_string;
@@ -96,7 +97,7 @@ fn stored_state(root: &Path, path: &Path) -> io::Result<(Option<Vec<u8>>, Vec<Fo
 /// exactly the entries of that read (`None`: nothing to change; none left: the manifest is removed) and the file is replaced only if it still holds the bytes that
 /// were read (`vault::write_file_bytes`; the removal only if it still holds them too). When another program saved it meanwhile its version stays and the change is
 /// made on it (so `change` may run more than once), at most `NOTE_TRIES` times in all; then the answer is an error and nothing was written.
-fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<FolderEntry>) -> Option<Vec<FolderEntry>>) -> io::Result<()> {
+fn change_manifest(tree: &TreeGuard, root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<FolderEntry>) -> Option<Vec<FolderEntry>>) -> io::Result<()> {
     let rel = day_rel.join(MANIFEST);
     let path = root.join(&rel);
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -117,7 +118,7 @@ fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<Folde
             }
         }
         let text = serde_json::to_string_pretty(&Manifest { folders }).map_err(io::Error::other)?;
-        if crate::vault::write_file_bytes(root, &rel, read.as_deref(), text.as_bytes())? == crate::vault::BytesWrite::Written {
+        if crate::vault::write_file_bytes(tree, root, &rel, read.as_deref(), text.as_bytes())? == crate::vault::BytesWrite::Written {
             return Ok(());
         }
     }
@@ -128,13 +129,13 @@ fn change_manifest(root: &Path, day_rel: &Path, mut change: impl FnMut(Vec<Folde
 /// `trashed` its path in that day and `orig` its path in the vault. Best effort: when the manifest cannot be written
 /// the folder is listed by its files, as before. The manifest is text: a folder whose path is not valid UTF-8 gets no entry, because the text with U+FFFD is the
 /// path of another folder, whose own entry it would replace (SYNC-148).
-pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
+pub fn note_folder(tree: &TreeGuard, root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
     if trashed.to_str().is_none() || orig.to_str().is_none() {
         return;
     }
     let trashed = rel_to_string(trashed);
     let entry = FolderEntry { trashed: trashed.clone(), orig: rel_to_string(orig) };
-    let done = change_manifest(root, day_rel, |mut entries| {
+    let done = change_manifest(tree, root, day_rel, |mut entries| {
         entries.retain(|e| e.trashed != trashed);
         entries.push(entry.clone());
         Some(entries)
@@ -146,9 +147,9 @@ pub fn note_folder(root: &Path, day_rel: &Path, trashed: &Path, orig: &Path) {
 
 /// Something left the date folder `day_rel` (a restore): drop the manifest entries of folders that are gone, remove
 /// the manifest when none is left, and the date folder when nothing else is in it (VAULT-059, VAULT-057).
-pub fn tidy_day(root: &Path, day_rel: &Path) {
+pub fn tidy_day(tree: &TreeGuard, root: &Path, day_rel: &Path) {
     let day_dir = root.join(day_rel);
-    let done = change_manifest(root, day_rel, |stored| {
+    let done = change_manifest(tree, root, day_rel, |stored| {
         let keep: Vec<FolderEntry> = stored.iter().filter(|e| plain_rel(&e.trashed).is_some_and(|t| fs::symlink_metadata(day_dir.join(t)).is_ok_and(|m| m.is_dir()))).cloned().collect();
         (keep.len() != stored.len()).then_some(keep)
     });
@@ -470,12 +471,12 @@ mod tests {
         let mut v = Vault::open(&d).unwrap();
         let plan = Path::new("Notes").join("Plan.md");
         assert_eq!(v.backlinks(&plan).len(), 1);
-        v.trash(&plan).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), &plan).unwrap();
         assert!(v.resolve("Plan", Some(Path::new("Index.md"))).is_none(), "while it is in the trash the link finds nothing");
         let items = list(&d);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].orig, plan);
-        assert_eq!(v.restore(&items[0].rel).unwrap(), plan);
+        assert_eq!(v.restore(crate::git::TreeGuard::shared_test(), &items[0].rel).unwrap(), plan);
         assert_eq!(fs::read_to_string(d.join(&plan)).unwrap(), "# Plan\n");
         assert_eq!(v.resolve("Plan", Some(Path::new("Index.md"))), Some(plan.clone()), "the link finds it again");
         assert_eq!(v.backlinks(&plan).len(), 1);
@@ -490,11 +491,11 @@ mod tests {
         put(&d, "a/Note.md", "the old one\n");
         let mut v = Vault::open(&d).unwrap();
         let note = Path::new("a").join("Note.md");
-        v.trash(&note).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), &note).unwrap();
         put(&d, "a/Note.md", "the new one\n");
         v.rescan();
         let item = list(&d).remove(0);
-        let e = v.restore(&item.rel).unwrap_err();
+        let e = v.restore(crate::git::TreeGuard::shared_test(), &item.rel).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
         assert!(e.to_string().contains("already there"), "{e}");
         assert_eq!(fs::read_to_string(d.join(&note)).unwrap(), "the new one\n", "the file in the way is untouched");
@@ -576,10 +577,10 @@ mod tests {
         put(&d, "proj/a.md", "aa\n");
         put(&d, "proj/deep/b.md", "bbb\n");
         let mut v = Vault::open(&d).unwrap();
-        v.trash(Path::new("proj")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("proj")).unwrap();
         put(&d, "proj/c.md", "c\n");
         v.rescan();
-        v.trash(Path::new("proj")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("proj")).unwrap();
         let items = list(&d);
         assert_eq!(items.len(), 2, "one item per folder, not one per file: {items:?}");
         for item in &items {
@@ -594,9 +595,9 @@ mod tests {
         let origs: Vec<PathBuf> = w1.children.iter().map(|c| c.orig.clone()).collect();
         assert_eq!(origs, [Path::new("proj").join("a.md"), Path::new("proj").join("deep").join("b.md")], "the files of a folder name the place they restore to");
         // the folder of the second one is put back first; the first then finds its name taken and stays
-        assert_eq!(v.restore_to(&second.rel, &second.orig).unwrap(), Path::new("proj"));
+        assert_eq!(v.restore_to(crate::git::TreeGuard::shared_test(), &second.rel, &second.orig).unwrap(), Path::new("proj"));
         assert_eq!(fs::read_to_string(d.join("proj").join("c.md")).unwrap(), "c\n");
-        let e = v.restore_to(&first.rel, &first.orig).unwrap_err();
+        let e = v.restore_to(crate::git::TreeGuard::shared_test(), &first.rel, &first.orig).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
         assert_eq!(list(&d).len(), 1, "it stays in the trash");
     }
@@ -608,19 +609,19 @@ mod tests {
         put(&d, "proj/a.md", "a\n");
         put(&d, "other/b.md", "b\n");
         let mut v = Vault::open(&d).unwrap();
-        v.trash(Path::new("proj")).unwrap();
-        v.trash(Path::new("other")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("proj")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("other")).unwrap();
         let day = day_dir(&d);
         let manifest = || fs::read_to_string(day.join(MANIFEST)).unwrap();
         assert!(manifest().contains("proj") && manifest().contains("other"), "{}", manifest());
         let items = list(&d);
         let proj = items.iter().find(|i| i.orig == Path::new("proj")).unwrap();
-        v.restore_to(&proj.rel, &proj.orig).unwrap();
+        v.restore_to(crate::git::TreeGuard::shared_test(), &proj.rel, &proj.orig).unwrap();
         assert!(!manifest().contains("proj") && manifest().contains("other"), "the folder that is back is forgotten: {}", manifest());
         // a file out of a folder that is whole: the folder stays while something is in it, and is forgotten when it is empty
         let other = list(&d).remove(0);
         let child = other.whole.as_ref().unwrap().children[0].clone();
-        assert_eq!(v.restore_to(&child.rel, &child.orig).unwrap(), Path::new("other").join("b.md"));
+        assert_eq!(v.restore_to(crate::git::TreeGuard::shared_test(), &child.rel, &child.orig).unwrap(), Path::new("other").join("b.md"));
         assert!(!day.exists(), "the folder, the manifest and the day are gone with the last file");
         assert!(list(&d).is_empty());
     }
@@ -794,7 +795,7 @@ mod tests {
             fs::write(&file, manifest_text(&[entry("a")])).unwrap();
             // the break: in `change_manifest` replace the `write_file_bytes(...)` call by `fsutil::write_atomic_in(root, &path, text.as_bytes())?` (the unchecked write): their entry is gone
             let armed = their_moments(&file, &[saves(&manifest_text(&[entry("a"), entry("t")]))], plain, 0);
-            note_folder(&d, &day_rel, Path::new("b"), Path::new("from/b"));
+            note_folder(crate::git::TreeGuard::shared_test(), &d, &day_rel, Path::new("b"), Path::new("from/b"));
             drop(armed);
             assert_eq!(manifest_of(&file), ["a", "t", "b"], "plain {plain}");
             assert!(hidden_in(&day).is_empty());
@@ -810,7 +811,7 @@ mod tests {
         fs::create_dir_all(&day).unwrap();
         fs::write(day.join(MANIFEST), "{ not json").unwrap();
         // the break: in `stored_state` answer the unparsable manifest with `Ok((None, Vec::new()))` and no `fsutil::keep_beside` call: it is replaced and its text is gone
-        note_folder(&d, &day_rel, Path::new("b"), Path::new("from/b"));
+        note_folder(crate::git::TreeGuard::shared_test(), &d, &day_rel, Path::new("b"), Path::new("from/b"));
         assert_eq!(manifest_of(&day.join(MANIFEST)), ["b"]);
         let kept: Vec<PathBuf> = fs::read_dir(&day).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("{MANIFEST}.broken-"))).collect();
         assert_eq!(kept.len(), 1, "{kept:?}");
@@ -829,7 +830,7 @@ mod tests {
             return;
         }
         // the break: in `fsutil::keep_beside` delete the `ensure_no_links(root, path)?` line: the manifest behind the link is renamed (the write of a new one is refused by `write_file_bytes` anyway), so `names` no longer holds only the manifest
-        assert!(change_manifest(&d, &day_rel, |mut e| {
+        assert!(change_manifest(crate::git::TreeGuard::shared_test(), &d, &day_rel, |mut e| {
             e.push(entry("b"));
             Some(e)
         })
@@ -852,7 +853,7 @@ mod tests {
         let mut runs = 0;
         // another program saves in the moment between the read and the removal (here: while the change is worked out)
         // the break: in `change_manifest` delete the `Ok(now) if now != *read => continue` arm (the manifest of the other program is removed)
-        change_manifest(&d, &day_rel, |_| {
+        change_manifest(crate::git::TreeGuard::shared_test(), &d, &day_rel, |_| {
             runs += 1;
             if runs == 1 {
                 fs::write(&file, &theirs).unwrap();
@@ -865,7 +866,7 @@ mod tests {
         assert_eq!(runs, 2, "the change is made again on their version");
         assert_eq!(fs::read_to_string(&file).unwrap(), theirs, "their manifest stays");
         // unchanged: removed
-        change_manifest(&d, &day_rel, |_| Some(Vec::new())).unwrap();
+        change_manifest(crate::git::TreeGuard::shared_test(), &d, &day_rel, |_| Some(Vec::new())).unwrap();
         assert!(!file.exists());
     }
 }

@@ -83,11 +83,11 @@ pub fn copy_into(root: &std::path::Path, libraries: &[Library], targets: &[Strin
                     out.done.push((target.clone(), rel.clone()));
                     continue;
                 }
-                let Some(_tree) = tree.hold_in_steps(&cancel.flag()) else {
+                let Some(held) = tree.hold_in_steps(&cancel.flag()) else {
                     out.stopped = true;
                     break;
                 };
-                match import_file(root, &abs, date) {
+                match import_file(&held, root, &abs, date) {
                     Ok(rel) => {
                         copies.insert(abs, rel.clone());
                         out.done.push((target.clone(), rel));

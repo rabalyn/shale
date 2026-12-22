@@ -34,7 +34,7 @@ const EDITED: &str = "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\n![[z_media/2
 
 fn run_once(d: &Path, sc: Scenario) -> Result<migrate::Report, String> {
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(sc.cross_mount));
-    let r = if sc.edit_home { go_while_editing(d, "Home.md", EDITED, &inputs()) } else { migrate::run(d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}) };
+    let r = if sc.edit_home { go_while_editing(d, "Home.md", EDITED, &inputs()) } else { migrate::run(crate::git::TreeGuard::shared_test(), d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}) };
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(false));
     r
 }

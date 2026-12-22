@@ -7,7 +7,7 @@
 //! `<vault>/.git` removed. Any failure before the last step removes the copy and leaves the vault
 //! as it was. It runs git, so it belongs in a background job (JOB-001).
 
-use crate::git::history::{local_git_dir, WORKTREE_FILE};
+use crate::git::history::{local_git_dir_held, WORKTREE_FILE};
 use crate::git::{ensure_idle, Git, TreeLock};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -99,12 +99,12 @@ pub fn move_out(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, w
     if let Some(why) = refusal(git, vault) {
         return Err(why);
     }
-    let _tree = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
+    let held = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
     // the lock was taken: look again, something may have started before it
     if let Some(why) = refusal(git, vault) {
         return Err(why);
     }
-    let target = local_git_dir(vault, history_root)?;
+    let target = local_git_dir_held(&held, vault, history_root)?;
     if target.exists() {
         return Err(format!("This vault already has a history on this computer ({}), so nothing was moved", target.display()));
     }

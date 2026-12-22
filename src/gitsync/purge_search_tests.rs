@@ -305,7 +305,7 @@ fn chat_578_the_scrub_of_the_working_tree_names_a_utf16_note_with_the_id_and_lea
         bytes.extend(text.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
         fs::write(d.join(rel), &bytes).unwrap();
         let mut remains = vec![];
-        scrub_tree_report(&d, &[Redaction { note: rel.into(), event_id: EVENT.into(), ..Default::default() }], &mut remains, &mut vec![], &Default::default()).unwrap();
+        scrub_tree_report(crate::git::TreeGuard::shared_test(), &d, &[Redaction { note: rel.into(), event_id: EVENT.into(), ..Default::default() }], &mut remains, &mut vec![], &Default::default()).unwrap();
         assert_eq!(remains, vec![remain(rel, 1, Reason::Undecodable)]);
         assert_eq!(fs::read(d.join(rel)).unwrap(), bytes, "byte for byte");
     }
@@ -629,7 +629,7 @@ fn chat_571_a_sync_that_takes_a_rewrite_in_with_remains_writes_the_report_and_th
     d.env.sync(&d.a);
     d.env.sync(&d.b);
     let red = red(&name);
-    scrub_tree(&d.a, std::slice::from_ref(&red)).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &d.a, std::slice::from_ref(&red)).unwrap();
     d.env.sync(&d.a);
     let repo = crate::git::history::Repo { git: d.env.git.clone(), vault: d.a.clone(), git_dir: None };
     let go = |consent: &Consent| run(&repo, &d.env.opts("a"), &TreeLock::default(), std::slice::from_ref(&red), consent).unwrap();

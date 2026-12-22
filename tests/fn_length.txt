@@ -15,9 +15,9 @@ src/app.rs | build_with | 243
 src/app.rs | run_frame | 120
 src/app.rs | shortcuts | 143
 src/app/drops.rs | handle_drops | 176
-src/app/drops.rs | import_action | 122
+src/app/drops.rs | import_action | 120
 src/app/ignore_ui.rs | ignore_settings_ui | 148
-src/app/sync.rs | sync_settings_ui | 156
+src/app/sync.rs | sync_settings_ui | 143
 src/bases/eval.rs | method | 154
 src/bases/expr.rs | tokenize | 112
 src/bench/compare.rs | compare | 137

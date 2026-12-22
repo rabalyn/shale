@@ -9,8 +9,8 @@
 //! git, so it belongs in a background job (JOB-001).
 
 use super::moveout::{copy_dir, fingerprint, lock_file_in};
-use crate::git::history::{local_git_dir, vault_id, WORKTREE_FILE};
-use crate::git::{Git, TreeLock};
+use crate::git::history::{local_git_dir, local_git_dir_held, vault_id, WORKTREE_FILE};
+use crate::git::{Git, TreeGuard, TreeLock};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,12 +18,21 @@ use std::time::Duration;
 /// The git directory of the vault's local-only history, if there is one (it has a `HEAD`) and the
 /// vault has no `.git` yet. Writes nothing into the vault.
 pub fn local_history_of(vault: &Path, history_root: &Path) -> Option<PathBuf> {
+    local_history_with(vault, || local_git_dir(vault, history_root))
+}
+
+/// [`local_history_of`] for a caller that holds the vault's lock.
+fn local_history_held(tree: &TreeGuard, vault: &Path, history_root: &Path) -> Option<PathBuf> {
+    local_history_with(vault, || local_git_dir_held(tree, vault, history_root))
+}
+
+fn local_history_with(vault: &Path, locate: impl FnOnce() -> Result<PathBuf, String>) -> Option<PathBuf> {
     if crate::git::is_repo(vault) {
         return None;
     }
     // a vault without an ID has no history; looking must not give it one
     vault_id(vault)?;
-    let dir = local_git_dir(vault, history_root).ok()?;
+    let dir = locate().ok()?;
     dir.join("HEAD").is_file().then_some(dir)
 }
 
@@ -42,9 +51,9 @@ pub fn move_in(git: &Git, vault: &Path, history_root: &Path, tree: &TreeLock, wa
     if local_history_of(vault, history_root).is_none() {
         return Ok(None);
     }
-    let _tree = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
+    let held = tree.hold_for(wait).ok_or("A sync or a snapshot is still running; try again in a moment")?;
     // the lock was taken: look again, something may have changed before it
-    let Some(source) = local_history_of(vault, history_root) else { return Ok(None) };
+    let Some(source) = local_history_held(&held, vault, history_root) else { return Ok(None) };
     if let Some(l) = lock_file_in(&source) {
         return Err(format!("Another program is working in the history ({} exists); try again when it is done.", l.display()));
     }

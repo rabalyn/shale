@@ -73,7 +73,7 @@ impl W {
         doc.text = new.clone().into();
         doc.dirty = true;
         self.app.vault.as_mut().unwrap().set_note_text(rel, &new);
-        self.app.save_note(rel);
+        self.app.save_note(crate::git::TreeGuard::shared_test(), rel);
         self.hl.settle(&mut self.app);
         self.hl.frames(&mut self.app, 2);
         self.hl.settle(&mut self.app);
@@ -83,7 +83,7 @@ impl W {
     pub(super) fn quiet_edit(&mut self, rel: &str, f: impl Fn(&str) -> String) {
         let rel = Path::new(rel);
         self.dirty_edit(rel, f);
-        self.app.save_note(rel);
+        self.app.save_note(crate::git::TreeGuard::shared_test(), rel);
     }
 
     /// The buffer of `rel` changed by `f`, not saved.
@@ -176,7 +176,7 @@ fn ppl_044_a_save_without_edits_or_with_only_a_stamp_changed_alters_no_note() {
     }
     assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (0, 0), "no note was even read");
     // a save of a note that is not dirty does nothing at all
-    w.app.save_note(Path::new("Adressbuch/Anna.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Adressbuch/Anna.md"));
     w.hl.settle(&mut w.app);
     assert_eq!(w.app.history.groups.totals.read, 0);
 }

@@ -89,7 +89,7 @@ fn the_local_file_history_loses_the_text_from_every_commit_and_every_object_and_
     let log_before = repo.run_for_test(&["log", "--format=%H %an %ae %at %cn %ce %s"]);
     assert!(repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
     // what is deleted on disk is deleted in the history too
-    scrub_tree(&vault, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, &[red()]).unwrap();
     assert!(!read(&vault, NOTE).contains("hunter2"));
     let Outcome::Purged { commits, pushed, .. } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
     assert_eq!((commits, pushed), (2, false), "the two versions with the text; the first one is untouched");
@@ -148,7 +148,7 @@ pub(super) fn devices(tag: &str) -> Devices {
     env.sync(&a);
     env.sync(&b);
     assert!(objects(&env, &b).contains("hunter2"), "b has it, too");
-    scrub_tree(&a, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &a, &[red()]).unwrap();
     env.sync(&a);
     let d = Devices { env, remote, a, b };
     assert!(objects(&d.env, &d.remote).contains("hunter2"));
@@ -370,7 +370,7 @@ fn commits_that_never_left_the_device_are_rewritten_without_asking_even_in_a_syn
     write(&a, NOTE, &secret_note());
     env.git(&a, &["add", "-A"]);
     env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "local only"]);
-    scrub_tree(&a, &[red()]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &a, &[red()]).unwrap();
     let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
     let out = run_ok(&repo, &env, &[red()], &Consent::No);
     let Outcome::Purged { commits, pushed, .. } = out else { panic!("purged: {out:?}") };
@@ -439,7 +439,7 @@ fn the_quote_of_a_deleted_message_in_another_note_is_gone_from_the_note_and_from
     write(&vault, OTHER, &reply_note());
     snap(OTHER);
     let red = Redaction { also: vec![OTHER.into()], files: vec![], ..red() };
-    scrub_tree(&vault, std::slice::from_ref(&red)).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, std::slice::from_ref(&red)).unwrap();
     let now = read(&vault, OTHER);
     assert!(!now.contains("hunter2") && now.contains("|message]]") && now.contains("thanks"), "{now}");
     assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false, .. }));
@@ -575,7 +575,7 @@ fn a_redaction_of_paths_outside_the_allowed_folders_changes_nothing_in_the_vault
         answered: 0,
         block_ids: vec![],
     };
-    scrub_tree(&vault, std::slice::from_ref(&hostile)).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, std::slice::from_ref(&hostile)).unwrap();
     assert_eq!(fs::read_to_string(&beside).unwrap(), secret_note());
     assert!(keep.exists());
 }
@@ -593,7 +593,7 @@ fn a_redaction_does_not_follow_a_link_out_of_the_vault() {
     std::os::unix::fs::symlink(&outside, vault.join("z_media").join("2026")).unwrap();
     std::os::unix::fs::symlink(outside.join("a.png"), vault.join("z_media").join("b.png")).unwrap();
     let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["z_media/2026/a.png".into(), "z_media/b.png".into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
-    scrub_tree(&vault, &[r]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, &[r]).unwrap();
     assert!(outside.join("a.png").exists());
 }
 
@@ -633,7 +633,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     fs::write(vault.join("addons/Chat/data/2026/12/Day files/keep.png"), "png").unwrap();
     assert_eq!(addons_of(&vault), "addons");
     let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
-    scrub_tree(&vault, &[r]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, &[r]).unwrap();
     assert!(!vault.join(file).exists() && vault.join("addons/Chat/data/2026/12/Day files/keep.png").exists());
     // another addons folder from the vault's settings
     fs::create_dir_all(vault.join(".shale")).unwrap();
@@ -642,7 +642,7 @@ fn sec_032_chat_444_a_file_below_the_addons_folder_may_be_removed_by_a_redaction
     fs::create_dir_all(vault.join("Quellen/Chat/data")).unwrap();
     fs::write(vault.join("Quellen/Chat/data/b.png"), "png").unwrap();
     let r = Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec!["Quellen/Chat/data/b.png".into(), file.into()], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] };
-    scrub_tree(&vault, &[r]).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, &[r]).unwrap();
     assert!(!vault.join("Quellen/Chat/data/b.png").exists());
 }
 
@@ -1032,7 +1032,7 @@ fn data_026_the_text_of_a_deleted_message_is_taken_out_of_a_note_that_starts_wit
     write(&vault, &other("Untouched"), &untouched);
     let reds: Vec<Redaction> = [NOTE.to_string(), other("Legacy"), other("Bare"), other("Untouched")].into_iter().map(|note| Redaction { note, ..red() }).collect();
     // the break: in `chat::archive::follow::redacted` call `redacted_bare` at once (no `behind_mark`): only the note saved by hand (`Bare`, first line a message head at byte 0) fails, its message is not found behind the mark and its text stays; the current and the legacy note keep their mark and lose their text without `behind_mark` too
-    scrub_tree(&vault, &reds).unwrap();
+    scrub_tree(crate::git::TreeGuard::shared_test(), &vault, &reds).unwrap();
     let bytes = |rel: &str| fs::read(vault.join(rel)).unwrap();
     for rel in [NOTE.to_string(), other("Legacy"), other("Bare")] {
         let b = bytes(&rel);

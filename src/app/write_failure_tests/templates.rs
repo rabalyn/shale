@@ -169,12 +169,12 @@ fn visible(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 /// those of a run without a fault), a failure that is no crash leaves no temporary file, and a second run without the fault completes the set.
 fn every_example_write_fails(kind: Kind) {
     let golden_dir = test_dir::TestDir::new("wf-tpl-golden");
-    crate::templates::examples::write_files(&golden_dir).unwrap();
+    crate::templates::examples::write_files(crate::git::TreeGuard::shared_test(), &golden_dir).unwrap();
     let golden = visible(&golden_dir);
     assert!(golden.len() >= 2, "the examples are several files: {}", golden.len());
     let probe = test_dir::TestDir::new("wf-tpl-seen");
     let armed = fault::arm(Step::OpenTemp, usize::MAX, Fault::Error);
-    crate::templates::examples::write_files(&probe).unwrap();
+    crate::templates::examples::write_files(crate::git::TreeGuard::shared_test(), &probe).unwrap();
     let seen = fault::seen();
     drop(armed);
     assert!(seen.iter().any(|s| matches!(s, Step::Rename | Step::Exchange)), "the hook sees no rename: {seen:?}");
@@ -182,7 +182,7 @@ fn every_example_write_fails(kind: Kind) {
         let dir = test_dir::TestDir::new("wf-tpl-run");
         let label = format!("write_files of the examples: {step:?} #{nth} {kind:?}");
         let armed = fault::arm(step, nth, kind.fault());
-        let first = crate::templates::examples::write_files(&dir);
+        let first = crate::templates::examples::write_files(crate::git::TreeGuard::shared_test(), &dir);
         drop(armed);
         for (p, b) in visible(&dir) {
             let whole = golden.iter().find(|(g, _)| *g == p).map(|(_, gb)| gb == &b);
@@ -192,7 +192,7 @@ fn every_example_write_fails(kind: Kind) {
             let left = leftovers(&dir);
             assert!(left.is_empty(), "{label}: a temporary file is left: {left:?} (the first run said {first:?})");
         }
-        let (written, skipped) = crate::templates::examples::write_files(&dir).unwrap_or_else(|e| panic!("{label}: the second run fails: {e}"));
+        let (written, skipped) = crate::templates::examples::write_files(crate::git::TreeGuard::shared_test(), &dir).unwrap_or_else(|e| panic!("{label}: the second run fails: {e}"));
         assert_eq!(written + skipped, golden.len(), "{label}: the second run does not complete the set");
         let mut after = visible(&dir);
         after.sort();

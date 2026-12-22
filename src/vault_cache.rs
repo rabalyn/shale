@@ -193,10 +193,10 @@ mod tests {
         v.rescan();
         assert_eq!((c.backlinks(&v, a).len(), c.open_tasks(&v, None, v.generation)), (1, 3));
         // a rename that rewrites the links, and a deletion
-        v.rename(a, Path::new("Z.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), a, Path::new("Z.md"), true).unwrap();
         assert_eq!(c.backlinks(&v, Path::new("Z.md")).len(), 1);
         assert_eq!(c.backlinks(&v, a).len(), 0);
-        v.trash(Path::new("C.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("C.md")).unwrap();
         assert_eq!((c.backlinks(&v, Path::new("Z.md")).len(), c.open_tasks(&v, None, v.generation)), (0, 2));
         // another vault with the same generation is not the same state
         let (v2, _dir2) = vault("other", &[("Alpha.md", "# Alpha\n- [ ] x\n- [ ] y\n- [ ] z\n")]);
@@ -224,7 +224,7 @@ mod tests {
         }
         // the real save path, with the times it refreshes
         let base = crate::vault::Stamp::of(&std::fs::read_to_string(dir.join(a)).unwrap());
-        v.save_checked(a, "# Alpha\nsaved\n", base).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), a, "# Alpha\nsaved\n", base).unwrap();
         assert!(Arc::ptr_eq(&b0, &c.backlinks(&v, a)) && Arc::ptr_eq(&u0, &c.unlinked(&v, a)), "a save searches nothing");
         // the tasks follow every key as before
         let t = c.tasks(&v);
@@ -240,7 +240,7 @@ mod tests {
         v.set_note_text(a, "# Alpha\nx\n");
         let (b0, u0) = (c.backlinks(&v, a), c.unlinked(&v, a));
         // typing in another note: the list is made again and is right
-        v.edit_note(Path::new("D.md"), |_| Some("# D\nAlpha is mentioned and [[Alpha]]\n".into())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("D.md"), |_| Some("# D\nAlpha is mentioned and [[Alpha]]\n".into())).unwrap();
         let (b1, u1) = (c.backlinks(&v, a), c.unlinked(&v, a));
         assert!(!Arc::ptr_eq(&b0, &b1) && !Arc::ptr_eq(&u0, &u1));
         assert_eq!((b1.len(), u1.len()), (2, 2));
@@ -248,16 +248,16 @@ mod tests {
         v.set_note_text(a, "# Alpha\nxy\n");
         assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&u1, &c.unlinked(&v, a)));
         // a plain key in another note that adds a mention
-        v.edit_note(Path::new("B.md"), |_| Some("# B\nsee [[Alpha]] and Alpha\n".into())).unwrap();
+        v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("B.md"), |_| Some("# B\nsee [[Alpha]] and Alpha\n".into())).unwrap();
         assert_eq!(c.unlinked(&v, a).len(), 3);
         // a new note, a deleted note, a renamed note
-        v.create_file(Path::new("N.md"), "[[Alpha]]\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "[[Alpha]]\n").unwrap();
         assert_eq!(c.backlinks(&v, a).len(), 3);
-        v.trash(Path::new("N.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("N.md")).unwrap();
         assert_eq!(c.backlinks(&v, a).len(), 2);
-        v.rename(Path::new("D.md"), Path::new("E.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("D.md"), Path::new("E.md"), true).unwrap();
         assert!(c.backlinks(&v, a).iter().any(|(p, _)| p == Path::new("E.md")));
-        v.rename(a, Path::new("Zeta.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), a, Path::new("Zeta.md"), true).unwrap();
         assert_eq!(c.backlinks(&v, Path::new("Zeta.md")).len(), 2);
         assert!(c.backlinks(&v, a).is_empty());
         // a change on disk found by a scan, as the file watcher's rescan does
@@ -350,7 +350,7 @@ mod tests {
         }
         // a save
         let base = crate::vault::Stamp::of(&std::fs::read_to_string(v.abs(open)).unwrap());
-        v.save_checked(open, OPEN, base).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), open, OPEN, base).unwrap();
         let before = counted();
         assert_eq!(c.open_tasks(&v, Some(open), v.generation), 63);
         assert_eq!(counted() - before, 1, "a save reads the open note only");
@@ -396,11 +396,11 @@ mod tests {
         // typing in another note while the first stays open
         v.set_note_text(Path::new("Note 05.md"), "# Note 5\n- [ ] changed\n");
         assert_eq!(check(&v, "another note"), 60);
-        v.rename(Path::new("Note 06.md"), Path::new("Renamed.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Note 06.md"), Path::new("Renamed.md"), true).unwrap();
         assert_eq!(check(&v, "renamed"), 60);
-        v.create_file(Path::new("Fresh.md"), "- [ ] 1\n- [ ] 2\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Fresh.md"), "- [ ] 1\n- [ ] 2\n").unwrap();
         assert_eq!(check(&v, "new"), 62);
-        v.trash(Path::new("Note 07.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("Note 07.md")).unwrap();
         assert_eq!(check(&v, "deleted"), 60);
         std::fs::write(dir.join("Note 08.md"), "no task now\n").unwrap();
         v.rescan();

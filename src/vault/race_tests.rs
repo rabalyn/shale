@@ -90,7 +90,7 @@ fn data_003_an_edit_of_a_note_that_is_not_open_keeps_what_another_program_saved_
         // (the unchecked write): their text is gone and `runs` is 1
         let armed = their_moments(&n, &[saves("a\ntheirs\n")], plain, 0);
         let mut runs = 0;
-        let changed = v.edit_note(Path::new("N.md"), |t| {
+        let changed = v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"), |t| {
             runs += 1;
             Some(format!("{t}ours\n"))
         });
@@ -117,7 +117,7 @@ fn data_003_an_edit_that_another_program_overtakes_at_every_try_is_reported_afte
         let armed = their_moments(&n, &theirs, plain, 0);
         let mut runs = 0;
         let err = v
-            .edit_note(Path::new("N.md"), |t| {
+            .edit_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"), |t| {
                 runs += 1;
                 Some(format!("{t}ours\n"))
             })
@@ -141,7 +141,7 @@ fn data_003_a_note_that_is_deleted_between_the_read_and_the_replace_of_an_edit_i
         let n = d.join("N.md");
         // the break: in `replace_note_file` call `fsutil::replace_if_unchanged_in(root, &abs, Some(read), &bytes)` (which writes a deleted file anew)
         let armed = their_moments(&n, &[None], plain, 0);
-        let err = v.edit_note(Path::new("N.md"), |t| Some(format!("{t}ours\n"))).unwrap_err();
+        let err = v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"), |t| Some(format!("{t}ours\n"))).unwrap_err();
         drop(armed);
         assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
         assert!(!n.exists(), "the deleted note was made again, plain {plain}");
@@ -162,7 +162,7 @@ fn data_003_an_edit_of_a_note_in_a_single_byte_encoding_that_another_program_ove
         let theirs = format!("{CAFE}Théirs “ok”.\n");
         // the break: in `Vault::edit_note` pass `read.text.as_bytes()` instead of `&read.bytes` to `replace_note_file` (UTF-8 bytes never match the file: every try is a change)
         let armed = their_moments(&n, &[Some(Charset::Windows1252.encode_single(&theirs).unwrap())], plain, 0);
-        let changed = v.edit_note(Path::new("N.md"), |t| Some(format!("{t}Ça va.\n"))).unwrap();
+        let changed = v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"), |t| Some(format!("{t}Ça va.\n"))).unwrap();
         drop(armed);
         assert!(changed);
         let bytes = fs::read(&n).unwrap();
@@ -182,7 +182,7 @@ fn data_003_a_link_rewrite_of_a_note_that_another_program_saved_meanwhile_leaves
         let n = d.join("N.md");
         // the break: in `Vault::write_rewrite` write with `fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?` and answer `Ok(())`: their text is gone
         let armed = their_moments(&n, &[saves("see [[A]] and mine\n")], plain, 0);
-        let err = v.write_rewrite(Path::new("N.md"), "see [[A]]\n", "see [[B]]\n").unwrap_err();
+        let err = v.write_rewrite(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "see [[A]]\n", "see [[B]]\n").unwrap_err();
         drop(armed);
         assert!(err.to_string().contains("changed by another program"), "{err}");
         assert_eq!(fs::read_to_string(&n).unwrap(), "see [[A]] and mine\n", "their text is whole, plain {plain}");
@@ -198,7 +198,7 @@ fn data_003_a_rename_reports_the_note_whose_links_it_could_not_rewrite_because_a
         return;
     }
     let armed = their_moments(&d.join("B.md"), &[saves("see [[Target]] +\n")], false, 0);
-    v.rename(Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
     drop(armed);
     assert_eq!(v.failed_rewrites.len(), 1, "{:?}", v.failed_rewrites);
     assert_eq!(v.failed_rewrites[0].0, PathBuf::from("B.md"));
@@ -221,7 +221,7 @@ fn data_003_convert_to_utf8_does_not_replace_a_note_that_another_program_saved_m
         let theirs = Charset::Windows1252.encode_single(&format!("{CAFE}Théirs.\n")).unwrap();
         // the break: in `Vault::convert_note_to_utf8` write with `fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?` instead of `replace_note_file`; the trash write comes first (`before` 1)
         let armed = their_moments(&n, &[Some(theirs.clone())], plain, 1);
-        let err = v.convert_note_to_utf8(Path::new("N.md"), "# Café converted\n", Stamp::of(CAFE)).unwrap_err();
+        let err = v.convert_note_to_utf8(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "# Café converted\n", Stamp::of(CAFE)).unwrap_err();
         drop(armed);
         assert!(err.to_string().contains("changed on disk"), "{err}");
         assert_eq!(fs::read(&n).unwrap(), theirs, "their text is at the path, plain {plain}");
@@ -250,7 +250,7 @@ fn data_022_a_replace_of_a_note_with_a_third_writer_or_an_exchange_that_cannot_b
     // the break: in `settle_replaced` delete the arm of `Replaced::Changed { kept: Some(third) }` (the third version stays hidden)
     let armed = fault::arm(Step::Exchange, 0, write("theirs"));
     fault::also(Step::Exchange, 1, write("third"));
-    assert_eq!(replace_note_file(&d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
+    assert_eq!(replace_note_file(crate::git::TreeGuard::shared_test(), &d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
     drop(armed);
     assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
     assert_eq!(copies_of_n(&d), ["third"], "no copy of our own text: it is applied again");
@@ -260,7 +260,7 @@ fn data_022_a_replace_of_a_note_with_a_third_writer_or_an_exchange_that_cannot_b
     fs::write(&n, "aaaa").unwrap();
     let armed = fault::arm(Step::Exchange, 0, write("theirs"));
     fault::also(Step::Exchange, 1, Fault::Error);
-    assert_eq!(replace_note_file(&d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
+    assert_eq!(replace_note_file(crate::git::TreeGuard::shared_test(), &d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
     drop(armed);
     assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
     assert_eq!(copies_of_n(&d), ["third"], "no new copy");
@@ -269,7 +269,7 @@ fn data_022_a_replace_of_a_note_with_a_third_writer_or_an_exchange_that_cannot_b
     fs::write(&n, "aaaa").unwrap();
     let armed = fault::arm(Step::Exchange, 0, write("theirs"));
     fault::also(Step::Exchange, 1, write_then_fail("fourth"));
-    assert_eq!(replace_note_file(&d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
+    assert_eq!(replace_note_file(crate::git::TreeGuard::shared_test(), &d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap(), NoteWrite::Changed);
     drop(armed);
     assert_eq!(fs::read_to_string(&n).unwrap(), "fourth");
     assert_eq!(copies_of_n(&d), ["theirs", "third"]);
@@ -281,7 +281,7 @@ fn data_022_a_replace_of_a_note_with_a_third_writer_or_an_exchange_that_cannot_b
 fn data_003_a_replace_of_a_note_that_is_not_there_any_more_is_an_error_and_makes_nothing() {
     let (_v, d) = vault_with("missing", &[("Other.md", "o")]);
     // the break: in `replace_note_file` call `fsutil::replace_if_unchanged_in(root, &abs, Some(read), &bytes)` (a file that is not there is then made, and `Done`)
-    let err = replace_note_file(&d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap_err();
+    let err = replace_note_file(crate::git::TreeGuard::shared_test(), &d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
     assert!(!d.join("N.md").exists());
     assert!(hidden_in(&d).is_empty());
@@ -292,19 +292,19 @@ fn data_003_a_replace_of_a_note_that_is_not_there_any_more_is_an_error_and_makes
 fn data_032_a_file_that_was_not_there_is_made_only_if_it_is_still_not_there() {
     let (_v, d) = vault_with("write-none", &[("Other.md", "o")]);
     // made: nothing was there
-    assert_eq!(write_file_bytes(&d, Path::new("A.txt"), None, b"ours").unwrap(), BytesWrite::Written);
+    assert_eq!(write_file_bytes(crate::git::TreeGuard::shared_test(), &d, Path::new("A.txt"), None, b"ours").unwrap(), BytesWrite::Written);
     assert_eq!(fs::read_to_string(d.join("A.txt")).unwrap(), "ours");
     // the break: in `write_file_bytes` call `fsutil::write_atomic_in(root, &abs, bytes)` for `None` (the file that appeared is overwritten and the answer is `Written`)
     fs::write(d.join("B.txt"), "theirs").unwrap();
-    assert_eq!(write_file_bytes(&d, Path::new("B.txt"), None, b"ours").unwrap(), BytesWrite::Changed { copy: None });
+    assert_eq!(write_file_bytes(crate::git::TreeGuard::shared_test(), &d, Path::new("B.txt"), None, b"ours").unwrap(), BytesWrite::Changed { copy: None });
     assert_eq!(fs::read_to_string(d.join("B.txt")).unwrap(), "theirs", "the version that appeared is kept");
     // `Some` is the checked replace of a file that must be there: deleted meanwhile is `NotFound`
     // the break: in `write_file_bytes` answer `Some(read)` with `replace_if_unchanged_in(root, &abs, Some(read), bytes)` (a deleted file is made again)
-    let err = write_file_bytes(&d, Path::new("C.txt"), Some(b"x"), b"ours").unwrap_err();
+    let err = write_file_bytes(crate::git::TreeGuard::shared_test(), &d, Path::new("C.txt"), Some(b"x"), b"ours").unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
     assert!(!d.join("C.txt").exists());
     assert!(hidden_in(&d).is_empty());
-    assert!(write_file_bytes(&d, Path::new("../Out.txt"), None, b"x").is_err(), "no way out of the vault");
+    assert!(write_file_bytes(crate::git::TreeGuard::shared_test(), &d, Path::new("../Out.txt"), None, b"x").is_err(), "no way out of the vault");
 }
 
 /// The text of a formula SVG of `tex` made in the note `note`.
@@ -330,7 +330,7 @@ fn data_032_a_formula_svg_that_another_program_saves_while_it_follows_its_note_i
         // another program saves a new formula in the same file, which still names the old note
         // the break: in `Vault::write_formula` replace the `replace_file_bytes(...)` call by `fsutil::write_atomic_in(&self.root, &self.abs(at), &bytes)?` (the unchecked write): their formula "z" is gone
         let armed = their_moments(&d.join(SVG), &[saves(&formula_svg("z", "Thesis.md"))], plain, 0);
-        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
         drop(armed);
         let f = crate::math::svg::read(&fs::read(d.join(SVG)).unwrap()).unwrap();
         assert_eq!((f.tex.as_str(), f.source.as_str()), ("z", "Paper.md"), "their formula, with the new source, plain {plain}");
@@ -359,7 +359,7 @@ fn data_032_a_formula_svg_that_is_changed_to_something_else_or_deleted_or_saved_
         let (mut v, d) = vault_with_formula(&format!("formula-race-left-{i}"));
         // the break: in `Vault::write_formula` write `bytes` whatever the answer is (`fsutil::write_atomic_in` after the match): the file is made or overwritten
         let armed = their_moments(&d.join(SVG), &theirs, false, 0);
-        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
         drop(armed);
         assert!(d.join("Paper.md").is_file(), "the rename stands");
         assert_eq!(done.formula_failures.len(), 1, "case {i}: {:?}", done.formula_failures);
@@ -401,7 +401,7 @@ fn data_003_convert_to_utf8_keeps_the_copy_in_the_trash_when_an_error_comes_afte
     // the break: in `settle_trash_copy` remove the copy always (delete the `is_ok_and` test): the trash is then empty
     let armed = fault::arm(Step::Verify, 0, Fault::Error);
     fault::also(Step::Exchange, 1, Fault::Error);
-    let err = v.convert_note_to_utf8(Path::new("N.md"), "# Café converted\n", Stamp::of(CAFE)).unwrap_err();
+    let err = v.convert_note_to_utf8(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "# Café converted\n", Stamp::of(CAFE)).unwrap_err();
     drop(armed);
     assert_eq!(trash_files(&d), [original], "the original is in the trash");
     assert!(err.to_string().contains("kept in the trash as"), "{err}");
@@ -417,7 +417,7 @@ fn data_003_a_save_that_keeps_the_original_in_the_trash_keeps_it_when_an_error_c
     // the break: in `save_bytes_keeping` remove the copy in the `Err` arm without `settle_trash_copy`
     let armed = fault::arm(Step::Verify, 0, Fault::Error);
     fault::also(Step::Exchange, 1, Fault::Error);
-    let err = v.save_bytes_keeping(Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).unwrap_err();
+    let err = v.save_bytes_keeping(crate::git::TreeGuard::shared_test(), Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).unwrap_err();
     drop(armed);
     assert_eq!(trash_files(&d), [b"old bytes".to_vec()]);
     assert!(err.to_string().contains("kept in the trash as"), "{err}");
@@ -431,7 +431,7 @@ fn data_003_a_save_that_fails_before_anything_was_replaced_leaves_no_copy_in_the
     // was just made is removed again
     // the break: in `settle_trash_copy` keep the copy always (return the error with the place): the trash then holds the copy
     let armed = fault::arm(Step::OpenTemp, 1, Fault::Error);
-    assert!(v.save_bytes_keeping(Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).is_err());
+    assert!(v.save_bytes_keeping(crate::git::TreeGuard::shared_test(), Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).is_err());
     drop(armed);
     assert!(trash_files(&d).is_empty());
     assert_eq!(fs::read(d.join("N.md")).unwrap(), b"old bytes");

@@ -96,7 +96,7 @@ fn addon_023_a_note_typed_into_while_the_move_runs_keeps_its_edits_when_the_move
     let on_disk = std::fs::read_to_string(d.join(home)).unwrap();
     let doc = app.notes.get_mut(home).unwrap();
     doc.unreadable = None;
-    app.save_note(home);
+    app.save_note(crate::git::TreeGuard::shared_test(), home);
     let found = copies(&d);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(std::fs::read_to_string(d.join(&found[0])).unwrap(), "# Home\n\nmy typing\n", "the edits are in the copy");

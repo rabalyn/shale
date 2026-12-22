@@ -6,6 +6,7 @@
 use super::propose::{clean_tag, day_text};
 use super::whole::{self, Foreign, Version};
 use crate::addons::layout_note::find;
+use crate::git::TreeGuard;
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
 use shale_source_protocol::VaultPropose;
@@ -95,7 +96,7 @@ fn entered(source_abs: &Path, extension: &str, id: &str, note: PathBuf) {
 }
 
 /// Write the note: the vault path, whether it replaced a note that was there, and the hash of the text the host left (what the next proposal compares with).
-pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
+pub fn write(tree: &TreeGuard, vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
     let Job { root, source, notes, addons_folder, extension, p, utc, known } = job;
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
     // a NUL of the add-on's words becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and the note all come from the
@@ -112,7 +113,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
         let mine = held.map(|(_, h)| h);
         let (mut why, mut foreign) = (None, false);
         let mut left: Option<String> = None;
-        let changed = vault.edit_note(&rel, |old| {
+        let changed = vault.edit_note(tree, &rel, |old| {
             // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
             (foreign, why, left) = (false, None, None);
             // the host kept the hash of what it left in it: for a note **without** a line, nobody edited it since (OWN-017 b); a value in the line always wins
@@ -124,7 +125,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
                 }
                 Ok(made) => {
                     if made.copy {
-                        if let Err(e) = crate::addons::layout_note::write::keep_copy(root, &note, old) {
+                        if let Err(e) = crate::addons::layout_note::write::keep_copy(tree, root, &note, old) {
                             why = Some(e);
                             return None;
                         }
@@ -149,7 +150,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
     let text = whole::new_note(&front, &version);
     let item = Item { source: Source::Markdown { name: format!("{title}.md"), text, lift: false }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None };
     let options = Options { folder: notes, addons_folder: addons_folder.to_string(), ..Default::default() };
-    let done = import::import(vault, &[item], &options);
+    let done = import::import(tree, vault, &[item], &options);
     match done.notes.into_iter().next() {
         Some(path) => {
             // no hash is kept: the note has its check line, which is what the next proposal compares with
@@ -183,7 +184,7 @@ mod tests {
         }
         let root: &Path = &d;
         let mut v = Vault::open(root).unwrap();
-        let (rel, replaced, _) = write(&mut v, job(root, &proposal("first"))).unwrap();
+        let (rel, replaced, _) = write(crate::git::TreeGuard::shared_test(), &mut v, job(root, &proposal("first"))).unwrap();
         assert!(!replaced);
         let abs = d.join(&rel);
         let mut typed = fs::read_to_string(&abs).unwrap();
@@ -195,7 +196,7 @@ mod tests {
         let at = abs.clone();
         // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): "Typed meanwhile." is gone
         let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&at, &more).unwrap())));
-        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("second"))).unwrap();
+        let (rel2, replaced, hash) = write(crate::git::TreeGuard::shared_test(), &mut v, job(root, &proposal("second"))).unwrap();
         drop(armed);
         assert!(replaced && rel2 == rel);
         let now = fs::read_to_string(&abs).unwrap();
@@ -210,11 +211,11 @@ mod tests {
         let root: &Path = &d;
         let mut v = Vault::open(root).unwrap();
         // the break: in `write` build the `Version` from `p.text` instead of `body_words`: the new note and the replace are refused, and `unwrap` fails
-        let (rel, replaced, _) = write(&mut v, job(root, &proposal("one\0two"))).unwrap();
+        let (rel, replaced, _) = write(crate::git::TreeGuard::shared_test(), &mut v, job(root, &proposal("one\0two"))).unwrap();
         assert!(!replaced);
         let abs = d.join(&rel);
         assert!(fs::read_to_string(&abs).unwrap().contains("one\u{fffd}two"));
-        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("one\0three"))).unwrap();
+        let (rel2, replaced, hash) = write(crate::git::TreeGuard::shared_test(), &mut v, job(root, &proposal("one\0three"))).unwrap();
         assert!(replaced && rel2 == rel);
         let bytes = fs::read(&abs).unwrap();
         assert!(!bytes.contains(&0) && String::from_utf8_lossy(&bytes).contains("one\u{fffd}three"));

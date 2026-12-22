@@ -104,7 +104,7 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     type_text(&mut app, "Bad.md", "x");
     app.autosave();
     app.flush_all();
-    app.save_note(Path::new("Bad.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
     app.rescan();
     assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad, "the original bytes are untouched");
     assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
@@ -112,7 +112,7 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     // rename keeps the bytes; checkbox toggling and the link lists refuse
     app.rename(Path::new("Bad.md"), "Still bad").unwrap();
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
-    assert!(app.vault.as_mut().unwrap().edit_note(Path::new("Still bad.md"), |_| Some("x".into())).is_err());
+    assert!(app.vault.as_mut().unwrap().edit_note(crate::git::TreeGuard::shared_test(), Path::new("Still bad.md"), |_| Some("x".into())).is_err());
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
 }
 
@@ -552,7 +552,7 @@ fn data_007_a_drawing_that_cannot_be_read_or_parsed_opens_with_the_error_and_is_
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(5);
         app.autosave();
-        app.save_drawing(rel);
+        app.save_drawing(crate::git::TreeGuard::shared_test(), rel);
         assert_eq!(std::fs::read(d.join(name)).unwrap(), bytes, "{name}: the file is as it was");
     }
     assert_eq!(listing(&d), before, "no temporary file and no conflict copy");
@@ -697,7 +697,7 @@ fn data_034_a_note_that_fails_to_read_opens_as_unreadable_is_told_once_and_its_f
     doc.last_edit = Instant::now() - Duration::from_secs(5);
     app.autosave();
     app.flush_all();
-    app.save_note(Path::new("Bad.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
     app.rescan();
     assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad.as_bytes(), "the file is untouched");
     assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
@@ -768,7 +768,7 @@ fn data_034_an_unsaved_text_survives_a_file_that_was_replaced_by_a_text_that_fai
     // and what is in it now can never be saved over the file, not even forced
     let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
     doc.dirty = true;
-    app.save_note(Path::new("N.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
     assert_eq!(read(&d, "N.md"), bad);
     assert!(app.notes[Path::new("N.md")].save_error.is_some());
 }
@@ -789,7 +789,7 @@ fn data_034_a_typed_text_that_fails_to_read_and_cannot_be_saved_goes_to_the_reco
     for hit in 1..8 {
         fault::also(Step::Write, hit, Fault::NoSpace);
     }
-    app.save_note(n);
+    app.save_note(crate::git::TreeGuard::shared_test(), n);
     drop(full);
     assert!(app.notes[n].dirty && app.notes[n].save_error.is_some());
     assert_eq!(read(&d, "N.md"), "base\n");
@@ -818,7 +818,7 @@ fn data_034_links_of_an_import_are_not_put_into_an_open_note_that_could_not_be_r
     let typed = format!("{}\nown words\n", crate::vault::PANIC_MARKER);
     type_text(&mut app, "N.md", &typed);
     app.add_links(own, &[PathBuf::from("New.md")], &[], &[], &[], None);
-    app.save_note(own);
+    app.save_note(crate::git::TreeGuard::shared_test(), own);
     assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), format!("{typed}- [[New]]\n"));
 }
 
@@ -869,7 +869,7 @@ fn data_008_an_open_note_that_becomes_unreadable_keeps_its_text_read_only_and_ta
     assert_eq!(doc.text, "", "the buffer's own text is empty, so nothing saves or indexes the kept text");
     app.autosave();
     app.flush_all();
-    app.save_note(Path::new("N.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
     assert_eq!(std::fs::read(d.join("N.md")).unwrap(), utf16, "the file is never touched");
     // a reload that leaves it unreadable, for another reason, keeps the text too
     crate::fsutil::write_atomic(&d.join("N.md"), b"x\ny\0\n").unwrap();
@@ -887,7 +887,7 @@ fn data_008_an_open_note_that_becomes_unreadable_keeps_its_text_read_only_and_ta
     app.open(Path::new("E.md"), true);
     type_text(&mut app, "E.md", "my unsaved edits\n");
     crate::fsutil::write_atomic(&d.join("E.md"), &utf16).unwrap();
-    app.save_note(Path::new("E.md"));
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("E.md"));
     let doc = &app.notes[Path::new("E.md")];
     assert!(doc.unreadable.is_some() && !doc.dirty);
     assert_eq!(doc.kept.as_deref(), Some("my unsaved edits\n"));

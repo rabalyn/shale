@@ -335,7 +335,7 @@ fn tpl_023_editing_a_shipped_template_makes_the_copy_and_restore_original_puts_i
 fn data_026_a_copy_of_a_shipped_template_that_another_program_saved_with_a_byte_order_mark_is_still_a_copy_of_it() {
     let w = W::new("restore-mark", &[("Host.md", HOST)]);
     let root = w.dir.to_path_buf();
-    let copy: PathBuf = super::edit_path(&root, &super::shipped(), TEST_KEY).unwrap();
+    let copy: PathBuf = super::edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &super::shipped(), TEST_KEY).unwrap();
     assert_eq!(w.app.template_copy_key(&copy).as_deref(), Some(TEST_KEY));
     let text = std::fs::read_to_string(root.join(&copy)).unwrap();
     std::fs::write(root.join(&copy), format!("\u{feff}{text}")).unwrap();
@@ -348,7 +348,7 @@ fn data_026_a_copy_of_a_shipped_template_that_another_program_saved_with_a_byte_
 fn tpl_024_a_copy_whose_original_changed_says_so_and_shows_the_changes_and_nothing_changes_without_the_person() {
     let mut w = W::new("newer", &[("Host.md", HOST)]);
     let root = w.dir.to_path_buf();
-    let copy: PathBuf = super::edit_path(&root, &super::shipped(), TEST_KEY).unwrap();
+    let copy: PathBuf = super::edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &super::shipped(), TEST_KEY).unwrap();
     // the copy was made from an older original
     let text = std::fs::read_to_string(root.join(&copy)).unwrap();
     let base = crate::digest::sha256_hex(b"an older original");
@@ -377,7 +377,7 @@ fn tpl_024_a_copy_whose_original_changed_says_so_and_shows_the_changes_and_nothi
 fn tpl_024_taking_the_new_original_puts_the_copy_in_the_trash() {
     let mut w = W::new("take", &[("Host.md", HOST)]);
     let root = w.dir.to_path_buf();
-    let copy = super::edit_path(&root, &super::shipped(), TEST_KEY).unwrap();
+    let copy = super::edit_path(Some(crate::git::TreeGuard::shared_test()), &root, &super::shipped(), TEST_KEY).unwrap();
     let text = std::fs::read_to_string(root.join(&copy)).unwrap();
     let old = text.replace(&crate::digest::sha256_hex(super::shipped()[0].text(TEST_KEY).unwrap().as_bytes()), &crate::digest::sha256_hex(b"an older original"));
     std::fs::write(root.join(&copy), old).unwrap();

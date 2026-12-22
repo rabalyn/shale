@@ -50,27 +50,27 @@ mod linux {
         let v = Vault::open(&d).unwrap();
         let (odd, alike) = (bad(b"caf\xe9.md"), bad("caf\u{FFFD}.md".as_bytes()));
         // the break: in `Vault::trash_bytes` call `crate::git::numbered_name` again (the lossy one): the copy is `caf\u{FFFD} (original).md`, a name that the note never had
-        let first = v.trash_bytes(&odd, "original", b"one").unwrap();
+        let first = v.trash_bytes(crate::git::TreeGuard::shared_test(), &odd, "original", b"one").unwrap();
         assert_eq!(first.file_name().unwrap().as_bytes(), b"caf\xe9 (original).md");
         assert_eq!(first, day_of(&first).join(bad(b"caf\xe9 (original).md")));
         // the second one on the same day is numbered, in bytes, and the first is as it was
-        let second = v.trash_bytes(&odd, "original", b"two").unwrap();
+        let second = v.trash_bytes(crate::git::TreeGuard::shared_test(), &odd, "original", b"two").unwrap();
         assert_eq!(second.file_name().unwrap().as_bytes(), b"caf\xe9 (original 2).md");
         assert_eq!(fs::read(d.join(&first)).unwrap(), b"one");
         assert_eq!(fs::read(d.join(&second)).unwrap(), b"two");
         // a file that is really called `caf\u{FFFD} (original).md` is another file: it is not mixed up with the copy, and the copy of its own name does not replace it
         let day = day_of(&first);
         put(&d, &day.join(bad("caf\u{FFFD} (original).md".as_bytes())), b"look-alike");
-        let third = v.trash_bytes(&odd, "original", b"three").unwrap();
+        let third = v.trash_bytes(crate::git::TreeGuard::shared_test(), &odd, "original", b"three").unwrap();
         assert_eq!(third.file_name().unwrap().as_bytes(), b"caf\xe9 (original 3).md", "only the names of the same bytes are taken");
-        let own = v.trash_bytes(&alike, "original", b"own").unwrap();
+        let own = v.trash_bytes(crate::git::TreeGuard::shared_test(), &alike, "original", b"own").unwrap();
         assert_eq!(own.file_name().unwrap().as_bytes(), "caf\u{FFFD} (original 2).md".as_bytes(), "the look-alike's own copy is numbered after the look-alike file");
         assert_eq!(fs::read(d.join(day.join(bad("caf\u{FFFD} (original).md".as_bytes())))).unwrap(), b"look-alike");
         // a folder of such a name, and a text name beside it: unchanged
-        let nested = v.trash_bytes(&PathBuf::from("d\u{e9}").join(&odd), "original", b"n").unwrap();
+        let nested = v.trash_bytes(crate::git::TreeGuard::shared_test(), &PathBuf::from("d\u{e9}").join(&odd), "original", b"n").unwrap();
         assert_eq!(nested.file_name().unwrap().as_bytes(), b"caf\xe9 (original).md");
         assert_eq!(nested.parent().unwrap(), day.join("d\u{e9}"));
-        let plain = v.trash_bytes(Path::new("Plain.md"), "original", b"p").unwrap();
+        let plain = v.trash_bytes(crate::git::TreeGuard::shared_test(), Path::new("Plain.md"), "original", b"p").unwrap();
         assert_eq!(plain, day.join("Plain (original).md"));
     }
 
@@ -83,10 +83,10 @@ mod linux {
         for (name, second) in cases {
             let rel = bad(name);
             put(&d, &rel, b"one");
-            let a = move_to_trash(&d, &rel).unwrap();
+            let a = move_to_trash(crate::git::TreeGuard::shared_test(), &d, &rel).unwrap();
             put(&d, &rel, b"two");
             // the break: in `numbered` (vault.rs) read the name with `to_string_lossy` again: the second is `caf\u{FFFD} (2).md`, a name that exists nowhere
-            let b = move_to_trash(&d, &rel).unwrap();
+            let b = move_to_trash(crate::git::TreeGuard::shared_test(), &d, &rel).unwrap();
             assert_eq!(a, day_of(&a).join(&rel), "the first keeps its exact name");
             assert_eq!(b, day_of(&a).join(bad(second)), "the second is numbered in bytes");
             assert_eq!(fs::read(d.join(&a)).unwrap(), b"one");
@@ -98,7 +98,7 @@ mod linux {
         for (trashed, rel) in second_ones {
             assert_eq!(trash_origin(&trashed).unwrap(), trashed.components().skip(2).collect::<PathBuf>());
             assert!(!d.join(&rel).exists());
-            let to = v.restore_to(&trashed, &rel).unwrap();
+            let to = v.restore_to(crate::git::TreeGuard::shared_test(), &trashed, &rel).unwrap();
             assert_eq!(to, rel);
             assert_eq!(fs::read(d.join(&rel)).unwrap(), b"two");
         }
@@ -110,9 +110,9 @@ mod linux {
         let d = test_dir::TestDir::new("exact-trash-folder");
         let dir = bad(b"d\xe9");
         put(&d, &dir.join("in.md"), b"one");
-        let a = move_to_trash(&d, &dir).unwrap();
+        let a = move_to_trash(crate::git::TreeGuard::shared_test(), &d, &dir).unwrap();
         put(&d, &dir.join("in.md"), b"two");
-        let b = move_to_trash(&d, &dir).unwrap();
+        let b = move_to_trash(crate::git::TreeGuard::shared_test(), &d, &dir).unwrap();
         assert_eq!(a, day_of(&a).join(&dir));
         assert_eq!(b, day_of(&a).join(bad(b"d\xe9 (2)")), "the second folder is numbered in bytes");
         // the manifest names folders as text, and the lossy name `d\u{FFFD}` of such a folder is no folder that is there: the folder is listed by its files, under the exact names
@@ -123,7 +123,7 @@ mod linux {
         assert!(listed.iter().all(|i| i.whole.is_none()), "no folder is taken for one that the manifest names");
         assert_eq!(listed.iter().find(|i| i.rel == b.join("in.md")).map(|i| i.orig.clone()), Some(b.components().skip(2).collect::<PathBuf>().join("in.md")), "its place is the one in the trash, exact");
         let mut v = Vault::open(&d).unwrap();
-        let restored = v.restore(&a.join("in.md")).unwrap();
+        let restored = v.restore(crate::git::TreeGuard::shared_test(), &a.join("in.md")).unwrap();
         assert_eq!(restored, dir.join("in.md"));
         assert_eq!(fs::read(d.join(dir.join("in.md"))).unwrap(), b"one");
     }
@@ -135,12 +135,12 @@ mod linux {
         // a folder really called `d\u{FFFD} (2)` is in the trash, whole, with its entry
         let alike = bad("d\u{FFFD} (2)".as_bytes());
         put(&d, &alike.join("in.md"), b"alike");
-        let kept = move_to_trash(&d, &alike).unwrap();
+        let kept = move_to_trash(crate::git::TreeGuard::shared_test(), &d, &alike).unwrap();
         // the second `d\xe9` of the day is `d\xe9 (2)`, which reads as the same text
         let odd = bad(b"d\xe9");
         for text in [b"one", b"two"] {
             put(&d, &odd.join("in.md"), text);
-            move_to_trash(&d, &odd).unwrap();
+            move_to_trash(crate::git::TreeGuard::shared_test(), &d, &odd).unwrap();
         }
         let listed = crate::trash::list(&d);
         let item = listed.iter().find(|i| i.rel == kept).unwrap();
@@ -157,10 +157,10 @@ mod linux {
         for (name, second) in cases {
             let rel = bad(name);
             put(&d, &rel, b"one");
-            let a = copy_to_trash(&d, &rel).unwrap();
+            let a = copy_to_trash(crate::git::TreeGuard::shared_test(), &d, &rel).unwrap();
             put(&d, &rel, b"two");
             // the break: in `numbered` (vault.rs) read the name with `to_string_lossy` again: the second copy is `cp\u{FFFD} (2).md`
-            let b = copy_to_trash(&d, &rel).unwrap();
+            let b = copy_to_trash(crate::git::TreeGuard::shared_test(), &d, &rel).unwrap();
             assert_eq!(a, day_of(&a).join(&rel));
             assert_eq!(b, day_of(&a).join(bad(second)));
             assert_eq!((fs::read(d.join(&a)).unwrap(), fs::read(d.join(&b)).unwrap()), (b"one".to_vec(), b"two".to_vec()), "no copy replaced another");
@@ -169,7 +169,7 @@ mod linux {
         // a file really called `cp\u{FFFD}.md` is another file: its copy does not meet the copy of `cp\xe9.md`
         let alike = bad("cp\u{FFFD}.md".as_bytes());
         put(&d, &alike, b"alike");
-        let c = copy_to_trash(&d, &alike).unwrap();
+        let c = copy_to_trash(crate::git::TreeGuard::shared_test(), &d, &alike).unwrap();
         assert_eq!(c.file_name().unwrap().as_bytes(), "cp\u{FFFD}.md".as_bytes());
         assert_eq!(fs::read(d.join(&c)).unwrap(), b"alike");
     }

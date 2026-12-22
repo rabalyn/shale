@@ -28,9 +28,9 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
     let moved = movein::move_in(git, vault, history_root, tree, moveout::TREE_WAIT)?.is_some();
     if moved {
         // like a new repository: media go to LFS from the next commit on (SYNC-017)
-        lfs::prepare_new(git, vault, lfs::Routes::Vault)?;
+        lfs::prepare_new(&tree.hold(), git, vault, lfs::Routes::Vault)?;
     }
-    connect(git, vault, url)?;
+    connect(&tree.hold(), git, vault, url)?;
     Ok(moved)
 }
 

@@ -57,21 +57,21 @@ pub struct Saved {
 
 /// Put the downloaded file into the vault's media folder and record where it came from; the temporary file is removed in
 /// every case. A copy of the same document with the same bytes that is still in the vault is reused.
-pub fn save(root: &Path, blob: Blob, base: &str, id: u64, now: i64, date: (i32, u32, u32)) -> std::io::Result<Saved> {
-    let result = save_inner(root, &blob, base, id, now, date);
+pub fn save(tree: &crate::git::TreeGuard, root: &Path, blob: Blob, base: &str, id: u64, now: i64, date: (i32, u32, u32)) -> std::io::Result<Saved> {
+    let result = save_inner(tree, root, &blob, base, id, now, date);
     blob.discard();
     result
 }
 
-fn save_inner(root: &Path, blob: &Blob, base: &str, id: u64, now: i64, date: (i32, u32, u32)) -> std::io::Result<Saved> {
+fn save_inner(tree: &crate::git::TreeGuard, root: &Path, blob: &Blob, base: &str, id: u64, now: i64, date: (i32, u32, u32)) -> std::io::Result<Saved> {
     if let Some(o) = origin::existing(root, id, base, &blob.sha256) {
         return Ok(Saved { rel: PathBuf::from(o.file), reused: true });
     }
     let bytes = crate::limits::read_capped(&blob.path, MAX_FILE_BYTES)?;
     // the name always ends in `.pdf` (`vault_name`); the file is marked as coming from the server (SEC-091)
-    let rel = crate::media::save_bytes(root, &crate::opener::remote_file_name(&blob.name), &bytes, date)?;
+    let rel = crate::media::save_bytes(tree, root, &crate::opener::remote_file_name(&blob.name), &bytes, date)?;
     let _ = crate::opener::mark_downloaded(&root.join(&rel), Some(base));
-    origin::record(root, Origin { file: crate::vault::rel_to_string(&rel), id, base: base.to_string(), downloaded: now, sha256: blob.sha256.clone() })?;
+    origin::record(tree, root, Origin { file: crate::vault::rel_to_string(&rel), id, base: base.to_string(), downloaded: now, sha256: blob.sha256.clone() })?;
     Ok(Saved { rel, reused: false })
 }
 

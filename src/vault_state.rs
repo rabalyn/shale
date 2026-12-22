@@ -9,6 +9,7 @@
 //! parsed is kept as `<name>.broken-<date>`; a file from a newer Shale is used but never
 //! overwritten; a file that cannot be read is never overwritten either.
 
+use crate::git::TreeGuard;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -1386,17 +1387,28 @@ impl VaultData {
         }
     }
 
+    /// The lock of the vault's files: the window's, or else the one of this vault in this process (SYNC-160).
+    fn tree_lock(&self) -> crate::git::TreeLock {
+        self.tree.0.clone().unwrap_or_else(|| crate::git::TreeLock::for_vault(&self.root))
+    }
+
     /// Write the settings (CFG-094). Holds the vault's tree lock when the window set it (waiting a moment for a sync that holds it; when it is still
     /// held, the change stays in memory, an error says so and the window's tick writes it as soon as the lock is free), then the [`SettingsGate`].
     /// A caller that holds the tree lock itself must use [`save_settings_with`](Self::save_settings_with) or leave the save to the tick: the lock is not re-entrant.
     pub fn save_settings(&mut self) -> Result<(), String> {
-        let tree = self.tree.0.clone();
-        let _tree = match tree.as_ref().filter(|_| self.settings_dirty() || !self.settings_existed) {
-            Some(t) => Some(t.hold_for(std::time::Duration::from_millis(200)).ok_or("The vault settings are kept and are saved when the sync has finished.")?),
-            None => None,
+        if self.root.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let lock = self.tree_lock();
+        let tree = if self.settings_dirty() || !self.settings_existed {
+            lock.hold_for(std::time::Duration::from_millis(200)).ok_or("The vault settings are kept and are saved when the sync has finished.")?
+        } else {
+            // nothing of ours to write: what another program saved is taken over when the files are free, and otherwise at a later save
+            let Some(tree) = lock.try_hold() else { return Ok(()) };
+            tree
         };
         let gate = settings_gate();
-        self.save_settings_with(&gate).map(|_| ())
+        self.save_settings_with(&gate, &tree).map(|_| ())
     }
 
     /// [`save_settings`](Self::save_settings) for the window's tick: it does nothing while no setting was changed here, and while a
@@ -1405,10 +1417,10 @@ impl VaultData {
         if !self.settings_dirty() {
             return Ok(SettingsSave::Unchanged);
         }
-        let Some(_tree) = tree.try_hold() else { return Ok(SettingsSave::Busy) };
+        let Some(held) = tree.try_hold() else { return Ok(SettingsSave::Busy) };
         let gate = settings_gate();
         let told = self.settings_told.clone();
-        match self.save_settings_with(&gate) {
+        match self.save_settings_with(&gate, &held) {
             // what was told before is not told every 5 seconds: the change stays, and the next look tries again
             Err(e) if told.as_ref() == Some(&e) => Ok(SettingsSave::Busy),
             other => other,
@@ -1423,12 +1435,11 @@ impl VaultData {
         if self.root.as_os_str().is_empty() || !self.settings_writable || (!self.settings_dirty() && self.settings_existed) {
             return Ok(());
         }
-        let guard = self.tree.0.clone().map(|t| t.hold_for(wait));
-        let result = match &guard {
-            Some(None) => Err("The vault settings could not be saved: the sync was still changing files.".to_string()),
-            _ => {
+        let result = match self.tree_lock().hold_for(wait) {
+            None => Err("The vault settings could not be saved: the sync was still changing files.".to_string()),
+            Some(tree) => {
                 let gate = settings_gate();
-                self.save_settings_with(&gate).map(|_| ())
+                self.save_settings_with(&gate, &tree).map(|_| ())
             }
         };
         match result {
@@ -1522,11 +1533,12 @@ impl VaultData {
     /// when none was changed here); when another program or a sync changed it meanwhile, it is read again and only the keys changed here
     /// are applied to it. A key changed on both sides takes ours, and the other file is kept as `settings.json.conflict-<date>`
     /// and told in `notices`. A file of a newer Shale, or one that cannot be read, is left alone and the change stays in memory.
-    pub fn save_settings_with(&mut self, _gate: &SettingsGate) -> Result<SettingsSave, String> {
+    pub fn save_settings_with(&mut self, _gate: &SettingsGate, tree: &TreeGuard) -> Result<SettingsSave, String> {
+        tree.covers(&self.root).map_err(|e| e.to_string())?;
         if self.root.as_os_str().is_empty() || !self.settings_writable {
             return Ok(SettingsSave::Unchanged);
         }
-        let result = self.save_settings_inner();
+        let result = self.save_settings_inner(tree);
         match &result {
             Err(e) if self.settings_told.as_ref() == Some(e) => {}
             Err(e) => self.settings_told = Some(e.clone()),
@@ -1548,7 +1560,7 @@ impl VaultData {
     /// The merge of every try starts from the settings as they were changed here (`self.settings` stays as it is until a write went through) and from the same base, so a value
     /// taken over from one foreign version is never counted as ours against a newer one. The notices for the copies that were made are pushed only when the save is through
     /// and name every copy; after the last try it is an error, the change stays in memory and is tried at the next save.
-    fn save_settings_inner(&mut self) -> Result<SettingsSave, String> {
+    fn save_settings_inner(&mut self, tree: &TreeGuard) -> Result<SettingsSave, String> {
         let mut copies: Vec<(PathBuf, Vec<String>)> = Vec::new();
         let kept = |copies: &[(PathBuf, Vec<String>)]| {
             if copies.is_empty() {
@@ -1558,7 +1570,7 @@ impl VaultData {
             }
         };
         for _ in 0..crate::vault::NOTE_TRIES {
-            match self.save_settings_try(&mut copies) {
+            match self.save_settings_try(tree, &mut copies) {
                 Ok(Some(saved)) => {
                     for (copy, clash) in copies {
                         self.notices.push(format!("Another program or a sync changed the vault settings ({}) at the same time. Yours were kept; the other version is saved as {}.", clash.join(", "), copy.display()));
@@ -1574,7 +1586,7 @@ impl VaultData {
 
     /// One try of the save of the settings: `Ok(None)` when the file was saved by another program between the read and the replace (nothing of ours was written, its
     /// version stays; the caller tries again). The conflict copies it makes are added to `copies`.
-    fn save_settings_try(&mut self, copies: &mut Vec<(PathBuf, Vec<String>)>) -> Result<Option<SettingsSave>, String> {
+    fn save_settings_try(&mut self, tree: &TreeGuard, copies: &mut Vec<(PathBuf, Vec<String>)>) -> Result<Option<SettingsSave>, String> {
         let path = self.checked(Self::settings_path(&self.root)).map_err(|e| format!("Could not save the vault settings: {e}"))?;
         let disk = match crate::fsutil::read(&path) {
             Ok(b) => Some(b),
@@ -1586,12 +1598,12 @@ impl VaultData {
             if disk.is_some() && ours == self.settings_base {
                 return Ok(Some(SettingsSave::Unchanged));
             }
-            return self.write_settings(&path, disk.as_deref(), self.settings.clone());
+            return self.write_settings(tree, &path, disk.as_deref(), self.settings.clone());
         }
         // the file is not the one that was loaded: another program or a sync changed it
         let Some(disk_bytes) = disk else {
             // it was deleted: ours is written, nothing is there to lose
-            return self.write_settings(&path, None, self.settings.clone());
+            return self.write_settings(tree, &path, None, self.settings.clone());
         };
         let theirs = match parse::<VaultSettings>(&disk_bytes) {
             Ok((t, false)) => t,
@@ -1625,13 +1637,13 @@ impl VaultData {
             }
         }
         // `self.settings`, the stamp and the base are set only when the write went through
-        self.write_settings(&path, Some(&disk_bytes), merged_settings)
+        self.write_settings(tree, &path, Some(&disk_bytes), merged_settings)
     }
 
     /// Write `settings` over what is on disk (`disk`, the bytes that were read: `None` when there was no file), when it differs, only if the file still holds `disk`
     /// (`vault::write_file_bytes`, #1433), and then take it as the settings and as loaded. `Ok(None)`: another program saved the file meanwhile, nothing was written and
     /// nothing here changed. A file that was there at the read and is gone at the replace is an error (the change is saved anew at the next save, which finds no file).
-    fn write_settings(&mut self, path: &Path, disk: Option<&[u8]>, settings: VaultSettings) -> Result<Option<SettingsSave>, String> {
+    fn write_settings(&mut self, tree: &TreeGuard, path: &Path, disk: Option<&[u8]>, settings: VaultSettings) -> Result<Option<SettingsSave>, String> {
         let bytes = to_bytes(&settings);
         let wrote = disk != Some(bytes.as_slice());
         if wrote {
@@ -1639,7 +1651,7 @@ impl VaultData {
                 std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the vault settings: {e}"))?;
             }
             let rel = path.strip_prefix(&self.root).map_err(|_| "Could not save the vault settings: the file is not in the vault.".to_string())?;
-            match crate::vault::write_file_bytes(&self.root, rel, disk, &bytes) {
+            match crate::vault::write_file_bytes(tree, &self.root, rel, disk, &bytes) {
                 Ok(crate::vault::BytesWrite::Written) => {}
                 Ok(crate::vault::BytesWrite::Changed { copy }) => {
                     if let Some(copy) = copy {
@@ -2442,7 +2454,7 @@ mod tests {
         let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
         fault::also(Step::Rename, 0, Fault::Error);
         // (the line that makes it fail: the early `return Ok(SettingsSave::Unchanged);` of `if disk.is_some() && ours == self.settings_base` in `save_settings_inner`)
-        let saved = d.save_settings_with(&gate);
+        let saved = d.save_settings_with(&gate, crate::git::TreeGuard::shared_test());
         let seen = fault::seen();
         drop(armed);
         assert!(matches!(saved, Ok(SettingsSave::Unchanged)), "{saved:?}");
@@ -2451,7 +2463,7 @@ mod tests {
         // the same fault does stop a save that has something to write, so it covers the write
         d.settings.bibliography = "new.bib".into();
         let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
-        let saved = d.save_settings_with(&gate);
+        let saved = d.save_settings_with(&gate, crate::git::TreeGuard::shared_test());
         let seen = fault::seen();
         drop(armed);
         assert!(saved.is_err() && seen.contains(&Step::OpenTemp), "{saved:?} {seen:?}");

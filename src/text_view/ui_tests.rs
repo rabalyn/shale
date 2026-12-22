@@ -259,7 +259,7 @@ fn edit_315_a_save_writes_exactly_the_buffer_of_a_bib_a_yml_and_a_txt_with_no_fr
         w.append(rel, more);
         w.hl.frames(&mut w.app, 2);
         assert!(w.painted("Edited"), "{rel} says it is not saved: {:?}", w.hl.text);
-        w.app.save_text(Path::new(rel));
+        w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new(rel));
         let bytes = w.on_disk(rel);
         assert_eq!(String::from_utf8(bytes).unwrap(), expected, "{rel}: the file holds exactly the buffer, no `---` block and no `created:` or `modified:`");
         assert!(!w.doc(rel).dirty);
@@ -276,10 +276,10 @@ fn edit_315_crlf_and_the_byte_order_mark_are_kept_as_found() {
     w.open_text("crlf.txt");
     assert_eq!(w.doc("crlf.txt").text, "a\nb\n", "the buffer has line feeds only and no mark");
     w.append("crlf.txt", "c\n");
-    w.app.save_text(Path::new("crlf.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("crlf.txt"));
     assert_eq!(w.on_disk("crlf.txt"), "\u{feff}a\r\nb\r\nc\r\n".as_bytes());
     // an edit that makes no change to the bytes leaves the file as it is
-    w.app.save_text(Path::new("crlf.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("crlf.txt"));
     assert_eq!(w.on_disk("crlf.txt"), "\u{feff}a\r\nb\r\nc\r\n".as_bytes());
 }
 
@@ -299,7 +299,7 @@ fn edit_315_a_file_over_the_limit_or_with_control_or_invisible_characters_stays_
         let before = w.on_disk(rel);
         w.hl.frame(&mut w.app, vec![egui::Event::Text("Q".into()), key(egui::Key::S, CTRL)]);
         w.hl.frames(&mut w.app, 2);
-        w.app.save_text(Path::new(rel));
+        w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new(rel));
         assert_eq!(w.on_disk(rel), before, "{rel} is as it was");
     }
 }
@@ -340,7 +340,7 @@ fn edit_315_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_c
     // an edit that is not saved yet, and a file changed by another program meanwhile
     w.append("plain.txt", "mine\n");
     std::fs::write(w.dir.join("plain.txt"), "theirs, longer than before\n").unwrap();
-    w.app.save_text(Path::new("plain.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("plain.txt"));
     assert_eq!(w.on_disk("plain.txt"), b"theirs, longer than before\n", "the other program's file stays");
     let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
     assert_eq!(copies.len(), 1, "{copies:?}");
@@ -356,13 +356,13 @@ fn edit_315_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encod
     w.open_text("utf16.txt");
     assert!(w.painted("UTF-16 LE"), "{:?}", w.hl.text);
     w.append("utf16.txt", "x");
-    w.app.save_text(Path::new("utf16.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("utf16.txt"));
     assert_eq!(w.on_disk("utf16.txt"), crate::encoding::Charset::encode_utf16("hi\nx", true, true));
     w.open_text("latin.txt");
     w.shows("café");
     assert!(w.painted("Windows-1252"), "{:?}", w.hl.text);
     w.append("latin.txt", "\u{20ac}");
-    w.app.save_text(Path::new("latin.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("latin.txt"));
     assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n\x80", "the euro sign is a byte of Windows-1252");
 }
 
@@ -378,7 +378,7 @@ fn edit_315_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_wi
     assert!(w.painted("ISO-8859-1"), "{:?}", w.hl.text);
     assert_eq!(w.doc("latin.txt").text, "café\n");
     w.append("latin.txt", "\u{20ac}");
-    w.app.save_text(Path::new("latin.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("latin.txt"));
     assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n", "nothing is written");
     assert_eq!(w.doc("latin.txt").blocked, Some(('\u{20ac}', 2)));
     w.hl.frames(&mut w.app, 2);
@@ -403,7 +403,7 @@ fn edit_315_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_
     w.hl.frames(&mut w.app, 2);
     assert!(w.doc("mac.txt").dirty && w.painted("Edited"));
     assert_eq!(w.on_disk("mac.txt"), b"one\rtwo\r");
-    w.app.save_text(Path::new("mac.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("mac.txt"));
     assert_eq!(w.on_disk("mac.txt"), format!("one{0}two{0}", super::edit::NATIVE.chars()).as_bytes());
     w.hl.frames(&mut w.app, 2);
     assert!(!w.painted("Convert to"), "asked once");
@@ -416,7 +416,7 @@ fn edit_315_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_
     assert!(w.app.vdata.state.keep_line_ends.contains(&"mac2.txt".to_string()));
     assert!(!w.painted("Convert to") && !w.doc("mac2.txt").dirty);
     w.append("mac2.txt", "three\n");
-    w.app.save_text(Path::new("mac2.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("mac2.txt"));
     assert_eq!(w.on_disk("mac2.txt"), b"one\rtwo\rthree\r");
 }
 
@@ -464,7 +464,7 @@ fn edit_315_the_encoding_question_and_the_line_end_question_show_together_and_bo
     w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 2);
     assert!(w.doc("both.txt").dirty && w.doc("both.txt").charset == crate::encoding::Charset::Utf8);
-    w.app.save_text(Path::new("both.txt"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("both.txt"));
     assert_eq!(w.on_disk("both.txt"), format!("café{0}x{0}", foreign.chars()).as_bytes());
     // the question about the line ends is still there, and keeping is stored
     let keep = w.hl.find_label(&mut w.app, &format!("Keep {}", foreign.name()));
@@ -514,7 +514,7 @@ fn data_008_a_windows_1252_note_is_edited_and_saved_in_windows_1252_byte_exact_a
     assert_eq!(w.on_disk("Old.md"), original, "showing it writes nothing");
     let edited = format!("{CAFE}Ça va très bien, 7 € – ok.\n");
     type_text(&mut w, "Old.md", &edited);
-    w.app.save_note(Path::new("Old.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Old.md"));
     let disk = w.on_disk("Old.md");
     assert!(std::str::from_utf8(&disk).is_err(), "still not UTF-8");
     let text = Windows1252.decode_single(&disk);
@@ -597,7 +597,7 @@ fn data_008_a_utf8_note_with_a_stray_byte_stays_unreadable_and_is_never_written(
     assert!(!w.painted("Convert to UTF-8"), "no banner: it would turn “Ã¤” into text");
     type_text(&mut w, "Dam.md", "# Changed\n");
     w.app.flush_all();
-    w.app.save_note(Path::new("Dam.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Dam.md"));
     assert_eq!(w.on_disk("Dam.md"), bytes, "never written");
 }
 
@@ -822,7 +822,7 @@ fn sync_013_after_a_sync_that_changed_text_files_a_tab_without_edits_shows_the_n
     w.shows("synced plain");
     assert_eq!((w.doc("plain.txt").text.to_string(), w.doc("plain.txt").dirty), ("synced plain\n".to_string(), false), "the tab without edits shows the new text");
     // the next save: the edits go to a conflict copy and the synced file stays
-    w.app.save_text(Path::new("conf.yml"));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("conf.yml"));
     assert_eq!(w.on_disk("conf.yml"), b"synced: 1\n", "the synced file stays");
     let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
     assert_eq!(copies.len(), 1, "{copies:?}");

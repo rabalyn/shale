@@ -587,13 +587,7 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// `tree` (SYNC-146).
 pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
-    settle_hidden_names_held(vault, tracked)
-}
-
-/// [`settle_hidden_names`] for a caller that holds the lock but has no guard to hand over: the first snapshot of a history (`history::snapshot_held`, reached from
-/// the window's saves of text files, which get their guard in the second phase of #1367).
-pub(crate) fn settle_hidden_names_held(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
-    let s = crate::vault::settle_hidden(vault, std::time::SystemTime::now());
+    let s = crate::vault::settle_hidden(tree, vault, std::time::SystemTime::now());
     crate::device_local::tell(s.told);
     // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
     // may hold a note under a hidden name, and the sync stops. The check of git counts an error as tracked.

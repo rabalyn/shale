@@ -2,6 +2,7 @@
 //! people of an imported e-mail or event, and matching them to existing contact notes by
 //! e-mail address or name.
 
+use crate::git::TreeGuard;
 use crate::markdown;
 use crate::vault::{rel_to_string, Vault};
 use std::collections::HashMap;
@@ -213,7 +214,7 @@ pub fn link_to(vault: &Vault, rel: &Path) -> String {
 
 /// Make sure the person has a contact note (made in `dir`, the people folder, if needed; a note in
 /// any of the `other` address books counts as theirs). Returns its path.
-pub fn ensure_note(vault: &mut Vault, dir: &str, other: &[String], p: &Person) -> Result<PathBuf, String> {
+pub fn ensure_note(tree: &TreeGuard, vault: &mut Vault, dir: &str, other: &[String], p: &Person) -> Result<PathBuf, String> {
     if let Some(e) = &p.existing {
         if vault.abs(e).exists() {
             return Ok(e.clone());
@@ -226,7 +227,7 @@ pub fn ensure_note(vault: &mut Vault, dir: &str, other: &[String], p: &Person) -
     }
     let name = markdown::link_safe_name(&markdown::sanitize_note_name(&p.name.replace('/', "-")));
     let rel = vault.new_note_path_max(&crate::import::clean_folder(dir)?, if name.is_empty() { "Unknown" } else { &name }, crate::fsutil::MADE_NAME_MAX);
-    vault.create_file(&rel, &note_for(p)).map_err(|e| format!("could not make the contact note for {}: {e}", p.name))
+    vault.create_file(tree, &rel, &note_for(p)).map_err(|e| format!("could not make the contact note for {}: {e}", p.name))
 }
 
 /// The keys of a person note that the contact card shows (PPL-024), each with the other names under which a note may hold the
@@ -321,11 +322,11 @@ mod tests {
         assert_eq!(p[2].existing.as_deref(), Some(Path::new("Adressbuch/Bauamt Info.md")));
         // a new person gets a note from the template, once
         let new = Person { name: "Anna Schmidt".into(), email: "anna@lindner.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &[], &new).unwrap();
+        let rel = ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &[], &new).unwrap();
         assert_eq!(rel, PathBuf::from("Adressbuch/Anna Schmidt.md"));
         let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
         assert!(text.contains("email: \"anna@lindner.example\"\norganization: \"lindner.example\"\ntags: [person]") && text.contains("# Anna Schmidt"), "{text}");
-        assert_eq!(ensure_note(&mut v, "Adressbuch", &[], &new).unwrap(), rel, "not made twice");
+        assert_eq!(ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &[], &new).unwrap(), rel, "not made twice");
         assert_eq!(link_to(&v, &rel), "[[Anna Schmidt]]");
         let free = Person { email: "x@gmail.com".into(), ..new.clone() };
         assert!(!note_for(&free).contains("organization:"));
@@ -356,9 +357,9 @@ mod tests {
         assert_eq!(a, vec![("Hans Müller".to_string(), "hans@arch.example".to_string()), ("Berta Frei".to_string(), "berta@amt.example".to_string())], "the completion offers both books");
         // a person of the second book is not made again, a new one is made in the people folder
         let known = Person { name: "Berta Frei".into(), email: String::new(), role: Role::To, existing: None, on: true };
-        assert_eq!(ensure_note(&mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
+        assert_eq!(ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
         let new = Person { name: "Neu Person".into(), ..known };
-        assert_eq!(ensure_note(&mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
+        assert_eq!(ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &["Zammad-Kontakte".to_string()], &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
     }
 
     // spec: PPL-003, EXT-114, ZAM-060
@@ -382,10 +383,10 @@ mod tests {
         let (people, books) = (settings.new_contact_folder(), settings.book_folders());
         assert_eq!(people, "Adressbuch");
         let new = Person { name: "Neu Person".into(), email: "neu@x.example".into(), role: Role::From, existing: None, on: true };
-        assert_eq!(ensure_note(&mut v, &people, &books, &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
+        assert_eq!(ensure_note(crate::git::TreeGuard::shared_test(), &mut v, &people, &books, &new).unwrap(), PathBuf::from("Adressbuch/Neu Person.md"));
         // a person the add-on's book has is found there and not made again, and nothing was written into the book
         let known = Person { name: "Berta Frei".into(), email: String::new(), ..new };
-        assert_eq!(ensure_note(&mut v, &people, &books, &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
+        assert_eq!(ensure_note(crate::git::TreeGuard::shared_test(), &mut v, &people, &books, &known).unwrap(), PathBuf::from("Zammad-Kontakte/Berta Frei.md"));
         let mut files: Vec<String> = std::fs::read_dir(d.join("Zammad-Kontakte")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         files.sort();
         assert_eq!(files, ["Berta Frei.md"]);
@@ -402,11 +403,11 @@ mod tests {
         let d = test_dir::TestDir::new("people-portable");
         let mut v = Vault::open(&d).unwrap();
         let p = Person { name: "Dr. Müller: Hans?".into(), email: "h@x.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &[], &p).unwrap();
+        let rel = ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &[], &p).unwrap();
         assert_eq!(rel, PathBuf::from("Adressbuch/Dr. Müller- Hans-.md"));
         assert_eq!(link_to(&v, &rel), "[[Dr. Müller- Hans-]]", "the link has the name the note got");
         let long = Person { name: "L".repeat(300), email: "l@x.example".into(), role: Role::From, existing: None, on: true };
-        let rel = ensure_note(&mut v, "Adressbuch", &[], &long).unwrap();
+        let rel = ensure_note(crate::git::TreeGuard::shared_test(), &mut v, "Adressbuch", &[], &long).unwrap();
         assert!(rel.file_name().unwrap().len() <= 127, "{rel:?}");
     }
 

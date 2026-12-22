@@ -3,6 +3,7 @@
 //! is the status of entries as [`crate::push_status`] reads it. Both are hostile input: a file over its limit, not valid or with a secret key
 //! is dropped with a line in the result and the old one stays.
 
+use crate::git::TreeGuard;
 use crate::push_status::model::{State, Status, MAX_FILE};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -23,7 +24,8 @@ pub fn state_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {
 /// Looks at the state file before a run hands it to the helper (the helper writes nothing in the vault, #1394): a file that is not there is none, a
 /// file that is a JSON object is used, a file that is not is kept beside it as `<name>.broken-<date>` and said (`Ok(Some(line))`), and a file that cannot be
 /// read, is over the limit or cannot be set aside is left alone and the push does not start (`Err`).
-pub fn settle_state(path: &Path) -> Result<Option<String>, String> {
+pub fn settle_state(tree: &TreeGuard, vault: &Path, path: &Path) -> Result<Option<String>, String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -87,11 +89,11 @@ pub struct Scope<'a> {
 
 /// Takes `state.json` and `status.json` of `out` into the vault's `.shale/sinks/`. A file that is not there is not an error (a dry run
 /// leaves none), a link is not followed, and a file that cannot be used leaves the old one in place.
-pub fn take(out: &Path, scope: &Scope) -> Taken {
+pub fn take(tree: &TreeGuard, out: &Path, scope: &Scope) -> Taken {
     let mut taken = Taken::default();
     match read_checked(out, STATE_NAME, MAX_STATE) {
         Ok(Some(bytes)) => match check_state(&bytes, scope.secret_fields) {
-            Ok(()) => match write_state(scope, &bytes) {
+            Ok(()) => match write_state(tree, scope, &bytes) {
                 Ok(line) => {
                     taken.state = true;
                     taken.lines.extend(line);
@@ -104,7 +106,7 @@ pub fn take(out: &Path, scope: &Scope) -> Taken {
         Err(e) => taken.lines.push(format!("the state of the sink was not kept: {e}")),
     }
     match read_checked(out, STATUS_NAME, MAX_FILE) {
-        Ok(Some(bytes)) => match write_status(&bytes, scope) {
+        Ok(Some(bytes)) => match write_status(tree, &bytes, scope) {
             Ok(mut lines) => {
                 taken.status = true;
                 taken.lines.append(&mut lines);
@@ -137,7 +139,7 @@ fn read_checked(out: &Path, name: &str, limit: u64) -> Result<Option<Vec<u8>>, S
 /// was given ([`Scope::given`]). When it holds others, they are kept beside it as a conflict copy first (a version the run has not seen), then the state of this run, which
 /// knows the pages just pushed, is written over exactly the bytes that were copied; the answer names the copy. No copy, no write, and an error that says so. A file that was
 /// deleted meanwhile is written anew. When another program saves it between the look and the replace the look is made again, at most `NOTE_TRIES` times in all.
-fn write_state(scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
+fn write_state(tree: &TreeGuard, scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
     let path = state_path(scope.vault, scope.addon, scope.sink);
     let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
     if let Some(dir) = path.parent() {
@@ -151,11 +153,11 @@ fn write_state(scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
             Err(e) => return Err(format!("the state file {} could not be read ({e}): the state of this run was not written", path.display())),
         };
         if let Some(other) = now.as_deref().filter(|n| Some(*n) != scope.given) {
-            let copy = crate::vault::write_conflict_copy(scope.vault, rel, other)
+            let copy = crate::vault::write_conflict_copy(tree, scope.vault, rel, other)
                 .map_err(|e| format!("the state file {} was changed while the push ran and its other version could not be kept ({e}): the state of this run was not written", path.display()))?;
             copies.push(copy);
         }
-        match crate::vault::write_file_bytes(scope.vault, rel, now.as_deref(), bytes) {
+        match crate::vault::write_file_bytes(tree, scope.vault, rel, now.as_deref(), bytes) {
             Ok(crate::vault::BytesWrite::Written) => {
                 return Ok((!copies.is_empty()).then(|| {
                     format!(
@@ -179,7 +181,7 @@ fn write_state(scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
 /// times in all; then the answer is an error and nothing was written. A status that is there and cannot be read (not JSON, over its limit) is no longer overwritten as
 /// "as good as none" for a push of only some notes: it is kept beside as `<name>.broken-<date>` first, with a line. A push of all notes makes its status from the run alone: it replaces what
 /// is there, checked the same way, and a file that is over its limit is kept beside too. A file that was deleted meanwhile is written anew.
-fn write_status(bytes: &[u8], scope: &Scope) -> Result<Vec<String>, String> {
+fn write_status(tree: &TreeGuard, bytes: &[u8], scope: &Scope) -> Result<Vec<String>, String> {
     let path = status_path(scope.vault, scope.addon, scope.sink);
     let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
     let not_kept = |e: String| format!("the status of the entries was not kept: {e}");
@@ -202,7 +204,7 @@ fn write_status(bytes: &[u8], scope: &Scope) -> Result<Vec<String>, String> {
             _ => None,
         };
         let (status, mut lines) = take_status(bytes, scope, kept).map_err(not_kept)?;
-        match crate::vault::write_file_bytes(scope.vault, rel, now.as_deref(), &status.to_bytes()) {
+        match crate::vault::write_file_bytes(tree, scope.vault, rel, now.as_deref(), &status.to_bytes()) {
             Ok(crate::vault::BytesWrite::Written) => {
                 said.append(&mut lines);
                 return Ok(said);

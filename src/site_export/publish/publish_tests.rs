@@ -595,7 +595,7 @@ fn site_093_publish_anyway_is_remembered_until_the_note_changes_and_the_other_fi
     // "publish anyway (I checked)" as the dialog does it
     let mut memory = crate::personal_data::Memory::load(&st.f.dir);
     memory.allow(crate::site_export::personal::SCOPE, &found);
-    memory.save(&st.f.dir).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &st.f.dir).unwrap();
     st.publish().unwrap();
     // nothing changed: publishing again does not ask again
     st.publish().unwrap();

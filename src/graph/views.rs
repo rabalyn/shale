@@ -9,6 +9,7 @@ use super::colours::Mode;
 use super::search::Term;
 use super::tags::{self, TagForce};
 use super::{DateBy, GraphView, Layout};
+use crate::git::TreeGuard;
 use crate::vault_state::{GraphFilter, VaultSettings};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -304,13 +305,13 @@ impl Autosave {
     /// again by itself; the next change marks it again. The file is replaced only if it still holds what was read or written last
     /// ([`Store::write`]): another version is kept beside it first and named in the answer; a file of a newer Shale is not written, the view is locked
     /// and the answer is an error.
-    pub fn save(&mut self, store: &Store, id: &GraphId, name: &str, look: &Look, unix: u64) -> std::io::Result<Saved> {
+    pub fn save(&mut self, tree: &TreeGuard, store: &Store, id: &GraphId, name: &str, look: &Look, unix: u64) -> std::io::Result<Saved> {
         self.dirty = None;
         if self.locked {
             return Ok(Saved::default());
         }
         let Some(next) = next_file(self.last.as_ref(), name, look, unix) else { return Ok(Saved::default()) };
-        let Some(done) = store.write(id, &next, self.known.as_deref())? else {
+        let Some(done) = store.write(tree, id, &next, self.known.as_deref())? else {
             self.locked = true;
             return Err(std::io::Error::other("the file was changed elsewhere by a newer version of Shale, so it is left as it is and this change is not saved"));
         };
@@ -435,11 +436,12 @@ impl Store {
     ///   replaced only if it still holds exactly the copied bytes; when it changed again meanwhile the file is looked at again, and the earlier copy stays and is named too.
     ///
     /// No copy, no write. A link, a folder, a file that is too big or cannot be read is an error and nothing is written. Nothing is written while writing is off.
-    pub fn write(&self, id: &GraphId, file: &SavedView, known: Option<&[u8]>) -> std::io::Result<Option<Wrote>> {
+    pub fn write(&self, tree: &TreeGuard, id: &GraphId, file: &SavedView, known: Option<&[u8]>) -> std::io::Result<Option<Wrote>> {
         let bytes = crate::vault_state::to_bytes(file);
         if !self.write {
             return Ok(Some(Wrote { bytes, kept: vec![] }));
         }
+        tree.covers(&self.root)?;
         let dir = self.dir();
         crate::fsutil::ensure_no_links(&self.root, &dir)?;
         std::fs::create_dir_all(&dir)?;
@@ -459,7 +461,7 @@ impl Store {
             if read == Some(bytes.as_slice()) {
                 return Ok(Some(Wrote { bytes, kept }));
             }
-            match crate::vault::write_file_bytes(&self.root, &rel, read, &bytes) {
+            match crate::vault::write_file_bytes(tree, &self.root, &rel, read, &bytes) {
                 Ok(crate::vault::BytesWrite::Written) => return Ok(Some(Wrote { bytes, kept })),
                 Ok(crate::vault::BytesWrite::Changed { copy }) => kept.extend(copy.map(|c| self.root.join(c))),
                 // deleted meanwhile: the next look finds none and makes it anew, as before
@@ -551,7 +553,7 @@ impl Graphs {
         // the first view is written from the old keys of the settings under the lock, tried once: while another job has it the look is worked out from a copy of the
         // settings and set in the view at once, marked as changed (the tick writes it when the lock is free), and the keys stay in the settings, taken at the next
         // opening, when the file is there (SYNC-146)
-        let held = if had_file { None } else { self.tree.as_ref().map(crate::git::TreeLock::try_hold) };
+        let held = if had_file { None } else { Some(self.tree.clone().unwrap_or_else(|| crate::git::TreeLock::for_vault(&store.root)).try_hold()) };
         let busy = matches!(held, Some(None));
         let old = if busy { take_old(&mut settings.clone()) } else { take_old(settings) };
         for v in [&mut self.global, &mut self.local] {
@@ -562,13 +564,13 @@ impl Graphs {
         let mut problems = vec![];
         if let Some(look) = old.as_ref().filter(|_| !had_file) {
             self.global.set_look(look);
-            if busy {
-                self.global.save.changed(crate::scheduler::now());
-            } else {
-                match self.global.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
+            if let Some(tree) = held.as_ref().and_then(Option::as_ref) {
+                match self.global.write(tree, &store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
                     Ok((_, said)) => problems.extend(said),
                     Err(e) => problems.push(e),
                 }
+            } else {
+                self.global.save.changed(crate::scheduler::now());
             }
         }
         self.saved = store.list();
@@ -684,12 +686,12 @@ impl Graphs {
     pub fn close(&mut self, id: &GraphId) -> Vec<String> {
         let Some(at) = self.more.iter().position(|v| v.id == *id) else { return vec![] };
         // a change that waits is written under the lock, tried once: while another job has it the view stays in memory and the tick of the window writes it later (SYNC-146)
-        let held = if self.more[at].save.pending() { self.tree.as_ref().map(crate::git::TreeLock::try_hold) } else { None };
+        let held = if self.more[at].save.pending() { self.lock().map(|l| l.try_hold()) } else { None };
         if matches!(held, Some(None)) {
             return vec![];
         }
         let mut view = self.more.remove(at);
-        let problems = self.store.as_ref().and_then(|s| view.flush(s)).into_iter().collect();
+        let problems = held.flatten().and_then(|tree| self.store.as_ref().and_then(|s| view.flush(&tree, s))).into_iter().collect();
         self.refresh_live();
         problems
     }
@@ -748,12 +750,11 @@ impl Graphs {
     pub fn save_now(&mut self, id: &GraphId) -> Option<String> {
         let store = self.store.clone()?;
         // under the lock, tried once: while another job has it nothing is written and the change stays marked (SYNC-146)
-        let _held = match self.tree.as_ref().map(crate::git::TreeLock::try_hold) {
-            Some(None) => return Some(crate::i18n::tr("graph-view-busy")),
-            Some(held) => held,
-            None => None,
+        let tree = match self.lock()?.try_hold() {
+            Some(tree) => tree,
+            None => return Some(crate::i18n::tr("graph-view-busy")),
         };
-        let told = match self.view_mut(id)?.write(&store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
+        let told = match self.view_mut(id)?.write(&tree, &store, crate::scheduler::now(), crate::scheduler::unix_now(), true) {
             Ok((_, said)) => said,
             Err(e) => Some(e),
         };
@@ -763,13 +764,13 @@ impl Graphs {
 
     /// The step of a frame: the views whose time has come are written (LINK-072). Nothing is looked at but one comparison for each view
     /// while nothing was changed. The problems of the writes, and the other versions that were kept as a copy (#1433).
-    pub fn tick(&mut self, now: Instant, unix: u64) -> Vec<String> {
+    pub fn tick(&mut self, tree: &TreeGuard, now: Instant, unix: u64) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
         let Some(store) = store.as_ref().filter(|s| s.write) else { return vec![] };
         let mut problems = vec![];
         let mut wrote = false;
         for v in [global, local].into_iter().chain(more.iter_mut()) {
-            match v.write(store, now, unix, false) {
+            match v.write(tree, store, now, unix, false) {
                 Ok((w, said)) => {
                     wrote |= w;
                     problems.extend(said);
@@ -784,6 +785,11 @@ impl Graphs {
     }
 
     /// The lock on the vault's files, which the writes of the views hold (SYNC-146).
+    /// The lock the writes of the views take: the window's, else the one of the store's vault.
+    fn lock(&self) -> Option<crate::git::TreeLock> {
+        self.tree.clone().or_else(|| self.store.as_ref().map(|s| crate::git::TreeLock::for_vault(&s.root)))
+    }
+
     pub fn set_tree(&mut self, tree: crate::git::TreeLock) {
         self.tree = Some(tree);
     }
@@ -823,10 +829,10 @@ impl Graphs {
     }
 
     /// Write every view that has a change that waits (the vault closes, LINK-072); the problems, and the other versions that were kept as a copy (#1433).
-    pub fn flush_all(&mut self) -> Vec<String> {
+    pub fn flush_all(&mut self, tree: &TreeGuard) -> Vec<String> {
         let Graphs { global, local, more, store, .. } = self;
         let Some(store) = store.as_ref() else { return vec![] };
-        [global, local].into_iter().chain(more.iter_mut()).filter_map(|v| v.flush(store)).collect()
+        [global, local].into_iter().chain(more.iter_mut()).filter_map(|v| v.flush(tree, store)).collect()
     }
 }
 
@@ -895,7 +901,7 @@ mod tests {
         assert!(a.is_due(t0 + SAVE_AFTER));
         let (s, _dir) = store("autosave");
         let id = GraphId::main();
-        assert!(a.save(&s, &id, "Graph", &rings(), 100).unwrap().wrote);
+        assert!(a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Graph", &rings(), 100).unwrap().wrote);
         assert!(!a.pending(), "written: nothing waits");
         let mut locked = Autosave::loaded(SavedView { version: VERSION + 1, ..Default::default() }, Vec::new());
         locked.changed(t0);
@@ -936,16 +942,16 @@ mod tests {
         let id = GraphId::parse("g0123abcd").unwrap();
         let mut a = Autosave::default();
         a.changed(Instant::now());
-        assert!(a.save(&s, &id, "Mine, with / and : and .. in it", &rings(), 77).unwrap().wrote);
+        assert!(a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine, with / and : and .. in it", &rings(), 77).unwrap().wrote);
         assert_eq!(s.path(&id), dir.join(".shale").join("graphs").join("g0123abcd.json"), "the id, never the name, is the file name");
         let (back, bytes) = s.load_raw(&id).unwrap();
         assert_eq!((back.name.as_str(), back.at, back.look.clone()), ("Mine, with / and : and .. in it", 77, rings()));
         let mut a = Autosave::loaded(back, bytes);
         a.changed(Instant::now());
-        assert!(a.save(&s, &id, "Mine", &rings(), 99).unwrap().wrote);
+        assert!(a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 99).unwrap().wrote);
         assert_eq!(s.load(&id).unwrap().history.len(), 1, "the history is in the file of the view");
         let off = Store { write: false, ..s.clone() };
-        off.write(&GraphId::side(), &SavedView::default(), None).unwrap();
+        off.write(crate::git::TreeGuard::shared_test(), &GraphId::side(), &SavedView::default(), None).unwrap();
         assert!(!off.exists(&GraphId::side()), "nothing is written while writing is off");
     }
 
@@ -954,7 +960,7 @@ mod tests {
     fn link_045_the_list_of_saved_views_is_by_the_newest_save_and_cut_at_two_hundred() {
         let (s, dir) = store("list");
         for (id, name, at) in [("g00000001", "Old", 10), ("g00000002", "New", 30), ("main", "", 20)] {
-            s.write(&GraphId::parse(id).unwrap(), &SavedView { name: name.into(), at, ..Default::default() }, None).unwrap();
+            s.write(crate::git::TreeGuard::shared_test(), &GraphId::parse(id).unwrap(), &SavedView { name: name.into(), at, ..Default::default() }, None).unwrap();
         }
         let list = s.list();
         assert_eq!(list.iter().map(|e| (e.id.as_str(), e.name.as_str())).collect::<Vec<_>>(), [("g00000002", "New"), ("main", "Graph"), ("g00000001", "Old")]);
@@ -969,8 +975,8 @@ mod tests {
     fn link_045_forgetting_a_view_deletes_its_file_and_nothing_else() {
         let (s, dir) = store("forget");
         let (a, b) = (GraphId::parse("g00000001").unwrap(), GraphId::parse("g00000002").unwrap());
-        s.write(&a, &SavedView::default(), None).unwrap();
-        s.write(&b, &SavedView::default(), None).unwrap();
+        s.write(crate::git::TreeGuard::shared_test(), &a, &SavedView::default(), None).unwrap();
+        s.write(crate::git::TreeGuard::shared_test(), &b, &SavedView::default(), None).unwrap();
         std::fs::write(dir.join("note.md"), "x").unwrap();
         assert!(s.forget(&a).unwrap());
         assert!(!s.forget(&a).unwrap(), "no file, nothing deleted");
@@ -999,7 +1005,7 @@ mod tests {
         std::fs::write(folder.join("con.json"), "{}").unwrap();
         std::fs::write(folder.join("..json"), "{}").unwrap();
         std::fs::write(folder.join("g1.json"), "{}").unwrap();
-        s.write(&GraphId::main(), &SavedView { name: "Fine".into(), ..Default::default() }, None).unwrap();
+        s.write(crate::git::TreeGuard::shared_test(), &GraphId::main(), &SavedView { name: "Fine".into(), ..Default::default() }, None).unwrap();
         assert_eq!(s.list().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["main"], "the files the id rule does not allow are not even opened");
         #[cfg(unix)]
         {
@@ -1008,7 +1014,7 @@ mod tests {
             let linked = GraphId::parse("g00000004").unwrap();
             std::os::unix::fs::symlink(&target, s.path(&linked)).unwrap();
             assert!(s.load(&linked).is_none(), "a link is not followed");
-            assert!(s.write(&linked, &SavedView::default(), None).is_err() || std::fs::read_to_string(&target).unwrap().contains("outside"), "and never written through");
+            assert!(s.write(crate::git::TreeGuard::shared_test(), &linked, &SavedView::default(), None).is_err() || std::fs::read_to_string(&target).unwrap().contains("outside"), "and never written through");
         }
     }
 
@@ -1049,7 +1055,7 @@ mod tests {
         let mut a = Autosave::loaded(file, bytes);
         a.changed(Instant::now());
         assert!(!a.pending());
-        assert!(!a.save(&s, &id, "Mine", &Look::default(), 1).unwrap().wrote);
+        assert!(!a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &Look::default(), 1).unwrap().wrote);
         assert_eq!(std::fs::read_to_string(s.path(&id)).unwrap(), text, "the file is as it was");
     }
 
@@ -1080,7 +1086,13 @@ mod tests {
     #[test]
     fn link_047_an_existing_main_view_wins_over_the_old_settings() {
         let (s, dir) = store("migrate-wins");
-        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { years_off: vec![2020], ..Default::default() }, false), at: 3, ..Default::default() }, None).unwrap();
+        s.write(
+            crate::git::TreeGuard::shared_test(),
+            &GraphId::main(),
+            &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { years_off: vec![2020], ..Default::default() }, false), at: 3, ..Default::default() },
+            None,
+        )
+        .unwrap();
         let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
         let mut g = Graphs::new();
         let (migrated, _) = g.open_vault(&dir, true, &mut settings);
@@ -1106,7 +1118,7 @@ mod tests {
         assert_eq!(g.global.layout, Layout::Rings, "the look is in the view at once");
         assert!(g.has_unsaved() && !s.exists(&GraphId::main()), "marked as changed, and nothing was written");
         drop(other);
-        assert!(g.tick(Instant::now() + SAVE_AFTER * 2, 10).is_empty());
+        assert!(g.tick(crate::git::TreeGuard::shared_test(), Instant::now() + SAVE_AFTER * 2, 10).is_empty());
         assert_eq!(s.load(&GraphId::main()).unwrap().look.layout(), Layout::Rings, "written by the tick, when the lock is free");
         let mut again = Graphs::new();
         again.set_tree(tree);
@@ -1168,7 +1180,7 @@ mod tests {
         let id = GraphId::main();
         let mut first = Autosave::default();
         first.changed(Instant::now());
-        assert!(first.save(s, &id, "Graph", &rings(), 5).unwrap().wrote);
+        assert!(first.save(crate::git::TreeGuard::shared_test(), s, &id, "Graph", &rings(), 5).unwrap().wrote);
         let (file, bytes) = s.load_raw(&id).unwrap();
         (Autosave::loaded(file, bytes), s.path(&id))
     }
@@ -1195,7 +1207,7 @@ mod tests {
         std::fs::write(&path, theirs("Theirs")).unwrap();
         a.changed(Instant::now());
         // the break: in `Store::write` let every version count as the known one (`Some(b) => Some(b.as_slice())` as the second arm, no `keep_copy`): no copy, theirs is gone
-        let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+        let saved = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 20).unwrap();
         assert!(saved.wrote && saved.kept.len() == 1, "{saved:?}");
         assert_eq!(std::fs::read_to_string(&saved.kept[0]).unwrap(), theirs("Theirs"), "their version is whole in the copy");
         assert!(saved.kept[0].file_name().unwrap().to_string_lossy().starts_with("main.json.conflict-"), "{:?}", saved.kept);
@@ -1205,7 +1217,7 @@ mod tests {
         // an ordinary save after that makes no copy
         a.changed(Instant::now());
         // the break: in `Autosave::save` do not set `self.known` after the write: the file now differs from what is known and is copied again
-        let again = a.save(&s, &id, "Mine again", &rings(), 30).unwrap();
+        let again = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine again", &rings(), 30).unwrap();
         assert!(again.wrote && again.kept.is_empty(), "{again:?}");
         assert_eq!(copies(&dir).len(), 1);
     }
@@ -1221,7 +1233,7 @@ mod tests {
         let mut a = Autosave::default();
         a.changed(Instant::now());
         // the break: in `Store::write` read `known.is_none() ||` into the guard of the second arm: the unreadable file is overwritten
-        let saved = a.save(&s, &id, "Mine", &rings(), 1).unwrap();
+        let saved = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 1).unwrap();
         assert!(saved.wrote && saved.kept.len() == 1, "{saved:?}");
         assert_eq!(copies(&dir), ["{ not json".to_string()], "the file that could not be read is kept whole");
         assert_eq!(s.load(&id).unwrap().name, "Mine");
@@ -1231,7 +1243,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         b.changed(Instant::now());
         // the break: in `Store::write` answer a file that is not there with an error
-        let saved = b.save(&s2, &id, "Mine", &rings(), 40).unwrap();
+        let saved = b.save(crate::git::TreeGuard::shared_test(), &s2, &id, "Mine", &rings(), 40).unwrap();
         assert!(saved.wrote && saved.kept.is_empty(), "{saved:?}");
         assert_eq!(s2.load(&id).unwrap().name, "Mine");
     }
@@ -1246,7 +1258,7 @@ mod tests {
         std::fs::write(&path, newer).unwrap();
         a.changed(Instant::now());
         // the break: delete the arm of `Store::write` that answers `Ok(None)` for a newer file: it is copied and replaced
-        let err = a.save(&s, &id, "Mine", &rings(), 20).unwrap_err();
+        let err = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 20).unwrap_err();
         assert!(err.to_string().contains("newer version of Shale"), "{err}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer, "the file is as it was");
         assert!(copies(&dir).is_empty(), "no copy is made of it");
@@ -1268,7 +1280,7 @@ mod tests {
             a.changed(Instant::now());
             // the break: in `Store::write` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(&self.root, &abs, &bytes)?` (the unchecked write): their version is gone and `kept` is empty
             let armed = their_moments(&path, &[saves(&theirs("Theirs"))], plain, 0);
-            let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+            let saved = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 20).unwrap();
             drop(armed);
             assert!(saved.wrote && saved.kept.len() == 1, "plain {plain}: {saved:?}");
             assert_eq!(copies(&dir), [theirs("Theirs")], "plain {plain}");
@@ -1290,7 +1302,7 @@ mod tests {
         a.changed(Instant::now());
         // the break: in `Store::write` delete the arm `Err(e) if read.is_some() && e.kind() == NotFound => {}` (the error of the deleted file goes up)
         let armed = their_moments(&path, &[None], false, 0);
-        let saved = a.save(&s, &id, "Mine", &rings(), 20).unwrap();
+        let saved = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine", &rings(), 20).unwrap();
         drop(armed);
         assert!(saved.wrote && saved.kept.is_empty(), "{saved:?}");
         assert_eq!(s.load(&id).unwrap().name, "Mine");
@@ -1299,7 +1311,7 @@ mod tests {
         let every: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&theirs(&format!("T{i}")))).collect();
         // the break: in `Store::write` read `for _ in 0..1`, or end the function with `Ok(Some(Wrote { bytes, kept }))` after the loop
         let armed = their_moments(&path, &every, false, 0);
-        let err = a.save(&s, &id, "Mine too", &rings(), 30).unwrap_err();
+        let err = a.save(crate::git::TreeGuard::shared_test(), &s, &id, "Mine too", &rings(), 30).unwrap_err();
         drop(armed);
         assert!(err.to_string().contains("again and again") && err.to_string().contains("not saved"), "{err}");
         assert_eq!(s.load(&id).unwrap().name, format!("T{}", crate::vault::NOTE_TRIES - 1), "their last version stays");

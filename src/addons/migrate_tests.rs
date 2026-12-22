@@ -30,7 +30,7 @@ pub(super) fn inputs() -> Inputs {
 }
 
 pub(super) fn go(root: &Path, inputs: &Inputs) -> Report {
-    migrate::run(root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap()
+    migrate::run(crate::git::TreeGuard::shared_test(), root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap()
 }
 
 const CHAT: &str = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:test\"\nroom: Dev\nroom-id: \"!r:test\"\ndate: 2026-11-27\n---\n\n# Dev\n\n![[z_media/2026/11/chat.png]]\n";
@@ -197,7 +197,7 @@ fn addon_020_cancel_stops_between_two_notes_and_what_is_left_is_moved_by_the_nex
     let d = old_vault("addons-move-cancel");
     let cancel = Cancel::default();
     cancel.cancel();
-    let r = migrate::run(&d, &inputs(), &HashSet::new(), &cancel, &|_, _| {}).unwrap();
+    let r = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &cancel, &|_, _| {}).unwrap();
     assert!(r.cancelled && r.notes == 0 && !r.complete, "{r:?}");
     assert!(r.line().contains("Cancelled"), "{}", r.line());
     assert!(there(&d, "Mail/2026-12-01 Hello.md") && !journal::interrupted(&d));
@@ -205,7 +205,7 @@ fn addon_020_cancel_stops_between_two_notes_and_what_is_left_is_moved_by_the_nex
     // progress is told before each note
     let d = old_vault("addons-move-progress");
     let seen = std::sync::Mutex::new(Vec::new());
-    migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|done, total| seen.lock().unwrap().push((done, total))).unwrap();
+    migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|done, total| seen.lock().unwrap().push((done, total))).unwrap();
     assert_eq!(*seen.lock().unwrap(), [(0, 4), (1, 4), (2, 4), (3, 4)]);
 }
 
@@ -214,7 +214,7 @@ fn addon_020_cancel_stops_between_two_notes_and_what_is_left_is_moved_by_the_nex
 fn addon_022_a_note_with_unsaved_edits_stays_and_is_named() {
     let d = old_vault("addons-move-dirty");
     let skip: HashSet<PathBuf> = [PathBuf::from("Mail/2026-12-01 Hello.md")].into();
-    let r = migrate::run(&d, &inputs(), &skip, &Cancel::default(), &|_, _| {}).unwrap();
+    let r = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &skip, &Cancel::default(), &|_, _| {}).unwrap();
     assert_eq!((r.notes, r.unmoved.len()), (3, 1), "{r:?}");
     assert!(r.unmoved[0].why.contains("unsaved") && there(&d, "Mail/2026-12-01 Hello.md"));
 }
@@ -384,7 +384,7 @@ fn addon_038_the_vault_is_scanned_a_bounded_number_of_times_however_many_notes_m
 fn addon_038_a_crash_between_the_moves_and_the_link_pass_loses_nothing_and_the_next_run_finishes_the_links() {
     let d = old_vault("addons-move-crash-links");
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     assert!(crashed.is_err());
     // the files are in their new places, the journal says so, and the links of the person's own note still name the old ones
@@ -412,7 +412,7 @@ fn addon_038_after_a_crash_two_attachments_of_one_name_are_told_apart_by_the_jou
     put(&d, "z_media/B/image.png", "picture of B");
     put(&d, "Linker.md", "# Linker\n\n![[z_media/A/image.png]]\n![[z_media/B/image.png]]\n[a](Mail/2026-12-01 A.md)\n");
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     assert!(crashed.is_err());
     let r = go(&d, &inputs());
@@ -436,7 +436,7 @@ fn addon_038_a_crash_after_a_file_crossed_a_mount_loses_nothing_and_the_next_run
     let d = old_vault("addons-move-crash-fallback");
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(true));
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(false));
     assert!(crashed.is_err());
@@ -501,12 +501,12 @@ fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a
     fs::remove_file(d.join("Notes/A.md")).unwrap();
     fs::create_dir_all(d.join("Notes/A.md")).unwrap();
     // (it is an open link now, with the reason, not a stop: ADDON-042)
-    let repaired = migrate::repair_links(&mut vault, &done, &[]);
+    let repaired = migrate::repair_links(crate::git::TreeGuard::shared_test(), &mut vault, &done, &[]);
     assert_eq!(repaired.open.len(), 1, "{:?}", repaired.open);
     assert_eq!((repaired.open[0].note.as_path(), repaired.open[0].old.as_path()), (Path::new("Notes/A.md"), Path::new("Mail/B.md")));
     // a note that is gone since is no failure
     let gone = vec![(PathBuf::from("Mail/Gone.md"), PathBuf::from("addons/Mail/Gone.md"), Some(PathBuf::from("Notes/Gone.md")))];
-    assert!(migrate::repair_links(&mut vault, &[], &gone).open.is_empty());
+    assert!(migrate::repair_links(crate::git::TreeGuard::shared_test(), &mut vault, &[], &gone).open.is_empty());
 }
 
 // spec: ADDON-023, ADDON-038
@@ -519,7 +519,7 @@ fn addon_038_after_an_interrupted_move_a_path_link_to_a_note_follows_it_also_whe
     put(&d, "A.md", "[[Mail/B.md]] [[Social/B]] [m](Mail/B.md) [[Mail/Other]]\n");
     let mut vault = crate::vault::Vault::open(&d).unwrap();
     let done = [("Mail/B.md", "addons/Mail/2026/B.md"), ("Social/B.md", "addons/Social/2026/B.md")].map(|(f, t)| (PathBuf::from(f), PathBuf::from(t)));
-    assert!(migrate::repair_links(&mut vault, &done, &[]).open.is_empty());
+    assert!(migrate::repair_links(crate::git::TreeGuard::shared_test(), &mut vault, &done, &[]).open.is_empty());
     let mail = PathBuf::from("addons/Mail/2026/B.md");
     let resolved = &vault.notes[Path::new("A.md")].resolved;
     assert_eq!(resolved[..], [Some(mail.clone()), Some(PathBuf::from("addons/Social/2026/B.md")), Some(mail), None], "{}", read(&d, "A.md"));
@@ -536,7 +536,7 @@ fn addon_038_a_link_to_a_file_without_an_extension_is_not_taken_for_one_to_the_m
     let mut vault = crate::vault::Vault::open(&d).unwrap();
     assert_eq!(vault.notes[Path::new("A.md")].resolved[..], [Some(PathBuf::from("Mail/B"))], "the link finds the file");
     let done = [(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/2026/B.md"))];
-    let repaired = migrate::repair_links(&mut vault, &done, &[]);
+    let repaired = migrate::repair_links(crate::git::TreeGuard::shared_test(), &mut vault, &done, &[]);
     assert!(repaired.open.is_empty() && repaired.rewritten.is_empty());
     assert_eq!(read(&d, "A.md"), "[[Mail/B]]\n");
 }
@@ -623,7 +623,7 @@ fn addon_041_only_the_window_runs_the_move_the_command_line_never_moves() {
 /// changed since it was noted and leaves it alone. Natural and portable: no permissions, no clock.
 pub(super) fn go_while_editing(root: &Path, rel: &str, text: &str, inputs: &Inputs) -> Result<Report, String> {
     let done = std::cell::Cell::new(false);
-    migrate::run(root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {
+    migrate::run(crate::git::TreeGuard::shared_test(), root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {
         if !done.replace(true) {
             fs::write(root.join(rel), text).unwrap();
         }
@@ -643,7 +643,7 @@ fn addon_043_a_note_whose_journal_line_cannot_be_written_is_not_moved() {
     let item = plan.items.iter().find(|i| i.from == Path::new("Mail/2026-12-01 Hello.md")).unwrap();
     let mut journal = journal::Journal::unwritable(&d).unwrap();
     let (mut report, mut batch) = (Report::default(), migrate::Batch::default());
-    migrate::move_item(&mut vault, &inputs(), item, &mut journal, &mut report, &mut batch);
+    migrate::move_item(crate::git::TreeGuard::shared_test(), &mut vault, &inputs(), item, &mut journal, &mut report, &mut batch);
     assert_eq!(report.unmoved.len(), 1, "{report:?}");
     assert!(report.unmoved[0].why.contains("journal"), "{report:?}");
     assert!(there(&d, "Mail/2026-12-01 Hello.md") && !there(&d, "addons") && batch.moves.is_empty() && report.notes == 0, "nothing moved");
@@ -657,14 +657,14 @@ fn addon_043_a_file_whose_journal_line_cannot_be_written_is_not_moved_and_the_ne
     let mut journal = journal::Journal::unwritable(&d).unwrap();
     let mut batch = migrate::Batch::default();
     let f = migrate::plan::FileMove { from: PathBuf::from("z_media/2026/11/att.pdf"), copy: false };
-    let moved = migrate::move_file(&mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
+    let moved = migrate::move_file(crate::git::TreeGuard::shared_test(), &mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
     assert!(moved.is_err());
     assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf");
     assert!(!there(&d, "addons") && batch.moves.is_empty(), "not moved, so no link has to follow it");
     // the file that crosses a mount: its line is written first as well
     let mut batch = migrate::Batch::default();
     migrate::FORCE_COPY_FALLBACK.with(|c| c.set(true));
-    let moved = migrate::move_file(&mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
+    let moved = migrate::move_file(crate::git::TreeGuard::shared_test(), &mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
     migrate::FORCE_COPY_FALLBACK.with(|c| c.set(false));
     assert!(moved.is_err());
     assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf");
@@ -678,7 +678,7 @@ fn addon_043_a_file_whose_journal_line_cannot_be_written_is_not_moved_and_the_ne
 fn addon_043_the_line_comes_before_the_rename_and_a_stop_right_after_it_is_resumed_by_what_is_on_disk() {
     let d = old_vault("addons-move-write-ahead");
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     assert!(crashed.is_err());
     let text = fs::read_to_string(crate::device_local::local_dir(&d).join(journal::FILE)).unwrap();
@@ -891,7 +891,7 @@ fn addon_042_a_damaged_list_is_kept_and_said_and_one_that_cannot_be_read_stops_t
     // one that cannot be read (a folder where it belongs) stops the run before anything is touched or opened
     fs::create_dir_all(&file).unwrap();
     let before = bytes_of(&d);
-    let e = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
+    let e = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
     assert!(e.contains("cannot be read"), "{e}");
     assert_eq!(bytes_of(&d), before, "not one byte changed, the list was not overwritten");
 }
@@ -953,7 +953,7 @@ fn addon_042_the_readable_entries_of_a_damaged_list_are_written_back_at_once_so_
     // the run stops right after the load: the journal cannot be read
     let journal_file = crate::device_local::local_dir(&d).join(journal::FILE);
     fs::write(&journal_file, [0xff_u8, 0xfe]).unwrap();
-    let e = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
+    let e = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
     assert!(e.contains("journal"), "{e}");
     let seen = open_links::peek(&d);
     assert!(!seen.damaged && seen.entries.len() == 1, "{seen:?}");
@@ -1015,7 +1015,7 @@ fn addon_042_an_open_note_that_a_crashed_run_moved_is_still_followed_by_its_link
     put(&d, mail, &format!("{MAIL}\n![[../old/f.png]]\n"));
     open_links::write(&d, &[open_entry(mail, "old/f.png", "kept/new.png")]).unwrap();
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     assert!(crashed.is_err());
     assert_eq!(open_of(&d)[0].note, Path::new(mail), "the list on disk still has the old path");
@@ -1095,7 +1095,7 @@ fn addon_042_a_canvas_and_a_drawing_that_cannot_be_rewritten_are_listed_and_the_
     put(&d, "Sketch.excalidraw", &scene(""));
     // both are changed while the run goes on (a link added), so the link pass leaves them as they are
     let once = std::cell::Cell::new(false);
-    let r = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {
+    let r = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {
         if !once.replace(true) {
             fs::write(d.join("Plan.canvas"), CANVAS_EDITED).unwrap();
             fs::write(d.join("Sketch.excalidraw"), scene(" and [[Home]]")).unwrap();
@@ -1118,7 +1118,7 @@ fn addon_042_a_crash_before_the_link_pass_is_repaired_for_a_canvas_too() {
     let d = old_vault("addons-move-crash-canvas");
     put(&d, "Plan.canvas", CANVAS);
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
-    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    let crashed = migrate::run(crate::git::TreeGuard::shared_test(), &d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
     migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
     assert!(crashed.is_err());
     assert_eq!(read(&d, "Plan.canvas"), CANVAS);

@@ -3,6 +3,7 @@
 //! [`super::person_link`].
 
 use super::ShaleApp;
+use crate::git::TreeGuard;
 use crate::import::people;
 use crate::vault::{kind_of, rel_to_string, title_of, FileKind};
 use crate::vault_state::BookKind;
@@ -41,13 +42,13 @@ impl ShaleApp {
 
     /// A note just made in an own address book gets `created:` with the time it was made (PPL-023, VAULT-045), so the date a
     /// prefix would have held is kept; a note made elsewhere, a drawing and a note that has `created:` are left as they are.
-    pub(super) fn stamp_book_note(&mut self, rel: &Path) {
+    pub(super) fn stamp_book_note(&mut self, tree: &TreeGuard, rel: &Path) {
         if kind_of(rel) != FileKind::Note || !self.in_own_book(rel.parent().unwrap_or(Path::new(""))) {
             return;
         }
         let now = crate::note_props::format_timestamp(crate::time::now());
         let Some(v) = self.vault.as_mut() else { return };
-        let done = v.edit_note(rel, |text| {
+        let done = v.edit_note(tree, rel, |text| {
             let has = crate::markdown::front_matter_values(text).iter().any(|(k, _)| k.eq_ignore_ascii_case("created"));
             (!has).then(|| crate::note_props::set_property(text, "created", &now))
         });
