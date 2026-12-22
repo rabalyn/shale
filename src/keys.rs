@@ -558,6 +558,12 @@ impl Action {
         matches!(self, Action::NotePasteMarkdown | Action::FocusToggle)
     }
 
+    /// Whether the key belongs to the open list of a text box, which takes it itself ([`LinkSwitch`]): reading the scope for the window leaves it alone, else
+    /// the list would never see it (EXT-447).
+    fn is_of_link_list(self) -> bool {
+        self == Action::LinkDownload
+    }
+
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
     pub fn is_thesis_button(self) -> bool {
         THESIS_ACTIONS.contains(&self)
@@ -1026,7 +1032,7 @@ impl Keymap {
         let pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
         let depth = pending.len();
         let mut started = None;
-        for d in defs().filter(|d| scopes.contains(&d.scope)) {
+        for d in defs().filter(|d| scopes.contains(&d.scope) && !d.action.is_of_link_list()) {
             for b in self.bindings(d.action) {
                 if b.0.len() <= depth || b.0[..depth] != pending[..] || (single_only && b.0.len() > 1) {
                     continue;
@@ -1707,6 +1713,20 @@ mod tests {
         }
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), None, "the sequence still waits for its second key");
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), Some(Action::TreeToggleFolder), "and completes");
+    }
+
+    // spec: EXT-447
+    #[test]
+    fn ext_447_the_window_leaves_the_key_of_a_link_list_to_the_list() {
+        let mut k = linux();
+        let ctx = egui::Context::default();
+        let events = vec![key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT)];
+        let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+            assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Editor)), None);
+            let keys = LinkSwitch(k.bindings(Action::LinkDownload));
+            assert!(ui.input_mut(|i| keys.take(i)), "the list still finds it");
+        });
+        out.textures_delta.clear();
     }
 
     fn key_event(key: Key, mods: Modifiers) -> Event {
