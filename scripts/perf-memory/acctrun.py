@@ -275,9 +275,9 @@ def sync_loop(env, watch, step=None, since=None):
         time.sleep(a["sync_poll_s"])
 
 
-FORGE_NOTE = ("Forge: the Forges section of the sidebar and the issue list of the FIRST followed repository (a click on its Issues row, whose place an unsampled start of Shale in script mode printed) "
+FORGE_NOTE = ("Forge: the forge view and the issue list of the FIRST favourite repository (clicks on its row and its Issues row in the tree, whose places an unsampled start of Shale in script mode printed) "
               "scrolled with the wheel until no new page was asked for `forge_stall_rounds` rounds; the forge cache is in memory only, so a restart opens and scrolls the list the same way "
-              "(a restart that only showed the sidebar would measure an empty cache); `pages_seen` of the record is how many pages of the list the server's log shows")
+              "(a restart that only showed the tree would measure an empty cache); `pages_seen` of the record is how many pages of the list the server's log shows")
 
 
 def first_sync(env, names=("first-sync", "after-sync")):
