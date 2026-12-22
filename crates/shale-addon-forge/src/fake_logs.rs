@@ -1,4 +1,4 @@
-//! The job logs of the pretend forges (FRG-234, EXT-415, EXT-416): what `GET .../jobs/{id}/logs` (GitHub, Gitea, Forgejo) and `.../jobs/{id}/trace` (GitLab) answer, by job
+//! The job logs of the pretend forges (FRG-234, EXT-418, EXT-416): what `GET .../jobs/{id}/logs` (GitHub, Gitea, Forgejo) and `.../jobs/{id}/trace` (GitLab) answer, by job
 //! number, and how the pretend host keeps only the end of a body when the request asks for `tail_bytes` and says the length of the whole in `tail_of`, as the real host does.
 //!
 //! The jobs: [`SHORT`] a few lines with colours, [`BIG`] one made in memory of several megabytes whose last bytes are known, [`HOSTILE`] every kind of text a log must not be
@@ -60,7 +60,7 @@ fn json_words(words: &str) -> Vec<u8> {
     format!("{{\"message\": \"{words}\"}}").into_bytes()
 }
 
-/// An answer of a pretend forge with `body`: the whole of it, or its end and `tail_of` when the request asks for `tail_bytes` (EXT-415).
+/// An answer of a pretend forge with `body`: the whole of it, or its end and `tail_of` when the request asks for `tail_bytes` (EXT-418).
 pub fn response(req: &HttpRequest, status: u16, body: &[u8]) -> HttpResponse {
     let kept = match req.tail_bytes {
         Some(tail) => &body[body.len().saturating_sub(tail as usize)..],

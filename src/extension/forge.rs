@@ -81,7 +81,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The features the host offers add-on `id`: the forge add-on gets `forge` (counted when it lists it too and both speak protocol 1.3, EXT-300) and `http-tail`, the end
-/// of a big answer without a spool (EXT-415); no other add-on is offered it.
+/// of a big answer without a spool (EXT-418); no other add-on is offered it.
 pub fn features(id: &str) -> Vec<&'static str> {
     if id == ADDON {
         vec![feature::FORGE, feature::HTTP_TAIL]

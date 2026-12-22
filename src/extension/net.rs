@@ -98,7 +98,7 @@ pub struct NetService {
     spool: Mutex<Option<(Arc<Spool>, u64)>>,
     /// Whether the add-on of the running link negotiated `http-read` (EXT-110).
     large_on: AtomicBool,
-    /// Whether the add-on of the running link negotiated `http-tail` (EXT-415).
+    /// Whether the add-on of the running link negotiated `http-tail` (EXT-418).
     tail_on: AtomicBool,
     /// The big answers this add-on may read with `http/read`, by handle: the table of one add-on, so no other add-on's
     /// handle is in it.
@@ -199,13 +199,13 @@ impl NetService {
         self.large_on.store(on, Ordering::SeqCst);
     }
 
-    /// Whether the add-on of the running link negotiated `http-tail`: a request may then ask for only the end of the answer (EXT-415). Set when the `hello` agreed,
+    /// Whether the add-on of the running link negotiated `http-tail`: a request may then ask for only the end of the answer (EXT-418). Set when the `hello` agreed,
     /// and off again with [`NetService::end_link`].
     pub fn set_tail_answers(&self, on: bool) {
         self.tail_on.store(on, Ordering::SeqCst);
     }
 
-    /// The add-on stopped: its big answers are dropped from the spool and the features are off until the next `hello` (EXT-110, EXT-415).
+    /// The add-on stopped: its big answers are dropped from the spool and the features are off until the next `hello` (EXT-110, EXT-418).
     pub fn end_link(&self) {
         self.set_large_answers(false);
         self.set_tail_answers(false);
@@ -451,7 +451,7 @@ impl NetService {
         req.tail = p.tail_bytes.map(|t| t as usize);
         let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
         let mut reply = request(&account, &req).map_err(failed)?;
-        // a read of the end spends the whole length of the body that was read, not only the end that is kept (EXT-415, SEC-078)
+        // a read of the end spends the whole length of the body that was read, not only the end that is kept (EXT-418, SEC-078)
         self.budget.spend(sent + reply.tail_of.unwrap_or(reply.body.len() as u64)).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
@@ -484,7 +484,7 @@ impl NetService {
         Ok((reply.status, handle))
     }
 
-    /// `http/request` with `tail_bytes` (EXT-415): the add-on gets the end of the body and the length of the whole, inline, whatever else was agreed. Nothing of the
+    /// `http/request` with `tail_bytes` (EXT-418): the add-on gets the end of the body and the length of the whole, inline, whatever else was agreed. Nothing of the
     /// body goes into the spool, and no text of it is in an error.
     fn http_tail(&self, p: &HttpRequest) -> Result<Value, RpcError> {
         if !self.tail_on.load(Ordering::SeqCst) {

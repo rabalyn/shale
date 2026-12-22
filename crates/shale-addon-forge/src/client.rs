@@ -77,7 +77,7 @@ impl Reply {
     }
 }
 
-/// The end of an answer, as the host kept it ([`Client::get_tail`], EXT-415): the last bytes of the body and the length of the whole body.
+/// The end of an answer, as the host kept it ([`Client::get_tail`], EXT-418): the last bytes of the body and the length of the whole body.
 pub struct Tail {
     pub bytes: Vec<u8>,
     pub whole: u64,
@@ -179,7 +179,7 @@ fn left_before_sending(e: &RpcError) -> bool {
     BEFORE_SENDING.iter().any(|phrase| words.contains(phrase))
 }
 
-/// The request for the end of `target` (EXT-415): a `GET` that asks the host for the last `tail` bytes of the body. The `Accept` is `*/*` (a log is no JSON), but for GitHub's
+/// The request for the end of `target` (EXT-418): a `GET` that asks the host for the last `tail` bytes of the body. The `Accept` is `*/*` (a log is no JSON), but for GitHub's
 /// own, which keeps its media type.
 fn tail_request(account: &AccountConfig, target: &str, tail: u32) -> HttpRequest {
     let mut request = request(account, target, None);
@@ -311,7 +311,7 @@ impl Client {
         }
     }
 
-    /// The end of the body of `target` of the account's API (EXT-415, EXT-416): **one** request, no retry and no cache, and the end of the answer is kept only in what is
+    /// The end of the body of `target` of the account's API (EXT-418, EXT-416): **one** request, no retry and no cache, and the end of the answer is kept only in what is
     /// returned. A 404 or 410 is [`ForgeError::NoLog`]; the other refusals have the usual words, without anything of the body (it may be a log). A host that did not honour the
     /// request (an answer longer than `tail`) is [`ForgeError::TooLarge`].
     pub fn get_tail(&self, net: &dyn Net, account: &AccountConfig, target: &str, tail: u32) -> Result<Tail, ForgeError> {
@@ -320,7 +320,7 @@ impl Client {
         }
         let response = net.http(&tail_request(account, target, tail)).map_err(|e| ForgeError::Network(crate::sanitize::line(&e.message, 300)))?;
         let tail_of = response.tail_of;
-        // (the end comes inline: an answer the host kept for `http/read` or in the spool is not the end that was asked for, and is never read, EXT-415)
+        // (the end comes inline: an answer the host kept for `http/read` or in the spool is not the end that was asked for, and is never read, EXT-418)
         if response.large.is_some() {
             return Err(ForgeError::TooLarge);
         }

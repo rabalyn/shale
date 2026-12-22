@@ -212,7 +212,7 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         }
         hops += 1;
         let next = http_curl::without_user_info(&http_curl::resolve(&url, &next));
-        // the words of the refusal can name the address; a signed address carries its secret in the query (EXT-415), so the address is left out of them
+        // the words of the refusal can name the address; a signed address carries its secret in the query (EXT-418), so the address is left out of them
         let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {}", e.replace(next.trim(), "the address")))?;
         if origin.scheme == "https" && to.scheme == "http" {
             return Err(refuse(&who, &to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
@@ -621,9 +621,9 @@ mod tests {
         crate::netguard::ENFORCE.with(|e| e.set(false));
     }
 
-    // spec: EXT-415, SEC-066
+    // spec: EXT-418, SEC-066
     #[test]
-    fn ext_415_an_address_that_is_refused_is_not_repeated_in_the_words() {
+    fn ext_418_an_address_that_is_refused_is_not_repeated_in_the_words() {
         // the storage address of a log is signed: its secret is in the query
         let (r, seen) = run(&two(), "GET", "https://a.example/x", "", &[(302, "https://bad!name.example/blob?sig=SIGNATURE-0815")], true);
         let words = r.map(|_| ()).unwrap_err().to_string();

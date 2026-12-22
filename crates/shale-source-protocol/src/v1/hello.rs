@@ -157,7 +157,7 @@ pub mod feature {
     /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
-    /// The manifest's sink key `review = true`, the method `sink/review` and the push's `overwrite` and the result's `stale` (EXT-415, EXT-416, #1414, #1179). Needs
+    /// The manifest's sink key `review = true`, the method `sink/review` and the push's `overwrite` and the result's `stale` (EXT-418, EXT-416, #1414, #1179). Needs
     /// `sinks`. Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` it has no minor of its own.
     pub const SINK_REVIEW: &str = "sink-review";
 
@@ -195,7 +195,7 @@ pub mod feature {
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.
     pub const CHAT_STORED: &str = "chat-stored";
 
-    /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-415, #1501). Offered to the forge
+    /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-418, #1501). Offered to the forge
     /// add-on only. Used only when both sides list it.
     pub const HTTP_TAIL: &str = "http-tail";
 

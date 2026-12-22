@@ -289,7 +289,7 @@ pub struct BytesResponse {
     pub x_headers: Vec<(String, String)>,
     /// the `Set-Cookie` lines of the answer, each without a control character: only the host reads them (the session jar of a sink, EXT-135)
     pub set_cookies: Vec<String>,
-    /// A request that kept only the end of the body ([`request_hop`] with a `tail`, EXT-415): the length of the whole body, in bytes. `body` then holds its last
+    /// A request that kept only the end of the body ([`request_hop`] with a `tail`, EXT-418): the length of the whole body, in bytes. `body` then holds its last
     /// bytes, as many as were asked for and the body had.
     pub tail_of: Option<u64>,
 }
@@ -489,7 +489,7 @@ fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, uplo
 
 /// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
 ///
-/// With `tail` (EXT-415) only the last `tail` bytes of the body are kept while it is read, and the length of the whole body is `tail_of` of the answer; `max_bytes` still
+/// With `tail` (EXT-418) only the last `tail` bytes of the body are kept while it is read, and the length of the whole body is `tail_of` of the answer; `max_bytes` still
 /// ends a longer answer.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
@@ -533,7 +533,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         })
         .or(body_file.as_ref().map(|f| f.0.as_path()));
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084); not for a read of the end of a log,
-    // which the person asked for with one click and which is one request (EXT-415)
+    // which the person asked for with one click and which is one request (EXT-418)
     let mut again = repeatable(method) && tail.is_none();
     let (out, whole) = loop {
         let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
@@ -668,7 +668,7 @@ fn run_curl(curl: &mut std::process::Command, input: &[u8], max_bytes: u64, keep
     feed_and_finish_keep(child, input, max_bytes, keep)
 }
 
-/// [`feed_and_finish`] that can keep only the end of the body (`keep` bytes, EXT-415): the answer is then the length of the whole body and a standard output
+/// [`feed_and_finish`] that can keep only the end of the body (`keep` bytes, EXT-418): the answer is then the length of the whole body and a standard output
 /// made of the headers, the kept end and curl's write-out, which the caller reads as it reads the whole.
 fn feed_and_finish_keep(mut child: std::process::Child, input: &[u8], max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
     let Some(mut stdin) = child.stdin.take() else {
@@ -781,7 +781,7 @@ fn drain_stderr(stderr: Option<std::process::ChildStderr>) -> std::thread::JoinH
     })
 }
 
-/// Wait for `child` and what it printed: all of it up to the cap ([`finish_capped`]), or only the end of the body when `keep` says how much (EXT-415, [`finish_tail`]).
+/// Wait for `child` and what it printed: all of it up to the cap ([`finish_capped`]), or only the end of the body when `keep` says how much (EXT-418, [`finish_tail`]).
 fn finish_kept(child: std::process::Child, max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
     match keep {
         None => finish_capped(child, max_bytes).map(|out| (out, None)),
@@ -810,12 +810,12 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
     Ok(std::process::Output { status: status?, stdout, stderr })
 }
 
-/// The most of the start of an answer that a read of the end keeps, for the status line and the headers (EXT-415). A longer block of headers is an error.
+/// The most of the start of an answer that a read of the end keeps, for the status line and the headers (EXT-418). A longer block of headers is an error.
 const TAIL_HEAD: usize = 64 << 10;
 /// Room in the ring behind the kept end for curl's mark and write-out (about 40 bytes; the ring is searched in its last half of this).
 const TAIL_ROOM: usize = 256;
 
-/// What a read of the end of an answer holds (EXT-415): the first [`TAIL_HEAD`] bytes, a ring of the last bytes (the end asked for and room for the mark and
+/// What a read of the end of an answer holds (EXT-418): the first [`TAIL_HEAD`] bytes, a ring of the last bytes (the end asked for and room for the mark and
 /// write-out), and the count of all bytes seen. What is held never grows with the answer, and it is wiped when dropped: it may be a log with a secret in it.
 struct TailKeeper {
     head: Zeroizing<Vec<u8>>,
@@ -880,7 +880,7 @@ impl TailKeeper {
 
     /// What `curl` printed, made of what is held: the headers, the last bytes of the body (`tail` of them, or all of a shorter body) and curl's write-out, so
     /// that it reads like the whole output; and the length of the whole body. No mark in the end (curl failed on the way) is no output at all.
-    fn into_stdout(&self, max_bytes: u64) -> Result<(Vec<u8>, Option<u64>), String> {
+    fn stdout_of(&self, max_bytes: u64) -> Result<(Vec<u8>, Option<u64>), String> {
         let view = self.last(self.filled.min(TAIL_ROOM / 2));
         let Some(at) = view.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
             return Ok((Vec::new(), None));
@@ -906,7 +906,7 @@ impl TailKeeper {
     }
 }
 
-/// Like [`finish_capped`], but only the end of the body is kept while curl's output is read (EXT-415): [`TailKeeper`] holds the headers and the last `tail` bytes, and
+/// Like [`finish_capped`], but only the end of the body is kept while curl's output is read (EXT-418): [`TailKeeper`] holds the headers and the last `tail` bytes, and
 /// more than `max_bytes` of body ends the request with the words of a too big answer. The answer is read as it comes and never stored whole, in memory or on a disk.
 fn finish_tail(mut child: std::process::Child, tail: usize, max_bytes: u64) -> Result<(std::process::Output, Option<u64>), String> {
     let errors = drain_stderr(child.stderr.take());
@@ -925,7 +925,7 @@ fn finish_tail(mut child: std::process::Child, tail: usize, max_bytes: u64) -> R
     if read.map_err(|e| e.to_string())? {
         return Err(too_big(max_bytes));
     }
-    let (stdout, whole) = keeper.into_stdout(max_bytes)?;
+    let (stdout, whole) = keeper.stdout_of(max_bytes)?;
     Ok((std::process::Output { status: status?, stdout, stderr }, whole))
 }
 
@@ -1973,9 +1973,9 @@ pub(crate) mod tests {
         format!("{MARK}200\t{}", headers.len())
     }
 
-    // spec: EXT-415
+    // spec: EXT-418
     #[test]
-    fn ext_415_the_keeper_holds_the_headers_and_the_end_whatever_the_length_of_the_body() {
+    fn ext_418_the_keeper_holds_the_headers_and_the_end_whatever_the_length_of_the_body() {
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n";
         let tail = 1000;
         let mut keeper = TailKeeper::new(tail);
@@ -1991,7 +1991,7 @@ pub(crate) mod tests {
         body += 19;
         let writeout = writeout(headers);
         keeper.push(writeout.as_bytes());
-        let (out, whole) = keeper.into_stdout(1 << 30).unwrap();
+        let (out, whole) = keeper.stdout_of(1 << 30).unwrap();
         assert_eq!(whole, Some(body));
         assert_eq!(out.len(), headers.len() + tail + writeout.len(), "no more than the end of the body is put together");
         assert!(out.starts_with(headers.as_bytes()));
@@ -2001,20 +2001,20 @@ pub(crate) mod tests {
         // a body shorter than the end asked for is whole, and an output with no mark (curl failed on the way) is nothing
         let mut short = TailKeeper::new(tail);
         short.push(format!("{headers}short{writeout}").as_bytes());
-        let (out, whole) = short.into_stdout(1 << 30).unwrap();
+        let (out, whole) = short.stdout_of(1 << 30).unwrap();
         assert_eq!((out, whole), (format!("{headers}short{writeout}").into_bytes(), Some(5)));
         let mut cut = TailKeeper::new(tail);
         cut.push(b"HTTP/1.1 200 OK\r\n\r\nhalf");
-        assert_eq!(cut.into_stdout(1 << 30).unwrap(), (Vec::new(), None));
+        assert_eq!(cut.stdout_of(1 << 30).unwrap(), (Vec::new(), None));
     }
 
-    // spec: EXT-415
+    // spec: EXT-418
     #[test]
-    fn ext_415_a_longer_body_than_the_limit_is_refused_and_the_reading_stops() {
+    fn ext_418_a_longer_body_than_the_limit_is_refused_and_the_reading_stops() {
         let headers = "HTTP/1.1 200 OK\r\n\r\n";
         let mut keeper = TailKeeper::new(10);
         keeper.push(format!("{headers}{}{}", "x".repeat(101), writeout(headers)).as_bytes());
-        assert!(keeper.into_stdout(100).is_err());
+        assert!(keeper.stdout_of(100).is_err());
         // an endless one: the reading ends just after the limit
         let mut endless = TailKeeper::new(10);
         assert!(endless.read_all(&mut std::io::repeat(b'x'), 100_000).unwrap());

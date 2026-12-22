@@ -102,7 +102,7 @@ pub struct HttpRequest {
     /// message can carry). The host streams it after checking that it is a plain file within the sink's cap. Not together with `body` or `from_input`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_output: Option<String>,
-    /// Feature `http-tail` (EXT-415): the host keeps in memory only the last `tail_bytes` bytes of the answer's body (1 to [`MAX_TAIL_BYTES`]) and answers
+    /// Feature `http-tail` (EXT-418): the host keeps in memory only the last `tail_bytes` bytes of the answer's body (1 to [`MAX_TAIL_BYTES`]) and answers
     /// them with `tail_of`, the length of the whole body. Only with `GET`; not together with `body`, `to_blob`, `from_input` or `from_output`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_bytes: Option<u32>,
@@ -110,9 +110,9 @@ pub struct HttpRequest {
 
 /// The longest request body, in bytes.
 pub const MAX_HTTP_BODY: usize = 512 * 1024;
-/// The most bytes `tail_bytes` can ask for (EXT-415).
+/// The most bytes `tail_bytes` can ask for (EXT-418).
 pub const MAX_TAIL_BYTES: u32 = 65536;
-/// The most bytes of one answer the host reads when a request has `tail_bytes` (EXT-415); more ends the request with the words of a too big answer.
+/// The most bytes of one answer the host reads when a request has `tail_bytes` (EXT-418); more ends the request with the words of a too big answer.
 pub const MAX_TAIL_READ: u64 = 32 * 1024 * 1024;
 
 impl Validate for HttpRequest {
@@ -157,7 +157,7 @@ impl Validate for HttpRequest {
 }
 
 impl HttpRequest {
-    /// EXT-415: `tail_bytes` is 1 to [`MAX_TAIL_BYTES`], with `GET` only, and not with a body, a blob or a file.
+    /// EXT-418: `tail_bytes` is 1 to [`MAX_TAIL_BYTES`], with `GET` only, and not with a body, a blob or a file.
     fn validate_tail(&self) -> Result<(), ValidationError> {
         let Some(tail) = self.tail_bytes else { return Ok(()) };
         if tail == 0 || tail > MAX_TAIL_BYTES {
@@ -189,7 +189,7 @@ pub struct HttpResponse {
     /// it with `http/read`; `body_base64` is then empty and `blob` absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub large: Option<LargeBody>,
-    /// Feature `http-tail` (EXT-415): the request had `tail_bytes`, `body_base64` holds only the last bytes of the body and this is the length of the
+    /// Feature `http-tail` (EXT-418): the request had `tail_bytes`, `body_base64` holds only the last bytes of the body and this is the length of the
     /// whole body in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_of: Option<u64>,
@@ -421,9 +421,9 @@ mod tests {
         assert!(HttpChunk { data_base64: String::new(), eof: true }.validate().is_ok());
     }
 
-    // spec: EXT-415
+    // spec: EXT-418
     #[test]
-    fn ext_415_a_read_of_the_end_is_a_get_of_1_to_65536_bytes_with_no_body_blob_or_file() {
+    fn ext_418_a_read_of_the_end_is_a_get_of_1_to_65536_bytes_with_no_body_blob_or_file() {
         let read = || HttpRequest { method: "GET".into(), body: None, to_blob: false, tail_bytes: Some(MAX_TAIL_BYTES), ..request() };
         read().validate().unwrap();
         HttpRequest { tail_bytes: Some(1), method: "get".into(), ..read() }.validate().unwrap();
@@ -443,9 +443,9 @@ mod tests {
         assert!(bad(&|r| r.from_output = Some("a.txt".into())).starts_with("http."));
     }
 
-    // spec: EXT-415
+    // spec: EXT-418
     #[test]
-    fn ext_415_the_answer_gives_the_length_of_the_whole_body_and_the_new_fields_are_absent_otherwise() {
+    fn ext_418_the_answer_gives_the_length_of_the_whole_body_and_the_new_fields_are_absent_otherwise() {
         let tail = HttpResponse { body_base64: "aGk=".into(), tail_of: Some(70_000), ..a_default() };
         let v = serde_json::to_value(&tail).unwrap();
         assert_eq!(v["tail_of"], json!(70_000));

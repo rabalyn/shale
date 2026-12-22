@@ -692,7 +692,7 @@ fn ext_110_http_read_is_a_request_an_extension_may_send_and_is_served_by_the_net
     assert!(NetService::handles(methods::HTTP_READ));
 }
 
-/// A host that offers `http-tail` (and `http-read`) to a source that lists them too (EXT-415).
+/// A host that offers `http-tail` (and `http-read`) to a source that lists them too (EXT-418).
 fn host_tailing(net: Arc<NetService>) -> Host {
     use shale_source_protocol::feature::{HTTP_READ, HTTP_TAIL};
     let mut config = Config::new("net-test", Arc::new(|| {}));
@@ -709,9 +709,9 @@ fn body_of(answer: &Value) -> Vec<u8> {
     crate::encoding::base64_decode(answer["ok"]["body_base64"].as_str().unwrap_or_default().as_bytes())
 }
 
-// spec: EXT-415
+// spec: EXT-418
 #[test]
-fn ext_415_the_add_on_gets_the_end_of_the_body_and_nothing_of_it_is_kept() {
+fn ext_418_the_add_on_gets_the_end_of_the_body_and_nothing_of_it_is_kept() {
     if !has_curl() {
         return;
     }
@@ -731,9 +731,9 @@ fn ext_415_the_add_on_gets_the_end_of_the_body_and_nothing_of_it_is_kept() {
     server.join().unwrap();
 }
 
-// spec: EXT-415
+// spec: EXT-418
 #[test]
-fn ext_415_the_read_of_the_end_needs_the_feature_and_a_plain_get() {
+fn ext_418_the_read_of_the_end_needs_the_feature_and_a_plain_get() {
     let closed = crate::http_curl::tests::closed_port();
     let base = format!("http://127.0.0.1:{}", closed.port);
     let net = Arc::new(NetService::new());
@@ -749,9 +749,9 @@ fn ext_415_the_read_of_the_end_needs_the_feature_and_a_plain_get() {
     }
 }
 
-// spec: EXT-415, SEC-078
+// spec: EXT-418, SEC-078
 #[test]
-fn ext_415_the_whole_body_counts_against_the_byte_budget_not_only_the_end() {
+fn ext_418_the_whole_body_counts_against_the_byte_budget_not_only_the_end() {
     if !has_curl() {
         return;
     }
@@ -763,9 +763,9 @@ fn ext_415_the_whole_body_counts_against_the_byte_budget_not_only_the_end() {
     assert!(answer["ok"].is_null(), "200 000 bytes were read, the budget is 100 000: {answer}");
 }
 
-// spec: EXT-415, SEC-066
+// spec: EXT-418, SEC-066
 #[test]
-fn ext_415_a_redirect_to_another_server_carries_no_token_and_its_signed_address_is_in_no_message() {
+fn ext_418_a_redirect_to_another_server_carries_no_token_and_its_signed_address_is_in_no_message() {
     if !has_curl() {
         return;
     }
@@ -801,9 +801,9 @@ fn ext_415_a_redirect_to_another_server_carries_no_token_and_its_signed_address_
     stored.join().unwrap();
 }
 
-// spec: EXT-415
+// spec: EXT-418
 #[test]
-fn ext_415_a_dropped_connection_is_not_asked_again() {
+fn ext_418_a_dropped_connection_is_not_asked_again() {
     if !has_curl() {
         return;
     }

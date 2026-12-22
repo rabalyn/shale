@@ -1,4 +1,4 @@
-//! The end of the log of one CI job (FRG-234, EXT-416): the bytes the host kept of the end of the answer (EXT-415) become at most 200 lines of at most 500 characters of plain text.
+//! The end of the log of one CI job (FRG-234, EXT-416): the bytes the host kept of the end of the answer (EXT-418) become at most 200 lines of at most 500 characters of plain text.
 //!
 //! **A log is untrusted text and can hold a secret.** Nothing here writes it anywhere, caches it or puts it in an error, a message or a `Debug` output; the functions take the bytes
 //! and give the lines back, and the answer is built in this one place. The cleaning, in this order: the bytes are read as UTF-8 (what is not, becomes U+FFFD); when the log was cut,
@@ -14,7 +14,7 @@ use crate::sanitize::is_hidden;
 use shale_source_protocol::{ForgeJobLogAnswer, MAX_JOB_LOG_LINE, MAX_JOB_LOG_LINES};
 use std::collections::VecDeque;
 
-/// The bytes of the end of a log that [`crate::client::Client::get_tail`] asks the host to keep (EXT-415: the most a request can ask for).
+/// The bytes of the end of a log that [`crate::client::Client::get_tail`] asks the host to keep (EXT-418: the most a request can ask for).
 pub const TAIL_BYTES: u32 = shale_source_protocol::MAX_TAIL_BYTES;
 
 /// The job number of a request, in digits (EXT-416): a forge's own text is never put into an address unless it is this.

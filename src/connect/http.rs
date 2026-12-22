@@ -33,7 +33,7 @@ pub struct HttpRequest {
     /// The cookies of the run's session (the jar of a sink, EXT-135): sent to the account's own server only, in the one `Cookie` header with the
     /// account's own cookie login.
     pub session_cookies: Option<Zeroizing<String>>,
-    /// Keep only this many bytes of the end of the body (EXT-415): the answer's `tail_of` is the length of the whole body and `max_bytes` still ends a longer one.
+    /// Keep only this many bytes of the end of the body (EXT-418): the answer's `tail_of` is the length of the whole body and `max_bytes` still ends a longer one.
     /// Only for a `GET` without a body.
     pub tail: Option<usize>,
 }
@@ -78,7 +78,7 @@ pub struct HttpReply {
     pub set_cookies: Vec<String>,
     /// the headers of the answer whose name starts with `X` and its `Link` (EXT-305): a sink's helper gets those its manifest names, and no other (EXT-135)
     pub x_headers: Vec<(String, String)>,
-    /// The length of the whole body when the request kept only its end ([`HttpRequest::tail`], EXT-415); `body` is then the end.
+    /// The length of the whole body when the request kept only its end ([`HttpRequest::tail`], EXT-418); `body` is then the end.
     pub tail_of: Option<u64>,
 }
 
