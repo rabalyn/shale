@@ -31,7 +31,7 @@ fn paste(p: &mut P, file: &Path, to: To) {
 
 /// Deliver every copy that runs.
 fn finish(p: &mut P) {
-    while !p.app.pastes.is_empty() {
+    while !p.app.drag.paste.running.is_empty() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         p.app.paste_tick();
     }
@@ -106,7 +106,7 @@ fn media_033_a_closed_note_gets_nothing_and_the_files_are_named() {
 fn media_033_another_vault_gets_nothing() {
     let (mut p, _out, file) = window("vault");
     paste(&mut p, &file, note(0..0));
-    p.app.pastes[0].root = p.dir.join("elsewhere");
+    p.app.drag.paste.running[0].root = p.dir.join("elsewhere");
     finish(&mut p);
     assert_eq!(text(&p, "a.md"), "one two");
     assert!(said(&p, "Another vault is open now"), "{:?}", p.app.toasts);
@@ -118,7 +118,7 @@ fn media_033_without_a_vault_nothing_happens_but_a_message() {
     let (mut p, _out, file) = window("none");
     p.app.vault = None;
     paste(&mut p, &file, note(0..0));
-    assert!(p.app.pastes.is_empty() && said(&p, "Open a vault first"));
+    assert!(p.app.drag.paste.running.is_empty() && said(&p, "Open a vault first"));
 }
 
 // spec: MEDIA-033

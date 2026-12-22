@@ -3,6 +3,7 @@
 
 use super::{ShaleApp, View};
 use crate::busy::{Key, Task};
+use crate::media::clipboard::{Reader, Watch};
 use crate::media::paste_in::{self, Done, Item, Request, To};
 use crate::vault::rel_to_string;
 use std::path::PathBuf;
@@ -20,7 +21,50 @@ pub struct PasteCopy {
     _task: Task,
 }
 
+/// What the window holds for pasting files and pictures.
+pub(crate) struct Pasting {
+    /// where the clipboard's files and picture are read
+    pub(crate) clipboard: Reader,
+    watch: Watch,
+    /// the copies that run
+    pub(crate) running: Vec<PasteCopy>,
+    count: u64,
+}
+
+impl Default for Pasting {
+    fn default() -> Self {
+        // a test never reads the real clipboard
+        #[cfg(not(test))]
+        let clipboard = Reader::system();
+        #[cfg(test)]
+        let clipboard = Reader::none();
+        Self { clipboard, watch: Default::default(), running: Vec::new(), count: 0 }
+    }
+}
+
+impl Pasting {
+    /// Look at the input of a frame for a paste of files or a picture; the text is a message to show.
+    pub(crate) fn arrive(&mut self, ctx: &eframe::egui::Context, raw: &mut eframe::egui::RawInput) -> Option<String> {
+        self.watch.arrive(ctx, raw, &self.clipboard)
+    }
+}
+
 impl ShaleApp {
+    /// Every frame: the copies of files that run, outside files (MEDIA-021) and pasted ones.
+    pub(crate) fn file_copies_tick(&mut self) {
+        self.outside_copy_tick();
+        self.paste_tick();
+    }
+
+    /// The end of a frame, after the actions: start the pastes handed over, say what no one took, and ask for the next wake.
+    pub(crate) fn frame_end(&mut self, ctx: &eframe::egui::Context) {
+        self.start_pastes(ctx);
+        if let Some(message) = crate::media::clipboard::end_frame(ctx) {
+            self.toast(message);
+        }
+        self.ask_wakes(ctx);
+    }
+
     /// The copies of the pastes handed over in this frame.
     pub(crate) fn start_pastes(&mut self, ctx: &eframe::egui::Context) {
         for request in crate::media::clipboard::take_requests(ctx) {
@@ -41,12 +85,12 @@ impl ShaleApp {
         let (root, libraries, date) = (v.root.clone(), v.libraries().to_vec(), crate::media::local_date());
         let media = crate::media::MediaFolder::load(&root);
         let small: Vec<PathBuf> = v.files.iter().filter(|f| media.holds(&f.rel)).map(|f| f.rel.clone()).collect();
-        self.paste_count += 1;
+        self.drag.paste.count += 1;
         let label = match &item {
             Item::Picture(_) => "Saving the pasted picture…",
             Item::Files(_) => "Copying pasted files into the vault…",
         };
-        let Some(mut task) = self.busy.begin(PASTE_COPY.with(&self.paste_count.to_string()), label) else { return };
+        let Some(mut task) = self.busy.begin(PASTE_COPY.with(&self.drag.paste.count.to_string()), label) else { return };
         let cancel = task.cancellable();
         let ctx = self.ctx.clone();
         let job_root = root.clone();
@@ -58,14 +102,14 @@ impl ShaleApp {
                 }
             },
         );
-        self.pastes.push(PasteCopy { root, to, job, _task: task });
+        self.drag.paste.running.push(PasteCopy { root, to, job, _task: task });
     }
 
     /// Every frame: deliver the copies that have ended.
     pub(crate) fn paste_tick(&mut self) {
         let mut i = 0;
-        while i < self.pastes.len() {
-            let done = match self.pastes[i].job.try_recv() {
+        while i < self.drag.paste.running.len() {
+            let done = match self.drag.paste.running[i].job.try_recv() {
                 Ok(Ok(d)) => d,
                 Ok(Err(why)) => Done { failed: vec![why], ..Done::default() },
                 Err(TryRecvError::Empty) => {
@@ -74,7 +118,7 @@ impl ShaleApp {
                 }
                 Err(TryRecvError::Disconnected) => Done { failed: vec!["the copy stopped unexpectedly".into()], ..Done::default() },
             };
-            let PasteCopy { root, to, .. } = self.pastes.remove(i);
+            let PasteCopy { root, to, .. } = self.drag.paste.running.remove(i);
             self.pasted_into_vault(root, to, done);
         }
     }

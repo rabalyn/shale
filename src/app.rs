@@ -965,12 +965,6 @@ pub struct ShaleApp {
     pub usage: crate::data_usage::DataUsage,
     /// the files of a note's outside links being copied into the vault (MEDIA-021)
     pub(crate) outside_copy: Option<outside_copy::OutsideCopy>,
-    /// where the clipboard's files and picture are read (MEDIA-033)
-    pub(crate) clipboard: crate::media::clipboard::Reader,
-    paste_watch: crate::media::clipboard::Watch,
-    /// the copies of pasted files that run (MEDIA-033)
-    pub(crate) pastes: Vec<paste_files::PasteCopy>,
-    paste_count: u64,
     /// the read of the vault's media into the hash index (IMP-100)
     pub(crate) media_index: media_index::MediaIndex,
     /// the import of the web clipper's spool (CLIP-009, CLIP-067)
@@ -1553,13 +1547,6 @@ impl ShaleApp {
             link_preview: Default::default(),
             usage: crate::data_usage::DataUsage::new(places),
             outside_copy: None,
-            #[cfg(not(test))]
-            clipboard: crate::media::clipboard::Reader::system(),
-            #[cfg(test)]
-            clipboard: crate::media::clipboard::Reader::none(),
-            paste_watch: Default::default(),
-            pastes: Vec::new(),
-            paste_count: 0,
             media_index: Default::default(),
             clip_import: clip_import::ClipImport::new(),
             outside_opens: Vec::new(),
@@ -4940,7 +4927,7 @@ impl eframe::App for ShaleApp {
         if replace_nul_in_input(&mut raw.events) {
             self.toast("A NUL character in the pasted text was replaced by \u{fffd}.");
         }
-        if let Some(message) = self.paste_watch.arrive(ctx, raw, &self.clipboard) {
+        if let Some(message) = self.drag.paste.arrive(ctx, raw) {
             self.toast(message);
         }
         self.events_frame(ctx, raw);
@@ -5028,8 +5015,7 @@ impl ShaleApp {
         self.file_safety_tick(ui.ctx());
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
-        self.outside_copy_tick();
-        self.paste_tick();
+        self.file_copies_tick();
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
@@ -5111,11 +5097,7 @@ impl ShaleApp {
             self.script.note_texts(ui.ctx());
         }
         self.process_actions();
-        self.start_pastes(ui.ctx());
-        if let Some(message) = crate::media::clipboard::end_frame(ui.ctx()) {
-            self.toast(message);
-        }
-        self.ask_wakes(ui.ctx());
+        self.frame_end(ui.ctx());
     }
 }
 
