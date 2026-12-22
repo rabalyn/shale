@@ -2,7 +2,7 @@
 
 - **Status**: Proposed (2026-12-22). The points marked *orchestrator* are decided by the orchestrator, owner to confirm; the questions at the end are the owner's.
 - **Date**: 2026-12-22
-- **Specs**: EXT-430 to EXT-448 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-009 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-010 ([`docs/spec/immich.md`](../spec/immich.md)), all SHOULD BE
+- **Specs**: EXT-430 to EXT-452 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-001 to NBX-009 ([`docs/spec/netbox.md`](../spec/netbox.md)), IMM-001 to IMM-010 ([`docs/spec/immich.md`](../spec/immich.md)), all SHOULD BE
 - **Issues**: #1584 (the shared part), #1585 (NetBox), #1586 (Immich); related: #1583 (menus that list the link sources), #1579, #1336
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (the protocol, no secret to an add-on), [ADR-0063](0063-store-the-same-file-once.md) (the same file once), [ADR-0064](0064-network-allowlist-and-socket-relay.md) and [ADR-0065](0065-one-connection-broker.md) (the host sends every request), [ADR-0077](0077-addon-sdk-and-two-classes.md) (the SDK), [ADR-0081](0081-forge-accounts-addon.md) (links are plain https addresses)
 
@@ -34,13 +34,12 @@ Facts from the official documentation, read 2026-12-22 (not tried against a serv
 11. **A download is Shale's own write.** The add-on names a file; the host fetches it into the spool (EXT-101), looks at the bytes and not at the name or type the server says, limits size and dimensions, makes the file name and saves it with `media::save_bytes_deduped`: never over a file, the same file once. The placeholder in the note is the web link, so a failure or a cancel leaves a working link and no part of a file.
 12. **Certificates** as everywhere (CALENV-003): there is no switch to skip the check; the CA of a home server is added to the system's store.
 13. **The shared part stands alone** and is handed over before the two add-ons: the core wires any add-on that declares `link-source` from its manifest and is tested with a fixture add-on (EXT-448). An add-on has only its own page below Settings → Add-ons, none at the top level (owner, #1587).
+14. **Size and location are two independent choices** (owner): original, 1024, 2048 or 4096 pixels, each with the location kept or removed (EXT-449 to EXT-452). Defaults 2048 and removed, settings of the add-on, changeable for one pick (*orchestrator*). Shale makes the picture itself from the original: the server's previews are too small for most sizes, and the read source of Immich does not show whether they carry a location. Removing works by an allow-list, not by looking for known places, because a location can also stand in maker notes, in XMP, in an embedded thumbnail or in the video behind a motion photo. The result is read again before it is saved; what can't be checked (HEIC, RAW, video) is refused, not saved. No new crate: `image` reads and writes the blocks, `roxmltree` reads XMP, `kamadak-exif`, in the tree through Typst, checks. `little_exif` and `img-parts` were looked at: they edit single blocks and keep the rest, which is the wrong way round here.
 
 ## Questions for the owner
 
-- **Q1. What "Download" of an Immich picture saves.** Recommended: the reduced picture (about 1440 pixels), which Shale opens and writes anew so that place, camera and every other hidden field are gone. The original stays reachable as a second choice, "Original", which says that it may hold the place where it was taken. The other way: always the original.
-- **Q2. Small pictures in the `[[i ` list and the card.** Recommended: yes, loaded while the list or card is open, kept in memory only and never written to disk. The other way: names and dates only.
-
-Until they are answered, everything is built that no answer changes: the protocol, the search, the cards without a picture, the whole NetBox add-on.
+- **Q1. What "Download" of an Immich picture saves.** Answered by the owner on 2026-12-22: everything must be possible, the original or a reduced size, each with or without the location (decision 14).
+- **Q2. Small pictures in the `[[i ` list and the card.** Yes, loaded while the list or card is open, kept in memory only and never written to disk (*orchestrator*, owner to confirm).
 
 ## Alternatives considered
 
@@ -53,3 +52,5 @@ Until they are answered, everything is built that no answer changes: the protoco
 ## Tests
 
 Work is counted, never timed (DEV-130): requests per typed text, answers dropped, cache hits. The helpers run against fake servers of their own crates; a podman stack for each comes later, after the owner has agreed to the download of the images.
+
+Pictures are tested with small files made for it with made-up coordinates, one for each combination and format, with the location in EXIF, in XMP only, in IPTC, in the thumbnail, in a maker note and after the end of the picture. For "original, location removed" the compressed picture data is compared byte for byte.
