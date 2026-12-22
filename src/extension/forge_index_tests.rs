@@ -147,6 +147,7 @@ fn frg_212_the_asks_for_a_snapshot_that_come_while_one_is_made_are_one_more_run_
 #[test]
 fn frg_212_the_snapshot_follows_the_add_on_being_on_and_the_accounts_and_is_dropped_with_them() {
     let _g = global();
+    let _only = OnlyThisThread::new();
     index::install(None);
     let home = account("home", HOST, Kind::Forgejo, &["ada/shale"]);
     sync_state(true, &[]);

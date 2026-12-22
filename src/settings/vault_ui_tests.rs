@@ -20,6 +20,8 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.cursor_blink = false;
         app.open(Path::new("Welcome.md"), false);
+        // the add-on has a page whether or not its program lies next to this test binary (a release build of the tests looks only there)
+        app.addons_app.offer("zammad", "Zammad");
         app.vdata.settings.address_books = vec![
             AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() },
             AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },

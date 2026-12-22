@@ -1144,6 +1144,7 @@ mod tests {
                     "social-import",
                     "social-thread",
                     "social-notifications",
+                    "forge",
                     "chat",
                     "chat-rooms",
                     "chat-thread",

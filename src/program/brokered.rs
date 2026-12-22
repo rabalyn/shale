@@ -14,9 +14,13 @@
 
 use super::Link;
 use crate::broker::{self, BrokerSpec, GrantSpec, ProxySpec};
+#[cfg(target_os = "linux")]
+use crate::sandbox::confine_exec;
 use std::io::{BufRead, BufReader, Read};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::{FromRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -230,17 +234,32 @@ fn start_in(exe: &Path, link: &Link, dir: &Path) -> Result<Arc<Run>, String> {
     if let Some(why) = refuse_endpoint(&endpoint, dir) {
         return Err(fail(&mut child, &mut stderr, why));
     }
+    #[cfg(windows)]
+    let run = Run { inner: Mutex::new(Inner { child, stdin: Some(stdin) }), dir: dir.to_path_buf(), endpoint, job };
     #[cfg(unix)]
-    let peer_fd = stdin.as_raw_fd();
-    Ok(Arc::new(Run {
-        inner: Mutex::new(Inner { child, stdin: Some(stdin) }),
-        dir: dir.to_path_buf(),
-        endpoint,
-        #[cfg(windows)]
-        job,
-        #[cfg(unix)]
-        peer_fd,
-    }))
+    let run = Run::new(child, stdin, dir, endpoint).map_err(|e| format!("the connection broker did not start: {e}"))?;
+    Ok(Arc::new(run))
+}
+
+#[cfg(unix)]
+impl Run {
+    /// The run of a broker that has started. On Linux its pipe is put clear of the low descriptors first (the broker is stopped when
+    /// that fails).
+    fn new(mut child: Child, stdin: ChildStdin, dir: &Path, endpoint: PathBuf) -> std::io::Result<Run> {
+        #[cfg(target_os = "linux")]
+        let stdin = match above_payload(stdin) {
+            Ok(stdin) => stdin,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = &mut child;
+        let peer_fd = stdin.as_raw_fd();
+        Ok(Run { inner: Mutex::new(Inner { child, stdin: Some(stdin) }), dir: dir.to_path_buf(), endpoint, peer_fd })
+    }
 }
 
 /// The first line of the broker's answer, handed from the thread that reads its output to `read_ready`.
@@ -263,6 +282,23 @@ impl Read for Handed {
         self.at += n;
         Ok(n)
     }
+}
+
+/// The broker's standard input on a descriptor above [`confine_exec::PAYLOAD_FD`]. In the forked child the standard streams take the
+/// numbers 0 to 2 and the start hook of the confinement puts the policy on `PAYLOAD_FD`: a pipe on one of them would be replaced
+/// before the process id is written to it.
+#[cfg(target_os = "linux")]
+fn above_payload(pipe: ChildStdin) -> std::io::Result<ChildStdin> {
+    if pipe.as_raw_fd() > confine_exec::PAYLOAD_FD {
+        return Ok(pipe);
+    }
+    // SAFETY: `fcntl` takes an open descriptor and integers
+    let fd = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_DUPFD_CLOEXEC, confine_exec::PAYLOAD_FD + 1) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the system call returned a new descriptor that nothing else owns
+    Ok(ChildStdin::from(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
 /// The line `peer <pid>` of the broker's protocol, written without allocating (it runs between the fork and the exec).

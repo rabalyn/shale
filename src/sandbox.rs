@@ -457,7 +457,7 @@ mod imp {
         }
         let hide = (super::hide::hiding_of(policy) == super::hide::Hiding::Hidden).then(super::hide::hidden_roots);
         let wire = super::confine_exec::Wire::of(policy, hide.as_deref());
-        let file = super::confine_exec::payload(&wire);
+        let file = super::confine_exec::payload(&wire).and_then(super::confine_exec::hold_payload_number);
         // a program that cannot be executed (no such file, no right to) is refused by the start itself, with the error of the
         // system, as it was when the program was started directly: the image would only report it as a failed confinement
         let program = cmd.get_args().skip_while(|a| *a != "--").nth(1).and_then(|p| std::ffi::CString::new(p.as_bytes()).ok());

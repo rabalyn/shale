@@ -46,8 +46,13 @@ pub(crate) fn tell(kept: Kept) {
     crate::jobs::wake_window();
 }
 
-/// What was kept since the last call, for the window.
-pub fn take() -> Vec<Kept> {
+/// What was kept since the last call, for the window, which shows the vault `open`. A process of Shale has one window, so all of it
+/// is that window's, also what was kept in a vault it has left. The tests run many windows in one process: there a window takes only
+/// what is of its own vault, so that it cannot take what another test waits for.
+pub fn take(open: Option<&Path>) -> Vec<Kept> {
+    if cfg!(test) {
+        return open.map(take_for).unwrap_or_default();
+    }
     std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()))
 }
 

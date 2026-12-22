@@ -2,6 +2,8 @@
 //! broker cannot start.
 
 use super::*;
+#[cfg(target_os = "linux")]
+use std::os::fd::{FromRawFd, OwnedFd};
 
 // spec: SEC-072
 #[cfg(unix)]
@@ -14,6 +16,64 @@ fn sec_072_the_peer_line_written_between_the_fork_and_the_exec_is_the_one_of_the
         broker::write_peer(&mut expected, pid).unwrap();
         assert_eq!(&buf[..len], expected.as_slice(), "pid {pid}");
     }
+}
+
+/// The number the pipe of [`sec_072_the_process_id_reaches_the_broker_whatever_number_its_pipe_has`] is put on, in its own process.
+#[cfg(target_os = "linux")]
+const PIPE_AT: &str = "SHALE_TEST_BROKER_PIPE_AT";
+
+// spec: SEC-072
+#[cfg(target_os = "linux")]
+#[test]
+fn sec_072_the_process_id_reaches_the_broker_whatever_number_its_pipe_has() {
+    if let Ok(at) = std::env::var(PIPE_AT) {
+        return start_with_the_pipe_at(at.parse().unwrap());
+    }
+    // a process of its own for each number: the numbers below are not free to take in a process that runs other tests
+    for at in [0, 1, 2, confine_exec::PAYLOAD_FD] {
+        let said = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "program::brokered::tests::sec_072_the_process_id_reaches_the_broker_whatever_number_its_pipe_has", "--test-threads=1"])
+            .env(PIPE_AT, at.to_string())
+            .output()
+            .unwrap();
+        assert!(said.status.success(), "pipe at {at}: {}{}", String::from_utf8_lossy(&said.stdout), String::from_utf8_lossy(&said.stderr));
+    }
+}
+
+/// A run whose broker pipe is at `at` when the run is made: the confined program starts and the pipe is told its process id.
+#[cfg(target_os = "linux")]
+fn start_with_the_pipe_at(at: RawFd) {
+    let (mut read, write) = std::io::pipe().expect("a pipe");
+    // SAFETY: descriptors of this process, which runs this test only; what was at `at` is put back below
+    let (saved, moved) = unsafe { (libc::dup(at), libc::dup2(write.as_raw_fd(), at)) };
+    assert_eq!(moved, at);
+    drop(write);
+    let dir = test_dir::TestDir::new("broker-pipe-at");
+    let child = Command::new("cat").stdin(Stdio::null()).stdout(Stdio::null()).spawn().expect("a child that stands for the broker");
+    // SAFETY: the descriptor just made at `at`, owned from here on
+    let pipe = ChildStdin::from(unsafe { OwnedFd::from_raw_fd(at) });
+    let run = Arc::new(Run::new(child, pipe, &dir, dir.join("socket")).expect("a run"));
+    let policy = crate::sandbox::Policy { read: ["/usr", "/lib", "/lib64", "/bin"].map(PathBuf::from).to_vec(), ..Default::default() };
+    let mut cmd = crate::program::confined("true", &policy);
+    attach(&mut cmd, &run);
+    // SAFETY: `F_GETFD` only asks whether the descriptor is open
+    let held = unsafe { libc::fcntl(confine_exec::PAYLOAD_FD, libc::F_GETFD) };
+    let started = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    // SAFETY: as above
+    unsafe {
+        if saved >= 0 {
+            libc::dup2(saved, at);
+            libc::close(saved);
+        }
+    }
+    let mut child = started.unwrap_or_else(|e| panic!("the program starts: {e}"));
+    let pid = child.id();
+    child.wait().unwrap();
+    drop((cmd, run));
+    let mut said = String::new();
+    read.read_to_string(&mut said).unwrap();
+    assert_eq!(said, format!("peer {pid}\n"));
+    assert!(held >= 0, "the number the policy is put on is taken while the program starts");
 }
 
 // spec: SEC-067, SEC-071
