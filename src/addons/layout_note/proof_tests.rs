@@ -259,3 +259,27 @@ fn ext_415_a_known_file_that_changes_between_its_read_and_the_lock_is_not_linked
     assert_eq!(std::fs::read(&path).unwrap(), b"changed by another program");
     assert_eq!(r.calls(), 2);
 }
+
+// spec: EXT-415, DATA-013
+#[test]
+fn ext_415_the_record_on_disk_holds_no_address_and_no_file_key() {
+    let mut rig = Rig::new("layout-proof-secret");
+    rig.attach("filekey-at-the-source", "log.bin", &big(1));
+    rig.write();
+    let cache = crate::media::dedup::file_in(&rig.root);
+    let on_disk = std::fs::read_to_string(&cache).unwrap();
+    assert!(on_disk.contains("log.bin"), "the record is there: {on_disk}");
+    assert!(!on_disk.contains("z.example"), "no address of a request: {on_disk}");
+    assert!(!on_disk.contains("filekey-at-the-source"), "no key of a file at the source: {on_disk}");
+
+    // a row whose key is no hash is dropped when the file is read, and is gone when it is written again
+    let mut disk: serde_json::Value = serde_json::from_str(&on_disk).unwrap();
+    disk["written"].as_array_mut().unwrap().push(serde_json::json!(["https://z.example/plain?token=t", "a.bin", 1, "0".repeat(64)]));
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+    crate::media::dedup::reset(&rig.root);
+    rig.attach("another", "other.bin", &big(2));
+    rig.change();
+    rig.write();
+    let on_disk = std::fs::read_to_string(&cache).unwrap();
+    assert!(on_disk.contains("other.bin") && !on_disk.contains("z.example"), "{on_disk}");
+}

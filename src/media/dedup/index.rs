@@ -50,7 +50,7 @@ pub(crate) struct Wrote {
     pub hash: String,
 }
 
-/// One [`Wrote`] in the file: the attachment, path (with `/`), size, hash.
+/// One [`Wrote`] in the file: the hash that names the attachment, path (with `/`), size, hash.
 #[derive(Serialize, Deserialize)]
 struct WroteRow(String, String, u64, String);
 
@@ -123,7 +123,7 @@ impl State {
         }
         for WroteRow(attachment, path, size, hash) in disk.written {
             let rel: PathBuf = path.split('/').collect();
-            if is_plain(&rel) && is_hash(&hash) {
+            if is_hash(&attachment) && is_plain(&rel) && is_hash(&hash) {
                 self.written.insert(attachment, Wrote { rel, size, hash });
             }
         }

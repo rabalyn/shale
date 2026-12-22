@@ -145,9 +145,10 @@ pub enum Placed {
     Missing,
 }
 
-/// What the record of an attachment's file is kept by: the item, the file's key and what is asked of the source.
+/// What the record of an attachment's file is kept by: the hash of the item, the file's key and what is asked of the source (only the hash: an address can
+/// hold a signed part or a token, and the cache file is plain).
 fn attachment(t: &Target, f: &FileRequest) -> String {
-    serde_json::json!([t.item, f.key, f.request.method, f.request.url]).to_string()
+    hash_of(serde_json::json!([t.item, f.key, f.request.method, f.request.url]).to_string().as_bytes())
 }
 
 /// The name in the item's folder of the file Shale wrote for `f`, **read now** and holding those bytes (EXT-415), and its stamp. None on any doubt: no record,
