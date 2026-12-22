@@ -2377,3 +2377,5 @@ fn edit_331_the_insert_menu_of_the_toolbar_lists_the_entries_of_the_one_list() {
         assert!(drawn.contains(&item.name), "{} in {drawn:?}", item.name);
     }
 }
+
+mod parity;

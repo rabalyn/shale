@@ -6,13 +6,12 @@ use crate::i18n::tr;
 use crate::key_badges::Badges;
 use crate::keys::Action;
 use crate::markdown::Align;
-use crate::note_entries::{self, Item, Keys, What, BUTTON_KEYS};
+use crate::note_entries::{self, lists, row, Item, Keys, What, BUTTON_KEYS};
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::ops::Range;
 
-/// Paints the icon with a name of the host's icon set into a rectangle.
-pub type PaintNamed<'a> = dyn Fn(&egui::Painter, Rect, &str, egui::Color32) + 'a;
+pub use row::PaintNamed;
 
 /// The colours the palettes offer (the settings, EDIT-028), the size of the buttons and what the menus need of the app.
 pub struct Palettes<'a> {
@@ -474,20 +473,12 @@ fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a
     egui::Popup::menu(anchor).id(id).open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))
 }
 
-/// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false.
-fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool, icon: Option<&PaintNamed>) -> bool {
-    let key = note_entries::key_of(keys, item.action);
-    // room for the icon in front of the name, as in the list of callouts
-    let name = if icon.is_some() { format!("      {}", item.name) } else { item.name.clone() };
-    let button = egui::Button::new(note_entries::row(ui, name, &item.syntax, &key)).selected(on);
+/// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false. `icons`: the list
+/// has pictures, so the name leaves room for one.
+fn item_row(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons: bool) -> bool {
+    let button = row::button(ui, palettes.keys, item, item.name.clone(), "", icons);
     let response = ui.add_enabled(enabled, button).on_disabled_hover_text(tr("menu-off-table-cell"));
-    let tip = item.tooltip(keys);
-    if let Some(paint) = icon {
-        let at = Rect::from_min_size(response.rect.left_center() + Vec2::new(6.0, -8.0), Vec2::splat(16.0));
-        paint(ui.painter(), at, &item.icon, ui.visuals().text_color());
-    }
-    crate::script::hint(ui.ctx(), &tip, response.rect);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
+    row::dress(ui, &response, &item.label(palettes.keys), item.picture().as_ref(), palettes.icon);
     let clicked = response.clicked();
     if clicked {
         ui.close();
@@ -496,13 +487,12 @@ fn item_row(ui: &mut Ui, keys: &Keys, item: &Item, on: bool, enabled: bool, icon
 }
 
 /// A row of a menu of the toolbar that opens a list of its own. It says what `item` is, and why it is off.
-fn submenu(ui: &mut Ui, keys: &Keys, item: &Item, enabled: bool, content: impl FnOnce(&mut Ui)) {
-    let key = note_entries::key_of(keys, item.action);
+fn submenu(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons: bool, content: impl FnOnce(&mut Ui)) {
+    let key = note_entries::key_of(palettes.keys, item.action);
     ui.add_enabled_ui(enabled, |ui| {
-        let response = ui.menu_button(note_entries::row(ui, item.name.clone(), &item.syntax, &key), content).response;
-        let tip = if enabled { item.tooltip(keys) } else { format!("{}: {}", item.name, tr("menu-off-table-cell")) };
-        crate::script::hint(ui.ctx(), &tip, response.rect);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
+        let response = ui.menu_button(row::atoms(ui, item.name.clone(), "", &item.syntax, &key, icons), content).response;
+        let label = if enabled { item.label(palettes.keys) } else { format!("{}: {}", item.name, tr("menu-off-table-cell")) };
+        row::dress(ui, &response, &label, item.picture().as_ref(), palettes.icon);
     });
 }
 
@@ -519,80 +509,69 @@ fn enabled_entry(item: &Item, cell: bool) -> bool {
 /// The list behind Link ▾: a note, a person, a web address, then every link source in use (EDIT-330).
 fn link_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    let sources = note_entries::sources();
-    for (k, items) in [note_entries::links(), sources].iter().enumerate() {
-        if k == 1 && !items.is_empty() {
-            ui.separator();
-        }
-        for item in items {
-            let enabled = enabled_entry(item, cell);
-            if item_row(ui, palettes.keys, item, false, enabled, (!item.icon.is_empty()).then_some(palettes.icon)) {
+    lists::walk(ui, &lists::link_menu(), |ui, line, icons| {
+        if let lists::Line::Entry(item) = line {
+            if item_row(ui, palettes, item, enabled_entry(item, cell), icons) {
                 out = Some(Act::Do(item.what.clone()));
             }
         }
-    }
+    });
     out
 }
 
 /// The 13 callout types, each with its icon (EDIT-200).
-fn callout_list(ui: &mut Ui, cell: bool, keys: &Keys) -> Option<Act> {
+fn callout_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    for kind in crate::callout::Kind::BUILTIN {
-        let item = note_entries::of(Cmd::Callout(kind));
-        let key = note_entries::key_of(keys, item.action);
-        let pal = theme::palette();
-        let response = ui.add_enabled(!cell, egui::Button::new(note_entries::row(ui, format!("      {}", item.name), &item.syntax, &key)));
-        let icon = Rect::from_min_size(response.rect.left_center() + Vec2::new(6.0, -8.0), Vec2::splat(16.0));
-        crate::callout::icons::paint(ui.painter(), icon, kind, crate::callout::palette::tokens(&pal, kind).bar);
-        let label = format!("{}: {}", tr("menu-callout"), item.name);
-        crate::script::hint(ui.ctx(), &label, response.rect);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !cell, &label));
-        if response.clicked() {
-            out = Some(Act::Do(item.what.clone()));
-            ui.close();
+    lists::walk(ui, &lists::callout_menu(), |ui, line, icons| {
+        if let lists::Line::Entry(item) = line {
+            if item_row(ui, palettes, item, !cell, icons) {
+                out = Some(Act::Do(item.what.clone()));
+            }
         }
-    }
+    });
     out
 }
 
+/// The name of a heading level in a list, as big as the level is in a note.
+pub fn heading_name(name: &str, level: u8) -> egui::RichText {
+    egui::RichText::new(name).size(13.0 + (crate::editor::heading_scale(level) - 1.0) * 6.0)
+}
+
 /// Normal text and H1 to H6 (EDIT-026).
-fn heading_list(ui: &mut Ui, keys: &Keys, level: u8) -> Option<Act> {
+fn heading_list(ui: &mut Ui, palettes: &Palettes, level: u8) -> Option<Act> {
     let mut out = None;
-    for n in 0..=6u8 {
-        let item = note_entries::of(Cmd::Heading(n));
-        let size = 13.0 + (crate::editor::heading_scale(n) - 1.0) * 6.0;
+    lists::walk(ui, &lists::heading_menu(), |ui, line, icons| {
+        let lists::Line::Entry(item) = line else { return };
+        let What::Cmd(Cmd::Heading(n)) = item.what else { return };
         let colour = if n == level { theme::palette().accent } else { theme::palette().text };
-        let key = note_entries::key_of(keys, item.action);
-        let response = ui.add(egui::Button::new(note_entries::row(ui, egui::RichText::new(&item.name).size(size).color(colour), &item.syntax, &key)));
-        crate::script::hint(ui.ctx(), &item.name, response.rect);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &item.name));
+        let response = ui.add(row::button(ui, palettes.keys, item, heading_name(&item.name, n).color(colour), "", icons));
+        row::dress(ui, &response, &item.label(palettes.keys), None, palettes.icon);
         if response.clicked() {
             out = Some(Act::Do(item.what.clone()));
             ui.close();
         }
-    }
+    });
     out
 }
 
 /// The list behind Insert ▾ (EDIT-331).
 fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    for item in note_entries::inserts() {
-        let enabled = enabled_entry(&item, cell);
-        match item.what {
-            What::Cmd(Cmd::Callout(_)) => submenu(ui, palettes.keys, &item, !cell, |ui| out = callout_list(ui, cell, palettes.keys).or(out.take())),
-            What::Template => submenu(ui, palettes.keys, &item, enabled, |ui| {
-                if let Some(id) = (palettes.templates)(ui) {
-                    out = Some(Act::Template(id));
-                }
-            }),
-            _ => {
-                if item_row(ui, palettes.keys, &item, false, enabled, None) {
-                    out = Some(Act::Do(item.what.clone()));
-                }
+    lists::walk(ui, &lists::insert_menu(), |ui, line, icons| match line {
+        lists::Line::Sub(sub @ lists::Sub::Callouts) => submenu(ui, palettes, &sub.item(), !cell, icons, |ui| out = callout_list(ui, cell, palettes).or(out.take())),
+        lists::Line::Sub(sub @ lists::Sub::Templates) => submenu(ui, palettes, &sub.item(), !cell, icons, |ui| {
+            if let Some(id) = (palettes.templates)(ui) {
+                out = Some(Act::Template(id));
+            }
+        }),
+        // headings, lists and colours are buttons of the row
+        lists::Line::Sub(lists::Sub::Headings | lists::Sub::Lists | lists::Sub::Highlight | lists::Sub::Font) | lists::Line::Rule => {}
+        lists::Line::Entry(item) => {
+            if item_row(ui, palettes, item, enabled_entry(item, cell), icons) {
+                out = Some(Act::Do(item.what.clone()));
             }
         }
-    }
+    });
     if out.is_some() {
         ui.close();
     }
@@ -735,9 +714,9 @@ impl FormatBar {
             });
         }
         let toggle = !cell && (open == Some(Menu::Heading) || drawn.heading.as_ref().is_some_and(Response::clicked));
-        popup(drawn.heading.as_ref().unwrap_or(&drawn.more), id("heading"), toggle).show(|ui| *out = heading_list(ui, palettes.keys, level).or(out.take()));
+        popup(drawn.heading.as_ref().unwrap_or(&drawn.more), id("heading"), toggle).show(|ui| *out = heading_list(ui, palettes, level).or(out.take()));
         let toggle = !cell && open == Some(Menu::Callout);
-        popup(drawn.insert.as_ref().unwrap_or(&drawn.more), id("callout"), toggle).show(|ui| *out = callout_list(ui, cell, palettes.keys).or(out.take()));
+        popup(drawn.insert.as_ref().unwrap_or(&drawn.more), id("callout"), toggle).show(|ui| *out = callout_list(ui, cell, palettes).or(out.take()));
         if let Some(link) = &drawn.link {
             popup(link, id("link"), link.clicked()).show(|ui| *out = link_list(ui, cell, palettes).or(out.take()));
         }
@@ -772,7 +751,7 @@ impl FormatBar {
                     });
                 }
                 Tool::Heading => {
-                    submenu(ui, palettes.keys, &note_entries::headings(), !cell, |ui| out = heading_list(ui, palettes.keys, level).or(out.take()));
+                    submenu(ui, palettes, &note_entries::headings(), !cell, false, |ui| out = heading_list(ui, palettes, level).or(out.take()));
                 }
                 Tool::Link => {
                     ui.menu_button(tr("menu-link-to"), |ui| out = link_list(ui, cell, palettes).or(out.take()));
@@ -782,7 +761,7 @@ impl FormatBar {
                 }
                 _ => {
                     let Some(cmd) = t.cmd() else { continue };
-                    if item_row(ui, palettes.keys, &note_entries::of(cmd), false, enabled_in(cmd, cell), None) {
+                    if item_row(ui, palettes, &note_entries::of(cmd), enabled_in(cmd, cell), false) {
                         out = Some(Act::Do(What::Cmd(cmd)));
                     }
                 }
@@ -802,7 +781,7 @@ impl FormatBar {
         let (apply_key, palette_key) = if mark { (Action::NoteHighlightColour, Action::NoteHighlightPalette) } else { (Action::NoteFontColour, Action::NoteFontPalette) };
         let last = if mark { self.last_mark } else { self.last_font };
         let sc = palettes.scale;
-        let item = Item { name: tip.clone(), icon: String::new(), syntax: crate::colour_tags::hex(last), action: Some(apply_key), what: What::Cmd(Cmd::Clear) };
+        let item = Item::with_key(tip.clone(), &crate::colour_tags::hex(last), apply_key);
         let main_tip = item.tooltip(palettes.keys);
         // the two parts of the split button sit side by side without a gap, with a divider between them
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
