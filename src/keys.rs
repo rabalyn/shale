@@ -562,10 +562,10 @@ impl Action {
         matches!(self, Action::NotePasteMarkdown | Action::FocusToggle)
     }
 
-    /// Whether the key belongs to the open list of a text box, which takes it itself ([`LinkSwitch`]): reading the scope for the window leaves it alone, else
+    /// Whether the key belongs to the open list of a text box, which takes it itself ([`LinkKey`]): reading the scope for the window leaves it alone, else
     /// the list would never see it (EXT-447).
     fn is_of_link_list(self) -> bool {
-        self == Action::LinkDownload
+        LINK_LIST_ACTIONS.contains(&self)
     }
 
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
@@ -583,6 +583,9 @@ impl Action {
         RIBBON_SLOTS.iter().position(|&a| a == self)
     }
 }
+
+/// The actions whose keys the open list of a text box takes itself (EXT-447, EXT-450).
+const LINK_LIST_ACTIONS: [Action; 3] = [Action::LinkDownload, Action::LinkSize, Action::LinkLocation];
 
 /// The buttons of the thesis bar and the action that shows the bar (EDIT-130 to EDIT-132, EDIT-150).
 pub const THESIS_ACTIONS: [Action; 8] = [Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteMarkers, Action::NotePart, Action::NoteCaptions, Action::NoteFormula, Action::NoteThesisBar];
@@ -831,7 +834,7 @@ impl Keymap {
 
     /// Makes the keys of the link lists known to the text boxes (see [`link_switch`], [`link_size`], [`link_location`]).
     pub fn publish_link_switch(&self, ctx: &eframe::egui::Context) {
-        for a in [Action::LinkDownload, Action::LinkSize, Action::LinkLocation] {
+        for a in LINK_LIST_ACTIONS {
             let keys = LinkKey(self.bindings(a));
             ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::unique(("key-of-a-link-list", a.def().id)), keys));
         }
@@ -1735,18 +1738,20 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), Some(Action::TreeToggleFolder), "and completes");
     }
 
-    // spec: EXT-447
+    // spec: EXT-447, EXT-450
     #[test]
-    fn ext_447_the_window_leaves_the_key_of_a_link_list_to_the_list() {
-        let mut k = linux();
-        let ctx = egui::Context::default();
-        let events = vec![key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT)];
-        let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
-            assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Editor)), None);
-            let keys = LinkSwitch(k.bindings(Action::LinkDownload));
-            assert!(ui.input_mut(|i| keys.take(i)), "the list still finds it");
-        });
-        out.textures_delta.clear();
+    fn ext_447_the_window_leaves_the_keys_of_a_link_list_to_the_list() {
+        for (key, action) in [(Key::L, Action::LinkDownload), (Key::S, Action::LinkSize), (Key::G, Action::LinkLocation)] {
+            let mut k = linux();
+            let ctx = egui::Context::default();
+            let events = vec![key_event(key, Modifiers::ALT | Modifiers::SHIFT)];
+            let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+                assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Editor)), None, "{key:?}");
+                let keys = LinkKey(k.bindings(action));
+                assert!(ui.input_mut(|i| keys.take(i)), "the list still finds {key:?}");
+            });
+            out.textures_delta.clear();
+        }
     }
 
     fn key_event(key: Key, mods: Modifiers) -> Event {
