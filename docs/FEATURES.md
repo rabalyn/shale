@@ -163,6 +163,10 @@ section of Settings → Keybindings that holds them.
   cursor between them, and the same key again just before the closing marker steps out behind it (an empty
   pair is taken off); a line button works on every line the selection touches. Each click is one undo
   step and the keyboard stays in the note, also with the Markdown preview and with vim-style editing.
+
+  ![The Link menu of the toolbar with what to type and the key of each entry](userguide/z_media/screenshots/editor-link-menu.webp)
+
+  ![The toolbar of a narrow pane with the ⋯ menu open](userguide/z_media/screenshots/editor-toolbar-narrow.webp)
 - **The thesis bar** (EDIT-130 to EDIT-132, EDIT-150, CFG-078, #656, #715): a second row of buttons under the formatting
   toolbar for the syntax of a thesis, off by default (no button of the toolbar moves). It shows with the setting
   **Show thesis toolbar** (Settings → Editor, `thesis_toolbar`), for a note with `bibliography:`, `thesis-part:`,

@@ -130,7 +130,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   condition with a long deadline. It must pass on a busy machine, in `cargo test --release`, in
   the coverage run and on every CI runner. Speed is measured by the benchmarks (BUILD-038) and the window rig (DEV-127).
 - **Portable code and tests** (DEV-049). Shale is built and tested on Linux, macOS and Windows,
-  x86_64 and arm64, but macOS and Windows tests only run at a release. So never hardcode what
+  x86_64 and arm64, but macOS and Windows tests run only on GitHub, after the work is pushed there. So never hardcode what
   differs between systems:
   - **Paths:** build them with `Path`/`PathBuf` (`join`, `parent`, `display()`), never by gluing
     strings with `/`. In a test, build the expected value **the same way the code builds it**, not
