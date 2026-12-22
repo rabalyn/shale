@@ -31,6 +31,32 @@ fn data_040_the_book_of_a_folder_is_read_again_after_a_holder() {
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }
 
+// spec: DATA-040, BOOK-011, EXT-221
+#[test]
+fn data_040_the_typst_book_of_a_folder_is_compiled_again_after_a_holder() {
+    let (mut app, d) = window("typst-book");
+    std::fs::write(d.join("B.md"), "# B\n\nBravo.\n").unwrap();
+    let data = TestDir::new("one-state-window-typst-data");
+    let dialog = app.folder_export_dialog(Path::new("")).unwrap();
+    let mut book = dialog.book.unwrap();
+    let (engine, runs) = crate::pdf::typst::test_engine::recorded(data.path());
+    let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(engine), ..dialog.opts };
+    let reads = holder_in_the_middle(&d, "B.md");
+    assert!(book.start(d.to_path_buf(), opts, || {}));
+    let mut done = None;
+    poll_until("the book", || {
+        done = book.poll();
+        done.is_some()
+    });
+    let pdf = done.unwrap().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    // the first try was compiled without the note that was away; what is returned is the second, whole one
+    let runs = runs.lock().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(!runs[0].0.contains("Bravo") && runs[1].0.contains("Bravo"), "{}", runs[1].0);
+    assert!(pdf.starts_with(b"%PDF") && pdf == runs[1].1);
+}
+
 // spec: DATA-040, PDF-001, DOCX-002
 #[test]
 fn data_040_the_pdf_and_word_export_of_a_note_save_nothing_when_a_holder_came_in_between() {

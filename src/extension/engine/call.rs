@@ -73,9 +73,28 @@ impl Ticket {
     }
 }
 
-/// Picks the engine of an installed add-on that is switched on (`enabled` is the settings' list) and does `accepts`, and makes its input folder and its launcher. `Missing` says
-/// that no engine can be used and nothing was made (EXT-227): the caller shows the note with the button.
-pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -> Result<Ticket, EngineError> {
+/// The engine of an installed add-on that accepts anything but `latex`, picked where the add-ons are (the window's thread, or the command line) and **usable on any thread**, as
+/// [`LatexSource`] is: an export that reads its vault again (DATA-040) makes a ticket for each try.
+#[derive(Clone)]
+pub struct TicketSource {
+    engine: Engine,
+    data_root: PathBuf,
+    make: MakeLauncher,
+}
+
+impl TicketSource {
+    /// The input folder and the launcher of one run.
+    pub fn ticket(&self) -> Result<Ticket, EngineError> {
+        let folder = InputFolder::create(&self.data_root).map_err(|e| EngineError::Start(format!("The folder for the compile could not be made ({e})")))?;
+        let c = Confinement::of(folder.dirs());
+        let launcher = (self.make)(&self.engine.addon, self.engine.helper.clone(), c.capabilities, c.read, c.write).map_err(|e| EngineError::Start(format!("The add-on cannot be started: {e}")))?;
+        Ok(Ticket::new(self.engine.clone(), folder, launcher))
+    }
+}
+
+/// Picks the engine of an installed add-on that is switched on (`enabled` is the settings' list) and does `accepts`, as a [`TicketSource`]. `Missing` says that no engine can be
+/// used and nothing was made (EXT-227): the caller shows the note with the button.
+pub fn ticket_source(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -> Result<TicketSource, EngineError> {
     if *accepts == EngineAccepts::Latex {
         return Err(EngineError::Start("A LaTeX compile needs the TeX programs named: use a ticket of `latex_source`.".to_string()));
     }
@@ -83,9 +102,13 @@ pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -
     if engine.capabilities.network || engine.capabilities.programs {
         tracing::warn!(addon = %engine.addon, "the manifest of an engine asks for the network or for programs: an engine gets neither");
     }
-    let folder = InputFolder::create(addons.data_root()).map_err(|e| EngineError::Start(format!("The folder for the compile could not be made ({e})")))?;
-    let launcher = launcher(addons, &engine.addon, engine.helper.clone(), Confinement::of(folder.dirs()))?;
-    Ok(Ticket::new(engine, folder, launcher))
+    Ok(TicketSource { engine, data_root: addons.data_root().to_path_buf(), make: system_make(addons.data_root()) })
+}
+
+/// The launchers of this system over the data folder, as a [`MakeLauncher`].
+fn system_make(data_root: &std::path::Path) -> MakeLauncher {
+    let root = data_root.to_path_buf();
+    Arc::new(move |id, helper, caps, read, write| system_launchers(&root).sink_launcher(id, helper, caps, read, write))
 }
 
 /// How the launcher of a run of an engine is made: the add-on's id, its helper, what its manifest allows, and the folders it may read and write (`AddonsApp::sink_launcher`).
@@ -130,9 +153,8 @@ impl LatexSource {
 pub fn latex_source(addons: &AddonsApp, enabled: &[String]) -> Result<LatexSource, Missing> {
     let engine = addons.engine_for(&EngineAccepts::Latex, enabled)?;
     let root = addons.data_root().to_path_buf();
-    let launch_root = root.clone();
-    // (as the runs of the sources are made: the launchers of this system over the data folder)
-    let make: MakeLauncher = Arc::new(move |id, helper, caps, read, write| system_launchers(&launch_root).sink_launcher(id, helper, caps, read, write));
+    // (as the runs of the sources are made)
+    let make = system_make(&root);
     Ok(LatexSource::new(engine, root, make))
 }
 

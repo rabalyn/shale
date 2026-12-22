@@ -8,7 +8,7 @@
 //! * [`programs`]: the confined starter of the TeX programs for an engine that runs in process (EXT-271), which the in-process launcher gives the LaTeX add-on on Windows (EXT-279);
 //! * [`run`]: the run of one `engine/check` or `engine/compile`: the helper started, waited for with a clock a test controls, ended at its wall limit, and its result checked
 //!   before it is taken (EXT-221, EXT-225, EXT-226);
-//! * [`call`]: the calls the rest of Shale makes: [`call::ticket`] picks an installed add-on's engine and makes the folder and the launcher, [`call::Ticket::compile`] turns the filled
+//! * [`call`]: the calls the rest of Shale makes: [`call::ticket_source`] picks an installed add-on's engine, its tickets make the folder and the launcher, [`call::Ticket::compile`] turns the filled
 //!   folder into a checked PDF, [`call::check_job`] asks the engine for its version and fonts.
 //! * [`templates`]: the build of a template set by a `latex` engine (`templates/build`, EXT-273): the archive in the input folder, the proposed set in the output folder, and the host's check
 //!   of it before it is placed (EXT-274).

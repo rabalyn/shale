@@ -220,6 +220,10 @@ impl BookExport {
                 }
                 // every note and picture of the book from one state of the vault (DATA-040)
                 crate::one_state::read(&root, crate::one_state::Side::Window, &|| p.cancel.is_cancelled(), &|| {}, || {
+                    // each try compiles with a ticket of its own (DATA-040, #1593)
+                    if let Some(engine) = &opts.engine {
+                        engine.ready()?;
+                    }
                     let vault = Vault::open(&root).map_err(|e| format!("Could not read the vault: {e}"))?;
                     if board {
                         export_board(&vault, &folder, &opts, Some(&p))
