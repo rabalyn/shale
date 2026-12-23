@@ -123,6 +123,8 @@ impl ShaleApp {
             self.palette_handlers.remove(super::person_link::SOURCE);
             self.palette_handlers.remove(super::template_merge::SOURCE);
             self.palette_handlers.remove(super::template_event_people::SOURCE);
+            self.palette_handlers.remove(super::note_entry_menu::SPLIT_SOURCE);
+            self.palette_handlers.remove(super::note_entry_menu::TYPE_SOURCE);
         }
         if !self.palette.is_open() && matches!(self.modal, Some(Modal::Palette)) {
             self.modal = None;

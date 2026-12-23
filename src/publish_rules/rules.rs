@@ -6,9 +6,6 @@ use crate::vault::{name_key, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
 
-/// The note types that hold private data and that "all notes" leaves out (SITE-056).
-pub const PRIVATE_TYPES: [&str; 9] = ["email", "event", "post", "social-post", "person", "chat-messages", "chat-thread", "chat-archive", "zammad-ticket"];
-
 /// The private kind a type belongs to: a saved post is written as `social-post` (SOC-011) and is
 /// the same kind as `post`, so one tick (and one name in `private_types`) covers both; the notes of
 /// saved chats (`chat-messages`, `chat-thread`, `chat-archive`, CHAT-404) are the kind `chat`.
@@ -96,7 +93,7 @@ pub fn private_folders(settings: &VaultSettings) -> Vec<(String, &'static str)> 
 /// the addons folder stays private, ADDON-025), or the kind of the private folder it is in.
 fn private_kind(settings: &VaultSettings, c: &Candidate) -> Option<String> {
     crate::note_types::type_value(c.text)
-        .filter(|t| PRIVATE_TYPES.contains(&t.as_str()))
+        .filter(|t| crate::note_types::known::is_private(t))
         .or_else(|| private_folders(settings).into_iter().find(|(dir, _)| !dir.trim_matches('/').is_empty() && in_folder(c.rel, dir)).map(|(_, kind)| kind.to_string()))
 }
 

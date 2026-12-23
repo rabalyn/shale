@@ -217,14 +217,30 @@ impl ShaleApp {
     /// which a hook that runs after the write cannot do (TPL-043).
     /// `name` is what the person typed before the folder was known (Ctrl+N asks the name first, PAL-020): it is the title of the note and is not asked again.
     pub(crate) fn new_note_by_rule(&mut self, folder: &Path, name: &str) -> bool {
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
+        let Some(id) = self.rule_template(folder) else { return false };
+        self.new_from_template_titled(folder, &id, name);
+        true
+    }
+
+    /// The template of the rule of `folder` (TPL-041), when there is one that exists (TPL-044).
+    fn rule_template(&self, folder: &Path) -> Option<String> {
+        let root = self.vault.as_ref()?.root.clone();
         let rules = &self.vdata.settings.templates.folder_rules;
         if rules.is_empty() {
-            return false;
+            return None;
         }
         let list = tpl::List::build(&root, &tpl::shipped());
-        let Some(id) = tpl::rules::template_for(rules, folder, &list).map(str::to_string) else { return false };
-        self.new_from_template_titled(folder, &id, name);
+        tpl::rules::template_for(rules, folder, &list).map(str::to_string)
+    }
+
+    /// A selection turned into a note in a folder with a rule (EDIT-455): the folder's template asks its questions and gets the
+    /// text as `{{selection}}`. False when the folder has no rule; Esc in the questions changes nothing.
+    pub(crate) fn split_by_rule(&mut self, split: &tpl::Split, folder: &Path, name: &str, text: &str) -> bool {
+        let Some(id) = self.rule_template(folder) else { return false };
+        let Some(template) = self.template_by_id(&id) else { return false };
+        let ctx = self.template_context(&template, Mode::NewNote, text.to_string(), Some(&split.rel));
+        let target = Target::Split { split: Box::new(split.clone()), folder: folder.to_path_buf(), name: name.to_string(), text: text.to_string() };
+        self.start_template(Flow::new(template, target, ctx).titled(name));
         true
     }
 
@@ -328,6 +344,11 @@ impl ShaleApp {
             Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, made),
             Target::Insert { note, replace } => self.insert_expanded(&flow.template.name, &note, replace, made),
             Target::Capture { .. } => {}
+            Target::Split { split, folder, name, text } => {
+                // a template that did not take the selection gets it behind its own text: it is never left out
+                let content = if made.text.contains(text.trim_end()) { made.text } else { format!("{}\n\n{text}", made.text.trim_end()) };
+                self.write_split(&split, &folder, &name, content);
+            }
         }
     }
 

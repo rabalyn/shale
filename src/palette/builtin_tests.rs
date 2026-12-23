@@ -26,15 +26,15 @@ fn pal_007_the_app_lists_its_own_commands_each_where_it_makes_sense() {
     let mut w = W::new("builtins");
     w.open_palette();
     w.press(Key::Escape, NONE);
-    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new"], "a note is open, nothing has the keyboard");
+    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:note.change_type"], "a note is open, nothing has the keyboard");
     // the editor has the keyboard: the commands of the editor
     w.app.focus_editor();
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:group.insert", "shale:note.fold_all", "shale:note.unfold_all"]);
+    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:group.insert", "shale:note.fold_all", "shale:note.unfold_all", "shale:note.change_type"]);
     // and a selection: the commands that need one
     select_the_start_of_the_note(&mut w);
     assert!(w.app.palette_context(w.hl.ctx()).selection);
-    assert_eq!(shale_ids(&w).len(), 9, "{:?}", shale_ids(&w));
+    assert_eq!(shale_ids(&w).len(), 11, "{:?}", shale_ids(&w));
     // no note open: no command about a note
     w.app.show_view(crate::app::View::Keymap, false);
     w.hl.frames(&mut w.app, 3);
@@ -107,4 +107,34 @@ fn pal_005_a_command_of_the_editor_does_what_its_button_does_on_the_selection() 
     let after = w.app.notes.get(Path::new("A.md")).unwrap().text.clone();
     assert!(after.contains("**") && after != text, "the selection is bold: {after:?}");
     assert!(w.app.modal.is_none());
+}
+
+// spec: EDIT-450, PAL-007, PAL-015
+#[test]
+fn edit_450_the_command_of_the_palette_asks_name_and_folder_and_moves_the_selection() {
+    let mut w = W::new("split");
+    select_the_start_of_the_note(&mut w);
+    w.open_palette();
+    w.type_text("Turn the selection");
+    w.press(Key::Enter, NONE);
+    assert!(w.shows("Name of the new note"), "{:?}", w.hl.text);
+    w.press(Key::Enter, NONE);
+    assert!(w.shows("Make it in"), "{:?}", w.hl.text);
+    w.press(Key::Enter, NONE);
+    assert!(w.app.modal.is_none() && w.dir.join("O.md").is_file(), "{:?}", w.app.toasts);
+    assert!(w.app.notes[Path::new("A.md")].text.contains("[[O]]ne\nbody"), "{}", w.app.notes[Path::new("A.md")].text);
+}
+
+// spec: EDIT-460, PAL-007, PAL-015
+#[test]
+fn edit_460_the_command_of_the_palette_offers_the_types_and_changes_to_the_chosen_one() {
+    let mut w = W::new("retype");
+    w.open_palette();
+    w.type_text("Change the type");
+    w.press(Key::Enter, NONE);
+    assert!(w.shows("Meeting"), "{:?}", w.hl.text);
+    w.type_text("Meeting");
+    w.press(Key::Enter, NONE);
+    assert!(w.app.modal.is_none());
+    assert_eq!(crate::note_types::known::current(&w.app.notes[Path::new("A.md")].text), "meeting");
 }

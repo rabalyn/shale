@@ -308,7 +308,7 @@ The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has
 # The right-click menu
 
 A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
-**Insert ▸** and **Format ▸**.
+**Insert ▸** and **Format ▸**, and below a line **Turn selection into note** and **Change type to ▸**.
 Their lists are the toolbar's: the same entries in the same order, with the same keys and the same icons in front of
 the callout types, link sources and colours.
 
@@ -323,6 +323,14 @@ the callout types, link sources and colours.
 A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
 selection. Paste does what Ctrl+V does, with pictures, files and links.
 
+- **Turn selection into note**: select some text, choose the entry, give the new note a name (suggested from the
+  first heading or line) and a folder. The text moves into the new note and a link to it takes its place; one Ctrl+Z
+  brings the text back (the new note stays). The text is taken out only once the new note is written, and no file is
+  overwritten. Pictures and links keep leading to the same files; a footnote the text uses is copied along. A folder
+  with a template rule makes the note from its template. It is also a command of the palette, and you can give it a key.
+- **Change type to**: Note, Person, Meeting, Journal or Task list / board. Shale sets `type:` and adds the missing
+  properties of the type, empty; nothing else in the note changes. A person can be moved into your address book. The
+  entry is off for imported notes, for synced address books and when the properties cannot be read safely.
 - **Link to**: the same as the toolbar's **Link** button. The search box opens where you clicked. In a table cell
   only the note link (around the words) and the web link can be chosen.
 - **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image

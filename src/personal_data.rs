@@ -239,7 +239,7 @@ pub fn scan_files(files: &[ScanFile], private_folders: &[String]) -> Vec<Finding
 ///
 /// `progress` is told the number of the file about to be looked at and returns false to stop: the answer is then None.
 pub fn scan_files_with(files: &[ScanFile], private_folders: &[String], known: &Known, progress: &mut dyn FnMut(usize) -> bool) -> Option<Vec<Finding>> {
-    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::note_types::type_value).is_some_and(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str()));
+    let imported = |f: &ScanFile| f.text.as_deref().and_then(crate::note_types::type_value).is_some_and(|t| crate::note_types::known::is_private(&t));
     // the folders of imported notes: their other files are attachments
     let mut dirs: Vec<&str> = files.iter().filter(|f| is_note(&f.path) && imported(f)).map(|f| dir_of(&f.path)).filter(|d| !d.is_empty()).collect();
     // a ticket note of the Zammad sync is in `<folder>/<YYYY>/<MM>/` and its files are in `<folder>/data/…` (ZAM-050, ZAM-053):

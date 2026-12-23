@@ -30,6 +30,8 @@ fn commands() -> Vec<Command> {
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
         command("note.italic", "Italicize the selection", "Editor", When::SelectionInEditor),
+        command("note.turn_into_note", &crate::i18n::tr("palette-turn-into-note"), "Note", When::SelectionInEditor),
+        command("note.change_type", &crate::i18n::tr("palette-change-type"), "Note", When::NoteOpen),
     ]
 }
 
@@ -52,6 +54,8 @@ impl ShaleApp {
                 }
             }
             "group.insert" => self.palette_insert_group(flow),
+            "note.turn_into_note" => self.split_chosen(),
+            "note.change_type" => self.type_chosen(),
             "folder.new" => self.palette_new_folder(flow),
             NEW_NOTE => self.palette_new_note(flow),
             "settings.tab" => self.palette_settings_tab(flow),
