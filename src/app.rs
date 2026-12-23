@@ -550,9 +550,9 @@ pub enum Modal {
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
-    /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     /// a pasted text names files: copy, link or paste it (EDIT-019)
     PathPaste(Box<path_paste::PathPaste>),
+    /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     LiftPaste {
         text: String,
     },
@@ -4998,7 +4998,6 @@ impl ShaleApp {
         }
     }
 
-    /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     /// The window below the menus: the start screen, or the tabs of the vault.
     fn main_view(&mut self, ui: &mut Ui) {
         if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
@@ -5012,6 +5011,7 @@ impl ShaleApp {
         self.deliver_left_inserts();
     }
 
+    /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
         if self.program_end.ended_by_system() {
