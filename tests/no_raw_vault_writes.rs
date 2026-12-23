@@ -220,6 +220,7 @@ const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", 
 /// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
 const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
+    ("src/extension/launch.rs", "retire_old_places", "moves and removes the core's own files in the data folder of the computer, never a vault"),
     ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
     ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/addons/layout_note/files.rs", "put_picked", "only reached from functions that hold the guard: `files::place`"),
