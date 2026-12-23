@@ -142,7 +142,7 @@ pub const MEANT: [(Only, &str, &str); 10] = [
     (Only::RightClick, "menu-list", "Insert: the toolbar has buttons for bullet, numbered and task lists"),
     (Only::RightClick, "menu-quote", "Insert: the toolbar has a button for a quote"),
     (Only::RightClick, "menu-thesis", "the toolbar has the thesis bar for these"),
-    (Only::RightClick, "the entries of the clicked place", "there is a place only where a click was (EDIT-324), with Copy code"),
+    (Only::RightClick, "the entries of the clicked place", "there is a place only where a click was, with Copy code"),
     (Only::RightClick, "menu-cut, menu-copy, menu-paste, menu-select-all", "clipboard entries, of the text under the menu"),
     (Only::RightClick, "menu-citation, menu-reference, menu-label", "Thesis: the thesis bar has a button for each"),
     (Only::Toolbar, "the thesis bar's Part and Captions", "they set properties of the note, which the right-click menu has no entry for"),

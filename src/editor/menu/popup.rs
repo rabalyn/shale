@@ -492,12 +492,12 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
 }
 
 fn thesis(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
-    let asks = [(What::Cite, "menu-citation", "[@", Action::NoteCite), (What::Reference, "menu-reference", "[@", Action::NoteReference), (What::Label, "menu-label", "{#", Action::NoteLabel)];
+    let asks = [(What::Cite, tr("menu-citation"), "[@", Action::NoteCite), (What::Reference, tr("menu-reference"), "[@", Action::NoteReference), (What::Label, tr("menu-label"), "{#", Action::NoteLabel)];
     // one column for the whole list: the markers of the thesis are longer than what is typed for the three above them
     let typed: Vec<String> = Insertion::menu().into_iter().flatten().map(Insertion::typed).chain(asks.iter().map(|a| a.2.to_string())).collect();
     let columns = Columns::new(ui, false, false, typed.iter().map(String::as_str));
     for (what, name, typed, action) in asks {
-        ask(ui, at, env, (what, &Item::with_key(tr(name), typed, action), true, columns), out);
+        ask(ui, at, env, (what, &Item::with_key(name, typed, action), true, columns), out);
     }
     ui.separator();
     for row in Insertion::menu() {
