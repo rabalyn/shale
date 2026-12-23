@@ -114,6 +114,8 @@ pub struct SyncState {
     pub(crate) convert: super::lfs_convert::ConvertState,
     /// The editor of `.gitignore` and the push check (SYNC-088…SYNC-096).
     pub(crate) ignore: super::ignore_ui::IgnoreState,
+    /// The list of changes to private notes (SYNC-215).
+    pub(crate) trail: super::trail_ui::TrailState,
     /// Where the settings controls were drawn (for UI tests).
     pub(crate) rects: Vec<(&'static str, egui::Rect)>,
 }
@@ -569,6 +571,7 @@ impl ShaleApp {
         }
         crate::settings::anchor::anchor(ui, "sync.lfs", |ui| self.lfs_settings_ui(ui));
         crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
+        crate::settings::anchor::anchor(ui, "sync.trail", |ui| self.trail_settings_ui(ui));
         let writable = self.vdata.settings_writable();
         let lfs_installed = self.sync.lfs.version.is_some();
         let rects = ui.add_enabled_ui(writable, |ui| {

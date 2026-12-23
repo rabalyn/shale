@@ -33,6 +33,14 @@ pub struct Done {
     pub left_out: usize,
 }
 
+const NOT_A_KEY: &str = "The kept key of the private notes' trail is not a key";
+const NO_ID: &str = "The vault has no ID";
+
+/// The code to type into another device (SYNC-216, **Show the code**).
+pub fn shown_code(vault: &Path) -> Result<Option<Zeroizing<String>>, String> {
+    Ok(code_of(vault)?.map(|c| Zeroizing::new(c.expose().to_string())))
+}
+
 /// Today, as the records count days.
 pub fn today() -> u16 {
     u16::try_from(crate::time::now().div_euclid(86_400)).unwrap_or(0)
@@ -73,8 +81,8 @@ pub fn code_of(vault: &Path) -> Result<Option<Secret>, String> {
 /// it commits; the tree lock is held for the write only. Without a key nothing happens.
 pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Result<Done, String> {
     let Some(code) = code_of(vault)? else { return Ok(Done::default()) };
-    let dir = Place::existing(vault).ok_or("The vault has no ID")?.state;
-    let keys = keys_of(code.expose()).map_err(|_| "The kept key of the private notes' trail is not a key".to_string())?;
+    let dir = Place::existing(vault).ok_or(NO_ID)?.state;
+    let keys = keys_of(code.expose()).map_err(|_| NOT_A_KEY.to_string())?;
     let folder = store::read(vault, &keys)?;
     let mut local = Local::load(&dir)?;
     let kept = local.clone();
@@ -232,8 +240,8 @@ impl Reading {
     /// None: this device takes no part.
     pub fn open(vault: &Path) -> Result<Option<Reading>, String> {
         let Some(code) = code_of(vault)? else { return Ok(None) };
-        let dir = Place::existing(vault).ok_or("The vault has no ID")?.state;
-        let keys = keys_of(code.expose()).map_err(|_| "The kept key of the private notes' trail is not a key".to_string())?;
+        let dir = Place::existing(vault).ok_or(NO_ID)?.state;
+        let keys = keys_of(code.expose()).map_err(|_| NOT_A_KEY.to_string())?;
         let files = store::read(vault, &keys)?.files.into_iter().map(|(d, _, t)| (d, t)).collect();
         Ok(Some(Reading { device: Local::load(&dir)?.device, devices: merge::union(files), books: scan::books(vault), keys }))
     }
@@ -257,4 +265,56 @@ impl Reading {
         view.lines.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| a.computer.cmp(&b.computer)));
         view
     }
+
+    /// How many notes other devices list that are neither here nor renamed to one that is.
+    fn elsewhere(&self, here: &std::collections::HashSet<keys::Id>) -> usize {
+        let records = || self.devices.iter().filter(|(d, _)| **d != self.device).flat_map(|(_, t)| &t.records);
+        let renamed: std::collections::HashSet<_> = records().filter_map(|r| r.earlier).collect();
+        records().map(|r| r.note).filter(|n| !here.contains(n) && !renamed.contains(n)).collect::<std::collections::HashSet<_>>().len()
+    }
+}
+
+/// How this vault stands on this device.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    pub on: bool,
+    /// Another device made a newer key: this one writes nothing until it has it (SYNC-217).
+    pub newer_key: bool,
+    /// There are files of the trail in the vault, this device's or another's.
+    pub files: bool,
+}
+
+pub fn status(vault: &Path) -> Result<Status, String> {
+    let files = std::fs::read_dir(store::folder(vault)).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_str().and_then(crate::git::trail_file::device_of).is_some()));
+    let Some(code) = code_of(vault)? else { return Ok(Status { on: false, newer_key: false, files }) };
+    let keys = keys_of(code.expose()).map_err(|_| NOT_A_KEY.to_string())?;
+    let folder = store::read(vault, &keys)?;
+    let dir = Place::existing(vault).ok_or(NO_ID)?.state;
+    let generation = folder.generation_of(keys.id()).unwrap_or(0).max(Local::load(&dir)?.generation);
+    Ok(Status { on: true, newer_key: folder.newest() > generation, files })
+}
+
+/// The notes of this device that another one has differently (SYNC-223).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Differing {
+    /// (path, computer, newer there or just different).
+    pub notes: Vec<(String, String, Verdict)>,
+    /// Notes other devices list that are not here: they cannot be named.
+    pub elsewhere: usize,
+}
+
+/// None: this device takes no part.
+pub fn differing(vault: &Path) -> Result<Option<Differing>, String> {
+    let Some(reading) = Reading::open(vault)? else { return Ok(None) };
+    let dir = Place::existing(vault).ok_or(NO_ID)?.state;
+    let seen = Local::load(&dir)?.seen;
+    let mut out = Differing::default();
+    for rel in seen.keys() {
+        let Ok(text) = std::fs::read(vault.join(rel)) else { continue };
+        let others = reading.view(Path::new(rel), Some(&text)).others;
+        out.notes.extend(others.into_iter().filter(|(_, v)| matches!(v, Verdict::Theirs | Verdict::Differ)).map(|(computer, v)| (rel.clone(), computer, v)));
+    }
+    let here: std::collections::HashSet<_> = seen.values().map(|s| s.note).collect();
+    out.elsewhere = reading.elsewhere(&here);
+    Ok(Some(out))
 }
