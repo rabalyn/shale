@@ -120,6 +120,7 @@ pub const ENTRIES: &[Entry] = &[
     e("sync.lfs", Addon(SYNC), "Store pictures, PDFs and media with Git LFS", &[], "audio video pictures pdf large files").or("sync.turn_on"),
     e("sync.lfs_download", Addon(SYNC), "Download Git LFS files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
     e("sync.ignore", Addon(SYNC), "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
+    e("sync.trail", Addon(SYNC), "List of private notes", &[], "trail devices changed private contacts key encrypted differing").or("sync.turn_on"),
     e("sync.now", Addon(SYNC), "Sync now", &[], "git").or("sync.turn_on"),
     e("history.enabled", Addon(SYNC), "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
     e("history.timing", Addon(SYNC), "How often a version of a note is kept", &["history.coalesce_minutes", "history.idle_seconds"], "file history minutes seconds idle"),

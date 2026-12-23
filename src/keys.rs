@@ -317,6 +317,7 @@ actions! {
     Save => "global.save", "Save now", Global, ["Ctrl+S"];
     Settings => "global.settings", "Settings", Global, ["Ctrl+Comma"];
     DataUsage => "global.data_usage", "Data usage (what Shale keeps on disk, its caches)", Global, ["Ctrl+Shift+D"];
+    DifferingPrivateNotes => "global.differing_private_notes", "Differing private notes", Global, [];
     KeymapView => "global.keymap", "Keymap (the keyboard with every shortcut, in a tab)", Global, ["Ctrl+Shift+Y"];
     UserGuide => "global.user_guide", "Open the user guide", Global, ["F1"];
     PrevTab => "global.prev_tab", "Previous tab", Global, ["Ctrl+PageUp"];

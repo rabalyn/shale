@@ -389,6 +389,7 @@ mod script_pace_tests;
 mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
+pub(crate) mod trail_ui;
 mod trash_ui;
 mod typst_engine;
 pub(crate) use outside_copy::OUTSIDE_COPY;
@@ -4745,6 +4746,9 @@ impl ShaleApp {
         if is(KeyAction::UserGuide) {
             self.open_user_guide();
         }
+        if is(KeyAction::DifferingPrivateNotes) {
+            self.open_differing_notes();
+        }
         if is(KeyAction::DataUsage) {
             self.open_data_usage();
         }
@@ -5099,6 +5103,7 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);
+        self.trail_tick(&ctx);
         self.mail_tick(&ctx);
         self.addons_tick(&ctx);
         self.addon_ui_tick(&ctx);

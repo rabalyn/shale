@@ -2598,6 +2598,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## Git sync
 
+- **List of private notes** (SYNC-215 to SYNC-226, #1444, ADR-0084): for notes that git ignores (address books, private types), an encrypted list in the repository says which computer changed one and on which day; the history panel and the command **Differing private notes** show where another computer has a newer or different version. No note is changed or sent. The key is made once and typed into each computer.
 - Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Add-ons → Sync) is a short wizard that
   asks how you want to keep your notes safe: **History on this device only** (the file history, outside the vault, no server and
   no account), **My folder is already synced by another app** (Nextcloud, Dropbox, OneDrive, iCloud or a network drive: the files
