@@ -522,7 +522,8 @@ impl AddonsApp {
         match self.wired.get_mut(id) {
             Some(w) => w.forget_account(account),
             None => {
-                let file = crate::extension::launch::work_dir(&self.env.data_root, id).join("index.json");
+                crate::extension::launch::retire_old_places(&self.env.data_root, id);
+                let file = crate::extension::launch::host_dir(&self.env.data_root, id).join("index.json");
                 super::wired::Wired::forget_detached_account(id, &file, account);
             }
         }

@@ -105,8 +105,10 @@ impl Run {
         super::hosts::hosts_for(super::MATRIX).set_in_process();
         let data = dir.to_path_buf();
         let served = data.clone();
+        let exchange = data.join("exchange");
+        let handed = exchange.clone();
         let launcher = InProcessPipes::new(move |reader, writer| {
-            if let Err(e) = shale_addon_matrix::server::serve_pretend(reader, Box::new(writer), served.clone(), Arc::new(SystemResolver { local: true })) {
+            if let Err(e) = shale_addon_matrix::server::serve_pretend(reader, Box::new(writer), served.clone(), handed.clone(), Arc::new(SystemResolver { local: true })) {
                 eprintln!("the add-on ended: {e}");
             }
         });
@@ -115,7 +117,7 @@ impl Run {
         wait_for("the add-on to run", || host.negotiated().is_some());
         let ids = Arc::default();
         let link: Arc<dyn ChatLink> = Arc::new(Noting(HostLink { host: Arc::clone(&host), restarts: Arc::default(), addon: super::MATRIX.to_string() }, Arc::clone(&ids)));
-        let spool = Arc::new(crate::extension::services::spool::Spool::new(&data.join("spool")).expect("a spool"));
+        let spool = Arc::new(crate::extension::services::spool::Spool::exchange(&exchange).expect("a spool"));
         let env = BackendEnv {
             addon: super::MATRIX.to_string(),
             link: Arc::clone(&link),
@@ -236,7 +238,15 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
 fn ext_182_the_versions_of_a_server_are_asked_of_the_real_add_on_and_the_real_host_lets_it_reach_the_server() {
     let (dir, server) = (TestDir::new("chat-real-versions"), FakeHomeserver::start());
     let run = Run::start(dir.path());
-    let env = cli::Env { addon: super::MATRIX.to_string(), link: Arc::clone(&run.link), dir: dir.path().to_path_buf(), book: Arc::new(FileBook::new(dir.path().to_path_buf())), open_url: browser(), patience: Duration::from_secs(120) };
+    let env = cli::Env {
+        addon: super::MATRIX.to_string(),
+        link: Arc::clone(&run.link),
+        dir: dir.path().to_path_buf(),
+        spool: dir.path().join("spool-command"),
+        book: Arc::new(FileBook::new(dir.path().to_path_buf())),
+        open_url: browser(),
+        patience: Duration::from_secs(120),
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = cli::run_to([localhost(&server)], &env, &mut out, &mut err, Duration::from_secs(120));
     assert_eq!((code, String::from_utf8_lossy(&err).as_ref()), (0, ""), "{}", String::from_utf8_lossy(&out));

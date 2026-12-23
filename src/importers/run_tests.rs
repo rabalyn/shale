@@ -11,7 +11,7 @@ fn go(kit: &Kit, control: &mut Quiet) -> Result<super::run::Collected, Stop> {
     let importer = kit.importer();
     let output = kit.dir.join("out");
     std::fs::create_dir_all(&output).unwrap();
-    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir.join("in")).unwrap();
+    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir.join("in"), &output).unwrap();
     run(&Job { importer: &importer, input: &kit.dir.join("in"), output: &output, folder_name: "Wiki", source_name: "wiki.tar", left_out: &[] }, launcher.as_mut(), control)
 }
 
@@ -97,14 +97,14 @@ fn ext_146_the_limits_of_the_manifest_cap_the_entries_and_the_host_caps_the_mani
     kit.script.proposes((0..3).map(|i| note(&format!("n{i}.md"), "x")).collect());
     let output = kit.dir.join("out");
     std::fs::create_dir_all(&output).unwrap();
-    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir).unwrap();
+    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir, &output).unwrap();
     let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w", left_out: &[] };
     let Err(Stop::Failed(why)) = run(&job, launcher.as_mut(), &mut Quiet::default()) else { panic!("three entries over a limit of two") };
     assert!(why.contains("more than 2 entries"), "{why}");
     // a manifest that asks for more than the host allows gets the host's limit
     importer.decl.limits.entries = Some(u64::MAX);
     importer.decl.limits.bytes = Some(u64::MAX);
-    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir).unwrap();
+    let mut launcher = kit.system.launchers.importer("wiki", importer.helper.clone(), shale_source_protocol::Capabilities::default(), &kit.dir, &output).unwrap();
     let job = Job { importer: &importer, input: &kit.dir, output: &output, folder_name: "W", source_name: "w", left_out: &[] };
     assert_eq!(run(&job, launcher.as_mut(), &mut Quiet::default()).unwrap().notes.len(), 3);
 }
@@ -147,20 +147,22 @@ fn ext_146_a_helper_that_is_not_the_add_on_or_lacks_the_feature_or_ends_early_is
     assert!(why.contains("ended before it answered"), "{why}");
 }
 
-// spec: EXT-146, EXT-031, EXT-145
+// spec: EXT-146, EXT-031, EXT-145, EXT-480
 #[test]
 fn ext_146_the_sandbox_policy_of_an_importer_reads_the_input_and_writes_only_its_own_folder() {
     use crate::extension::launch::{work_dir, ProcessLauncher};
     let d = test_dir::TestDir::new("importer-policy");
     let (input, data_root) = (d.join("in"), d.join("data"));
     std::fs::create_dir_all(&input).unwrap();
-    let launcher = ProcessLauncher::new("wiki", d.join("shale-source-wiki"), data_root.clone()).unwrap().reads(input.clone());
+    let output = d.join("out");
+    let launcher = ProcessLauncher::new("wiki", d.join("shale-source-wiki"), data_root.clone()).unwrap().reads(input.clone()).writes(output.clone());
     let dir = std::path::absolute(work_dir(&data_root, "wiki")).unwrap();
     let policy = launcher.policy(&dir);
     let input = std::path::absolute(&input).unwrap();
     assert!(policy.read.contains(&input), "the input folder is read");
     assert!(!policy.write.contains(&input) && !policy.write.iter().any(|w| input.starts_with(w) && w != Path::new("/dev/null")), "and never written");
-    assert!(policy.write.iter().all(|w| w == Path::new("/dev/null") || w.starts_with(&dir)), "the helper writes its own folder (and its output below it): {:?}", policy.write);
+    let output = std::path::absolute(&output).unwrap();
+    assert!(policy.write.iter().all(|w| w == Path::new("/dev/null") || w.starts_with(&dir) || *w == output), "the helper writes its own folder and the run's output folder: {:?}", policy.write);
     assert!(!policy.network && policy.ports.is_empty(), "no network");
     // a launcher that was not given the folder gives no read access to it
     let other = ProcessLauncher::new("wiki", d.join("shale-source-wiki"), data_root).unwrap().policy(&dir);

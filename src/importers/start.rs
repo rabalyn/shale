@@ -8,7 +8,6 @@ use super::input::{self, Prepared};
 use super::run::{self, Collected, Control, Job, Stop};
 use super::write;
 use crate::extension::app::Launchers;
-use crate::extension::launch::work_dir;
 use crate::vault::rel_to_string;
 use shale_source_protocol::{Capabilities, ImporterSummary};
 use std::path::{Path, PathBuf};
@@ -48,12 +47,14 @@ pub struct Done {
 struct Output(PathBuf);
 
 impl Output {
-    fn make(addon_dir: &Path) -> Result<Output, String> {
+    /// A new private folder below `temp`, the folder for private temporary folders, which no add-on's own folder holds (EXT-480).
+    fn make(temp: &Path) -> Result<Output, String> {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let dir = addon_dir.join("import").join(format!("run-{nanos}-{n}"));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+        let base = crate::fsutil::private_temp_root_in(temp, "shale-importer-out").map_err(|e| format!("no private temporary folder ({e})"))?;
+        let dir = base.join(format!("run-{}-{nanos}-{n}", std::process::id()));
+        crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
         Ok(Output(dir))
     }
 }
@@ -61,17 +62,13 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-        if let Some(parent) = self.0.parent() {
-            // the folder of the runs goes when no other run uses it
-            let _ = std::fs::remove_dir(parent);
-        }
     }
 }
 
 /// Ask the helper for the proposals, checked.
 fn read(world: &World, req: &Request, prepared: &Prepared, output: &Output, control: &mut dyn Control) -> Result<Collected, Stop> {
     // an importer reads a folder: no network and no program, whatever its manifest says (EXT-146)
-    let mut launcher = world.launchers.importer(&req.importer.addon, req.importer.helper.clone(), Capabilities::default(), &prepared.dir).map_err(|e| Stop::Failed(format!("the importer could not be started: {e}")))?;
+    let mut launcher = world.launchers.importer(&req.importer.addon, req.importer.helper.clone(), Capabilities::default(), &prepared.dir, &output.0).map_err(|e| Stop::Failed(format!("the importer could not be started: {e}")))?;
     let folder_name = req.folder.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
     run::run(&Job { importer: req.importer, input: &prepared.dir, output: &output.0, folder_name: &folder_name, source_name: &prepared.name, left_out: &prepared.left_out }, launcher.as_mut(), control)
 }
@@ -90,7 +87,7 @@ pub fn start(world: &World, req: &Request, control: &mut dyn Control) -> Result<
     }
     // the checked input and the output folder live until the write is done: the files of the proposals are in them
     let prepared = input::prepare(req.source, &req.importer.decl, world.temp).map_err(Stop::Failed)?;
-    let output = Output::make(&work_dir(world.data_root, &req.importer.addon)).map_err(Stop::Failed)?;
+    let output = Output::make(world.temp).map_err(Stop::Failed)?;
     let collected = read(world, req, &prepared, &output, control)?;
     if control.cancelled() {
         return Err(Stop::Cancelled);

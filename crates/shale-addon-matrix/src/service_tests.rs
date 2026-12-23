@@ -16,7 +16,7 @@ fn started() -> (TestDir, Arc<Outbox>, Arc<Service>, Host) {
     let (writer, reader) = pipe();
     let (to_helper, helper_reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writer)));
-    let service = Service::start(out.clone(), dir.path().to_path_buf(), Route::Direct).unwrap();
+    let service = Service::start(out.clone(), dir.path().to_path_buf(), Some(dir.path().join("exchange")), Route::Direct).unwrap();
     let (reading, matrix) = (out.clone(), Arc::new(crate::server::Matrix(service.clone())));
     // ends when the test drops its end of the pipe
     std::thread::spawn(move || threaded::serve(helper_reads, &reading, &matrix, &threaded::Options::default()));
@@ -171,7 +171,11 @@ fn ext_167_media_bytes_go_to_whoever_waits_for_the_key_and_only_to_them_and_trav
     let blob = service.write_blob(&[9u8; 1000]).unwrap();
     assert_eq!((blob.size, blob.sha256.len()), (1000, 64));
     blob.validate().unwrap();
-    assert!(dir.path().join(SPOOL).join(&blob.path).is_file());
+    let exchange = dir.path().join("exchange");
+    assert!(exchange.join(OUT).join(&blob.path).is_file(), "the helper's files go to `out`");
+    // what the host hands over is read from `in`
+    std::fs::create_dir_all(exchange.join(IN)).unwrap();
+    std::fs::copy(exchange.join(OUT).join(&blob.path), exchange.join(IN).join(&blob.path)).unwrap();
     assert_eq!(service.read_blob(&blob).unwrap(), vec![9u8; 1000]);
     let wrong_size = BlobHandle { size: 999, ..blob.clone() };
     assert!(service.read_blob(&wrong_size).unwrap_err().contains("not the one that was named"));

@@ -253,16 +253,16 @@ pub fn links() -> Vec<Arc<AddonLink>> {
     lock(registry()).values().cloned().collect()
 }
 
-/// The spool of add-on `addon` (`<data>/shale/addons/<id>/spool/`), one for the whole run: the host's services of the add-on put the files it sends into it and the chat
-/// source reads them from it, so both hold the same one (making another over the folder would clean away what the first one holds). `dir` is the folder the first
+/// The exchange spool of add-on `addon` (`<data>/shale/addon-run/<id>/`, EXT-481), one for the whole run: the host's services of the add-on put the files it sends into it and the chat
+/// source reads them from it, so both hold the same one (making another over the folder would clean away what the first one holds). `home` is the folder the first
 /// call names.
-pub fn spool_for(addon: &str, dir: &Path) -> io::Result<Arc<Spool>> {
+pub fn spool_for(addon: &str, home: &Path) -> io::Result<Arc<Spool>> {
     static SPOOLS: OnceLock<Mutex<HashMap<String, Arc<Spool>>>> = OnceLock::new();
     let mut all = lock(SPOOLS.get_or_init(Default::default));
     if let Some(spool) = all.get(addon) {
         return Ok(Arc::clone(spool));
     }
-    let spool = Arc::new(Spool::new(dir)?);
+    let spool = Arc::new(Spool::exchange(home)?);
     all.insert(addon.to_string(), Arc::clone(&spool));
     Ok(spool)
 }
@@ -299,7 +299,7 @@ pub fn start(wake: Waker) -> Result<Arc<dyn RealBackend>, String> {
     let data = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir);
     prepare_install(&data);
     let dir = accounts_root();
-    let spool = spool_for(super::MATRIX, &dir.join("spool")).map_err(|e| format!("The folder for the files of the Matrix add-on cannot be made: {e}"))?;
+    let spool = spool_for(super::MATRIX, &crate::extension::launch::exchange_dir(&data, super::MATRIX)).map_err(|e| format!("The folder for the files of the Matrix add-on cannot be made: {e}"))?;
     let link = link_for(super::MATRIX);
     link.set_waker(Arc::clone(&wake));
     let inbox = inbox_for(super::MATRIX);

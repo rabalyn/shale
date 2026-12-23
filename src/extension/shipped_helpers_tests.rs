@@ -222,8 +222,10 @@ fn start_through_the_app(id: &str, root: &Path) -> (Box<dyn Launcher>, super::la
         launchers.sink_launcher(id, helper, caps, vec![read], vec![write])
     } else if !manifest.importers.is_empty() {
         let input = root.join("import-in");
+        let output = root.join("import-out");
         std::fs::create_dir_all(&input).unwrap();
-        launchers.importer(id, helper, caps, &input)
+        std::fs::create_dir_all(&output).unwrap();
+        launchers.importer(id, helper, caps, &input, &output)
     } else {
         launchers.launcher(id, helper, caps)
     };

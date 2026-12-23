@@ -159,7 +159,7 @@ impl Launchers for FakeLaunchers {
         Ok(self.start(caps, None))
     }
 
-    fn importer(&self, _: &str, _: PathBuf, caps: Capabilities, input: &Path) -> std::io::Result<Box<dyn Launcher>> {
+    fn importer(&self, _: &str, _: PathBuf, caps: Capabilities, input: &Path, _output: &Path) -> std::io::Result<Box<dyn Launcher>> {
         Ok(self.start(caps, Some(input.to_path_buf())))
     }
 }

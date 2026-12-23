@@ -502,7 +502,7 @@ fn frg_010_removing_an_account_takes_its_rows_and_its_token_out_of_the_index_fil
     use shale_source_protocol::{Changes, Family, Item};
     let mut f = with_settings("remove-index", PAPER_ACCOUNTS);
     let enabled = vec!["paper".to_string()];
-    let file = crate::extension::launch::work_dir(&f.data, "paper").join("index.json");
+    let file = crate::extension::launch::host_dir(&f.data, "paper").join("index.json");
     let item = |id: &str| Item { id: id.into(), collection: "o/n".into(), family: Family::Generic, envelope: Default::default(), body: None, attachments: vec![], payload: None };
     let mut index = Index::new();
     for account in ["r1", "r2"] {
