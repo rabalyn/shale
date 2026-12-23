@@ -1016,7 +1016,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   choice) and `{{prompt:2}}` (an earlier answer again). There are no scripts (TPL-060): each value is written for the place it lands
   (a safe one-line value in the properties, no way out of a link, a heading or the folder, `/`, `\` and `..` out of a file name) and
   is never read for placeholders again. A file over 256 KB, not UTF-8 or with a NUL is not offered and named in the template problems of Settings → Templates.
-- **Capture** (TPL-030 to TPL-038, #1151): a template of `kind: capture` with a `key` is one key of the **Capture** menu (the action `capture.open`, no default key); its `capture:` block (`target: new-note`, `heading` with `file`, `heading` as a path and `position`, or `journal` with `file` and `date-heading`) says where the text goes, and a note or heading that is missing is made. A small window shows only the new text; Done writes it (one undo step in an open note, atomically in a closed one) and goes back to where you were, Cancel and Esc write nothing. `shale capture <key> [text]` starts it in the running Shale; `shale capture --list` lists the keys for the shell completions. The window follows its note when Shale renames or moves it (TPL-098); a note that was there and is gone gets no second note, the window says so and keeps the text.
+- **Capture** (TPL-030 to TPL-038, #1151): a template of `kind: capture` with a `key` is one key of the **Capture** menu (the action `capture.open`, Ctrl+Shift+N); its `capture:` block (`target: new-note`, `heading` with `file`, `heading` as a path and `position`, or `journal` with `file` and `date-heading`) says where the text goes, and a note or heading that is missing is made. A small window shows only the new text; Done writes it (one undo step in an open note, atomically in a closed one) and goes back to where you were, Cancel and Esc write nothing. `shale capture <key> [text]` starts it in the running Shale; `shale capture --list` lists the keys for the shell completions. The window follows its note when Shale renames or moves it (TPL-098); a note that was there and is gone gets no second note, the window says so and keeps the text.
 - **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
   folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
   source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
@@ -1058,12 +1058,18 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Completion while writing a template** (EDIT-295 to EDIT-298, #1207): in a note below `templates/notes/`, `{{` lists the placeholders,
   `{{date:` the format letters with today's date as an example, `{{prompt:` the earlier questions by number, and the `template:` and
   `capture:` blocks complete their keys and values; a `{{word}}` that is no placeholder is underlined.
-- **Example templates** (TPL-070 to TPL-075, TPL-087, #1206): **Create vault with examples** on the start screen makes a new vault with
-  Person, Meeting, Daily, Weekly and Quick note templates, two captures (Journal entry, Todo this week), their folders and folder rules;
-  **Settings → Templates → Add the example templates** adds them to a vault you have, skipping every file that is there. New placeholders
-  for them: `{{week:start}}`, `{{week:end}}` and the date letters `GGGG` and `WW` (ISO week-year and week).
+- **Drop-ins** (TPL-099 to TPL-103, #1617): a template of `kind: insert` (every one in a folder `Drop-in`) goes into the open note at the
+  cursor or in place of the selection, as one undo step, with its headings following the level of the place; nothing is written when the note
+  is closed, changed or in conflict after the questions. **Insert template** lists the drop-ins first and the new-note templates in a sub-menu.
+  A drop-in with a key is in the capture menu (**Ctrl+Shift+N**, group "Into the open note", greyed with no note open for editing), and
+  `shale capture <key>` puts it into the open note.
+- **Example templates** (TPL-070 to TPL-075, TPL-087, #1206, #1617): **Create vault with examples** on the start screen makes a new vault with
+  24 templates in three folders: eight for new notes (Person, Meeting, Daily, Weekly, Project, Follow-up, Book or article, Trip), twelve
+  drop-ins and four captures, their note folders and folder rules; **Settings → Templates → Add the example templates** adds what is missing
+  to a vault you have, never overwriting (a vault with the older `Examples/` keeps those). Placeholders for them: `{{week:start}}`,
+  `{{week:end}}` and the date letters `GGGG` and `WW`; a selection or clipboard of several lines stays inside a quote.
 
-  ![New note from template with the group Examples](userguide/z_media/screenshots/new-note-examples.webp)
+  ![New note from template with the group New notes](userguide/z_media/screenshots/new-note-examples.webp)
 
 ## Kanban boards
 
@@ -2426,7 +2432,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   minutes"); what arrives in the quiet time is held and becomes one notification per place. An item that was notified
   before is not notified again, and one for a place that is open in the active tab of the focused window is dropped
   (NOTIF-003 to NOTIF-009, NOTIF-061 to NOTIF-065).
-- **Keys** (definable): Ctrl+Shift+N opens the newest unread notification, Ctrl+Shift+X the next unread one (it cycles),
+- **Keys** (definable): Ctrl+Shift+X opens the next unread notification (it cycles; opening the newest one is a command with no default key),
   Ctrl+Shift+R dismisses all. An item opens in the open tab of its view when there is one, else in a new tab
   (NOTIF-041, NOTIF-042, NOTIF-051 to NOTIF-054).
 - **Sounds and do not disturb** (#807): each source but the focus timer can play the chime or an audio file when its
@@ -2835,7 +2841,8 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Edit / reading view |
 | Ctrl+, | Settings |
-| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
+| Ctrl+Shift+N | The capture menu: one key inserts a drop-in template or captures |
+| Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
