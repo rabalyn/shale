@@ -543,6 +543,10 @@ impl Service {
             let tokens = matrix_sdk::SessionTokens { access_token: secret.access_token.expose().to_string(), refresh_token: secret.refresh_token.as_ref().map(|t| t.expose().to_string()) };
             self.sessions.put(&local, Session { tokens, store_key: secret.store_key.expose().to_string() });
         }
+        // only a host that lists `chat-held` can ask about old messages; for another nothing changes (EXT-500)
+        if self.out.negotiated().is_some_and(|n| n.has(feature::CHAT_HELD)) {
+            self.send(Command::AskAboutWaiting);
+        }
         self.send(Command::ChatStart { account: local });
         Self::ack()
     }

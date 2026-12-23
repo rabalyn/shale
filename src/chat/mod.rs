@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `RetryChange`, `DiscardChange`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`), which only
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `RetryChange`, `DiscardChange`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`, `Held`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -32,6 +32,7 @@ pub mod archive;
 pub mod backend;
 pub mod composer;
 pub mod fake;
+pub mod held_ui;
 pub mod item_ui;
 pub mod jump;
 pub mod media;
@@ -534,6 +535,8 @@ pub enum ChatCommand {
     /// mark a room as a favourite, or take the mark off (CHAT-543, #1043): the one other write of the room menus; the real source
     /// sets Matrix's `m.favourite` tag. Answered by the changed list of rooms (CHAT-542), or `FavouriteFailed`
     SetFavourite { room: String, on: bool },
+    /// the person's answer about messages of a room that waited too long (CHAT-583): `send` true allows them, false removes them
+    Held { room: String, send: bool },
     /// take back a message that has not reached the server (CHAT-510): `item` is the `event_id` of its local echo
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
@@ -702,6 +705,11 @@ pub enum ChatUpdate {
         room: String,
         why: String,
     },
+    /// so many messages of a room wait because they are older than a day (CHAT-583); 0: the question is over
+    Held {
+        room: String,
+        count: u32,
+    },
     /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
     Queued {
         room: String,
@@ -850,6 +858,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             ChatUpdate::FavouriteFailed { room, why } => f.debug_struct("FavouriteFailed").field("room", room).field("why", why).finish(),
+            ChatUpdate::Held { room, count } => f.debug_struct("Held").field("room", room).field("count", count).finish(),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
             ChatUpdate::NotSentIn { timeline, reply, message, why } => f.debug_struct("NotSentIn").field("timeline", timeline).field("reply", reply).field("message", message).field("why", why).finish(),

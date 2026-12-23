@@ -142,6 +142,8 @@ fn ext_165_every_command_of_the_window_that_is_a_chat_command_maps_to_its_typed_
         (ChatCommand::SetNotifyMode { room: "!r:x".into(), mode: NotifyMode::Mute }, ChatCmd::SetNotifyMode { room: "!r:x".into(), mode: ChatNotifyMode::Mute }),
         (ChatCommand::SetFavourite { room: "!r:x".into(), on: true }, ChatCmd::SetFavourite { room: "!r:x".into(), on: true }),
         (ChatCommand::UploadLimit, ChatCmd::UploadLimit),
+        (ChatCommand::Held { room: "!r:x".into(), send: true }, ChatCmd::Held { room: "!r:x".into(), send: true }),
+        (ChatCommand::Held { room: "!r:x".into(), send: false }, ChatCmd::Held { room: "!r:x".into(), send: false }),
         (ChatCommand::ResolveIdentity { user: "@x:y".into(), action: IdentityAction::Pin }, ChatCmd::ResolveIdentity { user: "@x:y".into(), action: ChatIdentityAction::Pin }),
     ];
     for (command, expected) in cases {
@@ -296,6 +298,7 @@ fn ext_165_every_notice_is_the_update_the_window_knows_and_an_unknown_one_says_n
         (ChatNotice::FavouriteFailed { room: "!r:x".into(), why: "w".into() }, vec![ChatUpdate::FavouriteFailed { room: "!r:x".into(), why: "w".into() }]),
         (ChatNotice::KeysArrived { rooms: vec!["!r:x".into()] }, vec![ChatUpdate::KeysArrived { rooms: vec!["!r:x".into()] }]),
         (ChatNotice::ArchiveTouched { room: "!r:x".into(), events: vec!["$1".into()] }, vec![ChatUpdate::ArchiveTouched { room: "!r:x".into(), events: vec!["$1".into()] }]),
+        (ChatNotice::Held { room: "!r:x".into(), count: 2 }, vec![ChatUpdate::Held { room: "!r:x".into(), count: 2 }]),
         (ChatNotice::Error { message: "boom".into() }, vec![ChatUpdate::Error("boom".into())]),
         (ChatNotice::Other, vec![]),
     ];
