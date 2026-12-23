@@ -8,9 +8,9 @@
 use super::accounts_file::FileBook;
 use super::backend::{BackendEnv, OpenUrl, ProtocolChatBackend};
 use super::cli;
-use super::source::ChatLink;
 use super::services::{features, ChatServices};
 use super::session;
+use super::source::ChatLink;
 use super::testkit::{quick, wait_for, HostLink};
 use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend};
 use crate::chat::{ChatAccountEntry, ChatSource, ChatUpdate};
