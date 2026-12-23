@@ -2318,6 +2318,24 @@ impl W {
     }
 }
 
+// spec: MEDIA-033
+#[test]
+fn media_033_text_naming_a_file_stays_text_in_a_mail() {
+    let (mut w, _smtp) = compose_world("pastetext", 1);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let out = test_dir::TestDir::new("mailui-pastetext-out");
+    let f = out.join("x.png");
+    std::fs::write(&f, b"x").unwrap();
+    let pasted = format!("x-special/nautilus-clipboard\ncopy\n{}\n", crate::media::intake::file_uri(&f));
+    w.write_body("");
+    let mut raw = RawInput { events: vec![Event::Paste(pasted.clone())], ..Default::default() };
+    assert_eq!(crate::media::clipboard::Watch::default().arrive(&w.ctx, &mut raw, &crate::media::clipboard::Reader::none()), None);
+    w.frame(raw.events);
+    w.frame(vec![]);
+    assert!(w.compose_field("body").contains(&pasted), "{}", w.compose_field("body"));
+    assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty() && w.app.drag.paste.running.is_empty());
+}
+
 // spec: MAIL-150, MAIL-151, MAIL-132, MAIL-141, MAIL-128
 #[test]
 fn compose_with_c_complete_an_address_send_with_ctrl_enter_and_the_mail_appears_in_sent() {

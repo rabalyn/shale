@@ -6,7 +6,7 @@
 //! * **Read once.** The text of a template is read when its add-on is first seen switched on (or its version changes) and kept; it is dropped
 //!   when the add-on is switched off or removed. [`offered`](Addons) and `text` read no file while the app runs (EXT-131).
 //! * **Offered while the add-on is on, and the sink is on.** A template may say `needs_sink = "<sink id>"` (EXT-153): it is offered only while
-//!   that sink of its add-on is switched on in the vault (Settings → Publishing). While it is off the menu shows the hint "<group> templates:
+//!   that sink of its add-on is switched on in the vault (Settings → Add-ons → Publishing). While it is off the menu shows the hint "<group> templates:
 //!   set up <add-on name>…" instead (TPL-065).
 //! * **`front_keys`** of a template are front matter keys that are dropped from the new note while its sink is off (EXT-153); nothing else is.
 //! * **Untrusted text** (EXT-116, TPL-063): at most 256 KB a file, 64 templates and 4 MB a package, UTF-8, no NUL; a bad entry is refused

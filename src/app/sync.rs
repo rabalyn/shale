@@ -454,7 +454,7 @@ impl ShaleApp {
         }
     }
 
-    /// The note in Settings → Sync for a vault with links to media outside it (MEDIA-023).
+    /// The note in Settings → Add-ons → Sync for a vault with links to media outside it (MEDIA-023).
     pub(crate) fn outside_media_note(&mut self, ui: &mut Ui) {
         let n = self.outside_media_count();
         if n == 0 {

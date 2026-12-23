@@ -319,7 +319,7 @@ impl TexExport {
     fn no_sets_note(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         if self.sets.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
+                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → Add-ons → LaTeX → Template sets."));
                 if rec("setup:sets", ui.button("Set up…")).on_hover_text("The guided setup imports the templates").clicked() {
                     self.setup_requested = Some(Step::Templates);
                 }
@@ -625,7 +625,7 @@ impl TexExport {
             }
             TexStatus::Missing(why) => {
                 ui.horizontal_wrapped(|ui| {
-                    rec("tex-status", crate::theme::problem(ui, "No TeX: install it in Settings → LaTeX"));
+                    rec("tex-status", crate::theme::problem(ui, "No TeX: install it in Settings → Add-ons → LaTeX"));
                     if rec("setup:tex", ui.button("Set up…")).on_hover_text("The guided setup installs TeX for you").clicked() {
                         self.setup_requested = Some(Step::Tex);
                     }
@@ -640,7 +640,7 @@ impl TexExport {
                         "logo-warning",
                         crate::theme::problem(
                             ui,
-                            "The set's logo is missing: the PDF shows a flat grey rectangle where the university's logo goes and is not CI-conformant. Choose the logo in Settings → LaTeX → Template sets → Choose logo…",
+                            "The set's logo is missing: the PDF shows a flat grey rectangle where the university's logo goes and is not CI-conformant. Choose the logo in Settings → Add-ons → LaTeX → Template sets → Choose logo…",
                         ),
                     );
                     if rec("setup:logo", ui.button("Set up…")).on_hover_text("The guided setup asks for the logo").clicked() {

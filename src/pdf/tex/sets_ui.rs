@@ -1,4 +1,4 @@
-//! The "Template sets" part of Settings → LaTeX (TEX-024): the sets in the vault with their
+//! The "Template sets" part of Settings → Add-ons → LaTeX (TEX-024): the sets in the vault with their
 //! source, version, kinds and logo, and the buttons that import, update, give a logo to, try out
 //! and remove a set. Import and the test page are background jobs of the page (`TexState::start`);
 //! a removal goes through the window's own trash (VAULT-017), which the settings tab carries out.

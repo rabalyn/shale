@@ -449,7 +449,7 @@ pub fn detect_real(vault: &Path) -> Vec<Finding> {
     detect(&canon, &Inputs::real(&canon))
 }
 
-/// The warning for the wizard and Settings → Sync (SYNC-061): what was found and what it means.
+/// The warning for the wizard and Settings → Add-ons → Sync (SYNC-061): what was found and what it means.
 /// Empty findings: no text.
 pub fn warning(findings: &[Finding]) -> Option<String> {
     if findings.is_empty() {

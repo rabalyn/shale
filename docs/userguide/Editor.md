@@ -395,6 +395,26 @@ image of the note through the same cache (inside a line too) and puts it in; an 
 export still finishes. Not ticked, the images stay links. A book (a folder as one PDF, also through a LaTeX
 template) has the same box and does the same for all its notes.
 
+# Pasting files and pictures
+
+Copy a file in your file manager, or a picture anywhere, and paste it with **Ctrl+V** (**Cmd+V** on macOS), with
+**Paste** in the right-click menu, or with `p` in vim mode. Shale never asks: the file is **copied** into the
+[[Notes and links#The media folder|media folder]] and the link is put where you pasted. The original stays where it
+is, also when the file manager said "cut".
+
+- **In a note** any kind of file works. Pictures, PDFs, sound and video are shown (`![[…]]`), other files linked
+  (`[[…]]`); several files go on one line each, and one undo takes them all back. With **Settings → Import → Files from
+  outside the vault** on **Link where they are**, pictures, PDFs, sound and video are linked and not copied.
+- **In a mail** the files are attached. **In a chat room** they are linked in the box and sent with the message
+  ([[Chat]]). **In a post** pictures and videos join it ([[Feeds]]).
+- The same file pasted twice is stored once; another file with the same name gets a number. Nothing is overwritten.
+- At most 50 files at once. Folders, symbolic links and files on the network or a device are not copied, and a
+  message names them. A file that has no path of its own (an attachment shown in another program) cannot be pasted:
+  save it first.
+- A big copy runs in the background (it is listed with the other running tasks and can be stopped). Go on writing: the
+  link goes to the place of the paste. If that place changed, it goes to the cursor and a message says so. If you closed
+  the note, the mail or the post meanwhile, the files stay in the media folder and a message names them.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:

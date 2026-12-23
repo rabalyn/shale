@@ -376,5 +376,5 @@ pub fn hold_back(git: &Git, vault: &Path, held: &[Finding]) -> Result<(), String
 
 /// The sentence the sync says when it did not push (SYNC-092).
 pub fn summary(blocked: &[Finding]) -> String {
-    format!("push held back: {} file(s) that may hold personal data wait for your check (Settings → Sync)", blocked.len())
+    format!("push held back: {} file(s) that may hold personal data wait for your check (Settings → Add-ons → Sync)", blocked.len())
 }

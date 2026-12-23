@@ -895,9 +895,6 @@ pub enum EditorAction {
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
     /// the text is held back and comes back with [`NoteEditor::pending_paste`]
     AskLiftHeadings(String),
-    /// the pasted text names pictures, PDFs, sounds or videos outside the vault and the setting is
-    /// Ask (MEDIA-019): nothing is written yet; the answer comes back with [`NoteEditor::pending_files`]
-    AskOutsideFiles(String),
     /// "Copy into the vault" on the caption of an outside embed: copy the file of this link target
     /// and point the note's links at the copy (MEDIA-021)
     CopyOutside(String),
@@ -996,9 +993,8 @@ pub struct NoteEditor {
     pub request_focus: bool,
     /// Text to paste at the cursor in the next frame: the answer to [`EditorAction::AskLiftHeadings`] (EDIT-038).
     pub pending_paste: Option<String>,
-    /// Pasted file names to bring into the note in the next frame, with what to do with them: the
-    /// answer to [`EditorAction::AskOutsideFiles`] (MEDIA-019).
-    pub pending_files: Option<(String, crate::media::intake::Choice)>,
+    /// The links of files pasted into the note that are in the vault now (MEDIA-033): put in by the next frame of the note named.
+    pub pending_insert: Option<(std::path::PathBuf, crate::media::paste_in::Insert)>,
     /// Copies of outside media that arrived in the vault: the note (by path) and the links (by
     /// target) to point at them in the next frame of that note (MEDIA-021).
     pub pending_relink: Option<(std::path::PathBuf, Vec<(String, std::path::PathBuf)>)>,
@@ -1167,7 +1163,7 @@ impl NoteEditor {
             numbered_headings: false,
             request_focus: false,
             pending_paste: None,
-            pending_files: None,
+            pending_insert: None,
             pending_relink: None,
             focus_retry: 0,
             view: None,
@@ -1806,7 +1802,7 @@ impl NoteEditor {
             ui.ctx().copy_text(c);
         }
         if fx.request_paste {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            crate::media::clipboard::request_paste(ui.ctx());
         }
         self.vim_apply_cursor(ui, text);
         self.vim_follow = fx.follow_link;
@@ -1830,12 +1826,30 @@ impl NoteEditor {
         fx.changed
     }
 
-    /// A pasted picture or list of media files becomes a link to the file saved in the media folder
-    /// (EDIT-019): the paste event is turned into a paste of the link, so the text box (or vim's `p`)
-    /// puts it in as any other paste. Other pastes are left alone.
-    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault, in_row: &dyn Fn() -> bool) -> Option<EditorAction> {
+    /// Pasted files are copied into the vault by the window (MEDIA-033); a pasted picture becomes a link to the file saved in the media folder
+    /// (EDIT-019): the paste event is turned into a paste of the link, so the text box (or vim's `p`) puts it in as any other paste. Other pastes
+    /// are left alone.
+    fn paste_media(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path, in_row: &dyn Fn() -> bool) -> Option<EditorAction> {
         let said = if std::mem::take(&mut self.paste_markdown) { self.paste_markdown_now(ui, vault, crate::media::clipboard_html) } else { None };
-        self.paste_media_with(ui, vault, in_row, crate::media::clipboard_image).or(said)
+        if ui.ctx().memory(|m| m.has_focus(self.id)) {
+            if let Some(files) = crate::media::clipboard::claim_files(ui.ctx()) {
+                self.paste_files(ui, text, rel, files);
+            }
+        }
+        self.paste_media_with(ui, vault, text, rel, in_row, crate::media::clipboard_image).or(said)
+    }
+
+    /// Hand the pasted files to the window, which copies them and puts their links where the cursor is now.
+    fn paste_files(&mut self, ui: &Ui, text: &str, rel: &Path, files: Vec<std::path::PathBuf>) {
+        let (a, b) = self.selection(ui.ctx()).map_or((text.chars().count(), text.chars().count()), |c| {
+            let (a, b) = (c.primary.index.0, c.secondary.index.0);
+            (a.min(b), a.max(b))
+        });
+        let at = markdown::char_to_byte(text, a)..markdown::char_to_byte(text, b);
+        // vim's `p` puts a link on a line of its own below the cursor line (as it does with a line of text)
+        let line = self.vim_enabled && std::mem::take(&mut self.vim.paste_pending);
+        let to = crate::media::paste_in::To::Note { rel: rel.to_path_buf(), text: text.to_string(), at, line };
+        crate::media::clipboard::submit(ui.ctx(), crate::media::paste_in::Request { item: crate::media::paste_in::Item::Files(files), to });
     }
 
     /// Paste as Markdown (CLIP-056): the clipboard's web page, through the converter of the clips, is pasted at the
@@ -1865,7 +1879,7 @@ impl NoteEditor {
 
     /// `paste_media` with the clipboard's picture given: a pasted text that is only an `<img>` tag
     /// (a picture copied in a browser) is replaced by that picture if the clipboard has one.
-    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, in_row: &dyn Fn() -> bool, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
+    fn paste_media_with(&mut self, ui: &mut Ui, vault: &Vault, text: &str, rel: &Path, in_row: &dyn Fn() -> bool, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Option<EditorAction> {
         if !ui.ctx().memory(|m| m.has_focus(self.id)) {
             return None;
         }
@@ -1873,8 +1887,7 @@ impl NoteEditor {
         let linewise = self.vim_enabled && self.vim.paste_pending;
         let date = crate::media::local_date();
         let mut messages: Vec<String> = Vec::new();
-        let mut asked: Option<String> = None;
-        let how = self.assist.outside.choice();
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
         // the lock on the vault's files, tried once and only for a paste that writes (SYNC-147): a plain text is pasted whatever the lock is doing
         let mut tree: Option<crate::git::TreeGuard> = None;
         let mut busy = false;
@@ -1892,7 +1905,7 @@ impl NoteEditor {
                         }
                     }
                 }
-                let links = match e {
+                let link = match e {
                     egui::Event::PasteImage(_) if !crate::media::take_tree(&mut tree, &vault.root) => {
                         busy = true;
                         return false;
@@ -1907,62 +1920,37 @@ impl NoteEditor {
                             return false;
                         }
                     },
-                    egui::Event::Paste(t) => {
-                        // Ask: files that could be linked are held back until the question is answered
-                        if how.is_none() && asked.is_none() && crate::media::pasted_files(t).is_some_and(|f| crate::media::intake::asks(&vault.root, &f)) {
-                            asked = Some(t.clone());
+                    // the paths of media files as text (what some file managers give) are pasted files
+                    egui::Event::Paste(t) => match crate::media::pasted_files(t) {
+                        Some(found) => {
+                            files = found;
                             return false;
                         }
-                        if crate::media::pasted_files(t).is_some() && !crate::media::take_tree(&mut tree, &vault.root) {
-                            busy = true;
-                            return false;
-                        }
-                        crate::media::paste_text_to_links(tree.as_ref(), &vault.root, vault.libraries(), t, how.unwrap_or_default(), date).map(|(links, msg)| {
-                            messages.push(msg);
-                            links
-                        })
-                    }
+                        None => None,
+                    },
                     _ => None,
                 };
-                if let Some(mut links) = links {
+                if let Some(mut link) = link {
                     // (vim's own line below the cursor is no row)
                     if !linewise && in_row() {
-                        links = markdown::escape_bars(&links);
+                        link = markdown::escape_bars(&link);
                     }
                     if linewise {
-                        links.push('\n');
+                        link.push('\n');
                     }
-                    *e = egui::Event::Paste(links);
+                    *e = egui::Event::Paste(link);
                 }
                 true
             })
         });
         drop(tree);
+        if !files.is_empty() {
+            self.paste_files(ui, text, rel, files);
+        }
         if busy {
             messages.push(crate::i18n::tr("paste-tree-busy"));
         }
-        if let Some(t) = asked {
-            return Some(EditorAction::AskOutsideFiles(t));
-        }
         (!messages.is_empty()).then(|| EditorAction::Pasted(messages.join(". ")))
-    }
-
-    /// The answer to [`EditorAction::AskOutsideFiles`]: the files are brought into the note at the cursor.
-    fn paste_files_chosen(&mut self, ui: &mut Ui, vault: &Vault, in_row: &dyn Fn() -> bool) -> Option<EditorAction> {
-        let (text, how) = self.pending_files.take()?;
-        let mut tree = None;
-        if crate::media::pasted_files(&text).is_some_and(|f| f.iter().any(|f| crate::media::intake::copies(how, f))) && !crate::media::take_tree(&mut tree, &vault.root) {
-            return Some(EditorAction::Pasted(crate::i18n::tr("paste-tree-busy")));
-        }
-        let (mut links, msg) = crate::media::paste_text_to_links(tree.as_ref(), &vault.root, vault.libraries(), &text, how, crate::media::local_date())?;
-        if self.vim_enabled && self.vim.paste_pending {
-            links.push('\n');
-        } else if in_row() {
-            links = markdown::escape_bars(&links);
-        }
-        ui.ctx().memory_mut(|m| m.request_focus(self.id));
-        ui.input_mut(|i| i.events.push(egui::Event::Paste(links)));
-        Some(EditorAction::Pasted(msg))
     }
 
     /// A pasted text with headings, all `##` or deeper, is not pasted yet: the editor asks the app
@@ -2077,6 +2065,26 @@ impl NoteEditor {
         }
         hist.checkpoint(text);
         self.record_edit(ui.ctx(), &before, text, cursor);
+        self.last_cursor = None;
+        true
+    }
+
+    /// The files of a paste are in the vault: put their links where the paste was made (MEDIA-033), as one step of its own for Ctrl+Z. The
+    /// cursor goes behind them when it was at that place, else it moves with the text.
+    pub(super) fn apply_insert(&mut self, ui: &Ui, text: &mut String, hist: &mut crate::undo::History, insert: &crate::media::paste_in::Insert) -> bool {
+        let selection = self.selection(ui.ctx());
+        let at_end = text.chars().count();
+        let cursor = selection.map_or(at_end, |c| c.primary.index.0);
+        let placed = insert.place(text, markdown::char_to_byte(text, cursor));
+        let range = markdown::byte_to_char(text, placed.at.start)..markdown::byte_to_char(text, placed.at.end);
+        let len = placed.text.chars().count();
+        let at = |c: usize| if c >= range.start && c <= range.end { range.start + len } else { after_relink(c, &range, len) };
+        let new_cursor = selection.map_or(CCursorRange::one(CCursor::new(range.start + len)), |c| CCursorRange::two(CCursor::new(at(c.primary.index.0)), CCursor::new(at(c.secondary.index.0))));
+        hist.checkpoint(text);
+        let before = text.clone();
+        text.replace_range(placed.at, &placed.text);
+        hist.checkpoint(text);
+        self.record_edit(ui.ctx(), &before, text, new_cursor);
         self.last_cursor = None;
         true
     }
@@ -2409,13 +2417,10 @@ impl NoteEditor {
         let at = self.selection_chars(ui.ctx()).map(|(p, s)| p.min(s));
         let note: &str = text;
         let in_row = || markdown::in_table_row(note, at.and_then(|c| note.char_indices().nth(c)).map_or(note.len(), |(b, _)| b));
-        if let Some(a) = self.paste_media(ui, vault, &in_row) {
+        if let Some(a) = self.paste_media(ui, vault, note, rel, &in_row) {
             action = Some(a);
         }
         if let Some(a) = self.hold_paste_without_h1(ui) {
-            action = Some(a);
-        }
-        if let Some(a) = self.paste_files_chosen(ui, vault, &in_row) {
             action = Some(a);
         }
         if let Some(t) = self.pending_paste.take() {
@@ -4071,6 +4076,16 @@ mod tests {
         h.click_text(&mut ed, &mut text, &v, rel, &format!("▸ {folder}/"));
         assert_eq!(text, format!("[!/{folder}/"));
         assert!(h.ctx.memory(|m| m.has_focus(ed.id)), "the editor keeps the keyboard");
+    }
+
+    /// A folder next to the vault with a few media files in it: `a b.mp4`, `Lib/song.mp3` and `doc.pdf`.
+    fn outside_files(vault_dir: &Path) -> test_dir::TestDir {
+        let out = test_dir::TestDir::new_in(vault_dir.parent().unwrap(), "ed-out");
+        std::fs::create_dir_all(out.join("Lib")).unwrap();
+        for f in ["a b.mp4", "Lib/song.mp3", "doc.pdf", "notes.txt"] {
+            std::fs::write(out.join(f), f).unwrap();
+        }
+        out
     }
 
     /// The `[!` picker of an editor in a vault with the outside files of [`outside_files`], typed up to `file`.
@@ -6291,6 +6306,168 @@ mod tests {
         }
     }
 
+    /// The files that the editor handed to the window to be copied, and whether they go on a line of their own.
+    fn asked_files(ctx: &egui::Context) -> (Vec<PathBuf>, bool) {
+        use crate::media::paste_in::{Item, To};
+        match crate::media::clipboard::take_requests(ctx).as_slice() {
+            [r] => match (&r.item, &r.to) {
+                (Item::Files(files), To::Note { line, .. }) => (files.clone(), *line),
+                _ => panic!("not files for a note: {r:?}"),
+            },
+            other => panic!("{} requests", other.len()),
+        }
+    }
+
+    /// What egui and the window do for a paste of this text with an empty file list: the raw input step, then the frame.
+    fn arrived(ctx: &egui::Context, events: Vec<Event>) -> Vec<Event> {
+        let mut raw = RawInput { events, ..Default::default() };
+        assert_eq!(crate::media::clipboard::Watch::default().arrive(ctx, &mut raw, &crate::media::clipboard::Reader::none()), None);
+        raw.events
+    }
+
+    // spec: MEDIA-033, EDIT-019
+    #[test]
+    fn media_033_text_naming_a_file_stays_text_in_a_note() {
+        let (v, _d) = vault_for_tests("paste-text");
+        let out = test_dir::TestDir::new("paste-text-out");
+        let f = out.join("x.png");
+        std::fs::write(&f, b"x").unwrap();
+        let pasted = format!("x-special/nautilus-clipboard\ncopy\n{}\n", file_uri(&f));
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-text-ed"));
+        let mut text = String::new();
+        ed.pending_cursor = Some(0);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let events = arrived(&ctx, vec![Event::Paste(pasted.clone())]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, events);
+        assert_eq!(text, pasted);
+        assert!(crate::media::clipboard::take_requests(&ctx).is_empty());
+    }
+
+    /// What one paste of this kind does after these vim keys (`None`: vim is off), on "alpha beta".
+    fn vim_paste(tag: &str, keys: Option<&[&str]>, what: &str) -> (String, Vec<std::ops::Range<usize>>, usize) {
+        let (v, d) = vault_for_tests(tag);
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("vimctrlv-ed").with(what));
+        ed.assist.outside = crate::media::intake::OutsideFiles::Copy;
+        ed.vim_enabled = keys.is_some();
+        let mut text = String::from("alpha beta");
+        ed.pending_cursor = Some(0);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        for k in keys.unwrap_or_default() {
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text((*k).into())]);
+        }
+        crate::media::clipboard::take_requests(&ctx);
+        let events = match what {
+            "text" => vec![Event::Paste("ZZ".into())],
+            "picture" => vec![Event::PasteImage(Arc::new(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255])))],
+            _ => {
+                crate::media::clipboard::offer(&ctx, vec![d.join("x.pdf")], false);
+                vec![]
+            }
+        };
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, events);
+        let asked = crate::media::clipboard::take_requests(&ctx)
+            .into_iter()
+            .map(|r| match r.to {
+                crate::media::paste_in::To::Note { at, .. } => at,
+                other => panic!("not for a note: {other:?}"),
+            })
+            .collect();
+        let pictures = walk_files(&d).iter().filter(|p| p.to_string_lossy().ends_with("Pasted image.png")).count();
+        (text, asked, pictures)
+    }
+
+    /// Text, a picture and files are pasted at the same place: what `replaced` is where the text went.
+    fn pastes_alike(tag: &str, keys: Option<&[&str]>, replaced: std::ops::Range<usize>) {
+        let base = "alpha beta";
+        let (text, asked, _) = vim_paste(&format!("{tag}-text"), keys, "text");
+        assert_eq!(text, format!("{}ZZ{}", &base[..replaced.start], &base[replaced.end..]));
+        assert!(asked.is_empty());
+        let (text, asked, pictures) = vim_paste(&format!("{tag}-files"), keys, "files");
+        assert_eq!((text.as_str(), asked), (base, vec![replaced]));
+        assert_eq!(pictures, 0);
+        let (text, _, pictures) = vim_paste(&format!("{tag}-picture"), keys, "picture");
+        assert!(text.contains("Pasted image.png]]") && pictures == 1, "{text}");
+    }
+
+    // Shale's vim mode has no block selection: Ctrl+V is Paste in every mode, for files and pictures as for text.
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_normal_mode_ctrl_v_pastes_files_and_pictures_as_it_pastes_text() {
+        pastes_alike("vimv-normal", Some(&[]), 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_visual_mode_ctrl_v_replaces_the_selection_as_it_does_with_text() {
+        pastes_alike("vimv-visual", Some(&["v", "l", "l"]), 0..3);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_insert_mode_ctrl_v_pastes_files_and_pictures() {
+        pastes_alike("vimv-insert", Some(&["i"]), 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_off_ctrl_v_pastes_files_and_pictures() {
+        pastes_alike("vimv-off", None, 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_p_takes_text_files_and_pictures() {
+        // p: after the cursor's line for files (a line of its own is asked for), after the cursor for text
+        let (text, asked, _) = vim_paste("vimv-p-text", Some(&["p"]), "text");
+        assert!(text.contains("ZZ") && asked.is_empty(), "{text}");
+        let (text, asked, _) = vim_paste("vimv-p-files", Some(&["p"]), "files");
+        assert_eq!((text.as_str(), asked.len()), ("alpha beta", 1));
+        let (text, _, pictures) = vim_paste("vimv-p-picture", Some(&["p"]), "picture");
+        assert!(text.starts_with("alpha beta\n![[") && pictures == 1, "{text}");
+    }
+
+    // spec: MEDIA-033
+    // spec: MEDIA-033, EDIT-019
+    #[test]
+    fn media_033_pasted_files_are_handed_to_the_window_with_the_place_and_go_in_as_one_undo_step() {
+        let (v, _d) = vault_for_tests("paste-insert");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-insert-ed"));
+        let mut undo = crate::undo::Histories::default();
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("ab cd");
+        let mut frame = |ed: &mut NoteEditor, text: &mut String, undo: &mut crate::undo::Histories| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(t), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, text, &v, Note { rel, undo }, &EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+        };
+        ed.pending_cursor = Some(3);
+        frame(&mut ed, &mut text, &mut undo);
+        frame(&mut ed, &mut text, &mut undo);
+        crate::media::clipboard::offer(&ctx, vec![PathBuf::from("x.png")], false);
+        frame(&mut ed, &mut text, &mut undo);
+        let requests = crate::media::clipboard::take_requests(&ctx);
+        let crate::media::paste_in::To::Note { text: before, at, line, .. } = requests[0].to.clone() else { panic!("a note") };
+        assert_eq!((before.as_str(), at.clone(), line), ("ab cd", 3..3, false));
+        ed.pending_insert = Some((rel.to_path_buf(), crate::media::paste_in::Insert { before, at, line, links: vec!["![[x.png]]".into(), "[[y]]".into()] }));
+        frame(&mut ed, &mut text, &mut undo);
+        assert_eq!(text, "ab ![[x.png]]\n[[y]]cd");
+        assert!(undo.of(rel).undo(&mut text).is_some());
+        assert_eq!(text, "ab cd", "one step takes both links back");
+    }
+
     fn pasted_toast(a: Option<EditorAction>) -> String {
         match a {
             Some(EditorAction::Pasted(m)) => m,
@@ -6476,7 +6653,7 @@ mod tests {
         assert_eq!(text, format!("ab![[{stamp}Pasted image.png]] cd"));
         let saved = image::open(d.join(format!("{stamp}Pasted image.png"))).unwrap().to_rgba8();
         assert_eq!((saved.width(), saved.height(), saved.get_pixel(1, 0).0), (2, 1, [0, 255, 0, 255]));
-        // copied files (a PDF, a video, a picture): one link per line; videos and PDFs are linked, pictures embedded
+        // the paths of media files as text are pasted files: they are handed to the window, which copies them; the note waits
         let src = test_dir::TestDir::new("paste-src");
         for n in ["a b.pdf", "clip.mp4", "p.png"] {
             std::fs::write(src.join(n), n).unwrap();
@@ -6485,10 +6662,13 @@ mod tests {
         let mut text = String::new();
         ed.pending_cursor = Some(0);
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list.clone())]);
-        assert_eq!(pasted_toast(a), "Saved 3 files to the media folder");
-        assert_eq!(text, format!("[[{stamp}a b.pdf]]\n![[{stamp}clip.mp4]]\n![[{stamp}p.png]]"));
-        assert_eq!(std::fs::read(d.join(format!("{stamp}clip.mp4"))).unwrap(), b"clip.mp4");
+        crate::media::clipboard::take_requests(&ctx);
+        let before = paste_tree_of(&d);
+        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list)]);
+        assert!(a.is_none() && text.is_empty(), "{text}");
+        assert_eq!(paste_tree_of(&d), before, "the window's thread copies nothing");
+        let (files, _) = asked_files(&ctx);
+        assert_eq!(files, ["a b.pdf", "clip.mp4", "p.png"].map(|n| src.join(n)));
         // any other text pastes as it is, a missing file too
         let mut text = String::new();
         ed.pending_cursor = Some(0);
@@ -6517,7 +6697,7 @@ mod tests {
             let _ = ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.memory_mut(|m| m.request_focus(ed.id));
-                    action = ed.paste_media_with(ui, &v, &|| false, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
+                    action = ed.paste_media_with(ui, &v, "", Path::new("Start here.md"), &|| false, || pic.then(|| Ok(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255]))));
                 });
             });
             action
@@ -6644,109 +6824,22 @@ mod tests {
         assert_eq!(pasted_toast(a), "Saved the pasted picture to the media folder");
         assert_eq!(text, format!("alpha\n![[{stamp}Pasted image.png]]\nbeta"));
         assert!(!ed.vim.paste_pending && d.join(format!("{stamp}Pasted image.png")).exists());
-        // p with copied files
+        // p with copied files: handed to the window as a line of its own
         let fdir = test_dir::TestDir::new("vimpaste");
         let f = fdir.join("shale-vimpaste-x.pdf");
         std::fs::write(&f, b"%PDF").unwrap();
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("gg".into())]);
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("p".into())]);
+        crate::media::clipboard::take_requests(&ctx);
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(file_uri(&f))]);
-        assert_eq!(pasted_toast(a), "Saved 1 file to the media folder");
-        assert!(text.starts_with(&format!("alpha\n[[{stamp}shale-vimpaste-")), "{text}");
+        assert!(a.is_none());
+        let (files, line) = asked_files(&ctx);
+        assert_eq!((files, line), (vec![f], true));
+        assert!(!ed.vim.paste_pending);
         // plain text with p stays as before
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("p".into())]);
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("ZZ".into())]);
         assert!(a.is_none() && text.contains("ZZ"), "{text}");
-        let _ = std::fs::remove_file(&f);
-    }
-
-    /// A folder next to the vault with a few media files in it: `a b.mp4`, `Lib/song.mp3` and `doc.pdf`.
-    fn outside_files(vault_dir: &Path) -> test_dir::TestDir {
-        let out = test_dir::TestDir::new_in(vault_dir.parent().unwrap(), "ed-out");
-        std::fs::create_dir_all(out.join("Lib")).unwrap();
-        for f in ["a b.mp4", "Lib/song.mp3", "doc.pdf", "notes.txt"] {
-            std::fs::write(out.join(f), f).unwrap();
-        }
-        out
-    }
-
-    fn pasted_list(out: &Path) -> String {
-        ["a b.mp4", "Lib/song.mp3"].iter().map(|n| format!("{}\n", file_uri(&out.join(n)))).collect()
-    }
-
-    // spec: MEDIA-019, MEDIA-020, EDIT-019
-    #[test]
-    fn pasting_files_from_outside_copies_or_links_them_as_the_setting_says() {
-        use crate::media::intake::OutsideFiles;
-        let (mut v, d) = vault_for_tests("paste-outside");
-        let out = outside_files(&d);
-        v.set_libraries(&[crate::media::outside::Library { name: "Lib".into(), path: out.join("Lib") }]);
-        let (y, m, day) = crate::media::local_date();
-        let stamp = format!("z_media/{y:04}/{m:02}/{:02}{m:02}{day:02}_", y.rem_euclid(100));
-        let abs = crate::fsutil::plain_path(out.canonicalize().unwrap());
-        let list = pasted_list(&out);
-        let ctx = egui::Context::default();
-        let mut t = 0.0;
-        let mut ed = NoteEditor::new(egui::Id::unique("paste-outside-ed"));
-        fn start(ctx: &egui::Context, t: &mut f64, ed: &mut NoteEditor, text: &mut String, v: &Vault) {
-            ed.pending_cursor = Some(0);
-            paste_frame(ctx, t, ed, text, v, vec![]);
-            paste_frame(ctx, t, ed, text, v, vec![]);
-        }
-        // Link: the links point to the files where they are, a file in a library folder with the library's name; nothing is copied
-        ed.assist.outside = OutsideFiles::Link;
-        let mut text = String::new();
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list.clone())]);
-        assert_eq!(pasted_toast(a), "Linked 2 files where they are");
-        assert_eq!(text, format!("![](<{}>)\n![[@Lib/song.mp3]]", crate::media::intake::file_uri(&abs.join("a b.mp4"))));
-        assert!(!d.join(format!("{stamp}a b.mp4")).exists(), "nothing was copied");
-        // Copy: copies, as before, also the one in the library folder (no automatic linking)
-        ed.assist.outside = OutsideFiles::Copy;
-        let mut text = String::new();
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list.clone())]);
-        assert_eq!(pasted_toast(a), "Saved 2 files to the media folder");
-        assert_eq!(text, format!("![[{stamp}a b.mp4]]\n![[{stamp}song.mp3]]"));
-        // Ask: nothing is written, the app is asked with the text; the paste is held back
-        ed.assist.outside = OutsideFiles::Ask;
-        let before = walk_files(&d);
-        let mut text = String::from("x");
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list.clone())]);
-        assert!(matches!(&a, Some(EditorAction::AskOutsideFiles(held)) if *held == list), "asked");
-        assert_eq!((text.as_str(), walk_files(&d)), ("x", before.clone()), "nothing pasted, nothing written");
-        // the answer Link: the links come at the cursor, nothing is copied
-        ed.pending_files = Some((list.clone(), crate::media::intake::Choice::Link));
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
-        assert_eq!(pasted_toast(a), "Linked 2 files where they are");
-        assert!(ed.pending_files.is_none());
-        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
-        assert!(text.contains("![[@Lib/song.mp3]]") && text.contains(&crate::media::intake::file_uri(&abs.join("a b.mp4"))), "{text}");
-        assert_eq!(walk_files(&d), before);
-        // the answer Copy: copies
-        let mut text = String::new();
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        ed.pending_files = Some((list.clone(), crate::media::intake::Choice::Copy));
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
-        assert_eq!(pasted_toast(a), "Saved 2 files to the media folder");
-        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
-        assert!(text.contains(&format!("![[{stamp}song 1.mp3]]")), "numbered after the copies of the first Copy: {text}");
-        // Ask with nothing that could be linked: pasted at once, as always
-        std::fs::write(d.join("in.mp4"), b"v").unwrap();
-        let mut text = String::new();
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(file_uri(&d.join("in.mp4")))]);
-        assert_eq!(pasted_toast(a), "Saved 1 file to the media folder", "a file of the vault is linked in place");
-        assert_eq!(text, "![[in.mp4]]");
-        // a vault file with Link is still linked in place; the outside one is linked where it is
-        ed.assist.outside = OutsideFiles::Link;
-        let mut text = String::new();
-        start(&ctx, &mut t, &mut ed, &mut text, &v);
-        let mixed = format!("{}\n{}", file_uri(&d.join("in.mp4")), file_uri(&out.join("doc.pdf")));
-        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(mixed)]);
-        assert_eq!(pasted_toast(a), "Saved 1 file to the media folder; Linked 1 file where it is");
-        assert_eq!(text, format!("![[in.mp4]]\n[doc.pdf](<{}>)", crate::media::intake::file_uri(&abs.join("doc.pdf"))));
     }
 
     fn walk_files(dir: &Path) -> Vec<std::path::PathBuf> {

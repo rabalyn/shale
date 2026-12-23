@@ -13,7 +13,7 @@ The server answered "authentication failed". Either the user name or the token i
 
 1. Open the token page of your server (the sign-in step of **Turn on sync** links to it: GitHub *Settings → Developer settings → Personal access tokens*, GitLab *Preferences → Access tokens*, Codeberg, Forgejo and Gitea *Settings → Applications*).
 2. Make a new token that may read and write repositories, and copy it.
-3. In Settings → Sync press **Turn on sync…** again, choose the same server, and paste the token at the sign-in step. Shale keeps it in your system's keyring and replaces the old one.
+3. In Settings → Add-ons → Sync press **Turn on sync…** again, choose the same server, and paste the token at the sign-in step. Shale keeps it in your system's keyring and replaces the old one.
 
 Without a keyring (some Linux setups) Shale cannot keep a token: use an SSH key instead.
 

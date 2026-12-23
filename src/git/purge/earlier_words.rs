@@ -82,7 +82,7 @@ pub fn cleaned(f: &Found, pushed: bool) -> String {
 
 /// What is said when the messages are in the synced history and rewriting it is off: nothing of it was changed.
 pub fn held_back(f: &Found, commits: usize) -> String {
-    format!("{commits} commit(s) of the synced history hold the text of {} deleted message(s) of {} note(s); rewriting the synced history is off, so nothing of it was changed. Turn it on in Settings → Matrix → Deleted messages and search again to be asked.", f.messages.len(), f.notes)
+    format!("{commits} commit(s) of the synced history hold the text of {} deleted message(s) of {} note(s); rewriting the synced history is off, so nothing of it was changed. Turn it on in Settings → Add-ons → Matrix → Deleted messages and search again to be asked.", f.messages.len(), f.notes)
 }
 
 /// The line of the settings for the state of the search; None while there is nothing to say.

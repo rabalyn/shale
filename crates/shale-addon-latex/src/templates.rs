@@ -126,7 +126,7 @@ fn valid_ins_name(name: &str) -> bool {
 fn docstrip(ctx: &Ctx, program: &str, dir: &Path, ins: &str) -> Result<(), Stop> {
     let limit = ctx.limit()?;
     let args: Vec<OsString> = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins].map(OsString::from).to_vec();
-    let ran = ctx.job.programs.run(program, &args, dir, ctx.env()?, limit, ctx.job.cancel).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
+    let ran = ctx.job.programs.run(program, &args, dir, ctx.env()?, limit, ctx.job.cancel).map_err(|e| format!("docstrip could not be started ({e}); check Settings → Add-ons → LaTeX"))?;
     ctx.check_cancelled()?;
     match ran.ending {
         RanEnding::Cancelled => Err(Stop::Cancelled),

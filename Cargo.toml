@@ -265,9 +265,15 @@ wayland-server = "0.31"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+# the PNG picture of the pasteboard (MEDIA-033): arboard reads only the TIFF one; the versions arboard already pulls in
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 # the Keychain (secrets/keychain.rs); the versions the TLS stack already pulls in
 security-framework = "3.7"
 security-framework-sys = "2.17"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# the real-pasteboard test of MEDIA-033 puts a PNG there; objc2-app-kit's own foundation
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
 # their sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause). Most are the crates.io

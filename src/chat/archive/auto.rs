@@ -240,7 +240,7 @@ fn days_next_to_fresh<'a>(days: &[(&'a String, &PathBuf)], plans: &[Plan<'_>]) -
 fn outcome(written: Vec<Written>, not_clean: Vec<String>, mut failed: Vec<String>) -> Result<Vec<Written>, Partial> {
     if !not_clean.is_empty() {
         // (the caller marks nothing as written for these notes: the other days are written; this one is tried again with the next news of the room and by the list of the open deletions)
-        failed.push(format!("{} was not written: a deleted message could not be taken out of it yet (see Settings → Matrix → Deleted messages)", not_clean.join(", ")));
+        failed.push(format!("{} was not written: a deleted message could not be taken out of it yet (see Settings → Add-ons → Matrix → Deleted messages)", not_clean.join(", ")));
     }
     if failed.is_empty() {
         Ok(written)

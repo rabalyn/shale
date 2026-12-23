@@ -1,5 +1,5 @@
 //! PDF export through LaTeX templates (ADR-0019, TEX): finding a LuaLaTeX (`engine`), the managed
-//! TeX Live (`install`), compiling with LuaLaTeX and biber (`compile`) and the Settings → LaTeX page
+//! TeX Live (`install`), compiling with LuaLaTeX and biber (`compile`) and the Settings → Add-ons → LaTeX page
 //! (`settings_ui`), the template sets in the vault (`sets`, `import`, `archive`, `sets_ui`). The
 //! writer and the dialog come with #281 and #282; the test stack is `tests/tex-env/`.
 

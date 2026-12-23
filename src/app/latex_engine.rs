@@ -1,5 +1,5 @@
 //! The window's side of the LaTeX add-on (EXT-267, EXT-275, ADR-0078): what the add-ons offer is looked at every frame, where they are, and what the jobs of the LaTeX export and of
-//! Settings → LaTeX use is kept in the LaTeX state (`TexState::latex`): the add-on, or the note that says it is not installed or is switched off, whose button opens its page. The add-on
+//! Settings → Add-ons → LaTeX use is kept in the LaTeX state (`TexState::latex`): the add-on, or the note that says it is not installed or is switched off, whose button opens its page. The add-on
 //! itself is `latex_engine`.
 
 use super::ShaleApp;

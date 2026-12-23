@@ -1,5 +1,5 @@
 //! The sinks of the add-ons (EXT-133, EXT-140, EXT-232): one section for each sink of an add-on on the add-on's own page below Settings → Add-ons, and on
-//! Settings → Publishing a link to that page for each sink of an enabled add-on. A section is drawn from the manifest: the switch, the fields of its `settings_schema`, the rules that choose the notes (for every sink the host's, not the
+//! Settings → Add-ons → Publishing a link to that page for each sink of an enabled add-on. A section is drawn from the manifest: the switch, the fields of its `settings_schema`, the rules that choose the notes (for every sink the host's, not the
 //! add-on's), "Check the connection", the dry run and the push, and what the last run came to. Everything but a secret is the vault's own setting
 //! (`.shale/settings.json`, below `sinks.<add-on>.<sink>`); a secret goes to the keyring only and the page says whether the keyring holds one.
 

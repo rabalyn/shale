@@ -5,6 +5,9 @@
 //! vault root as well.
 
 pub mod chime;
+pub mod clipboard;
+#[cfg(target_os = "macos")]
+mod clipboard_mac;
 pub mod copy_in;
 pub mod cover;
 pub mod decode;
@@ -22,6 +25,7 @@ pub mod linked;
 pub mod look;
 pub mod output;
 pub mod outside;
+pub mod paste_in;
 pub mod picture_file;
 pub mod player;
 pub mod shared_edit;
@@ -226,46 +230,6 @@ pub(crate) fn png_bytes(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, Strin
     Ok(out.into_inner())
 }
 
-/// What pasting text or a picture into a note does (EDIT-019): saves the media into the vault, or
-/// links it where it is (`how`, MEDIA-019, for a file from outside the vault).
-/// `Some((text to insert, message))` if the paste was media (the message names what was saved or
-/// linked, or what failed); None for a paste that is just text.
-pub fn paste_text_to_links(tree: Option<&crate::git::TreeGuard>, vault_root: &Path, libraries: &[outside::Library], text: &str, how: intake::Choice, date: (i32, u32, u32)) -> Option<(String, String)> {
-    let files = pasted_files(text)?;
-    let mut links = Vec::new();
-    let mut saved = 0;
-    let mut linked = 0;
-    let mut failed = Vec::new();
-    for f in &files {
-        match intake::bring(tree, vault_root, libraries, f, how, date) {
-            Ok(taken) => {
-                links.push(taken.link());
-                if matches!(taken, intake::Taken::Linked { .. }) {
-                    linked += 1;
-                } else {
-                    saved += 1;
-                }
-            }
-            Err(e) => failed.push(format!("“{}”: {e}", f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-        }
-    }
-    let mut parts = Vec::new();
-    match saved {
-        0 => {}
-        1 => parts.push("Saved 1 file to the media folder".to_string()),
-        n => parts.push(format!("Saved {n} files to the media folder")),
-    }
-    match linked {
-        0 => {}
-        1 => parts.push("Linked 1 file where it is".to_string()),
-        n => parts.push(format!("Linked {n} files where they are")),
-    }
-    if !failed.is_empty() {
-        parts.push(format!("could not copy {}", failed.join(", ")));
-    }
-    Some((links.join("\n"), parts.join("; ")))
-}
-
 /// True if pasted text is nothing but one `<img …>` tag: what a browser puts on the clipboard next
 /// to the picture when an image is copied (egui pastes that text and never offers the picture).
 pub fn is_lone_img_tag(text: &str) -> bool {
@@ -283,8 +247,25 @@ pub fn is_lone_img_tag(text: &str) -> bool {
 /// The picture on the system clipboard, if there is one: `None` for no picture, `Some(Err(sentence))` for one that is
 /// too big or does not fit its size (`limits::check_bitmap`, DEV-061).
 pub fn clipboard_image() -> Option<Result<eframe::egui::ColorImage, String>> {
-    let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
-    Some(bitmap_to_image(img.width, img.height, &img.bytes))
+    match arboard::Clipboard::new().ok()?.get_image() {
+        Ok(img) => Some(bitmap_to_image(img.width, img.height, &img.bytes)),
+        // arboard reads a TIFF only on macOS: a screenshot tool or a browser may offer nothing but a PNG
+        #[cfg(target_os = "macos")]
+        Err(_) => clipboard_mac::png_picture(),
+        #[cfg(not(target_os = "macos"))]
+        Err(_) => None,
+    }
+}
+
+/// A PNG from the clipboard as an image, after the check of its size.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn image_of_png(png: &[u8]) -> Result<eframe::egui::ColorImage, String> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(crate::limits::MAX_IMAGE_PIXELS * 4);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    bitmap_to_image(img.width() as usize, img.height() as usize, img.as_raw())
 }
 
 /// A clipboard bitmap (RGBA, four bytes a pixel) as an image, after the check of `limits::check_bitmap` and before
@@ -845,30 +826,6 @@ mod tests {
         // spec: MEDIA-001
         assert_eq!(link_for(Path::new("z_media/a b.MP3")), "![[z_media/a b.MP3]]");
         assert_eq!(link_for(Path::new("clip.mp4")), "![[clip.mp4]]");
-    }
-
-    // spec: MEDIA-019, EDIT-019
-    #[test]
-    fn pasted_files_are_copied_or_linked_and_what_cannot_be_copied_is_named() {
-        let src = tmp("paste-src");
-        let vault = tmp("paste-vault");
-        fs::write(src.join("a.png"), b"p").unwrap();
-        fs::write(src.join("b b.mp4"), b"v").unwrap();
-        let list = format!("{}\n{}", src.join("a.png").display(), src.join("b b.mp4").display());
-        let date = (2026, 11, 22);
-        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &list, intake::Choice::Copy, date).unwrap();
-        assert_eq!((links.as_str(), msg.as_str()), ("![[z_media/2026/11/261122_a.png]]\n![[z_media/2026/11/261122_b b.mp4]]", "Saved 2 files to the media folder"));
-        let abs = crate::fsutil::plain_path(src.canonicalize().unwrap());
-        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &list, intake::Choice::Link, date).unwrap();
-        assert_eq!(links, format!("![](<{}>)\n![](<{}>)", intake::file_uri(&abs.join("a.png")), intake::file_uri(&abs.join("b b.mp4"))));
-        assert_eq!(msg, "Linked 2 files where they are");
-        let (_, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &vault, &[], &src.join("a.png").to_string_lossy(), intake::Choice::Link, date).unwrap();
-        assert_eq!(msg, "Linked 1 file where it is");
-        // a vault that cannot take a copy: the file is named; a link needs no copy
-        let blocked = src.join("a.png");
-        let (links, msg) = paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Copy, date).unwrap();
-        assert!(links.is_empty() && msg.starts_with("could not copy “b b.mp4”: "), "{msg}");
-        assert!(paste_text_to_links(Some(crate::git::TreeGuard::shared_test()), &blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Link, date).unwrap().1.starts_with("Linked 1 file"));
     }
 
     // spec: EDIT-003, CAL-018
