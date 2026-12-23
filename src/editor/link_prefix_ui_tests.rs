@@ -199,3 +199,36 @@ fn frg_204_enter_writes_the_link_the_person_looked_at_when_the_rows_are_made_aga
     assert_eq!(text, format!("see {}", issue_link("x")), "the next Enter writes the first row of what is listed now");
     link_prefix::unregister("lpui-shift");
 }
+
+/// A source that has no row yet: it is still searching.
+struct Searching;
+
+impl Source for Searching {
+    fn list(&self, _typed: &str) -> Listing {
+        Listing { header: "Test searching".into(), rows: vec![], hint: Some("Searching…".into()) }
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+// spec: EXT-024
+#[test]
+fn ext_024_a_list_with_no_row_does_not_hold_enter() {
+    let (v, _d) = vault_for_tests("lpui-none");
+    link_prefix::register("lpui-none", SHOWN, "tqn", None, Arc::new(Searching));
+    let mut ed = NoteEditor::new(egui::Id::unique("lpui-none".to_string()));
+    ed.request_focus = true;
+    let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+    let mut text = String::new();
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("- see [[tqn zzzqq".into())]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert!(ed.assist.ext.open && ed.assist.ext.rows().count() == 0, "open, no row");
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "- see [[tqn zzzqq\n- ");
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert!(!ed.assist.is_open(), "the list is closed");
+    link_prefix::unregister("lpui-none");
+}

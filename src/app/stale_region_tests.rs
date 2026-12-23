@@ -90,17 +90,17 @@ fn key(key: Key, modifiers: Modifiers) -> Event {
 
 // spec: EDIT-283
 #[test]
-fn edit_283_enter_that_the_file_list_takes_back_leaves_no_region_of_the_longer_text() {
-    // `[!` with a name no file has: the list is open with no row, so Enter reaches the text box, and the list takes the line break back
-    // (in the first item, so that the cursor is in view: the lists open only where the cursor can be seen, EDIT-293)
+fn edit_283_a_tab_that_the_file_list_takes_back_leaves_no_region_of_the_longer_text() {
+    // the keys of some desktops arrive as typed text: the box puts the tab in, and the list takes it back, as there is nothing left to
+    // complete (in the first item, so that the cursor is in view: the lists open only where the cursor can be seen, EDIT-293)
     let text = body().replacen("#tag0\n", "#tag0 see [!\n", 1);
     let mut fx = Fx::new("picker", &text, true);
     fx.cursor_at(text.find("[!").unwrap() + 2);
-    fx.type_text("zzz");
+    fx.type_text("B.md");
     assert!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.picker_visible(), "the file list is open");
     let before = fx.text();
-    fx.frame(vec![key(Key::Enter, Modifiers::NONE)], "Enter with the file list open");
-    assert_eq!(fx.text(), before, "the file list takes the line break back");
+    fx.frame(vec![Event::Text("\t".into())], "a typed tab with the file list open");
+    assert_eq!(fx.text(), before, "the file list takes the tab back");
 }
 
 // spec: EDIT-283
