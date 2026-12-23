@@ -1,6 +1,7 @@
 //! Which entries each menu has, in which order and with which lines between them (EDIT-328, EDIT-332). The toolbar's menus
 //! and the right-click menu walk these lists; neither has a list of its own.
 
+use super::row::Columns;
 use super::{callouts, headings, inserts, links, of, sources, template, Item, What};
 use crate::callout::Kind;
 use crate::format::Cmd;
@@ -110,16 +111,26 @@ pub fn colour_menu(font: bool, presets: &[[u8; 3]]) -> Vec<Line> {
     presets.iter().map(|c| Some(*c)).chain([None]).map(|c| Line::Entry(of(cmd(c)))).collect()
 }
 
-/// Draw the lines of a list: the lines between the groups here, everything else by `draw`, which is told whether some entry
-/// of the list has a picture, so that all the names of the list stand at the same place.
-pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, bool)) {
+/// Draw the lines of a list: the lines between the groups here, everything else by `draw`, which is given the columns of the
+/// list, so that the names, what is typed and the keys of all its rows stand below each other.
+pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, Columns)) {
     let icons = lines.iter().any(|l| matches!(l, Line::Entry(item) if item.picture().is_some()));
+    let arrows = lines.iter().any(|l| matches!(l, Line::Sub(_)));
+    let typed: Vec<String> = lines
+        .iter()
+        .filter_map(|l| match l {
+            Line::Rule => None,
+            Line::Entry(item) => Some(item.syntax.clone()),
+            Line::Sub(sub) => Some(sub.item().syntax),
+        })
+        .collect();
+    let columns = Columns::new(ui, icons, arrows, typed.iter().map(String::as_str));
     for line in lines {
         match line {
             Line::Rule => {
                 ui.separator();
             }
-            _ => draw(ui, line, icons),
+            _ => draw(ui, line, columns),
         }
     }
 }
@@ -131,7 +142,7 @@ pub const MEANT: [(Only, &str, &str); 10] = [
     (Only::RightClick, "menu-list", "Insert: the toolbar has buttons for bullet, numbered and task lists"),
     (Only::RightClick, "menu-quote", "Insert: the toolbar has a button for a quote"),
     (Only::RightClick, "menu-thesis", "the toolbar has the thesis bar for these"),
-    (Only::RightClick, "the entries of the clicked place", "there is a place only where a click was (EDIT-324), with Copy code"),
+    (Only::RightClick, "the entries of the clicked place", "there is a place only where a click was, with Copy code"),
     (Only::RightClick, "menu-cut, menu-copy, menu-paste, menu-select-all", "clipboard entries, of the text under the menu"),
     (Only::RightClick, "menu-citation, menu-reference, menu-label", "Thesis: the thesis bar has a button for each"),
     (Only::Toolbar, "the thesis bar's Part and Captions", "they set properties of the note, which the right-click menu has no entry for"),
