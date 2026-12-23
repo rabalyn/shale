@@ -3,7 +3,7 @@
 //! of a thread that answers by events: which timelines are open (and open again when the client was built again), the batches of a timeline
 //! ([`TimelineBuilder`]), who waits for which media file, the sign-in that is a step machine over `invoke`, and the ids of the host's accounts.
 //!
-//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the spool.
+//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the exchange folder.
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;

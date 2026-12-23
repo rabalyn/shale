@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The largest index file that is read at start; a bigger one is not an index of ours (a helper writes in the same folder) and
+/// The largest index file that is read at start; a bigger one is not an index of ours and
 /// the add-on starts with an empty one, which its next sync fills.
 const MAX_INDEX_FILE: u64 = 256 * 1024 * 1024;
 
