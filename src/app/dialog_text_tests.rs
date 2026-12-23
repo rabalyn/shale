@@ -633,11 +633,10 @@ fn data_036_dropped_files_are_refused_with_a_message_that_nothing_was_imported_a
 fn data_036_a_paste_that_asks_a_question_is_refused_with_a_message_that_nothing_was_pasted() {
     let mut w = with_capture("paste");
     w.app.actions.push(Action::AskLiftHeadings("## pasted".to_string()));
-    w.app.actions.push(Action::AskOutsideFiles("file:///x".to_string()));
     w.app.process_actions();
-    // break: in the arms of `AskLiftHeadings` and `AskOutsideFiles` (app.rs) call `open_modal` without the test `refuse_paste_for_dialog`: the second message is the generic one
+    // break: in the arm of `AskLiftHeadings` (app.rs) call `open_modal` without the test `refuse_paste_for_dialog`: the message is the generic one
     assert!(capture_kept(&w.app));
-    assert_eq!(told(&w.app, "so nothing was pasted"), 2, "{:?}", w.app.toasts);
+    assert_eq!(told(&w.app, "so nothing was pasted"), 1, "{:?}", w.app.toasts);
     w.app.modal = None;
     w.app.actions.push(Action::AskLiftHeadings("## pasted".to_string()));
     w.app.process_actions();

@@ -703,3 +703,21 @@ fn chat_525_a_note_that_changed_on_disk_is_counted_again_when_the_dialog_asks_ag
     assert!(sent_files(&s).is_empty());
     assert!(h.has("This note holds 2 comments. They are sent with the file."), "{:?}", h.text);
 }
+
+// spec: MEDIA-033
+#[test]
+fn media_033_text_naming_a_file_stays_text_in_a_chat_box() {
+    let (mut h, s) = attaching("pastetext", Encryption::Plain, &[], "");
+    let out = test_dir::TestDir::new("chat-pastetext-out");
+    let f = out.join("x.png");
+    std::fs::write(&f, b"x").unwrap();
+    let pasted = format!("x-special/nautilus-clipboard\ncopy\n{}\n", crate::media::intake::file_uri(&f));
+    h.click("composer");
+    let mut raw = eframe::egui::RawInput { events: vec![eframe::egui::Event::Paste(pasted.clone())], ..Default::default() };
+    assert_eq!(crate::media::clipboard::Watch::default().arrive(&h.ctx, &mut raw, &crate::media::clipboard::Reader::none()), None);
+    h.frame(raw.events);
+    h.frame(vec![]);
+    let chat = h.chat.clone().unwrap();
+    assert_eq!(h.st.composer.text(&chat), pasted);
+    assert!(crate::media::clipboard::take_requests(&h.ctx).is_empty() && sent_files(&s).is_empty());
+}

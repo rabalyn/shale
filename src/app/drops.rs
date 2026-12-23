@@ -42,6 +42,8 @@ const IMPORT_READ: &str = "import-read";
 /// over the window, and the drops being read in the background.
 #[derive(Default)]
 pub(crate) struct DragState {
+    /// files that come in by the clipboard instead (MEDIA-033)
+    pub(crate) paste: super::paste_files::Pasting,
     /// where things can be dropped this frame
     pub(crate) drop_zones: Vec<DropZone>,
     /// file list drop targets this frame: (row, folder to move into, a closed folder row)

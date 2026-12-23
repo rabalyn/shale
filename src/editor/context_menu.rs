@@ -87,7 +87,11 @@ impl NoteEditor {
             }
             What::Cut => ViewportCommand::RequestCut,
             What::Copy => ViewportCommand::RequestCopy,
-            What::Paste => ViewportCommand::RequestPaste,
+            What::Paste => {
+                self.select_after_change(ui, text, at.sel);
+                crate::media::clipboard::request_paste(ui.ctx());
+                return false;
+            }
             What::CopyCode => {
                 self.fold.copy_code = true;
                 self.select_after_change(ui, text, at.sel);

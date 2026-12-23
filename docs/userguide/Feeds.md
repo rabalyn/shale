@@ -122,7 +122,8 @@ your own.
 - **Pictures** (or one video): up to four. Press **Choose pictures or video…** to pick files in the system's file dialog
   (on Linux it is the desktop portal's; if none is available Shale says so and you can still type
   the path), **drop** files on the box (it lights up; a file that is no picture or video is refused
-  with a message), or **paste** a picture you copied (Ctrl+V). You can also type the path of a
+  with a message), or **paste** a picture or a picture or video file you copied (Ctrl+V); with a vault open it is
+  copied into the media folder first. You can also type the path of a
   picture (a path without a folder at the front starts at your vault) and press **Add picture**.
   Describe each one in its **alt text**
   field. JPEG, PNG, GIF and WebP work. Bluesky takes pictures up to 1 MB, so Shale scales a bigger one down and

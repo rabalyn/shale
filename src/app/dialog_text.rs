@@ -109,7 +109,6 @@ impl ShaleApp {
             // the options of an export, with a file name that is chosen again in a moment
             Modal::Export(_) | Modal::ExportDocx(_) => DialogText::Nothing,
             // the pasted files are on the disk, and the question can be asked again by pasting them again
-            Modal::OutsideFiles { .. } => DialogText::Nothing,
             // questions and reports: a yes or a no, nothing typed
             Modal::ConfirmTrash { .. }
             | Modal::OpenUnlisted { .. }
