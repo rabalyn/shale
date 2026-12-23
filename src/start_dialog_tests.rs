@@ -257,9 +257,9 @@ fn tpl_071_create_vault_with_examples_makes_the_english_folders_and_empty_makes_
         assert!(vault.join(folder).is_dir(), "{folder}");
     }
     assert!(vault.join("Journal").join("Daily").is_dir() && vault.join("Journal").join("Weekly").is_dir());
-    let person = vault.join("templates").join("notes").join("Examples").join("Person.md");
+    let person = vault.join("templates").join("notes").join("New notes").join("Person.md");
     assert!(person.is_file(), "{}", person.display());
-    let meeting = std::fs::read_to_string(vault.join("templates").join("notes").join("Examples").join("Meeting.md")).unwrap();
+    let meeting = std::fs::read_to_string(vault.join("templates").join("notes").join("New notes").join("Meeting.md")).unwrap();
     assert!(meeting.contains("## Teilnehmer"), "the headings are German: {meeting}");
     crate::i18n::select(crate::i18n::ENGLISH);
 }

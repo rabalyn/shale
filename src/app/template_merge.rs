@@ -5,13 +5,12 @@
 //! [`ShaleApp::ask_differing_keys`] is the reusable entry point: a header, the questions (key, old, new, is it a list) and what to do with the
 //! decisions. "Update from event" (TPL-086, #1215) asks its keys through it.
 
-use super::{ShaleApp, View};
+use super::ShaleApp;
 use crate::i18n::{tr, tr_args};
 use crate::palette::{self, Answer, Step};
 use crate::templates::merge::{self, Choice, Decision, Owned, Plan, Question};
-use crate::templates::Expanded;
-use std::ops::Range;
-use std::path::{Path, PathBuf};
+use crate::templates::{Expanded, InsertAt};
+
 use std::sync::{Arc, Mutex};
 
 /// The source of the palette flow that asks the keys; like the template's questions it is no line of the list.
@@ -124,38 +123,42 @@ impl ShaleApp {
         }
     }
 
-    /// The template `name` expanded into the note `note`, in place of the bytes `replace`: the body at the cursor, the front matter merged
-    /// into the note's (TPL-076). A template with no front matter is inserted as it is (TPL-012).
-    pub(super) fn insert_expanded(&mut self, name: &str, note: &Path, replace: Range<usize>, made: Expanded) {
+    /// The template `name` expanded into the note of `at`: the body at the cursor, the front matter merged into the note's (TPL-076).
+    /// A template with no front matter is inserted as it is (TPL-012).
+    pub(super) fn insert_expanded(&mut self, name: &str, at: InsertAt, made: Expanded) {
         let (front, body) = merge::split(&made.text);
         if front.is_empty() {
-            return self.put_template(note, replace, made.text, made.cursor, None);
+            return self.put_template(at, made.text, made.cursor, None);
         }
-        let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return self.put_template(note, replace, made.text, made.cursor, None) };
-        let plan = merge::plan(&text, front, &self.merge_owned());
+        let plan = merge::plan(&at.seen, front, &self.merge_owned());
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let (questions, summary) = (plan.questions(), plan.summary());
         let title = tr_args("tpl-merge-title", &[("template", name)]);
-        let note: PathBuf = note.to_path_buf();
-        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.put_template(&note, replace, body, cursor, Some((plan, decisions)))));
+        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.put_template(at, body, cursor, Some((plan, decisions)))));
     }
 
-    /// Put `body` into the open note `note` and, when `merged` is given, the front matter that the decisions make, as one undo step (TPL-080).
-    pub(super) fn put_template(&mut self, note: &Path, replace: Range<usize>, body: String, cursor: usize, merged: Option<(Plan, Vec<Decision>)>) {
-        let text = self.notes.get(note).map(|d| d.text.clone()).unwrap_or_default();
+    /// Put `body` into the note of `at` and, when `merged` is given, the front matter that the decisions make, as one undo step (TPL-080).
+    /// The note must still be the one the person started in, open for editing and with the same text: else nothing is written (TPL-100).
+    pub(super) fn put_template(&mut self, at: InsertAt, body: String, cursor: usize, merged: Option<(Plan, Vec<Decision>)>) {
+        if let Some(why) = self.insert_blocked(&at.note) {
+            return self.toast(why);
+        }
+        let same_vault = self.vault.as_ref().is_some_and(|v| v.root == at.root);
+        let Some(text) = self.notes.get(&at.note).map(|d| d.text.clone()).filter(|t| same_vault && **t == *at.seen) else {
+            return self.toast(tr("tpl-insert-changed"));
+        };
         let front = merged.and_then(|(plan, decisions)| {
             let new = merge::apply(&text, &plan, &decisions);
             let old = merge::front_len(&text);
             let new_front = merge::split(&new).0;
             (new_front != &text[..old]).then(|| (old, new_front.to_string()))
         });
-        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else {
-            self.toast(tr("tpl-merge-closed"));
-            return;
-        };
+        let replace = at.replace;
+        let (body, cursor) = merge::fit_at(&text, replace.start, &body, cursor);
+        let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
         match front {
-            Some(front) => tab.editor.insert_template_merged(replace, body, cursor, front),
-            None => tab.editor.insert_template(replace, body, cursor),
+            Some(front) => tab.editor.insert_template_merged(&at.note, replace, body, cursor, front),
+            None => tab.editor.insert_template(&at.note, replace, body, cursor),
         }
         if let Some(c) = &self.ctx {
             c.request_repaint();
