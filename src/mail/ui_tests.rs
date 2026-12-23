@@ -945,7 +945,7 @@ fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
     w.until("the row is on screen", |a| a.mail.rects.iter().any(|r| r.0 == "mail:row:0"));
     w.app.mail.cursor = Some(0);
     w.app.mail.open_menu_by_key();
-    let cfg = w.app.config.clone();
+    let cfg = w.app.cfg.clone();
     w.app.mail.load_older(&cfg, trash);
     w.until("the second page", |a| a.mail.total == 2);
     let target = w.app.mail.kbd.menu.as_ref().map(|m| m.target);
