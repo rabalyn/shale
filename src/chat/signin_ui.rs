@@ -1,4 +1,4 @@
-//! The sign-in of Settings → Matrix (CHAT-010, CHAT-151, #759): what the person types, how far the sign-in is,
+//! The sign-in of Settings → Add-ons → Matrix (CHAT-010, CHAT-151, #759): what the person types, how far the sign-in is,
 //! the accounts on this computer and the ones that need a new sign-in. A state machine over the plain
 //! [`AccountEvent`]s of the client (`backend`), so it is tested with events that a test makes up.
 

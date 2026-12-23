@@ -151,18 +151,21 @@ fn chat_008_every_check_and_every_release_build_covers_the_add_on_with_the_works
     }
     let build = read(".github/workflows/build.yml");
     assert_eq!(build.matches("run: cargo build --profile dist --locked\n").count(), 3, "Linux, macOS and Windows");
-    assert_eq!(build.matches("run: cargo test --release --locked\n").count(), 2, "macOS and Windows");
+    // the tests of macOS and Windows of both workflows are compiled for the whole workspace by tests.yml
+    let tests = read(".github/workflows/tests.yml");
+    assert!(tests.contains("run: cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst\n"), "macOS and Windows");
+    assert_eq!(build.matches("uses: ./.github/workflows/tests.yml\n").count(), 2, "macOS and Windows");
     let check = read(".github/workflows/main-check.yml");
-    assert_eq!(check.matches("run: cargo build --release --locked\n").count(), 3);
+    assert_eq!(check.matches("run: cargo build --release --locked\n").count(), 1, "Linux");
     assert!(check.contains("run: cargo test --release --locked --no-run\n"));
-    assert_eq!(check.matches("run: cargo test --release --locked\n").count(), 2);
+    assert_eq!(check.matches("uses: ./.github/workflows/tests.yml\n").count(), 2, "macOS and Windows");
     let ci = read(".forgejo/workflows/ci.yml");
     for step in ["cargo clippy --all-targets --locked -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "bash scripts/coverage-check.sh"] {
         assert!(ci.contains(step), "{step}");
     }
     assert!(!ci.contains("--no-default-features"), "no clippy without the Matrix client");
     assert!(read("scripts/coverage-check.sh").contains("cargo llvm-cov --locked --lcov"), "the coverage job measures through the script");
-    for file in [&build, &check, &ci] {
+    for file in [&build, &check, &tests, &ci] {
         assert!(!file.contains("--features matrix"), "there is no such feature");
     }
     // the Matrix suite runs on its own where the job finds no container engine (spec: CHAT-242)

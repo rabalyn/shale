@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use shale_source_protocol::AccountSession;
 use shale_source_protocol::{ChatSecret, SessionSecret};
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -115,6 +115,51 @@ fn unkept() -> MutexGuard<'static, BTreeMap<Account, Pair>> {
     UNKEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The sessions that are queued or being written on the keyring's thread (`jobs`), and the ends of Shale that wait for them.
+struct Open {
+    jobs: usize,
+    ends: usize,
+}
+
+static OPEN: Mutex<Open> = Mutex::new(Open { jobs: 0, ends: 0 });
+static DONE: Condvar = Condvar::new();
+
+fn open() -> MutexGuard<'static, Open> {
+    OPEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A session on its way to the keyring: the end of Shale waits for it ([`last_try`]) until it is dropped, after its answer, on a refusal and on a panic.
+pub struct OpenJob(());
+
+impl OpenJob {
+    pub fn new() -> OpenJob {
+        open().jobs += 1;
+        OpenJob(())
+    }
+}
+
+impl Drop for OpenJob {
+    fn drop(&mut self) {
+        open().jobs -= 1;
+        DONE.notify_all();
+    }
+}
+
+/// Tests: whether an end of Shale waits for a session that is still on its way.
+#[cfg(test)]
+pub fn end_waits() -> bool {
+    open().ends > 0
+}
+
+fn wait_for_open_jobs() {
+    let mut now = open();
+    now.ends += 1;
+    while now.jobs > 0 {
+        now = DONE.wait(now).unwrap_or_else(|e| e.into_inner());
+    }
+    now.ends -= 1;
+}
+
 /// Keeps the session an add-on reported in `account/session`: the tokens and the store key go into the keyring, read back by the keyring layer. `Err`
 /// says why not (no keyring, an unlock that was refused), and the add-on is told. A sign-in (it names its device) that is not kept is nowhere; a renewal
 /// that is not kept is held in memory, for the running program.
@@ -134,15 +179,16 @@ pub fn keep(addon: &str, session: &AccountSession) -> Result<(), String> {
     kept
 }
 
-/// The last try of Shale's end: the renewed sessions that are not in the keyring are stored, waiting `wait` at most. One that still fails is lost.
+/// The end of Shale: waits for the sessions that are on their way to the keyring, then stores the renewed ones it did not take, `wait` at most for all of
+/// it. One that still fails is lost.
 pub fn last_try(wait: Duration) {
-    let waiting = std::mem::take(&mut *unkept());
-    if waiting.is_empty() {
+    if open().jobs == 0 && unkept().is_empty() {
         return;
     }
     let (done, ended) = std::sync::mpsc::channel();
     let started = std::thread::Builder::new().name("chat-keyring-end".into()).spawn(move || {
-        for ((addon, account), pair) in waiting {
+        wait_for_open_jobs();
+        for ((addon, account), pair) in std::mem::take(&mut *unkept()) {
             if let Err(why) = pair.store(&addon, &account) {
                 tracing::warn!(extension = %addon, account = %account, "a renewed sign-in could not be kept, a new sign-in will be needed: {why}");
             }

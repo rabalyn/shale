@@ -143,6 +143,8 @@ pub struct Draft {
     /// where the cursor or the selection of the field was (bytes) when it last had the keyboard: the bar and the emoji
     /// picker act there, also after a click on them took the keyboard away (CHAT-519, CHAT-522)
     sel: std::ops::Range<usize>,
+    /// `sel` was set outside the field (a paste): the field takes it at the next drawing
+    select: bool,
     /// the box edits one of the person's own messages (CHAT-533): what, and the text that waits for the edit to end
     editing: Option<edit::Editing>,
     /// the box answers a message (CHAT-535)
@@ -348,6 +350,26 @@ impl Composer {
         let b = BoxRef::from(chat);
         // (a text in doubt sends nothing, so it offers no file either, CHAT-570)
         self.drafts.get(&b).filter(|d| d.links.text == d.text && d.reply.is_none() && private::find(&d.without_files(&b).1).is_ok()).map_or(vec![], |d| d.links.candidates().cloned().collect())
+    }
+
+    /// Put the links of pasted files into the room's box, at its cursor, apart from the words around them (MEDIA-033).
+    /// False when the box takes no file now (a reply or an edit began while the files were copied).
+    pub fn paste_links(&mut self, chat: ChatRef, links: &str) -> bool {
+        let d = self.draft(&chat);
+        if d.reply.is_some() || d.editing.is_some() {
+            return false;
+        }
+        let mut end = d.sel.end.min(d.text.len());
+        while !d.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let before = if d.text[..end].chars().next_back().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
+        let after = if d.text[end..].chars().next().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
+        let put = format!("{before}{links}{after}");
+        d.text.insert_str(end, &put);
+        d.sel = end + put.len()..end + put.len();
+        d.select = true;
+        true
     }
 
     /// Resolve the links of the drafts whose text changed since they were last resolved (CHAT-524). `resolve` is the vault's

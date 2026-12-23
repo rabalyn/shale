@@ -357,6 +357,7 @@ mod migrate_caldav;
 #[cfg(test)]
 mod migrate_caldav_tests;
 mod outside_copy;
+mod paste_files;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
@@ -547,10 +548,6 @@ pub enum Modal {
     ImportSummary(Box<crate::import::summary::ImportSummary>),
     /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     LiftPaste {
-        text: String,
-    },
-    /// pasted files outside the vault: copy them into the vault or link them where they are? (MEDIA-019)
-    OutsideFiles {
         text: String,
     },
     /// the first Paperless document that is to be saved into this vault: allow it? (DMS-043)
@@ -834,10 +831,6 @@ pub enum Action {
     ShiftHeadings(PathBuf),
     /// paste this text into the open note's editor (the answer to the question above)
     PasteText(String),
-    /// the pasted text names media files outside the vault and the setting is Ask: copy or link? (MEDIA-019)
-    AskOutsideFiles(String),
-    /// bring these pasted files into the open note's editor as the answer says (the answer to the question above)
-    PasteFiles(String, crate::media::intake::Choice),
 }
 
 #[derive(Default)]
@@ -986,7 +979,7 @@ pub struct ShaleApp {
     pub addons_field: crate::addons::setting::FolderField,
     /// the one-time move of the source folders into the addons folder (ADDON-020)
     pub addons_move: addons_move::MoveState,
-    /// Settings → Publishing: the publish of the vault as a site and its page (SITE-065).
+    /// Settings → Add-ons → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
     pub sink_marks: sink_marks::SinkMarks,
@@ -1676,7 +1669,7 @@ impl ShaleApp {
             Some(v @ ("chat" | "chat-rooms" | "chat-thread" | "chat-verify" | "chat-recovery" | "chat-incoming" | "chat-compose" | "chat-emoji" | "chat-edit" | "chat-delete" | "chat-reply" | "chat-thread-box" | "chat-confirm")) => {
                 self.show_chat_demo(v)
             }
-            // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
+            // Settings → Add-ons → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
             // the forge views with the made-up accounts: issues with a detail, the hostile issue, pull requests with CI, commits
             Some(v @ ("forge" | "forge-hostile" | "forge-pulls" | "forge-commits")) => self.show_forge_demo(v),
@@ -4180,7 +4173,7 @@ impl ShaleApp {
         if let Some(n) = tex.blocked_by().first() {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
-        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
         // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
         crate::one_state::Mark::now(&v.root)?;
         let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
@@ -4498,12 +4491,6 @@ impl ShaleApp {
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
                 Action::AskLiftHeadings(text) => self.open_paste_modal(Modal::LiftPaste { text }),
                 Action::ShiftHeadings(rel) => self.shift_headings(&rel),
-                Action::AskOutsideFiles(text) => self.open_paste_modal(Modal::OutsideFiles { text }),
-                Action::PasteFiles(text, how) => {
-                    if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
-                        tab.editor.pending_files = Some((text, how));
-                    }
-                }
                 Action::PasteText(text) => {
                     if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
                         tab.editor.pending_paste = Some(text);
@@ -4728,7 +4715,11 @@ impl ShaleApp {
     /// Open the Settings dialog at the setting `id` of the table (`settings::registry`): its tab, scrolled to the row, which pulses (BOOK-033).
     pub fn open_setting(&mut self, id: &str) {
         let Some(entry) = crate::settings::registry::entry(id) else { return };
-        self.open_settings(entry.tab);
+        match entry.tab {
+            // an add-on that is not there opens the Add-ons page and says so (EXT-235)
+            SettingsTab::Addon(key) if !crate::settings::addon_tabs::is_host(key.id()) => self.open_addon_page(key.id(), None),
+            tab => self.open_settings(tab),
+        }
         if let Some(Modal::Settings { find, .. }) = &mut self.modal {
             find.go_to(entry.id.to_string());
         }
@@ -4940,6 +4931,9 @@ impl eframe::App for ShaleApp {
         if replace_nul_in_input(&mut raw.events) {
             self.toast("A NUL character in the pasted text was replaced by \u{fffd}.");
         }
+        if let Some(message) = self.drag.paste.arrive(ctx, raw) {
+            self.toast(message);
+        }
         self.events_frame(ctx, raw);
     }
 
@@ -5025,7 +5019,7 @@ impl ShaleApp {
         self.file_safety_tick(ui.ctx());
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
-        self.outside_copy_tick();
+        self.file_copies_tick();
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
@@ -5107,7 +5101,7 @@ impl ShaleApp {
             self.script.note_texts(ui.ctx());
         }
         self.process_actions();
-        self.ask_wakes(ui.ctx());
+        self.frame_end(ui.ctx());
     }
 }
 
@@ -5222,7 +5216,6 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::CreateLinkedNote { name, cursor } => app_actions.push(Action::CreateLinkedNote { name, from: from.to_path_buf(), cursor }),
         EditorAction::AddBlockId { note, line, text, id } => app_actions.push(Action::AddBlockId { from: from.to_path_buf(), note, line, text, id }),
         EditorAction::AskLiftHeadings(text) => app_actions.push(Action::AskLiftHeadings(text)),
-        EditorAction::AskOutsideFiles(text) => app_actions.push(Action::AskOutsideFiles(text)),
         EditorAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
         EditorAction::OpenVaultSettings => app_actions.push(Action::OpenVaultSettings),
         EditorAction::Property(a) => handle_reader_action(app_actions, a, from),

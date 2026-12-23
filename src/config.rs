@@ -674,7 +674,7 @@ pub struct Config {
     pub social_replies: bool,
     /// Minutes between looks for new posts in the feeds open in tabs (0 = never, SOC-025).
     pub social_check_minutes: u32,
-    /// The language a new post starts with (ISO 639-1 such as "de"; "" = none): Settings → Feeds (SOC-065).
+    /// The language a new post starts with (ISO 639-1 such as "de"; "" = none): Settings → Add-ons → Feeds (SOC-065).
     pub social_post_language: String,
     /// How long each cache is kept (USE-020).
     #[serde(deserialize_with = "lenient")]

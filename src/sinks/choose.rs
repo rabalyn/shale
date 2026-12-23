@@ -362,7 +362,7 @@ fn choose_notes(inputs: &Inputs) -> Result<(PublishSettings, choice::Choice, Opt
     let (decl, sink) = (inputs.decl, inputs.sink);
     let rules = if decl.choose == SinkChoose::All {
         if !sink.all_confirmed {
-            return Err("this sink sends every note of the vault: say yes to that in Settings → Publishing first".into());
+            return Err("this sink sends every note of the vault: say yes to that in Settings → Add-ons → Publishing first".into());
         }
         whole_vault()
     } else {

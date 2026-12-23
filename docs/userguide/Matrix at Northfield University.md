@@ -7,7 +7,7 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 # Before you start
 
 - Use a Shale with the Matrix add-on installed and switched on (Settings → Add-ons; it is not installed by default). Without it
-  Settings → Matrix shows a note, "Matrix chat needs the add-on Matrix, which is not installed.", and a button that opens the
+  Settings → Add-ons → Matrix shows a note, "Matrix chat needs the add-on Matrix, which is not installed.", and a button that opens the
   add-on's page; it cannot sign in until the add-on is on. If you used Matrix in Shale before it became an add-on, your accounts
   move over by themselves and need no new sign-in.
 - Your account is `@<your user ID>:northfield.example`, the server `matrix.northfield.example`. You sign in with
@@ -19,7 +19,7 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Sign in
 
-1. Open **Settings → Matrix**, type `@<your user ID>:northfield.example` or `matrix.northfield.example` and press
+1. Open **Settings → Add-ons → Matrix**, type `@<your user ID>:northfield.example` or `matrix.northfield.example` and press
    **Sign in**.
 2. The browser opens `auth.matrix.northfield.example`, which hands you on to `login.northfield.example`. Log
    in there as you always do (with the second factor, if you use one).
@@ -31,7 +31,7 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Verify this device
 
-A new device cannot read what was written before it existed. Under the account in Settings → Matrix, and in
+A new device cannot read what was written before it existed. Under the account in Settings → Add-ons → Matrix, and in
 a banner above a room, Shale says **This device is not verified**. Choose one of the two ways:
 
 - **Use another device**: Shale sends the request to your other devices. In Element or Element X **accept**
@@ -80,7 +80,7 @@ are decrypted when they are saved and then lie in your vault as plain text.
    notes `Chat/<account>/<room>/YYYY-MM/<room> YYYY-MM-DD.md` fill with the messages, one note per day, in
    the order they were sent, each linked to the day before and after.
    Pictures and files of such a room are saved too, by themselves and in the background, into `z_media/`
-   and linked in their message: Settings → Matrix → **Also save attachments of automatically archived
+   and linked in their message: Settings → Add-ons → Matrix → **Also save attachments of automatically archived
    rooms** (on by default) with **Largest file saved by itself** (250 MB by default). A larger file, or one
    whose size the message does not give, is not fetched; the note says `Attachment not saved` and you can
    save it from the message by hand.
@@ -91,11 +91,11 @@ are decrypted when they are saved and then lie in your vault as plain text.
    in the picker for the messages that are loaded. To look through one room only, use **Search this room's
    history** in its **⋯** menu (Ctrl+F): it searches the loaded messages and the notes of that room.
 
-**Withdraw consent** in Settings → Matrix stops the automatic archive; the notes stay.
+**Withdraw consent** in Settings → Add-ons → Matrix stops the automatic archive; the notes stay.
 
 # Sign out
 
-**Settings → Matrix → Sign out** ends this device at the server and removes the account from this
+**Settings → Add-ons → Matrix → Sign out** ends this device at the server and removes the account from this
 computer. Element's list of sessions no longer shows the Shale session. (If the server cannot be reached,
 nothing is removed and **Forget locally** removes the account here only.) If messages of that account were not sent yet, Shale asks **Delete unsent messages?**
 first and says how many; they are deleted only after the sign-out worked.
@@ -115,4 +115,4 @@ Other homeservers work the same way: type `@you:example.org` or just `example.or
 - A server without a key backup or recovery key still works; its encrypted history from before this
   device cannot be read, and Shale says so per message.
 
-Related: [[Settings reference]] (what Settings → Matrix keeps), [[Mail]].
+Related: [[Settings reference]] (what Settings → Add-ons → Matrix keeps), [[Mail]].

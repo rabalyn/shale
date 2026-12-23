@@ -436,8 +436,8 @@ fn job_042_the_indicator_is_below_the_tab_bar_and_the_header_and_covers_no_tab_o
             assert!(!shown.intersects(*c), "the indicator {shown:?} covers {c:?} (split {split}, {size:?})");
         }
         // a click on the last tab, in the corner the indicator used to cover, still selects it
-        // the indicator hangs at the right edge of the pane's body, so that is where the bar ends
-        let bar_end = shown.max.x;
+        // the indicator hangs 12 points (its indent) inside the right edge of the pane's body, and that edge is where the bar ends
+        let bar_end = shown.max.x + 12.0;
         // (in a narrow window the tabs that do not fit are past the right edge of the bar, hidden, which is not the indicator's doing)
         let last = app
             .tabbar
@@ -445,7 +445,7 @@ fn job_042_the_indicator_is_below_the_tab_bar_and_the_header_and_covers_no_tab_o
             .iter()
             .rposition(|(tab, _)| tab.min.x + 8.0 < bar_end)
             .unwrap_or_else(|| panic!("a tab fits: indicator {shown:?}, pane {pane:?}, split {split}, {size:?}, tabs {:?}", app.tabbar.tab_rects.iter().map(|t| t.0).collect::<Vec<_>>()));
-        assert!(last > 1, "several tabs are in the visible part of the bar");
+        assert!(last > 1, "several tabs are in the visible part of the bar: indicator {shown:?}, pane {pane:?}, split {split}, {size:?}");
         app.tabbar.active = 0;
         h.frames(&mut app, 2);
         let tab = app.tabbar.tab_rects[last].0;

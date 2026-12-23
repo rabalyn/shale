@@ -163,7 +163,7 @@ pub fn failure_words(failure: &RawFailure) -> String {
         RawFailure::TooLarge => "The message is too large for the server.".into(),
         RawFailure::InsecureDevices(users) => format!("{} has a device that is not signed by them, and you verified them. Withdraw your verification of them, then try again.", names(users)),
         RawFailure::IdentityChanged(users) => format!("{} has changed their identity, and you had verified them. Withdraw your verification of them or pin their new identity, then try again.", names(users)),
-        RawFailure::OwnVerification => "This device cannot send until it is verified. Verify it in Settings → Matrix, then try again.".into(),
+        RawFailure::OwnVerification => "This device cannot send until it is verified. Verify it in Settings → Add-ons → Matrix, then try again.".into(),
         RawFailure::SessionEnded => "The server ended this sign-in. Sign in again.".into(),
         RawFailure::Other(text) => format!("Something else went wrong: {text}"),
     }

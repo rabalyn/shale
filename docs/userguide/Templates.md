@@ -193,7 +193,7 @@ line for its date, with a repeat sign. Type to filter over the events of a year 
 range, D, W and M switching the view, `/` searching titles, places and people, Enter picking and Esc going back (the week
 starts as the Calendar setting says). **No event** fills everything with nothing; in the file name of a new note the day
 is then today's date and the title the word "Meeting". Events you declined (with every address of yours that was invited,
-see Settings → Calendar → "Your other addresses") are left out of the box and shown struck through in the planner. The box
+see Settings → Add-ons → CalDAV → "Your other addresses") are left out of the box and shown struck through in the planner. The box
 reads only what Shale already has of your calendars and says "as of" with a time when that is old; **Refresh the calendars**
 loads them again, and the list in the box changes by itself when that is done. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
 the plain name for the others, each with the reply: `[[Anna Schmidt]] (accepted)`, `(declined)`, `(tentative)` or `(no answer)`.

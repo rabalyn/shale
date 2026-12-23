@@ -57,6 +57,8 @@ struct Keep {
     id: Id,
     session: AccountSession,
     out: Sender<Message>,
+    /// held while the session is on its way: the end of Shale waits for it
+    _open: session::OpenJob,
 }
 
 fn refused(what: &str, feature: &str) -> RpcError {
@@ -202,7 +204,7 @@ impl ServiceHandler for ChatServices {
             return Some(request);
         }
         match Self::checked(&request, accounts, features) {
-            Ok(session) => self.keep_later(Keep { id: request.id, session, out: out.clone() }),
+            Ok(session) => self.keep_later(Keep { id: request.id, session, out: out.clone(), _open: session::OpenJob::new() }),
             Err(e) => {
                 tracing::warn!("refused {ACCOUNT_SESSION}: {}", e.message);
                 let _ = out.send(Message::err(request.id, e));
@@ -329,6 +331,29 @@ mod tests {
         answer.send(()).unwrap();
         let Ok(Message::Response(response)) = answers.recv() else { panic!("an answer") };
         assert!(response.outcome.is_ok(), "{response:?}");
+        session::clear("matrix", account);
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_the_end_of_shale_waits_for_a_renewed_session_that_is_still_being_written() {
+        let (services, account) = (ChatServices::new("matrix"), "end-under-way");
+        let (accounts, features) = (HashSet::from([account.to_string()]), vec![shale_source_protocol::feature::SESSION_SECRET.to_string()]);
+        let session = |access: &str, device: Option<&str>| json!({"account": account, "device_id": device, "session": {"access_token": access, "store_key": "K"}});
+        services.handle(&request(ACCOUNT_SESSION, session("A1", Some("DEV"))), &accounts, &features).unwrap();
+        let gate = crate::secrets::FAULTS.gate(account);
+        let (out, _answers) = std::sync::mpsc::channel();
+        assert!(services.take_over(request(ACCOUNT_SESSION, session("A2", None)), &accounts, &features, &out).is_none());
+        let end = std::thread::spawn(move || {
+            session::last_try(std::time::Duration::from_secs(20));
+            crate::secrets::addon_secret("matrix", account, session::TOKENS).map(|t| t.expose().to_string())
+        });
+        // (the gate opens only once the end is seen waiting; an end that does not wait ends with the old tokens)
+        while !session::end_waits() && !end.is_finished() {
+            std::thread::yield_now();
+        }
+        let _ = gate.send(());
+        assert!(end.join().unwrap().is_some_and(|t| t.contains("A2")), "the renewal was in the keyring when the end was done");
         session::clear("matrix", account);
     }
 }

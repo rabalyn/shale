@@ -12,11 +12,11 @@ use super::hold::seconds_left;
 use super::links;
 use super::preview::{self, Preview};
 use super::private;
-use super::BoxRef;
 use super::{box_gate, device_hints, encryption_line, server_of, take_send_key, Availability};
+use super::{BoxRef, Draft};
 use crate::chat::item_ui;
 use crate::chat::state::ChatState;
-use crate::chat::{Encryption, IdentityAction};
+use crate::chat::{ChatRef, Encryption, IdentityAction};
 use crate::markdown::{byte_to_char, char_to_byte};
 use crate::tag_assist::Source;
 use crate::theme;
@@ -220,10 +220,10 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let composer = &mut st.composer;
     let draft = composer.drafts.entry(b.clone()).or_default();
     let barred = press(&mut draft.text, &draft.sel, &pressed);
+    let offer = take_paste(&ctx, id, chat, draft, b.thread.is_none(), focused, &mut st.messages);
     // the `:shortcode:` list takes Up, Down, Tab, Enter and Esc before anything else, so Enter does not send while it is open (CHAT-520)
     draft.completion.take_keys(ui, id.with("emoji-list"));
     // so does the `[[` list (CHAT-540), whose entries depend on what the box takes: files (CHAT-524), or notes only where no file is sent (CHAT-523)
-    let offer = if b.thread.is_none() && draft.reply.is_none() && draft.editing.is_none() { Offer::Files } else { Offer::Notes };
     let names = links::Names { vault, offer };
     draft.link_list.take_keys(ui, id.with("link-list"));
     // the key that sends is taken out of the events before the field sees them (CHAT-508); it sends only from the
@@ -323,6 +323,42 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         preview_box(ui, &draft.text, doubt.is_some(), b, rects);
     }
     ask
+}
+
+/// What the box takes: files (CHAT-524), or notes only where no file is sent (CHAT-523). Pasted files and pictures of the focused box are
+/// copied into the vault and linked in its text (MEDIA-033); after that the cursor stands behind the links.
+fn take_paste(ctx: &egui::Context, id: egui::Id, chat: &ChatRef, draft: &mut Draft, in_room: bool, focused: bool, messages: &mut Vec<String>) -> Offer {
+    let offer = if in_room && draft.reply.is_none() && draft.editing.is_none() { Offer::Files } else { Offer::Notes };
+    if focused {
+        paste(ctx, chat, matches!(offer, Offer::Files), messages);
+    }
+    if std::mem::take(&mut draft.select) {
+        select(ctx, id, &draft.text, draft.sel.clone());
+    }
+    offer
+}
+
+/// Take what a paste offers to the focused box of `chat`; `takes_files` is false for the boxes that send no file.
+fn paste(ctx: &egui::Context, chat: &ChatRef, takes_files: bool, messages: &mut Vec<String>) {
+    use crate::media::clipboard::{claim, submit, Claim};
+    use crate::media::paste_in::{Item, Request, To};
+    let Some(claim) = claim(ctx, crate::media::clipboard_image) else { return };
+    if !takes_files {
+        messages.push("No file can be sent from this box: paste it into the room's own box".into());
+        return;
+    }
+    let to = To::Chat { account: chat.account.clone(), room: chat.room.clone() };
+    match claim {
+        Claim::Files(files) => submit(ctx, Request { item: Item::Files(files), to }),
+        Claim::Pictures(pictures) => {
+            for picture in pictures {
+                match picture {
+                    Ok(img) => submit(ctx, Request { item: Item::Picture(img), to: to.clone() }),
+                    Err(e) => messages.push(format!("Could not paste the picture: {e}")),
+                }
+            }
+        }
+    }
 }
 
 /// Under the buttons, before the chips: why nothing is sent, or how many private parts stay (CHAT-570).

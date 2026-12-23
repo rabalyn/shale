@@ -560,10 +560,8 @@ login-field-edit = Edit
 calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
 calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.
 
-# the Matrix chat without its add-on (EXT-186, EXT-187)
-chat-addon-missing = Matrix chat needs the add-on { $name }, which is not installed.
+# a keyring that does not answer (CHAT-231)
 chat-keyring-silent = The system keyring did not answer. The sign-in is kept; Shale tries again.
-chat-addon-off = Matrix chat needs the add-on { $name }, which is switched off.
 
 # the calendar settings and the calendar pane (EXT-199, EXT-195, EXT-187)
 calendar-caldav-not-moved = This calendar is waiting for the CalDAV add-on: it moves there when Shale starts with the add-on installed and switched on.
