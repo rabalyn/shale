@@ -1,6 +1,6 @@
 # TU Darmstadt, report: the minimal tudapub setup without an accent colour, no margin column. The
 # writer maps the headings by nesting: # to \section, ## to \subsection (mapping "article").
-# The department logo (Settings → LaTeX) goes into the title box, under the TU logo (\addTitleBoxLogo*).
+# The department logo (Settings → Add-ons → LaTeX) goes into the title box, under the TU logo (\addTitleBoxLogo*).
 # The number column of the contents grows with the numbers (dynnumwidth), so "13.12" does not run into its title (TEX-095).
 name = "Report"
 description = "Reports without accent colour and margin column (class tudapub, type=intern)"

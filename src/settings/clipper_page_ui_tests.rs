@@ -69,7 +69,7 @@ fn fixture(tag: &str) -> Fixture {
 fn ext_237_the_page_is_listed_indented_below_add_ons_in_alphabetical_order_and_the_add_ons_page_does_not_list_it() {
     let mut w = W::new("listed", fixture("clipper-237-list"), SettingsTab::Addons);
     let pages = addon_tabs::list(&w.app.addons_app, &w.app.cfg.enabled_addons);
-    assert_eq!(pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Aardvark", "Web clipper", "zammad"], "by name, without regard to case");
+    assert_eq!(pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Aardvark", "Feeds", "Mail", "Paperless", "Publishing", "Sync", "Web clipper", "zammad"], "by name, without regard to case");
     let (addons, aard, clipper, zam, notifications) = (w.tab("Add-ons"), w.tab("Aardvark"), w.tab("Web clipper"), w.tab("zammad"), w.tab("Notifications"));
     assert!(addons.min.y < aard.min.y && aard.min.y < clipper.min.y && clipper.min.y < zam.min.y && zam.min.y < notifications.min.y, "{addons:?} {aard:?} {clipper:?} {zam:?}");
     assert!(clipper.min.x > addons.min.x, "indented like the pages of the add-ons: {clipper:?} {addons:?}");

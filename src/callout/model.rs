@@ -54,6 +54,11 @@ impl Kind {
     /// The 13 built-in types, in the order of the specification (the LaTeX export defines a box for each, TEX-068).
     pub const BUILTIN: [Kind; 13] = [Kind::Note, Kind::Abstract, Kind::Info, Kind::Todo, Kind::Tip, Kind::Success, Kind::Question, Kind::Warning, Kind::Failure, Kind::Danger, Kind::Bug, Kind::Example, Kind::Quote];
 
+    /// The name in the language of the interface.
+    pub fn ui_label(self) -> &'static str {
+        self.label(if crate::i18n::language_tag().starts_with("de") { Lang::De } else { Lang::En })
+    }
+
     /// The name of the type as a title, in the language of the note.
     pub const fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {

@@ -5,7 +5,7 @@ created: 2026-11-21T18:33:25+01:00
 ---
 **Turn on sync** is the short way to keep your notes safe: it asks what you need and sets it up. Back to [[Start here]]. What runs behind it is in [[Git sync]] and [[File history]].
 
-Open Settings → Sync and press **Turn on sync…** (a vault that already syncs with a server does not need it; its remote is shown on the page).
+Open Settings → Add-ons → Sync and press **Turn on sync…** (a vault that already syncs with a server does not need it; its remote is shown on the page).
 
 ![[wizard-choose.webp]]
 

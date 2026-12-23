@@ -3,7 +3,7 @@
 //! it. The real servers (OAuth 2.0 through the account service) are the `matrix_env` suite (`env_tests.rs`).
 
 use super::accounts::{self, Layout};
-use super::sessions::{Handover, Sessions};
+use super::sessions::{kept, Handover, Kept, Sessions};
 use super::tests::PretendServer;
 use super::*;
 use crate::fake::{redirect_of, Browse, Browser, FakeHomeserver, ACCESS, LOGIN_TOKEN};
@@ -24,7 +24,7 @@ impl Window {
     }
 
     pub(super) fn open_with(dir: &TestDir, browser: &Arc<Browser>, signin_timeout: Duration) -> Window {
-        Window::open_sharing(dir, browser, signin_timeout, Arc::new(Handover::new(Box::new(|_, _, _| {}))))
+        Window::open_sharing(dir, browser, signin_timeout, Arc::new(Handover::new(Box::new(|_, _, _| kept()))))
     }
 
     /// A window whose sessions are the given ones (a second run on the same folder holds what the first one had).
@@ -296,8 +296,8 @@ impl Sessions for NoKeyring {
     fn load(&self, _: &str) -> Result<super::sessions::Session, String> {
         Err("none".into())
     }
-    fn save(&self, _: &str, _: Option<&str>, _: &super::sessions::Session) -> Result<(), String> {
-        Err("none".into())
+    fn save(&self, _: &str, _: Option<&str>, _: &super::sessions::Session) -> Kept {
+        Box::pin(async { Err("none".into()) })
     }
     fn clear(&self, _: &str) {}
 }
@@ -311,8 +311,23 @@ fn chat_230_without_a_keyring_nothing_is_signed_in() {
     let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(hub.sign_in(None, "example.org", false));
-    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: AccountCommand::SignIn, message: signin::NO_KEYRING.to_string() });
+    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: AccountCommand::SignIn, account: None, message: signin::NO_KEYRING.to_string() });
     assert!(!dir.path().join("matrix").exists());
+}
+
+// spec: EXT-171, CHAT-230
+#[test]
+fn ext_171_a_sign_in_whose_session_the_host_cannot_keep_fails_and_leaves_no_device_no_record_and_no_store() {
+    let (dir, server, browser) = (TestDir::new("matrix-notkept"), FakeHomeserver::start(), Browser::new(Browse::Approve));
+    let refusing = Arc::new(Handover::new(Box::new(|_, _, _| Box::pin(async { Err("the keyring is locked".into()) }))));
+    let mut window = Window::open_sharing(&dir, &browser, WAIT, refusing.clone());
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
+    assert_eq!(window.failure(), "The sign-in could not be kept: the keyring is locked");
+    assert!(server.state.revoked.load(Ordering::SeqCst), "the device made on the server is ended");
+    drop(window);
+    assert!(root_of(&dir).accounts().unwrap().is_empty(), "no account is recorded");
+    let stores: Vec<_> = std::fs::read_dir(dir.path().join("matrix")).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect();
+    assert!(stores.is_empty(), "no store folder stays: {stores:?}");
 }
 
 // spec: CHAT-005
@@ -376,7 +391,7 @@ impl Sessions for Counting {
         self.inner.load(account)
     }
 
-    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Result<(), String> {
+    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Kept {
         self.inner.save(account, device_id, session)
     }
 
@@ -415,7 +430,7 @@ fn chat_156_the_restore_of_an_accounts_client_is_one_at_a_time_and_a_second_ask_
 #[test]
 fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error() {
     let dir = TestDir::new("matrix-chat-not-running");
-    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
+    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| kept()))));
     current_thread().block_on(hub.chat_command("nobody", crate::model::ChatCommand::Typing { room: "!r:x".into(), on: true }, crate::model::Tag::default()));
     assert_eq!(seen.try_recv().unwrap(), Event::Chat { account: "nobody".into(), update: Box::new(crate::model::ChatUpdate::Error("This account's chat is not running.".into())) });
 }
@@ -425,7 +440,7 @@ fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error()
 fn ext_414_a_question_about_ids_with_no_running_chat_is_answered_at_once_with_an_error_and_not_shown() {
     // to fail: send the generic error of `chat_command` for a `Stored` command, or push it into `Slot::Starting`
     let dir = TestDir::new("matrix-chat-stored-not-running");
-    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
+    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| kept()))));
     let ask = || crate::model::ChatCommand::Stored { request: 4, ask: vec![], forget: vec![] };
     let rt = current_thread();
     rt.block_on(hub.chat_command("nobody", ask(), crate::model::Tag::default()));
@@ -442,7 +457,7 @@ fn ext_414_a_question_about_ids_with_no_running_chat_is_answered_at_once_with_an
 fn ext_165_a_command_that_waits_for_the_start_keeps_the_number_it_came_with() {
     // to fail: push only the command into `Slot::Starting` in `Hub::chat_command`
     let dir = TestDir::new("matrix-chat-waiting");
-    let (hub, _seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
+    let (hub, _seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| kept()))));
     hub.chats.lock().unwrap().insert("acct".into(), crate::chat_rt::Slot::Starting(Vec::new()));
     let send = |room: &str| crate::model::ChatCommand::Send { room: room.into(), message: crate::model::Outgoing { body: "hi".into(), html: None } };
     let rt = current_thread();

@@ -33,7 +33,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     for kept in git::staged::take_for(&vault) {
         (ctx.say)(&kept.words());
     }
-    let report = report.map_err(Failure::failed)?;
+    let report = report.map_err(|e| Failure::failed(super::names::said(&e)))?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }

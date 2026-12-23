@@ -4,9 +4,11 @@
 
 use super::{off, Entry, Why};
 use crate::format::Cmd;
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr;
 use crate::keys::Action;
-use crate::thesis_bar::edit::{Block, Marker};
+use crate::layout::paint_named;
+use crate::note_entries::{self, lists, row, row::Columns, Item};
+use crate::thesis_bar::edit::Insertion;
 use eframe::egui::{self, Pos2, Ui};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,8 @@ pub enum What {
     Label,
     /// the template with this id
     Template(String),
+    /// the search list of notes, of people or of a link source at the place (an owner for `open_link_list`)
+    LinkList(String),
 }
 
 #[derive(Clone, Debug)]
@@ -288,43 +292,109 @@ fn reason(why: Why) -> String {
 }
 
 fn hint(env: &Env, action: Option<Action>) -> String {
-    action.and_then(|a| env.keys.iter().find(|(k, _)| *k == a)).map(|(_, h)| h.clone()).unwrap_or_default()
+    note_entries::key_of(&env.keys, action)
 }
 
 fn button(ui: &mut Ui, label: String, keys: String, why: Option<String>) -> bool {
-    stated(ui, label, keys, why, None)
+    stated(ui, egui::Button::new(label).shortcut_text(keys), why, None).clicked()
 }
 
-/// [`button`] of an entry whose outcome `preview` the note can show.
-fn stated(ui: &mut Ui, label: String, keys: String, why: Option<String>, preview: Option<Entry>) -> bool {
-    let button = egui::Button::new(label).shortcut_text(keys);
+/// A button of the menu that is off for the reason `why`, and whose outcome `preview` the note can show.
+fn stated(ui: &mut Ui, button: egui::Button, why: Option<String>, preview: Option<Entry>) -> egui::Response {
     let response = ui.add_enabled(why.is_none(), button);
     let response = match why {
         Some(why) => response.on_disabled_hover_text(why),
         None => response,
     };
     seen(ui, &response, preview);
-    response.clicked()
+    response
 }
 
-/// One entry that changes the text: off with its reason, with the key bound to its command now.
-fn entry(ui: &mut Ui, at: &Target, env: &Env, e: Entry, label: String, out: &mut Option<What>) {
-    let action = match e {
-        Entry::Cmd(cmd) => crate::format_bar::BUTTON_KEYS.iter().find(|(_, c)| *c == cmd).map(|(a, _)| *a),
-        _ => None,
-    };
-    let why = off(e, &at.text, at.sel.clone()).map(reason);
-    if stated(ui, label, hint(env, action), why, Some(e)) {
+/// An entry of the clicked place or of the thesis: its name and what is typed for it.
+fn entry(ui: &mut Ui, at: &Target, (e, name, typed): (Entry, String, &str), columns: Columns, out: &mut Option<What>) {
+    let button = egui::Button::new(row::atoms(ui, name, "", (typed, ""), columns, false));
+    if stated(ui, button, off(e, &at.text, at.sel.clone()).map(reason), Some(e)).clicked() {
         *out = Some(What::Entry(e));
     }
 }
 
-/// An entry that asks the app: off where nothing can be put, and in a table cell when `cell_off`.
-fn ask(ui: &mut Ui, at: &Target, env: &Env, (what, action, cell_off): (What, Option<Action>, bool), label: String, out: &mut Option<What>) {
+/// The row of an entry of the lists that does the command `cmd`: off with its reason, with its key.
+fn command(ui: &mut Ui, at: &Target, env: &Env, (item, cmd, columns): (&Item, Cmd, Columns), out: &mut Option<What>) {
+    let e = Entry::Cmd(cmd);
+    let button = row::button(ui, &env.keys, item, item.name.clone(), "", columns);
+    let response = stated(ui, button, off(e, &at.text, at.sel.clone()).map(reason), Some(e));
+    row::dress(ui, &response, &item.label(&env.keys), item.picture().as_ref(), &paint_named);
+    if response.clicked() {
+        *out = Some(What::Entry(e));
+    }
+}
+
+/// Why an entry that asks the app is off: where nothing can be put, and in a table cell when `cell_off`.
+fn closed(at: &Target, cell_off: bool) -> Option<String> {
     let (a, b) = (super::Place::of(&at.text, at.sel.start), super::Place::of(&at.text, at.sel.end));
-    let why = a.closed().or_else(|| b.closed()).or_else(|| (cell_off && (a.table || b.table)).then_some(Why::TableCell)).map(reason);
-    if button(ui, label, hint(env, action), why) {
+    a.closed().or_else(|| b.closed()).or_else(|| (cell_off && (a.table || b.table)).then_some(Why::TableCell)).map(reason)
+}
+
+/// The row of an entry that asks the app for `what`.
+fn ask(ui: &mut Ui, at: &Target, env: &Env, (what, item, cell_off, columns): (What, &Item, bool, Columns), out: &mut Option<What>) {
+    let button = row::button(ui, &env.keys, item, item.name.clone(), "", columns);
+    let response = stated(ui, button, closed(at, cell_off), None);
+    row::dress(ui, &response, &item.label(&env.keys), item.picture().as_ref(), &paint_named);
+    if response.clicked() {
         *out = Some(what);
+    }
+}
+
+/// The row of an entry of a list, whatever it does.
+fn pick(ui: &mut Ui, at: &Target, env: &Env, (item, columns): (&Item, Columns), out: &mut Option<What>) {
+    let table = super::Place::of(&at.text, at.sel.start).table || super::Place::of(&at.text, at.sel.end).table;
+    match &item.what {
+        note_entries::What::Cmd(c) => command(ui, at, env, (item, *c, columns), out),
+        // a cell of a grid has no place for a list to write at: the note link goes around the words, as its key does
+        note_entries::What::LinkNote if at.grid => command(ui, at, env, (item, Cmd::WikiLink, columns), out),
+        note_entries::What::LinkNote => ask(ui, at, env, (What::LinkList(crate::link_assist::NOTES.into()), item, false, columns), out),
+        note_entries::What::LinkPerson => ask(ui, at, env, (What::LinkList(crate::link_assist::PEOPLE.into()), item, table && at.grid, columns), out),
+        note_entries::What::Source(owner) => ask(ui, at, env, (What::LinkList(owner.clone()), item, at.grid, columns), out),
+        note_entries::What::Formula => ask(ui, at, env, (What::Formula, item, false, columns), out),
+        // the templates are a list of their own
+        note_entries::What::Template => {}
+    }
+}
+
+/// The row that opens a list, and the list.
+fn submenu(ui: &mut Ui, at: &Target, env: &Env, (sub, columns): (lists::Sub, Columns), out: &mut Option<What>) {
+    let item = sub.item();
+    let response = row::opener(ui, &env.keys, &item, columns, |ui| match sub {
+        lists::Sub::Headings => headings(ui, at, env, out),
+        lists::Sub::Lists => walk(ui, at, env, &lists::list_menu(), out),
+        lists::Sub::Callouts => walk(ui, at, env, &lists::callout_menu(), out),
+        lists::Sub::Highlight => walk(ui, at, env, &lists::colour_menu(false, presets(&env.highlight)), out),
+        lists::Sub::Font => walk(ui, at, env, &lists::colour_menu(true, presets(&env.font)), out),
+        lists::Sub::Templates => {
+            let why = super::Place::of(&at.text, at.sel.start);
+            let why = why.closed().or(why.table.then_some(Why::TableCell));
+            if let Some(why) = why {
+                ui.label(reason(why));
+            } else if let Some(id) = (env.templates)(ui) {
+                *out = Some(What::Template(id));
+            }
+        }
+    });
+    row::dress(ui, &response, &item.label(&env.keys), item.picture().as_ref(), &paint_named);
+}
+
+fn presets(all: &[[u8; 3]]) -> &[[u8; 3]] {
+    &all[..all.len().min(crate::format_bar::MAX_PRESETS)]
+}
+
+fn walk(ui: &mut Ui, at: &Target, env: &Env, lines: &[lists::Line], out: &mut Option<What>) {
+    lists::walk(ui, lines, |ui, line, columns| match line {
+        lists::Line::Entry(item) => pick(ui, at, env, (item, columns), out),
+        lists::Line::Sub(sub) => submenu(ui, at, env, (*sub, columns), out),
+        lists::Line::Rule => {}
+    });
+    if out.is_some() {
+        ui.close();
     }
 }
 
@@ -346,11 +416,29 @@ fn context_label(e: Entry) -> String {
     }
 }
 
+/// What is typed for an entry that fits the place (EDIT-324), for those that are Markdown and not a key of the editor.
+fn context_syntax(text: &str, at: usize, e: Entry) -> String {
+    let level = || super::heading_levels(text, at).0.unwrap_or(1);
+    match e {
+        Entry::HeadingSame => note_entries::of(Cmd::Heading(level())).syntax,
+        Entry::HeadingDeeper => note_entries::of(Cmd::Heading(level() + 1)).syntax,
+        Entry::QuoteLine => "> ".into(),
+        Entry::NestedCallout => "> > [!note]".into(),
+        Entry::MakeCarousel => "> [!carousel]".into(),
+        Entry::AnotherItem => "- ".into(),
+        Entry::Marker(m) => Insertion::Marker(m).typed(),
+        Entry::Block(b) => Insertion::Block(b).typed(),
+        _ => String::new(),
+    }
+}
+
 fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
     let mut out = None;
     let context = super::context(&at.text, at.sel.start);
-    for e in &context {
-        entry(ui, at, env, *e, context_label(*e), &mut out);
+    let typed: Vec<String> = context.iter().map(|e| context_syntax(&at.text, at.sel.start, *e)).collect();
+    let columns = Columns::new(ui, false, false, typed.iter().map(String::as_str));
+    for (e, typed) in context.iter().zip(&typed) {
+        entry(ui, at, (*e, context_label(*e), typed), columns, &mut out);
     }
     let code = super::Place::of(&at.text, at.sel.start).code;
     if code && button(ui, tr("menu-copy-code"), hint(env, Some(Action::NoteCopyCode)), None) {
@@ -373,6 +461,8 @@ fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
         }
     }
     ui.separator();
+    let response = ui.menu_button(tr("menu-link-to"), |ui| link_to(ui, at, env, &mut out)).response;
+    seen(ui, &response, None);
     let response = ui.menu_button(tr("menu-insert"), |ui| insert(ui, at, env, &mut out)).response;
     seen(ui, &response, None);
     let response = ui.menu_button(tr("menu-format"), |ui| format(ui, at, env, &mut out)).response;
@@ -383,36 +473,16 @@ fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
     out
 }
 
-/// Insert ▸: what the toolbar and the thesis bar insert, and the templates.
+/// Link to ▸ (EDIT-330): the list behind the toolbar's Link ▾.
+fn link_to(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
+    walk(ui, at, env, &lists::link_menu(), out);
+}
+
+/// Insert ▸: the lines a heading, a list or a quote makes, then the list behind the toolbar's Insert ▾ (EDIT-331), and the thesis bar's entries.
 fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
-    let cmds = |ui: &mut Ui, list: &[Cmd], out: &mut Option<What>| {
-        for c in list {
-            entry(ui, at, env, Entry::Cmd(*c), super::label(*c), out);
-        }
-    };
-    cmds(ui, &super::LINKS, out);
-    ui.separator();
-    ui.menu_button(tr("menu-heading"), |ui| headings(ui, at, out));
-    ui.menu_button(tr("menu-list"), |ui| cmds(ui, &super::LISTS, out));
-    cmds(ui, &super::BLOCKS[..1], out);
-    ui.menu_button(tr("menu-callout"), |ui| {
-        for kind in crate::callout::Kind::BUILTIN {
-            entry(ui, at, env, Entry::Cmd(Cmd::Callout(kind)), kind.label(crate::thesis::Lang::En).to_string(), out);
-        }
-    });
-    cmds(ui, &super::BLOCKS[1..], out);
-    ask(ui, at, env, (What::Formula, Some(Action::NoteFormula), false), tr("menu-formula"), out);
-    ui.separator();
-    cmds(ui, &super::BREAKS, out);
-    ui.menu_button(tr("menu-template"), |ui| {
-        let why = super::Place::of(&at.text, at.sel.start);
-        let why = why.closed().or(why.table.then_some(Why::TableCell));
-        if let Some(why) = why {
-            ui.label(reason(why));
-        } else if let Some(id) = (env.templates)(ui) {
-            *out = Some(What::Template(id));
-        }
-    });
+    let mut lines = lists::insert_first();
+    lines.extend(lists::insert_menu());
+    walk(ui, at, env, &lines, out);
     if env.thesis {
         ui.menu_button(tr("menu-thesis"), |ui| thesis(ui, at, env, out));
     }
@@ -422,26 +492,34 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
 }
 
 fn thesis(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
-    ask(ui, at, env, (What::Cite, Some(Action::NoteCite), true), tr("menu-citation"), out);
-    ask(ui, at, env, (What::Reference, Some(Action::NoteReference), true), tr("menu-reference"), out);
-    ask(ui, at, env, (What::Label, Some(Action::NoteLabel), true), tr("menu-label"), out);
-    ui.separator();
-    for m in Marker::ALL {
-        entry(ui, at, env, Entry::Marker(m), m.label().to_string(), out);
+    let asks = [(What::Cite, tr("menu-citation"), "[@", Action::NoteCite), (What::Reference, tr("menu-reference"), "[@", Action::NoteReference), (What::Label, tr("menu-label"), "{#", Action::NoteLabel)];
+    // one column for the whole list: the markers of the thesis are longer than what is typed for the three above them
+    let typed: Vec<String> = Insertion::menu().into_iter().flatten().map(Insertion::typed).chain(asks.iter().map(|a| a.2.to_string())).collect();
+    let columns = Columns::new(ui, false, false, typed.iter().map(String::as_str));
+    for (what, name, typed, action) in asks {
+        ask(ui, at, env, (what, &Item::with_key(name, typed, action), true, columns), out);
     }
-    for b in Block::ALL {
-        entry(ui, at, env, Entry::Block(b), b.label().to_string(), out);
+    ui.separator();
+    for row in Insertion::menu() {
+        match row {
+            Some(row @ Insertion::Marker(m)) => entry(ui, at, (Entry::Marker(m), row.label().to_string(), &row.typed()), columns, out),
+            Some(row @ Insertion::Block(b)) => entry(ui, at, (Entry::Block(b), row.label().to_string(), &row.typed()), columns, out),
+            None => {
+                ui.separator();
+            }
+        }
     }
 }
 
 /// Heading ▸ (EDIT-325): the level of the section is named and marked, its neighbours named, the others quieter.
-fn headings(ui: &mut Ui, at: &Target, out: &mut Option<What>) {
+fn headings(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
     let (own, section) = super::heading_levels(&at.text, at.sel.start);
-    for level in 0..=6u8 {
+    lists::walk(ui, &lists::heading_menu(), |ui, line, columns| {
+        let lists::Line::Entry(item) = line else { return };
+        let note_entries::What::Cmd(Cmd::Heading(level)) = item.what else { return };
         let e = Entry::Cmd(Cmd::Heading(level));
-        let name = if level == 0 { tr("menu-heading-normal") } else { tr_args("menu-heading-level", &[("level", &level.to_string())]) };
         let mark = heading_mark(level, section);
-        let mut text = egui::RichText::new(if own == Some(level) { format!("✓ {name}") } else { name });
+        let mut text = crate::format_bar::heading_name(&if own == Some(level) { format!("✓ {}", item.name) } else { item.name.clone() }, level);
         match mark {
             Some(Mark::Section) => text = text.strong(),
             Some(_) => {}
@@ -455,15 +533,12 @@ fn headings(ui: &mut Ui, at: &Target, out: &mut Option<What>) {
             None => String::new(),
         };
         let why = off(e, &at.text, at.sel.clone()).filter(|w| *w != Why::Nothing).map(reason);
-        let response = ui.add_enabled(why.is_none(), egui::Button::new(text).shortcut_text(note));
-        seen(ui, &response, Some(e));
+        let response = stated(ui, row::button(ui, &env.keys, item, text, &note, columns), why, Some(e));
+        row::dress(ui, &response, &item.label(&env.keys), None, &paint_named);
         if response.clicked() {
             *out = Some(What::Entry(e));
         }
-        if let Some(why) = why {
-            response.on_disabled_hover_text(why);
-        }
-    }
+    });
     if out.is_some() {
         ui.close();
     }
@@ -490,27 +565,5 @@ pub(super) fn heading_mark(level: u8, section: Option<u8>) -> Option<Mark> {
 
 /// Format ▸: the toolbar's inline commands, colours and alignment.
 fn format(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
-    let cmd = |ui: &mut Ui, c: Cmd, label: String, out: &mut Option<What>| entry(ui, at, env, Entry::Cmd(c), label, out);
-    for c in super::STYLES {
-        cmd(ui, c, super::label(c), out);
-    }
-    ui.separator();
-    for (title, none, presets, of) in [
-        (tr("menu-highlight-colour"), tr("menu-no-highlight"), &env.highlight, Cmd::HighlightColour as fn(Option<[u8; 3]>) -> Cmd),
-        (tr("menu-font-colour"), tr("menu-default-colour"), &env.font, Cmd::FontColour as fn(Option<[u8; 3]>) -> Cmd),
-    ] {
-        ui.menu_button(title, |ui| {
-            for c in presets.iter().take(crate::format_bar::MAX_PRESETS) {
-                cmd(ui, of(Some(*c)), crate::colour_tags::hex(*c), out);
-            }
-            cmd(ui, of(None), none.clone(), out);
-        });
-    }
-    ui.separator();
-    for c in super::ALIGNS {
-        cmd(ui, c, super::label(c), out);
-    }
-    if out.is_some() {
-        ui.close();
-    }
+    walk(ui, at, env, &lists::format_menu(), out);
 }

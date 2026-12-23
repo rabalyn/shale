@@ -20,7 +20,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   Days and hours are counted in UTC. Thinning makes the history smaller ([[Data usage and caches]]) and never
   touches your notes.
 - A vault's own git repository ([[Git sync]]) is **never** thinned or rewritten: its versions go to the server
-  as they are, and stay there. Settings → Sync says which of the two applies to the open vault.
+  as they are, and stay there. Settings → Add-ons → Sync says which of the two applies to the open vault.
 
 # Where it is kept
 
@@ -38,7 +38,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   fails, nothing is moved and Shale says why; the history on this computer stays as it was. From then on the
   history is the vault's own and is no longer thinned. The file `.shale/history-id` stays in the vault; it is
   only used again if the repository is moved out of the vault again.
-- A new history starts with a version of every note and drawing as they are. Settings → Sync shows where it is
+- A new history starts with a version of every note and drawing as they are. Settings → Add-ons → Sync shows where it is
   kept. [[Data usage and caches]] shows how big it is.
 
 # See the history of a note
@@ -58,7 +58,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   and how much changed: five small ticks, green for added and red for removed lines, with the counts beside them
   (`+12 −3`). Hold the pointer on a version for the exact time and "12 lines added, 3 removed". A file that is not text just says
   "changed".
-- Without history (switched off, or no git) the panel says why and has a button to Settings → Sync.
+- Without history (switched off, or no git) the panel says why and has a button to Settings → Add-ons → Sync.
 - The history holds notes, drawings and the text files you edit only; restoring an old version of a text file writes its bytes back as they were. Media files that a note links from outside the vault ([[Sounds and videos]]) are never part of it.
 
 ![[file-history.webm]]
@@ -87,13 +87,13 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
 
 # Restore a deleted note
 
-Settings → Sync → **Restore a deleted note…** (also at the bottom of the history panel) lists notes
+Settings → Add-ons → Sync → **Restore a deleted note…** (also at the bottom of the history panel) lists notes
 that were deleted or moved to the trash, newest first. **Restore** writes the last text back at its place, or as
 `Name (restored).md` when something is there already.
 
 # Settings
 
-Settings → Sync, **File history** ([[Settings reference]]): switch it off, or change how often versions are kept
+Settings → Add-ons → Sync, **File history** ([[Settings reference]]): switch it off, or change how often versions are kept
 (`history.enabled`, `history.coalesce_minutes`, `history.idle_seconds`, and `history.show_panel` for the column beside the note). Without git the history is off and the
 page says so ([[Git sync]] explains how Shale can install one). Thinning has no setting: the rules above are fixed.
 

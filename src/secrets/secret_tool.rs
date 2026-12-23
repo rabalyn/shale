@@ -97,6 +97,25 @@ impl Tool {
         }
     }
 
+    /// [`Tool::lookup`] that tells "no such entry" from "no answer" (#1599). `secret-tool lookup` ends with 1 for both and also for a locked entry whose
+    /// unlock was refused, so a failed lookup is followed by a `search` without unlock: only a search that **answers and lists nothing** says the entry
+    /// is not there.
+    pub fn find(&self, app: &str, server: &str, user: &str) -> Result<Option<Secret>, super::NoAnswer> {
+        let mut args = vec!["lookup"];
+        args.extend(attrs(app, server, user));
+        match self.run(&args, None) {
+            Some((true, p)) if !p.is_empty() => std::str::from_utf8(&p).map(|s| Some(Secret::new(s))).map_err(|_| super::NoAnswer),
+            Some(_) => {
+                args[0] = "search";
+                match self.run(&args, None) {
+                    Some((true, found)) if found.is_empty() => Ok(None),
+                    _ => Err(super::NoAnswer),
+                }
+            }
+            None => Err(super::NoAnswer),
+        }
+    }
+
     pub fn store(&self, app: &str, server: &str, user: &str, password: &str) -> bool {
         let label = format!(
             "{}: {user} on {server}",
@@ -181,5 +200,21 @@ mod tests {
     fn sec_100_a_missing_secret_tool_is_not_available() {
         let tool = Tool { program: "/nonexistent/secret-tool".into(), timeout: ANSWER_TIMEOUT };
         assert!(!tool.available());
+    }
+
+    // spec: CHAT-231
+    #[test]
+    fn chat_231_only_a_search_that_answers_with_nothing_says_that_an_entry_is_not_there() {
+        let dir = test_dir::TestDir::new("chat231-find");
+        // a `lookup` that fails (as for a missing entry and for a refused unlock), and a `search` that does what its file says
+        let find = |search: &str| {
+            let script = dir.path().join("secret-tool");
+            crate::test_exec::write_script(&script, &format!("#!/bin/sh\nif [ \"$1\" = lookup ]; then exit 1; fi\n{search}\n"));
+            Tool { program: script.into_os_string(), timeout: ANSWER_TIMEOUT }.find("shale-test", "server", "user").map(|s| s.map(|s| s.expose().to_string()))
+        };
+        assert_eq!(find("exit 0"), Ok(None), "the service answers and has nothing: not there");
+        assert_eq!(find("echo '[/item]'; exit 0"), Err(crate::secrets::NoAnswer), "the entry is there, locked");
+        assert_eq!(find("exit 1"), Err(crate::secrets::NoAnswer), "no service");
+        assert_eq!(Tool { program: "/nonexistent/secret-tool".into(), timeout: ANSWER_TIMEOUT }.find("shale-test", "server", "user").map(|s| s.is_some()), Err(crate::secrets::NoAnswer));
     }
 }

@@ -3,7 +3,9 @@
 
 use super::client::{id_of, Body, Client, Error};
 use super::seam::{BlobHandle, UploadMeta, Uploaded};
-use super::transfer::{temp_name, MAX_FILE_BYTES};
+use super::transfer::temp_name;
+#[cfg(test)]
+use super::transfer::MAX_FILE_BYTES;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,13 +78,12 @@ impl Drop for Temp {
 }
 
 impl Client {
-    /// Upload the file of `file` (a copy the host made): the duplicate check first (DMS-020), then a private copy of its
-    /// own is sent (DMS-019), then the task is polled until it ends (DMS-021). The POST is never retried (DMS-022).
-    pub(crate) fn upload_file(&self, file: &BlobHandle, meta: &UploadMeta, cancel: &AtomicBool) -> Result<Uploaded, Error> {
+    /// Upload `bytes`, the content of the file of `file` as the caller read it (once): the duplicate check first (DMS-020), then a
+    /// private copy is sent (DMS-019), then the task is polled until it ends (DMS-021). The POST is never retried (DMS-022).
+    pub(crate) fn upload_bytes(&self, file: &BlobHandle, bytes: Vec<u8>, meta: &UploadMeta, cancel: &AtomicBool) -> Result<Uploaded, Error> {
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Refused(NOTHING_SENT.into()));
         }
-        let bytes = crate::limits::read_capped(&file.path, MAX_FILE_BYTES).map_err(|e| Error::Refused(format!("the file cannot be read: {e}")))?;
         if !meta.allow_duplicate {
             if let Some((id, title)) = self.find_by_checksum(&crate::digest::sha256_hex(&bytes))? {
                 return Ok(Uploaded::Duplicate { id, title });
@@ -172,6 +173,15 @@ fn form_fields(meta: &UploadMeta) -> Vec<(String, String)> {
         f.push(("tags".into(), t.to_string()));
     }
     f
+}
+
+#[cfg(test)]
+impl Client {
+    /// Read the file of `file` and upload it ([`Client::upload_bytes`]).
+    pub(crate) fn upload_file(&self, file: &BlobHandle, meta: &UploadMeta, cancel: &AtomicBool) -> Result<Uploaded, Error> {
+        let bytes = crate::limits::read_capped(&file.path, MAX_FILE_BYTES).map_err(|e| Error::Refused(format!("the file cannot be read: {e}")))?;
+        self.upload_bytes(file, bytes, meta, cancel)
+    }
 }
 
 #[cfg(test)]

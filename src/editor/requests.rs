@@ -32,6 +32,9 @@ impl NoteEditor {
         if let Some((_, done)) = self.pending_relink.take().filter(|(for_rel, _)| for_rel == rel) {
             changed |= self.apply_relink(ui, text, undo.of(rel), &done);
         }
+        if let Some((_, insert)) = self.pending_insert.take().filter(|(for_rel, _)| for_rel == rel) {
+            changed |= self.apply_insert(ui, text, undo.of(rel), &insert);
+        }
         if let Some((before, give_back)) = self.grid.ended.take() {
             self.end_cell_edit(ui, text, undo.of(rel), before, give_back);
         }

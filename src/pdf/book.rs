@@ -265,7 +265,7 @@ pub fn property(text: &str, key: &str) -> Option<String> {
 fn logo_target(value: &str) -> String {
     let v = value.trim().trim_start_matches('!');
     let inner = v.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")).unwrap_or(v);
-    inner.split('|').next().unwrap_or(inner).trim().to_string()
+    markdown::wiki_split(inner).0.trim().to_string()
 }
 
 /// Whether the note's front matter says `key: true`.

@@ -1,0 +1,237 @@
+//! The list of a link source opened at a place in a text, without its prefix (EXT-444): what the palette and a menu call. It is the list of the typed prefix
+//! (the same rows, keys and drawing) with a search field of its own. The text is untouched until the pick, which is one change and one step of undo.
+
+use super::at_names::{wiki_link, Names, NOTES, PEOPLE};
+use super::LinkAssist;
+use crate::editor::{BoxOut, EditorAction};
+use crate::markdown;
+use eframe::egui::{self, text::CCursor, text::CCursorRange, Pos2, Rect, Ui};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// The bytes on each side of the place that must be as they were for a pick to be written (the whole note is not kept or compared).
+const AROUND: usize = 64;
+
+/// The list asked for, or open.
+pub(super) struct At {
+    owner: String,
+    /// none until the first frame has read where the caret is
+    place: Option<Place>,
+    query: String,
+    /// the rows of the list of notes or of people
+    names: Names,
+}
+
+/// The place a pick is written at, with what stood there when the list was opened.
+#[derive(Clone)]
+struct Place {
+    /// the note the text box showed
+    note: PathBuf,
+    /// the selection in bytes, empty for a caret
+    range: Range<usize>,
+    /// the char the list stands under
+    ch: usize,
+    around: Range<usize>,
+    was: String,
+}
+
+impl Place {
+    fn new(note: &Path, text: &str, range: Range<usize>) -> Place {
+        let mut from = range.start.saturating_sub(AROUND);
+        while !text.is_char_boundary(from) {
+            from -= 1;
+        }
+        let mut to = (range.end + AROUND).min(text.len());
+        while !text.is_char_boundary(to) {
+            to += 1;
+        }
+        Place { note: note.to_path_buf(), ch: markdown::byte_to_char(text, range.start), range, around: from..to, was: text[from..to].to_string() }
+    }
+
+    fn unchanged(&self, text: &str) -> bool {
+        text.get(self.around.clone()) == Some(self.was.as_str())
+    }
+}
+
+/// What was picked.
+enum Picked {
+    Link(String),
+    Document(crate::dms::completion::Row),
+    /// a note or a person by the text of its link; `new`: it has to be made
+    Name {
+        name: String,
+        person: bool,
+        new: bool,
+    },
+}
+
+impl LinkAssist {
+    /// Asks for the list of the link source `owner` at the caret or selection of the text box, opened in its next frame (EXT-444).
+    pub fn ask_at(&mut self, owner: &str) {
+        self.ac_active = false;
+        self.media.active = false;
+        self.ext.close();
+        self.dms.open = false;
+        self.dms.flip = false;
+        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new(), names: Names::default() });
+    }
+
+    /// A list at a place is asked for or open: its search field has the keyboard, which the text box does not take back.
+    pub fn place_open(&self) -> bool {
+        self.at.is_some()
+    }
+
+    /// [`LinkAssist::after`] for a text box that can have a list at a place: that list while there is one, else the typed lists.
+    pub fn after_or_at(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
+        let Some(at) = self.at.take() else { return self.after(ui, text, vault, output, typing, handled) };
+        let out = BoxOut::of(output, self.sel(), ui.clip_rect());
+        self.at_list(ui, (note, text), vault, &out, at)
+    }
+
+    /// One frame of the list at a place: draw it, write the link of a pick, or close it (Esc, a click outside).
+    fn at_list(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, out: &BoxOut, mut at: At) -> (bool, Option<EditorAction>) {
+        let fresh = at.place.is_none();
+        // (Esc was taken by the keys of the list, which closed it)
+        // (another note in the same box is not the place the list was opened at)
+        if !fresh && (!self.ext.open && !self.dms.open || at.place.as_ref().is_some_and(|p| p.note != note)) {
+            self.close_at(ui, true);
+            return (false, None);
+        }
+        let place = match at.place.clone() {
+            Some(place) => place,
+            None => {
+                let place = self.selected_place(ui, note, text);
+                at.query = text[place.range.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
+                at.place = Some(place.clone());
+                place
+            }
+        };
+        let (id, pos, before) = (self.id.with("at"), out.below(place.ch), at.query.clone());
+        let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
+            self.at_documents(ui, id, pos, &mut at.query)
+        } else if at.owner == NOTES || at.owner == PEOPLE {
+            self.at_name_rows(ui, id, pos, vault, &mut at)
+        } else {
+            let Some(drawn) = self.at_rows(ui, id, pos, &at.owner, &mut at.query) else {
+                self.close_at(ui, true);
+                return (false, None);
+            };
+            drawn
+        };
+        if at.query != before {
+            ui.ctx().request_repaint();
+        }
+        if let Some(picked) = picked {
+            let written = self.write_at(ui, text, &place, picked);
+            self.close_at(ui, true);
+            return written;
+        }
+        if !fresh && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))) {
+            self.close_at(ui, false);
+            return (false, None);
+        }
+        self.at = Some(at);
+        (false, None)
+    }
+
+    fn selected_place(&self, ui: &Ui, note: &Path, text: &str) -> Place {
+        let sel = self.sel();
+        let range = match sel.get(ui.ctx()) {
+            Some(r) => {
+                let (a, b) = (sel.byte_of(text, r.primary.index.0), sel.byte_of(text, r.secondary.index.0));
+                a.min(b)..a.max(b)
+            }
+            None => text.len()..text.len(),
+        };
+        Place::new(note, text, range)
+    }
+
+    /// The rows of a source of the registry for the search field; none when the source is gone.
+    fn at_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, owner: &str, query: &mut String) -> Option<(Option<Picked>, Rect)> {
+        let found = crate::link_prefix::found(owner, query)?;
+        self.ext.update(&found);
+        self.ext.open = true;
+        let keyed = self.ext_pick.take().and_then(|link| self.ext.listing.rows.iter().find(|r| r.link == link).map(|r| r.link.clone()));
+        let (clicked, rect) = self.ext.popup(ui, id, pos, Some(query));
+        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.listing.rows.get(i).map(|r| r.link.clone())));
+        Some((link.map(Picked::Link), rect))
+    }
+
+    /// The notes or the people for the search field.
+    fn at_name_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, vault: &crate::vault::Vault, at: &mut At) -> (Option<Picked>, Rect) {
+        let person = at.owner == PEOPLE;
+        self.fill_names(vault, person, &at.query, &mut at.names);
+        self.ext.open = true;
+        let keyed = self.ext_pick.take();
+        let (clicked, rect) = self.ext.popup(ui, id, pos, Some(&mut at.query));
+        let link = keyed.or_else(|| clicked.and_then(|i| self.ext.listing.rows.get(i).map(|r| r.link.clone())));
+        (link.map(|name| Picked::Name { new: !at.names.exists(&name), name, person }), rect)
+    }
+
+    /// The documents of the Paperless server for the search field.
+    fn at_documents(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, query: &mut String) -> (Option<Picked>, Rect) {
+        self.dms.poll(Some(query), Instant::now(), ui.ctx());
+        self.dms.open = true;
+        let keyed = self.dms_pick.take();
+        let (clicked, rect) = self.dms.popup(ui, id, pos, Some(query));
+        (keyed.or(clicked).and_then(|i| self.dms.rows.get(i).cloned()).map(Picked::Document), rect)
+    }
+
+    /// Writes the link of a pick in place of the selection, as one step of undo; nothing when the text at the place is not what it was.
+    fn write_at(&mut self, ui: &Ui, text: &mut String, place: &Place, picked: Picked) -> (bool, Option<EditorAction>) {
+        if !place.unchanged(text) {
+            return (false, Some(EditorAction::Say(crate::i18n::tr("link-at-changed"))));
+        }
+        let selected = Some(&text[place.range.clone()]).filter(|s| !s.trim().is_empty()).map(str::to_string);
+        let (link, action) = match picked {
+            Picked::Link(link) => (selected.map_or_else(|| link.clone(), |s| crate::link_prefix::with_label(&link, &s)), None),
+            Picked::Name { name, person, new } => {
+                let make = match (new, person) {
+                    (false, _) => None,
+                    (true, true) => Some(EditorAction::CreatePerson(name.clone())),
+                    (true, false) => Some(EditorAction::CreateLinkedNote { name: name.clone(), cursor: 0 }),
+                };
+                let line = text[..place.range.start].matches('\n').count();
+                let table = crate::table::find_tables(text).iter().any(|b| b.lines.contains(&line));
+                (wiki_link(&name, selected.as_deref(), table), make)
+            }
+            Picked::Document(row) => {
+                // without a selection the same text as a pick in a typed list; with one, the link the app looks for when the file of a download has arrived (DMS-040)
+                let (link, title) = match selected {
+                    Some(s) => {
+                        let title = crate::link_prefix::label_text(&s);
+                        (crate::dms::pick::link(self.dms.base(), row.id, &title), title)
+                    }
+                    None => (crate::dms::completion::pick_text(&row, self.dms.base()), row.title.clone()),
+                };
+                (link, Some(EditorAction::PaperlessPick { id: row.id, title, flip: std::mem::take(&mut self.dms.flip) }))
+            }
+        };
+        let before = text.clone();
+        let link = markdown::fit_to_row(text, place.range.start, &link).into_owned();
+        text.replace_range(place.range.clone(), &link);
+        let end = markdown::byte_to_char(text, place.range.start + link.len());
+        // what has to be made is made after the link is written, as with a pick in the typed list
+        let action = action.map(|a| match a {
+            EditorAction::CreateLinkedNote { name, .. } => EditorAction::CreateLinkedNote { name, cursor: end },
+            other => other,
+        });
+        let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, place.range.start + link.len())));
+        self.sel().record_edit(ui.ctx(), &before, text, cursor);
+        (true, action)
+    }
+
+    /// Ends the list at a place; `focus`: the text box gets the keyboard back (not after a click elsewhere).
+    fn close_at(&mut self, ui: &Ui, focus: bool) {
+        self.at = None;
+        self.ext.close();
+        self.dms.open = false;
+        self.dms.flip = false;
+        self.dms.poll(None, Instant::now(), ui.ctx());
+        if focus {
+            ui.ctx().memory_mut(|m| m.request_focus(self.id));
+        }
+        ui.ctx().request_repaint();
+    }
+}

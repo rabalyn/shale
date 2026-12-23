@@ -35,7 +35,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
-| Callout | A highlighted box made of a quote that starts with `[!type]` (the Callout button of the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
+| Callout | A highlighted box made of a quote that starts with `[!type]` (**Insert** → **Callout** in the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
 | Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
@@ -125,6 +125,7 @@ the settings themselves in [[Settings reference]].
 | Languages | The language of the window: System, English, Deutsch or a language file you added ([[Translating Shale]]) | none | none |
 | Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); the actions `global.focus_sidebar` and `global.focus_editor` have no default key, use the panes by number | none | Everywhere |
 | Links | Link to a note and web link buttons ([[Notes and links]]) | `Alt+L` `Alt+W` | Note view |
+| Link or download | Switch link and download for this pick, in the list of Paperless documents and in the file picker ([[Paperless]], [[Notes and links]]); `note.link_download` | `Alt+Shift+L` | Note view |
 | Link preview | Preview the link under the cursor, in vim normal mode ([[Editor]]) | `Shift+K` | Vim-style editing, normal mode |
 | Lists | Bullet list, numbered list and task buttons ([[Editor]]) | `Alt+U` `Alt+O` `Alt+T` | Note view |
 | List windows | The pickers, the quick switcher and the font list: next, previous, open, close, and the sources of the search of everything | `↓` `Ctrl+J` `↑` `Ctrl+K` `Enter` `Esc` `Shift+Tab` `Tab` `Ctrl+Shift+G` | List windows (pickers, quick switcher) |

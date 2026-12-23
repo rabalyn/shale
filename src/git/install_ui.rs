@@ -1,4 +1,4 @@
-//! Settings → Sync, the git part (SYNC-023…SYNC-029): which git there is and which one is used, the
+//! Settings → Add-ons → Sync, the git part (SYNC-023…SYNC-029): which git there is and which one is used, the
 //! choice, the managed git (install, update, remove) and the opt-in check for a new version. The
 //! state is one small struct of the sync state; every slow thing (looking, the install, the check)
 //! is a background job (JOB-001).
@@ -319,7 +319,7 @@ impl ManagedState {
                                 self.begin_update(ctx);
                                 message = Some(format!("Updating the git that Shale installed ({v})"));
                             }
-                            (Some(v), _) => message = Some(format!("A newer git is available ({v}): Settings → Sync")),
+                            (Some(v), _) => message = Some(format!("A newer git is available ({v}): Settings → Add-ons → Sync")),
                             (None, _) if forced => self.notice = Some(Notice::new("The git that Shale installed is up to date.", true)),
                             (None, _) => {}
                         }

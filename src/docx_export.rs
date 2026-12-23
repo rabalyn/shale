@@ -95,7 +95,8 @@ fn embeds(line: &str, resolve: &dyn Fn(&str) -> Option<String>, formula: &dyn Fn
             continue;
         }
         if let Some(inner) = rest.strip_prefix("![[").and_then(|r| r.split_once("]]").map(|(inner, _)| inner)) {
-            let at = inner.find(['#', '|', '\\']).unwrap_or(inner.len());
+            let head = crate::markdown::wiki_split(inner).0;
+            let at = head.find('#').unwrap_or(head.len());
             let end = i + 3 + inner.len() + 2;
             if let Some(tex) = formula(inner[..at].trim()) {
                 let tex = crate::math::one_line(&tex);
@@ -141,7 +142,8 @@ fn people_in(line: &str, colour: &dyn Fn(&str) -> Option<String>) -> String {
         }
         if rest.starts_with("[[") && !line[..i].ends_with('!') {
             if let Some((inner, _)) = rest[2..].split_once("]]") {
-                let at = inner.find(['#', '|', '\\']).unwrap_or(inner.len());
+                let head = crate::markdown::wiki_split(inner).0;
+                let at = head.find('#').unwrap_or(head.len());
                 let end = i + 2 + inner.len() + 2;
                 if let Some(hex) = colour(inner[..at].trim()) {
                     out.push_str(&format!("<span style=\"color:{hex}\">{}</span>", &line[i..end]));
@@ -305,7 +307,7 @@ pub fn media_args(outside: &[String]) -> Vec<OsString> {
 pub fn original_of(vault: &Vault, rel: &Path, text: &str) -> Option<PathBuf> {
     let (_, values) = crate::markdown::front_matter_values(text).into_iter().find(|(k, _)| k == "source")?;
     let link = values.first()?.trim().strip_prefix("[[")?.split_once("]]")?.0;
-    let target = link.split(['|', '#']).next()?;
+    let target = crate::markdown::wiki_split(link).0.split('#').next()?;
     let found = vault.resolve(target, Some(rel))?;
     let word = found.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"));
     (word && vault.abs(&found).is_file()).then_some(found)

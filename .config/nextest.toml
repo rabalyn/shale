@@ -9,3 +9,29 @@ slow-timeout = { period = "30s" }
 
 [profile.land.junit]
 path = "junit.xml"
+
+# `github`: the profile of the test run on GitHub's macOS and Windows runners (BUILD-081, BUILD-082, .github/workflows/tests.yml).
+# Every failure of the run is reported (no stop at the first). A test that runs 30 minutes (6 periods of 5) is ended
+# and reported as failed (TIMEOUT). The limit is generous on purpose: tests must hold under load, and the longest healthy
+# test measured on a Windows runner (run 50983369548, the whole suite in one process) took 11.5 minutes
+# (`gitsync::random_sync_tests`, then 3.5 minutes for the next one), so 30 minutes is 2.6 times the longest.
+# The `archive.include` entries take along what the host reads beside a helper (the manifest, the template sets of
+# the LaTeX add-on, EXT-106, EXT-272): the build scripts of the add-ons write them into the target folder, where
+# `cargo nextest archive` would not pick them up. An add-on that gets a `manifest.toml` needs its line here
+# (`tests/workflow_rules.rs` checks).
+[profile.github]
+fail-fast = false
+failure-output = "immediate-final"
+final-status-level = "fail"
+slow-timeout = { period = "300s", terminate-after = 6 }
+archive.include = [
+  { path = "release/shale-source-caldav.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-dokuwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-forge.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-latex.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-latex.sets", relative-to = "target", on-missing = "error", depth = 16 },
+  { path = "release/shale-source-matrix.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-typst.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-xwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-zammad.toml", relative-to = "target", on-missing = "error" },
+]

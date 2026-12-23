@@ -147,6 +147,9 @@ shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
 # the forge add-on, run in process with its pretend GitHub behind the window's own host by `addon_forge` (#1467); the add-on never depends on `shale`
 shale-addon-forge = { path = "crates/shale-addon-forge", features = ["fake"] }
+# the Matrix add-on, run in process behind the window's own host against the crate's pretend homeserver (`src/extension/chat/session_real_tests.rs`, EXT-171,
+# #1599): what the two real sides send each other is tested, not two fakes; the add-on never depends on `shale`, and `shale` links it on Windows only
+shale-addon-matrix = { path = "crates/shale-addon-matrix", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs
@@ -265,9 +268,15 @@ wayland-server = "0.31"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+# the PNG picture of the pasteboard (MEDIA-033): arboard reads only the TIFF one; the versions arboard already pulls in
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 # the Keychain (secrets/keychain.rs); the versions the TLS stack already pulls in
 security-framework = "3.7"
 security-framework-sys = "2.17"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# the real-pasteboard test of MEDIA-033 puts a PNG there; objc2-app-kit's own foundation
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 # PDF rendering (hayro) needs crates that are not in the offline build cache;
 # their sources are kept in vendor/ (licences: MIT / Apache-2.0 / BSD-3-Clause). Most are the crates.io

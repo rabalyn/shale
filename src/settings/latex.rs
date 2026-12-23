@@ -1,4 +1,4 @@
-//! The LaTeX tab: which TeX exports to PDF, the managed TeX Live (TEX-001 to TEX-003) and the
+//! The LaTeX add-on's page: which TeX exports to PDF, the managed TeX Live (TEX-001 to TEX-003) and the
 //! template sets of the vault (TEX-024).
 
 use crate::app::ShaleApp;

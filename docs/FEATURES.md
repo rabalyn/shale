@@ -105,7 +105,8 @@ section of Settings → Keybindings that holds them.
   on the same dark code background (PDF-007). A long block (20 lines or more) is plain for a moment and then coloured,
   highlighted on a background thread so typing and scrolling do not stall; exports are coloured at once.
 - Line numbers are shown left of the text (Settings → Editor, on by default); a wrapped
-  line keeps one number.
+  line keeps one number. The first line after the properties (the front matter) is 1; `:N`, `NG` and the
+  line numbers of search results count the same way.
 - **Folding.** Headings (up to the next heading of the same or a higher level), quotes, list items and whole lists can be
   folded away: a folded block shows its first line and a muted `… n lines` badge; the rest is hidden (no line
   numbers for it), with the Markdown preview on and off. Hover a line that starts a block and click the ▾ marker left of
@@ -152,14 +153,21 @@ section of Settings → Keybindings that holds them.
 - The **text cursor** (Settings → Editor → Cursor) is one of four shapes: a bar before the character (default), a bar after it,
   a block or an underline; with Vim-style editing the cursor of normal mode has its own choice (default: block).
   "Blinking cursor" (on by default) makes it steady when off; when on, it stands still (shown) after 10 seconds without a key or a click and blinks again with the next input. The Vim tab (listed under Editor) holds the Vim settings: the switch, the cursor of normal mode, "Esc from insert mode" (the cursor stays after the typing by default, or steps back like Vim) and the link preview size. Exactly one cursor is drawn in every mode.
-- A **formatting toolbar** above the text (Settings → Editor, on by default, button size 80–200 %) has a button for
-  everything Shale draws: bold, italic, strikethrough, highlight, inline code, headings (a menu from
-  Normal text to H6), bullet and numbered lists, tasks, quotes, code blocks, rules, page breaks, alignment (left, centre, right), tables, `[[note]]`
-  and `[text](url)` links, embeds (it opens the `[!` file picker) and "Clear formatting". With a
+- A **formatting toolbar** above the text (Settings → Editor, on by default, button size 80–200 %), one row that never
+  wraps: bold, italic, strikethrough, highlight colour, font colour, headings (a menu from Normal text to H6), bullet
+  and numbered lists, tasks, quotes, **Link**, **Insert** and **⋯**. **Link** offers a note, a person, a web address
+  and every link source in use in the vault, each opening a search box at the cursor. **Insert** offers file or
+  picture, image carousel, table, callout, code block, formula, rule, page break and template. Highlight, inline code,
+  alignment and "Clear formatting" are in **⋯**, where buttons of a narrow pane go too; **Choose buttons** there keeps
+  only the ones you use. Menus and tooltips show what you can type for each entry and the key bound now. With a
   selection a button wraps it (or takes the markers off again); with none it puts the markers in and the
   cursor between them, and the same key again just before the closing marker steps out behind it (an empty
   pair is taken off); a line button works on every line the selection touches. Each click is one undo
   step and the keyboard stays in the note, also with the Markdown preview and with vim-style editing.
+
+  ![The Link menu of the toolbar with what to type and the key of each entry](userguide/z_media/screenshots/editor-link-menu.webp)
+
+  ![The toolbar of a narrow pane with the ⋯ menu open](userguide/z_media/screenshots/editor-toolbar-narrow.webp)
 - **The thesis bar** (EDIT-130 to EDIT-132, EDIT-150, CFG-078, #656, #715): a second row of buttons under the formatting
   toolbar for the syntax of a thesis, off by default (no button of the toolbar moves). It shows with the setting
   **Show thesis toolbar** (Settings → Editor, `thesis_toolbar`), for a note with `bibliography:`, `thesis-part:`,
@@ -273,9 +281,9 @@ section of Settings → Keybindings that holds them.
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
   carousel, callout, embed a file; never for the `!` at the end of a sentence (EDIT-170). The toolbar
-  has an image carousel button (`note.carousel`, Alt+Shift+M, none on macOS) and a callout button with a menu of the 13 types (`note.callout`, no default key; EDIT-200).
+  has an image carousel button (`note.carousel`, Alt+Shift+M, none on macOS) and a callout menu of the 13 types (`note.callout`, no default key; EDIT-200), both in its Insert menu.
 
-- A **right click** on the text of a note opens Cut, Copy, Paste, Select all, **Insert ▸** and **Format ▸** (the
+- A **right click** on the text of a note opens Cut, Copy, Paste, Select all, **Link to ▸**, **Insert ▸** and **Format ▸** (the
   toolbar's and the thesis bar's commands and the templates), done at the clicked place in one undo step, with
   entries that fit the place on top (table rows and columns, list items, quote lines, carousel pictures, headings,
   captions, Copy code); what would break the place is off with its reason. An entry under the pointer or reached with
@@ -283,11 +291,15 @@ section of Settings → Keybindings that holds them.
 
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
+  Its lists and the toolbar's are the same, with the same keys and icons (EDIT-332, #1598).
+
+  ![The callout list of the right-click menu, each type with its icon](userguide/z_media/screenshots/editor-menu-callouts.webp)
+
   ![The heading list of the right-click menu](userguide/z_media/screenshots/editor-menu-headings.webp)
 
   ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)
 
-  ![The Callout button of the toolbar with its menu of the 13 types](userguide/z_media/screenshots/editor-callout-menu.webp)
+  ![The Insert menu of the toolbar with its list of the 13 callout types](userguide/z_media/screenshots/editor-callout-menu.webp)
 - **The media folder is a vault setting** (VAULT-053, VAULT-054, CFG-091, #924): where Shale saves the files it makes for a note
   (a pasted picture, a picked, dropped or imported file, mail attachments, formula pictures, the files of saved chats, the
   pictures of clips) and whether it has year and month folders. Settings → Vault → Media folder has the folder (a path inside
@@ -299,11 +311,13 @@ section of Settings → Keybindings that holds them.
   like a shell; ↑/↓ or Ctrl+J/Ctrl+K choose, Enter or a click picks. A file from outside the vault is
   copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
-  shows what a pick does and **Alt+Shift+L** changes it for this pick (MEDIA-019).
-- Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as
-  `Pasted image.png` with a link at the cursor; paste files copied in a file manager (pictures, PDFs,
-  audio, video) and they are copied there and linked, one link per line, or linked where they are,
-  or a small question asks which (the same setting). Other text pastes as usual.
+  shows what a pick does and **Alt+Shift+L** (definable, KEY-002) changes it for this pick (MEDIA-019).
+- **Pasting files and pictures** (MEDIA-033): Ctrl+V (Cmd+V), the menu's Paste or `p` in vim mode copy the files
+  or the picture on the clipboard into the media folder and put the link at the cursor, one link per line, without
+  asking (a picture as `Pasted image.png`; with **Link where they are** pictures, PDFs, audio and video are linked
+  instead). The same paste attaches to a mail, links in a chat box and adds pictures to a social post. Folders,
+  links and network paths are refused with a message, and a big copy runs in the background. Other text pastes as
+  usual.
 
 - **Sound players.** `![[song.mp3]]` shows a small player instead of a link, in the editor, the
   markdown preview and the reading view (mp3, ogg, oga, flac, m4a, aac and wav play, also the A-law and µ-law WAV files of phone systems
@@ -340,11 +354,12 @@ section of Settings → Keybindings that holds them.
   opens the file with your system's program and never makes a note; such links are not red, not in the
   graph and not offered by "Fix link". Only these four kinds of file are opened this way, and nothing
   outside the vault is ever written. Outside files are not synced or kept in the file history
-  (MEDIA-023): Settings → Sync says how many files the vault links from outside, and the caption of such
+  (MEDIA-023): Settings → Add-ons → Sync says how many files the vault links from outside, and the caption of such
   a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
-  **Settings → Publishing → Include files from outside the vault** is ticked (off by default).
-  **Settings → Import → Files from outside the vault** says what a pick with `[!`, a paste or an import
-  does with a picture, PDF, sound or video that is not in the vault: **Ask** (the start value), **Copy
+  **Settings → Add-ons → Publishing → Include files from outside the vault** is ticked (off by default).
+  **Settings → Import → Files from outside the vault** says what a pick with `[!` or an import
+  does with a picture, PDF, sound or video that is not in the vault (a paste never asks and copies, except with
+  Link where they are, MEDIA-033): **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name
   and a folder each) are set on the same page. A linked file under a library folder is written
   `![[@Videos/2024/a.mp4]]`, any other `![](<file:///…>)` (MEDIA-020). Nothing is linked because it lies
@@ -469,7 +484,7 @@ section of Settings → Keybindings that holds them.
   between the chapters jump to their chapter or heading (`\hyperlink`); embeds of the same name in different folders stay
   apart. LaTeX makes the numbers, the contents and the bookmarks (BOOK-013 to BOOK-017).
 
-- **Settings → LaTeX** finds the TeX for the LaTeX export of notes (LuaLaTeX and biber, the one on the
+- **Settings → Add-ons → LaTeX** finds the TeX for the LaTeX export of notes (LuaLaTeX and biber, the one on the
   computer when its kernel is from 2022-06-01 or newer, else a TeX Live that Shale installs itself):
   the page says which TeX is used or why none can be, tests it with a small document, and installs,
   updates and removes the managed TeX Live. It shows the sizes (about 100 MB to download, 330 MB on
@@ -477,10 +492,10 @@ section of Settings → Keybindings that holds them.
   the export will use runs LuaLaTeX and biber in a temporary folder with a timeout and turns the log
   into readable errors (TEX-001 to TEX-004); a document with citations or references is compiled in passes (LuaLaTeX, biber, LuaLaTeX again, at most 4 LuaLaTeX runs), a missing citation key is a warning, and a TeX without biber gives the PDF without a bibliography and says so (TEX-043). After an install or update the font list of TeX is built once, a font that cannot be loaded is repaired by installing the font packages again from another mirror, and the result names the mirror (#362).
 
-  ![The LaTeX tab of Settings with the question before the install](userguide/z_media/screenshots/settings-latex.webp)
+  ![The LaTeX page of Settings with the question before the install](userguide/z_media/screenshots/settings-latex.webp)
 
 - **Fonts of the LaTeX export** (#658): `print-font`, `print-font-sans` and `print-font-mono` of a note (and `font`, `font_sans`, `font_mono` in a set's `settings.toml`, and the vault's `print_font*` settings) override the template's text, sans and code fonts with fontspec. A value is a family name (a font of the vault's `fonts/` folder, an installed font, or a TeX Live font) or a vault path to a font file, which is copied into the compile with its bold and italic faces. A font that may not be embedded (its OS/2 `fsType`) is not used; a font TeX cannot find is a warning and the template's font stays (one more compile run). A book has one font, the top folder note's; the emoji font is not touched.
-- **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
+- **Template sets** (Settings → Add-ons → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
   The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data that comes with the LaTeX add-on (its package carries the sets and Shale reads them only while the add-on is installed and switched on, EXT-272; without it the list is empty) (the
@@ -508,11 +523,11 @@ section of Settings → Keybindings that holds them.
   as high, where the class has room for it (not on exercise sheets and announcements), and the export
   dialog has a **Department logo** box for it (TEX-035).
 
-  ![Template sets in Settings → LaTeX](userguide/z_media/screenshots/settings-latex-sets.webp)
+  ![Template sets in Settings → Add-ons → LaTeX](userguide/z_media/screenshots/settings-latex-sets.webp)
 
   ![The export dialog with the Thesis (KOMA-Script) set and its title page fields](userguide/z_media/screenshots/export-dialog-thesis-set.webp)
 
-- **Guided setup of the LaTeX export** (Settings → LaTeX → **Set up LaTeX export…**, and by itself the first
+- **Guided setup of the LaTeX export** (Settings → Add-ons → LaTeX → **Set up LaTeX export…**, and by itself the first
   time you choose **LaTeX template** in the export dialog of a vault where something is missing; the dialog's
   hints for a missing TeX, template set or logo have a **Set up…** button too) is for people who are not firm in
   TeX but want to use their university's templates. Five steps with a step indicator, Back, Next and Cancel,
@@ -524,7 +539,7 @@ section of Settings → Keybindings that holds them.
   optional second field takes your department's logo),
   **Your details** (the accent colour as swatches `0a` to `11d`, the language, your department and name, kept in
   the set's `settings.toml`) and a **Test page** that is made with your choices and opened, or, if it fails,
-  explained in words with **Save the .tex**. While the setup or Settings → LaTeX is open, files dropped on the
+  explained in words with **Save the .tex**. While the setup or Settings → Add-ons → LaTeX is open, files dropped on the
   window belong to it (a logo, a `.zip`, a `.tar.gz` or a folder of templates) and are not imported into the
   vault as notes (TEX-017, TEX-028).
 
@@ -1008,7 +1023,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Folder rules** (TPL-040 to TPL-044, TPL-046, #1152): **Settings → Templates** gives a folder a template; a note made in it with Ctrl+N or
   New note starts from it after the template's questions (Esc makes nothing), the nearest folder's rule wins and covers the folders inside, a
   template you chose or a capture keeps its own, and an import, sync or add-on never gets one. A rule whose template is gone does nothing
-- **An add-on may bring note templates** (`[[templates]]` in its manifest, #1148, EXT-127, EXT-153, TPL-065): they appear as a group of **New note from template** while the add-on is on, and are edited as your own copy with **Restore original** like any shipped template. A template may need one of the add-on's publishing targets (`needs_sink`): it is offered only while that target is switched on for the vault in Settings → Publishing; while it is off the menu shows **<group> templates: set up <add-on>…** (it opens that page; its **×** hides it on this computer), and the template's page options (`front_keys`) are left out of a new note. A note made from an add-on's template never has `publish` or the target's property; the text is untrusted (256 KB a file, 64 a package).
+- **An add-on may bring note templates** (`[[templates]]` in its manifest, #1148, EXT-127, EXT-153, TPL-065): they appear as a group of **New note from template** while the add-on is on, and are edited as your own copy with **Restore original** like any shipped template. A template may need one of the add-on's publishing targets (`needs_sink`): it is offered only while that target is switched on for the vault in Settings → Add-ons → Publishing; while it is off the menu shows **<group> templates: set up <add-on>…** (it opens that page; its **×** hides it on this computer), and the template's page options (`front_keys`) are left out of a new note. A note made from an add-on's template never has `publish` or the target's property; the text is untrusted (256 KB a file, 64 a package).
   and says "template not found". The page also lists the template problems and the hints you dismissed for good.
 
 - **A question for people** (TPL-089, TPL-067 to TPL-069, PAL-041, #1203): `{{people:Label}}` asks "Who?" with a fuzzy list of the person
@@ -1030,7 +1045,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
   them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
   key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
-  you wrote. An event counts as declined only when every address of yours declined (Settings → Calendar → **Your other addresses**).
+  you wrote. An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
 - **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
   (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
   one undo step.
@@ -1816,7 +1831,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   kept; removing an account removes its posts. Posts you save to the vault (the thread and the
   replies below it) are searchable too, a reply knows the post it answers even when that arrives
   later, and a hit whose post is gone from both index and feed is fetched from the server.
-  **Settings → Feeds → Post search index** shows how many posts are indexed, **Rebuild**s it
+  **Settings → Add-ons → Feeds → Post search index** shows how many posts are indexed, **Rebuild**s it
   from the posts your open feeds hold, or **Clear…**s it (after a question). (Mouse only for now.)
 - **The conversation of a post** opens in the same tab with a click on its reply count or **Show
   thread** (Shift+click or middle click: a new tab): what it replies to above, the post highlighted,
@@ -1862,7 +1877,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   characters), on Mastodon a content warning and who may see the post (a reply starts with the
   author's @mention and is no more public than the post it answers), up to **4 pictures with a
   description each** (**Choose pictures…** opens the system's file dialog, or drop picture files
-  on the box, or paste a picture with Ctrl+V, or type the path of a file or of one in the vault;
+  on the box, or paste a picture or a picture or video file with Ctrl+V (stored in the vault when one is open), or type
+  the path of a file or of one in the vault;
   JPEG, PNG, GIF, WebP; Bluesky takes 1 MB, so bigger pictures are scaled down) or **one video** (MP4, QuickTime, WebM, MPEG; up to
   what the server allows and 100 MB; on Bluesky it goes through the video service, with its size sent along and a video over 10 minutes refused when ffmpeg is installed), a **language** for the post (starts with the
   setting Post language), on Mastodon a **poll** (options, duration, several choices, hidden totals; not together with
@@ -1894,7 +1910,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
-(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux and macOS it runs in the sandbox behind the connection broker (macOS since #1046), on Windows in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux and macOS it runs in the sandbox behind the connection broker (macOS since #1046), on Windows in process; while it is off, its page Settings → Add-ons → Matrix says so with the button that switches it on, EXT-233, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)
@@ -1922,9 +1938,9 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 
 ![A day of an automatically archived room: the messages in order, each sender's group under a small heading, with the days before and after linked](userguide/z_media/screenshots/chat-archive-note.webp)
 
-![Settings → Matrix: the accounts and a sign-in waiting for the browser](userguide/z_media/screenshots/chat-settings.webp)
+![Settings → Add-ons → Matrix: the accounts and a sign-in waiting for the browser](userguide/z_media/screenshots/chat-settings.webp)
 
-![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.webp)
+![Settings → Add-ons → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.webp)
 
 - **What is private in a message** (CHAT-570, CHAT-505, #1480): comments (`%%…%%` and `<!-- … -->`, over lines too, also one that looks
   like a marker of Shale's own) and your own versions (OWN-020) never leave: they are read by the scan of the notes' comments and
@@ -1952,7 +1968,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   what cannot be reached. A note, copy or folder that the clean-up of the files could not clean or look through (a UTF-16 note
   that holds the message, an unreadable note, a folder that cannot be listed) is named in the same report and left as it is, and
   a note in a single-byte encoding is cleaned in it (CHAT-578).
-- **Settings → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
+- **Settings → Add-ons → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
   at the next start; **Sign out** ends the device on the server, **Forget locally** removes it here only, and a
@@ -2001,7 +2017,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 - **Messages that cannot be vouched for are marked** (CHAT-539): in an encrypted room a message from an unverified sender or device,
   from an unknown or mismatching device, or sent unencrypted has a badge by its time ("⚠ unverified", "⚠ not trusted",
   "⚠ not encrypted") with the reason on hover, and a saved chat gets a `> [!caution]` line under it.
-- **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Matrix and in a banner above a room: the
+- **Verify this device** (CHAT-300 to CHAT-311): under each account in Settings → Add-ons → Matrix and in a banner above a room: the
   state of the device and of the key backup, the account's devices, **Use another device** (the seven pictures of a SAS
   comparison with their names; a request of another device pops up to accept or decline) and **Enter recovery key or
   passphrase** (a masked field; the key is used once and never stored; a wrong one is told in words). The keys of old
@@ -2031,7 +2047,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   `addons/Chat/<account>/<room>/YYYY/MM/<room> YYYY-MM-DD.md` (the chat folder is below the addons folder, ADDON-014; its files go to `addons/Chat/data/YYYY/MM/<note name> files/`) with the days before and after linked, a message put at its place in time as it arrives, edits and deletions changing it in place.
   Such a room also saves the **attachments** of its messages into `z_media/` in the background (a setting, on by default,
   with a largest file of 250 MB; waiting and failed files are shown with a Retry; a larger file is saved by hand, CHAT-420 … CHAT-424).
-  Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Matrix, where it
+  Nothing is written before you type the same consent as for decrypted mail (once per account, Settings → Add-ons → Matrix, where it
   is withdrawn and the folder is set). The notes are found by the normal search (`type:chat-messages`, `network:matrix`), and
   A right click on a room in the room list (the Chat tab and the sidebar pane) opens its archive menu (CHAT-461, #845): Archive this room automatically, Save attachments (On / Off / As the account: the room's own say overrules the setting of the account for that room), Search this room's history, Open the room's archive folder (when it has one) and Archive settings….
   **Search this room's history** in the ⋯ menu (Ctrl+F) searches the room's loaded messages and its saved notes (CHAT-435; `in:` and `room-id:` find one room's notes, CHAT-436), the loaded ones in memory only, and so do the sidebar search and the picker
@@ -2085,12 +2101,13 @@ The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, 
 
 ## Paperless-ngx: the server of a vault
 
-![Settings, Paperless](userguide/z_media/screenshots/settings-paperless.webp)
+![Settings → Add-ons → Paperless](userguide/z_media/screenshots/settings-paperless.webp)
 
-- **Settings → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token; the token goes only after the settings are saved, stays while another vault uses the same server (or cannot be looked at), and the person is told (DMS-064). 
+- **Settings → Add-ons → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token; the token goes only after the settings are saved, stays while another vault uses the same server (or cannot be looked at), and the person is told (DMS-064). 
+- **Insert a link from …** (EXT-444, #1584): the command palette has one command for Paperless (when the vault has a server) and for the forges, opening their list with its own search field at the cursor; the selection becomes the label, and the pick is one step of undo.
 - **`[[d ` completion** (DMS-031 to DMS-038, #969): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles of the Paperless server, 250 ms after the last key and from two characters on, on a background worker. At most eight documents are listed under a "Paperless" header with their created date, correspondent and document type; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
-- **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L; a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
-- **Paperless links in notes** (DMS-057 to DMS-062, #972): a plain Markdown link `[Title](<base>/documents/<id>/details)` is recognised by the vault's base address and aliases (also without `/details`; scheme and host without regard to case; nothing else, so no request ever goes to another address). It opens in the system browser; a right click in the editor or the reading view offers Open, Download (the link is the placeholder of the download of a pick, with the consent of the first save; an alias link downloads from the base address) and Copy address; resting the pointer on it shows a preview (title, date, correspondent, type, tags) from one read of the document on a background task, kept for the session, and an unreachable server shows the link's own text and no error. **Settings → Paperless → Rewrite Paperless links…** (with aliases) shows the links of this note or of the vault that use an alias and, after a confirmation, turns them into links on the base address, skipping code and notes that changed meanwhile, each write an undoable note change. The reading view, the site export and the PDF exports treat these as ordinary external links.
+- **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L (definable); a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
+- **Paperless links in notes** (DMS-057 to DMS-062, #972): a plain Markdown link `[Title](<base>/documents/<id>/details)` is recognised by the vault's base address and aliases (also without `/details`; scheme and host without regard to case; nothing else, so no request ever goes to another address). It opens in the system browser; a right click in the editor or the reading view offers Open, Download (the link is the placeholder of the download of a pick, with the consent of the first save; an alias link downloads from the base address) and Copy address; resting the pointer on it shows a preview (title, date, correspondent, type, tags) from one read of the document on a background task, kept for the session, and an unreachable server shows the link's own text and no error. **Settings → Add-ons → Paperless → Rewrite Paperless links…** (with aliases) shows the links of this note or of the vault that use an alias and, after a confirmation, turns them into links on the base address, skipping code and notes that changed meanwhile, each write an undoable note change. The reading view, the site export and the PDF exports treat these as ordinary external links.
 
 - **Upload to Paperless** (DMS-048 to DMS-056, DMS-024, DMS-030, #971): the context menu of a file of the vault (with a server in the vault, for a type Paperless takes: PDF, pictures, text, Office files) and the ⋯ menu of a note (the link under the cursor, or the selected name) offer "Upload to Paperless" (the file's name as the title, the server's defaults) and "… with details…" (title, date, correspondent, document type, tags and, when the token may list users, the owner, filled from the server's lists). The first upload in a vault asks once for consent (the one answer of the download, DMS-054); the SHA-256 of the file is asked of the server first and a document that is there already is shown with a link, to upload anyway or cancel (DMS-050); a private copy is sent and its task polled in a background job with Cancel (DMS-055, DMS-056); an Office file the server refuses is explained with Tika and Gotenberg (DMS-051). The local file is kept, the Paperless link is added next to the local link and the origin is recorded in `.shale/paperless.json` (DMS-052); a toast gives the address of the document (DMS-053). A link to a file outside the vault is refused.
 
@@ -2170,7 +2187,7 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 ## Settings that travel with the vault
 
 - **Settings** (Ctrl+, or the ribbon button) has a tab per domain in a list on the left: Vault, Editor,
-  Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Data, Help and Keybindings. It opens on the short Vault
+  Appearance, Fonts, Calendar, Data, Help and Keybindings, with the pages of the add-ons and of the built-in services below Add-ons. It opens on the short Vault
   page, and later on the tab you used last.
 - **A search over all settings** sits at the top of Settings (Ctrl+F, or `/`, focuses it). It finds a
   setting by its name, its description (the one in the settings file) or its tab, and a key action
@@ -2404,9 +2421,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ![Settings, Add-ons: the add-ons that ship with Shale, off until switched on](userguide/z_media/screenshots/settings-addons.webp)
 
-- **A page for each add-on below Settings → Add-ons** (#1093, EXT-230 to EXT-236): the tab list has, directly below **Add-ons** and indented like Vim, one page for every
+- **One page for each add-on and each built-in service below Settings → Add-ons** (#1093, #1587, EXT-230 to EXT-237, EXT-453, EXT-454): an add-on has no second page at the top; **Matrix**, **LaTeX** and the CalDAV "other addresses" are on the add-ons' pages, and **Feeds**, **Mail**, **Paperless**, **Publishing** and **Sync**, still built into Shale, have pages there too. The tab list has, directly below **Add-ons** and indented like Vim, one page for every
   add-on that is installed or ships with Shale (also one that is switched off), in the order of the names shown. The page has the add-on's status (version, state, the
-  banner with **Retry**, a link back to the switch), its settings, its accounts and the sections of its sinks (XWiki's push is there; Settings → Publishing keeps a link to it).
+  banner with **Retry**, a link back to the switch), its settings, its accounts and the sections of its sinks (XWiki's push is there; Settings → Add-ons → Publishing keeps a link to it).
   An add-on that is **off** is dimmed in the list, and its page says so with a button to switch it on and shows its settings as they are stored, read-only. The Add-ons page
   only lists the add-ons (name, version, where from, what it may do, the switch, Start and Stop) with a link **Open the page of …**. The settings search finds a setting on its
   page and finds the page by the add-on's name; nothing in the settings file changed its key.
@@ -2480,7 +2497,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 ## A vault as a website (Hugo)
 
 - **HTML in a note, and tags that are never closed** (#1462, SITE-103, SITE-104): a link or a picture inside an HTML block (`<p align="center"><img src="x.png"></p>`, `<picture>` over three lines, `<div>[[Note]]</div>`, also in a quote or a list item) is written as HTML at the address of the site, by the theme's shortcode `shale-html` that shares its partials with the render hooks of links and pictures (so the check of the address, the base path of a site below a path, the sizes, the players and the formulas are written once); an `<img>` keeps its alt text, title, size and, when harmless, class, alignment and a simple style, and `onerror` and the other attributes stay out; a link in a tag, a script, a style or a textarea is its text alone, never the target; no `\$` shows in an HTML block. An opener that a browser would never see closed (`<!--`, `<?`, `<script>`, `<style>`, `<textarea>`, `<pre>`, `<title>`, `<iframe>`, `<noscript>`, `<template>`, `<select>`, `<svg>`, `<video>`, `<details>`, `<dialog>`, `<plaintext>`, a tag with no `>`...) is written as text, so the words below it stay on the page, and the summary names the note, the tag and the line (never a word of the note). **Addresses in raw HTML** (#1497, SITE-107): an address in a tag (`<a href="Note.md">`, `<source srcset>`, `poster`, `data`, `action`, a refresh and the like, in any spelling a browser reads: references, `%20`, `\`, capitals, quotes of any kind, over several lines, in a quote or an item) is looked up like a Markdown link: a note or file that is published is the address of the site (also below a path), a web, mail or phone address and a place on the page stay as typed, and anything else (not published, missing, ambiguous, a path of this computer, `file:`, `javascript:`) is taken out of the tag, with the tag and its words staying and a line in the summary that names the note, the tag and the line, never the address; the same for a `style` that loads a file, a `srcdoc`, an attribute that is only such a path, a link reference definition and a link in angle brackets.
-- **Push to an XWiki** (the XWiki add-on, a sink of the add-on API: `shale publish xwiki`, `shale export xwiki`, `shale push xwiki/push`; #1146): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one or several **home folders** of the vault, each a row with its own target (a path of names, typed or pasted as the page address from the browser; two homes or two targets may not be equal or nested, #1198), their folders as nested pages, pictures and files as attachments, an **embedded video** (`mp4`, `m4v`, `webm`, `ogv`, `mov`) as a player on the page by one fixed `{{html}}` macro with a root-relative download path, and the text of the embed (`![[clip.mp4|A clip]]`) as its caption (sounds and linked videos stay links; XWIKI-146, XWIKI-147, #1195; written without a build, the env run is still to come). The login is HTTP Basic over HTTPS (the password in the keyring), or for a wiki behind a company sign-in page (SSO) the **cookies of your browser session** pasted into Shale, kept in the keyring only and sent with the XWiki form token; the check says who is signed in, and a session that has ended stops the run before any write with "sign in again in the browser and paste the new cookie" (XWIKI-047 to XWIKI-052, OPEN-023). A page that was changed in the XWiki since the last push is refused and reported, never overwritten, unless its title, text and syntax are exactly what Shale would send and its files are as sent (then its version is taken over and nothing is sent, XWIKI-166); pages are written in the form XWiki's own editor keeps, so opening and closing the editor with nothing typed makes no version (XWIKI-165, XWIKI-170); a page with pictures or files is published **as one version**: the files are uploaded as the XWiki's editor does and one save makes the text and the files a single version, checked afterwards against what the server really holds, and a page that a colleague changed at the same moment is reported, never overwritten (XWIKI-172 to XWIKI-178); a page marked hidden in the XWiki, whose listing of files is empty, is not sent its files again, and one whose only change is the hiding is taken over untouched, because the page and its files are read in one answer (XWIKI-171); an empty callout shows its type as its title and an empty gallery is left out (XWIKI-167); pages of deleted notes are only reported (XWIKI-001 to XWIKI-052, ADR-0062). **Settings → Publishing → Push to an XWiki** is drawn from the add-on's manifest: the switch, the address (a pasted page address also sets the wiki and the target), wiki, the list of home folders with their targets, the login choice (user name and password, or the browser session cookie, each with a field that writes only to the keyring), the rules with the count of the chosen notes, "Check the connection", "Dry run" and "Push to the XWiki" as background tasks with Cancel, and the result with the refused pages; the settings search finds the section and its fields. The add-on is switched on from the start; the push is off until the vault's switch is on. The host parses each note with Shale's own Markdown dialect and hands the add-on a document tree, so the add-on carries no Markdown parser; it never deletes a page and writes only below its one target. **A footnote that nothing uses is not sent, and a footnote mark inside a footnote may not show on the page; the push names the footnote and its line in its warnings, never its words, for every sink** (ADDON-045, #1496). **A file that a private note links, and that note is not sent to the XWiki, is not sent** with a note that shows it, and an attachment sent earlier is kept and reported, never deleted (ADDON-044, XWIKI-191, #1515). A note that still **writes the name** of such a file by hand (in a front-matter property the sink reads, in raw HTML, or in a note that goes out whole because its tree is not valid) is told in the result, one line for each note, file and place, and is not changed (ADDON-046, #1524). An add-on that is older than Shale and does not know the list of held files is not asked to push while one is held, and the result says to update it (EXT-200). **Page layouts from front matter** (`xwiki-layout:` simple, article, encyclopedia, minutes or techdoc, the shapes of the office's templates) with the callouts `[!lead]`, `[!infobox]` and `[!summary]` placed in them, a table of contents (`toc`, `toc-start`), a list of child pages and of attachments, the grid table style, `[!gallery]`, figures with captions and the list of attachments (plain XWiki text, no macro, so they work on every XWiki; only the child list is the `children` macro of the default flavor), sub- and superscript, definition lists, line breaks, and `![[note]]` as an include; the layouts are fixed in Shale and never take markup from a note (XWIKI-073 to XWIKI-093, ADR-0068, #1153). **Mermaid diagrams** are drawn during the run as PNG pictures (light colours, white ground, made in memory, nothing written to the vault) and attached as `mermaid-<n>.png`, so an unchanged diagram is not sent again; one that cannot be drawn stays a code block with a line in the report; `shale export xwiki` writes the pictures beside the pages (XWIKI-069 to XWIKI-072, MERM-025, #1113).
+- **Push to an XWiki** (the XWiki add-on, a sink of the add-on API: `shale publish xwiki`, `shale export xwiki`, `shale push xwiki/push`; #1146): the chosen notes go to a stock XWiki through its REST API in XWiki 2.1 syntax, one or several **home folders** of the vault, each a row with its own target (a path of names, typed or pasted as the page address from the browser; two homes or two targets may not be equal or nested, #1198), their folders as nested pages, pictures and files as attachments, an **embedded video** (`mp4`, `m4v`, `webm`, `ogv`, `mov`) as a player on the page by one fixed `{{html}}` macro with a root-relative download path, and the text of the embed (`![[clip.mp4|A clip]]`) as its caption (sounds and linked videos stay links; XWIKI-146, XWIKI-147, #1195; written without a build, the env run is still to come). The login is HTTP Basic over HTTPS (the password in the keyring), or for a wiki behind a company sign-in page (SSO) the **cookies of your browser session** pasted into Shale, kept in the keyring only and sent with the XWiki form token; the check says who is signed in, and a session that has ended stops the run before any write with "sign in again in the browser and paste the new cookie" (XWIKI-047 to XWIKI-052, OPEN-023). A page that was changed in the XWiki since the last push is refused and reported, never overwritten, unless its title, text and syntax are exactly what Shale would send and its files are as sent (then its version is taken over and nothing is sent, XWIKI-166); pages are written in the form XWiki's own editor keeps, so opening and closing the editor with nothing typed makes no version (XWIKI-165, XWIKI-170); a page with pictures or files is published **as one version**: the files are uploaded as the XWiki's editor does and one save makes the text and the files a single version, checked afterwards against what the server really holds, and a page that a colleague changed at the same moment is reported, never overwritten (XWIKI-172 to XWIKI-178); a page marked hidden in the XWiki, whose listing of files is empty, is not sent its files again, and one whose only change is the hiding is taken over untouched, because the page and its files are read in one answer (XWIKI-171); an empty callout shows its type as its title and an empty gallery is left out (XWIKI-167); pages of deleted notes are only reported (XWIKI-001 to XWIKI-052, ADR-0062). **Settings → Add-ons → Publishing → Push to an XWiki** is drawn from the add-on's manifest: the switch, the address (a pasted page address also sets the wiki and the target), wiki, the list of home folders with their targets, the login choice (user name and password, or the browser session cookie, each with a field that writes only to the keyring), the rules with the count of the chosen notes, "Check the connection", "Dry run" and "Push to the XWiki" as background tasks with Cancel, and the result with the refused pages; the settings search finds the section and its fields. The add-on is switched on from the start; the push is off until the vault's switch is on. The host parses each note with Shale's own Markdown dialect and hands the add-on a document tree, so the add-on carries no Markdown parser; it never deletes a page and writes only below its one target. **A footnote that nothing uses is not sent, and a footnote mark inside a footnote may not show on the page; the push names the footnote and its line in its warnings, never its words, for every sink** (ADDON-045, #1496). **A file that a private note links, and that note is not sent to the XWiki, is not sent** with a note that shows it, and an attachment sent earlier is kept and reported, never deleted (ADDON-044, XWIKI-191, #1515). A note that still **writes the name** of such a file by hand (in a front-matter property the sink reads, in raw HTML, or in a note that goes out whole because its tree is not valid) is told in the result, one line for each note, file and place, and is not changed (ADDON-046, #1524). An add-on that is older than Shale and does not know the list of held files is not asked to push while one is held, and the result says to update it (EXT-200). **Page layouts from front matter** (`xwiki-layout:` simple, article, encyclopedia, minutes or techdoc, the shapes of the office's templates) with the callouts `[!lead]`, `[!infobox]` and `[!summary]` placed in them, a table of contents (`toc`, `toc-start`), a list of child pages and of attachments, the grid table style, `[!gallery]`, figures with captions and the list of attachments (plain XWiki text, no macro, so they work on every XWiki; only the child list is the `children` macro of the default flavor), sub- and superscript, definition lists, line breaks, and `![[note]]` as an include; the layouts are fixed in Shale and never take markup from a note (XWIKI-073 to XWIKI-093, ADR-0068, #1153). **Mermaid diagrams** are drawn during the run as PNG pictures (light colours, white ground, made in memory, nothing written to the vault) and attached as `mermaid-<n>.png`, so an unchanged diagram is not sent again; one that cannot be drawn stays a code block with a line in the report; `shale export xwiki` writes the pictures beside the pages (XWIKI-069 to XWIKI-072, MERM-025, #1113).
   **Note bar of a sink** (XWIKI-103 to XWIKI-109, #1174, #1175): a note that goes to a sink (the XWiki add-on's, for one) shows a small bar with the add-on's name, its push state letter, **Check the connection** and, once the note was sent, **Open page** (the address the add-on put into its status); the same actions are in the note's ⋯ menu and are definable keys without a default (`note.sink_check`, `note.sink_open`, `note.sink_cookie`). **Update cookie** (for the browser-session login) takes one paste of the browser's session cookie (for the XWiki a bare JSESSIONID value, `JSESSIONID=…` or a whole cookie line), stores it in the keyring only and checks the connection at once. "Publish this note" waits for the sink protocol to take a choice of entries (XWIKI-104).
   **The window before publishing** (XWIKI-179 to XWIKI-189, #1414, #1179; built, tests not yet run): "Publish this note" and "Push to the XWiki" ask the add-on for a read-only **review** (`sink/review`, EXT-328 to EXT-331) and open a window only when something needs a decision: the notes the note links to that are not up to date (tick to publish along, with the changes shown), the notes that are not marked (tick to mark them `xwiki: true` through the normal edit path and publish them, or confirm that the link is published as plain text, once per note and target, kept on this device), and the pages the push refuses, which can be overwritten on purpose and only as they were shown (the guarded save of the version and date that were seen, files included; the old version stays in the page's history). Nothing is ticked by default, Cancel writes nothing, a page or note that changed meanwhile is shown again, the command line only warns, and a review is never asked of an add-on that does not give one. A note the push does not send (a comment that never closes, a marker of a version without its partner, a note over the size limit) is listed under "Not sent" with the reason (XWIKI-192): it has no tick, it does not go, and a link to it is plain text; the add-on is told about such notes, so the page it had stays as it was and is not called gone (EXT-204, #1470).
   **The office's five templates** (TPL-050 to TPL-054, #1154): the XWiki add-on ships Enzyklopädie, Besprechungsprotokoll, Artikel, Einfache Seite and Technische Dokumentation as note templates (group **XWiki** in **New note from template**, each with its `xwiki-layout`), offered while the push is on for the vault; with it off the menu shows "XWiki templates: set up XWiki…".
@@ -2494,7 +2511,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   `<out>` and moved in when it is whole, only the files an earlier export wrote (`.shale-export.json`) are replaced or
   removed, the vault is never changed, and the last line says how many notes, media files and links were written and
   how many links became plain text. `hugo` and then `pagefind --site public` turn the tree into the site.
-- **Publish from the app** (#630, SITE-051, SITE-058, SITE-062 to SITE-076): **Settings → Publishing** has the vault's switch
+- **Publish from the app** (#630, SITE-051, SITE-058, SITE-062 to SITE-076): **Settings → Add-ons → Publishing** has the vault's switch
   (off by default), the rules (all notes, folders, tags, what is never published, the private types), the count of the
   chosen notes with a button that lists them (the list of `--dry-run`), the address and branch of the publish repository and
   **Publish**, a background task with its step, Cancel and a summary that lists every warning; the page says from which
@@ -2507,7 +2524,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   user guide (a Forgejo Actions workflow, a post-receive hook) builds and serves the site on your own server; access control
   is the web server's.
 
-  ![Settings → Publishing](userguide/z_media/screenshots/settings-publishing.webp)
+  ![Settings → Add-ons → Publishing](userguide/z_media/screenshots/settings-publishing.webp)
 - **Personal-data check before publishing** (#835, SITE-090 to SITE-095, SITE-099 to SITE-102, ZAM-083): before a publish pushes anything, the notes the rules choose and
   the vault files the site copies are scanned on this computer, offline, for e-mail addresses, phone numbers, IBANs and card numbers, postal
   addresses, the front matter of contact notes and notes and attachments that come from imported mail, events, posts, chats, tickets and the
@@ -2544,7 +2561,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## Git sync
 
-- Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Sync) is a short wizard that
+- Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Add-ons → Sync) is a short wizard that
   asks how you want to keep your notes safe: **History on this device only** (the file history, outside the vault, no server and
   no account), **My folder is already synced by another app** (Nextcloud, Dropbox, OneDrive, iCloud or a network drive: the files
   travel through that app, the history stays on each computer and no `.git` folder is put in the folder) or **Sync with a server**.
@@ -2570,7 +2587,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   server is asked about first: before anything connects the wizard shows the server's fingerprints and remembers the server in
   `~/.ssh/known_hosts` only after you confirmed them; no ssh of the wizard trusts a new host by itself, and a changed key is
   refused. Without a keyring there is no token sign-in (SSH key only). A sign-in that fails says why in plain words with a short fix
-  (wizard, Settings → Sync and the toast): a key with a passphrase that no agent holds, no agent running, a password where the
+  (wizard, Settings → Add-ons → Sync and the toast): a key with a passphrase that no agent holds, no agent running, a password where the
   server wants a token, a login page of a proxy in front of the server, a changed host key; most have a **How to fix this** link
   into the user guide note "Git sync sign-in problems". The three sign-ins (SSH key without a passphrase, SSH key with a
   passphrase in an agent, HTTPS token) are tested against a real Forgejo server (`tests/forgejo-env/`).
@@ -2579,11 +2596,11 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
   ![Signing in with a token or an SSH key](userguide/z_media/screenshots/wizard-sign-in.webp)
 
-- **The address field.** Settings → Sync keeps the old way under **Advanced**: enter the URL of a git repository
+- **The address field.** Settings → Add-ons → Sync keeps the old way under **Advanced**: enter the URL of a git repository
   (`https://…`, `ssh://…`, `git@host:notes.git` or a folder path, which may have spaces in its name, like `…/Dropbox/My notes.git` or `C:\Users\Ada\OneDrive - Company\notes.git`) and press Connect (an address with a password in it, and plain `http://` or `git://` except on this computer, are refused: use the wizard's token or an SSH key), or run
   `git init` in the vault folder yourself. Shale then syncs on its own: when the vault opens,
   every few minutes (default 5, changeable) and on "Sync now".
-- **What is not synced (`.gitignore`).** Settings → Sync has an editor of the vault's `.gitignore`: Shale's rules for personal
+- **What is not synced (`.gitignore`).** Settings → Add-ons → Sync has an editor of the vault's `.gitignore`: Shale's rules for personal
   data (the address-book folders, `Zammad-Kontakte/`, `Zammad-Tickets/` and the chat archive, with their attachments) in a block
   of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
   **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
@@ -2595,12 +2612,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
   says that Shale cannot tell from the address whether the repository is public.
 
-  ![Settings → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.webp)
+  ![Settings → Add-ons → Sync: what is not synced](userguide/z_media/screenshots/settings-ignore.webp)
 
 - **A repository inside a synced folder.** A vault with a `.git` folder inside a folder another app syncs or on a network share
-  gets a warning in Settings → Sync; when it has no server, **Move the repository out** copies it to the history place on this
+  gets a warning in Settings → Add-ons → Sync; when it has no server, **Move the repository out** copies it to the history place on this
   computer, checks the copy and only then removes `.git` from the vault. With a server nothing is offered.
-- **Install git with one button.** Settings → Sync shows whether a git and a git-lfs are found (through `PATH`), whether Shale's
+- **Install git with one button.** Settings → Add-ons → Sync shows whether a git and a git-lfs are found (through `PATH`), whether Shale's
   own git is installed, and which git is in use. Where a git is missing, **Download and install git** offers it with the
   download size, the size on disk and the folder `<data folder>/shale/git`; nothing is downloaded before you press the
   button. **Windows:** MinGit (the official portable Git for Windows, no administrator rights) and git-lfs, each file checked
@@ -2612,7 +2629,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   says which one runs. Updates are opt-in: the setting `git.updates` (Off by default) lets Shale look for a newer release 30
   seconds after the start and weekly, and tell you or install it; `SHALE_UPDATES=off` switches that off. See ADR-0027.
 
-  ![Settings → Sync with git found, git-lfs missing and the offer to install it](userguide/z_media/screenshots/settings-sync.webp)
+  ![Settings → Add-ons → Sync with git found, git-lfs missing and the offer to install it](userguide/z_media/screenshots/settings-sync.webp)
 
 - A sync commits every change (the `.shale/` files too, so settings and open notes follow you;
   only what belongs to one computer stays there: the undo histories in `.shale/undo/`, what the
@@ -2656,7 +2673,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
   set up by an older Shale is brought up to date by its next sync, SYNC-098); a picture or PDF that is not downloaded yet is left out of the exports with a warning and refused by mail, chat and import, SYNC-099).
   With `git-lfs` installed, a repository Shale creates (Connect on a folder that is no repository
-  yet) stores media with Git LFS from the start, and for an existing repository Settings → Sync
+  yet) stores media with Git LFS from the start, and for an existing repository Settings → Add-ons → Sync
   has the button **Store pictures, PDFs and media with Git LFS**. The settings show whether git-lfs is installed
   (and where to get it if not) and whether the repository uses it. Shale sets LFS up in this
   repository only (never your global git configuration), routes mp3, ogg, oga, opus, flac, m4a,
@@ -2666,7 +2683,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   files to the remote's LFS store before it pushes. Other computers get small pointer files and
   download a file when it is needed: a sound or picture that is still a pointer shows "Not
   downloaded (12 MB) — Download" (pressing play downloads first, then plays; a spinner shows while
-  it runs and a failure is said in words). Settings → Sync has "Download Git LFS files after every
+  it runs and a failure is said in words). Settings → Add-ons → Sync has "Download Git LFS files after every
   sync" (vault setting `sync.lfs_download`: `on_demand`, the default, or `always`). A conflict copy of a media file is stored in LFS too. On a
   computer without git-lfs, a vault that stores media with LFS is not synced (nothing is
   committed) and the settings say why.
@@ -2716,7 +2733,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   in words (edited here, edited on a laptop, synced from a laptop, restored version of …, merged after a conflict,
   renamed from …, deleted, first version kept, changed outside Shale), and a bar of five +/− ticks with the counts as text
   (`+12 −3`); the hover says "12 lines added, 3 removed". A binary version says "changed". The right-click menu has
-  **Restore this version** and **Copy text**. With history off the panel says why and has **Open Settings → Sync**.
+  **Restore this version** and **Copy text**. With history off the panel says why and has **Open Settings → Add-ons → Sync**.
 - **The comparison.** A click on a version opens **Changes since 11:05**, the note as it is now against that version:
   paragraphs, headings (by size), list items, table rows and quotes with inserted words highlighted and underlined and deleted
   words struck through (theme colours, never colour alone), a gutter mark **+** added, **−** removed, **~** changed on every
@@ -2731,13 +2748,13 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   ![The source side by side](userguide/z_media/screenshots/history-source.webp)
 - **Go back.** **Restore** snapshots the text you have, then puts the old text in the note as one new change (one
   undo step in an open note; an atomic save otherwise) and snapshots that with the version it came from;
-  history is never reset or rewritten. Settings → Sync and the panel have **Restore a deleted note…**: notes deleted or moved
+  history is never reset or rewritten. Settings → Add-ons → Sync and the panel have **Restore a deleted note…**: notes deleted or moved
   to the trash, newest first, written back at their path or at `Name (restored).md` (a file name that is not valid text on Linux keeps its bytes, SYNC-144). A rename or move and moving to the trash
   make their own snapshots, so the history stays connected.
-- **Settings** (Settings → Sync, **File history**): on by default for every vault (`history.enabled`),
+- **Settings** (Settings → Add-ons → Sync, **File history**): on by default for every vault (`history.enabled`),
   `history.coalesce_minutes` (10), `history.idle_seconds` (60) and `history.show_panel` (the margin column). Without a usable git, history is off and
   the page says why. Data usage lists the size of a local history.
-- **Thinning** (#479, SYNC-067…SYNC-071): a history on this computer is thinned once a day (60 s after a vault opens, then every 24 h, in a background job beside no snapshot): all versions of the last 24 h, the newest of each hour up to 30 days, the newest of each day before that (UTC); restore, delete and rename snapshots, the commit before a deletion, the newest and the first stay. The rewrite builds a new history with `git commit-tree`, moves `main` with a compare-and-swap `update-ref`, then expires the reflog and runs `git gc --prune=now`. A vault's own `.git` is never rewritten. Settings → Sync says which rule applies; there is no setting. See ADR-0028.
+- **Thinning** (#479, SYNC-067…SYNC-071): a history on this computer is thinned once a day (60 s after a vault opens, then every 24 h, in a background job beside no snapshot): all versions of the last 24 h, the newest of each hour up to 30 days, the newest of each day before that (UTC); restore, delete and rename snapshots, the commit before a deletion, the newest and the first stay. The rewrite builds a new history with `git commit-tree`, moves `main` with a compare-and-swap `update-ref`, then expires the reflog and runs `git gc --prune=now`. A vault's own `.git` is never rewritten. Settings → Add-ons → Sync says which rule applies; there is no setting. See ADR-0028.
 
 ## Busy states: spinner, what is happening, Cancel
 
@@ -2817,6 +2834,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+← / Alt+→ over a graph | With the pointer over the graph, the same keys and the mouse's back and forward buttons undo and redo the last change of the graph's filter instead of going back through the notes (LINK-055) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+Shift+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Image carousel, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| Alt+Shift+L | Switch link and download for this pick (`note.link_download`, definable in Settings → Keybindings): in the list of Paperless documents and in the `[!` file picker of a note, a pick does the other one of the two |
 | (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
 | Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |

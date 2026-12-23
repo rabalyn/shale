@@ -150,7 +150,7 @@ impl ShaleApp {
             Err(SyncFailure { error: e, report }) => {
                 let repeated = matches!(&self.sync.last, Some((_, Err(old))) if *old == e);
                 if !repeated {
-                    self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or(e.clone(), |p| p.words())));
+                    self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or_else(|| super::names::said(&e), |p| p.words())));
                 }
                 self.sync.last = Some((when, Err(e)));
                 // SYNC-123: what the sync did before it failed is real: the buffers, the settings and the conflict copies follow it
@@ -162,9 +162,12 @@ impl ShaleApp {
         };
         self.sync.last = Some((when, Ok(report.summary())));
         let newly_blocked = !report.blocked.is_empty() && self.sync.last_report.as_ref().is_none_or(|r| r.blocked != report.blocked);
+        if let Some(warning) = super::names::warning(&report.unportable).filter(|_| self.sync.last_report.as_ref().is_none_or(|r| r.unportable != report.unportable)) {
+            self.toast(warning);
+        }
         self.sync.last_report = Some(report.clone());
         if newly_blocked {
-            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Sync)", report.blocked.len()));
+            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
         }
         self.refresh_lfs();
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {

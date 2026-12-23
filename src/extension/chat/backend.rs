@@ -170,12 +170,28 @@ fn target_host(target: &str) -> Option<String> {
     crate::http_curl::normalize_host(name.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(name, |(h, _)| h)).ok()
 }
 
+/// The accounts a sign-in made. What is still here when it is dropped belongs to no signed-in account: its entry in the keyring goes, also after a panic (#1604).
+struct Made<'a> {
+    addon: &'a str,
+    accounts: Vec<String>,
+}
+
+impl Drop for Made<'_> {
+    fn drop(&mut self) {
+        for account in &self.accounts {
+            session::abandon(self.addon, account);
+        }
+    }
+}
+
 /// The sign-in of `target` as a flow of the add-on; the row of the account that signed in.
 fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Result<AccountRow, String> {
     // no restart for a new grant cuts this sign-in off: the flow is open until it ends, and the helper stops at the next safe point after it
     let _flow = inner.hosts.begin_flow();
-    let new_account = || {
+    let mut made = Made { addon: &inner.env.addon, accounts: Vec::new() };
+    let mut new_account = || {
         let account = format!("{}-{}", inner.env.addon, crate::random::random_hex(6));
+        made.accounts.push(account.clone());
         inner.env.link.allow_account(&account);
         if let Some(host) = target_host(target) {
             inner.hosts.set_own(&account, vec![(host, 443)]);
@@ -239,6 +255,8 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
     }
     let who: SignedIn = serde_json::from_value(done["account"].clone()).map_err(|e| format!("the add-on did not say who signed in: {e}"))?;
     let row = AccountRow { id: account, user_id: who.user_id, device_id: who.device_id, homeserver: who.homeserver, oauth: who.oauth };
+    // (before the row is saved: from here on nothing may take the entry of a signed-in account away)
+    made.accounts.clear();
     inner.env.book.save(&row);
     // the add-on recorded the account: its homeserver and the account service it named are the account's own hosts from now on, which the helper has at its next start (EXT-181)
     refresh_own(&inner.hosts, &inner.env.dir);
@@ -296,7 +314,9 @@ impl RealBackend for ProtocolChatBackend {
                     match session::read(&inner.env.addon, &row.id) {
                         Ok(Some(_)) => inner.push(AccountEvent::SignedIn { account: row.clone(), restored: true }),
                         Ok(None) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message: "The sign-in of this account is not in the system keyring any more.".to_string() }),
-                        Err(message) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message }),
+                        // not signed out: the account stays, and its source tries the keyring again (CHAT-231)
+                        Err(session::Unread::Silent) => inner.push(AccountEvent::KeyringSilent { account: row.clone() }),
+                        Err(session::Unread::Unusable(message)) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message }),
                     }
                 }
                 inner.push(AccountEvent::Accounts(rows));

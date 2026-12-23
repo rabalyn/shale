@@ -133,6 +133,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `pulse` the soft box in the accent colour that beats and fades, to pull the eye to a place (a picked setting, the line a jump landed on); use it for any such highlight.
 - `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
@@ -166,10 +167,12 @@ base and shared, never another feature.
 - `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.
 - `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
 - `format_bar` the formatting toolbar above a note; it returns the command of a click.
+- `note_entries` the one list of what can be put into a note: name, what is typed for it, and the action whose key does it (EDIT-328); a menu or button that offers an entry takes it from here.
 - `heading_levels` the bar that warns when headings skip levels and moves them.
 
 ## The note editor and reading view
 
+- `landing` the landing of a jump from elsewhere (a search hit, a heading link, a task, a backlink): the view scrolls to the place again until the heights above it are known; use it (`Landing`, `start`, `give_way`) for a jump that opens a place in a note, never a single scroll.
 - `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text. Its `view` layer is the only code that reads the text box's state and galley text and converts between positions of the note and of the box (`Base`, `View`, `Sel`).
 - `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
 - `editor_preview` which lines of the editor's preview stay raw.
@@ -193,7 +196,7 @@ base and shared, never another feature.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
 - `link_chip` the chips of web addresses that an add-on knows (the state and the title in place of a bare address, a hover card): a registry of decorators that answer from what the host holds; use it to draw such an address, never a lookup of your own, and note that it changes only the look. `active` says whether anything can be asked at all and `generation` moves when the answers may have changed (the reading view and the editor's rendered lines, FRG-217, use them).
-- `link_prefix` the `[[x ` completions of add-ons (`p` and `d` are Shale's): a registry of prefixes with the source that lists rows from the host's own data, the open list, and `markdown_link`, which makes the `[label](address)` of a pick safe for a label and an address from outside; use it for any link that text from a forge, a mail or a server goes into.
+- `link_prefix` the `[[x ` completions of add-ons (`p` and `d` are Shale's): one registry of link sources (owner, name, icon, prefix in force; `entries`), a registry of prefixes with the source that lists rows from the host's own data, the open list, and `markdown_link`, which makes the `[label](address)` of a pick safe for a label and an address from outside; use it for any link that text from a forge, a mail or a server goes into.
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
 - `link_row` the links of add-ons (`[[links]]`) at the host's places: draws them dimmed or not with "and N more" and hands back the click; use it for any place of EXT-239, do not draw an add-on link yourself.
 - `tag_assist` tag completion while typing and the list assist it shares with link completion.

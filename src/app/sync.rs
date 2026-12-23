@@ -454,7 +454,7 @@ impl ShaleApp {
         }
     }
 
-    /// The note in Settings → Sync for a vault with links to media outside it (MEDIA-023).
+    /// The note in Settings → Add-ons → Sync for a vault with links to media outside it (MEDIA-023).
     pub(crate) fn outside_media_note(&mut self, ui: &mut Ui) {
         let n = self.outside_media_count();
         if n == 0 {
@@ -626,7 +626,7 @@ impl ShaleApp {
                 let status = match &self.sync.last {
                     Some((t, Ok(s))) => muted(format!("Last sync {t}: {s}")),
                     Some((t, Err(e))) => {
-                        let what = problem.as_ref().map_or(e.clone(), |p| p.words());
+                        let what = problem.as_ref().map_or_else(|| gitsync::names::said(e), |p| p.words());
                         egui::RichText::new(format!("Last sync {t} failed: {what}")).color(theme::palette().link_missing)
                     }
                     None => muted("Not synced yet in this session"),

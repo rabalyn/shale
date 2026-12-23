@@ -254,6 +254,11 @@ impl Git {
         if (makes || rewrites) && o.status.success() {
             known::trust(dir).map_err(|e| e.to_string())?;
         }
+        if !o.status.success() {
+            if let Some(why) = out_of_reach(dir, &String::from_utf8_lossy(&o.stderr)) {
+                return Err(why);
+            }
+        }
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
 
@@ -277,6 +282,14 @@ impl Git {
         let o = c.output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     }
+}
+
+/// SYNC-203: what to say when git, in its sandbox, does not find the repository of a trusted vault because `.git` leads out of
+/// the vault; None for any other failure.
+fn out_of_reach(dir: &Path, stderr: &str) -> Option<String> {
+    let lost = ["gitfile does not point to a valid repository", "not a git repository"].iter().any(|w| stderr.contains(w));
+    let folder = (lost && uses_repo(dir)).then(|| known::leads_outside(dir)).flatten()?;
+    Some(format!("Shale cannot use this vault's git repository: its .git leads to {}, outside the vault (a linked worktree or a submodule), and git runs in a sandbox that does not reach there. Sync and history need a vault with its own .git folder, for example a clone of the repository.", folder.display()))
 }
 
 /// Short way to build argument lists.
@@ -405,7 +418,7 @@ fn vet(dir: &Path, args: &[&OsStr]) -> Result<Vetted, Denial> {
     match known::standing(dir, &settings) {
         known::Standing::Untrusted => return Err(Denial::Untrusted),
         known::Standing::Changed => {
-            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Sync to look at it and decide again.".into()));
+            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Add-ons → Sync to look at it and decide again.".into()));
         }
         known::Standing::Trusted => {}
     }

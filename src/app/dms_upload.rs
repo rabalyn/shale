@@ -29,7 +29,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let settings = &self.vdata.settings.paperless;
         if !settings.is_configured() {
-            self.toast("Paperless: there is no server for this vault yet (Settings → Paperless)");
+            self.toast("Paperless: there is no server for this vault yet (Settings → Add-ons → Paperless)");
             return;
         }
         let base = settings.url.clone();
@@ -41,7 +41,7 @@ impl ShaleApp {
             }
         };
         if crate::secrets::paperless_secret(&base).is_none() {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so nothing is sent");
+            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent");
             return;
         }
         let request = Request { rel: rel.to_path_buf(), abs, local };
@@ -85,7 +85,7 @@ impl ShaleApp {
                 let c = ctx.clone();
                 form.fetch_lists(&self.busy, &base, token, move || c.request_repaint());
             }
-            None => form.problem = Some("There is no token on this computer yet (Settings → Paperless)".to_string()),
+            None => form.problem = Some("There is no token on this computer yet (Settings → Add-ons → Paperless)".to_string()),
         }
         self.open_modal(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Details(Box::new(form)) })));
     }
@@ -95,12 +95,17 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so nothing is sent");
+            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent");
             return;
         };
+        // text of the file that is only in memory is saved first, else nothing is sent (DATA-039)
+        if let Err(why) = self.save_before_send(std::slice::from_ref(&request.rel)) {
+            self.toast(format!("Paperless: {why}"));
+            return;
+        }
         let title = meta.title.clone().unwrap_or_else(|| upload_ui::default_title(&request.rel));
         let c = ctx.clone();
-        match upload_ui::start(&self.busy, &base, token, request.abs.clone(), meta.clone(), move || c.request_repaint()) {
+        match upload_ui::start(&self.busy, &base, token, root.clone(), request.abs.clone(), meta.clone(), move || c.request_repaint()) {
             Some(job) => self.dms.uploads.push(Running { request, vault: root, base, title, meta, job }),
             None => self.toast("This file is being uploaded already"),
         }

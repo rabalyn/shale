@@ -102,6 +102,7 @@ impl NoteEditor {
             let range_in_note = view.to_note_bytes(range.clone());
             if text.get(range_in_note.clone()) == now_text.get(range.clone()) {
                 let link = markdown::embed_with_width(&text[range_in_note.clone()], w);
+                let link = markdown::fit_to_row(text, range_in_note.start, &link).into_owned();
                 // the cursor and the selection move with the text (EDIT-052)
                 let old = markdown::byte_to_char(text, range_in_note.start)..markdown::byte_to_char(text, range_in_note.end);
                 let new_len = link.chars().count();
@@ -290,10 +291,37 @@ impl NoteEditor {
         }
     }
 
+    /// The pulse of the line a jump landed on (EDIT-335): the whole rows of it, across the column, in the slot behind the text.
+    fn pulse_line(&mut self, ui: &Ui, view: &View, (rel, text): (&std::path::Path, &str), column: egui::Rangef, slot: egui::layers::ShapeIdx) {
+        let ends_of = |c: usize| {
+            let byte = markdown::char_to_byte(text, c);
+            let start = text[..byte].rfind('\n').map_or(0, |i| i + 1);
+            let end = text[byte..].find('\n').map_or(text.len(), |i| byte + i);
+            (c - text[start..byte].chars().count(), c + text[byte..end].chars().count())
+        };
+        let around = |(start, end): (usize, usize)| {
+            let (first, last) = (view.char_rect(start)?, view.char_rect(end)?);
+            Some(egui::Rect::from_x_y_ranges(column, first.min.y..=last.max.y))
+        };
+        self.landing.pulse(ui, (rel, text.len()), slot, ends_of, around);
+    }
+
+    /// One pass of the landing of a jump from elsewhere (EDIT-333) and of its pulse (EDIT-335), after the text was drawn;
+    /// `text_box` is the response of the text box, `slot` the place behind the text for the pulse.
+    fn land(&mut self, ui: &Ui, view: &View, note: (&std::path::Path, &str), text_box: &egui::Response, slot: Option<egui::layers::ShapeIdx>) {
+        if let Some((c, _)) = self.landing.target() {
+            let loading = crate::media::look::Looks::of(ui.ctx()).busy();
+            self.landing.step(ui, note.0, view.char_rect(c), loading);
+        }
+        if let Some(slot) = slot {
+            self.pulse_line(ui, view, note, text_box.rect.x_range(), slot);
+        }
+    }
+
     /// The one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041), and the scroll to a place the
     /// editor was asked to jump to. `out` is the response of the text box and its selection in chars of the note, `text` the note.
     /// The marks of a template note's unknown placeholders are painted first, over the same text (EDIT-298).
-    pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line): (&str, Option<usize>), base_size: f32) {
+    pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line, rel): (&str, Option<usize>, &std::path::Path), base_size: f32, pulse_slot: Slot) {
         self.paint_unknown_placeholders(ui, view, text);
         let (resp, cursor_range) = out;
         // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
@@ -343,7 +371,16 @@ impl NoteEditor {
                 let min = std::mem::take(&mut self.held.min_scroll);
                 let keep = self.page_keep.take();
                 (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
-                if std::mem::take(&mut self.scroll_to_top) {
+                // (a scroll to another place that is asked for now ends the landing of an earlier jump; the same place is asked for
+                // again when a fold over it was opened)
+                if self.landing.target().is_some_and(|(place, _)| place != c) {
+                    self.landing.give_way();
+                }
+                let top = std::mem::take(&mut self.scroll_to_top);
+                if self.landing.take_asked() {
+                    // a jump from elsewhere: it is scrolled to until the heights above it are known (EDIT-333)
+                    self.landing.start(rel, c, if top { egui::Align::TOP } else { egui::Align::Center });
+                } else if top {
                     ui.scroll_to_rect_animation(screen, Some(egui::Align::TOP), animation);
                 } else if min {
                     // a page key: the view moves by as much as the cursor did, so that it stays where it was on the screen (EDIT-294)
@@ -361,23 +398,26 @@ impl NoteEditor {
                 }
             }
         }
+        self.land(ui, view, (rel, text), resp, pulse_slot);
     }
 }
 
 /// The numbers of the lines in the gutter left of the text (EDIT-018): those of the rows near the screen.
-pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&egui::Response, Option<CCursorRange>), (number_font, quote_room): (&egui::FontId, f32)) {
+pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&egui::Response, Option<CCursorRange>), (number_font, quote_room, front): (&egui::FontId, f32, usize)) {
     let (galley, pos, now_text) = (view.galley(), view.pos(), view.text());
     // the numbers are those of the lines of the note
     let cursor_line = cursor_range.filter(|_| resp.has_focus()).and_then(|r| view.to_slice_char(r.primary.index.0)).map(|c| {
         let b = markdown::char_to_byte(now_text, c);
-        view.to_note_line(markdown::line_index::line_of(now_text, b)) + 1
+        view.to_note_line(markdown::line_index::line_of(now_text, b))
     });
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
     let clip = ui.clip_rect();
     // a number far off the screen is not laid out (EDIT-105)
     for (n, at) in gutter_numbers(galley, &(clip.min.y - 60.0 - pos.y..clip.max.y + 60.0 - pos.y)) {
-        let n = view.to_note_line(n - 1) + 1;
-        let colour = if Some(n) == cursor_line { theme::palette().muted } else { theme::palette().faint };
+        let line = view.to_note_line(n - 1);
+        // (the front matter has no numbers, and the first line after it is 1, EDIT-334)
+        let Some(n) = markdown::line_numbers::shown(front, line) else { continue };
+        let colour = if Some(line) == cursor_line { theme::palette().muted } else { theme::palette().faint };
         let g = painter.layout_no_wrap(n.to_string(), number_font.clone(), colour);
         let ascent = g.rows.first().and_then(|r| r.row.glyphs.first()).map(|gl| gl.pos.y).unwrap_or(g.size().y * 0.8);
         let y = match at {
@@ -396,21 +436,26 @@ pub(super) fn front_tint(ui: &Ui, text: &str, rel: &Path) -> Option<(Color32, us
     Some(markdown::front_matter_lines(text)).filter(|n| *n > 0).map(|n| (tint, n))
 }
 
-/// The box behind the front matter, from its first row to its last, as wide as the text box: a folded front matter has one row (its
-/// summary line or its card) and the box is that row (XWIKI-139). Nothing when the window of the note starts below the front matter.
-/// The tint of the front matter and the place behind the text where it is painted later (XWIKI-139).
-pub(super) fn front_slot(ui: &Ui, text: &str, rel: &Path) -> (Option<(Color32, usize)>, Option<egui::layers::ShapeIdx>) {
+/// A place in the layer behind the text, taken now and painted later.
+type Slot = Option<egui::layers::ShapeIdx>;
+
+/// The places behind the text that are painted later: the tint of the front matter with its place (XWIKI-139), and the place of
+/// the pulse of the line a jump landed on (EDIT-335) when one is `pulsing`.
+pub(super) fn back_slots(ui: &Ui, text: &str, rel: &Path, pulsing: bool) -> ((Option<(Color32, usize)>, Slot), Slot) {
     let front = front_tint(ui, text, rel);
-    (front, front.map(|_| ui.painter().add(egui::Shape::Noop)))
+    let slot = |wanted: bool| wanted.then(|| ui.painter().add(egui::Shape::Noop));
+    ((front, slot(front.is_some())), slot(pulsing))
 }
 
-/// Paint the tint into the place that `front_slot` made.
+/// Paint the tint into the place that `back_slots` made.
 pub(super) fn paint_front(ui: &Ui, slot: Option<egui::layers::ShapeIdx>, tint: Option<(Color32, usize)>, view: &View, right: f32) {
     if let (Some(slot), Some(f)) = (slot, tint) {
         ui.painter().set(slot, egui::Shape::Vec(front_shapes(view, f, right)));
     }
 }
 
+/// The box behind the front matter, from its first row to its last, as wide as the text box: a folded front matter has one row (its
+/// summary line or its card) and the box is that row (XWIKI-139). Nothing when the window of the note starts below the front matter.
 pub(super) fn front_shapes(view: &View, (tint, lines): (Color32, usize), right: f32) -> Vec<egui::Shape> {
     let Some(first) = view.to_slice_line(0) else { return Vec::new() };
     let index = view.index();

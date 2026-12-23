@@ -107,6 +107,9 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   you drop it. A folder is refused with a message. While you drag, the place is outlined and a label says what happens
   ("Attach", "Insert link"); **Esc** cancels the drag and keeps the window open. Without the mouse, right-click the file
   in the file list and choose **Attach to the mail being written**.
+- **A file of the vault is attached whole.** While a sync, a restore, a move or an import is changing files, or while an unfinished
+  pull has not been repaired, it is not attached and the window says so: try again in a moment. Changes you typed into the file are
+  saved first (with **Choose files…** or a typed path, wait for the automatic save).
 - **A note file from your disk that holds your private parts asks first.** When you attach a `.md` file with **Choose files…**
   or by typing its path, and the file holds comments (`%%…%%`, `<!-- … -->`) or versions of your own, a window shows each of
   those parts, with its kind and its line ("Comment, line 12", "Your version, lines 20 to 31") and its text, and one click

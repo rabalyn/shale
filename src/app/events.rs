@@ -60,7 +60,6 @@ pub(crate) fn modal_kind(modal: &Modal) -> String {
         Modal::Import(_) => "import",
         Modal::ImportSummary(_) => "import_summary",
         Modal::LiftPaste { .. } => "lift_paste",
-        Modal::OutsideFiles { .. } => "outside_files",
         Modal::PaperlessConsent { .. } => "paperless_consent",
         Modal::AddonConsent(_) => "addon_consent",
         Modal::AddonsMove => "addons_move",

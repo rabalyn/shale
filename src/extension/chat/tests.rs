@@ -124,6 +124,34 @@ fn ext_171_the_account_is_opened_with_its_session_when_the_add_on_agreed_on_sess
     session::clear(&rig.addon, "m1-open");
 }
 
+// spec: CHAT-231
+#[test]
+fn chat_231_an_account_whose_keyring_does_not_answer_is_not_opened_and_not_signed_out_and_is_opened_once_it_does() {
+    let rig = Rig::new("silent");
+    let account = "m1-silent";
+    kept_session(&rig.addon, account);
+    crate::secrets::FAULTS.set_silent(account, true);
+    let mut source = rig.source(account);
+    let mut heard = Vec::new();
+    wait_for("the word about the keyring", || {
+        rig.pump();
+        heard.extend(source.poll());
+        heard.iter().any(|u| matches!(u, ChatUpdate::Error(t) if t == &crate::i18n::tr("chat-keyring-silent")))
+    });
+    heard.extend(source.poll());
+    assert!(rig.fake.requests(ACCOUNT_OPEN).is_empty() && !source.is_open(), "no account/open without a session: {heard:?}");
+    assert_eq!(heard.iter().filter(|u| matches!(u, ChatUpdate::Error(_))).count(), 1, "said once: {heard:?}");
+    crate::secrets::FAULTS.set_silent(account, false);
+    wait_for("the account to be open", || {
+        rig.pump();
+        source.poll();
+        source.is_open()
+    });
+    let open: AccountOpen = serde_json::from_value(rig.fake.requests(ACCOUNT_OPEN)[0].clone()).unwrap();
+    assert_eq!(open.session.map(|s| s.access_token.expose().to_string()), Some("ACCESS-1".to_string()));
+    session::clear(&rig.addon, account);
+}
+
 // spec: EXT-171
 #[test]
 fn ext_171_an_add_on_that_did_not_agree_on_session_secret_is_handed_no_session() {
@@ -1210,7 +1238,8 @@ fn ext_176_the_sign_in_is_the_flow_of_the_add_on_with_the_redirect_handed_over_o
     assert_eq!(told.len(), 1);
     assert!(told[0].starts_with("http://127.0.0.1:") && told[0].ends_with('/'), "{told:?}");
     assert!(events.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { url }) if url.contains(&told[0].replace(':', "%3A").replace('/', "%2F")))));
-    // the session the add-on reported is in the keyring of the host
+    // the session the add-on reported is in the keyring of the host (its own thread writes it, and this fake does not wait for the answer as a real add-on does)
+    wait_for("the session in the keyring", || session::read(&rig.addon, &account.id).unwrap().is_some());
     let kept = session::read(&rig.addon, &account.id).unwrap().expect("the session was kept");
     assert_eq!((kept.access_token.expose(), kept.refresh_token.as_ref().map(Secret::expose), kept.store_key.expose()), ("ACCESS-1", Some("REFRESH-1"), "STORE-1"));
     session::clear(&rig.addon, &account.id);

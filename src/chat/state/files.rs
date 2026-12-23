@@ -47,6 +47,8 @@ pub struct Env {
     /// the vault's root, `None` while none is open
     pub root: Option<PathBuf>,
     pub check: CheckEnv,
+    /// the vault files with text that is only in memory (vault-relative): none of them is read until it is saved (DATA-041)
+    pub unsaved: Vec<PathBuf>,
 }
 
 /// Where a file's dialog stands.
@@ -280,6 +282,8 @@ impl Files {
             let (flag, labeller, wake) = (cancel.flag(), task.labeller(), wake.clone());
             let cap = self.limits.get(&chat.account).copied().flatten().unwrap_or(attach::FALLBACK_CAP);
             let (read, confirmed) = (cand.clone(), prepared.clone());
+            // typed since the confirmation and not saved yet: the file on disk is not what the person has, so it asks again
+            let typed = self.env.unsaved.iter().any(|u| u.as_path() == std::path::Path::new(&cand.rel));
             let (tx, job) = std::sync::mpsc::channel();
             #[cfg(test)]
             let gate = self.read_gates.remove(&cand.name);
@@ -288,6 +292,9 @@ impl Files {
                     #[cfg(test)]
                     if let Some(gate) = gate {
                         let _ = gate.recv();
+                    }
+                    if typed {
+                        return Err(ReadError::Changed);
                     }
                     attach::read_confirmed(&root, &read, &confirmed, cap, &flag)
                 },
@@ -341,6 +348,13 @@ impl Files {
             return;
         }
         if p.job.is_none() {
+            // typed text of the file is saved first (DATA-039): the autosave writes it in a moment
+            if env.unsaved.iter().any(|u| u.as_path() == std::path::Path::new(&p.cand.rel)) {
+                if now - p.since > CHECK_TIMEOUT {
+                    p.stage = Stage::Unsendable(crate::i18n::tr_args("flush-failed", &[("name", &p.cand.rel)]));
+                }
+                return;
+            }
             // the file is read with the cap of the server's limit, so the check waits for its answer (a moment, else the usual limit)
             let cap = match limits.get(&p.chat.account) {
                 Some(limit) => limit.unwrap_or(attach::FALLBACK_CAP),
@@ -497,7 +511,12 @@ impl ChatState {
                     Ok(Ok(bytes)) => u.stage = UploadStage::Waiting(FileOut { name: cand.name.clone(), mime: cand.mime.clone(), bytes: std::sync::Arc::new(bytes) }),
                     // the file is not the one that was confirmed: nothing is sent, and the dialog asks again with what it is now
                     Ok(Err(ReadError::Changed)) => {
-                        again.push((u.chat.clone(), cand, confirmed));
+                        again.push((u.chat.clone(), cand, confirmed, None));
+                        continue;
+                    }
+                    // the files of the vault are busy: nothing is sent, and the file waits in its dialog
+                    Ok(Err(ReadError::Busy(why))) => {
+                        again.push((u.chat.clone(), cand, confirmed, Some(why)));
                         continue;
                     }
                     Ok(Err(ReadError::Failed(why))) | Err(why) => {
@@ -559,9 +578,14 @@ impl ChatState {
             }
         }
         self.files.uploads = keep;
-        // a file that is not the one that was confirmed asks again, on its own and before the others
-        for (chat, cand, confirmed) in again.into_iter().rev() {
-            let notice = format!("{} changed after you confirmed it ({} then), so nothing was sent. This asks again with the file as it is now.", cand.name, attach::size_words(confirmed.size));
+        self.ask_again(again, now);
+    }
+
+    /// A file that is not the one that was confirmed, or that could not be read because the files of the vault are busy (the
+    /// words of the fourth field), asks again, on its own and before the others.
+    fn ask_again(&mut self, again: Vec<(ChatRef, Candidate, Prepared, Option<String>)>, now: f64) {
+        for (chat, cand, confirmed, busy) in again.into_iter().rev() {
+            let notice = busy.unwrap_or_else(|| format!("{} changed after you confirmed it ({} then), so nothing was sent. This asks again with the file as it is now.", cand.name, attach::size_words(confirmed.size)));
             self.files.begin(&chat, vec![cand], false, true, now);
             if let Some(p) = self.files.asking.front_mut() {
                 p.notice = Some(notice);
@@ -630,7 +654,7 @@ mod tests {
     #[test]
     fn chat_526_a_check_that_does_not_finish_in_time_makes_the_note_unsendable() {
         let busy = Busy::default();
-        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default() }, ..Default::default() };
+        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default(), unsaved: vec![] }, ..Default::default() };
         let chat = ChatRef { account: "a".into(), room: "!r".into() };
         files.begin(&chat, vec![note("N.md")], false, false, 0.0);
         // a check that is still running when the time is up
@@ -656,7 +680,7 @@ mod tests {
     #[test]
     fn chat_526_a_check_does_not_start_without_the_notes_of_the_vault_and_is_not_sendable_when_they_never_come() {
         let busy = Busy::default();
-        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default() }, ..Default::default() };
+        let mut files = Files { env: Env { busy: busy.clone(), root: Some(std::env::temp_dir()), check: CheckEnv::default(), unsaved: vec![] }, ..Default::default() };
         let chat = ChatRef { account: "a".into(), room: "!r".into() };
         files.limits.insert("a".into(), None);
         files.begin(&chat, vec![note("N.md")], false, false, 0.0);

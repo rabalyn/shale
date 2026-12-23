@@ -10,7 +10,7 @@ use crate::hello::answer_host_hello;
 use crate::long;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{read_message, write_message, FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
-use shale_source_protocol::{methods, Hello, Negotiated, TaskCancel};
+use shale_source_protocol::{methods, wrong_kind, Hello, Kind, Negotiated, TaskCancel};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufReader, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -48,6 +48,10 @@ impl Outbox {
 
     /// A notification to the host. One that is too long is dropped and said on stderr (EXT-202); a host that is gone has nobody to tell.
     pub fn notify(&self, method: &str, params: impl serde::Serialize) {
+        if let Some(why) = wrong_kind(method, Kind::Notification) {
+            eprintln!("not sent: {why}");
+            return;
+        }
         let message = Message::notification(method, params);
         if let Err(FrameError::TooLong) = self.send(&message) {
             long::note_dropped(&message);
@@ -56,6 +60,11 @@ impl Outbox {
 
     /// A request to the host; `then` is called with its answer when the reader has routed it back, or with an error when the host closes first.
     pub fn request_with(&self, method: &str, params: impl serde::Serialize, then: impl FnOnce(Answer) + Send + 'static) {
+        // a method sent in the wrong kind is never heard (EXT-455): it fails here, at once and in words
+        if let Some(why) = wrong_kind(method, Kind::Request) {
+            eprintln!("not sent: {why}");
+            return then(Err(RpcError::new(INTERNAL_ERROR, why)));
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         lock(&self.pending).insert(id, Box::new(then));
         let request = Message::request(id, method, params);

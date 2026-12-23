@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Graph, Focus timer, Matrix, Zammad, Paperless, Add-ons with a page for each add-on below it, and the page Web clipper among them, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Calendar, Notifications, Search, Graph, Focus timer, Add-ons with a page below it for each add-on, the web clipper and the built-in services Feeds, Mail, Paperless, Publishing and Sync, then Import, Templates, Data, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -43,6 +43,8 @@ The **Editor** tab holds the settings of the editor (cursor, links, drawings, th
 # Finding a setting
 
 ![[settings-find.webp]]
+
+**Where a service's settings are.** An add-on has one page, its own below **Add-ons** in the list on the left, and no second one at the top. The services still built into Shale have their pages there too: **Feeds**, **Mail**, **Paperless**, **Publishing** (the vault as a website) and **Sync** (git sync, the file history and the note about media outside the vault), together with the add-ons and the web clipper in alphabetical order. **Matrix** and **LaTeX** are the pages of those add-ons; **CalDAV** holds "Your other addresses", while **Calendar** (the calendars and the week start) stays at the top.
 
 The field at the top of the Settings window (**Ctrl+F**, or **/** while no text field has the keyboard)
 searches every setting of every tab and the actions of the Keybindings tab. Type a few words: a
@@ -150,6 +152,7 @@ size of the two editor areas when you updated.
 | `numbered_headings` | on | Editor, "Number headings": `#` and deeper show 1, 1.1, 1.2 before their text; a note's front matter `numbered-headings: true` or `false` overrides it for that note (see [[Notes and links]]) |
 | `format_toolbar` | on | Settings → Editor → Editing, "Show formatting toolbar above the text of a note" |
 | `thesis_toolbar` | off | Editing, "Show thesis toolbar": the thesis bar (citations, references, labels, markers, parts, captions, the formula builder) under the formatting toolbar for every note; off, it still shows for a note with `bibliography:`, `thesis-part:`, `float-numbering:` or `latex-template:` in its properties, or on a tab switched on with the ⋯ menu ([[Editor#The thesis bar]]) |
+| `toolbar_buttons` | unset (the standard row) | The "Choose buttons" list in the toolbar's ⋯: the names of the buttons kept in the row ([[Editor#Formatting toolbar]]) |
 | `toolbar_size` | 110 | Editing, "Toolbar button size": the size of the toolbar's buttons in percent, 80 to 200 in steps of 10 |
 | `link_preview_width` | 640 (at least 240, at most the window) | Vim, "Link preview size", the first number; also set by dragging the preview's edges |
 | `link_preview_height` | 480 (at least 160, at most the window) | Editor, "Link preview size (Shift+K)", the second number; "Reset size" brings back 640 x 480 |
@@ -196,16 +199,16 @@ size of the two editor areas when you updated.
 |---|---|---|
 | `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a calendar of an add-on, see the next row; a CalDAV entry with a URL, user name and password is what earlier versions wrote: it moves to the add-on at the start) | Settings → Calendar → Calendars… |
 | `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog; the weeks of the graph's year rings start on this day too, and with Sunday week 1 is the week that holds 1 January |
-| `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
+| `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Add-ons → CalDAV, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
 ## Mail ([[Mail]])
 
 | Key | Default | Where |
 |---|---|---|
 | `mail_accounts` | empty; one entry per account, fields below | Mail view → Accounts… |
-| `mail_sync_minutes` | 10 (0 = only with Sync) | Settings → Mail, and Accounts… |
-| `mail_mark_read` | on | Settings → Mail, and Accounts…, "Mark as read when opened" |
-| `mail_mark_read_secs` | 2 (0 = at once) | Settings → Mail, and Accounts… |
+| `mail_sync_minutes` | 10 (0 = only with Sync) | Settings → Add-ons → Mail, and Accounts… |
+| `mail_mark_read` | on | Settings → Add-ons → Mail, and Accounts…, "Mark as read when opened" |
+| `mail_mark_read_secs` | 2 (0 = at once) | Settings → Add-ons → Mail, and Accounts… |
 | `mail_undo_secs` | 10 (0 = send at once) | Accounts…, Sending, "Undo send" |
 | `mail_encryption_consent` | none (nothing is decrypted); the date you typed the consent sentence | Accounts…, Encryption |
 
@@ -245,33 +248,33 @@ system keyring, never in this file):
 | `social_accounts` | empty | Feeds → Accounts… (secrets in the keyring; a Mastodon account also keeps `scopes`, the permissions its token was given: "read write" lets Shale like, boost and post) |
 | `social_last` | none; the account and feed shown last | set by Shale |
 | `social_replies` | off | the tick "Include replies from others" in the Import dialog |
-| `social_check_minutes` | 5 (0 = never) | Settings → Feeds, and Feeds → Accounts… |
+| `social_check_minutes` | 5 (0 = never) | Settings → Add-ons → Feeds, and Feeds → Accounts… |
 | `social_accounts[].post_language` | the language of the account's last post | kept by Shale: the next post of the account starts with it |
-| `social_post_language` | the language of the system's locale ("en" without one); "" = none | Settings → Feeds → Post language: the language a new post in the feed view starts with (two-letter code) |
+| `social_post_language` | the language of the system's locale ("en" without one); "" = none | Settings → Add-ons → Feeds → Post language: the language a new post in the feed view starts with (two-letter code) |
 
 ## Matrix ([[Chat]])
 
-Matrix is an add-on: install it and switch it on in Settings → Add-ons ([[Add-ons]]). Without it this tab shows a note and a button that opens the add-on's page, and the accounts below stay listed as not connected. Accounts, their stores and their sessions from before Matrix became an add-on are moved over by themselves at the first start of the chat ([[Chat#The Matrix add-on]]); the setting `chat_accounts` is read as before.
+Matrix is an add-on: install it and switch it on in Settings → Add-ons ([[Add-ons]]). The settings below are on its own page there. While it is off, the page says so with a button that switches it on, the fields cannot be changed, and the accounts stay listed as not connected. Accounts, their stores and their sessions from before Matrix became an add-on are moved over by themselves at the first start of the chat ([[Chat#The Matrix add-on]]); the setting `chat_accounts` is read as before.
 
 | Key | Default | Where |
 |---|---|---|
-| `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
+| `chat_accounts` | empty | Settings → Add-ons → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
 | `chat_accounts[].demo` | off | set by Add demo account: a made-up account that talks to no server |
-| `chat_accounts[].archive_consent` | none | Settings → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
-| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, `since`, the time the archive starts from, and `attachments`, the room's own say on saving attachments: `true`, `false`, or absent for as the account); set from a room's ⋯ menu or its right-click menu in the room list, Stop in Settings → Matrix |
-| `chat_archive_folder` | `Chat` | Settings → Matrix → Folder for saved chats: a folder **below the addons folder** (Settings → Vault, `addons` by default), so `Chat` is `addons/Chat` (an older value such as `Archive/Chat` was turned once into its last name, `Chat`, when this Shale first started); each account and room gets a folder in it, and a room's folder has the year and the month (`<YYYY>/<MM>/`) with one note per day (`<room> YYYY-MM-DD.md`); the files of a day go to `data/<YYYY>/<MM>/<note name> files/` of the same folder. A name that leaves the addons folder (`..`, a full path, a link that leads out) is refused, with the setting named, and nothing is saved |
-| `chat_archive_attachments` | on | Settings → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account); a room's right-click menu → Save attachments can overrule it for that room |
-| *(a line, no key)* | | Settings → Matrix → Deleted messages: "N deleted messages still have text of yours below them" with **Show**: the question of OWN-016 is read from your notes, so it also covers deletions that came from another device; what you answered Keep is remembered on this computer only (`questions.json` next to the queue of the purge, no text in it). |
-| *(a line and a button, no key)* | | Settings → Matrix → Deleted messages: where the one-time search of the history for chat messages that were deleted earlier stands (found nothing, waits for your answer, "Not now", the synced history is left alone because rewriting it is off, done), with the numbers (messages, notes, commits, versions looked through); **Search again and ask** runs it again and asks. The state is kept on this computer only (`earlier.json` next to the queue of the purge, a word and numbers, never an id or a text), see [[Chat]] |
-| `chat_hold_hours` | `24` | Settings → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
-| `chat_purge_synced` | off | Settings → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
-| `chat_archive_max_file_mb` | `250` | Settings → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
-| `chat_send_key` | `ctrl_enter` | Settings → Matrix → Sending → Send a message with: `ctrl_enter` (Ctrl+Enter, Cmd+Enter on macOS, sends; Enter adds a line) or `enter` (Enter sends; Shift+Enter adds a line); Enter never sends while an input method is composing. |
-| `chat_send_undo_seconds` | `5` | Settings → Matrix → Sending → Undo window (seconds): how long a sent message waits on this computer so that Undo takes it back, 0 to 30, 0 = no wait. A message waits this long on this computer; Undo takes it back; Send now ends the wait |
-| `chat_read_receipts` | `off` | Settings → Matrix → Sending → Read receipts: `off`, `private` or `public`; whether others see that you read a room. Off by default: nothing is sent, and the other clients' counts stay as they were. Applies to every account, for rooms opened afterwards |
-| `chat_typing_notices` | off | Settings → Matrix → Sending → Tell the room while I type: off by default, nothing is sent while you type, not even the end of a notice. Applies to every account |
-| `chat_exclude_insecure_devices` | off | Settings → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; also messages from devices that are not cross-signed are shown as unreadable; changing it ends the connection of the accounts and builds it again |
-| `chat_preview` | on | Settings → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
+| `chat_accounts[].archive_consent` | none | Settings → Add-ons → Matrix → Saving chats into the vault: when you typed the consent to store that account's decrypted chats as plain notes; without it nothing is saved or archived. Withdraw consent removes it (and stops the automatic archive) |
+| `chat_accounts[].auto_archive` | empty | the rooms archived automatically (`room`, `since`, the time the archive starts from, and `attachments`, the room's own say on saving attachments: `true`, `false`, or absent for as the account); set from a room's ⋯ menu or its right-click menu in the room list, Stop in Settings → Add-ons → Matrix |
+| `chat_archive_folder` | `Chat` | Settings → Add-ons → Matrix → Folder for saved chats: a folder **below the addons folder** (Settings → Vault, `addons` by default), so `Chat` is `addons/Chat` (an older value such as `Archive/Chat` was turned once into its last name, `Chat`, when this Shale first started); each account and room gets a folder in it, and a room's folder has the year and the month (`<YYYY>/<MM>/`) with one note per day (`<room> YYYY-MM-DD.md`); the files of a day go to `data/<YYYY>/<MM>/<note name> files/` of the same folder. A name that leaves the addons folder (`..`, a full path, a link that leads out) is refused, with the setting named, and nothing is saved |
+| `chat_archive_attachments` | on | Settings → Add-ons → Matrix → Also save attachments of automatically archived rooms: the pictures and files of those rooms go into `z_media/` in the background (needs the consent of the account); a room's right-click menu → Save attachments can overrule it for that room |
+| *(a line, no key)* | | Settings → Add-ons → Matrix → Deleted messages: "N deleted messages still have text of yours below them" with **Show**: the question of OWN-016 is read from your notes, so it also covers deletions that came from another device; what you answered Keep is remembered on this computer only (`questions.json` next to the queue of the purge, no text in it). |
+| *(a line and a button, no key)* | | Settings → Add-ons → Matrix → Deleted messages: where the one-time search of the history for chat messages that were deleted earlier stands (found nothing, waits for your answer, "Not now", the synced history is left alone because rewriting it is off, done), with the numbers (messages, notes, commits, versions looked through); **Search again and ask** runs it again and asks. The state is kept on this computer only (`earlier.json` next to the queue of the purge, a word and numbers, never an id or a text), see [[Chat]] |
+| `chat_hold_hours` | `24` | Settings → Add-ons → Matrix → Deleted messages → Keep chat notes out of the history for … hours: a note of a chat, and the files it links in `z_media/`, are not committed by the file history or by a git sync until they were unchanged for this long, so a message that is deleted meanwhile never reaches a history (0: off) |
+| `chat_purge_synced` | off | Settings → Add-ons → Matrix → Deleted messages → Also purge deleted chat messages from the synced history (rewrites history and force-pushes): turned on by typing `I agree to rewrite the synced history`; each run is asked first and pushed with a lease; other devices follow when they sync; what a purge cannot reach is listed there and in [[Chat]] |
+| `chat_archive_max_file_mb` | `250` | Settings → Add-ons → Matrix → Largest file saved by itself (megabytes): a larger file, or one of unknown size, is not saved by the automatic archive; save it by hand from its message |
+| `chat_send_key` | `ctrl_enter` | Settings → Add-ons → Matrix → Sending → Send a message with: `ctrl_enter` (Ctrl+Enter, Cmd+Enter on macOS, sends; Enter adds a line) or `enter` (Enter sends; Shift+Enter adds a line); Enter never sends while an input method is composing. |
+| `chat_send_undo_seconds` | `5` | Settings → Add-ons → Matrix → Sending → Undo window (seconds): how long a sent message waits on this computer so that Undo takes it back, 0 to 30, 0 = no wait. A message waits this long on this computer; Undo takes it back; Send now ends the wait |
+| `chat_read_receipts` | `off` | Settings → Add-ons → Matrix → Sending → Read receipts: `off`, `private` or `public`; whether others see that you read a room. Off by default: nothing is sent, and the other clients' counts stay as they were. Applies to every account, for rooms opened afterwards |
+| `chat_typing_notices` | off | Settings → Add-ons → Matrix → Sending → Tell the room while I type: off by default, nothing is sent while you type, not even the end of a notice. Applies to every account |
+| `chat_exclude_insecure_devices` | off | Settings → Add-ons → Matrix → Sending → Exclude insecure devices when sending: encrypted messages go only to devices their owner has signed; off by default, as in Element X; also messages from devices that are not cross-signed are shown as unreadable; changing it ends the connection of the accounts and builds it again |
+| `chat_preview` | on | Settings → Add-ons → Matrix → Sending → Show a preview below the box: the input box shows the message as other clients will show it; it can be switched off in the box too |
 
 ## Paperless ([[Paperless]])
 
@@ -279,10 +282,10 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 
 | Key | Default | Where |
 |---|---|---|
-| `paperless.url` | none (no server) | Settings → Paperless → Address: the address of the server, `https` (or `http` for a server on this computer); no user name, password, query or fragment, a trailing slash and a `/api` suffix are removed. Empty: no server |
-| `paperless.aliases` | empty | Settings → Paperless → Other addresses: more addresses of the same server, up to 8, one per line; links to them are Paperless links too (preview, menu); **Rewrite Paperless links…** (shown when there are aliases) turns the links of an alias into links on the address, in this note or the whole vault |
-| `paperless.prefix` | `d` | Settings → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server (the search starts 250 ms after the last key, from two characters; see [[Paperless]]); not `p` (the people) |
-| `paperless.pick` | `link` | Settings → Paperless → A picked document: `link` puts a link into the note, `download` saves the PDF in the vault; a note's front matter `paperless:` decides for that note |
+| `paperless.url` | none (no server) | Settings → Add-ons → Paperless → Address: the address of the server, `https` (or `http` for a server on this computer); no user name, password, query or fragment, a trailing slash and a `/api` suffix are removed. Empty: no server |
+| `paperless.aliases` | empty | Settings → Add-ons → Paperless → Other addresses: more addresses of the same server, up to 8, one per line; links to them are Paperless links too (preview, menu); **Rewrite Paperless links…** (shown when there are aliases) turns the links of an alias into links on the address, in this note or the whole vault |
+| `paperless.prefix` | `d` | Settings → Add-ons → Paperless → Prefix: one to three letters or digits that follow `[[` (`[[d `) to ask the server (the search starts 250 ms after the last key, from two characters; see [[Paperless]]); not `p` (the people) |
+| `paperless.pick` | `link` | Settings → Add-ons → Paperless → A picked document: `link` puts a link into the note, `download` saves the PDF in the vault; a note's front matter `paperless:` decides for that note |
 
 ## Zammad ([[Zammad]])
 
@@ -339,7 +342,7 @@ The same page lists the **template problems**: the template files that cannot be
 
 | Key | Default | Where |
 |---|---|---|
-| `outside_files` | `"Ask"` (`"Copy"`, `"Link"`) | Settings → Import, "Files from outside the vault": what a `[!` pick, a paste or an import does with a picture, PDF, sound or video that is not in the vault: ask, copy it into `z_media/` or link it where it is; the start value of the Copy / Link choice in the Import dialog (Ask starts at Copy); other files are always copied; global config; see [[Sounds and videos]] |
+| `outside_files` | `"Ask"` (`"Copy"`, `"Link"`) | Settings → Import, "Files from outside the vault": what a `[!` pick or an import does with a picture, PDF, sound or video that is not in the vault: ask, copy it into `z_media/` or link it where it is; a paste never asks and copies, except with `"Link"`; the start value of the Copy / Link choice in the Import dialog (Ask starts at Copy); other files are always copied; global config; see [[Sounds and videos]] |
 | `docx_import` | off | Settings → Import, "Import Word files as notes (needs pandoc)"; global config |
 | `import_header_list` | off | Settings → Import, "Header list in the note body" (e-mails, events and saved posts); the start value of the box of the same name in the Import dialog |
 | `import_skip_signatures` | on | Settings → Import, "Skip signatures": the start value of the box of the same name in the Import dialog; the signature files of signed mail and the pictures of signature blocks start unticked, and the signature text of the mail and of the mails it quotes is cut |
@@ -366,13 +369,13 @@ never written into a vault. Settings → Web clipper (its own page below Add-ons
 
 ## LaTeX ([[PDF]])
 
-Settings → LaTeX is the table `[tex]` in the settings file. The page needs the LaTeX add-on (Settings → Add-ons) for its test and for the template sets; without it the page says so and has a button to the add-on's page.
+Settings → Add-ons → LaTeX is the table `[tex]` in the settings file. The page needs the LaTeX add-on (Settings → Add-ons) for its test and for the template sets; without it the page says so and has a button to the add-on's page.
 
 | Key | Default | Where |
 |---|---|---|
-| `tex` | the group of the two keys below | Settings → LaTeX |
-| `tex.engine` | `Auto` (the TeX Live that Shale installs when it is there, else the `lualatex` of your computer when it is new enough and has all the packages); `System` (the `lualatex` of your computer); `Managed` (the TeX Live that Shale installs) | Settings → LaTeX, "TeX to use" |
-| `tex.repository` | `https://mirror.ctan.org/systems/texlive/tlnet` (the TeX Live repository the install and the update download from) | Settings → LaTeX, "Download address" |
+| `tex` | the group of the two keys below | Settings → Add-ons → LaTeX |
+| `tex.engine` | `Auto` (the TeX Live that Shale installs when it is there, else the `lualatex` of your computer when it is new enough and has all the packages); `System` (the `lualatex` of your computer); `Managed` (the TeX Live that Shale installs) | Settings → Add-ons → LaTeX, "TeX to use" |
+| `tex.repository` | `https://mirror.ctan.org/systems/texlive/tlnet` (the TeX Live repository the install and the update download from) | Settings → Add-ons → LaTeX, "Download address" |
 
 The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a settings file of their own each, `templates/tex/<set>/settings.toml`, which lives in the vault and not in the settings file of Shale:
 
@@ -380,10 +383,10 @@ The template sets of the vault ([[PDF]], "LaTeX export: template sets") have a s
 |---|---|---|
 | `accent` | `9c` for the TU Darmstadt set, `4` for the Hochschule Hannover sets (the faculty: 0 grey, 1 to 5 the faculties I to V, 6 central units), empty for sets that have no accent, such as the KOMA-Script thesis set (the accent colour of the templates, or what the set calls it) | `settings.toml` of the set, the guided setup (a list of the set's own choices, such as the faculties, when it has one) |
 | `language` | `en` (or `de`) | `settings.toml` of the set, the guided setup |
-| `department` | empty (used when a note gives no department) | `settings.toml` of the set, the guided setup (Settings → LaTeX → Set up LaTeX export…) |
+| `department` | empty (used when a note gives no department) | `settings.toml` of the set, the guided setup (Settings → Add-ons → LaTeX → Set up LaTeX export…) |
 | `author` | empty (used for the author field when a note gives none) | `settings.toml` of the set, the guided setup |
-| `logo` | none, set by Settings → LaTeX → Template sets → Choose logo… | `settings.toml` of the set |
-| `department_logo` | none, set by Settings → LaTeX → Template sets → Choose department logo… (cleared by Remove department logo); the logo of your department, shown under the TU logo | `settings.toml` of the set, the guided setup (logo step) |
+| `logo` | none, set by Settings → Add-ons → LaTeX → Template sets → Choose logo… | `settings.toml` of the set |
+| `department_logo` | none, set by Settings → Add-ons → LaTeX → Template sets → Choose department logo… (cleared by Remove department logo); the logo of your department, shown under the TU logo | `settings.toml` of the set, the guided setup (logo step) |
 | `citation_style` | empty (`authoryear`); `authoryear` in the KOMA-Script thesis set | `settings.toml` of the set |
 | `table_caption`, `figure_caption` | empty (tables above, figures below); `above` and `below` in the KOMA-Script thesis set | `settings.toml` of the set |
 | `font`, `font_sans`, `font_mono` | empty (the template's fonts); `XCharter` and `Roboto` in the KOMA-Script thesis set | `settings.toml` of the set |
@@ -561,24 +564,24 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `graph_filter` | everything on (not in the file while it is the default; `years_off` a list of years, `months_off` a list of month numbers 1 to 12, `undated_off` true to hide the notes without a date, `types_off` a list of the ids of the note types that are off (`person`, `mail`, `zammad/ticket`…; every type of the vault is on while the list is empty), `top` how many of the most linked notes the filter lists (10, 1 to 50), `limit_links` whether a busy note draws only its newest links in the year rings (true), `limit_over` from how many links on (20, 1 to 1000) and `limit_keep` how many it keeps (10, 1 to 100), `focus` `[2025, 3]` to show only that month of that year (a click on a month of a ring; not in the file while there is none); numbers outside their range are brought into it) | **Filter** above the graph, or in the right-click menu of the graph in the side panel ([[Graph and backlinks]]); the vault's choice for both graphs | **Since graph views (#1140) the years, months, undated switch and focused month are a view's own (`.shale/graphs/<id>.json`); on the first start the old values move into the first view. Only `top`, `limit_links`, `limit_over` and `limit_keep` stay here and are the same for every view.**
 | `graph_follow` | old key, only read: moves into the first graph view on the first start and is not written again | now a view's own: the pin button above the graph, saved in `.shale/graphs/<id>.json` ([[Graph and backlinks]]) |
 | `trash_empty_days` | 30 (not in the file while it is 30; a whole number of days, 0 = never) | Settings → Vault → Trash, "Empty the trash after": a day of the vault's `.trash/<date>/` folders that is this many days old or older is removed for good, once a day and when the vault opens; 0 turns it off ([[Notes and links#The trash]]) |
-| `sync` | the group of the four keys below | Settings → Sync |
-| `sync.enabled` | on (only matters when the vault is a git repository; a folder with its own `.git` asks first when it is opened, "Don't sync" sets it off) | Settings → Sync, "Sync this vault automatically" ([[Git sync]]) |
+| `sync` | the group of the four keys below | Settings → Add-ons → Sync |
+| `sync.enabled` | on (only matters when the vault is a git repository; a folder with its own `.git` asks first when it is opened, "Don't sync" sets it off) | Settings → Add-ons → Sync, "Sync this vault automatically" ([[Git sync]]) |
 | `sync.interval_minutes` | 5 (1 to 1440) | Git sync, "Every … minutes" |
 | `sync.commit_prefix` | empty | Git sync, "Commit message prefix" |
 | `sync.commit_suffix` | empty | Git sync, "suffix" |
 | `sync.lfs_download` | `on_demand` (a file stored with Git LFS (sounds, videos, PDFs, pictures) is downloaded when you play or open it; `always`: after every sync) | Git sync, "Download Git LFS files after every sync" (shown only when `git-lfs` is installed) |
-| `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Publishing ([[Publishing a vault]]) |
-| `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Publishing, "Publish this vault as a website" |
-| `publish.all_notes` | off (on: every note but the private notes) | Settings → Publishing, "All notes" |
-| `publish.include_folders`, `publish.include_tags` | empty lists (the notes in these folders, the notes with these tags) | Settings → Publishing, "Publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
-| `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Publishing, "Never publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
-| `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Publishing, the dialog "Check for personal data before publishing" |
-| (not a setting) `.shale/personal-data.json`, `.shale/personal-scan.json` | what you allowed in the personal-data check (hashes, no values) and the notes found clean (paths and hashes); local to this computer, never published or synced; delete them to be asked again | Settings → Publishing, the dialog "Check for personal data before publishing" |
-| `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Publishing, "Also publish" |
-| `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Publishing, "Address of the site" |
-| `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Publishing, "Include images from the web" |
-| `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Publishing, "Include files from outside the vault" |
-| `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Publishing, "Address of the publish repository" and "Branch" |
+| `publish` | the group of the keys below; it is not in the file while all of them are default | Settings → Add-ons → Publishing ([[Publishing a vault]]) |
+| `publish.enabled` | off (nothing is published; `shale export site` writes only the hello-world page) | Settings → Add-ons → Publishing, "Publish this vault as a website" |
+| `publish.all_notes` | off (on: every note but the private notes) | Settings → Add-ons → Publishing, "All notes" |
+| `publish.include_folders`, `publish.include_tags` | empty lists (the notes in these folders, the notes with these tags) | Settings → Add-ons → Publishing, "Publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
+| `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Add-ons → Publishing, "Never publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
+| `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
+| (not a setting) `.shale/personal-data.json`, `.shale/personal-scan.json` | what you allowed in the personal-data check (hashes, no values) and the notes found clean (paths and hashes); local to this computer, never published or synced; delete them to be asked again | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
+| `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Add-ons → Publishing, "Also publish" |
+| `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Add-ons → Publishing, "Address of the site" |
+| `publish.web_images` | off (on: the images from the web, `![alt](https://…)`, that published notes show are downloaded and published with the site; one that cannot be had stays a link and is a warning of the build) | Settings → Add-ons → Publishing, "Include images from the web" |
+| `publish.outside_media` | off (on: the pictures, sounds and videos from outside the vault, a library link `@Name/…` or a `file://` address, that published notes show are copied into the site and so made public; off: the page shows the file's name and the build has a warning) | Settings → Add-ons → Publishing, "Include files from outside the vault" |
+| `publish.url`, `publish.branch` | empty (the repository the site is pushed to, and its branch, `main` when empty; an address with a password is not kept) | Settings → Add-ons → Publishing, "Address of the publish repository" and "Branch" |
 | `sinks.xwiki.push` | the group of the keys below (it was `xwiki` before the XWiki export became an add-on; a vault that has the old group is moved when it is opened); it is not in the file while all of them are default; no password and no cookie is ever in it (they are in the keyring) | Settings → Add-ons → XWiki, "Push to an XWiki" ([[Publishing a vault#Publishing to an XWiki]]) |
 | `sinks.xwiki.push.enabled` | off (`shale publish xwiki` and `shale export xwiki` refuse to run) | Settings → Add-ons → XWiki, "Push notes of this vault to an XWiki" |
 | `sinks.xwiki.push.url` | empty (the address of the XWiki, `https://…`; `http://` only for this computer) | Settings → Add-ons → XWiki, "Address of the XWiki" |
@@ -589,9 +592,9 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sinks.xwiki.push.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Add-ons → XWiki, "User name" |
 | `sinks.xwiki.push.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Add-ons → XWiki, "Notes to push" (the lists, "All notes" and the private kinds) |
 
-Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
+Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Add-ons → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
-Settings → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the
+Settings → Add-ons → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the
 address field and **Connect** are under **Advanced**. The wizard adds no setting of its own: it turns `history.enabled` on, and for a server it
 sets the vault's `origin` and `sync.enabled`. A token is kept in the system keyring, never in a settings file. Where the vault is (a network
 folder or a cloud-synced folder) is a warning, not a setting.
@@ -600,18 +603,18 @@ The settings of the git that Shale runs are in the settings file of this compute
 
 | Setting | Default | Where |
 |---|---|---|
-| `git` | the group of the two keys below | Settings → Sync |
-| `git.choice` | `Auto` (the git of this computer when there is one, else Shale's own; `System`: only the git of `PATH`; `Managed`: Shale's own, where Shale installs only git-lfs the git of `PATH` with that git-lfs) | Settings → Sync, "Git to use" |
-| `git.updates` | `Off` (no request; `Notify`: look 30 seconds after the start and weekly and say so; `Install`: and install it) | Settings → Sync, "New versions" (shown once Shale's git is installed) |
+| `git` | the group of the two keys below | Settings → Add-ons → Sync |
+| `git.choice` | `Auto` (the git of this computer when there is one, else Shale's own; `System`: only the git of `PATH`; `Managed`: Shale's own, where Shale installs only git-lfs the git of `PATH` with that git-lfs) | Settings → Add-ons → Sync, "Git to use" |
+| `git.updates` | `Off` (no request; `Notify`: look 30 seconds after the start and weekly and say so; `Install`: and install it) | Settings → Add-ons → Sync, "New versions" (shown once Shale's git is installed) |
 
 The file history ([[File history]]) is set in the settings file of this computer:
 
 | Setting | Default | Where |
 |---|---|---|
-| `history` | the group of the four keys below | Settings → Sync, "File history" |
-| `history.enabled` | on (`false`: no new versions are kept; the old ones stay) | Settings → Sync, "Keep earlier versions of my notes" |
-| `history.coalesce_minutes` | 10 (1 to 1440; at most one version of a note in this time while you type) | Settings → Sync, "At most one version of a note every … minutes" |
-| `history.idle_seconds` | 60 (5 to 3600; a version when a note had no change for so long) | Settings → Sync, "… no change for … seconds" |
+| `history` | the group of the four keys below | Settings → Add-ons → Sync, "File history" |
+| `history.enabled` | on (`false`: no new versions are kept; the old ones stay) | Settings → Add-ons → Sync, "Keep earlier versions of my notes" |
+| `history.coalesce_minutes` | 10 (1 to 1440; at most one version of a note in this time while you type) | Settings → Add-ons → Sync, "At most one version of a note every … minutes" |
+| `history.idle_seconds` | 60 (5 to 3600; a version when a note had no change for so long) | Settings → Add-ons → Sync, "… no change for … seconds" |
 | `history.show_panel` | on (`false`: the history column beside a note is hidden; the History panel of the right sidebar stays) | the **×** of the column, **Show it here** in the panel, ⋯ → "History of this note" |
 
 The git remote itself is git's (`git remote`), set with **Connect** in the same section.

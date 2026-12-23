@@ -59,6 +59,8 @@ pub struct VaultInfo {
     pub files: Vec<(String, bool)>,
     /// The vault has more files than `files` holds (`VAULT_LIST_MAX`): the pickers say that only the first ones are searched.
     pub cut: bool,
+    /// The vault files with text that is only in memory (vault-relative), as the app saw them this frame: none of them is attached (DATA-041).
+    pub unsaved: Vec<PathBuf>,
     /// Name and e-mail address of the people notes.
     pub people: Vec<(String, String)>,
 }
@@ -596,6 +598,45 @@ fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>
 }
 
 impl MailView {
+    /// Take what a paste offers: files and pictures are handed to the window, which copies them into the vault and attaches them. Files that
+    /// cannot be attached for their size are refused before anything is copied.
+    fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect) {
+        use crate::media::clipboard::{claim, submit, Claim};
+        use crate::media::paste_in::{Item, Request, To};
+        // nothing is attached while the draft is asked about or encrypted
+        if !crate::media::clipboard::focus_in(ctx, body) {
+            return;
+        }
+        let Some(c) = self.compose.as_mut().filter(|c| c.ask.is_none() && c.crypting.is_none()) else { return };
+        let to = To::Mail { draft: c.draft.id.clone() };
+        match claim(ctx, crate::media::clipboard_image) {
+            Some(Claim::Files(files)) => {
+                let size: u64 = files.iter().filter_map(|f| std::fs::symlink_metadata(f).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+                let limit = crate::mail::compose::MAX_ATTACHMENTS_TOTAL;
+                if size.saturating_add(c.draft.attachment_bytes() as u64) > limit as u64 {
+                    c.error = Some(format!("The attachments together may not be bigger than {} MB", limit >> 20));
+                } else {
+                    submit(ctx, Request { item: Item::Files(files), to });
+                }
+            }
+            Some(Claim::Pictures(pictures)) => {
+                for picture in pictures {
+                    match picture {
+                        Ok(img) => submit(ctx, Request { item: Item::Picture(img), to: to.clone() }),
+                        Err(e) => c.error = Some(format!("Could not paste the picture: {e}")),
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The compose view, after what a paste offers was taken: files and pictures are copied into the vault and attached (MEDIA-033).
+    pub(super) fn compose_area(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
+        self.paste_attachments(ui.ctx(), body);
+        self.compose_view(ui, cfg, body, rects)
+    }
+
     /// Draw the compose view into `body` (replacing the three panes). Returns what was asked for.
     pub fn compose_view(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
         let mut out = ComposeOut::default();

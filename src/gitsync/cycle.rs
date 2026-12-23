@@ -29,7 +29,7 @@ pub fn connect(tree: &git::TreeGuard, git: &Git, vault: &Path, url: &str) -> Res
         // media files go to LFS from the first commit on (SYNC-017)
         lfs::prepare_new(tree, git, vault, lfs::Routes::Vault)?;
     } else if !known::is_trusted(vault) {
-        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Sync).".into());
+        return Err("This folder's own git repository is not trusted yet. Answer the question about it first (Settings → Add-ons → Sync).".into());
     }
     let has_origin = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_origin {
@@ -68,6 +68,9 @@ pub struct Report {
     /// Files of the other devices that a merge left over from before (an older Shale, a cut-off sync) had deleted, and that the sync wrote again from the remote's version
     /// before it pushed (vault-relative, SYNC-120).
     pub brought_back: Vec<String>,
+    /// Files this sync sends for the first time whose names not every computer takes (vault-relative, SYNC-202). The sync
+    /// sends them; the person is told.
+    pub unportable: Vec<PathBuf>,
 }
 
 impl Report {
@@ -93,6 +96,9 @@ impl Report {
             parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
+        }
+        if let Some(warning) = super::names::warning(&self.unportable) {
+            parts.push(warning);
         }
         if let Some(first) = self.shelved.first() {
             parts.push(format!("{} file(s) with conflict markers from a merge that was cut off were kept in {} (they may hold what you typed)", self.shelved.len(), first.parent().unwrap_or(first).display()));
@@ -157,7 +163,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         return Err("The vault is not a git repository".into());
     }
     if !known::is_trusted(vault) {
-        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
+        return Err("The vault's git repository is not trusted: nothing was synced (Settings → Add-ons → Sync asks about it)".into());
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
@@ -222,6 +228,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         foreign::before_push(git, vault, opts, &ident, tree, push_base.as_deref(), report)?;
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
+        report.unportable = super::names::unportable(vault, &unpushed);
         for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
             if !report.blocked.iter().any(|b| b.at == f.at) {
                 report.blocked.push(f);
@@ -323,7 +330,7 @@ fn note_left(vault: &Path, adopted: &purge::Adopted) -> String {
     let wrote = purge::store_dir(vault).and_then(|dir| purge::write_report(&dir, &adopted.remains, &adopted.refused, crate::time::now()).map_err(|e| e.to_string()));
     let what = format!("{versions} version(s) of notes and {} path(s) of a rewrite of the history could not be cleaned of a deleted chat message", adopted.refused.len());
     match wrote {
-        Ok(()) => format!("{what}; the report is in Settings → Matrix → Deleted messages"),
+        Ok(()) => format!("{what}; the report is in Settings → Add-ons → Matrix → Deleted messages"),
         Err(e) => format!("{what}; the report could not be kept ({e})"),
     }
 }

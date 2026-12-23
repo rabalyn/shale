@@ -1,4 +1,4 @@
-//! Settings → Sync, the git part (SYNC-023…SYNC-029), driven through the whole window, headless: what
+//! Settings → Add-ons → Sync, the git part (SYNC-023…SYNC-029), driven through the whole window, headless: what
 //! is found and what is in use, the offer per platform with its sizes and nothing downloaded before the
 //! button, the progress and Cancel, update, remove, the choice and the opt-in check. The server is a
 //! pretend GitHub on 127.0.0.1 and the data folder a temporary one; the jobs are the real ones.
@@ -33,7 +33,7 @@ impl T {
         app.sync.managed = ManagedState::for_test(w.data.to_path_buf(), Some(path.clone()), w.sources.clone(), Platform::new(os, arch));
         app.sync.managed.busy = app.busy.clone();
         app.sync.managed.set_detection(detection, GitChoice::Auto);
-        app.open_settings(SettingsTab::Sync);
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
         let mut t = T { app, hl: Headless::new_held(), w, path };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
         t.hl.frames(&mut t.app, 4);

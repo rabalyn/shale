@@ -177,7 +177,7 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
         },
         // (a picture that the box "Include images from the web" downloaded into the cache is the setting's own, EDIT-186)
         Shown::Outside(Outside::Found { abs, .. }) if !env.outside_media && !crate::web_images::is_cache_file(&abs) => {
-            st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Publishing says so", crate::vault::rel_to_string(from), l.target));
+            st.warnings.push(format!("{}: {} is not published: files from outside the vault are only published when Settings → Add-ons → Publishing says so", crate::vault::rel_to_string(from), l.target));
             Target::Missing { name: file_name_of(&l.target) }
         }
         Shown::Outside(Outside::Found { abs, .. }) if site_refusal(&abs).is_some() => {

@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 struct Nothing;
 
+const SHOWN: link_prefix::Shown = link_prefix::Shown { name: "Test", icon: "test" };
+
 impl Source for Nothing {
     fn list(&self, _typed: &str) -> Listing {
         Listing::default()
@@ -24,15 +26,15 @@ fn ext_024_a_prefix_that_is_another_add_ons_is_told_once_and_again_after_it_was_
     let told = |app: &crate::app::ShaleApp| app.toasts.iter().filter(|(t, _)| t.contains("tqclash")).count();
     app.tell_link_clash();
     assert_eq!(told(&app), 0, "nothing is registered: nothing to tell");
-    link_prefix::register("someone-else", "tqclash", None, Arc::new(Nothing));
-    link_prefix::register(ADDON, "tqclash", None, Arc::new(Nothing));
+    link_prefix::register("someone-else", SHOWN, "tqclash", None, Arc::new(Nothing));
+    link_prefix::register(ADDON, SHOWN, "tqclash", None, Arc::new(Nothing));
     app.tell_link_clash();
     app.tell_link_clash();
     assert_eq!(told(&app), 1, "once, not in every frame");
-    link_prefix::register(ADDON, "tqclash", Some("tqfree"), Arc::new(Nothing));
+    link_prefix::register(ADDON, SHOWN, "tqclash", Some("tqfree"), Arc::new(Nothing));
     app.tell_link_clash();
     assert_eq!(told(&app), 1, "the person chose another prefix: nothing more to tell");
-    link_prefix::register(ADDON, "tqclash", None, Arc::new(Nothing));
+    link_prefix::register(ADDON, SHOWN, "tqclash", None, Arc::new(Nothing));
     app.tell_link_clash();
     assert_eq!(told(&app), 2, "told again when it clashes again");
     link_prefix::unregister(ADDON);

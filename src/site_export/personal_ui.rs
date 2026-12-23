@@ -64,8 +64,10 @@ impl ShaleApp {
                             }
                         }
                     });
+                    // (the numbers the editor shows, EDIT-334; a file that is not a note has no front matter)
+                    let front = self.vault.as_ref().and_then(|v| v.notes.get(Path::new(path))).map_or(0, |n| crate::markdown::front_matter_lines(&n.text));
                     for f in list.iter().take(SHOWN) {
-                        let at = if f.line > 0 { format!(" (line {})", f.line) } else { String::new() };
+                        let at = if f.line > 0 { format!(" ({})", crate::markdown::line_numbers::label(front, f.line - 1)) } else { String::new() };
                         ui.label(format!("{}{at}", f.kind.label()));
                         ui.label(egui::RichText::new(&f.preview).small().color(crate::theme::palette().muted));
                     }

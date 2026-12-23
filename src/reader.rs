@@ -97,6 +97,8 @@ mod transclude;
 pub struct Extras<'a> {
     pub numbers: HashMap<usize, String>,
     pub scroll_to: Option<usize>,
+    /// a line a jump is landing on (EDIT-333): where its block is drawn is written to the cell
+    pub landing: Option<(usize, &'a std::cell::Cell<Option<egui::Rect>>)>,
     /// where the line at the top of the visible part is written, for the outline (LINK-028)
     pub top: Option<&'a std::cell::Cell<Option<usize>>>,
     /// how the front matter is drawn (CFG-050)
@@ -115,6 +117,18 @@ pub struct Extras<'a> {
     /// the text is the body of a callout of a note in this language, its quote marks taken off (EDIT-159): it has no
     /// properties, no folds, no jump of a footnote and no labels by line, and the footnotes are the note's
     pub(crate) nested: Option<Nested>,
+}
+
+impl Extras<'_> {
+    /// The block of the line `line` was drawn: the view goes to it when it is asked for, and a landing is told where it is.
+    fn arrive(&self, line: usize, block: &egui::Response) {
+        if let Some((_, at)) = self.landing.filter(|(wanted, _)| *wanted == line) {
+            at.set(Some(block.rect));
+        }
+        if self.scroll_to == Some(line) {
+            block.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
 }
 
 /// Where the body of a callout is drawn (EDIT-159): the language of the note and the id of the callout.
@@ -1265,7 +1279,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
         ui.data_mut(|d| d.insert_temp(id, shared.clone()));
         shared
     });
-    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).collect();
+    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).chain(extras.landing.map(|(line, _)| line)).collect();
     // the Mermaid blocks of the text (MERM-008): in the body, in list items and in quotes
     let mermaid_blocks = crate::mermaid::blocks::find(text);
     // the reasons that a block in a quote stays code, to be told under its last line: its end line and why
@@ -1617,9 +1631,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     }
                     inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
-                if extras.scroll_to == Some(i) {
-                    shown.response.scroll_to_me(Some(egui::Align::TOP));
-                }
+                extras.arrive(i, &shown.response);
                 // the space above a heading belongs to the section before it (the first block of the note has none before it)
                 if let (Some(t), Some(Some(before))) = (extras.top, seen_before) {
                     if shown.response.rect.min.y > ui.clip_rect().min.y + 1.0 {
@@ -2303,6 +2315,7 @@ pub(crate) mod tests {
                     let e = Extras {
                         numbers: extras.numbers.clone(),
                         scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        landing: extras.landing.filter(|_| n == 0),
                         top: None,
                         properties: extras.properties,
                         card_lines: extras.card_lines,

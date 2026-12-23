@@ -7,6 +7,10 @@
 //! 2. [`LinkAssist::arm`] right before the text box (after any other change to the text),
 //! 3. [`LinkAssist::after`] with the text box's output (popups, picking, safety net).
 
+mod at;
+mod at_names;
+pub use at_names::{NOTES, PEOPLE};
+
 use crate::editor::EditorAction;
 use crate::link_list;
 use crate::markdown;
@@ -122,6 +126,8 @@ pub struct LinkAssist {
     pub(crate) ext: crate::link_prefix::Open,
     /// this frame: the row of that list picked by keyboard, by its link (the rows may be made again before the pick is written, and a row that is gone is not written)
     ext_pick: Option<String>,
+    /// a list opened at a place (EXT-444)
+    at: Option<at::At>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -215,6 +221,7 @@ impl LinkAssist {
             dms_pick: None,
             ext: Default::default(),
             ext_pick: None,
+            at: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -235,7 +242,17 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.ext.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
+        self.at.is_some()
+            || self.media.active
+            || self.ac_active
+            || self.dms.open
+            || self.ext.open
+            || self.tags.active
+            || self.cites.is_open()
+            || self.callouts.is_open()
+            || self.bang.is_open()
+            || self.template.is_open()
+            || self.front.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -303,6 +320,7 @@ impl LinkAssist {
             });
         }
         self.dms_pick = None;
+        let switch = crate::keys::link_switch(ui.ctx());
         if self.dms.open {
             let n = self.dms.rows.len();
             ui.input_mut(|i| {
@@ -313,11 +331,9 @@ impl LinkAssist {
                     if up_key(i) {
                         self.dms.sel = (self.dms.sel + n - 1) % n;
                     }
-                    // Alt+Shift+L: this pick does the other one of link and download (DMS-039)
-                    if i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+                    // this pick does the other one of link and download (DMS-039, EXT-447)
+                    if switch.take(i) {
                         self.dms.flip = !self.dms.flip;
-                        // Option+Shift+L is a letter on a Mac: not typed
-                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
                     }
                     if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
                         self.dms_pick = Some(self.dms.sel.min(n - 1));
@@ -381,15 +397,8 @@ impl LinkAssist {
         if self.media.active {
             if let Some((cb, start, typed)) = self.media_context(ui, text) {
                 let n = self.media.items.len();
-                // Alt+Shift+L: for this pick, files from outside the vault are linked where they are, or copied (MEDIA-019)
-                let toggle = ui.input_mut(|i| {
-                    let pressed = i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::L);
-                    if pressed {
-                        // Option+Shift+L is a letter on a Mac: not typed
-                        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
-                    }
-                    pressed
-                });
+                // for this pick, files from outside the vault are linked where they are, or copied (MEDIA-019, EXT-447)
+                let toggle = ui.input_mut(|i| switch.take(i));
                 if toggle {
                     self.media.how = Some(self.media.how.or(self.outside.choice()).map_or(Choice::Link, Choice::toggled));
                 }
@@ -504,8 +513,9 @@ impl LinkAssist {
                         action = Some(EditorAction::CreatePerson(name.clone()));
                     }
                     let cur_byte = markdown::char_to_byte(text, cursor.unwrap_or(0));
-                    let closes = text[cur_byte..].starts_with("]]");
-                    let insert = if closes { name.clone() } else { format!("{name}]]") };
+                    // `Note|Alias` in a table row (LINK-085)
+                    let name = markdown::fit_to_row(text, qstart_byte, &name).into_owned();
+                    let insert = if text[cur_byte..].starts_with("]]") { name.clone() } else { format!("{name}]]") };
                     text.replace_range(qstart_byte..cur_byte, &insert);
                     let mut cursor_at = qstart_byte + name.len() + 2;
                     if let Some(nb) = new_block {
@@ -782,7 +792,7 @@ impl LinkAssist {
             None => {
                 let c = cursor.unwrap_or(0);
                 let pos = out.below(c);
-                let clicked = self.dms.popup(ui, self.id.with("dms"), pos);
+                let (clicked, _) = self.dms.popup(ui, self.id.with("dms"), pos, None);
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
@@ -795,6 +805,7 @@ impl LinkAssist {
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let link = crate::dms::completion::pick_text(&row, self.dms.base());
         let start = qstart_byte - 2;
+        let link = markdown::fit_to_row(text, start, &link).into_owned();
         text.replace_range(start..end, &link);
         self.set_cursor_byte(ui, text, start + link.len());
         self.dms.open = false;
@@ -832,7 +843,7 @@ impl LinkAssist {
             None => {
                 let c = cursor.unwrap_or(0);
                 let pos = out.below(c);
-                let clicked = self.ext.popup(ui, self.id.with("ext"), pos);
+                let (clicked, _) = self.ext.popup(ui, self.id.with("ext"), pos, None);
                 if clicked.is_some() {
                     ui.ctx().memory_mut(|m| m.request_focus(self.id));
                 }
@@ -844,8 +855,9 @@ impl LinkAssist {
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        text.replace_range(start..end, &row.link);
-        self.set_cursor_byte(ui, text, start + row.link.len());
+        let link = markdown::fit_to_row(text, start, &row.link).into_owned();
+        text.replace_range(start..end, &link);
+        self.set_cursor_byte(ui, text, start + link.len());
         self.ext.close();
         ui.ctx().request_repaint();
         (true, None)
@@ -1029,11 +1041,15 @@ impl LinkAssist {
 
     /// What the footer of the `[!` picker says about files from outside the vault (MEDIA-019): what
     /// a pick does with them now, and the key that changes it for this pick.
-    fn outside_hint(&self) -> String {
-        match self.media.how.or(self.outside.choice()) {
-            Some(Choice::Copy) => "Files from outside the vault are copied to the media folder · Alt+Shift+L: link them instead".into(),
-            Some(Choice::Link) => "Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied · Alt+Shift+L: copy them instead".into(),
-            None => "Files from outside the vault: you are asked to copy or link them · Alt+Shift+L: link them".into(),
+    fn outside_hint(&self, ctx: &egui::Context) -> String {
+        let (now, other) = match self.media.how.or(self.outside.choice()) {
+            Some(Choice::Copy) => ("Files from outside the vault are copied to the media folder", "link them instead"),
+            Some(Choice::Link) => ("Pictures, PDFs, sound and video from outside the vault are linked where they are, other files are copied", "copy them instead"),
+            None => ("Files from outside the vault: you are asked to copy or link them", "link them"),
+        };
+        match crate::keys::link_switch(ctx).hint() {
+            Some(key) => format!("{now} · {key}: {other}"),
+            None => now.to_string(),
         }
     }
 
@@ -1098,7 +1114,7 @@ impl LinkAssist {
                     ui.colored_label(theme::palette().link_missing, err);
                 }
                 ui.label(egui::RichText::new("Tab completes the path · ↑↓ or Ctrl+J/K choose · Enter picks · Esc closes").small().color(theme::palette().faint));
-                ui.label(egui::RichText::new(self.outside_hint()).small().color(theme::palette().faint));
+                ui.label(egui::RichText::new(self.outside_hint(ui.ctx())).small().color(theme::palette().faint));
             });
         });
         (clicked, close, answer)
@@ -1176,6 +1192,7 @@ impl LinkAssist {
                     } else {
                         0
                     };
+                let link = markdown::fit_to_row(text, begin, &link).into_owned();
                 text.replace_range(begin..end, &link);
                 self.set_cursor_byte(ui, text, begin + link.len());
                 self.media.active = false;
@@ -1295,6 +1312,35 @@ mod tests {
         assert!(assist.ac_items.iter().all(|(_, exists)| *exists), "no “Create” for a name an alias has: {:?}", assist.ac_items);
         assist.fill_suggestions(&vault, "Plan", "");
         assert_eq!(assist.ac_items[0], ("Plan".to_string(), true), "the note itself comes first");
+    }
+
+    // spec: LINK-085, LINK-021
+    #[test]
+    fn link_085_an_alias_picked_in_a_table_row_is_written_with_an_escaped_bar() {
+        let dir = test_dir::TestDir::new("test-alias-row");
+        std::fs::write(dir.join("Plan.md"), "---\naliases: [Roadmap]\n---\n").unwrap();
+        let vault = Vault::open(&dir).unwrap();
+        let mut ed = crate::editor::NoteEditor::new(egui::Id::unique("alias-row"));
+        ed.request_focus = true;
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let (mut time, mut undo) = (0.0, crate::undo::Histories::default());
+        let mut frame = |ed: &mut crate::editor::NoteEditor, text: &mut String, events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ed.show(ui, text, &vault, crate::editor::Note { rel: Path::new("Top.md"), undo: &mut undo }, &crate::fonts::EditorFonts::uniform(15.0), false);
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut ed, &mut text, vec![]);
+        frame(&mut ed, &mut text, vec![egui::Event::Text("| a |\n|---|\n| [[Roadm".into())]);
+        frame(&mut ed, &mut text, vec![]);
+        frame(&mut ed, &mut text, vec![key(egui::Key::Enter)]);
+        assert_eq!(text, "| a |\n|---|\n| [[Plan\\|Roadmap]]");
     }
 
     // spec: VAULT-052, LINK-021

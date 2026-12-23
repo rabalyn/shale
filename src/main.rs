@@ -189,6 +189,8 @@ mod insert_assist;
 mod instance;
 mod job_failure;
 mod jobs;
+#[cfg(test)]
+mod jump_ui_tests;
 mod kept_file;
 mod key_badges;
 mod key_overlay;
@@ -200,6 +202,7 @@ mod keys;
 mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
+mod landing;
 mod latex_engine;
 mod layout;
 mod limits;
@@ -242,11 +245,13 @@ mod netlimits;
 mod netshare_env_tests;
 #[cfg(test)]
 mod new_note_ui_tests;
+mod pulse;
 // The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
 mod note_blocks;
 #[cfg(test)]
 mod note_blocks_tests;
 mod note_create;
+mod note_entries;
 mod note_props;
 mod note_rules;
 mod note_types;

@@ -11,7 +11,7 @@
 //! one, writes it under the new name (read back, as every store does) and only then clears the old
 //! entry, so a keyring that refuses the new entry keeps the secret where it was.
 
-use super::backend;
+use super::{backend, NoAnswer};
 use crate::registry::{Error, Key};
 use crate::secret::Secret;
 use std::collections::HashMap;
@@ -20,6 +20,12 @@ use std::sync::{Mutex, MutexGuard};
 
 /// The most characters of an account.
 const MAX_ACCOUNT: usize = 512;
+
+/// The entry `name`, or that the keyring did not answer. No legacy entry is looked for: an entry under this layer only.
+pub fn find(name: &Name) -> Result<Option<Secret>, NoAnswer> {
+    let (app, account, user) = name.triple();
+    backend::find(&app, account, user)
+}
 
 /// Where a secret is: the addon, the account of the source and the name of the secret.
 #[derive(Debug, Clone, PartialEq, Eq)]

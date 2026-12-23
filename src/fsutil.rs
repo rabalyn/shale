@@ -549,7 +549,7 @@ fn cut_keeping_extension(name: &str, max: usize) -> String {
 }
 
 /// `NUL` → `NUL_`, `con.txt` → `con_.txt`: Windows treats the part before the first dot as a device.
-fn avoid_device_name(name: &str) -> String {
+pub(crate) fn avoid_device_name(name: &str) -> String {
     let base = name.split('.').next().unwrap_or("");
     let upper = base.trim_end().to_ascii_uppercase();
     let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (upper.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) && matches!(upper.as_bytes()[3], b'1'..=b'9'));

@@ -6,7 +6,7 @@
 
 use crate::busy::Cancel;
 use crate::extension::app::AddonsApp;
-use crate::extension::engine::call::{ticket, today_option, Run, Ticket};
+use crate::extension::engine::call::{ticket_source, today_option, Run, Ticket};
 use crate::extension::engine::catalog::Missing;
 use crate::extension::engine::folder::InputFolder;
 use crate::extension::engine::run::EngineError;
@@ -18,14 +18,16 @@ use shale_source_protocol::{DiagnosticLevel, EngineAccepts, MAIN_TYPST};
 pub struct AddonEngine(Ticket);
 
 /// The ticket of one Typst export, as the engine the export's options carry: the add-on that is switched on and has the Typst engine, its folder and its launcher. `Missing` is
-/// the error when there is none (EXT-227).
+/// the error when there is none (EXT-227). An export that reads the vault again (DATA-040) gets a ticket of its own for each try ([`Slot::ready`]).
 pub fn slot(addons: &AddonsApp, enabled: &[String]) -> Result<Slot, EngineError> {
-    ticket(addons, enabled, &EngineAccepts::Typst).map(slot_of)
+    let source = ticket_source(addons, enabled, &EngineAccepts::Typst)?;
+    let first = engine_of(source.ticket()?);
+    Ok(Slot::renewed(first, move || source.ticket().map(engine_of).map_err(|e| e.to_string())))
 }
 
-/// The engine of one ticket, for the options of an export.
-pub fn slot_of(ticket: Ticket) -> Slot {
-    Slot::new(AddonEngine(ticket))
+/// The engine of one ticket.
+pub fn engine_of(ticket: Ticket) -> AddonEngine {
+    AddonEngine(ticket)
 }
 
 /// What the export dialog's note says of a missing engine add-on (EXT-227).
@@ -93,6 +95,17 @@ impl Engine for AddonEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: DATA-040, EXT-221
+    #[test]
+    fn data_040_the_engine_of_an_installed_add_on_is_made_again_for_another_try() {
+        let manifest = "\n[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }\n";
+        let f = crate::extension::app::testkit::with_manifest("typst-engine-again", "paper", "name = \"Paper\"", manifest);
+        let slot = slot(&f.app, &["paper".to_string()]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(slot.take().is_some() && slot.take().is_none(), "one engine for one try");
+        slot.ready().unwrap();
+        assert!(slot.take().is_some(), "the next try has its own");
+    }
     use crate::pdf::typst::compile::{Files, Package};
     use crate::pdf::typst::fonts::FontFile;
     use shale_source_protocol::Diagnostic;

@@ -175,6 +175,8 @@ pub fn run_to(args: impl IntoIterator<Item = String>, env: &Env, out: &mut dyn W
             return 2;
         }
     };
+    // the add-on may ask to reach the server for this id, and the host answers only for an account it knows (#1604)
+    env.link.allow_account("cli");
     let asked = InvokeParams { account: "cli".to_string(), action: "versions".to_string(), items: vec![], params: json!({"server": server}), record: None };
     let Ok(params) = serde_json::to_value(&asked) else { return 1 };
     match env.link.request(methods::INVOKE, params).wait(timeout) {
@@ -302,6 +304,10 @@ fn wait_for_the_answer(backend: &ProtocolChatBackend, patience: Duration, out: &
                 }
                 AccountEvent::SignedIn { account, restored: true } => {
                     let _ = writeln!(out, "Restored {} (device {}) from the keyring and its store", account.user_id, account.device_id);
+                }
+                AccountEvent::KeyringSilent { account } => {
+                    restore_failed = true;
+                    let _ = writeln!(err, "shale: {} could not be restored: {}", account.user_id, super::session::Unread::Silent);
                 }
                 AccountEvent::RestoreFailed { account, message } => {
                     restore_failed = true;

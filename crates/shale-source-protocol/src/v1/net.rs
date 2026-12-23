@@ -1,7 +1,7 @@
 //! The params of `net/connect` and `http/request` (EXT-018, EXT-042): an extension names an account and a server, and
 //! the host opens the connection or sends the request with the account's credentials. Nothing here carries a password
 //! or a token, in either direction, and a request that sets a header with a login (`Authorization`, `Cookie`,
-//! `Proxy-Authorization`) is refused by the host.
+//! `Proxy-Authorization`, `x-api-key`) is refused by the host.
 
 use super::model::BlobHandle;
 use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_SMALL_LIST, MAX_TEXT};

@@ -8,7 +8,7 @@ pub(crate) mod preview;
 
 use crate::format::{self, Cmd, Out};
 use crate::lists;
-use crate::markdown::{self, fenced_code_lines, front_matter_lines, heading_level, Align};
+use crate::markdown::{self, fenced_code_lines, front_matter_lines, heading_level};
 use crate::table::{self, Edit};
 use crate::thesis_bar::edit::{self as thesis, Block, Marker, Op};
 use std::ops::Range;
@@ -36,42 +36,8 @@ pub enum Entry {
     AnotherSlide,
 }
 
-/// The toolbar's commands of the menu, in the order and groups it lists them (EDIT-322); headings, callouts and colours are
-/// lists of their own.
-pub const LINKS: [Cmd; 4] = [Cmd::WikiLink, Cmd::WebLink, Cmd::Embed, Cmd::Carousel];
-pub const LISTS: [Cmd; 3] = [Cmd::Bullet, Cmd::Numbered, Cmd::Task];
-pub const BLOCKS: [Cmd; 3] = [Cmd::Quote, Cmd::Table, Cmd::CodeBlock];
-pub const BREAKS: [Cmd; 2] = [Cmd::Rule, Cmd::PageBreak];
-pub const STYLES: [Cmd; 5] = [Cmd::Bold, Cmd::Italic, Cmd::Strike, Cmd::Highlight, Cmd::Code];
-pub const ALIGNS: [Cmd; 4] = [Cmd::Align(Align::Left), Cmd::Align(Align::Center), Cmd::Align(Align::Right), Cmd::Clear];
-
-/// The name of a command of those lists.
-pub fn label(cmd: Cmd) -> String {
-    use crate::i18n::tr;
-    match cmd {
-        Cmd::WikiLink => tr("menu-note-link"),
-        Cmd::WebLink => tr("menu-web-link"),
-        Cmd::Embed => tr("menu-file"),
-        Cmd::Carousel => tr("menu-carousel"),
-        Cmd::Bullet => tr("menu-bullet-list"),
-        Cmd::Numbered => tr("menu-numbered-list"),
-        Cmd::Task => tr("menu-task-list"),
-        Cmd::Quote => tr("menu-quote"),
-        Cmd::Table => tr("menu-table"),
-        Cmd::CodeBlock => tr("menu-code-block"),
-        Cmd::Rule => tr("menu-rule"),
-        Cmd::PageBreak => tr("menu-page-break"),
-        Cmd::Bold => tr("menu-bold"),
-        Cmd::Italic => tr("menu-italic"),
-        Cmd::Strike => tr("menu-strike"),
-        Cmd::Highlight => tr("menu-highlight"),
-        Cmd::Code => tr("menu-inline-code"),
-        Cmd::Align(Align::Left) => tr("menu-align-left"),
-        Cmd::Align(Align::Center) => tr("menu-align-center"),
-        Cmd::Align(Align::Right) => tr("menu-align-right"),
-        _ => tr("menu-clear"),
-    }
-}
+#[cfg(test)]
+use crate::note_entries::lists::{ALIGNS, LISTS, STYLES};
 
 /// Why an entry is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,9 +194,13 @@ fn apply_lf(entry: Entry, text: &str, sel: Range<usize>) -> Option<Out> {
             }
             // `![[picture|]]`, in front of the width when the embed has one
             let written = &text[picture.range.clone()];
-            let bar = picture.range.start + written.find('|').unwrap_or(written.len() - 2);
-            let cursor = bar + 1;
-            (format!("{}|{}", &text[..bar], &text[bar..]), cursor..cursor)
+            let found = written.find('|');
+            // in front of an escaped bar, and escaped like it or like the table row (LINK-085)
+            let escaped = found.is_some_and(|p| written[..p].ends_with('\\'));
+            let at_bar = picture.range.start + found.map_or(written.len() - 2, |p| p - usize::from(escaped));
+            let bar = if escaped { "\\|" } else { markdown::bar_at(text, picture.range.start) };
+            let cursor = at_bar + bar.len();
+            (format!("{}{bar}{}", &text[..at_bar], &text[at_bar..]), cursor..cursor)
         }
         Entry::MakeCarousel => {
             let picture = picture_at(text, at)?;

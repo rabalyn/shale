@@ -313,6 +313,20 @@ fn ext_094_the_grant_and_the_credentials_follow_the_declared_scheme() {
     assert!(credential::net_account(addon, &unknown, &account("acct1", "https://x.example"), None).unwrap_err().contains("digest"));
 }
 
+// spec: EXT-443, EXT-442
+#[test]
+fn ext_443_the_two_key_schemes_make_their_credentials_and_the_grant_keeps_the_path_of_the_address() {
+    let a = account("acct443", "https://netbox.example.org/netbox/");
+    let key = manifest("api-key").credential.unwrap();
+    let made = credential::net_account("ext443", &key, &a, None).unwrap();
+    assert!(matches!(made.connect.credentials, Credentials::ApiKey(_)));
+    assert_eq!(made.connect.grant.base_path(), "/netbox");
+    let mut token = manifest("auth-token").credential.unwrap();
+    token.bearer_prefix = Some("nbt_".into());
+    let made = credential::net_account("ext443", &token, &a, None).unwrap();
+    assert!(matches!(&made.connect.credentials, Credentials::AuthToken { bearer_prefix: Some(p), .. } if p == "nbt_"));
+}
+
 // spec: FRG-112
 #[test]
 fn frg_112_the_own_server_of_an_account_is_the_host_the_manifest_maps_its_address_to() {

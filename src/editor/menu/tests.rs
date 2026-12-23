@@ -6,8 +6,20 @@ use crate::callout::Kind;
 use crate::markdown::Align;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// The commands that are entries of the menu: those of the lists shared with the toolbar (but the callouts, which are a list) and those the menu lists itself.
+fn menu_commands() -> Vec<Cmd> {
+    let shared = crate::note_entries::links().into_iter().chain(crate::note_entries::inserts()).filter_map(|item| match item.what {
+        crate::note_entries::What::Cmd(Cmd::Callout(_)) => None,
+        crate::note_entries::What::Cmd(cmd) => Some(cmd),
+        // the note link is a list to search in; the command wraps the selection, as its key does
+        crate::note_entries::What::LinkNote => Some(Cmd::WikiLink),
+        _ => None,
+    });
+    shared.chain([&LISTS[..], &[Cmd::Quote], &STYLES, &ALIGNS].concat()).collect()
+}
+
 fn every_entry() -> Vec<Entry> {
-    let mut cmds: Vec<Cmd> = [&LINKS[..], &LISTS, &BLOCKS, &BREAKS, &STYLES, &ALIGNS].concat();
+    let mut cmds = menu_commands();
     cmds.extend((0..=6).map(Cmd::Heading));
     cmds.extend(Kind::BUILTIN.map(Cmd::Callout));
     cmds.extend([Cmd::HighlightColour(Some([255, 0, 0])), Cmd::HighlightColour(None), Cmd::FontColour(Some([0, 0, 255])), Cmd::FontColour(None)]);
@@ -191,19 +203,19 @@ fn edit_326_an_entry_that_would_break_what_it_is_in_is_off_with_its_reason() {
     assert_eq!(why("| a |\n|---|\n| cell |\n", "cell", Entry::Cmd(Cmd::Rule)), Some(Why::TableCell));
     assert_eq!(why("| a |\n|---|\n| cell |\n", "cell", Entry::Cmd(Cmd::Bold)), None);
     // where a press with the toolbar's button is off, so is the entry
-    for cmd in [LINKS.as_slice(), &LISTS, &BLOCKS, &BREAKS, &STYLES, &ALIGNS].concat() {
+    for cmd in menu_commands() {
         let off_in_cell = why("| a |\n|---|\n| cell |\n", "cell", Entry::Cmd(cmd)) == Some(Why::TableCell);
         assert_eq!(off_in_cell, !crate::format_bar::enabled_in(cmd, true), "{cmd:?}");
     }
 }
 
-// spec: EDIT-322
+// spec: EDIT-322, EDIT-331
 #[test]
 fn edit_322_every_button_of_the_toolbar_with_a_key_is_in_the_menu() {
-    let menu = [LINKS.as_slice(), &LISTS, &BLOCKS, &BREAKS, &STYLES, &ALIGNS].concat();
-    for (_, cmd) in crate::format_bar::BUTTON_KEYS {
+    let menu = menu_commands();
+    for (_, cmd) in crate::note_entries::BUTTON_KEYS {
         assert!(menu.contains(&cmd), "{cmd:?}");
-        assert!(!label(cmd).starts_with("menu-"), "{cmd:?}");
+        assert!(!crate::note_entries::of(cmd).name.starts_with("menu-"), "{cmd:?}");
     }
 }
 
@@ -228,5 +240,18 @@ fn edit_323_a_block_goes_behind_a_quote_callout_or_list_item_and_no_word_leaves_
                 }
             }
         }
+    }
+}
+
+// spec: LINK-085, EDIT-324
+#[test]
+fn link_085_the_caption_entry_in_a_table_row_writes_escaped_bars() {
+    let row = |cell: &str| format!("| a |\n|---|\n| {cell} |\n");
+    for (before, after) in [("![[a.png]]", "![[a.png\\|]]"), ("![[a.png\\|300]]", "![[a.png\\|\\|300]]")] {
+        let text = row(before);
+        let out = apply(Entry::Caption, &text, text.find("a.png").unwrap()..text.find("a.png").unwrap()).unwrap();
+        assert_eq!(out.0, row(after));
+        // the cursor stands where the words go, between the bars
+        assert!(out.0[..out.1.start].ends_with("a.png\\|"), "{:?}", &out.0[..out.1.start]);
     }
 }

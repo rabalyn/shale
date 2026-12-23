@@ -334,3 +334,109 @@ fn sec_065_a_wildcard_allows_the_names_below_it_on_port_443_and_never_the_suffix
     assert!(!g.is_own("cdn.example.net", 443) && g.is_own("dav.example.com", 443));
     assert!(Grant::any().check("anything.example", 1).is_ok() && !Grant::any().is_own("anything.example", 443));
 }
+
+fn api_key(value: &'static str) -> Credentials {
+    Credentials::ApiKey(Arc::new(move || Ok(Zeroizing::new(value.to_string()))))
+}
+
+fn auth_token(value: &'static str) -> Credentials {
+    Credentials::AuthToken { secret: Arc::new(move || Ok(Zeroizing::new(value.to_string()))), bearer_prefix: Some("nbt_".into()) }
+}
+
+// spec: EXT-443
+#[test]
+fn ext_443_the_host_adds_the_api_key_and_the_auth_token_lines() {
+    if !has_curl() {
+        return;
+    }
+    for (credentials, expected) in [(api_key("k-1"), "x-api-key: k-1"), (auth_token("abc"), "authorization: token abc"), (auth_token("nbt_abc"), "authorization: bearer nbt_abc")] {
+        let (base, h) = mock_http_with(1, move |_, _, headers, _| {
+            assert!(headers.to_ascii_lowercase().contains(expected), "{headers}");
+            (200, String::new(), "ok".into())
+        });
+        assert_eq!(request(&account(&base, credentials), &HttpRequest::new("GET", &base)).unwrap().status, 200);
+        h.join().unwrap();
+    }
+}
+
+// spec: EXT-443
+#[test]
+fn ext_443_an_add_on_may_not_set_the_key_header_and_a_key_with_a_line_break_is_not_sent() {
+    let closed = closed_port();
+    let base = format!("http://127.0.0.1:{}", closed.port);
+    for name in ["x-api-key", "X-Api-Key", " X-API-KEY "] {
+        let e = request(&account(&base, Credentials::None), &HttpRequest::new("GET", &base).header(name, "k")).unwrap_err();
+        assert!(e.contains("carries a login"), "{e}");
+    }
+    for credentials in [api_key("bad\r\nkey"), auth_token("bad\r\nkey")] {
+        let text = format!("{credentials:?}");
+        assert!(!text.contains("bad"), "{text}");
+        let e = request(&account(&base, credentials), &HttpRequest::new("GET", &base)).unwrap_err();
+        assert!(e.contains("control characters") && !e.contains("bad"), "{e}");
+    }
+}
+
+// spec: EXT-443
+#[test]
+fn ext_443_the_api_key_is_not_sent_to_another_server_after_a_redirect() {
+    if !has_curl() {
+        return;
+    }
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let log = seen.clone();
+    let (second, h2) = mock_http_with(1, move |_, _, headers, _| {
+        *log.lock().unwrap() = headers.to_ascii_lowercase();
+        (200, String::new(), "there".into())
+    });
+    let (base, h) = mock_http_with(1, {
+        let second = second.clone();
+        move |_, _, _, _| (302, format!("Location: {second}/next\r\n"), String::new())
+    });
+    let acct = ConnectAccount { grant: Grant::new().own_url(&base).unwrap().own_url(&second).unwrap(), credentials: api_key("k-1") };
+    assert_eq!(request(&acct, &HttpRequest::new("GET", &format!("{base}/a"))).unwrap().status, 200);
+    assert!(!seen.lock().unwrap().contains("x-api-key"), "{}", seen.lock().unwrap());
+    h.join().unwrap();
+    h2.join().unwrap();
+}
+
+fn reading(method: &str, url: &str) -> HttpRequest {
+    let mut req = HttpRequest::new(method, url);
+    req.read_only = Some(vec!["/api/search".into()]);
+    req
+}
+
+// spec: EXT-442
+#[test]
+fn ext_442_an_add_on_that_only_reads_is_refused_before_anything_is_sent() {
+    let closed = closed_port();
+    let server = format!("http://127.0.0.1:{}", closed.port);
+    let base = format!("{server}/immich");
+    let acct = ConnectAccount { grant: Grant::new().own_url(&base).unwrap().below(&base), credentials: Credentials::None };
+    for method in ["PUT", "PATCH", "DELETE", "PROPFIND", "get", "post"] {
+        let e = request(&acct, &reading(method, &format!("{base}/api/search"))).unwrap_err();
+        assert!(e.contains("only reads"), "{method}: {e}");
+    }
+    for url in ["/api/search", "/immich/api/search?q=1", "/immich/api/search/", "/immich/api/search/../assets", "/immich/x/../api/search", "/immich/api/%73earch", "/immich/api/other"] {
+        let e = request(&acct, &reading("POST", &format!("{server}{url}"))).unwrap_err();
+        assert!(e.contains("only reads"), "{url}: {e}");
+    }
+    for name in ["X-HTTP-Method-Override", "x-method-override"] {
+        let e = request(&acct, &reading("GET", &base).header(name, "DELETE")).unwrap_err();
+        assert!(e.contains("only reads"), "{name}: {e}");
+    }
+}
+
+// spec: EXT-442
+#[test]
+fn ext_442_a_listed_post_goes_and_every_hop_of_a_redirect_is_checked() {
+    if !has_curl() {
+        return;
+    }
+    let (server, h) = mock_http_with(2, |_, path, _, _| if path == "/immich/api/search" { (307, "Location: /immich/api/assets\r\n".into(), String::new()) } else { (200, String::new(), "ok".into()) });
+    let base = format!("{server}/immich");
+    let acct = ConnectAccount { grant: Grant::new().own_url(&base).unwrap().below(&base), credentials: Credentials::None };
+    assert_eq!(request(&acct, &reading("GET", &format!("{base}/anything?q=1"))).unwrap().status, 200);
+    let e = request(&acct, &reading("POST", &format!("{base}/api/search")).body("{}")).unwrap_err();
+    assert!(e.contains("only reads"), "{e}");
+    assert_eq!(h.join().unwrap().len(), 2, "the redirected POST was not sent");
+}

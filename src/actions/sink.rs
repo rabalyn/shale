@@ -118,7 +118,7 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
     let (decl, helper, caps) = addons.sink_target(addon, sink_id).map_err(Failure::failed)?;
     let mine = settings::read(&vault_settings, addon, sink_id);
     if !mine.enabled {
-        return Err(Failure::failed(format!("{addon}/{sink_id} is off for this vault: switch it on in Settings → Publishing")));
+        return Err(Failure::failed(format!("{addon}/{sink_id} is off for this vault: switch it on in Settings → Add-ons → Publishing")));
     }
     for (flag, field) in [("password-stdin", "password"), ("cookie-stdin", "cookie")] {
         if inv.flag(flag) && !ctx.global.dry_run && export_to.is_none() {

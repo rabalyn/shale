@@ -92,6 +92,8 @@ impl Facts {
 /// What the whole note holds of what [`Facts`] finds, put together from its blocks, in the lines of the note.
 #[derive(Default)]
 pub(super) struct Summary {
+    /// the lines of the front matter (the numbers of the gutter start after them, EDIT-334)
+    pub front: usize,
     pub defined: Arc<HashSet<String>>,
     pub carousels: Arc<Vec<crate::carousel::Carousel>>,
     /// which levels (1 to 6) the headings have
@@ -187,7 +189,17 @@ impl Derived {
             queries.extend(f.queries.iter().map(|q| crate::query_block::Block { lines: moved(&q.lines, h.line), ..q.clone() }));
             diagrams.extend(f.diagrams.iter().map(|d| crate::mermaid::blocks::Block { lines: moved(&d.lines, h.line), ..d.clone() }));
         });
-        let s = Arc::new(Summary { defined: Arc::new(defined), carousels: Arc::new(cars), levels, quote, tables: Arc::new(tables), queries: Arc::new(queries), diagrams: Arc::new(diagrams), checkpoints });
+        let s = Arc::new(Summary {
+            front: markdown::front_matter_lines(text),
+            defined: Arc::new(defined),
+            carousels: Arc::new(cars),
+            levels,
+            quote,
+            tables: Arc::new(tables),
+            queries: Arc::new(queries),
+            diagrams: Arc::new(diagrams),
+            checkpoints,
+        });
         self.summary = Some((key, s.clone()));
         s
     }

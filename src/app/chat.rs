@@ -20,7 +20,7 @@ impl ShaleApp {
     /// Do what the chat view or the sidebar's chat pane asked for.
     pub fn chat_ask(&mut self, a: Ask) {
         match a {
-            Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
+            Ask::Accounts => self.open_addon_page(crate::extension::chat::MATRIX, Some("accounts")),
             Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
             Ask::Archive(req) => self.archive_request(req),
             Ask::Auto { chat, on } => self.archive_auto(&chat, on),
@@ -40,7 +40,7 @@ impl ShaleApp {
         }
     }
 
-    /// Do what a click of Settings → Matrix asked for, or the answer of the question before an act that ends an account (`confirmed`, CHAT-575): the one place for both, so
+    /// Do what a click of Settings → Add-ons → Matrix asked for, or the answer of the question before an act that ends an account (`confirmed`, CHAT-575): the one place for both, so
     /// the list of accounts, the deleting of what could not be sent and the Chat icon of the ribbon are not done twice. True when the list of accounts changed (the caller saves).
     pub(crate) fn chat_account_action(&mut self, action: crate::chat::accounts_ui::Action, confirmed: bool) -> bool {
         let added = action == crate::chat::accounts_ui::Action::AddDemo;
@@ -88,8 +88,6 @@ impl ShaleApp {
     /// are shown as toasts.
     pub fn chat_tick(&mut self, ctx: &Context) {
         self.chat.set_ctx(ctx);
-        // the Matrix add-on that is not installed or is switched off is told in the settings, with a button to its page (EXT-186)
-        self.chat.addon_note = matrix_note(self.addons_app.runner().down(crate::extension::chat::MATRIX));
         // the client is told how to send before an account starts, and again when a setting that decides who learns what
         // changes (CHAT-516, CHAT-517)
         let receipts = crate::chat::ReceiptMode::parse(&self.cfg.chat_read_receipts);
@@ -206,7 +204,7 @@ impl ShaleApp {
             Some(Ok(p)) => crate::vault::rel_to_string(p.as_path()),
             _ => String::new(),
         };
-        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
+        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder }, unsaved: self.dirty_buffers() };
         let vault = self.vault.as_ref();
         // the notes that the check of a file looks for contacts in: taken only on the frame a check is about to start (CHAT-526)
         let settings = &self.vdata.settings;
@@ -214,12 +212,16 @@ impl ShaleApp {
         self.chat.composer.refresh_links(&|text| attach::resolve_or_refuse(vault, text));
     }
 
-    /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
+    /// `--view chat-settings`: Settings → Add-ons → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
     /// accounts that come back at start (one fine, one that cannot be restored, one whose session the server ended)
     /// and a sign-in that can be tried.
     pub(crate) fn show_chat_settings_demo(&mut self) {
         self.chat = crate::chat::state::ChatState::new().with_demo_client();
-        self.open_settings(super::SettingsTab::Chat);
+        // the page of a switched-off add-on is read-only (EXT-233): the made-up client stands for one that is on
+        if !self.cfg.enabled_addons.iter().any(|a| a == crate::extension::chat::MATRIX) {
+            self.cfg.enabled_addons.push(crate::extension::chat::MATRIX.to_string());
+        }
+        self.open_addon_page(crate::extension::chat::MATRIX, None);
     }
 
     /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room
@@ -319,34 +321,5 @@ impl ShaleApp {
             self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
         }
         self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
-    }
-}
-
-/// The note and the button for the Matrix add-on when it cannot be used (EXT-186, EXT-187): none when it can.
-pub(crate) fn matrix_note(down: Option<crate::extension::app::runs::Down>) -> Option<crate::chat::state::AddonNote> {
-    use crate::extension::app::runs::Down;
-    let name = crate::extension::app::page::name_of(crate::extension::chat::MATRIX);
-    let args = [("name", name.as_str())];
-    let (note, button) = match down? {
-        Down::NotInstalled => (crate::i18n::tr_args("chat-addon-missing", &args), crate::i18n::tr_args("addon-page-missing-button", &args)),
-        Down::Off => (crate::i18n::tr_args("chat-addon-off", &args), crate::i18n::tr_args("addon-page-off-button", &args)),
-    };
-    Some(crate::chat::state::AddonNote { note, button, addon: crate::extension::chat::MATRIX.to_string() })
-}
-
-#[cfg(test)]
-mod matrix_note_tests {
-    use super::*;
-    use crate::extension::app::runs::Down;
-
-    // spec: EXT-186
-    #[test]
-    fn ext_186_the_note_names_the_missing_or_switched_off_add_on_and_has_the_button_that_opens_its_page() {
-        assert_eq!(matrix_note(None), None, "nothing is shown while the add-on can be used");
-        let missing = matrix_note(Some(Down::NotInstalled)).unwrap();
-        assert!(missing.note.contains("not installed") && missing.note.contains("Matrix") && missing.button.contains("install"), "{missing:?}");
-        assert_eq!(missing.addon, "matrix");
-        let off = matrix_note(Some(Down::Off)).unwrap();
-        assert!(off.note.contains("switched off") && off.button.contains("enable"), "{off:?}");
     }
 }

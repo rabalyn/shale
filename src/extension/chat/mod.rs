@@ -40,6 +40,8 @@ pub(crate) mod map;
 pub(crate) mod migrate;
 #[cfg(test)]
 mod rooms_parts_tests;
+#[cfg(test)]
+mod session_real_tests;
 mod source;
 #[cfg(test)]
 pub(crate) mod testkit;

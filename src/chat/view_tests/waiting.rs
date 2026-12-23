@@ -97,7 +97,7 @@ fn chat_575_the_line_is_there_without_any_account_and_in_the_sidebar_pane_too() 
     let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut st, &[], vec![]);
     // Take out the `waiting_ui::line` call of `ChatPane::show` and the pane says nothing.
     assert!(text.iter().any(|s| s == "1 message waits for an account that is not in the settings.") && pane.rects.iter().any(|r| r.0 == "waiting-show"), "{text:?}");
-    // Settings → Matrix, under the accounts
+    // Settings → Add-ons → Matrix, under the accounts
     let mut archive = accounts_ui::ArchiveSettings {
         folder: String::new(),
         attachments: false,

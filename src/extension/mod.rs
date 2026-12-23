@@ -51,6 +51,8 @@ mod host_tests;
 #[cfg(test)]
 mod jar_tests;
 #[cfg(test)]
+mod kinds_tests;
+#[cfg(test)]
 mod net_tests;
 // the real helpers of the add-ons under the macOS profile (EXT-069, EXT-079); Linux runs them in its sandbox in the env suites
 #[cfg(all(test, target_os = "macos"))]

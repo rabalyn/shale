@@ -112,6 +112,11 @@ fn paint_puzzle(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
     p.circle_stroke(Pos2::new(body.max.x + w * 0.09, body.center().y), w * 0.1, s);
 }
 
+/// The icon that a name of a link source or of an add-on means, painted into `r` (EDIT-330).
+pub(crate) fn paint_named(p: &egui::Painter, r: Rect, name: &str, c: Color32) {
+    paint_icon(p, r, crate::addon_ui::ribbon::icon_named(Some(name)), c);
+}
+
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let s = Stroke::new(1.5, c);
     let cx = r.center();
@@ -1211,12 +1216,33 @@ impl ShaleApp {
         if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
             if let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) {
                 let badges = self.key_badges(ui);
-                let palettes =
-                    crate::format_bar::Palettes { badges: &badges, highlight: &self.cfg.highlight_colours, font: &self.cfg.font_colours, scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0, text: self.tabbar.tabs[active].editor.id };
+                let (keys, vault) = (self.entry_keys(), self.vault.as_ref());
+                // the templates are read only while their list is open
+                let templates = move |ui: &mut Ui| {
+                    let list = crate::templates::cached(ui.ctx(), vault?);
+                    match crate::templates::insert_menu(ui, &list) {
+                        Some(crate::templates::Pick::Insert(id)) => Some(id),
+                        _ => None,
+                    }
+                };
+                let palettes = crate::format_bar::Palettes {
+                    badges: &badges,
+                    highlight: &self.cfg.highlight_colours,
+                    font: &self.cfg.font_colours,
+                    scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0,
+                    text: self.tabbar.tabs[active].editor.id,
+                    keys: &keys,
+                    chosen: self.cfg.toolbar_buttons.as_deref(),
+                    templates: &templates,
+                    icon: &paint_named,
+                };
                 ui.add_space(4.0);
                 let mut colours = self.vdata.state.toolbar_colours();
-                self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
+                let act = self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
                 self.vdata.state.set_toolbar_colours(colours);
+                if let Some(act) = act {
+                    self.toolbar_act(ui.ctx(), rel, act);
+                }
                 ui.add_space(2.0);
             }
             // the thesis bar, a second row under it (EDIT-130)
@@ -1282,6 +1308,7 @@ impl ShaleApp {
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
+            self.tabbar.tabs[active].editor.landing.give_way();
         }
         // the link to the item at its source, for a note of an add-on's family (EXT-125): drawn under the title, outside the text
         let source = self.source_link_of(&rel);
@@ -1335,21 +1362,16 @@ impl ShaleApp {
                     let Some(vault) = self.vault.as_mut() else { return };
                     let Some(doc) = self.notes.get_mut(&rel) else { return };
                     if let Some(why) = &doc.unreadable {
-                        // never shown as an empty note that the next keystroke would save over the file (DATA-008)
-                        ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
-                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
-                        if let Some(kept) = &doc.kept {
-                            ui.add_space(8.0);
-                            ui.label("The text this note had when it was last read:");
-                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
-                        }
+                        unreadable_note(ui, why, doc.kept.as_deref());
                         return;
                     }
                     if reading {
                         let text = doc.text.clone();
+                        let at = tab.editor.landing.reader_begin(ui, &rel, tab.reader_line.take());
                         let extras = reader::Extras {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
-                            scroll_to: tab.reader_line.take(),
+                            scroll_to: at.jump,
+                            landing: at.wanted(),
                             top: Some(&reader_top),
                             properties: self.cfg.properties_in_reader,
                             card_lines: self.cfg.properties_card_lines,
@@ -1361,6 +1383,7 @@ impl ShaleApp {
                         let pass = reader_search.take().map(|(query, current, scroll)| crate::reader_find::ReaderFind::begin(ui.ctx(), query, current, scroll));
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
                         drop(extras);
+                        tab.editor.landing.reader_end(ui, &rel, text.len(), at);
                         if let Some(pass) = pass {
                             tab.editor.reader_found(ui.ctx(), pass.end(ui.ctx()));
                         }
@@ -1576,6 +1599,17 @@ fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<cra
     editor.thesis = thesis.clone();
     editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
     editor.assist.front.set_with(Some(&root.join(rel)), || front.aid(root, rel));
+}
+
+/// A note that could not be read is never shown as an empty note that the next keystroke would save over the file (DATA-008).
+/// The last text of the buffer (`kept`) stays visible, read-only and selectable for copying; it is never saved or indexed (#1487).
+fn unreadable_note(ui: &mut Ui, why: &str, mut kept: Option<&str>) {
+    ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+    if let Some(kept) = &mut kept {
+        ui.add_space(8.0);
+        ui.label("The text this note had when it was last read:");
+        ui.add(egui::TextEdit::multiline(kept).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+    }
 }
 
 #[cfg(test)]

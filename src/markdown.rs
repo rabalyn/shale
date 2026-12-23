@@ -44,6 +44,7 @@ pub mod line_edit;
 #[cfg(test)]
 pub(crate) mod line_edit_tests;
 pub mod line_index;
+pub mod line_numbers;
 pub mod private_count;
 pub mod transclusion;
 #[cfg(test)]
@@ -415,12 +416,70 @@ fn img_alias(tag: &str) -> Option<String> {
     }
 }
 
+/// The inside of a `[[wiki]]` link at its alias bar: what stands before it (target and heading as written, without the one
+/// backslash that escapes the bar in a table row) and what follows it. The one reader of the bar (LINK-085).
+pub fn wiki_split(inner: &str) -> (&str, Option<&str>) {
+    match inner.split_once('|') {
+        Some((head, alias)) => (head.strip_suffix('\\').unwrap_or(head), Some(alias)),
+        None => (inner, None),
+    }
+}
+
+/// Is the line of byte `at` of `text` a row of a table, one in a quote too? There a bar that is no border of a cell is
+/// written `\|` (LINK-085).
+pub fn in_table_row(text: &str, at: usize) -> bool {
+    fn bare(line: &str) -> &str {
+        line.trim_start_matches([' ', '\t', '>']).trim_end()
+    }
+    fn delimiter(line: &str) -> bool {
+        let line = bare(line);
+        line.contains('|') && line.contains('-') && line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+    }
+    let start = text.as_bytes()[..at.min(text.len())].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let mut here = text[start..].split('\n');
+    if !here.next().is_some_and(|l| bare(l).contains('|')) {
+        return false;
+    }
+    // the header has the delimiter row below it, every other row has it above, with rows only between
+    here.next().is_some_and(delimiter) || text[..start].split('\n').rev().skip(1).take_while(|l| bare(l).contains('|')).any(delimiter)
+}
+
+/// The bar that a link written at byte `at` of `text` takes before its words: `\|` in a table row (LINK-085).
+pub fn bar_at(text: &str, at: usize) -> &'static str {
+    if in_table_row(text, at) {
+        "\\|"
+    } else {
+        "|"
+    }
+}
+
+/// `written` (one or more links about to be written at byte `at` of `text`) with every bare `|` escaped when that place is a
+/// table row, so that it does not end the cell (LINK-085).
+pub fn fit_to_row<'a>(text: &str, at: usize, written: &'a str) -> std::borrow::Cow<'a, str> {
+    if !written.contains('|') || !in_table_row(text, at) {
+        return written.into();
+    }
+    escape_bars(written).into()
+}
+
+/// `written` with every `|` that is not escaped yet written `\|`, as a table row needs it (LINK-085).
+pub fn escape_bars(written: &str) -> String {
+    let mut out = String::with_capacity(written.len() + 2);
+    let mut last = ' ';
+    for c in written.chars() {
+        if c == '|' && last != '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
+}
+
 /// The target (as written), heading and alias of the inside of a `[[wiki]]` link.
 fn wiki_parts(inner: &str) -> (&str, Option<String>, Option<String>) {
-    let (before_alias, alias) = match inner.find('|') {
-        Some(p) => (&inner[..p], Some(inner[p + 1..].trim().to_string())),
-        None => (inner, None),
-    };
+    let (before_alias, alias) = wiki_split(inner);
+    let alias = alias.map(|a| a.trim().replace("\\|", "|"));
     // "Receipt #2583.eml" is a file name, not "Receipt" with a heading
     let (target, heading) = match before_alias.find('#').filter(|_| !is_file_with_hash(before_alias)) {
         Some(p) => (&before_alias[..p], Some(before_alias[p + 1..].trim().to_string())),
@@ -2030,11 +2089,16 @@ pub fn replace_target_showing(text: &str, link: &LinkSpan, new_target: &str, nam
     }
     let close = link.range.end.saturating_sub(2);
     let (Some(tail), Some("]]")) = (text.get(tr.end..close), text.get(close..link.range.end)) else { return plain };
+    // the bar as a table row needs it (LINK-085)
+    let bar = bar_at(text, link.range.start);
     match link.alias.as_deref() {
-        None => (tr.start..close, format!("{t}{tail}|{name}")),
+        None => (tr.start..close, format!("{t}{tail}{bar}{name}")),
         // `![[pic.png|300]]`: the alias is only the size
         Some(a) if link.embed && link.embed_width().is_some() && !a.contains('|') => match tail.find('|') {
-            Some(p) => (tr.start..close, format!("{t}{}{name}|{}", &tail[..=p], &tail[p + 1..])),
+            Some(p) => {
+                let bar = if tail[..p].ends_with('\\') { "\\|" } else { bar };
+                (tr.start..close, format!("{t}{}{name}{bar}{}", &tail[..=p], &tail[p + 1..]))
+            }
             None => plain,
         },
         Some(_) => plain,
@@ -2057,7 +2121,7 @@ pub fn relink_to(text: &str, target: &str, new_stem: &str) -> Option<String> {
         let ext = if file.len() > 3 && file.is_char_boundary(file.len() - 3) && file[file.len() - 3..].eq_ignore_ascii_case(".md") { &file[file.len() - 3..] } else { "" };
         let new_written = format!("{dir}{new_stem}{ext}");
         if !link.markdown_style && link.alias.is_none() && !link.embed {
-            out.insert_str(link.range.end - 2, &format!("|{}", link.display()));
+            out.insert_str(link.range.end - 2, &format!("{}{}", bar_at(text, link.range.start), link.display()));
         }
         out.replace_range(link.target_range.clone(), &replace_target(text, &link, &new_written));
         changed = true;

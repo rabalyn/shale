@@ -1,0 +1,83 @@
+use super::*;
+use crate::format::apply;
+
+/// What the command makes of the selected word `text`, or of an empty note.
+fn made(cmd: Cmd, text: &str) -> String {
+    apply(cmd, text, 0..text.len()).unwrap_or_else(|| panic!("{cmd:?} does something")).0
+}
+
+// spec: EDIT-328
+#[test]
+fn edit_328_what_is_shown_to_type_is_what_the_entry_inserts() {
+    // the markers around a word: typed as shown, with the word `text`, it is what the button makes of it
+    for cmd in [Cmd::Bold, Cmd::Italic, Cmd::Strike, Cmd::Highlight, Cmd::WebLink] {
+        assert_eq!(made(cmd, "text"), of(cmd).syntax, "{cmd:?}");
+    }
+    assert_eq!(made(Cmd::Code, "code"), of(Cmd::Code).syntax);
+    // the marker at the start of a line
+    for cmd in [Cmd::Bullet, Cmd::Numbered, Cmd::Task, Cmd::Quote, Cmd::Heading(1), Cmd::Heading(3), Cmd::Heading(6)] {
+        let syntax = of(cmd).syntax;
+        assert!(made(cmd, "line").starts_with(&syntax), "{cmd:?} {syntax:?} {:?}", made(cmd, "line"));
+    }
+    // blocks and the links that open a list: what is shown is in what they write
+    for cmd in [Cmd::CodeBlock, Cmd::Rule, Cmd::Table, Cmd::Carousel, Cmd::Embed, Cmd::WikiLink, Cmd::Align(Align::Center), Cmd::Align(Align::Right)].into_iter().chain(Kind::BUILTIN.map(Cmd::Callout)) {
+        let syntax = of(cmd).syntax;
+        let inserted = apply(cmd, "", 0..0).map(|o| o.0).unwrap_or_else(|| made(cmd, "word"));
+        assert!(!syntax.is_empty() && inserted.contains(&syntax), "{cmd:?} {syntax:?} {inserted:?}");
+    }
+}
+
+// spec: EDIT-328
+#[test]
+fn edit_328_what_is_shown_to_type_works_when_it_is_typed() {
+    let table = format!("| a |\n{}\n", of(Cmd::Table).syntax);
+    assert_eq!(crate::table::find_tables(&table).len(), 1, "{table:?}");
+    assert_eq!(crate::markdown::find_math(&format!("{0}x{0}", formula().syntax)).len(), 1);
+    let note = links()[0].syntax.clone();
+    assert!(crate::link_assist::link_query(&note, note.chars().count()).is_some(), "the list of notes opens");
+    let person = links()[1].syntax.clone();
+    assert_eq!(crate::link_assist::link_query(&person, person.chars().count()).map(|(_, q)| q), Some("p ".to_string()), "the list of people opens");
+    let file = of(Cmd::Embed).syntax;
+    assert!(crate::media::media_query(&file, file.len()).is_some(), "the list of files opens");
+}
+
+// spec: EDIT-328
+#[test]
+fn edit_328_what_nobody_types_shows_only_its_key_and_the_tooltip_has_each_part_there_is() {
+    for item in [of(Cmd::PageBreak), template(), of(Cmd::Clear), of(Cmd::Align(Align::Left))] {
+        assert_eq!(item.syntax, "", "{}", item.name);
+    }
+    let keys = [(Action::NotePageBreak, "Alt+P".to_string()), (Action::NoteBold, "Alt+B".to_string())];
+    let name = |c| of(c).name;
+    assert_eq!(of(Cmd::Bold).tooltip(&keys), format!("{}: **text** (Alt+B)", name(Cmd::Bold)));
+    assert_eq!(of(Cmd::PageBreak).tooltip(&keys), format!("{} (Alt+P)", name(Cmd::PageBreak)));
+    assert_eq!(of(Cmd::Italic).tooltip(&keys), format!("{}: *text*", name(Cmd::Italic)), "no key bound, none shown");
+}
+
+struct Nothing;
+
+impl crate::link_prefix::Source for Nothing {
+    fn list(&self, _: &str) -> crate::link_prefix::Listing {
+        crate::link_prefix::Listing::default()
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+// spec: EDIT-328, EDIT-330
+#[test]
+fn edit_328_what_is_shown_for_a_link_source_opens_its_list_and_follows_a_new_prefix() {
+    let owner = "edit-328-source";
+    let shown = crate::link_prefix::Shown { name: "Echo", icon: "link" };
+    for (chosen, syntax) in [(None, "[[tqne "), (Some("tqnf"), "[[tqnf ")] {
+        crate::link_prefix::register(owner, shown, "tqne", chosen, std::sync::Arc::new(Nothing));
+        let item = sources().into_iter().find(|i| i.what == What::Source(owner.to_string())).expect("the source is listed");
+        assert_eq!(item.syntax, syntax);
+        assert_eq!(item.icon, "link", "the icon the source is registered with is drawn beside its name");
+        let (_, typed) = crate::link_assist::link_query(&item.syntax, item.syntax.chars().count()).expect("a link is being typed");
+        assert_eq!(crate::link_prefix::context(&typed).map(|f| f.owner), Some(owner.to_string()));
+    }
+    crate::link_prefix::unregister(owner);
+}

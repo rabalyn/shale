@@ -11,7 +11,9 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 - **Tab / Shift+Tab** indent list items, or change heading levels. In a numbered list the items below are renumbered.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
-  a wrapped line keeps one number.
+  a wrapped line keeps one number. They count the text of the note: the properties at the top (the
+  front matter) have no numbers, and the first line after them is 1. `:12` and the line numbers in
+  search results mean the same lines.
 - The **cursor** has a shape of your choice (Settings → Editor → Cursor): a bar before the character at the
   cursor (the default), a bar after it, a block or an underline. With vim-style editing the cursor in
   normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off. A cursor that blinks stands still, shown, after 10 seconds without a key, a click or the window getting the focus, and blinks again with the next one.
@@ -252,12 +254,34 @@ warned about: the button moves all headings by the same amount, and if a gap is 
 
 ![[editor-colours.webp]]
 
-A row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
-~~S~~trikethrough, `==` highlight, `<>` inline code; the highlight colour and font colour
-split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
-task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
-view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The image carousel button has the key Alt+Shift+M (none on macOS); the callout button has no key until you give it one (Settings → Keybindings, "Note: Callout button", which opens the menu). Everything here is also in [[#The right-click menu]].
+One row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
+~~S~~trikethrough, the highlight colour and font colour split buttons (apply the current colour, ▾ for the palette);
+a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list, task, quote; **Link**, **Insert**
+and **⋯** (**More buttons**).
+
+- **Link** offers a link to a note, a person or a web address, and below a line every source of links the vault has in
+  use (for example Paperless documents or a forge), each with what you can type instead, such as `[[d `. Choosing a
+  note, a person or a source opens a search box where the cursor is; selected words are searched for first and become
+  the words of the link. Nothing changes until you choose a row; Esc leaves the note as it was, and one Ctrl+Z takes
+  the link back.
+
+![[editor-link-menu.webp]]
+
+- **Insert** has file or picture (it opens the `[!` file picker of [[Notes and links]]), image carousel (a carousel
+  callout with an empty embed to fill, see [[Callouts]]), table, **callout** (the 13 types: it writes the head
+  `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
+  [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
+  and the reading view, a new page in the PDF, see [[PDF]]) and template.
+- **⋯** has **Plain highlight** (it writes Markdown's `==text==`; the highlighter button in the row writes a colour), `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
+  (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
+  not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
+  you keep in the row only the ones you use.
+
+![[editor-toolbar-narrow.webp]]
+
+Every menu row and every tooltip shows what you can type for the same thing and the key bound to it now.
+The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has no key until you give it one
+(Settings → Keybindings, "Note: Callout button"). Everything here is also in [[#The right-click menu]].
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.
@@ -281,8 +305,12 @@ embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** butt
 
 # The right-click menu
 
-A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Insert ▸** and
-**Format ▸**.
+A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
+**Insert ▸** and **Format ▸**.
+Their lists are the toolbar's: the same entries in the same order, with the same keys and the same icons in front of
+the callout types, link sources and colours.
+
+![[editor-menu-callouts.webp]]
 
 ![[editor-menu.webp]]
 
@@ -293,11 +321,14 @@ A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and *
 A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
 selection. Paste does what Ctrl+V does, with pictures, files and links.
 
-- **Insert**: a link to a note, a web link, a file or picture, an image carousel, a heading, a list, a quote, a
-  callout, a table, a code block, a formula, a horizontal rule, a page break, a template, and, while the thesis bar
-  is shown, the entries of [[#The thesis bar]].
+- **Link to**: the same as the toolbar's **Link** button. The search box opens where you clicked. In a table cell
+  only the note link (around the words) and the web link can be chosen.
+- **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
+  carousel, table, callout, code block, formula, horizontal rule, page break, template), and, while the thesis bar is
+  shown, the entries of [[#The thesis bar]].
 - **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
-  formatting. Each entry does what the toolbar button does and shows its key.
+  formatting. Each entry does what the toolbar button does and shows
+  what you can type for it and its key.
 - It all happens **where you clicked**: a link goes between those two characters, a table or a rule splits the line
   there. One Ctrl+Z takes it back. A quote, callout or list item is never cut in two: a block goes behind it.
 - **Preview**: rest the pointer on an entry, or go through the menu with the arrow keys, and the note shows how
@@ -367,6 +398,26 @@ image of the note through the same cache (inside a line too) and puts it in; an 
 (offline, too large, refused) is printed as a link with its alt text, named in the export's warnings, and the
 export still finishes. Not ticked, the images stay links. A book (a folder as one PDF, also through a LaTeX
 template) has the same box and does the same for all its notes.
+
+# Pasting files and pictures
+
+Copy a file in your file manager, or a picture anywhere, and paste it with **Ctrl+V** (**Cmd+V** on macOS), with
+**Paste** in the right-click menu, or with `p` in vim mode. Shale never asks: the file is **copied** into the
+[[Notes and links#The media folder|media folder]] and the link is put where you pasted. The original stays where it
+is, also when the file manager said "cut".
+
+- **In a note** any kind of file works. Pictures, PDFs, sound and video are shown (`![[…]]`), other files linked
+  (`[[…]]`); several files go on one line each, and one undo takes them all back. With **Settings → Import → Files from
+  outside the vault** on **Link where they are**, pictures, PDFs, sound and video are linked and not copied.
+- **In a mail** the files are attached. **In a chat room** they are linked in the box and sent with the message
+  ([[Chat]]). **In a post** pictures and videos join it ([[Feeds]]).
+- The same file pasted twice is stored once; another file with the same name gets a number. Nothing is overwritten.
+- At most 50 files at once. Folders, symbolic links and files on the network or a device are not copied, and a
+  message names them. A file that has no path of its own (an attachment shown in another program) cannot be pasted:
+  save it first.
+- A big copy runs in the background (it is listed with the other running tasks and can be stopped). Go on writing: the
+  link goes to the place of the paste. If that place changed, it goes to the cursor and a message says so. If you closed
+  the note, the mail or the post meanwhile, the files stay in the media folder and a message names them.
 
 # Footnotes, underline, subscript and superscript
 

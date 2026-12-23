@@ -119,10 +119,12 @@ pub fn part_label(p: &Part) -> String {
         Kind::Comment => "Comment",
         Kind::Version => "Your version",
     };
-    if p.first == p.last {
-        format!("{what}, line {}", p.first)
-    } else {
-        format!("{what}, lines {} to {}", p.first, p.last)
+    // (the numbers the editor shows, EDIT-334)
+    let shown = |line: usize| crate::markdown::line_numbers::shown(p.front, line - 1);
+    match (shown(p.first), shown(p.last)) {
+        (None, _) => format!("{what}, in the properties"),
+        (Some(first), Some(last)) if first != last => format!("{what}, lines {first} to {last}"),
+        (Some(first), _) => format!("{what}, line {first}"),
     }
 }
 
@@ -250,6 +252,18 @@ mod tests {
 
     // spec: MAIL-253, #1491
     // Take out `out.blanked = Some(…)` in `private_count::scan`: the comment inside the version is counted and listed too (3 comments, not 2), and its line is wrong.
+    // spec: EDIT-334
+    #[test]
+    fn edit_334_the_parts_and_the_doubt_name_the_lines_the_editor_shows() {
+        let q = ask(b"---\na: x\n---\ntext\n%% one %%\n%%\ntwo\n%%\n".to_vec());
+        let labels: Vec<String> = q.parts.iter().map(part_label).collect();
+        assert_eq!(labels, ["Comment, line 2", "Comment, lines 3 to 5"]);
+        let q = ask(b"---\na: x\n---\ntext\n<!-- never closed\n".to_vec());
+        let words = q.doubt_words().unwrap();
+        assert!(words.starts_with("Line 2 has"), "{words}");
+    }
+
+    // spec: MAIL-253
     #[test]
     fn mail_253_parts_have_a_kind_lines_and_their_text_and_a_comment_in_a_version_belongs_to_it() {
         for text in [note(), note().replace('\n', "\r\n")] {

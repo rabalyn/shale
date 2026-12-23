@@ -152,6 +152,8 @@ pub struct Embed {
     pub range: std::ops::Range<usize>,
     /// the line, trimmed
     pub text: String,
+    /// the lines of the note's front matter (EDIT-334)
+    pub front: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2159,7 +2161,14 @@ impl Vault {
                 let start = note.text[..link.range.start].rfind('\n').map_or(0, |n| n + 1);
                 let line = note.text[..start].matches('\n').count();
                 let end = note.text[start..].find('\n').map_or(note.text.len(), |n| start + n);
-                out.entry(target.clone()).or_default().push(Embed { rel: f.rel.clone(), line, col: link.range.start - start, range: link.range.clone(), text: note.text[start..end].trim().to_string() });
+                out.entry(target.clone()).or_default().push(Embed {
+                    rel: f.rel.clone(),
+                    line,
+                    col: link.range.start - start,
+                    range: link.range.clone(),
+                    text: note.text[start..end].trim().to_string(),
+                    front: crate::markdown::front_matter_lines(&note.text),
+                });
             }
         }
         out
@@ -5532,6 +5541,33 @@ mod tests {
         v.rename(crate::git::TreeGuard::shared_test(), Path::new("Old.md"), Path::new("New Plan.md"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[New Plan | the plan]] [[ New Plan#Goal | the goal ]] ![[New Plan | 200]]");
         assert!(v.notes[Path::new("Top.md")].resolved.iter().all(|r| r.is_some()));
+    }
+
+    // spec: LINK-085, VAULT-013, VAULT-016
+    #[test]
+    fn link_085_a_link_in_a_table_row_is_a_backlink_and_follows_a_rename_and_a_move() {
+        let top =
+            "intro \r\n<!-- shale-table edit=cells -->\r\n| a | b |\r\n|---|---|\r\n| [[Plan\\|the plan]] | [[Plan#Goal\\|goal]] ![[pic.png\\|300]] [[Plan]] |\r\n| [[Folder/Deep\\|d]] | `[[Plan\\|code]]` |\r\n\r\nafter [[Plan|p]]\r\n";
+        let (mut v, _d) = vault_with("tablelink", &[("Plan.md", "# Goal\n"), ("pic.png", ""), ("Folder/Deep.md", ""), ("Top.md", top), ("sub/x", "")]);
+        let n = &v.notes[Path::new("Top.md")];
+        assert!(n.resolved.iter().all(|r| r.is_some()), "{:?}", n.resolved);
+        assert_eq!(v.backlinks(Path::new("Plan.md")).into_iter().map(|(p, _)| p).collect::<Vec<_>>(), vec![PathBuf::from("Top.md")]);
+        let tree = crate::git::TreeGuard::shared_test();
+        v.rename(tree, Path::new("Plan.md"), Path::new("New Plan.md"), true).unwrap();
+        v.rename(tree, Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
+        v.move_into(tree, Path::new("Folder/Deep.md"), Path::new("sub")).unwrap();
+        let want = top
+            .replace("[[Plan\\|the", "[[New Plan\\|the")
+            .replace("[[Plan#Goal", "[[New Plan#Goal")
+            .replace("pic.png", "cover.png")
+            .replace("[[Plan]]", "[[New Plan]]")
+            .replace("[[Folder/Deep", "[[sub/Deep")
+            .replace("after [[Plan|", "after [[New Plan|");
+        assert_eq!(text(&v, "Top.md"), want);
+        assert!(v.notes[Path::new("Top.md")].resolved.iter().all(|r| r.is_some()));
+        // the grid shows the cells with a plain bar
+        let tables = crate::table::find_tables(&want);
+        assert_eq!(tables[0].table.rows[0][0], "[[New Plan|the plan]]");
     }
 
     // spec: VAULT-013, VAULT-041

@@ -46,7 +46,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so the document stays a link".to_string());
+            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so the document stays a link".to_string());
             return;
         };
         let c = ctx.clone();
@@ -54,6 +54,24 @@ impl ShaleApp {
             Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link: link.unwrap_or_else(|| pick::link(&base, id, title)), base, job }),
             None => self.toast("This document is being downloaded already".to_string()),
         }
+    }
+
+    /// Paperless is a link source of the registry while the vault has a server (EXT-434, DMS-030); the registry is touched only when that changes.
+    pub(crate) fn list_paperless_source(&mut self) {
+        use crate::dms::completion::{NAME, OWNER};
+        let settings = &self.vdata.settings.paperless;
+        let prefix = settings.is_configured().then(|| settings.prefix_or_default());
+        if self.dms.listed.as_deref() == prefix {
+            return;
+        }
+        let prefix = prefix.map(str::to_string);
+        match &prefix {
+            Some(p) => crate::link_prefix::register_own(OWNER, crate::link_prefix::Shown { name: NAME, icon: "paperless" }, p),
+            None => {
+                crate::link_prefix::unregister(OWNER);
+            }
+        }
+        self.dms.listed = prefix;
     }
 
     /// Every frame: take in the downloads that have ended (DMS-040).

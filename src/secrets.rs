@@ -474,6 +474,18 @@ pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
     addon::get(&name, None)
 }
 
+/// The keyring did not answer (no service, no unlock, no reply in time): whether the entry is there is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer;
+
+/// [`addon_secret`] that tells an entry that is not there (`Ok(None)`) from a keyring that did not answer (CHAT-231, #1599).
+pub fn addon_secret_answer(addon: &str, account: &str, field: &str) -> Result<Option<Secret>, NoAnswer> {
+    let Ok(name) = addon::Name::new(addon, account, field) else { return Ok(None) };
+    #[cfg(test)]
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).push(name.keyring_name());
+    addon::find(&name)
+}
+
 /// Tests: the keyring names of every add-on secret read with `addon_secret` (EXT-094: a run reads its secret once).
 #[cfg(test)]
 static ADDON_LOOKUPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -675,6 +687,10 @@ mod backend {
         Tool::system().lookup(app, server, user)
     }
 
+    pub fn find(app: &str, server: &str, user: &str) -> Result<Option<Secret>, super::NoAnswer> {
+        Tool::system().find(app, server, user)
+    }
+
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
         available() && Tool::system().store(app, server, user, password)
     }
@@ -699,7 +715,7 @@ pub fn pretend_no_keyring(on: bool) {
 }
 
 #[cfg(test)]
-pub use backend::isolated_keyring;
+pub use backend::{isolated_keyring, FAULTS};
 
 /// Tests: a pretend keyring in memory (never the real one).
 #[cfg(test)]
@@ -712,6 +728,51 @@ mod backend {
     use std::sync::Mutex;
 
     type Key = (String, String, String);
+
+    /// What a test makes go wrong, by the account (the server of the entry), so tests that run at the same time do not meet.
+    pub struct Faults {
+        silent: Mutex<Vec<String>>,
+        refused: Mutex<Vec<(String, String)>>,
+        gates: Mutex<Vec<(String, std::sync::mpsc::Receiver<()>)>>,
+    }
+
+    pub static FAULTS: Faults = Faults { silent: Mutex::new(Vec::new()), refused: Mutex::new(Vec::new()), gates: Mutex::new(Vec::new()) };
+
+    impl Faults {
+        fn silent(&self, account: &str) -> bool {
+            self.silent.lock().unwrap().iter().any(|a| a == account)
+        }
+        fn refused(&self, account: &str, field: &str) -> bool {
+            self.refused.lock().unwrap().iter().any(|(a, f)| a == account && f == field)
+        }
+        fn take_gate(&self, account: &str) -> Option<std::sync::mpsc::Receiver<()>> {
+            let mut gates = self.gates.lock().unwrap();
+            let at = gates.iter().position(|(a, _)| a == account)?;
+            Some(gates.remove(at).1)
+        }
+        /// The keyring does not answer a lookup of this account (`false` undoes it).
+        pub fn set_silent(&self, account: &str, on: bool) {
+            let mut all = self.silent.lock().unwrap();
+            all.retain(|a| a != account);
+            if on {
+                all.push(account.to_string());
+            }
+        }
+        /// The keyring refuses to store this one field of this account (`false` undoes it).
+        pub fn set_refused(&self, account: &str, field: &str, on: bool) {
+            let mut all = self.refused.lock().unwrap();
+            all.retain(|(a, f)| a != account || f != field);
+            if on {
+                all.push((account.to_string(), field.to_string()));
+            }
+        }
+        /// The next store of this account waits until the returned sender says so (or is dropped).
+        pub fn gate(&self, account: &str) -> std::sync::mpsc::Sender<()> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.gates.lock().unwrap().push((account.to_string(), rx));
+            tx
+        }
+    }
     static FAKE: Mutex<Option<HashMap<Key, Secret>>> = Mutex::new(None);
 
     fn key(app: &str, server: &str, user: &str) -> Key {
@@ -756,8 +817,18 @@ mod backend {
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
         with_entries(|m| m.get(&key(app, server, user)).cloned())
     }
+    pub fn find(app: &str, server: &str, user: &str) -> Result<Option<Secret>, super::NoAnswer> {
+        if FAULTS.silent(server) {
+            return Err(super::NoAnswer);
+        }
+        Ok(lookup(app, server, user))
+    }
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
-        if server.contains(NO_KEYRING_ACCOUNT) || !available() {
+        if let Some(gate) = FAULTS.take_gate(server) {
+            // (a slow keyring: it answers when the test lets it; the limit only ends a broken test)
+            let _ = gate.recv_timeout(std::time::Duration::from_secs(20));
+        }
+        if server.contains(NO_KEYRING_ACCOUNT) || !available() || FAULTS.refused(server, user) {
             return false;
         }
         with_entries(|m| m.insert(key(app, server, user), Secret::new(password)));
@@ -773,13 +844,13 @@ mod backend {
 /// macOS: the Keychain (`secrets/keychain.rs`).
 #[cfg(all(target_os = "macos", not(test)))]
 mod backend {
-    pub use super::keychain::{available, clear, lookup, store};
+    pub use super::keychain::{available, clear, find, lookup, store};
 }
 
 /// Windows: the Credential Manager (`secrets/wincred.rs`).
 #[cfg(all(windows, not(test)))]
 mod backend {
-    pub use super::wincred::{available, clear, lookup, store};
+    pub use super::wincred::{available, clear, find, lookup, store};
 }
 
 /// Other systems: no keyring support, passwords stay in the owner-only settings file.
@@ -790,6 +861,9 @@ mod backend {
     }
     pub fn lookup(_: &str, _: &str, _: &str) -> Option<crate::secret::Secret> {
         None
+    }
+    pub fn find(_: &str, _: &str, _: &str) -> Result<Option<crate::secret::Secret>, super::NoAnswer> {
+        Ok(None)
     }
     pub fn store(_: &str, _: &str, _: &str, _: &str) -> bool {
         false

@@ -19,6 +19,8 @@ pub const ADDON_ID: &str = "latex";
 pub struct SetFolders {
     pub tex: PathBuf,
     pub logo: Option<PathBuf>,
+    /// The vault the set is in: its folders are linked into the compile as one state of it (DATA-040).
+    pub vault: PathBuf,
 }
 
 /// Everything one compile is made of: `main.tex`, the files it uses, the template set, and how to compile.

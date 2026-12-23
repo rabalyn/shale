@@ -8,6 +8,7 @@
 use super::actions::{iso_now, prepare, ActionError, Draft, Reacted, Reaction, TempFile, BLUESKY_IMAGE_BYTES, BLUESKY_MAX_CHARS};
 use super::*;
 use crate::html_markdown::{md_link, md_url};
+use crate::social::actions::from_vault;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -727,7 +728,7 @@ pub fn send(api: &mut Api, d: &Draft) -> Result<Post, ActionError> {
     let did = api.did()?;
     let mut images = vec![];
     for p in &d.pictures {
-        let prepared = prepare(&p.path, Network::Bluesky, BLUESKY_IMAGE_BYTES)?;
+        let prepared = from_vault(d.vault.as_deref(), &p.path, || prepare(&p.path, Network::Bluesky, BLUESKY_IMAGE_BYTES))?;
         let file = TempFile::new(&prepared.bytes, prepared.ext)?;
         let v = api.upload_blob(&file.0, prepared.mime)?;
         if !v["blob"].is_object() {
@@ -750,7 +751,7 @@ pub fn send(api: &mut Api, d: &Draft) -> Result<Post, ActionError> {
         record["langs"] = json!([d.language]);
     }
     // a video goes through the video service first (SOC-067)
-    let video = d.video.as_ref().map(|v| super::video::bluesky_embed(api, v)).transpose()?;
+    let video = d.video.as_ref().map(|v| super::video::bluesky_embed(api, v, d.vault.as_deref())).transpose()?;
     let pictures = (!images.is_empty()).then(|| json!({"$type": "app.bsky.embed.images", "images": images})).or(video);
     let quote = d.quote.as_ref().map(|q| json!({"$type": "app.bsky.embed.record", "record": {"uri": q.id, "cid": q.cid}}));
     match (pictures, quote) {
@@ -1069,6 +1070,7 @@ mod tests {
             video: None,
             pictures: vec![],
             info: InstanceInfo::defaults(Network::Bluesky),
+            vault: None,
             key: "keybsky00000a".into(),
         }
     }
@@ -1322,14 +1324,14 @@ mod tests {
         let video = DraftVideo { path: clip.to_path_buf(), alt: String::new() };
         let mut api = Api::new("http://127.0.0.1:9", "a", "pw");
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: Some(601.0), width: 1920, height: 1080, fps: 30.0, has_audio: true });
-        let e = crate::social::video::bluesky_embed(&mut api, &video).unwrap_err().to_string();
+        let e = crate::social::video::bluesky_embed(&mut api, &video, None).unwrap_err().to_string();
         assert!(e.contains("bsky-long.mp4 is 10 minutes long; Bluesky takes videos up to 10 minutes."), "{e}");
         assert_eq!(crate::social::video::BLUESKY_MAX_SECONDS, 600.0, "VIDEO_MAX_DURATION_MS of the Bluesky app");
         // no ffmpeg: nothing is known, nothing is refused here (the service decides)
         assert!(crate::social::video::probe_with(None, &video.path).is_none());
         // an unknown length is no reason to refuse: the first request after the checks is the session
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: None, width: 1, height: 1, fps: 30.0, has_audio: false });
-        let e = crate::social::video::bluesky_embed(&mut api, &video).unwrap_err().to_string();
+        let e = crate::social::video::bluesky_embed(&mut api, &video, None).unwrap_err().to_string();
         assert!(!e.contains("minutes long"), "{e}");
     }
 
@@ -1436,6 +1438,15 @@ mod tests {
         // too many pictures
         let five = vec![pictures[0].clone(); 5];
         assert!(send(&mut api, &Draft { pictures: five, ..draft("x") }).unwrap_err().to_string().contains("at most 4 pictures"));
+        // a picture of the vault is not read while the files are being changed (DATA-041)
+        // Call `prepare` in `send` without `from_vault` and the held picture is uploaded.
+        let folder = small.parent().expect("a folder").to_path_buf();
+        let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&folder));
+        tree.set_reader_wait(std::time::Duration::from_millis(20));
+        let held = tree.try_hold().expect("free");
+        let e = send(&mut api, &Draft { pictures: pictures[..1].to_vec(), vault: Some(folder), ..draft("x") }).unwrap_err();
+        assert_eq!(e.to_string(), crate::one_state::busy_words());
+        drop(held);
         assert_eq!(handle.join().unwrap().len(), 8, "the login, 3 uploads, 2 records and 2 reads");
     }
 

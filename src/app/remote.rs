@@ -331,7 +331,7 @@ impl ShaleApp {
         for (vault, call) in std::mem::take(&mut self.remote.syncing) {
             call.done(match result {
                 Ok(report) => Ok(crate::gitsync::action::outcome_of_report(&vault, report)),
-                Err(f) => Err(Failure::failed(f.error.clone())),
+                Err(f) => Err(Failure::failed(crate::gitsync::names::said(&f.error))),
             });
         }
     }

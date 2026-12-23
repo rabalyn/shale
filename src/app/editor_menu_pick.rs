@@ -3,7 +3,6 @@
 
 use super::{ShaleApp, View};
 use crate::editor::menu::popup::{self, Env, Pick, What};
-use crate::keys::Action;
 use crate::thesis_bar::Request;
 use eframe::egui;
 use std::sync::Arc;
@@ -17,13 +16,35 @@ impl ShaleApp {
         self.editor_menu_tick(ctx);
     }
 
+    /// The keys bound now of the actions that an entry of the menus can have.
+    pub(crate) fn entry_keys(&self) -> Vec<(crate::keys::Action, String)> {
+        crate::note_entries::actions().filter_map(|a| self.keymap.hint(a).map(|h| (a, h))).collect()
+    }
+
+    /// What the toolbar leaves to the app: the dialogs, the templates and the saved choice of its buttons.
+    pub(crate) fn toolbar_act(&mut self, ctx: &egui::Context, rel: &std::path::Path, act: crate::format_bar::Act) {
+        use crate::format_bar::Act;
+        use crate::note_entries::What;
+        match act {
+            Act::Buttons(chosen) => {
+                self.cfg.toolbar_buttons = chosen;
+                self.save_config();
+            }
+            Act::Template(id) => {
+                self.insert_template(rel, &id);
+            }
+            Act::Do(What::Formula) => self.thesis_request(rel, Request::Formula),
+            Act::Do(_) => {}
+        }
+        ctx.request_repaint();
+    }
+
     /// Draw the menu if it is open (once a frame, after the menus of a formula and a link) and do what it was asked.
     fn editor_menu_tick(&mut self, ctx: &egui::Context) {
         let Some(open) = popup::target(ctx) else { return };
         let active = self.tabbar.active;
         let tab = self.tabbar.tabs.get(active).filter(|t| !t.reading && t.view == View::Note(open.rel.clone()));
         let now = tab.zip(self.notes.get(&open.rel)).map(|(t, d)| (open.rel.as_path(), t.editor.id, d.text.as_str()));
-        let actions = crate::format_bar::BUTTON_KEYS.iter().map(|(a, _)| *a).chain([Action::NoteFormula, Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteCopyCode]);
         let list = self.template_list(ctx);
         let env = Env {
             templates: Arc::new(move |ui: &mut egui::Ui| match crate::templates::insert_menu(ui, &list) {
@@ -31,7 +52,7 @@ impl ShaleApp {
                 _ => None,
             }),
             thesis: self.thesis_bar_shown(&open.rel, active),
-            keys: Arc::new(actions.filter_map(|a| self.keymap.hint(a).map(|h| (a, h))).collect()),
+            keys: Arc::new(self.entry_keys()),
             highlight: self.cfg.highlight_colours.clone(),
             font: self.cfg.font_colours.clone(),
         };
@@ -55,6 +76,10 @@ impl ShaleApp {
             What::Template(id) => {
                 tab.editor.menu_place(ctx, &text, sel);
                 return self.insert_template(&rel, id);
+            }
+            What::LinkList(owner) => {
+                tab.editor.menu_place(ctx, &text, sel);
+                return tab.editor.open_link_list(owner);
             }
             _ => return tab.editor.menu_pick(pick),
         };

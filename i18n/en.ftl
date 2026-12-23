@@ -560,9 +560,8 @@ login-field-edit = Edit
 calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
 calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.
 
-# the Matrix chat without its add-on (EXT-186, EXT-187)
-chat-addon-missing = Matrix chat needs the add-on { $name }, which is not installed.
-chat-addon-off = Matrix chat needs the add-on { $name }, which is switched off.
+# a keyring that does not answer (CHAT-231)
+chat-keyring-silent = The system keyring did not answer. The sign-in is kept; Shale tries again.
 
 # the calendar settings and the calendar pane (EXT-199, EXT-195, EXT-187)
 calendar-caldav-not-moved = This calendar is waiting for the CalDAV add-on: it moves there when Shale starts with the add-on installed and switched on.
@@ -860,6 +859,8 @@ forge-card-ci = CI: { $state }
 link-chip-hint = Click to open it in Shale · Ctrl+click (Cmd on a Mac) to open it in your browser
 link-chip-hint-editor = Click to open it in Shale · Shift+click to open it in your browser · Ctrl+click to edit
 link-chip-hint-editor-ctrl = Ctrl+click to open it in Shale · Ctrl+Shift+click to open it in your browser
+link-at-changed = The text at this place changed. No link was written.
+link-cmd-insert = Insert a link from { $name }
 link-prefix-keys = ↑↓ or Ctrl+J/K to move · Enter or click to pick · Esc to close
 forge-link-refused = Shale does not open this address: { $address }
 forge-picture-click = Click to load the image from { $host }
@@ -1104,6 +1105,9 @@ menu-caption = Add a caption
 menu-make-carousel = Make a carousel of it
 menu-another-slide = Another picture
 menu-note-link = Link to a note
+menu-link-note = Note
+menu-link-person = Person
+menu-link-to = Link to
 menu-web-link = Web link
 menu-file = File or picture
 menu-carousel = Image carousel
@@ -1133,7 +1137,7 @@ menu-heading-one-higher = one higher
 menu-bold = Bold
 menu-italic = Italic
 menu-strike = Strikethrough
-menu-highlight = Highlight
+menu-highlight = Plain highlight
 menu-inline-code = Inline code
 menu-highlight-colour = Highlight colour
 menu-no-highlight = No highlight
@@ -1151,3 +1155,33 @@ menu-off-exists = The note has this already
 menu-off-nothing = Nothing to do here
 menu-off-no-selection = Nothing is selected
 menu-off-grid = Click into the cell to paste there
+
+# The formatting toolbar (EDIT-026).
+toolbar-link = Link
+toolbar-more = More buttons
+toolbar-choose = Choose buttons
+toolbar-highlight-colours = Highlight colours…
+toolbar-font-colours = Font colours…
+toolbar-custom-colour = Custom colour…
+toolbar-custom-colour-open = Custom colour ▴
+toolbar-apply = Apply
+toolbar-preset-remove = Take this colour out
+toolbar-preset-add = Add a colour
+toolbar-preset-defaults = Defaults
+toolbar-preset-defaults-tip = Back to the standard colours
+
+# SYNC-202: names that not every computer takes
+name-problem-chars = { $chars } is not allowed on Windows
+name-problem-control = control characters are not allowed on Windows
+name-problem-dot-space = a name can't end in a dot or a space on Windows
+name-problem-reserved = { $name } is a reserved name on Windows
+name-problem-long = the name is too long
+name-problem-git = git does not allow it, because a disk can take it for the folder .git
+name-problem-other = the disk of this computer does not take this name
+sync-name-refused = This computer cannot write the file "{ $path }": { $reason }. Rename it on the computer that has it, then sync there and here.
+sync-name-unportable = Not every computer can take the file "{ $path }": { $reason }. Rename it, or their sync stops.
+sync-name-more =
+    { $count ->
+        [one] (and { $shown } more file)
+       *[other] (and { $shown } more files)
+    }

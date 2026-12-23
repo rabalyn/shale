@@ -875,7 +875,9 @@ pub fn compile_with_set(set: &SetInfo, source: &str, files: &[(&str, &[u8])], op
     };
     let placeholder_logo = placeholder.is_some();
     let logo = set.dir.join("logo");
-    let folders = SetFolders { tex: set.dir.join("tex"), logo: logo.is_dir().then_some(logo) };
+    // the set is `<vault>/templates/tex/<id>` (SETS_DIR)
+    let vault = set.dir.ancestors().nth(3).unwrap_or(&set.dir).to_path_buf();
+    let folders = SetFolders { tex: set.dir.join("tex"), logo: logo.is_dir().then_some(logo), vault };
     let output = tracing::info_span!("flow.tex_export.compile", peer = "tex").in_scope(|| compile(&Job { source, files, set: Some(folders), placeholder_logo: placeholder, opts }))?;
     Ok(SetOutput { output, placeholder_logo })
 }

@@ -87,14 +87,18 @@ impl NoteEditor {
             }
             What::Cut => ViewportCommand::RequestCut,
             What::Copy => ViewportCommand::RequestCopy,
-            What::Paste => ViewportCommand::RequestPaste,
+            What::Paste => {
+                self.select_after_change(ui, text, at.sel);
+                crate::media::clipboard::request_paste(ui.ctx());
+                return false;
+            }
             What::CopyCode => {
                 self.fold.copy_code = true;
                 self.select_after_change(ui, text, at.sel);
                 return false;
             }
             // the app's own (a picker, the formula builder, a template)
-            What::Formula | What::Cite | What::Reference | What::Label | What::Template(_) => return false,
+            What::Formula | What::Cite | What::Reference | What::Label | What::Template(_) | What::LinkList(_) => return false,
         };
         self.select_after_change(ui, text, at.sel);
         ui.ctx().send_viewport_cmd(command);

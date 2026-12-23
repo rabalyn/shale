@@ -55,6 +55,11 @@ fn attach(response: &Response, chars: usize) {
 /// Give the field the keyboard, ask the window system for the clipboard work and close the menu.
 fn ask(ui: &mut Ui, id: egui::Id, command: ViewportCommand) {
     ui.memory_mut(|m| m.request_focus(id));
-    ui.ctx().send_viewport_cmd(command);
+    if matches!(command, ViewportCommand::RequestPaste) {
+        // the paste step of the program: it also finds files, which egui hands on as nothing (MEDIA-033)
+        crate::media::clipboard::request_paste(ui.ctx());
+    } else {
+        ui.ctx().send_viewport_cmd(command);
+    }
     ui.close();
 }
