@@ -298,7 +298,7 @@ pub fn status(vault: &Path) -> Result<Status, String> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Differing {
     /// (path, computer, newer there or just different).
-    pub notes: Vec<(String, String, Verdict)>,
+    pub notes: Vec<(PathBuf, String, Verdict)>,
     /// Notes other devices list that are not here: they cannot be named.
     pub elsewhere: usize,
 }
@@ -309,9 +309,10 @@ pub fn differing(vault: &Path) -> Result<Option<Differing>, String> {
     let dir = Place::existing(vault).ok_or(NO_ID)?.state;
     let seen = Local::load(&dir)?.seen;
     let mut out = Differing::default();
-    for rel in seen.keys() {
-        let Ok(text) = std::fs::read(vault.join(rel)) else { continue };
-        let others = reading.view(Path::new(rel), Some(&text)).others;
+    // (a key is not always the path's text: a name that is not UTF-8 is kept as its bytes)
+    for rel in seen.keys().filter_map(|k| crate::git::names::path_of_key(k)) {
+        let Ok(text) = std::fs::read(vault.join(&rel)) else { continue };
+        let others = reading.view(&rel, Some(&text)).others;
         out.notes.extend(others.into_iter().filter(|(_, v)| matches!(v, Verdict::Theirs | Verdict::Differ)).map(|(computer, v)| (rel.clone(), computer, v)));
     }
     let here: std::collections::HashSet<_> = seen.values().map(|s| s.note).collect();

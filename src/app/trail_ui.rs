@@ -105,7 +105,7 @@ fn refused_words(r: Refused) -> String {
 }
 
 impl ShaleApp {
-    /// Run `work` for the open vault as a task; false: one runs already.
+    /// Run `work` for the open vault as a task; false: it was not started (one runs already).
     fn trail_job(&mut self, work: impl FnOnce(&Path, &crate::git::TreeLock) -> Done + Send + 'static) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         if self.sync.trail.job.is_some() {
@@ -123,7 +123,7 @@ impl ShaleApp {
                 }
             },
         );
-        true
+        self.sync.trail.job.is_some()
     }
 
     /// Every frame: take a finished task, follow the vault, draw the dialog and the list.
@@ -320,8 +320,8 @@ impl ShaleApp {
                 }
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     for (path, computer, v) in &d.notes {
-                        if ui.link(path).clicked() {
-                            go = Some(PathBuf::from(path));
+                        if ui.link(path.display().to_string()).clicked() {
+                            go = Some(path.clone());
                         }
                         theme::hint(ui, verdict(computer, *v));
                     }

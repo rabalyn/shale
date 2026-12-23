@@ -71,7 +71,7 @@ fn sync_220_two_devices_see_each_others_changes_and_no_note_changes() {
     assert_eq!(view(&one).others, vec![("two".to_string(), Verdict::Theirs)]);
     assert_eq!(view(&two).others, vec![("one".to_string(), Verdict::Mine)]);
     let found = differing(&one).unwrap().unwrap();
-    assert_eq!(found.notes, vec![("People/Ada.md".to_string(), "two".to_string(), Verdict::Theirs)]);
+    assert_eq!(found.notes, vec![(std::path::PathBuf::from("People").join("Ada.md"), "two".to_string(), Verdict::Theirs)]);
     assert_eq!(found.elsewhere, 0);
     assert!(status(&one).unwrap() == Status { on: true, newer_key: false, files: true });
     assert_eq!(read(&one, "People/Ada.md"), ADA, "the trail changes no note");
