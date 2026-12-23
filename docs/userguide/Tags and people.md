@@ -91,8 +91,14 @@ shows a **Groups** line with a link to each group the person is in.
   latest state; the earlier ones are in the file history ([[File history]]). Text you wrote on a person's line (a note after the name, a tick box) stays: Shale replaces only the link and its own marker, and leaves a line alone whose
   `~~` or `<mark>` is not exactly its own. A person you deleted from a block by hand is not written
   again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
-  an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
+  an identity), so saving without an edit changes no note. What a ticket system or a source keeps for itself about a contact (hashes,
+  accounts, ids) does not count either. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
   the other notes are updated in the background.
+- **Changes from elsewhere**: the lists also follow changes that were not saved in this window: from a sync, from another program or from an
+  add-on. Such a change gets the date of the commit that brought it, and the marks are written after the sync, so your other devices get
+  them with the sync after that. A change to a contact of a ticket system that is linked to one of your own contacts marks your contact.
+  To know what changed, Shale keeps a record of hashes (no text of your notes) in `.shale/groups-seen.json`, on this computer only. The
+  first time it sees a note it marks nobody, and when in doubt it leaves your notes alone.
 - **Leaving while it updates**: switching to another vault, closing a vault and going back to the start screen wait for the notes that are
   still being updated, as they wait for a sync. If Shale closes before it could update a note, it writes the notes and what to do into the
   recovery folder (`group-updates.txt`); the next start tells you about it, and the markers are not added later by themselves.
