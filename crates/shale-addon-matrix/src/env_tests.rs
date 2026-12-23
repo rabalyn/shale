@@ -317,6 +317,24 @@ fn token_works(homeserver: &str, session: AuthSession) -> Result<bool, String> {
     })
 }
 
+/// Whether the server comes to refuse a session whose sign-out it has confirmed. Synapse has been seen to accept the token once more right after its answer to
+/// the logout, also to a bare SDK client (#1243), so it is asked until it refuses; one that it goes on accepting is `false`.
+fn comes_to_refuse(homeserver: &str, session: &AuthSession) -> bool {
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut accepted = 0;
+    while token_works(homeserver, session.clone()).unwrap() {
+        accepted += 1;
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if accepted > 0 {
+        eprintln!("the server accepted the token {accepted} more time(s) after it had confirmed the sign-out (#1243)");
+    }
+    true
+}
+
 /// The tokens of a signed-in account as a session of the bare SDK, the way the account signed in.
 fn session_of(layout: &accounts::Layout, sessions: &Handover, id: &str) -> AuthSession {
     let record = layout.find(id).unwrap().unwrap();
@@ -364,7 +382,7 @@ fn assert_all_tokens_revoked(homeserver: &str, signed: &Signed, first: &AuthSess
     let accepted: Vec<String> = tokens
         .iter()
         .enumerate()
-        .filter(|(_, token)| token_works(homeserver, with_access(last, token)).unwrap())
+        .filter(|(_, token)| !comes_to_refuse(homeserver, &with_access(last, token)))
         .map(|(n, token)| format!("token {} of {}{}", n + 1, tokens.len(), if *token == last_token { " (the one read right before the sign-out)" } else { "" }))
         .collect();
     assert!(accepted.is_empty(), "the server still accepts after the sign-out: {accepted:?}; {refreshes} refresh(es) of the access token happened since the sign-in");
@@ -607,7 +625,7 @@ fn matrix_env_forgetting_locally_leaves_the_session_on_the_server() {
     });
     assert!(works.unwrap(), "the session lives on at the server");
     ended.unwrap();
-    assert!(!token_works(&stack.env.homeserver, session).unwrap());
+    assert!(comes_to_refuse(&stack.env.homeserver, &session), "the server refuses the token after the sign-out");
 }
 
 // spec: CHAT-215

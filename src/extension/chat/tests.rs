@@ -1238,7 +1238,8 @@ fn ext_176_the_sign_in_is_the_flow_of_the_add_on_with_the_redirect_handed_over_o
     assert_eq!(told.len(), 1);
     assert!(told[0].starts_with("http://127.0.0.1:") && told[0].ends_with('/'), "{told:?}");
     assert!(events.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { url }) if url.contains(&told[0].replace(':', "%3A").replace('/', "%2F")))));
-    // the session the add-on reported is in the keyring of the host
+    // the session the add-on reported is in the keyring of the host (its own thread writes it, and this fake does not wait for the answer as a real add-on does)
+    wait_for("the session in the keyring", || session::read(&rig.addon, &account.id).unwrap().is_some());
     let kept = session::read(&rig.addon, &account.id).unwrap().expect("the session was kept");
     assert_eq!((kept.access_token.expose(), kept.refresh_token.as_ref().map(Secret::expose), kept.store_key.expose()), ("ACCESS-1", Some("REFRESH-1"), "STORE-1"));
     session::clear(&rig.addon, &account.id);
