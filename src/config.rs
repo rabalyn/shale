@@ -1027,6 +1027,10 @@ pub(crate) fn keep_aside(file: &Path, found: &Path) -> PathBuf {
     }
 }
 
+/// What only Shale itself writes into the settings file (no person chooses it): a difference in these alone never makes a rescued
+/// settings file (CFG-095, #1610).
+pub const KEPT_BY_SHALE: &[&str] = &["forge_icon_placed", "updates.install_on_start", "updates.last_check"];
+
 impl Config {
     /// The layout of the key labels of the keymap view: the setting, else `default`, the one the app read at startup (KEY-066).
     pub fn keyboard_layout(&self, default: crate::keymap_view::Layout) -> crate::keymap_view::Layout {
@@ -1241,6 +1245,7 @@ impl Config {
         let now = disk.and_then(view).unwrap_or_else(|| base.clone());
         let mut names = Vec::new();
         unsaved_names("", Some(&base), Some(&self.merge_view()), Some(&now), &mut names);
+        names.retain(|n| !KEPT_BY_SHALE.contains(&n.as_str()));
         if names.is_empty() {
             return None;
         }
@@ -1272,6 +1277,9 @@ impl Config {
                 e.secret = s;
             }
         }
+        // the time of the last update check is Shale's own: the later one holds, and neither side's is told as a loss (#1610)
+        result.updates.last_check = self.updates.last_check.max(theirs.updates.last_check);
+        clash.retain(|n| !KEPT_BY_SHALE.contains(&n.as_str()));
         result.load_secrets();
         crate::secrets::put_passwords(&mut result.calendars, &memory_pw, &file_pw);
         for e in result.social_accounts.iter_mut().filter(|e| e.secret.is_empty()) {
