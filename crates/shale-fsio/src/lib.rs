@@ -996,7 +996,9 @@ fn rename_noreplace_reserving(from: &Path, to: &Path) -> io::Result<()> {
         fs::create_dir(to)?;
         None
     } else {
-        let f = OpenOptions::new().write(true).create_new(true).open(to)?;
+        // (Windows answers "access denied" for a folder at `to`: a taken name, as the move with `MoveFileExW` says it)
+        let taken = |e: io::Error| if e.kind() == io::ErrorKind::PermissionDenied && fs::symlink_metadata(to).is_ok() { io::Error::new(io::ErrorKind::AlreadyExists, e) } else { e };
+        let f = OpenOptions::new().write(true).create_new(true).open(to).map_err(taken)?;
         Some(identity(&f.metadata()?))
     };
     let undo = |e: io::Error| {

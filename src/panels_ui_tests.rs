@@ -82,7 +82,7 @@ impl P {
     }
 
     /// A small place on the text painted as `text` in the last frame.
-    pub(super) fn painted_rect(&self, text: &str) -> Rect {
+    pub(crate) fn painted_rect(&self, text: &str) -> Rect {
         let at = self.painted.iter().find(|(t, _)| t.contains(text)).unwrap_or_else(|| panic!("no {text:?} painted: {:?}", self.painted.iter().map(|x| &x.0).collect::<Vec<_>>())).1;
         Rect::from_center_size(at + Vec2::new(10.0, 6.0), Vec2::new(8.0, 4.0))
     }

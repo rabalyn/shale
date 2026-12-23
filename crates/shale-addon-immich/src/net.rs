@@ -6,7 +6,7 @@ use base64::Engine as _;
 use serde_json::Value;
 use shale_addon_sdk::threaded::Outbox;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{methods, BlobHandle, Header, HttpRequest, HttpResponse};
+use shale_source_protocol::{methods, BlobHandle, Header, HttpRequest, HttpResponse, MAX_LINK_PICTURE};
 
 /// The longest name of a permission shown.
 const MAX_PERMISSION: usize = 40;
@@ -152,6 +152,21 @@ pub fn file(net: &dyn Net, account: &str, url: String, permission: &str) -> Resu
     let answer = send(net, &request(account, "GET", url, None, true))?;
     match answer.status {
         200 => answer.blob.ok_or(Failure::NotImmich),
+        403 => Err(Failure::Forbidden(permission.to_string())),
+        400 => Err(Failure::Gone),
+        status => Err(failure(status, "")),
+    }
+}
+
+/// `GET` of a small picture: its bytes in base64 as the host hands them over, never a blob.
+pub fn picture(net: &dyn Net, account: &str, url: String, permission: &str) -> Result<String, Failure> {
+    let mut request = request(account, "GET", url, None, false);
+    request.headers = vec![Header { name: "Accept".into(), value: "*/*".into() }];
+    let answer = send(net, &request)?;
+    match answer.status {
+        200 if answer.body_base64.is_empty() => Err(Failure::NotImmich),
+        200 if answer.body_base64.len() > MAX_LINK_PICTURE.div_ceil(3) * 4 => Err(Failure::TooBig),
+        200 => Ok(answer.body_base64),
         403 => Err(Failure::Forbidden(permission.to_string())),
         400 => Err(Failure::Gone),
         status => Err(failure(status, "")),

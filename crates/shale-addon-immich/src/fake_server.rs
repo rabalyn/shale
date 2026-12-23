@@ -61,6 +61,8 @@ pub struct FakeImmich {
     pub albums: Vec<(String, &'static str)>,
     /// By the path below `/api/`, for example `search/smart`.
     pub faults: HashMap<String, Fault>,
+    /// The bytes of a small picture that is asked into the answer, not into the spool.
+    pub small: Vec<u8>,
     pub log: Mutex<Vec<HttpRequest>>,
 }
 
@@ -100,6 +102,7 @@ impl FakeImmich {
             assets: Vec::new(),
             albums: Vec::new(),
             faults: HashMap::new(),
+            small: b"a small picture".to_vec(),
             log: Mutex::new(Vec::new()),
         }
     }
@@ -144,15 +147,20 @@ impl FakeImmich {
         json_answer(&json!({"albums": {"items": []}, "assets": {"items": items, "nextPage": null}}))
     }
 
-    fn picture(&self, asked: &str, what: &str) -> HttpResponse {
+    fn picture(&self, asked: &str, what: &str, to_blob: bool) -> HttpResponse {
         let permission = if what == "original" { "asset.download" } else { "asset.view" };
-        if self.need(permission).is_some() {
-            return spooled(403);
+        if let Some(refused) = self.need(permission) {
+            return if to_blob { spooled(403) } else { refused };
         }
-        spooled(if self.found(asked).is_some() { 200 } else { 400 })
+        match (self.found(asked).is_some(), to_blob) {
+            (true, true) => spooled(200),
+            (true, false) => answer(200, &self.small),
+            (false, true) => spooled(400),
+            (false, false) => error(400, "Not found or no asset.view access"),
+        }
     }
 
-    fn get(&self, path: &str, query: &str) -> HttpResponse {
+    fn get(&self, path: &str, query: &str, to_blob: bool) -> HttpResponse {
         if path == "server/version" {
             return json_answer(&json!({"major": 2, "minor": 5, "patch": 1}));
         }
@@ -168,7 +176,7 @@ impl FakeImmich {
             return error(404, "Cannot GET");
         };
         match rest.split_once('/') {
-            Some((asked, what)) => self.picture(asked, what),
+            Some((asked, what)) => self.picture(asked, what, to_blob),
             None => self.need("asset.read").unwrap_or_else(|| self.found(rest).map_or_else(|| error(400, "Not found or no asset.read access"), json_answer)),
         }
     }
@@ -196,7 +204,7 @@ impl Net for FakeImmich {
         Ok(match (request.method.as_str(), path) {
             ("POST", "search/metadata") => self.search(false, &question),
             ("POST", "search/smart") => self.search(true, &question),
-            ("GET", _) => self.get(path, query),
+            ("GET", _) => self.get(path, query, request.to_blob),
             _ => error(400, "not a read"),
         })
     }

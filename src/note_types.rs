@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod colour_tests;
 pub mod colours;
+pub mod known;
 #[cfg(test)]
 mod tests;
 
@@ -33,25 +34,23 @@ pub const VALUE_PREFIX: &str = "value:";
 pub const MAX_VALUES: usize = 200;
 pub const MAX_VALUE_CHARS: usize = 64;
 
-/// One of Shale's own types: the `type:` values it is recognised by (none: by its file or the graph) and the slot of the palette (LINK-064).
+/// One of Shale's own types and the slot of the palette (LINK-064); its `type:` values are those of [`known`].
 struct Base {
     id: &'static str,
-    values: &'static [&'static str],
     slot: usize,
 }
 
-/// Shale's own types in the order of their list, without [`OTHER`], which is always last. The imports that are part of Shale write their `type:`
-/// (mail `email`, calendar `event`, feeds `social-post`, the web clipper `web-clip`, the chat archive `chat-*`).
+/// Shale's own types in the order of their list, without [`OTHER`], which is always last.
 const BASE: [Base; 9] = [
-    Base { id: NOTE, values: &["note"], slot: 7 },
-    Base { id: DRAWING, values: &[], slot: 2 },
-    Base { id: BOARD, values: &["board"], slot: 6 },
-    Base { id: PERSON, values: &["person", "contact"], slot: 1 },
-    Base { id: MAIL, values: &["email"], slot: 0 },
-    Base { id: EVENT, values: &["event"], slot: 3 },
-    Base { id: CLIPPING, values: &["web-clip", "social-post"], slot: 4 },
-    Base { id: CHAT, values: &["chat-archive", "chat-messages", "chat-thread"], slot: 9 },
-    Base { id: MISSING, values: &[], slot: 5 },
+    Base { id: NOTE, slot: 7 },
+    Base { id: DRAWING, slot: 2 },
+    Base { id: BOARD, slot: 6 },
+    Base { id: PERSON, slot: 1 },
+    Base { id: MAIL, slot: 0 },
+    Base { id: EVENT, slot: 3 },
+    Base { id: CLIPPING, slot: 4 },
+    Base { id: CHAT, slot: 9 },
+    Base { id: MISSING, slot: 5 },
 ];
 /// The name of a type of Shale in the language of the window (the registry is made again when the language changes, see `settings_note_types`).
 fn base_name(id: &str) -> String {
@@ -105,7 +104,7 @@ impl Registry {
         for b in &BASE {
             let at = r.types.len();
             r.types.push(TypeInfo { id: b.id.to_string(), name: base_name(b.id), slot: b.slot, addon: None, dimmed: false });
-            r.values.extend(b.values.iter().map(|v| (v.to_string(), at)));
+            r.values.extend(known::KNOWN.iter().filter(|k| k.graph == Some(b.id)).map(|k| (k.value.to_string(), at)));
         }
         for (addon, decls) in addons {
             let taken: Vec<String> = r.values.iter().map(|(v, _)| v.clone()).collect();

@@ -101,6 +101,24 @@ fn imm_005_a_video_is_marked_and_can_only_be_linked() {
     assert!(row.download.is_none(), "{row:?}");
 }
 
+// spec: IMM-012, EXT-457, EXT-458
+#[test]
+#[ignore = "needs tests/immich-env/immich-env.sh up"]
+fn imm_012_the_small_picture_of_a_found_picture_comes_and_can_be_decoded() {
+    let _turn = turn();
+    for (key, shown) in [("IMMICH_FULL", true), ("IMMICH_READ_ONLY", false)] {
+        let mut rig = rig(key);
+        for name in ["lantern-harbour.jpg", "lantern-clip.mp4"] {
+            let text = name.split('.').next().unwrap_or(name);
+            let (rows, _) = rig.search(text);
+            let url = found(&rows, name).url.clone();
+            let size = rig.small_picture(text, &url);
+            assert_eq!(size.is_some(), shown, "{key} {name}");
+            assert!(size.is_none_or(|[w, h]| w > 0 && h > 0 && w.max(h) <= 512), "{key} {name}: {size:?}");
+        }
+    }
+}
+
 // spec: IMM-006, IMM-007
 #[test]
 #[ignore = "needs tests/immich-env/immich-env.sh up"]

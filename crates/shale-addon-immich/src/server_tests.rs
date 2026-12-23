@@ -141,3 +141,20 @@ fn ext_252_the_immich_helper_conforms_to_the_protocol() {
     let subject = Subject { id: crate::ID.into(), start: Box::new(|| Helper::in_process(serve)), manifest, retry: RetryPolicy::DEFAULT };
     assert_conforms(&subject);
 }
+
+// spec: IMM-012
+#[test]
+fn imm_012_the_small_picture_is_answered_to_link_picture_and_the_feature_is_listed() {
+    assert!(hello().features.iter().any(|f| f == feature::LINK_PICTURE));
+    let (service, net) = (ImmichService::default(), filled(URL));
+    let params = json!({"account": ACCOUNT, "url": format!("{URL}/photos/{}", id(1))});
+    assert!(call(&service, &net, LINK_PICTURE, params.clone()).is_err(), "an account that was not told");
+    invoke(&service, &net, "account", Some(URL)).unwrap();
+    let answer = call(&service, &net, LINK_PICTURE, params).unwrap();
+    assert!(!answer["data_base64"].as_str().unwrap().is_empty());
+    assert_eq!(net.asked(), [format!("assets/{}/thumbnail?size=thumbnail", id(1))]);
+    let mut net = filled(URL);
+    net.permissions = vec!["asset.read"];
+    let refused = call(&service, &net, LINK_PICTURE, json!({"account": ACCOUNT, "url": format!("{URL}/photos/{}", id(1))})).unwrap_err();
+    assert_eq!(refused.code, LINK_FILE_FORBIDDEN);
+}

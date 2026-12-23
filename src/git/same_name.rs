@@ -291,6 +291,8 @@ pub(crate) fn refuse_result(git: &Git, vault: &Path, local: Option<&str>, theirs
         (Some(l), None) => tree_of(git, vault, l)?.into_keys().collect(),
         (l, Some(t)) => names_of_result(git, vault, l, t)?,
     };
+    // SYNC-204: before the disk is asked about any of them
+    names::refuse_git_folder(&result)?;
     refuse_pairs(git, vault, local, &pairs_among(vault, &result))
 }
 

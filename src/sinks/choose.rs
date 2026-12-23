@@ -34,7 +34,7 @@ pub struct Built {
 
 /// The rules of a sink that wants the whole vault: every note, also the private kinds (the person said yes once, EXT-133).
 fn whole_vault() -> PublishSettings {
-    PublishSettings { all_notes: true, private_types: rules::PRIVATE_TYPES.iter().map(|t| rules::kind_of(t).to_string()).collect(), ..PublishSettings::default() }
+    PublishSettings { all_notes: true, private_types: crate::note_types::known::KNOWN.iter().filter(|k| k.private).map(|k| rules::kind_of(k.value).to_string()).collect(), ..PublishSettings::default() }
 }
 
 /// A line without its block quote marks (`> `, also nested): a diagram in a callout is a fenced block of its lines (XWIKI-069).

@@ -362,7 +362,7 @@ The same page lists the **template problems**: the template files that cannot be
 
 | Key | Default | Where |
 |---|---|---|
-| `outside_files` | `"Ask"` (`"Copy"`, `"Link"`) | Settings → Import, "Files from outside the vault": what a `[!` pick or an import does with a picture, PDF, sound or video that is not in the vault: ask, copy it into `z_media/` or link it where it is; a paste never asks and copies, except with `"Link"`; the start value of the Copy / Link choice in the Import dialog (Ask starts at Copy); other files are always copied; global config; see [[Sounds and videos]] |
+| `outside_files` | `"Ask"` (`"Copy"`, `"Link"`) | Settings → Import, "Files from outside the vault": what a `[!` pick or an import does with a picture, PDF, sound or video that is not in the vault: ask, copy it into `z_media/` or link it where it is; pasted files are copied without a question, except with `"Link"` (a pasted path always asks); the start value of the Copy / Link choice in the Import dialog (Ask starts at Copy); other files are always copied; global config; see [[Sounds and videos]] |
 | `docx_import` | off | Settings → Import, "Import Word files as notes (needs pandoc)"; global config |
 | `import_header_list` | off | Settings → Import, "Header list in the note body" (e-mails, events and saved posts); the start value of the box of the same name in the Import dialog |
 | `import_skip_signatures` | on | Settings → Import, "Skip signatures": the start value of the box of the same name in the Import dialog; the signature files of signed mail and the pictures of signature blocks start unticked, and the signature text of the mail and of the mails it quotes is cut |

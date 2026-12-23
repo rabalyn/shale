@@ -56,7 +56,7 @@ mod source_tests;
 #[cfg(test)]
 mod ui_tests;
 
-pub use ask::{Flow, Target};
+pub use ask::{Flow, Split, Target};
 pub(crate) use assist::aid;
 pub use assist::is_template_note;
 pub use escape::plain_name;

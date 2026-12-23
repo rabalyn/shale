@@ -1122,6 +1122,21 @@ search-failed-list = The search failed, so this is not a result: notes that matc
 settings-file-broken = The settings file { $path } has an error and is not used until it is fixed. Changes made in the settings window are not saved until the file is fixed. The error: { $why }
 settings-file-start-left-alone = Changes made in the settings window are not saved while the file is left alone.
 paste-tree-busy = Nothing was pasted: the vault's files are in use by a sync or a save, so no file was copied and the note is unchanged. Paste again in a moment
+
+# A pasted text that names files (EDIT-019).
+paste-path-title = Paste a path
+paste-path-question = { $count ->
+    [one] The pasted text names a file:
+   *[other] The pasted text names { $count } files:
+  }
+paste-path-more = … and { $count } more
+paste-path-copy = Copy into the vault (C)
+paste-path-link = Link where it is (L)
+paste-path-text = Paste as text (T)
+paste-path-hint = C copy · L link · T text · Esc: nothing is pasted
+paste-path-moved = The note changed where you pasted, so the text was put at the cursor
+paste-path-gone = { $why }, so nothing was pasted
+paste-path-other-vault = Another vault is open now, so nothing was pasted
 mail-tree-busy = The attachment was not saved: the vault's files are in use by a sync or a save. The mail is still open; try again in a moment
 paperless-tree-busy = Paperless: the file has arrived, but the vault's files are in use by a sync or a save. It is kept and saved into the vault as soon as they are free
 clip-tree-busy = the vault's files are in use by a sync or a save, so the saved web pages wait and are imported when they are free
@@ -1252,3 +1267,29 @@ sync-name-more =
         [one] (and { $shown } more file)
        *[other] (and { $shown } more files)
     }
+
+# Turn selection into note (EDIT-450), Change type to (EDIT-460)
+menu-turn-into-note = Turn selection into note
+menu-change-type = Change type to
+palette-turn-into-note = Turn the selection into a note
+palette-change-type = Change the type of the note
+split-name = Name of the new note
+split-folder = Make it in
+split-no-name = The new note needs a name; nothing was changed
+split-exists = “{ $name }” is there already; nothing was changed
+split-footnote = The selection holds a definition of a footnote or link that the rest of the note uses; nothing was changed
+split-kept = The note “{ $name }” was made; the text stays here as well, because this note changed meanwhile or could not be written
+change-off-not-editing = The note is not open for editing
+change-off-read-only = The note is read-only
+change-type-pick = Change the type to
+change-type-note = Note
+change-type-person = Person
+change-type-meeting = Meeting
+change-type-journal = Journal
+change-type-board = Task list / board
+change-type-off-damaged = The properties of this note cannot be read safely, so they are left as they are
+change-type-off-imported = This note was imported; its type stays
+change-type-off-synced = This note belongs to a synced address book
+change-type-move = Move the note to an address book?
+change-type-move-to = Move to { $name } ({ $folder })
+change-type-stay = Leave it here

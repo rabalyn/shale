@@ -308,7 +308,7 @@ The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has
 # The right-click menu
 
 A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
-**Insert ▸** and **Format ▸**.
+**Insert ▸** and **Format ▸**, and below a line **Turn selection into note** and **Change type to ▸**.
 Their lists are the toolbar's: the same entries in the same order, with the same keys and the same icons in front of
 the callout types, link sources and colours.
 
@@ -323,6 +323,14 @@ the callout types, link sources and colours.
 A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
 selection. Paste does what Ctrl+V does, with pictures, files and links.
 
+- **Turn selection into note**: select some text, choose the entry, give the new note a name (suggested from the
+  first heading or line) and a folder. The text moves into the new note and a link to it takes its place; one Ctrl+Z
+  brings the text back (the new note stays). The text is taken out only once the new note is written, and no file is
+  overwritten. Pictures and links keep leading to the same files; a footnote the text uses is copied along. A folder
+  with a template rule makes the note from its template. It is also a command of the palette, and you can give it a key.
+- **Change type to**: Note, Person, Meeting, Journal or Task list / board. Shale sets `type:` and adds the missing
+  properties of the type, empty; nothing else in the note changes. A person can be moved into your address book. The
+  entry is off for imported notes, for synced address books and when the properties cannot be read safely.
 - **Link to**: the same as the toolbar's **Link** button. The search box opens where you clicked. In a table cell
   only the note link (around the words) and the web link can be chosen.
 - **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
@@ -404,7 +412,7 @@ template) has the same box and does the same for all its notes.
 # Pasting files and pictures
 
 Copy a file in your file manager, or a picture anywhere, and paste it with **Ctrl+V** (**Cmd+V** on macOS), with
-**Paste** in the right-click menu, or with `p` in vim mode. Shale never asks: the file is **copied** into the
+**Paste** in the right-click menu, or with `p` in vim mode. Shale does not ask: the file is **copied** into the
 [[Notes and links#The media folder|media folder]] and the link is put where you pasted. The original stays where it
 is, also when the file manager said "cut".
 
@@ -420,6 +428,20 @@ is, also when the file manager said "cut".
 - A big copy runs in the background (it is listed with the other running tasks and can be stopped). Go on writing: the
   link goes to the place of the paste. If that place changed, it goes to the cursor and a message says so. If you closed
   the note, the mail or the post meanwhile, the files stay in the media folder and a message names them.
+
+## A pasted path asks
+
+When you paste **text** that is the path or `file://` address of files that are there (several lines, one each),
+Shale asks first, whatever the setting says: you may only want to link them.
+
+- **Copy into the vault** (**C**): as for a pasted file.
+- **Link where it is** (**L**): a link to the file where it is, nothing is copied. Offered for pictures, PDFs, sound
+  and video, and for files that are in the vault already.
+- **Paste as text** (**T**): the text goes in as it is.
+- **Esc**: nothing is pasted and nothing changes.
+
+Nothing is read or copied before you answer. This is only in a note; a mail, a post and a chat message take pasted
+text as text. A path on another computer (`\\server\share\…`) is never looked at and pastes as text.
 
 # Footnotes, underline, subscript and superscript
 

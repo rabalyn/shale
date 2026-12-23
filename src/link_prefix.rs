@@ -16,6 +16,7 @@
 
 use crate::i18n::{tr, tr_args};
 use crate::link_file::{self, Download, Request};
+use crate::link_picture::{self, Shown as Picture};
 use crate::media::remake::Choice;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, RichText, TextFormat, Ui};
@@ -27,6 +28,8 @@ pub const TAKEN: [&str; 2] = ["p", "d"];
 pub const MAX_ROWS: usize = 8;
 /// The longest label of a link, in characters.
 const MAX_LABEL: usize = 200;
+/// The place of the small picture before the words of a row, in points.
+const ROW_PICTURE: egui::Vec2 = egui::vec2(40.0, 30.0);
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -66,6 +69,11 @@ pub trait Source: Send + Sync {
 
     /// The list that asked is gone.
     fn closed(&self) {}
+
+    /// What to draw for the small picture of `row` (EXT-458); `ctx` makes its texture.
+    fn picture(&self, _ctx: &egui::Context, _row: &Row) -> Picture {
+        Picture::Nothing
+    }
 
     /// The size and location that a download from this source starts with (EXT-449).
     fn start_choice(&self) -> Choice {
@@ -523,8 +531,9 @@ impl Open {
                 if !self.listing.header.is_empty() {
                     ui.label(RichText::new(&self.listing.header).small().color(p.muted));
                 }
+                let pictures = self.pictures(ui.ctx());
                 for i in 0..self.listing.rows.len() {
-                    clicked = self.draw_row(ui, i).or(clicked);
+                    clicked = self.draw_row(ui, i, pictures.get(i)).or(clicked);
                 }
                 if let Some(hint) = &self.listing.hint {
                     ui.label(RichText::new(hint).small().color(p.muted));
@@ -533,7 +542,7 @@ impl Open {
                     ui.separator();
                 }
                 for i in self.listing.rows.len()..self.listing.rows.len() + self.notes.len() {
-                    clicked = self.draw_row(ui, i).or(clicked);
+                    clicked = self.draw_row(ui, i, None).or(clicked);
                 }
                 used = self.draw_choice(ui);
                 ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
@@ -542,8 +551,18 @@ impl Open {
         Drawn { clicked, used, rect: area.response.rect }
     }
 
+    /// What the source's own rows have before their words: one place for each, or none when no row has a picture or waits for one.
+    fn pictures(&self, ctx: &egui::Context) -> Vec<Picture> {
+        let Some(source) = &self.source else { return Vec::new() };
+        let pictures: Vec<Picture> = self.listing.rows.iter().map(|row| source.picture(ctx, row)).collect();
+        if pictures.iter().all(|p| matches!(p, Picture::Nothing)) {
+            return Vec::new();
+        }
+        pictures
+    }
+
     /// One row, with its Download button when it has a file; the chosen row of a list on Download says what will be saved.
-    fn draw_row(&self, ui: &mut Ui, i: usize) -> Option<Clicked> {
+    fn draw_row(&self, ui: &mut Ui, i: usize, picture: Option<&Picture>) -> Option<Clicked> {
         let row = self.rows().nth(i)?;
         let selected = i == self.sel;
         let file = row.download.as_ref().filter(|_| self.downloads);
@@ -554,7 +573,8 @@ impl Open {
         }
         let mut clicked = None;
         ui.horizontal(|ui| {
-            if row_label(ui, &shown, selected) {
+            let on_picture = picture.is_some_and(|p| picture_box(ui, p));
+            if row_label(ui, &shown, selected) || on_picture {
                 clicked = Some(Clicked { row: i, download: false });
             }
             if file.is_some() {
@@ -608,6 +628,17 @@ impl Open {
         }
         line
     }
+}
+
+/// The place before the words of a row, with its picture when it is here; true when it was clicked, which picks the row. It is decoration:
+/// it has no name of its own and takes no focus.
+fn picture_box(ui: &mut Ui, picture: &Picture) -> bool {
+    let (rect, response) = ui.allocate_exact_size(ROW_PICTURE, egui::Sense::CLICK);
+    if let Picture::Here(texture) = picture {
+        let size = link_picture::fitted(texture, ROW_PICTURE);
+        egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+    }
+    response.clicked()
 }
 
 /// The row's text, drawn; true when it was clicked.

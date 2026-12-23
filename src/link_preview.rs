@@ -10,6 +10,7 @@
 use crate::editor::EditorAction;
 use crate::http_curl;
 use crate::link_card;
+use crate::link_picture::Pictures;
 use crate::lists;
 use crate::markdown;
 use crate::media::outside::Outside;
@@ -793,7 +794,7 @@ impl LinkPreview {
     }
 
     /// Draw the content of the open preview; a click on a link of a note is returned.
-    pub fn show(&mut self, ui: &mut Ui, vault: &Vault, caches: &mut reader::Caches, base: f32, dark: bool) -> Option<(reader::ReaderAction, PathBuf)> {
+    pub fn show(&mut self, ui: &mut Ui, vault: &Vault, caches: &mut reader::Caches, base: f32, dark: bool, pictures: &Pictures) -> Option<(reader::ReaderAction, PathBuf)> {
         let open = self.open.as_mut()?;
         let mut action = None;
         let room = open.size - open.pad;
@@ -832,7 +833,7 @@ impl LinkPreview {
                 Content::Plain(m) => {
                     ui.label(egui::RichText::new(m.as_str()).color(theme::palette().text));
                 }
-                Content::Card(key) => self.cards.show(ui, key, crate::time::now(), base),
+                Content::Card(key) => self.cards.show(ui, key, crate::time::now(), base, pictures),
                 Content::Web { url } => match self.pages.get(url) {
                     None => {
                         ui.horizontal(|ui| {

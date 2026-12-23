@@ -43,10 +43,9 @@ pub fn import_docx(root: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>, Strin
         let prepared = crate::import::docx::prepare(&c, &mut reserved)?;
         let tree = TreeLock::for_vault(root).hold();
         let placed = prepared.commit(&tree, root)?;
-        drop(tree);
         let text = crate::import::docx::note_text(&prepared, &placed, false, &[]);
         let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        notes.push(vault.create_file(Path::new(&format!("{stem}.md")), &text).map_err(|e| e.to_string())?);
+        notes.push(vault.create_file(&tree, Path::new(&format!("{stem}.md")), &text).map_err(|e| e.to_string())?);
     }
     Ok(notes)
 }
@@ -288,7 +287,7 @@ fn copy_tree(from: &Path, to: &Path) {
 pub fn connect_repository(vault: &Path) -> Result<(), String> {
     git_available()?;
     let remote = bare_remote(vault.parent().ok_or("no parent folder")?);
-    gitsync::connect(&hermetic(), vault, remote.to_str().ok_or("a path that is no text")?)
+    gitsync::connect(&TreeLock::for_vault(vault).hold(), &hermetic(), vault, remote.to_str().ok_or("a path that is no text")?)
 }
 
 pub(super) fn sync_options() -> Options {
@@ -305,7 +304,7 @@ fn git_vault(fx: &mut Fixtures, git: &Git, size: Size) -> (PathBuf, PathBuf) {
     let dir = fx.scratch("git");
     let (vault, remote) = (dir.join("vault"), bare_remote(&dir));
     copy_tree(&g.root, &vault);
-    gitsync::connect(git, &vault, remote.to_str().expect("a path")).expect("the vault connects");
+    gitsync::connect(&TreeLock::for_vault(&vault).hold(), git, &vault, remote.to_str().expect("a path")).expect("the vault connects");
     (vault, remote)
 }
 
@@ -345,7 +344,7 @@ fn git_pull(fx: &mut Fixtures) -> Prep {
     sync(&git, &vault);
     let other = fx.scratch("git-other").join("vault");
     std::fs::create_dir_all(&other).expect("a folder");
-    gitsync::connect(&git, &other, remote.to_str().expect("a path")).expect("the second vault connects");
+    gitsync::connect(&TreeLock::for_vault(&other).hold(), &git, &other, remote.to_str().expect("a path")).expect("the second vault connects");
     Ok(Box::new(move || {
         black_box(sync(&git, &other));
     }))

@@ -196,18 +196,47 @@ pub fn file_uri_path_for(uri: &str, windows: bool) -> Option<PathBuf> {
     Some(PathBuf::from(if windows { path.replace('/', "\\") } else { path.to_string() }))
 }
 
-/// The media files of pasted text: every non-empty line is a `file://` address or an absolute
-/// path of an existing image, PDF, audio or video file (what a file manager copies). None for any other text.
-pub fn pasted_files(text: &str) -> Option<Vec<PathBuf>> {
+/// The paths a pasted text names (EDIT-019): every non-empty line is a `file://` address or an absolute path (also in the double quotes of
+/// Windows' "Copy as path"). None for any other text, and for a path on another computer or a device, which is never asked about (SEC-036).
+/// Pure text: whether the files are there is [`may_be_files`].
+pub fn pasted_paths(text: &str) -> Option<Vec<PathBuf>> {
+    pasted_paths_for(text, cfg!(windows))
+}
+
+/// [`pasted_paths`] for Windows (`windows`) or for any other system, so that both forms can be tested everywhere.
+pub fn pasted_paths_for(text: &str, windows: bool) -> Option<Vec<PathBuf>> {
     let mut out = Vec::new();
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let p = if l.starts_with("file://") { file_uri_path(l)? } else { PathBuf::from(l) };
-        if !p.is_absolute() || media_kind(&p).is_none() || !p.is_file() {
+        let l = l.strip_prefix('"').and_then(|l| l.strip_suffix('"')).unwrap_or(l);
+        let path = if l.starts_with("file://") {
+            file_uri_path_for(l, windows)?
+        } else {
+            let b = l.as_bytes();
+            let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+            if windows && !drive || !windows && !l.starts_with('/') {
+                return None;
+            }
+            PathBuf::from(l)
+        };
+        if path.to_string_lossy().starts_with("//") || outside::network_host(&path).is_some() {
             return None;
         }
-        out.push(p);
+        out.push(path);
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// Whether every path is a file that is there. The disk is asked on a thread of its own, which the caller waits for only briefly: a folder on a
+/// mount that does not answer must not hold the window. No answer in time counts as yes: the question is asked, and nothing is read before it
+/// is answered.
+pub fn may_be_files(paths: &[PathBuf]) -> bool {
+    may_be_files_with(paths, std::time::Duration::from_millis(200), Path::is_file)
+}
+
+fn may_be_files_with(paths: &[PathBuf], wait: std::time::Duration, is_file: impl Fn(&Path) -> bool + Send + 'static) -> bool {
+    let paths = paths.to_vec();
+    let answer = crate::jobs::spawn(move || paths.iter().all(|p| is_file(p)), || {});
+    answer.recv_timeout(wait).map_or(true, |found| found.unwrap_or(true))
 }
 
 /// The lock on the vault's files for a write that the window makes while it draws (a paste, a drop, a picked file), tried once and never waited for
@@ -332,8 +361,10 @@ pub fn image_widget(ctx: &eframe::egui::Context, abs: &Path, max_w: f32, max_h: 
 
 /// If the cursor sits after an unfinished `[!path`, returns (byte where `[!` starts, typed path).
 pub fn media_query(text: &str, cursor_byte: usize) -> Option<(usize, String)> {
-    let line_start = text[..cursor_byte].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let before = &text[line_start..cursor_byte];
+    // the list keeps its cursor from one frame to the next, and the text may have changed since (#1609)
+    let upto = text.get(..cursor_byte)?;
+    let line_start = upto.rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let before = &upto[line_start..];
     let open = before.rfind("[!")?;
     // in a quote, `[!` starts a callout, and the list of its types opens (EDIT-169)
     if crate::insert_assist::callout_query(text, cursor_byte).is_some() {
@@ -715,6 +746,56 @@ mod tests {
 
     use super::*;
 
+    // spec: EDIT-019, SEC-036
+    #[test]
+    fn edit_019_pasted_paths_of_every_system() {
+        let of = |text: &str, windows: bool| pasted_paths_for(text, windows).map(|p| p.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
+        let one = |path: &str| Some(vec![path.to_string()]);
+        // Windows: a drive letter with either slash, "Copy as path" in quotes, a file address
+        assert_eq!(of(r"C:\Users\a b\x.pdf", true), one(r"C:\Users\a b\x.pdf"));
+        assert_eq!(of("\"D:/x.pdf\"\r\n", true), one("D:/x.pdf"));
+        assert_eq!(of("file:///C:/Users/a%20b/x.pdf", true), one(r"C:\Users\a b\x.pdf"));
+        // Linux and macOS
+        assert_eq!(of("/Users/a b/x.pdf", false), one("/Users/a b/x.pdf"));
+        assert_eq!(of("file:///Users/a%20b/x.pdf\nfile://localhost/tmp/y", false), Some(vec!["/Users/a b/x.pdf".into(), "/tmp/y".into()]));
+        // another computer or a device is never looked at, and any other text is text
+        for (text, windows) in [
+            (r"\\host\share\x", true),
+            ("//host/share/x", true),
+            (r"\\?\C:\x", true),
+            ("file://host/share/x", true),
+            ("file:////host/share/x", false),
+            ("/net/host/x", false),
+            ("/Network/Servers/x", false),
+            ("//host/x", false),
+            (r"C:\x", false),
+            ("/x", true),
+            (r"\x", true),
+            ("x.pdf", false),
+            ("~/x.pdf", false),
+            ("see /etc", false),
+            ("/a\nwords", false),
+            ("", false),
+            (" \n ", true),
+        ] {
+            assert_eq!(of(text, windows), None, "{text:?} {windows}");
+        }
+    }
+
+    // spec: EDIT-019
+    #[test]
+    fn edit_019_a_disk_that_does_not_answer_counts_as_there() {
+        use std::time::Duration;
+        let paths = vec![PathBuf::from("/x")];
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let wait_for_go = std::sync::Mutex::new(wait_for_go);
+        let hanging = move |_: &Path| wait_for_go.lock().is_ok_and(|w| w.recv().is_ok() && false);
+        assert!(may_be_files_with(&paths, Duration::from_millis(1), hanging), "asked, and nothing read");
+        drop(go);
+        assert!(!may_be_files_with(&paths, Duration::from_secs(60), |_| false));
+        assert!(may_be_files_with(&paths, Duration::from_secs(60), |_| true));
+    }
+
     // spec: MAIL-241
     #[test]
     fn mail_241_every_audio_extension_has_a_type_and_the_two_directions_agree() {
@@ -773,6 +854,9 @@ mod tests {
         assert_eq!(media_query("x [!~/Pic", 9), Some((2, "~/Pic".into())));
         assert_eq!(media_query("[!/", 3), Some((0, "/".into())));
         assert_eq!(media_query("[!", 2), Some((0, "".into())));
+        // a place of another text is none: behind the end, or inside a letter
+        assert_eq!(media_query("[!", 7), None);
+        assert_eq!(media_query("[!é", 3), None);
         assert_eq!(media_query("![[a]] [x]", 10), None);
         assert_eq!(media_query("[!/a] after", 11), None);
     }

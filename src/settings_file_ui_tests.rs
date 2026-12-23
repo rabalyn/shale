@@ -705,6 +705,35 @@ fn cfg_095_a_change_of_the_window_that_the_end_of_the_program_cannot_save_goes_t
     }
 }
 
+// spec: CFG-095
+#[test]
+fn cfg_095_the_time_of_the_last_update_check_never_makes_a_rescued_file_and_the_later_one_holds() {
+    for (tag, mine, theirs, size_clash) in [("check-mine", 200_i64, 50_i64, false), ("check-theirs", 100, 300, false), ("check-clash", 100, 300, true)] {
+        let mut w = W::new(tag);
+        let rec = w.dir.join("recovery-root");
+        w.app.recovery.root = rec.clone();
+        w.app.cfg.updates.last_check = mine;
+        let size = w.app.cfg.toolbar_size;
+        let mut other = crate::config::Config::parse_text(&w.disk()).unwrap().0;
+        other.updates.last_check = theirs;
+        if size_clash {
+            w.app.cfg.toolbar_size = 15;
+            other.toolbar_size = size + 1;
+        }
+        w.write_outside(&other.file_text());
+        eframe::App::on_exit(&mut w.app);
+        let now = crate::config::Config::parse_text(&w.disk()).unwrap().0;
+        assert_eq!(now.updates.last_check, mine.max(theirs), "{tag}: the later time holds");
+        let rescued = rec.join(crate::today::today_string()).join("settings/unsaved-settings.toml");
+        assert_eq!(rescued.exists(), size_clash, "{tag}");
+        if size_clash {
+            let text = std::fs::read_to_string(&rescued).unwrap();
+            let names = text.lines().nth(2).unwrap();
+            assert!(names.contains("toolbar_size") && !names.contains("last_check"), "{tag}: {names}");
+        }
+    }
+}
+
 // spec: CFG-095, DATA-011, DATA-037
 #[test]
 fn cfg_095_a_change_of_the_window_that_the_check_of_a_close_merges_away_is_in_the_recovery_folder_once() {

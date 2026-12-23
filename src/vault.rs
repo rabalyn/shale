@@ -1149,7 +1149,20 @@ fn typed_path(v: &Vault, folder: &Path, name: &str) -> PathBuf {
 /// The naming of a new note (VAULT-010, VAULT-018, VAULT-027) for the vault at `root`: a name with `/` is a path, `..` and empty parts are dropped, a `folder` outside the vault is the root, and a taken name is numbered.
 pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
     let folder = VaultPath::new(folder).unwrap_or_default();
-    let folder = folder.as_path();
+    first_free(folder.as_path(), name, max_bytes, |p| fs::symlink_metadata(root.join(p)).is_ok())
+}
+
+/// The path [`new_note_path_in`] gives `name` in `folder` when no file has it: the name without a number.
+pub(crate) fn unnumbered_note_path(folder: &Path, name: &str) -> PathBuf {
+    first_free(folder, name, fsutil::TYPED_NAME_MAX, |_| false)
+}
+
+/// The name of a note as a title: its file name without `.md`.
+pub(crate) fn title_of_path(rel: &Path) -> String {
+    markdown::strip_md_ext(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string()
+}
+
+fn first_free(folder: &Path, name: &str, max_bytes: usize, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let name = name.trim().trim_start_matches('/');
     // the file name is cut below, when the extension and a number are known
     let count = name.split('/').count();
@@ -1178,7 +1191,7 @@ pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes
     };
     let mut candidate = fit("");
     let mut i = 1;
-    while fs::symlink_metadata(root.join(&candidate)).is_ok() {
+    while taken(&candidate) {
         candidate = fit(&format!(" {i}"));
         i += 1;
     }
@@ -2344,6 +2357,18 @@ impl Vault {
         .ok()?;
         let resolved = self.resolve_links(rel, &links);
         Some(Parsed { links, tasks, tags, tag_counts, resolved, thread })
+    }
+
+    /// What the index holds of the note that a new parse of `text` would not make (tests of the incremental index, EDIT-283).
+    #[cfg(test)]
+    pub(crate) fn index_fault(&self, rel: &Path, text: &str) -> Option<String> {
+        let n = self.notes.get(rel)?;
+        if n.text != text {
+            return Some(format!("the index holds another text: {:?} for {text:?}", n.text));
+        }
+        let fresh = self.parse_note(rel)?;
+        let same = (&n.links, &n.tasks, &n.tags, &n.tag_counts, &n.resolved) == (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.tag_counts, &fresh.resolved);
+        (!same).then(|| format!("links {:?}, tasks {:?}, tags {:?}; a new parse: links {:?}, tasks {:?}, tags {:?}; text {text:?}", n.links, n.tasks, n.tags, fresh.links, fresh.tasks, fresh.tags))
     }
 
     /// Update the index from an editor buffer (the file itself is written separately).

@@ -20,6 +20,7 @@ use crate::extension::services::spool::Spool;
 use crate::extension::supervise::Timing;
 use crate::link_card::{Key, Why};
 use crate::link_file::{Download, Request};
+use crate::link_picture::Shown;
 use crate::media::remake::Choice;
 use serde_json::{json, Map, Value};
 use shale_source_protocol::{AccountRecord, Capabilities, LinkCard, LinkCardAnswer};
@@ -185,6 +186,29 @@ impl Rig {
         });
         let rows = listing.rows.into_iter().map(|r| Row { url: address_of(&r.link), label: r.label, detail: r.detail, download: r.download }).collect();
         (rows, listing.hint)
+    }
+
+    /// The size of the small picture that the list for `text` shows before the row that links to `url`, once it is settled; none when the
+    /// row has only words. The whole way of the window: the row wishes it and the tick asks for it.
+    fn small_picture(&mut self, text: &str, url: &str) -> Option<[usize; 2]> {
+        let found = crate::link_prefix::found(self.id, text).expect("the add-on is in the registry of link sources");
+        let row = found.source.list(text).rows.into_iter().find(|r| address_of(&r.link) == url).unwrap_or_else(|| panic!("no row for {url}"));
+        let ctx = eframe::egui::Context::default();
+        let mut size = None;
+        wait_for("the small picture", || match found.source.picture(&ctx, &row) {
+            Shown::Here(texture) => {
+                size = Some(texture.size());
+                true
+            }
+            Shown::Nothing => true,
+            Shown::Space => {
+                let link = Arc::clone(&self.link);
+                self.app.tick_link_searches(Instant::now() + crate::link_search::REST, unix_now(), |_| Arc::clone(&link));
+                self.pump();
+                false
+            }
+        });
+        size
     }
 
     fn record(&self) -> AccountRecord {

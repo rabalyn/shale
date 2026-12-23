@@ -59,6 +59,7 @@ pub(crate) fn modal_kind(modal: &Modal) -> String {
         Modal::Capture(_) => "capture",
         Modal::Import(_) => "import",
         Modal::ImportSummary(_) => "import_summary",
+        Modal::PathPaste(_) => "path_paste",
         Modal::LiftPaste { .. } => "lift_paste",
         Modal::PaperlessConsent { .. } => "paperless_consent",
         Modal::LinkConsent { .. } => "link_consent",

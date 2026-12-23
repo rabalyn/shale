@@ -16,12 +16,23 @@ pub enum Target {
     /// a capture (TPL-030): the text is shown in the capture window and goes to the target of the template; `new_note_in` is
     /// the folder of a capture that makes a new note (empty: the template's own `folder`), none for a target in a note
     Capture { new_note_in: Option<PathBuf> },
+    /// the new note of a selection turned into a note (EDIT-455), in a folder that has a rule
+    Split { split: Box<Split>, folder: PathBuf, name: String, text: String },
+}
+
+/// The text a person turns into a note (EDIT-450): the note it is in, as it was, and the bytes of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub rel: PathBuf,
+    pub seen: std::sync::Arc<String>,
+    /// without the blank lines in front and the white space behind
+    pub sel: Range<usize>,
 }
 
 impl Target {
     pub fn mode(&self) -> Mode {
         match self {
-            Target::NewNote { .. } => Mode::NewNote,
+            Target::NewNote { .. } | Target::Split { .. } => Mode::NewNote,
             Target::Insert { .. } => Mode::Insert,
             Target::Capture { new_note_in: Some(_) } => Mode::NewNote,
             Target::Capture { new_note_in: None } => Mode::Capture,

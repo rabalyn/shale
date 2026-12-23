@@ -220,6 +220,15 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                 let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_SEARCH).and_then(|a| a.pop_front());
                 Message::ok(r.id, answer.unwrap_or_else(|| json!({"hits": [{"title": format!("Hit for {}", r.params["query"].as_str().unwrap_or("")), "kind": "Device", "url": "https://box.example.org/dcim/devices/1/"}]})))
             }
+            // (`link/picture`: the queued answer, `{"refuse": code}` is an error with that code; none is a small picture of the address)
+            shale_source_protocol::LINK_PICTURE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_PICTURE).and_then(|a| a.pop_front());
+                match answer.as_ref().and_then(|v| v.get("refuse").and_then(Value::as_i64)) {
+                    Some(code) => Message::err(r.id, shale_source_protocol::framing::RpcError::new(code, "no picture")),
+                    None => Message::ok(r.id, answer.unwrap_or_else(|| crate::extension::link_demo::picture("fixture", r.params["url"].as_str().unwrap_or("")))),
+                }
+            }
             // (`link/file`: the queued answer, `{"refuse": code}` is an error with that code; none is an error)
             shale_source_protocol::LINK_FILE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));

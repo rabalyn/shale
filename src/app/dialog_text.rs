@@ -86,6 +86,7 @@ impl ShaleApp {
             Modal::NewFolder { parent, name } if !name.trim().is_empty() => DialogText::text(format!("New folder in {}", crate::vault::rel_to_string(parent)), name.clone()),
             Modal::NewNoteKept(note) if note.texts() != ("", "") => DialogText::text(crate::i18n::tr("new-note-kept-title"), format!("{}\n\n{}", note.texts().0, note.texts().1)),
             // the pasted text is only in the dialog until it is answered
+            Modal::PathPaste(ask) => DialogText::text(crate::i18n::tr("paste-path-title"), ask.pasted()),
             Modal::LiftPaste { text } => DialogText::text("Lift headings?", text.clone()),
             Modal::PaperlessUpload(ask) => ask.typed_details().map_or(DialogText::Nothing, |text| DialogText::text("Paperless upload", text)),
             Modal::Formula(f) if f.tex.trim() != f.place.tex() => DialogText::text("Formula builder", f.tex.clone()),

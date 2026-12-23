@@ -201,9 +201,42 @@ pub fn refuse_unholdable(listing: &[u8], holds: bool) -> Result<(), String> {
     }
 }
 
+/// Is `part` (one name of a path) a name that some system takes for git's own folder `.git` (SYNC-204)? In any case of letters, with dots or spaces at the end, as the
+/// short name `git~1` of Windows, with a stream name after `:`, or with characters that the disk of macOS leaves out.
+pub fn is_git_folder_name(part: &str) -> bool {
+    let plain: String = part.chars().filter(|c| !matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')).collect();
+    let plain = plain.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    plain == ".git" || plain == "git~1"
+}
+
+/// SYNC-204: an incoming name with such a part is an error before the file of that name is looked at, read or written; on every system, as the commit goes to all of them.
+/// The last line has git's own words for such a name, which `gitsync::names` explains to the person.
+pub fn refuse_git_folder(paths: &[PathBuf]) -> Result<(), String> {
+    match paths.iter().find(|p| p.to_string_lossy().split(['/', '\\']).any(is_git_folder_name)) {
+        None => Ok(()),
+        Some(p) => Err(format!("the other device has a file under a name that git keeps for itself; nothing here was changed, and your local changes are in the last commit\nerror: invalid path '{}'", show(p))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: SYNC-204
+    #[test]
+    fn sync_204_every_spelling_of_gits_folder_is_known_and_other_names_are_not() {
+        for yes in [".git", ".GIT", ".Git.", ".git  ", "git~1", "GIT~1. ", ".git::$INDEX_ALLOCATION", ".git:x", ".g\u{200c}it"] {
+            assert!(is_git_folder_name(yes), "{yes:?}");
+        }
+        for no in [".gitignore", ".git.md", "git", "git~2", "git~1.md", "a.git", "digit~1", "x: .git", ""] {
+            assert!(!is_git_folder_name(no), "{no:?}");
+        }
+        assert_eq!(refuse_git_folder(&[PathBuf::from("a.md"), PathBuf::from("b/.gitignore")]), Ok(()));
+        for path in ["git~1/x", "sub/.GIT/config", "sub\\.git", ".git"] {
+            let e = refuse_git_folder(&[PathBuf::from("a.md"), PathBuf::from(path)]).unwrap_err();
+            assert!(e.contains(&format!("error: invalid path '{path}'")), "{e}");
+        }
+    }
 
     // spec: SYNC-140
     #[test]

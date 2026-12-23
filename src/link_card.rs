@@ -4,9 +4,10 @@
 
 use crate::http_curl::Origin;
 use crate::i18n::{tr, tr_args};
+use crate::link_picture::{self, At, Pictures, Shown};
 use crate::remote_text::plain_name;
 use crate::{theme, time};
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use shale_source_protocol::{AccountRecord, LinkCard, LinkCardAnswer, LinkNoCard};
 use std::collections::{HashMap, HashSet};
 
@@ -14,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_CARDS: usize = 200;
 /// How long a card is shown without being asked again, in seconds (EXT-440).
 pub const FRESH_SECS: i64 = 300;
+/// The most room of the card's picture, in points.
+const CARD_PICTURE: egui::Vec2 = egui::vec2(240.0, 180.0);
 
 /// One account of an add-on that has a link source, as the settings and its manifest say (EXT-448).
 #[derive(Clone, Debug, PartialEq)]
@@ -220,8 +223,17 @@ impl Cards {
         View { card: entry.card.as_ref().map(|(c, _)| c), as_of: entry.card.as_ref().map(|(_, at)| *at).filter(|at| old(*at)), asking: entry.out, why: entry.why.as_ref() }
     }
 
+    /// The small picture of `card`, the card of `key`: only of a source that is on and only an address on the account's own server
+    /// (EXT-458).
+    fn picture(&self, ctx: &egui::Context, key: &Key, card: &LinkCard, now: i64, pictures: &Pictures) -> Shown {
+        match (&card.picture, self.source(key)) {
+            (Some(url), Some(source)) if source.on && on_server(url, &source.record.url) => pictures.want(ctx, &Key { url: url.clone(), ..key.clone() }, At::Card, now),
+            _ => Shown::Nothing,
+        }
+    }
+
     /// Draws what there is of `key` at `now`: the card, or that it is asked, or why there is none.
-    pub fn show(&self, ui: &mut Ui, key: &Key, now: i64, base: f32) {
+    pub fn show(&self, ui: &mut Ui, key: &Key, now: i64, base: f32, pictures: &Pictures) {
         let name = plain_name(self.source(key).map_or(key.addon.as_str(), |s| s.name.as_str()));
         let view = self.view(key, now);
         if let Some(why) = view.why {
@@ -237,7 +249,8 @@ impl Cards {
             });
         }
         if let Some(card) = view.card {
-            draw(ui, card, base);
+            let picture = self.picture(ui.ctx(), key, card, now, pictures);
+            draw(ui, card, &picture, base);
         }
         ui.label(RichText::new(plain_name(&key.url)).small().color(theme::palette().link));
     }
@@ -264,11 +277,12 @@ pub fn sentence(why: &Why, name: &str) -> String {
 }
 
 /// The card itself. Every text of the add-on is plain text.
-fn draw(ui: &mut Ui, card: &LinkCard, base: f32) {
+fn draw(ui: &mut Ui, card: &LinkCard, picture: &Shown, base: f32) {
     let palette = theme::palette();
     ui.label(RichText::new(plain_name(&card.title)).strong().size(base * 1.15).color(palette.heading));
     let kind: Vec<String> = [&card.kind, &card.state].into_iter().map(|t| plain_name(t)).filter(|t| !t.is_empty()).collect();
     ui.label(RichText::new(kind.join(" · ")).color(palette.muted));
+    draw_picture(ui, picture, &card.title);
     for field in &card.fields {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{}:", plain_name(&field.label))).color(palette.muted));
@@ -285,6 +299,21 @@ fn draw(ui: &mut Ui, card: &LinkCard, base: f32) {
         ui.label(RichText::new(tr_args("link-card-changed", &[("date", &day)])).small().color(palette.muted));
     }
     ui.add_space(ui.spacing().item_spacing.y);
+}
+
+/// The place of the card's picture, held while it is not here yet; its alt text is the card's title.
+fn draw_picture(ui: &mut Ui, picture: &Shown, title: &str) {
+    if matches!(picture, Shown::Nothing) {
+        return;
+    }
+    let width = CARD_PICTURE.x.min(ui.available_width());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, CARD_PICTURE.y), egui::Sense::hover());
+    if let Shown::Here(texture) = picture {
+        let size = link_picture::fitted(texture, rect.size());
+        egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+        let name = plain_name(title);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &name));
+    }
 }
 
 #[cfg(test)]

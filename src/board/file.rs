@@ -69,7 +69,7 @@ fn front_value(text: &str, key: &str) -> Option<String> {
 
 /// Is the note a board: `type: board` in its front matter (BOARD-001)?
 pub fn is_board(text: &str) -> bool {
-    crate::note_types::type_value(text).as_deref() == Some("board")
+    crate::note_types::type_value(text).as_deref() == Some(crate::note_types::known::BOARD_VALUE)
 }
 
 /// The properties of the board (BOARD-005).

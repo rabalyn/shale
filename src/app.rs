@@ -309,6 +309,7 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod note_entry_menu;
 #[cfg(test)]
 mod one_state_tests;
 mod paperless_token;
@@ -360,6 +361,7 @@ mod migrate_caldav;
 mod migrate_caldav_tests;
 mod outside_copy;
 mod paste_files;
+mod path_paste;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
@@ -428,6 +430,8 @@ mod retention_window_tests;
 mod screenshot;
 mod settle;
 mod social;
+#[cfg(test)]
+mod stale_region_tests;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;
@@ -548,6 +552,8 @@ pub enum Modal {
     Import(Box<crate::import::dialog::ImportDialog>),
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
+    /// a pasted text names files: copy, link or paste it (EDIT-019)
+    PathPaste(Box<path_paste::PathPaste>),
     /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     LiftPaste {
         text: String,
@@ -3502,6 +3508,7 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType => self.note_entry_key(ctx, a),
             KeyAction::NoteSinkCheck => {
                 let rel = rel.clone();
                 self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
@@ -4993,6 +5000,19 @@ impl ShaleApp {
         }
     }
 
+    /// The window below the menus: the start screen, or the tabs of the vault.
+    fn main_view(&mut self, ui: &mut Ui) {
+        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
+            self.release_notes_start_screen(ui);
+        } else if self.vault.is_none() || self.vault_load.is_loading() {
+            self.welcome(ui);
+        } else {
+            self.layout(ui);
+        }
+        // what a paste left for an editor that was not drawn goes into its note (EDIT-019)
+        self.deliver_left_inserts();
+    }
+
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
@@ -5092,13 +5112,7 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
-        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
-            self.release_notes_start_screen(ui);
-        } else if self.vault.is_none() || self.vault_load.is_loading() {
-            self.welcome(ui);
-        } else {
-            self.layout(ui);
-        }
+        self.main_view(ui);
         self.feed_ticks(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);

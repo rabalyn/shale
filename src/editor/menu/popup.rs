@@ -48,6 +48,10 @@ pub enum What {
     LinkList(String),
     /// the list of the link source of this owner with Download chosen (EXT-445)
     LinkDownload(String),
+    /// Turn selection into note (EDIT-450)
+    TurnIntoNote,
+    /// Change type to: the `type:` value (EDIT-460)
+    ChangeType(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -61,7 +65,7 @@ pub type Templates = Arc<dyn Fn(&mut Ui) -> Option<String> + Send + Sync>;
 
 impl Default for Env {
     fn default() -> Self {
-        Env { templates: Arc::new(|_| None), thesis: false, keys: Arc::default(), highlight: Vec::new(), font: Vec::new() }
+        Env { templates: Arc::new(|_| None), thesis: false, keys: Arc::default(), highlight: Vec::new(), font: Vec::new(), types: Arc::default(), type_off: None }
     }
 }
 
@@ -75,6 +79,10 @@ pub struct Env {
     pub keys: Arc<Vec<(Action, String)>>,
     pub highlight: Vec<[u8; 3]>,
     pub font: Vec<[u8; 3]>,
+    /// the types of Change type: the value, its name and whether the note is of it
+    pub types: Arc<Vec<(&'static str, String, bool)>>,
+    /// why the type cannot be changed
+    pub type_off: Option<String>,
 }
 
 #[derive(Clone)]
@@ -471,10 +479,43 @@ fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
     seen(ui, &response, None);
     let response = ui.menu_button(tr("menu-format"), |ui| format(ui, at, env, &mut out)).response;
     seen(ui, &response, None);
+    ui.separator();
+    note_entries_of_the_app(ui, at, env, &mut out);
     if out.is_some() {
         ui.close();
     }
     out
+}
+
+/// Turn selection into note and Change type to ▸ (EDIT-450, EDIT-460): what the app does with the note.
+fn note_entries_of_the_app(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
+    let why = if at.grid {
+        Some(tr("menu-off-grid"))
+    } else if at.sel.is_empty() {
+        Some(tr("menu-off-no-selection"))
+    } else {
+        (super::Place::of(&at.text, at.sel.start).closed() == Some(Why::FrontMatter)).then(|| reason(Why::FrontMatter))
+    };
+    if button(ui, tr("menu-turn-into-note"), hint(env, Some(Action::NoteTurnIntoNote)), why) {
+        *out = Some(What::TurnIntoNote);
+    }
+    let keys = hint(env, Some(Action::NoteChangeType));
+    let response = ui.add_enabled_ui(env.type_off.is_none(), |ui| {
+        ui.menu_button(tr("menu-change-type"), |ui| {
+            for (value, name, current) in env.types.iter() {
+                if stated(ui, egui::Button::selectable(*current, name), None, None).clicked() {
+                    *out = Some(What::ChangeType(value));
+                }
+            }
+        })
+        .response
+    });
+    let response = match &env.type_off {
+        Some(why) => response.inner.on_disabled_hover_text(why),
+        None if !keys.is_empty() => response.inner.on_hover_text(keys),
+        None => response.inner,
+    };
+    seen(ui, &response, None);
 }
 
 /// Link to ▸ (EDIT-330): the list behind the toolbar's Link ▾.

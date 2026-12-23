@@ -290,6 +290,10 @@ section of Settings → Keybindings that holds them.
   captions, Copy code); what would break the place is off with its reason. An entry under the pointer or reached with
   the arrow keys is **previewed** in the note, marked as such and only painted (EDIT-321 to EDIT-327, #1579, #1213).
 
+  The same menu has **Turn selection into note** (the selected text becomes a new note, a link takes its place, one
+  undo step; EDIT-450 to EDIT-455) and **Change type to ▸** (Note, Person, Meeting, Journal, Task list / board; only
+  `type:` and missing empty properties are written; EDIT-460 to EDIT-463). Both are also palette commands.
+
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
   Its lists and the toolbar's are the same, with the same keys and icons (EDIT-332, #1598).
@@ -317,8 +321,9 @@ section of Settings → Keybindings that holds them.
   or the picture on the clipboard into the media folder and put the link at the cursor, one link per line, without
   asking (a picture as `Pasted image.png`; with **Link where they are** pictures, PDFs, audio and video are linked
   instead). The same paste attaches to a mail, links in a chat box and adds pictures to a social post. Folders,
-  links and network paths are refused with a message, and a big copy runs in the background. Other text pastes as
-  usual.
+  links and network paths are refused with a message, and a big copy runs in the background. Pasted **text** that
+  is the path or `file://` address of existing files asks first (EDIT-019): copy into the vault (C), link where it is
+  (L), paste as text (T), Esc for nothing. Other text pastes as usual.
 
 - **Sound players.** `![[song.mp3]]` shows a small player instead of a link, in the editor, the
   markdown preview and the reading view (mp3, ogg, oga, flac, m4a, aac and wav play, also the A-law and µ-law WAV files of phone systems
@@ -359,8 +364,8 @@ section of Settings → Keybindings that holds them.
   a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
   **Settings → Add-ons → Publishing → Include files from outside the vault** is ticked (off by default).
   **Settings → Import → Files from outside the vault** says what a pick with `[!` or an import
-  does with a picture, PDF, sound or video that is not in the vault (a paste never asks and copies, except with
-  Link where they are, MEDIA-033): **Ask** (the start value), **Copy
+  does with a picture, PDF, sound or video that is not in the vault (pasted files are copied without a question, except
+  with Link where they are, MEDIA-033; a pasted path always asks): **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name
   and a folder each) are set on the same page. A linked file under a library folder is written
   `![[@Videos/2024/a.mp4]]`, any other `![](<file:///…>)` (MEDIA-020). Nothing is linked because it lies
@@ -2113,6 +2118,7 @@ The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) search
 The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds the pictures of your Immich servers, links to them, downloads them and describes them. It only reads.
 
 - **`[[i ` search** (IMM-003, IMM-004, IMM-006): by file name, by description and, when the account has it on and the server has smart search, by what is in the picture; a row shows the day taken and the city. A link is a plain Markdown link to the picture's page. The letter is a default (setting `link_prefix`).
+- **Small pictures** (IMM-012, EXT-457 to EXT-459): the rows and the card of a picture or a video have the small copy that Immich makes, asked for once the list stands still, kept in memory only; without `asset.view` there are words only.
 - **Download** (IMM-005, IMM-008, IMM-009): a row of a picture can be saved into the vault instead, in the chosen size and with or without its location (`picture_size`, `picture_location`, EXT-449 to EXT-452); a video is only linked. The palette has **Insert Picture from Immich (download into the vault)**, and both **Insert** menus have **Picture from Immich**.
 - **Card** (IMM-007): file name, date, place, camera, lens, exposure, size, albums, people, tags and description. Coordinates are never shown.
 - **Accounts** (IMM-002, IMM-010): several servers, also below a path; an API key with `asset.read`, `asset.view` and, for originals, `asset.download`; **Check the account** names the version and what the key may do. The key is in the system keyring, and the add-on never sees it.

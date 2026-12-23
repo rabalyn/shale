@@ -7,7 +7,7 @@
 //! that nobody answered. It runs before any widget (the window's raw input hook). What it finds it offers to the widgets of the frame: the one
 //! that has the cursor takes it with [`claim`] or [`claim_files`], and [`end_frame`] says when nobody did.
 
-use super::paste_in::Request;
+use super::paste_in::{Question, Request};
 use eframe::egui::{self, ColorImage, Context, Event, Id, Key, RawInput, Rect};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,6 +46,10 @@ struct Offer {
 
 fn offer_id() -> Id {
     Id::unique("shale-paste-offer")
+}
+
+fn question_id() -> Id {
+    Id::unique("shale-paste-question")
 }
 
 fn requests_id() -> Id {
@@ -204,6 +208,21 @@ pub fn submit(ctx: &Context, request: Request) {
         d.insert_temp(requests_id(), all);
     });
     ctx.request_repaint();
+}
+
+/// Hand over a pasted text that names files, for the window to ask about (EDIT-019).
+pub fn ask(ctx: &Context, question: Question) {
+    ctx.data_mut(|d| d.insert_temp(question_id(), question));
+    ctx.request_repaint();
+}
+
+/// The question handed over since the last call.
+pub fn take_question(ctx: &Context) -> Option<Question> {
+    ctx.data_mut(|d| {
+        let question = d.get_temp::<Question>(question_id());
+        d.remove::<Question>(question_id());
+        question
+    })
 }
 
 /// The pastes handed over since the last call.

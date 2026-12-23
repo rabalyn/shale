@@ -129,6 +129,9 @@ fn build_035_land_sh_checks_the_benchmark_feature() {
     assert!(land[..clippy].lines().last().unwrap().trim_start().starts_with("s "), "clippy is gated");
     assert!(land[gate - 40..gate].contains("\"$RELEASE\" = yes"));
     assert!(land.contains("-- SKIPPED (the change touches neither the benchmark harness nor its features)"));
+    // and CI checks every tag with the feature too
+    let ci = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("run: cargo clippy --all-targets --locked --features bench -- -D warnings\n"));
 }
 
 /// A folder with a stand-in for the benchmark program and for `gh`: `--bench` writes a result,

@@ -77,6 +77,8 @@ fn untracked_incoming(git: &Git, vault: &Path, theirs: &str, holds: bool) -> Res
     };
     names::refuse_unholdable(&listed.stdout, holds)?;
     let incoming = names::paths(&listed.stdout)?;
+    // SYNC-204: before any of them is looked at on the disk
+    names::refuse_git_folder(&incoming)?;
     let mut known: BTreeSet<PathBuf> = BTreeSet::new();
     if head.is_some() {
         for chunk in incoming.chunks(100) {
