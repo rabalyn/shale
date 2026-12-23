@@ -21,6 +21,7 @@ mod people_front;
 mod people_merge;
 mod people_step;
 pub mod schedule;
+pub mod trail;
 pub mod wizard;
 
 pub use cycle::{connect, sync, sync_report, Report, SyncFailure};
