@@ -43,7 +43,9 @@ pub fn atoms(ui: &Ui, name: impl Into<RichText>, hint: &str, syntax: &str, key: 
         atoms.push_right(RichText::new(hint).small().weak());
     }
     atoms.push_right(Atom::grow());
-    for (text, width) in [(RichText::new(syntax).monospace().weak(), SYNTAX_WIDTH), (RichText::new(key).weak(), KEY_WIDTH)] {
+    // a longer text (a marker of the thesis) widens its column and so the menu, it does not stick out of it
+    let typed = ui.painter().layout_no_wrap(syntax.to_owned(), egui::TextStyle::Monospace.resolve(ui.style()), Color32::PLACEHOLDER).size().x.ceil().max(SYNTAX_WIDTH);
+    for (text, width) in [(RichText::new(syntax).monospace().weak(), typed), (RichText::new(key).weak(), KEY_WIDTH)] {
         atoms.push_right(text.atom_size(Vec2::new(width, height)).atom_align(Align2::LEFT_CENTER));
     }
     atoms
@@ -54,7 +56,7 @@ pub fn button(ui: &Ui, keys: &Keys, item: &Item, name: impl Into<RichText>, hint
     egui::Button::new(atoms(ui, name, hint, &item.syntax, &key_of(keys, item.action), icons))
 }
 
-/// What a row has besides its columns, once it is on screen: its picture, and what it is called (for scripts and screen readers).
+/// What a row has besides its columns, once it is on screen: its picture, and what a screen reader calls it.
 pub fn dress(ui: &Ui, response: &Response, label: &str, picture: Option<&Picture>, paint: &PaintNamed) {
     if let Some(picture) = picture {
         let min = Pos2::new(response.rect.left() + ui.spacing().button_padding.x, response.rect.center().y - ICON / 2.0);
@@ -69,7 +71,6 @@ pub fn dress(ui: &Ui, response: &Response, label: &str, picture: Option<&Picture
             }
         }
     }
-    crate::script::hint(ui.ctx(), label, response.rect);
     let enabled = response.enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
 }

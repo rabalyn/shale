@@ -48,7 +48,11 @@ fn opened(before: &[Piece], after: Vec<Piece>) -> Vec<Piece> {
     let old: std::collections::HashSet<String> = before.iter().map(place).collect();
     let new: Vec<Piece> = after.into_iter().filter(|p| !old.contains(&place(p))).collect();
     let frame = new.iter().filter(|p| matches!(p.shape, Shape::Rect(_))).map(|p| p.rect).max_by(|a, b| a.area().total_cmp(&b.area())).expect("a list was opened");
-    new.into_iter().filter(|p| frame.contains(p.rect.center())).collect()
+    let list: Vec<Piece> = new.into_iter().filter(|p| frame.contains(p.rect.center())).collect();
+    for p in &list {
+        assert!(p.text.is_none() || p.rect.right() <= frame.right() + 0.5, "{:?} sticks out of its list: {} past {}", p.text, p.rect.right(), frame.right());
+    }
+    list
 }
 
 /// The lines of a picture: what each one is (with its colours) and its points from the picture's own top left.
@@ -229,14 +233,14 @@ fn compare(fx: &mut Fx) -> BTreeMap<&'static str, Vec<Row>> {
 
     let a = without(rows(&toolbar(fx, &link, &[])), &[]);
     close(fx);
-    let b = without(rows(&menu(fx, &[link.clone()])), &[]);
+    let b = without(rows(&menu(fx, std::slice::from_ref(&link))), &[]);
     close(fx);
     same("link", a, b);
 
     // the right-click list has the toolbar's buttons on top and the thesis bar's entries below
     let a = without(rows(&toolbar(fx, &insert, &[])), &[]);
     close(fx);
-    let b = without(rows(&menu(fx, &[insert.clone()])), &meant(Only::RightClick));
+    let b = without(rows(&menu(fx, std::slice::from_ref(&insert))), &meant(Only::RightClick));
     close(fx);
     same("insert", a, b);
 
@@ -275,7 +279,7 @@ fn compare(fx: &mut Fx) -> BTreeMap<&'static str, Vec<Row>> {
     close(fx);
     same("lists", a, b);
     let a: Vec<Row> = all.iter().map(|r| r.0.clone()).filter(|r| r.name == quote).collect();
-    let b: Vec<Row> = rows(&menu(fx, &[insert.clone()])).into_iter().map(|r| r.0).filter(|r| r.name == quote).map(|r| Row { picture: Drawing::default(), ..r }).collect();
+    let b: Vec<Row> = rows(&menu(fx, std::slice::from_ref(&insert))).into_iter().map(|r| r.0).filter(|r| r.name == quote).map(|r| Row { picture: Drawing::default(), ..r }).collect();
     close(fx);
     same("quote", a, b);
 
@@ -393,7 +397,7 @@ fn edit_332_the_room_between_a_picture_and_the_name_is_the_same_in_every_list_at
         close(&mut fx);
         lists.push(("toolbar links", rows(&toolbar(&mut fx, &link, &[]))));
         close(&mut fx);
-        lists.push(("right-click links", rows(&menu(&mut fx, &[link.clone()]))));
+        lists.push(("right-click links", rows(&menu(&mut fx, std::slice::from_ref(&link)))));
         close(&mut fx);
         lists.push(("right-click colours", rows(&menu(&mut fx, &[tr("menu-format"), tr("menu-highlight-colour")]))));
         close(&mut fx);

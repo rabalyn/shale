@@ -479,6 +479,7 @@ fn item_row(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons:
     let button = row::button(ui, palettes.keys, item, item.name.clone(), "", icons);
     let response = ui.add_enabled(enabled, button).on_disabled_hover_text(tr("menu-off-table-cell"));
     row::dress(ui, &response, &item.label(palettes.keys), item.picture().as_ref(), palettes.icon);
+    crate::script::hint(ui.ctx(), &item.label(palettes.keys), response.rect);
     let clicked = response.clicked();
     if clicked {
         ui.close();
@@ -493,6 +494,7 @@ fn submenu(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons: 
         let response = ui.menu_button(row::atoms(ui, item.name.clone(), "", &item.syntax, &key, icons), content).response;
         let label = if enabled { item.label(palettes.keys) } else { format!("{}: {}", item.name, tr("menu-off-table-cell")) };
         row::dress(ui, &response, &label, item.picture().as_ref(), palettes.icon);
+        crate::script::hint(ui.ctx(), &label, response.rect);
     });
 }
 
@@ -546,6 +548,7 @@ fn heading_list(ui: &mut Ui, palettes: &Palettes, level: u8) -> Option<Act> {
         let colour = if n == level { theme::palette().accent } else { theme::palette().text };
         let response = ui.add(row::button(ui, palettes.keys, item, heading_name(&item.name, n).color(colour), "", icons));
         row::dress(ui, &response, &item.label(palettes.keys), None, palettes.icon);
+        crate::script::hint(ui.ctx(), &item.label(palettes.keys), response.rect);
         if response.clicked() {
             out = Some(Act::Do(item.what.clone()));
             ui.close();
