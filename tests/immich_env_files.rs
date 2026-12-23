@@ -30,6 +30,7 @@ fn dev_224_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock_and_t
     assert!(script.contains("up|seed|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock"), "up, seed, down and reset take the lock");
     assert!(script.contains("shale_env_limited \"${COMPOSE%% *}\" shale-immich-env"), "up starts the containers under the time limit");
     // the ignored tests of the suite name the helper, so the lock test of DEV-034 sees them
+    assert!(script.contains("volume rm -f shale-immich-env-data"), "reset removes the pictures too, which `down -v` of podman-compose leaves");
     let tests = read("src/link_env_tests/immich_env.rs");
     // pattern-ok: the string names the attribute this test looks for in another file, it is no attribute here
     assert!(tests.contains("#[ignore = \"needs tests/immich-env/immich-env.sh up\"]"));

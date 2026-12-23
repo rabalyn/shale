@@ -62,8 +62,13 @@ case "${1:-}" in
     ;;
   # shellcheck disable=SC2086
   down) $COMPOSE -f compose.yaml down 7>&-; rm -rf "$WORK" ;;
-  # shellcheck disable=SC2086
-  reset) $COMPOSE -f compose.yaml down -v 7>&-; rm -rf "$WORK" ;;
+  reset)
+    # shellcheck disable=SC2086
+    $COMPOSE -f compose.yaml down -v 7>&-
+    # podman-compose makes the volume of the pictures without the project's label, and `down -v` removes only those with it
+    "${COMPOSE%%[- ]*}" volume rm -f shale-immich-env-data 7>&- >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+    ;;
   # shellcheck disable=SC2086
   status) $COMPOSE -f compose.yaml ps ;;
   # shellcheck disable=SC2086
