@@ -34,7 +34,7 @@ fn line_of(r: &crate::scene::Rendered, id: &str) -> Vec<Point> {
         .collect()
 }
 
-// spec: DIO-083
+// spec: DIO-083, DIO-061, DIO-075
 #[test]
 fn dio_083_every_head_is_a_finite_path_behind_its_tip_and_a_hollow_one_shortens_the_line() {
     for name in heads::NAMES {
@@ -73,7 +73,7 @@ fn dio_083_every_head_is_a_finite_path_behind_its_tip_and_a_hollow_one_shortens_
     assert!(near(whole[1], 10.0, 0.0), "never the whole segment: {whole:?}");
 }
 
-// spec: DIO-083
+// spec: DIO-083, DIO-061, DIO-075
 #[test]
 fn dio_083_the_sizes_and_the_pull_back_of_the_heads_are_those_of_drawio() {
     // size 10, stroke width 2: L = 12, the tip of classic, block and open is 1.118 * 2 behind the end point
@@ -103,7 +103,7 @@ fn dio_083_the_sizes_and_the_pull_back_of_the_heads_are_those_of_drawio() {
     assert!(near(point(&thin, 1), 100.0 - 0.9862 * 2.0 - 6.0, 50.0 + 12.0 / 3.4) && (thin.shorten - (12.0 + 0.9862 * 2.0)).abs() < 1.0e-9);
 }
 
-// spec: DIO-083
+// spec: DIO-083, DIO-061, DIO-075
 #[test]
 fn dio_083_the_er_heads_have_their_marks() {
     let count = |name: &str| heads::make(name, true, pt(0.0, 0.0), pt(1.0, 0.0), 6.0, 1.0).map(|h| (h.paths.len(), h.paths.iter().filter(|p| p.surface).count()));
@@ -115,7 +115,7 @@ fn dio_083_the_er_heads_have_their_marks() {
     assert_eq!(count("ERzeroToMany"), Some((4, 1)));
 }
 
-// spec: DIO-083
+// spec: DIO-083, DIO-061, DIO-075
 #[test]
 fn dio_083_an_edge_has_its_own_heads_as_paths_and_none_of_the_hosts() {
     let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 50.0, 50.0), shape("b", "", 200.0, 0.0, 50.0, 50.0), edge("e", "endArrow=block;endFill=0;startArrow=oval;endSize=10;", "a", "b", "", ""));
@@ -133,7 +133,7 @@ fn dio_083_an_edge_has_its_own_heads_as_paths_and_none_of_the_hosts() {
     assert!(e.paths[1].fill.is_some(), "a filled head (the start) takes the paint of the line");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_the_source_and_the_target_are_named_when_they_are_on_the_page() {
     let hidden = "<mxCell id=\"c\" value=\"\" style=\"\" vertex=\"1\" parent=\"1\" visible=\"0\"><mxGeometry x=\"300\" y=\"0\" width=\"50\" height=\"50\" as=\"geometry\"/></mxCell>";
@@ -145,7 +145,7 @@ fn dio_081_the_source_and_the_target_are_named_when_they_are_on_the_page() {
     assert!(f.from.is_some() && f.to.is_none(), "a hidden shape is not an end on the page");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_floating_end_leaves_each_perimeter_where_the_line_from_the_centre_crosses_it() {
     // a rectangle
@@ -176,7 +176,7 @@ fn dio_081_a_floating_end_leaves_each_perimeter_where_the_line_from_the_centre_c
     assert!(near(parallelogram.edge_point(pt(300.0, 50.0)), 90.0, 50.0));
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_rotation_perimeter_spacing_and_a_box_with_no_size_are_honoured() {
     let turned = terminal([0.0, 0.0, 100.0, 50.0], "rotation=90;");
@@ -200,7 +200,7 @@ fn dio_081_rotation_perimeter_spacing_and_a_box_with_no_size_are_honoured() {
     assert!(super::edge::ends::resolve(&Style::parse(""), &source, &none, &[]).is_none(), "an end with neither is dangling");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_exit_and_entry_points_put_the_end_at_the_named_point_of_the_shape() {
     let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "rotation=180;", 200.0, 100.0, 100.0, 50.0), edge("e", "exitX=0.5;exitY=1;exitDy=4;entryX=0;entryY=0.5;endArrow=none;", "a", "b", "", ""));
@@ -228,7 +228,7 @@ fn axis_aligned(points: &[Point]) -> bool {
     points.windows(2).all(|w| (w[0].x - w[1].x).abs() < 1.0e-9 || (w[0].y - w[1].y).abs() < 1.0e-9)
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_a_straight_edge_goes_through_its_waypoints() {
     let s = end(0.0, 0.0, None);
@@ -238,7 +238,7 @@ fn dio_082_a_straight_edge_goes_through_its_waypoints() {
     assert_eq!(route::route(Kind::Straight, &s, &t, &via, 30.0), vec![s.p, via[0], via[1], t.p]);
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_an_orthogonal_edge_with_no_waypoints_turns_at_right_angles_by_the_sides_of_its_ends() {
     // facing sides: a Z
@@ -262,7 +262,7 @@ fn dio_082_an_orthogonal_edge_with_no_waypoints_turns_at_right_angles_by_the_sid
     assert_eq!(route::route(Kind::Orthogonal, &end(0.0, 10.0, None), &end(100.0, 10.0, None), &[], 30.0), vec![pt(0.0, 10.0), pt(100.0, 10.0)]);
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_an_orthogonal_edge_with_waypoints_passes_through_them_in_right_angles() {
     let s = end(0.0, 0.0, Some(Side::East));
@@ -278,7 +278,7 @@ fn dio_082_an_orthogonal_edge_with_waypoints_passes_through_them_in_right_angles
     assert!(axis_aligned(&many) && many[0] == s.p && *many.last().unwrap() == t.p, "{many:?}");
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_elbow_entity_relation_and_segment_routes() {
     let s = end(0.0, 0.0, None);
@@ -298,7 +298,7 @@ fn dio_082_elbow_entity_relation_and_segment_routes() {
     assert_eq!(styled("edgeStyle=somethingElse;"), Kind::Straight);
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_a_loop_leaves_the_right_side_and_comes_back_into_the_top() {
     let cells = format!("{}{}", shape("a", "", 100.0, 100.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "a", "", ""));
@@ -311,7 +311,7 @@ fn dio_082_a_loop_leaves_the_right_side_and_comes_back_into_the_top() {
     assert_eq!(ends.from, ends.to);
 }
 
-// spec: DIO-082
+// spec: DIO-082, DIO-061
 #[test]
 fn dio_082_rounded_corners_and_curves_are_made_from_the_route() {
     let points = [pt(0.0, 0.0), pt(100.0, 0.0), pt(100.0, 100.0)];
@@ -339,7 +339,7 @@ fn labelled_edge(id: &str, label_geometry: &str) -> String {
     )
 }
 
-// spec: DIO-084
+// spec: DIO-084, DIO-061
 #[test]
 fn dio_084_the_label_of_an_edge_is_at_minus_one_zero_and_one_along_the_edge_plus_the_offset() {
     let r = render(&format!("{}{}{}", labelled_edge("s", "x=\"-1\""), labelled_edge("m", ""), labelled_edge("t", "x=\"1\"")));
@@ -356,7 +356,7 @@ fn dio_084_the_label_of_an_edge_is_at_minus_one_zero_and_one_along_the_edge_plus
     assert_eq!(item(&r, "m").texts[0].runs[0].size, 11.0, "the text of an edge is 11");
 }
 
-// spec: DIO-084
+// spec: DIO-084, DIO-061
 #[test]
 fn dio_084_a_vertex_that_is_a_relative_child_of_an_edge_is_a_label_on_it() {
     let child =
@@ -369,7 +369,7 @@ fn dio_084_a_vertex_that_is_a_relative_child_of_an_edge_is_a_label_on_it() {
     assert_eq!(ids, ["e", "lab"]);
 }
 
-// spec: DIO-084
+// spec: DIO-084, DIO-061
 #[test]
 fn dio_084_a_child_with_no_size_is_a_point_and_a_label_that_is_not_relative_is_in_the_middle_of_the_ends() {
     let child = "<mxCell id=\"lab\" value=\"mid\" style=\"\" vertex=\"1\" parent=\"e\"><mxGeometry x=\"-1\" relative=\"1\" as=\"geometry\"/></mxCell>";
@@ -379,7 +379,7 @@ fn dio_084_a_child_with_no_size_is_a_point_and_a_label_that_is_not_relative_is_i
     assert_eq!(item(&render(bent), "n").texts[0].rect, [53.0, 4.0, 0.0, 0.0], "the middle of the first and the last point, not of the length");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_an_edge_with_an_end_that_is_nowhere_is_left_out_with_a_note_and_so_are_its_labels() {
     let child = "<mxCell id=\"lab\" value=\"mid\" style=\"\" vertex=\"1\" parent=\"d\"><mxGeometry relative=\"1\" width=\"4\" height=\"4\" as=\"geometry\"/></mxCell>";
@@ -396,7 +396,7 @@ fn between(a: &str, b: &str, edge_style: &str, extra: &str) -> Vec<Point> {
     line_of(&render(&cells), "e")
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_right_angled_edge_between_boxes_that_are_offset_starts_in_the_middle_of_the_facing_sides() {
     let r = between("", "", "edgeStyle=orthogonalEdgeStyle;", "");
@@ -406,7 +406,7 @@ fn dio_081_a_right_angled_edge_between_boxes_that_are_offset_starts_in_the_middl
     assert!(near(line[0], 65.0, 50.0) && near(*line.last().unwrap(), 65.0, 200.0), "the larger gap is vertical, the boxes overlap along x: {line:?}");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_boxes_that_overlap_along_the_other_axis_get_one_straight_line_through_the_middle_of_the_overlap() {
     let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 100.0, 50.0), shape("b", "", 200.0, 25.0, 100.0, 50.0), edge("e", "edgeStyle=orthogonalEdgeStyle;endArrow=none;", "a", "b", "", ""));
@@ -416,7 +416,7 @@ fn dio_081_boxes_that_overlap_along_the_other_axis_get_one_straight_line_through
     assert!(near(line[0], 100.0, 10.0) && (line.last().unwrap().x - 200.0).abs() < 1.0e-9, "one fixed end: the other leaves the facing side: {line:?}");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_waypoint_level_with_the_box_gives_a_sideways_end_and_an_ellipse_is_met_where_the_line_crosses_it() {
     let cells = format!(
@@ -439,7 +439,7 @@ fn dio_081_a_waypoint_level_with_the_box_gives_a_sideways_end_and_an_ellipse_is_
     assert!(near(ends(&[]), 100.0, 50.0), "the boxes overlap along y: the middle of the overlap");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_one_fixed_and_one_floating_end_and_the_entity_relation_edge() {
     let (a, b) = (terminal([0.0, 0.0, 100.0, 50.0], ""), terminal([200.0, 0.0, 100.0, 100.0], ""));
@@ -452,7 +452,7 @@ fn dio_081_one_fixed_and_one_floating_end_and_the_entity_relation_edge() {
     assert_eq!(line_of(&render(&entity), "e"), vec![pt(100.0, 25.0), pt(130.0, 25.0), pt(170.0, 125.0), pt(200.0, 125.0)]);
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_an_exit_point_is_projected_on_the_perimeter_turned_with_direction_and_mirrored_by_flips() {
     let ellipse = terminal([0.0, 0.0, 100.0, 100.0], "ellipse;");
@@ -468,7 +468,7 @@ fn dio_081_an_exit_point_is_projected_on_the_perimeter_turned_with_direction_and
     assert!(near(flipped.constraint(0.75, 0.5, 0.0, 0.0, false, true), 25.0, 25.0));
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_lifeline_is_met_on_its_centre_line_at_the_height_of_the_next_point() {
     let lifeline = terminal([100.0, 60.0, 100.0, 260.0], "shape=umlLifeline;size=40;");
@@ -485,7 +485,7 @@ fn ends_of(style: &str, a: &Terminal, b: &Terminal, via: &[Point]) -> (End, End)
     super::edge::ends::resolve(&Style::parse(style), &s, &t, via).unwrap()
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_point_that_is_neither_within_the_width_nor_the_height_gets_the_middle_of_the_facing_side() {
     let a = terminal([0.0, 0.0, 100.0, 50.0], "");
@@ -505,7 +505,7 @@ fn dio_081_a_point_that_is_neither_within_the_width_nor_the_height_gets_the_midd
     assert!(near(s.p, 100.0, 25.0) && t.p == pt(300.0, 200.0));
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_the_side_of_a_right_angled_end_is_the_axis_it_was_found_on_and_the_spacing_keeps_the_line_straight() {
     let a = terminal([0.0, 0.0, 100.0, 100.0], "ellipse;");
@@ -519,7 +519,7 @@ fn dio_081_the_side_of_a_right_angled_end_is_the_axis_it_was_found_on_and_the_sp
     assert!((s2.p.y - 65.0).abs() < 1.0e-9 && (t2.p.y - 65.0).abs() < 1.0e-9 && (s2.p.x - s.p.x - 5.0).abs() < 1.0e-9 && (t.p.x - t2.p.x - 5.0).abs() < 1.0e-9, "{s2:?} {t2:?}");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_message_between_two_lifelines_leaves_sideways_also_with_a_fixed_end() {
     let a = terminal([100.0, 60.0, 100.0, 260.0], "shape=umlLifeline;");

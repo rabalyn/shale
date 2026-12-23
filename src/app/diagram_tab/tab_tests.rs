@@ -412,7 +412,7 @@ fn ext_383_a_click_on_a_link_reaches_the_opener_or_the_page_and_a_bad_link_opens
     rig.assert_untouched();
 }
 
-// spec: EXT-382
+// spec: EXT-382, EXT-364
 #[test]
 fn ext_382_a_file_that_changed_is_opened_again_and_the_page_the_view_and_the_layers_stay() {
     let script = Script { pages: vec![("p1", "One"), ("p2", "Two")], ..Script::default() };

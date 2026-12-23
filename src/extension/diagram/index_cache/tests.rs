@@ -26,7 +26,7 @@ fn want(dir: &Path, name: &str, usable: bool) -> Want {
 /// A file whose time lies long ago, so that its stamp is trusted (the racy rule is for files changed a moment ago).
 fn old_file(dir: &Path, name: &str, bytes: &[u8]) {
     let path = dir.join(name);
-    std::fs::write(&path, bytes).unwrap();
+    crate::fsutil::write_atomic(&path, bytes).unwrap();
     let long_ago = SystemTime::now() - std::time::Duration::from_secs(7 * 24 * 3600);
     std::fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
 }
@@ -96,7 +96,7 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     cache.set_text(key(&d2, "x", "1"), good());
     let bytes = cache.take_bytes().expect("something changed");
     assert!(cache.take_bytes().is_none(), "nothing changed since");
-    std::fs::write(&file, &bytes).unwrap();
+    crate::fsutil::write_atomic(&file, &bytes).unwrap();
     let back = Cache::load(&file);
     assert_eq!(back.counts(), (1, 2), "the text of two (no path refers to it) is not kept");
     assert_eq!(back.text(&key(&d1, "x", "2")), Some(&Cached::Failed("it is damaged".to_string())));
@@ -114,7 +114,7 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
             {"digest": d1, "addon": "x", "version": "6", "text": GOOD}
         ]
     });
-    std::fs::write(&file, hostile.to_string()).unwrap();
+    crate::fsutil::write_atomic(&file, hostile.to_string().as_bytes()).unwrap();
     assert_eq!(Cache::load(&file).counts(), (1, 1), "one plain path and one text that passes the checks");
     for other in [br#"{"version": 3, "paths": [], "texts": []}"#.as_slice(), b"not json".as_slice(), b"[]".as_slice()] {
         std::fs::write(&file, other).unwrap();

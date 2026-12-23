@@ -16,7 +16,7 @@ fn ext_383_a_link_is_a_page_a_web_or_mail_address_a_name_of_the_vault_or_it_is_r
     assert_eq!(classify("Plan#"), Link::Note { target: "Plan".to_string(), heading: None });
 }
 
-// spec: EXT-383
+// spec: EXT-383, EXT-361
 #[test]
 fn ext_383_a_scheme_the_opener_does_not_know_a_path_out_of_the_vault_and_hostile_text_are_refused() {
     for bad in [

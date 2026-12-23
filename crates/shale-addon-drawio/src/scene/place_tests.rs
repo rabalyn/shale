@@ -9,7 +9,7 @@ fn close(a: [f64; 4], b: [f64; 4]) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.0e-6)
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_children_nested_three_deep_are_placed_from_the_top_left_of_their_parent() {
     let cells =
@@ -26,7 +26,7 @@ fn dio_070_children_nested_three_deep_are_placed_from_the_top_left_of_their_pare
     assert_eq!(order, ["lane", "g", "h", "k"]);
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_only_a_relative_child_is_turned_about_the_centre_of_a_rotated_parent() {
     let relative = "<mxCell id=\"c\" value=\"\" style=\"\" vertex=\"1\" parent=\"p\"><mxGeometry x=\"1\" y=\"0.5\" width=\"10\" height=\"10\" relative=\"1\" as=\"geometry\"/></mxCell>";
@@ -39,7 +39,7 @@ fn dio_070_only_a_relative_child_is_turned_about_the_centre_of_a_rotated_parent(
     assert!(close(item(&r, "plain").bounds, [100.0, 20.0, 10.0, 10.0]), "a child that is not relative is not turned");
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_a_relative_child_adds_its_offset_to_the_fraction_of_the_parent() {
     let relative = "<mxCell id=\"c\" value=\"\" style=\"\" vertex=\"1\" parent=\"p\"><mxGeometry x=\"0.5\" y=\"1\" width=\"6\" height=\"4\" relative=\"1\" as=\"geometry\"><mxPoint x=\"3\" y=\"-2\" as=\"offset\"/></mxGeometry></mxCell>";
@@ -47,7 +47,7 @@ fn dio_070_a_relative_child_adds_its_offset_to_the_fraction_of_the_parent() {
     assert!(close(item(&r, "c").bounds, [63.0, 48.0, 6.0, 4.0]), "{:?}", item(&r, "c").bounds);
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_hidden_cells_and_the_children_of_a_collapsed_cell_are_left_out() {
     let hidden = "<mxCell id=\"gone\" value=\"\" style=\"\" vertex=\"1\" parent=\"1\" visible=\"0\"><mxGeometry x=\"0\" y=\"0\" width=\"9\" height=\"9\" as=\"geometry\"/></mxCell>";
@@ -58,7 +58,7 @@ fn dio_070_hidden_cells_and_the_children_of_a_collapsed_cell_are_left_out() {
     assert_eq!(ids, ["box"]);
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_layers_become_display_layers_with_order_visibility_and_lock() {
     let top = "<mxCell id=\"L2\" value=\"Top\" style=\"locked=1;\" parent=\"0\" visible=\"0\"/>";
@@ -68,7 +68,7 @@ fn dio_070_layers_become_display_layers_with_order_visibility_and_lock() {
     assert_eq!(item(&r, "onTop").layer, "L2", "an item in a hidden layer stays in the list; the layer hides it");
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_content_left_of_or_above_the_page_is_fine_and_the_page_has_its_size_and_background() {
     let r = render(&shape("a", "", -500.0, -300.0, 40.0, 20.0));
@@ -81,7 +81,7 @@ fn dio_070_content_left_of_or_above_the_page_is_fine_and_the_page_has_its_size_a
     assert_eq!(shown.page.background, Some(shale_source_protocol::Paint::Solid(shale_source_protocol::Color::rgb(0x10, 0x20, 0x30))));
 }
 
-// spec: DIO-086
+// spec: DIO-086, DIO-074
 #[test]
 fn dio_086_the_order_is_depth_first_in_document_order_with_children_over_their_parent() {
     let cells = format!("{}{}{}", shape("a", "", 0.0, 0.0, 9.0, 9.0), shape("b", "", 0.0, 0.0, 9.0, 9.0), shape_in("a1", "a", "", 1.0, 1.0, 2.0, 2.0));
@@ -90,7 +90,7 @@ fn dio_086_the_order_is_depth_first_in_document_order_with_children_over_their_p
     assert_eq!(ids, ["a", "a1", "b"]);
 }
 
-// spec: DIO-086
+// spec: DIO-086, DIO-074
 #[test]
 fn dio_086_a_chain_of_parents_deeper_than_the_protocol_allows_is_flattened_and_still_validates() {
     let limits = Limits { parent_depth: 200, ..small() };
@@ -104,7 +104,7 @@ fn dio_086_a_chain_of_parents_deeper_than_the_protocol_allows_is_flattened_and_s
     assert!(r.page.validate().is_ok());
 }
 
-// spec: DIO-070
+// spec: DIO-070, DIO-062
 #[test]
 fn dio_070_a_point_on_a_route_is_found_by_length_with_the_offset_across() {
     let route = [Point { x: 0.0, y: 0.0 }, Point { x: 100.0, y: 0.0 }, Point { x: 100.0, y: 100.0 }];

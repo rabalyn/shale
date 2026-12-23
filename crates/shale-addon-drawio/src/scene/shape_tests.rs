@@ -54,7 +54,7 @@ fn parts_of(name: &str, extra: &str, w: f64, h: f64) -> Vec<Part> {
     (shape.build)(&Args::new(&st, aw, ah))
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_every_shape_gives_closed_finite_paths_inside_its_bounds_also_at_no_width_or_height() {
     let sizes = [(80.0, 40.0), (0.0, 40.0), (40.0, 0.0), (0.0, 0.0), (1.0, 1.0), (7.0, 300.0)];
@@ -85,7 +85,7 @@ fn dio_072_every_shape_gives_closed_finite_paths_inside_its_bounds_also_at_no_wi
     }
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_the_table_has_every_shape_of_the_list_and_each_name_once() {
     let names = shapes::names();
@@ -187,7 +187,7 @@ impl Resolved {
     }
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_parameters_are_read_with_their_defaults() {
     // a note folds a corner of 30 pixels, 10 with size=10
@@ -228,7 +228,7 @@ fn dio_075_a_partial_rectangle_draws_only_the_sides_that_are_on() {
     assert_eq!(sides("top=0;left=0;bottom=0;right=0;"), 0);
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_direction_turns_the_shape_in_the_same_bounds_and_flips_mirror_it() {
     let tip = |extra: &str| {
@@ -294,7 +294,7 @@ fn dio_071_shadow_glass_sketch_and_comic_change_nothing() {
     assert_eq!(item(&plain, "a").paths, item(&fancy, "a").paths);
 }
 
-// spec: DIO-076
+// spec: DIO-076, DIO-062
 #[test]
 fn dio_076_a_swimlane_has_a_bar_a_body_and_its_label_in_the_bar() {
     let r = render(&shape("lane", "swimlane;startSize=30;swimlaneFillColor=#eeeeee;fillColor=#dddddd;", 10.0, 20.0, 200.0, 100.0));
@@ -309,7 +309,7 @@ fn dio_076_a_swimlane_has_a_bar_a_body_and_its_label_in_the_bar() {
     assert_eq!(lane.texts[0].rotation, 0.0);
 }
 
-// spec: DIO-076
+// spec: DIO-076, DIO-062
 #[test]
 fn dio_076_a_swimlane_with_horizontal_0_has_its_bar_on_the_left_with_a_title_turned_by_minus_90() {
     let r = render(&shape("lane", "swimlane;horizontal=0;startSize=30;", 10.0, 20.0, 200.0, 100.0));
@@ -325,7 +325,7 @@ fn dio_076_a_swimlane_with_horizontal_0_has_its_bar_on_the_left_with_a_title_tur
     assert!((c.0 - 25.0).abs() < 1.0e-9 && (c.1 - 70.0).abs() < 1.0e-9, "{c:?}");
 }
 
-// spec: DIO-076
+// spec: DIO-076, DIO-062
 #[test]
 fn dio_076_swimlane_line_separator_and_body_options() {
     let r = render(&shape("a", "swimlane;swimlaneLine=0;separatorColor=#ff0000;swimlaneFillColor=#eeeeee;", 0.0, 0.0, 100.0, 100.0));
@@ -339,7 +339,7 @@ fn unit_points(name: &str, extra: &str) -> Vec<(f64, f64)> {
     samples(&parts_of(name, extra, 100.0, 100.0)[0].cmds)
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_the_cube_folder_callout_arrows_and_the_others_have_the_numbers_of_drawio() {
     // a cube: the depth goes to the top left; the outline starts at (0, 0) and the front face is from (size, size)
@@ -368,7 +368,7 @@ fn dio_072_the_cube_folder_callout_arrows_and_the_others_have_the_numbers_of_dra
     assert!(tape[..11].iter().any(|p| p.1 > 0.12) && tape[11..22].iter().all(|p| p.1 < 0.101), "{:?}", &tape[..22]);
 }
 
-// spec: DIO-072
+// spec: DIO-072, DIO-060, DIO-074
 #[test]
 fn dio_072_the_round_end_of_a_delay_reaches_min_width_and_half_the_height_inwards() {
     let delay = |w: f64, h: f64| numbers(&parts_of("delay", "", w, h)[0].cmds)[2];

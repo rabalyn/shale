@@ -1922,12 +1922,8 @@ impl Vault {
         let before = self.notes.len() + self.drawings.len();
         self.retain_notes(&seen);
         self.drawings.retain(|k, _| seen_drawings.contains(k));
-        if before != self.notes.len() + self.drawings.len() {
-            structure_changed = true;
-        }
-        if self.track_diagrams(&files) {
-            structure_changed = true;
-        }
+        structure_changed |= before != self.notes.len() + self.drawings.len();
+        structure_changed |= self.track_diagrams(&files);
         self.files = files;
         self.folders = folders;
         if structure_changed || !changed.is_empty() || !drawings_changed.is_empty() {

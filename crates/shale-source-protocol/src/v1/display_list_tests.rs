@@ -497,7 +497,7 @@ fn ext_348_the_first_error_is_returned_and_the_message_names_the_item() {
     assert!(why.to_string().starts_with("items[a].opacity: "), "{why}");
 }
 
-// spec: EXT-348
+// spec: EXT-348, EXT-345
 #[test]
 fn ext_348_a_list_is_read_from_bytes_and_a_bad_one_is_refused_whole() {
     let text = valid_json();

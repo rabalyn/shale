@@ -24,7 +24,7 @@ fn none(_: &proto::Picture) -> PictureState {
     PictureState::Failed
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_items_are_painted_in_the_order_of_the_list_over_the_ground_of_the_page() {
     let p = page(vec![filled_rect("a", [10.0, 10.0, 100.0, 100.0], rgb(255, 0, 0)), filled_rect("b", [60.0, 60.0, 100.0, 100.0], rgb(0, 0, 255))]);
@@ -34,7 +34,7 @@ fn ext_368_items_are_painted_in_the_order_of_the_list_over_the_ground_of_the_pag
     assert_eq!(path_fills(&shapes_of(&swapped))[1..], [BLUE, RED]);
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_a_layer_hidden_by_the_page_or_by_the_person_paints_nothing() {
     let mut a = filled_rect("a", [10.0, 10.0, 50.0, 50.0], rgb(255, 0, 0));
@@ -53,7 +53,7 @@ fn ext_368_a_layer_hidden_by_the_page_or_by_the_person_paints_nothing() {
     assert_eq!(both.len(), 1, "only the ground is left");
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_an_item_whose_box_is_off_the_screen_is_not_made() {
     let p = page(vec![filled_rect("near", [10.0, 10.0, 50.0, 50.0], rgb(255, 0, 0)), filled_rect("far", [5000.0, 5000.0, 50.0, 50.0], rgb(0, 0, 255)), filled_rect("edge", [-30.0, 100.0, 40.0, 40.0], rgb(0, 255, 0))]);
@@ -67,7 +67,7 @@ fn ext_368_an_item_whose_box_is_off_the_screen_is_not_made() {
     assert_eq!(n_wide, n_none + 1, "the thick line reaches the screen");
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_two_n_items_make_twice_the_shapes_of_n_items() {
     let grid = |n: usize| page((0..n).map(|i| filled_rect(&format!("i{i}"), [(i % 20) as f64 * 15.0, (i / 20) as f64 * 15.0, 10.0, 10.0], rgb((i % 250) as u8, 1, 1))).collect());
@@ -77,7 +77,7 @@ fn ext_368_two_n_items_make_twice_the_shapes_of_n_items() {
     assert_eq!(twice - base, 2 * (n - base));
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_an_item_is_turned_about_the_centre_of_its_bounds() {
     let mut it = filled_rect("r", [100.0, 100.0, 100.0, 20.0], rgb(255, 0, 0));
@@ -142,7 +142,7 @@ fn ext_369_an_unknown_gradient_direction_is_the_first_colour_alone() {
     assert_eq!(path_fills(&shapes)[1], RED);
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_a_placeholder_and_a_kind_nobody_knows_are_a_dashed_box_with_no_fill() {
     let mut a = filled_rect("p", [10.0, 10.0, 120.0, 60.0], rgb(255, 0, 0));
@@ -244,7 +244,7 @@ fn ext_372_the_heads_of_an_edge_sit_at_its_ends_and_an_unknown_head_is_an_arrow(
     assert!(start_tip[1].x > 10.0 && start_tip[2].x > 10.0, "and points outwards");
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_the_bounds_of_a_page_hold_its_size_and_its_items_and_fit_the_view() {
     let p = page(vec![filled_rect("a", [500.0, 400.0, 50.0, 50.0], rgb(1, 2, 3))]);
@@ -260,7 +260,7 @@ fn ext_368_the_bounds_of_a_page_hold_its_size_and_its_items_and_fit_the_view() {
     assert!((b.min.x + 40.0).abs() < 0.01, "the item turned reaches 40 to the left of the page, not 80: {b:?}");
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_paint_page_adds_the_shapes_to_the_painter() {
     let p = page(vec![filled_rect("a", [10.0, 10.0, 50.0, 50.0], rgb(255, 0, 0))]);
@@ -288,7 +288,7 @@ fn ext_368_paint_page_adds_the_shapes_to_the_painter() {
     assert_eq!(rect_shapes, 3);
 }
 
-// spec: EXT-368
+// spec: EXT-368, EXT-345
 #[test]
 fn ext_368_a_polygon_that_is_not_convex_is_painted_as_a_mesh_by_the_page() {
     let l = poly_cmds(&[(10.0, 10.0), (60.0, 10.0), (60.0, 60.0), (110.0, 60.0), (110.0, 110.0), (10.0, 110.0)]);

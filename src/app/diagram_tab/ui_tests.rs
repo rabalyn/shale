@@ -102,7 +102,7 @@ fn ext_378_a_file_that_a_usable_format_claims_opens_in_the_diagram_tab_and_the_b
     assert_eq!(crate::vault::kind_of(Path::new("Plan.boxes")), FileKind::Other, "kind_of is still a pure function of the name");
 }
 
-// spec: EXT-378, EXT-379
+// spec: EXT-378, EXT-379, EXT-364
 #[test]
 fn ext_378_the_tab_shows_the_toolbar_of_an_open_diagram_with_its_external_program_and_the_view_only_words() {
     let mut w = world("diagram-ui-toolbar", FILES, true, Script { read_only: Some("this format is read-only"), notes: vec!["a note of the add-on"], ..Script::default() });
@@ -166,7 +166,7 @@ fn ext_383_what_the_tab_asks_for_goes_to_the_windows_own_openers_with_the_note_i
     assert!(w.app.toasts.iter().any(|(t, _)| t == "not opened"));
 }
 
-// spec: EXT-384
+// spec: EXT-384, EXT-382
 #[test]
 fn ext_384_a_rename_keeps_the_tab_and_its_session_closing_it_or_leaving_the_vault_ends_the_session() {
     let mut w = world("diagram-ui-life", FILES, true, Script::default());

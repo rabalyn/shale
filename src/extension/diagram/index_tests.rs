@@ -64,7 +64,11 @@ fn finish(job: &IndexJob) -> (Vec<Vec<String>>, Vec<(String, IndexOutcome)>) {
                     batches.push(list.iter().map(|(k, _)| k.clone()).collect());
                     all.extend(list);
                 }
-                IndexEvent::Done => done = true,
+                // a run that is over says so at every further poll
+                IndexEvent::Done => {
+                    done = true;
+                    break;
+                }
             }
         }
         done

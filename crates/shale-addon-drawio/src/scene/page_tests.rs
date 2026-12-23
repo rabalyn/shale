@@ -19,7 +19,7 @@ fn commands(r: &crate::scene::Rendered) -> usize {
     r.page.items.iter().flat_map(|i| i.paths.iter()).map(|p| p.cmds.len()).sum()
 }
 
-// spec: DIO-086
+// spec: DIO-086, DIO-074
 #[test]
 fn dio_086_every_page_of_every_fixture_passes_validate() {
     for (name, text) in [("flowchart", FLOWCHART), ("classes", CLASSES), ("sequence", SEQUENCE), ("er", ER), ("lanes", LANES), ("two pages", TWO_PAGES)] {
@@ -69,7 +69,7 @@ fn dio_062_a_hidden_layer_stays_a_layer_and_a_collapsed_container_hides_its_chil
     assert_eq!(item(&r, "ok").bounds, [40.0 + 30.0 + 290.0, 40.0 + 0.0 + 40.0, 70.0, 60.0]);
 }
 
-// spec: DIO-063
+// spec: DIO-063, DIO-073
 #[test]
 fn dio_063_what_cannot_be_drawn_is_a_placeholder_with_its_label_and_a_note() {
     let d = Diagram::read(LANES.as_bytes(), &Limits::STANDARD).unwrap();
@@ -84,7 +84,7 @@ fn dio_063_what_cannot_be_drawn_is_a_placeholder_with_its_label_and_a_note() {
     assert!(r.notes[1].starts_with("1 picture at a web address or file is not loaded"), "{:?}", r.notes);
 }
 
-// spec: DIO-063
+// spec: DIO-063, DIO-073
 #[test]
 fn dio_063_the_note_counts_shapes_and_kinds_and_is_bounded() {
     let mut cells = String::new();
@@ -104,7 +104,7 @@ fn image_cell(id: &str, style: &str) -> String {
     shape(id, style, 10.0, 10.0, 40.0, 40.0)
 }
 
-// spec: DIO-078
+// spec: DIO-078, DIO-063
 #[test]
 fn dio_078_a_remote_picture_is_never_a_picture() {
     for address in ["http://example.org/a.png", "https://example.org/a.png", "file:///etc/passwd", "img/a.png", "//host/a.png", "javascript:alert(1)", "ftp://x/y"] {
@@ -119,7 +119,7 @@ fn dio_078_a_remote_picture_is_never_a_picture() {
     assert!(item(&label, "l").picture.is_none() && label.pictures.is_empty());
 }
 
-// spec: DIO-078
+// spec: DIO-078, DIO-063
 #[test]
 fn dio_078_a_data_picture_becomes_a_blob_with_a_safe_name_and_equal_pictures_share_it() {
     let png = png_base64(100, 50);
@@ -146,7 +146,7 @@ fn dio_078_a_data_picture_becomes_a_blob_with_a_safe_name_and_equal_pictures_sha
     assert!(r.notes.is_empty());
 }
 
-// spec: DIO-078
+// spec: DIO-078, DIO-063
 #[test]
 fn dio_078_a_percent_encoded_svg_and_the_other_kinds_are_read_and_a_wrong_kind_is_refused() {
     let svg = "%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E";
@@ -172,7 +172,7 @@ fn dio_078_a_percent_encoded_svg_and_the_other_kinds_are_read_and_a_wrong_kind_i
     }
 }
 
-// spec: DIO-078
+// spec: DIO-078, DIO-063
 #[test]
 fn dio_078_the_pictures_of_a_page_have_a_budget_and_a_payload_over_it_is_not_decoded() {
     let png = png_base64(10, 10);
@@ -190,7 +190,7 @@ fn dio_078_the_pictures_of_a_page_have_a_budget_and_a_payload_over_it_is_not_dec
     assert!(display_page_with(&percent, 0, &small(), &Options { picture_budget: 100, ..Options::default() }).unwrap().pictures.is_empty());
 }
 
-// spec: DIO-078
+// spec: DIO-078, DIO-063
 #[test]
 fn dio_078_a_label_shape_can_hold_a_small_picture() {
     let png = png_base64(20, 20);
@@ -520,7 +520,7 @@ fn dio_085_a_fixed_seed_of_random_styles_and_geometry_never_panics_and_always_va
     assert!(shown > 100, "most random pages are shown: {shown} shown, {refused} refused");
 }
 
-// spec: DIO-081
+// spec: DIO-081, DIO-061
 #[test]
 fn dio_081_a_message_between_lifelines_ends_on_their_centre_lines_at_the_height_of_its_waypoint() {
     let d = Diagram::read(SEQUENCE.as_bytes(), &Limits::STANDARD).unwrap();

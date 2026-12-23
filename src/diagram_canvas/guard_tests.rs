@@ -1,6 +1,6 @@
 use std::path::Path;
 
-// spec: DRAW-022
+// spec: DRAW-022, DRAW-023
 #[test]
 fn draw_022_the_canvas_names_no_excalidraw_type() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("diagram_canvas");
