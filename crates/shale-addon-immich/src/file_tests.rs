@@ -61,7 +61,7 @@ fn imm_008_full_size_is_asked_only_of_a_file_that_immich_converts() {
     }
 }
 
-// spec: IMM-005
+// spec: IMM-005, IMM-008
 #[test]
 fn imm_005_a_video_is_not_downloaded() {
     let f = one("a.mp4", "video/mp4", "VIDEO");

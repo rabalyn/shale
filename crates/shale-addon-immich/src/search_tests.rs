@@ -84,7 +84,7 @@ fn imm_003_one_failed_search_does_not_hide_the_others() {
     assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "Immich answered with an error (503).");
 }
 
-// spec: IMM-010
+// spec: IMM-010, IMM-003
 #[test]
 fn imm_010_a_refused_key_and_a_missing_permission_are_said() {
     let mut f = cores();
@@ -103,7 +103,7 @@ fn imm_010_a_refused_key_and_a_missing_permission_are_said() {
     assert_eq!(run(&f, &account(URL, json!({})), "core", 20).unwrap_err(), "The certificate of the Immich server is not trusted.");
 }
 
-// spec: IMM-004
+// spec: IMM-004, IMM-003
 #[test]
 fn imm_004_a_row_names_the_day_and_the_city_and_a_video_is_only_linked() {
     let mut f = filled(URL);

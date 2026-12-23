@@ -18,7 +18,7 @@ fn dev_223_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock_and_t
     assert_eq!(compose.matches("image:").count(), compose.matches("@sha256:").count(), "every image has a digest");
     // the one published port is on 127.0.0.1 only
     assert!(compose.contains("\"127.0.0.1:18120:8080\""), "the web port is bound to 127.0.0.1");
-    assert_eq!(compose.matches("ports:").count(), 1, "only NetBox publishes a port");
+    assert_eq!(compose.lines().filter(|l| l.trim() == "ports:").count(), 1, "only NetBox publishes a port");
     // the helper: the commands, the machine-wide lock (DEV-034) and the time limit of `up` (DEV-095)
     let script = read("tests/netbox-env/netbox-env.sh");
     for command in ["up)", "seed)", "down)", "reset)", "status)"] {

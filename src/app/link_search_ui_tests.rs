@@ -106,7 +106,7 @@ fn ext_436_a_note_whose_name_begins_with_the_typed_text_stands_below_the_hits_an
     assert_eq!(w.text(), format!("{BEFORE}[[qsb rack plan]]"));
 }
 
-// spec: EXT-444, EXT-448
+// spec: EXT-444, EXT-448, IMM-011, NBX-010
 #[test]
 fn ext_448_the_opened_list_of_an_add_on_searches_and_one_undo_takes_the_pick_back() {
     let mut w = W::new("search-opened", "qsc");

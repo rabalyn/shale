@@ -1,4 +1,4 @@
-//! The real helper `shale-source-immich` against the real Immich 4.0 of `tests/immich-env/` (IMM-001 to IMM-010, EXT-449 to EXT-452). The
+//! The real helper `shale-source-immich` against the real Immich 4.0 of `tests/immich-env/` (DEV-224, IMM-001 to IMM-010, EXT-449 to EXT-452). The
 //! pictures are the files of `tests/immich-env/fixtures/`, uploaded by `seed_immich.py`.
 
 mod note;

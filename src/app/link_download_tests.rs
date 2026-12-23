@@ -253,7 +253,7 @@ fn embed_of(vault: &Path, file: &Path) -> String {
     format!("![[{}]]", crate::vault::rel_to_string(file.strip_prefix(vault).unwrap()))
 }
 
-// spec: EXT-441, EXT-449, EXT-451
+// spec: EXT-441, EXT-449, EXT-451, IMM-008
 #[test]
 fn ext_441_the_default_download_saves_a_reduced_copy_without_location_and_one_undo_returns_to_the_web_link() {
     let mut w = W::new("dl-default", "dqa").consent();
@@ -274,7 +274,7 @@ fn ext_441_the_default_download_saves_a_reduced_copy_without_location_and_one_un
     assert_eq!(w.text(), W::placeholder("Photo.jpg"));
 }
 
-// spec: EXT-449, EXT-451
+// spec: EXT-449, EXT-451, IMM-008
 #[test]
 fn ext_449_the_settings_say_what_a_download_starts_with_and_the_original_with_location_is_saved_as_it_came() {
     let mut w = W::new("dl-original", "dqb").consent().setting("original", "keep");
@@ -330,7 +330,7 @@ fn ext_447_the_keys_line_shows_the_shortcuts_that_are_set_now() {
     assert!(w.painted("Alt+Shift+K") && !w.painted("Alt+Shift+S"));
 }
 
-// spec: EXT-447
+// spec: EXT-447, IMM-005
 #[test]
 fn ext_447_a_row_has_a_download_button_and_its_text_links() {
     let mut w = W::new("dl-button", "dqf").consent();
@@ -399,7 +399,7 @@ fn ext_452_the_server_picture_is_used_for_a_reduced_copy_when_shale_cannot_open_
     assert_eq!(w.spool.size(), 0);
 }
 
-// spec: EXT-452
+// spec: EXT-452, IMM-008
 #[test]
 fn ext_452_a_heic_original_with_its_location_is_saved_as_it_came() {
     let mut w = W::new("dl-heic-original", "dqj").consent().setting("original", "keep");
@@ -424,7 +424,7 @@ fn ext_452_a_choice_that_cannot_be_made_is_said_on_the_row_and_the_pick_does_not
     }
 }
 
-// spec: EXT-433
+// spec: EXT-433, IMM-008
 #[test]
 fn ext_433_a_key_that_may_not_read_the_original_gets_the_server_picture_and_at_most_three_requests() {
     let mut w = W::new("dl-forbidden", "dqm").consent();
@@ -479,7 +479,7 @@ fn ext_101_a_blob_of_another_add_on_cannot_be_handed_in() {
     assert!(other.size() > 0, "the other add-on's file is not touched");
 }
 
-// spec: EXT-441
+// spec: EXT-441, IMM-009
 #[test]
 fn ext_441_a_file_of_the_same_name_is_never_overwritten_and_the_same_content_is_linked_again() {
     let mut w = W::new("dl-names", "dqr").consent().setting("original", "keep");
@@ -1226,7 +1226,7 @@ fn ext_452_an_original_with_the_sha1_of_the_server_is_saved_also_when_shale_cann
     assert!(!w.told(&crate::i18n::tr("link-download-incomplete")), "{:?}", w.app.toasts);
 }
 
-// spec: EXT-452
+// spec: EXT-452, IMM-009
 #[test]
 fn ext_452_an_original_with_another_sha1_is_refused_and_can_be_picked_again() {
     let cases = [("dl-sha-reduced", "dtb", "2048", "remove"), ("dl-sha-kept", "dtc", "original", "keep")];

@@ -132,7 +132,7 @@ fn imm_001_everything_is_a_get_but_the_two_searches_of_the_manifest() {
     }
 }
 
-// spec: EXT-252
+// spec: EXT-252, IMM-001
 #[test]
 fn ext_252_the_immich_helper_conforms_to_the_protocol() {
     let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");

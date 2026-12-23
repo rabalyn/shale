@@ -202,6 +202,7 @@ fn ext_451_the_colour_profile_survives() {
     }
 }
 
+// spec: IMM-008
 #[test]
 fn ext_449_a_picture_of_the_server_is_made_anew_and_only_smaller_without_location() {
     let server = sample(Format::Jpeg, &Spot::all(Format::Jpeg), None, false, SMALL);

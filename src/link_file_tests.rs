@@ -53,7 +53,7 @@ fn ext_452_the_english_words_of_a_refusal_are_those_of_the_picture_maker() {
     }
 }
 
-// spec: EXT-441
+// spec: EXT-441, IMM-009
 #[test]
 fn ext_441_the_content_names_the_ending_and_anything_else_has_none() {
     assert_eq!(ending_of(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
@@ -65,7 +65,7 @@ fn ext_441_the_content_names_the_ending_and_anything_else_has_none() {
     }
 }
 
-// spec: EXT-441
+// spec: EXT-441, IMM-009
 #[test]
 fn ext_441_the_name_is_safe_everywhere_and_never_has_the_claimed_ending() {
     assert_eq!(file_name("IMG_0001.HEIC", "x", "jpg"), "IMG_0001.jpg");

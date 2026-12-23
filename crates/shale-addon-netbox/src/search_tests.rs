@@ -33,7 +33,7 @@ fn nbx_004_each_chosen_type_is_asked_once_with_five_rows_and_fields() {
     }
 }
 
-// spec: NBX-005
+// spec: NBX-005, NBX-004
 #[test]
 fn nbx_005_names_that_begin_with_the_text_come_first_then_those_that_hold_it_then_the_rest() {
     let mut net = FakeNetbox::new(URL);
@@ -189,7 +189,7 @@ fn nbx_008_a_refused_token_ends_the_search_and_a_missing_permission_does_not_hid
     assert_eq!(searched(&net, only, "core").unwrap_err(), "NetBox answered with an error (500).");
 }
 
-// spec: NBX-008
+// spec: NBX-008, NBX-004
 #[test]
 fn nbx_008_a_token_netbox_does_not_take_is_told_from_a_missing_permission_with_one_more_request() {
     let mut net = filled(URL);

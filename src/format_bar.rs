@@ -6,7 +6,7 @@ use crate::i18n::tr;
 use crate::key_badges::Badges;
 use crate::keys::Action;
 use crate::markdown::Align;
-use crate::note_entries::{self, lists, row, Item, Keys, What, BUTTON_KEYS};
+use crate::note_entries::{self, lists, row, row::Columns, Item, Keys, What, BUTTON_KEYS};
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::ops::Range;
@@ -473,10 +473,10 @@ fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a
     egui::Popup::menu(anchor).id(id).open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))
 }
 
-/// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false. `icons`: the list
-/// has pictures, so the name leaves room for one.
-fn item_row(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons: bool) -> bool {
-    let button = row::button(ui, palettes.keys, item, item.name.clone(), "", icons);
+/// A row of a menu of the toolbar: the name, what is typed and the key, off while `enabled` is false, in the `columns` of
+/// its list.
+fn item_row(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, columns: Columns) -> bool {
+    let button = row::button(ui, palettes.keys, item, item.name.clone(), "", columns);
     let response = ui.add_enabled(enabled, button).on_disabled_hover_text(tr("menu-off-table-cell"));
     row::dress(ui, &response, &item.label(palettes.keys), item.picture().as_ref(), palettes.icon);
     crate::script::hint(ui.ctx(), &item.label(palettes.keys), response.rect);
@@ -488,10 +488,9 @@ fn item_row(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons:
 }
 
 /// A row of a menu of the toolbar that opens a list of its own. It says what `item` is, and why it is off.
-fn submenu(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, icons: bool, content: impl FnOnce(&mut Ui)) {
-    let key = note_entries::key_of(palettes.keys, item.action);
+fn submenu(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, columns: Columns, content: impl FnOnce(&mut Ui)) {
     ui.add_enabled_ui(enabled, |ui| {
-        let response = ui.menu_button(row::atoms(ui, item.name.clone(), "", &item.syntax, &key, icons), content).response;
+        let response = row::opener(ui, palettes.keys, item, columns, content);
         let label = if enabled { item.label(palettes.keys) } else { format!("{}: {}", item.name, tr("menu-off-table-cell")) };
         row::dress(ui, &response, &label, item.picture().as_ref(), palettes.icon);
         crate::script::hint(ui.ctx(), &label, response.rect);
@@ -511,9 +510,9 @@ fn enabled_entry(item: &Item, cell: bool) -> bool {
 /// The list behind Link ▾: a note, a person, a web address, then every link source in use (EDIT-330).
 fn link_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    lists::walk(ui, &lists::link_menu(), |ui, line, icons| {
+    lists::walk(ui, &lists::link_menu(), |ui, line, columns| {
         if let lists::Line::Entry(item) = line {
-            if item_row(ui, palettes, item, enabled_entry(item, cell), icons) {
+            if item_row(ui, palettes, item, enabled_entry(item, cell), columns) {
                 out = Some(Act::Do(item.what.clone()));
             }
         }
@@ -524,9 +523,9 @@ fn link_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
 /// The 13 callout types, each with its icon (EDIT-200).
 fn callout_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    lists::walk(ui, &lists::callout_menu(), |ui, line, icons| {
+    lists::walk(ui, &lists::callout_menu(), |ui, line, columns| {
         if let lists::Line::Entry(item) = line {
-            if item_row(ui, palettes, item, !cell, icons) {
+            if item_row(ui, palettes, item, !cell, columns) {
                 out = Some(Act::Do(item.what.clone()));
             }
         }
@@ -542,11 +541,11 @@ pub fn heading_name(name: &str, level: u8) -> egui::RichText {
 /// Normal text and H1 to H6 (EDIT-026).
 fn heading_list(ui: &mut Ui, palettes: &Palettes, level: u8) -> Option<Act> {
     let mut out = None;
-    lists::walk(ui, &lists::heading_menu(), |ui, line, icons| {
+    lists::walk(ui, &lists::heading_menu(), |ui, line, columns| {
         let lists::Line::Entry(item) = line else { return };
         let What::Cmd(Cmd::Heading(n)) = item.what else { return };
         let colour = if n == level { theme::palette().accent } else { theme::palette().text };
-        let response = ui.add(row::button(ui, palettes.keys, item, heading_name(&item.name, n).color(colour), "", icons));
+        let response = ui.add(row::button(ui, palettes.keys, item, heading_name(&item.name, n).color(colour), "", columns));
         row::dress(ui, &response, &item.label(palettes.keys), None, palettes.icon);
         crate::script::hint(ui.ctx(), &item.label(palettes.keys), response.rect);
         if response.clicked() {
@@ -560,9 +559,9 @@ fn heading_list(ui: &mut Ui, palettes: &Palettes, level: u8) -> Option<Act> {
 /// The list behind Insert ▾ (EDIT-331).
 fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
     let mut out = None;
-    lists::walk(ui, &lists::insert_menu(), |ui, line, icons| match line {
-        lists::Line::Sub(sub @ lists::Sub::Callouts) => submenu(ui, palettes, &sub.item(), !cell, icons, |ui| out = callout_list(ui, cell, palettes).or(out.take())),
-        lists::Line::Sub(sub @ lists::Sub::Templates) => submenu(ui, palettes, &sub.item(), !cell, icons, |ui| {
+    lists::walk(ui, &lists::insert_menu(), |ui, line, columns| match line {
+        lists::Line::Sub(sub @ lists::Sub::Callouts) => submenu(ui, palettes, &sub.item(), !cell, columns, |ui| out = callout_list(ui, cell, palettes).or(out.take())),
+        lists::Line::Sub(sub @ lists::Sub::Templates) => submenu(ui, palettes, &sub.item(), !cell, columns, |ui| {
             if let Some(id) = (palettes.templates)(ui) {
                 out = Some(Act::Template(id));
             }
@@ -570,7 +569,7 @@ fn insert_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
         // headings, lists and colours are buttons of the row
         lists::Line::Sub(lists::Sub::Headings | lists::Sub::Lists | lists::Sub::Highlight | lists::Sub::Font) | lists::Line::Rule => {}
         lists::Line::Entry(item) => {
-            if item_row(ui, palettes, item, enabled_entry(item, cell), icons) {
+            if item_row(ui, palettes, item, enabled_entry(item, cell), columns) {
                 out = Some(Act::Do(item.what.clone()));
             }
         }
@@ -743,6 +742,8 @@ impl FormatBar {
             }
         });
         ui.separator();
+        // the headings open a list from a row of this one, whose arrow the other rows leave room for
+        let columns = Columns::new(ui, false, !row.contains(&Tool::Heading), []);
         for t in Tool::ALL.into_iter().filter(|t| !row.contains(t)) {
             match t {
                 Tool::HighlightColour | Tool::FontColour => {
@@ -754,7 +755,7 @@ impl FormatBar {
                     });
                 }
                 Tool::Heading => {
-                    submenu(ui, palettes, &note_entries::headings(), !cell, false, |ui| out = heading_list(ui, palettes, level).or(out.take()));
+                    submenu(ui, palettes, &note_entries::headings(), !cell, columns, |ui| out = heading_list(ui, palettes, level).or(out.take()));
                 }
                 Tool::Link => {
                     ui.menu_button(tr("menu-link-to"), |ui| out = link_list(ui, cell, palettes).or(out.take()));
@@ -764,7 +765,7 @@ impl FormatBar {
                 }
                 _ => {
                     let Some(cmd) = t.cmd() else { continue };
-                    if item_row(ui, palettes, &note_entries::of(cmd), enabled_in(cmd, cell), false) {
+                    if item_row(ui, palettes, &note_entries::of(cmd), enabled_in(cmd, cell), columns) {
                         out = Some(Act::Do(What::Cmd(cmd)));
                     }
                 }

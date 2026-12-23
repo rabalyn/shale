@@ -84,7 +84,7 @@ fn nbx_001_other_requests_are_refused_or_not_the_add_ons() {
     assert!(net.urls().is_empty());
 }
 
-// spec: EXT-252
+// spec: EXT-252, NBX-001
 #[test]
 fn ext_252_the_netbox_helper_conforms_to_the_protocol() {
     let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");

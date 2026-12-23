@@ -1,4 +1,4 @@
-//! The whole download into a note against the real Immich (#1586, EXT-441, `src/app/link_download.rs`): a `ShaleApp` with a temporary vault
+//! The whole download into a note against the real Immich (#1586, DEV-224, EXT-441, `src/app/link_download.rs`): a `ShaleApp` with a temporary vault
 //! and an open note, the real helper behind it, and a person's way through the list after `[[`: Download, pick, Allow. The note is the
 //! person's: what the tests look at is its text in the editor and on the disk, byte for byte.
 //!
