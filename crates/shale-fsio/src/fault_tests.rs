@@ -282,12 +282,10 @@ fn data_013_a_crash_after_the_name_was_taken_loses_nothing() {
 
 /// Whether this system can exchange two files in one step (the tests of the exchange only mean something where it can).
 fn can_exchange(d: &Path) -> bool {
-    let (a, b) = (d.join("x-a"), d.join("x-b"));
-    fs::write(&a, b"a").unwrap();
-    fs::write(&b, b"b").unwrap();
-    let ok = matches!(exchange_files(&a, &b), Some(Ok(_)));
-    let _ = fs::remove_file(&a);
-    let _ = fs::remove_file(&b);
+    // (the product's own look: it also takes away the file that Windows' exchange leaves under a backup name)
+    let before = fs::read_dir(d).unwrap().count();
+    let ok = crate::exchange_supported(d);
+    assert_eq!(fs::read_dir(d).unwrap().count(), before, "the look leaves nothing behind");
     ok
 }
 
