@@ -175,7 +175,7 @@ fn ext_458_the_pictures_wait_until_neither_the_text_nor_the_rows_changed_and_no_
     assert_eq!(s.rest_in(t + ms(5000)), None, "the answer wakes the window, not a clock");
     let pictured = LinkHit { picture: true, ..hit("Rack", 1) };
     let at = t + ms(6000);
-    s.answered("a", "rack", Ok(&[pictured, hit("Shelf", 2)]), at);
+    s.answered("a", "rack", Some(&[pictured, hit("Shelf", 2)]), at);
     assert!(!s.rested(at + REST - ms(1)));
     assert_eq!(s.rest_in(at + ms(100)), Some(REST - ms(100)));
     assert!(s.rested(at + REST));

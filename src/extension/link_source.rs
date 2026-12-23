@@ -480,7 +480,7 @@ impl Asker {
 /// The bytes of standard base64 with its padding; none for anything else.
 fn strict_base64(text: &str) -> Option<Vec<u8>> {
     let data = text.trim_end_matches('=');
-    let whole = text.len() % 4 == 0 && text.len() - data.len() <= 2;
+    let whole = text.len().is_multiple_of(4) && text.len() - data.len() <= 2;
     let alphabet = data.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
     (whole && alphabet).then(|| crate::encoding::base64_decode(text.as_bytes()))
 }

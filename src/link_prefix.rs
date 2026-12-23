@@ -630,7 +630,6 @@ impl Open {
     }
 }
 
-/// The row's text, drawn; true when it was clicked.
 /// The place before the words of a row, with its picture when it is here; true when it was clicked, which picks the row. It is decoration:
 /// it has no name of its own and takes no focus.
 fn picture_box(ui: &mut Ui, picture: &Picture) -> bool {
@@ -642,6 +641,7 @@ fn picture_box(ui: &mut Ui, picture: &Picture) -> bool {
     response.clicked()
 }
 
+/// The row's text, drawn; true when it was clicked.
 fn row_label(ui: &mut Ui, row: &Row, selected: bool) -> bool {
     let p = theme::palette();
     let mut job = LayoutJob::default();
