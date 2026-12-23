@@ -486,7 +486,10 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
     lines.extend(lists::insert_menu());
     walk(ui, at, env, &lines, out);
     if env.thesis {
-        ui.menu_button(tr("menu-thesis"), |ui| thesis(ui, at, env, out));
+        let name = tr("menu-thesis");
+        let atoms = row::atoms(ui, name.clone(), "", "", "", lists::pictures(&lines));
+        let response = ui.menu_button(atoms, |ui| thesis(ui, at, env, out)).response;
+        row::dress(ui, &response, &name, None, &paint_named);
     }
     if out.is_some() {
         ui.close();

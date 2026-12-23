@@ -149,6 +149,9 @@ shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
 # the forge add-on, run in process with its pretend GitHub behind the window's own host by `addon_forge` (#1467); the add-on never depends on `shale`
 shale-addon-forge = { path = "crates/shale-addon-forge", features = ["fake"] }
+# the Matrix add-on, run in process behind the window's own host against the crate's pretend homeserver (`src/extension/chat/session_real_tests.rs`, EXT-171,
+# #1599): what the two real sides send each other is tested, not two fakes; the add-on never depends on `shale`, and `shale` links it on Windows only
+shale-addon-matrix = { path = "crates/shale-addon-matrix", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs

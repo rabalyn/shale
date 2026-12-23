@@ -18,8 +18,9 @@
 //! its own against a [`FakeSource`](shale_source_protocol::testing::FakeSource) or a scripted in-process source.
 
 use serde_json::Value;
-use shale_source_protocol::framing::{Request, RpcError};
+use shale_source_protocol::framing::{Message, Request, RpcError};
 use std::collections::HashSet;
+use std::sync::mpsc::Sender;
 
 // Built for tests only, per module, until the step that makes it live (EXT-001): the banner is drawn by the app (EXT-002); the
 // index, notifications, tasks and usage are wired to the app's registries by `app::wired` (EXT-091); `propose`, `vault`, `state`,
@@ -63,6 +64,12 @@ pub trait ServiceHandler: Send + Sync {
     /// `accounts` are the accounts this extension owns, as the host knows them (EXT-005); `features` are the features the
     /// two sides agreed on in `ssp/hello` (EXT-004), so a method of a feature the add-on did not negotiate is refused.
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError>;
+
+    /// A request whose work may take long, above all a keyring that waits for an unlock (EXT-171): the handler takes it, answers through `out` when it
+    /// is done, and returns `None`, so the supervisor thread and the lock of the accounts are free meanwhile. `Some` gives it back for [`Self::handle`].
+    fn take_over(&self, request: Request, _accounts: &HashSet<String>, _features: &[String], _out: &Sender<Message>) -> Option<Request> {
+        Some(request)
+    }
 
     /// Called on the sender's thread right before a request of `method` leaves for the add-on (EXT-411). What it returns is kept until the add-on has
     /// answered the request or has stopped, so the services can tell, for the requests the add-on sends meanwhile, which vault the request was sent under.

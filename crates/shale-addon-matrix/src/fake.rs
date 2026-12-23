@@ -99,6 +99,8 @@ pub struct FakeState {
     pub logout_fails: AtomicBool,
     pub revoked: AtomicBool,
     pub whoami_calls: AtomicUsize,
+    /// How many requests came with the access token of the sign-in.
+    pub with_token: AtomicUsize,
     /// The bodies of the logins it took (the login token is in them).
     pub logins: Mutex<Vec<Value>>,
 }
@@ -173,6 +175,9 @@ fn answer(mut stream: TcpStream, state: &FakeState) {
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let bearer = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("authorization")).map(|(_, v)| v.trim().to_string()));
+    if bearer.as_deref() == Some(&format!("Bearer {ACCESS}")) {
+        state.with_token.fetch_add(1, Ordering::SeqCst);
+    }
     let json_reply = |status: &str, value: Value, extra: &str| format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{value}", value.to_string().len());
     let unknown = json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "Unknown access token", "soft_logout": false });
     let tail = path.trim_start_matches("/_matrix/client");

@@ -296,7 +296,9 @@ impl RealBackend for ProtocolChatBackend {
                     match session::read(&inner.env.addon, &row.id) {
                         Ok(Some(_)) => inner.push(AccountEvent::SignedIn { account: row.clone(), restored: true }),
                         Ok(None) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message: "The sign-in of this account is not in the system keyring any more.".to_string() }),
-                        Err(message) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message }),
+                        // not signed out: the account stays, and its source tries the keyring again (CHAT-231)
+                        Err(session::Unread::Silent) => inner.push(AccountEvent::KeyringSilent { account: row.clone() }),
+                        Err(session::Unread::Unusable(message)) => inner.push(AccountEvent::RestoreFailed { account: row.clone(), message }),
                     }
                 }
                 inner.push(AccountEvent::Accounts(rows));

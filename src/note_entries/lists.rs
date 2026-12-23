@@ -115,10 +115,15 @@ pub fn colour_menu(font: bool, presets: &[[u8; 3]]) -> Vec<Line> {
     presets.iter().map(|c| Some(*c)).chain([None]).map(|c| Line::Entry(of(cmd(c)))).collect()
 }
 
+/// Whether some entry of the list has a picture: then every name of the menu leaves room for one.
+pub fn pictures(lines: &[Line]) -> bool {
+    lines.iter().any(|l| matches!(l, Line::Entry(item) if item.picture().is_some()))
+}
+
 /// Draw the lines of a list: the lines between the groups here, everything else by `draw`, which is told whether some entry
 /// of the list has a picture, so that all the names of the list stand at the same place.
 pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, bool)) {
-    let icons = lines.iter().any(|l| matches!(l, Line::Entry(item) if item.picture().is_some()));
+    let icons = pictures(lines);
     for line in lines {
         match line {
             Line::Rule => {

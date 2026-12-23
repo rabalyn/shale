@@ -247,6 +247,8 @@ impl FakeChat {
     }
 
     fn notify(end: &mut PipeEndpoint, method: &str, params: impl serde::Serialize) {
+        // the pretend add-on sends nothing the real one could not (EXT-455)
+        assert_eq!(shale_source_protocol::wrong_kind(method, shale_source_protocol::Kind::Notification), None);
         let _ = end.send(&Wire::notification(method, params));
     }
 

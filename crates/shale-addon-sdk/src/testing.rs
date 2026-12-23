@@ -10,7 +10,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
-use shale_source_protocol::{methods, negotiate, Changes, Hello, HttpChunk, HttpRead, HttpResponse, LargeBody, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue, MAX_READ_CHUNK};
+use shale_source_protocol::{methods, negotiate, wrong_kind, Changes, Hello, HttpChunk, HttpRead, HttpResponse, Kind, LargeBody, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue, MAX_READ_CHUNK};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -166,12 +166,15 @@ impl FakeHost {
 
 impl Host for FakeHost {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        // the pretend host refuses what the real one would (EXT-455)
+        assert_eq!(wrong_kind(method, Kind::Request), None);
         self.calls.push((method.to_string(), params.clone()));
         self.check_cancel();
         self.answer_call(method, params)
     }
 
     fn notify(&mut self, method: &str, params: Value) {
+        assert_eq!(wrong_kind(method, Kind::Notification), None);
         self.take_notification(method, params);
     }
 

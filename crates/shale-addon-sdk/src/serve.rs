@@ -17,7 +17,7 @@ use crate::long;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{methods, Hello, Negotiated, TaskCancel};
+use shale_source_protocol::{methods, wrong_kind, Hello, Kind, Negotiated, TaskCancel};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
@@ -119,6 +119,10 @@ impl Session<'_> {
 
 impl Host for Session<'_> {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if let Some(why) = wrong_kind(method, Kind::Request) {
+            eprintln!("not sent: {why}");
+            return Err(RpcError::new(INTERNAL_ERROR, why));
+        }
         let id = self.state.next_id;
         self.state.next_id += 1;
         let request = Message::request(id, method, params);
@@ -154,6 +158,10 @@ impl Host for Session<'_> {
     }
 
     fn notify(&mut self, method: &str, params: Value) {
+        if let Some(why) = wrong_kind(method, Kind::Notification) {
+            eprintln!("not sent: {why}");
+            return;
+        }
         let message = Message::notification(method, params);
         match self.wire.send(&message) {
             Ok(()) => {}

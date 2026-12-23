@@ -559,6 +559,8 @@ login-field-edit = Bearbeiten
 calendar-addon-missing = Dieser Kalender braucht das Add-on { $name }, das nicht installiert ist.
 calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgeschaltet ist.
 
+# ein Schlüsselbund, der nicht antwortet (CHAT-231)
+chat-keyring-silent = Der System-Schlüsselbund hat nicht geantwortet. Die Anmeldung bleibt erhalten; Shale versucht es erneut.
 
 # die Kalendereinstellungen und die Kalenderleiste (EXT-199, EXT-195, EXT-187)
 calendar-caldav-not-moved = Dieser Kalender wartet auf das CalDAV-Add-on: Er zieht dorthin um, wenn Shale mit installiertem und eingeschaltetem Add-on startet.
