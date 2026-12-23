@@ -742,3 +742,27 @@ fn ppl_045_removing_the_markers_leaves_every_byte_outside_the_link_as_it_was() {
     let removed = markers::content(Mark::Removed, "[[Anna]]", DAY, &english());
     assert_eq!(out.replacen(&removed, "", 1), block_of(&["> - Chair:  ä, [[Ben]] tail"]));
 }
+
+// spec: SYNC-133
+#[test]
+fn sync_133_a_conflict_copy_of_a_person_or_group_is_no_second_one() {
+    let copy = "Adressbuch/Anna (conflict 2026-11-14 1200).md";
+    let text = "---\ntype: person\nemail: anna@example.org\n---\n";
+    let more = [("Adressbuch/Anna.md", text), (copy, text), ("Adressbuch/Team B (conflict 2026-11-14 1200).md", GROUP_B), ("Adressbuch/Dora (conflict 2026-11-14 1200).md", "---\ntype: person\nemail: dora@example.org\n---\n")];
+    let (vault, _d) = vault("copies", &more);
+    let books = books();
+    assert!(!model::is_person_note(&vault, &books, Path::new(copy)));
+    assert!(!model::is_group_note(&vault, &books, &p("Team B (conflict 2026-11-14 1200)")));
+    // a copy whose original is gone is a person like any other
+    let orphan = p("Dora (conflict 2026-11-14 1200)");
+    assert!(model::is_person_note(&vault, &books, &orphan));
+    let index = model::Index::build(&vault, &books);
+    assert_eq!(index.groups_of(&p("Anna")), [p("Team A"), p("Team B")]);
+    let written = "---\nmembers:\n  - \"[[Anna (conflict 2026-11-14 1200)]]\"\n---\n";
+    assert!(model::person_notes(&vault, &books, &p("Team A"), written).is_empty());
+    // the lists of addresses and of the attendees of an event
+    let people = crate::import::people::people_list(&vault, &books);
+    assert_eq!(people.iter().filter(|(_, e)| e == "anna@example.org").count(), 1, "{people:?}");
+    assert_eq!(people.iter().filter(|(n, _)| n == "Anna").count(), 1, "{people:?}");
+    assert!(people.iter().any(|(_, e)| e == "dora@example.org"), "{people:?}");
+}

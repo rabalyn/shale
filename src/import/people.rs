@@ -79,7 +79,7 @@ fn notes_in<'a, S: AsRef<str>>(vault: &'a Vault, dirs: &[S]) -> Vec<(&'a PathBuf
         .iter()
         .filter(|(p, n)| {
             let rel = rel_to_string(p).to_lowercase();
-            prefixes.iter().any(|x| rel.starts_with(x)) && !crate::people::groups::is_group(&n.text)
+            prefixes.iter().any(|x| rel.starts_with(x)) && !crate::people::groups::is_group(&n.text) && !crate::people::groups::is_second_copy(vault, p)
         })
         .collect();
     notes.sort_by(|a, b| a.0.cmp(b.0));
