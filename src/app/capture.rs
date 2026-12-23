@@ -56,7 +56,8 @@ impl ShaleApp {
             });
             return;
         }
-        self.open_modal(Modal::CaptureMenu(Box::new(Menu::new(keys))));
+        let blocked = self.insert_note().err();
+        self.open_modal(Modal::CaptureMenu(Box::new(Menu::new(keys, blocked))));
     }
 
     /// The menu, one frame; false: close it.
@@ -94,7 +95,15 @@ impl ShaleApp {
     fn capture_start_id(&mut self, id: &str, text: Option<String>) -> Result<(), String> {
         let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
         let template = tpl::resolve(&root, &tpl::shipped(), id)?;
-        self.capture_start(template, text)
+        if !template.is_drop_in() {
+            return self.capture_start(template, text);
+        }
+        // a drop-in goes into the open note, without the capture window (TPL-103)
+        if let Some(why) = self.capture_refusal() {
+            return Err(why);
+        }
+        let note = self.insert_note()?;
+        self.start_insert(template, &note, text)
     }
 
     fn capture_start(&mut self, template: Template, text: Option<String>) -> Result<(), String> {
@@ -364,7 +373,8 @@ impl ShaleApp {
             c.send_viewport_cmd(egui::ViewportCommand::Focus);
             c.request_repaint();
         }
-        call.done(Ok(Outcome::new(format!("capture “{}” is open in Shale", item.name), serde_json::json!({ "key": item.key, "template": item.id }))));
+        let said = if item.drop_in { format!("“{}” goes into the open note", item.name) } else { format!("capture “{}” is open in Shale", item.name) };
+        call.done(Ok(Outcome::new(said, serde_json::json!({ "key": item.key, "template": item.id }))));
     }
 }
 
