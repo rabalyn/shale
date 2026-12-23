@@ -108,6 +108,8 @@ Gives away nothing. Two devices diverge unnoticed.
 B/D do that; A with (a) cannot. The issue's wish that the trail changes no note excludes (b). Also, (c) recognises a path, not
 a text: two private notes that were moved apart on the devices are not recognised without B's text hash.
 
+The answers of 2026-12-16: 1 yes; 2 the hint only (C); 3 the key is typed once on each device. The rest is settled in the spec before the code.
+
 ## Decisions the owner has to make
 
 1. Does the person accept bringing a key to each device once? (No: A, with its limits. Yes: B, C or D.)
