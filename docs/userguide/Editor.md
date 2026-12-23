@@ -404,7 +404,7 @@ template) has the same box and does the same for all its notes.
 # Pasting files and pictures
 
 Copy a file in your file manager, or a picture anywhere, and paste it with **Ctrl+V** (**Cmd+V** on macOS), with
-**Paste** in the right-click menu, or with `p` in vim mode. Shale never asks: the file is **copied** into the
+**Paste** in the right-click menu, or with `p` in vim mode. Shale does not ask: the file is **copied** into the
 [[Notes and links#The media folder|media folder]] and the link is put where you pasted. The original stays where it
 is, also when the file manager said "cut".
 
@@ -420,6 +420,20 @@ is, also when the file manager said "cut".
 - A big copy runs in the background (it is listed with the other running tasks and can be stopped). Go on writing: the
   link goes to the place of the paste. If that place changed, it goes to the cursor and a message says so. If you closed
   the note, the mail or the post meanwhile, the files stay in the media folder and a message names them.
+
+## A pasted path asks
+
+When you paste **text** that is the path or `file://` address of files that are there (several lines, one each),
+Shale asks first, whatever the setting says: you may only want to link them.
+
+- **Copy into the vault** (**C**): as for a pasted file.
+- **Link where it is** (**L**): a link to the file where it is, nothing is copied. Offered for pictures, PDFs, sound
+  and video, and for files that are in the vault already.
+- **Paste as text** (**T**): the text goes in as it is.
+- **Esc**: nothing is pasted and nothing changes.
+
+Nothing is read or copied before you answer. This is only in a note; a mail, a post and a chat message take pasted
+text as text. A path on another computer (`\\server\share\…`) is never looked at and pastes as text.
 
 # Footnotes, underline, subscript and superscript
 

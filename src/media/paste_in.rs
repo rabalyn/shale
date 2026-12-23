@@ -50,6 +50,15 @@ pub struct Request {
     pub to: To,
 }
 
+/// A pasted text that names files (EDIT-019): the person is asked whether the files are copied or linked, or the text pasted. `to` is where the
+/// links go, `text` the paste of the text itself.
+#[derive(Clone, Debug)]
+pub struct Question {
+    pub files: Vec<PathBuf>,
+    pub to: To,
+    pub text: Insert,
+}
+
 /// One file that is in the vault now (`rel`), or linked where it is (`rel` None).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Put {

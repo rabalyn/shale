@@ -317,8 +317,9 @@ section of Settings → Keybindings that holds them.
   or the picture on the clipboard into the media folder and put the link at the cursor, one link per line, without
   asking (a picture as `Pasted image.png`; with **Link where they are** pictures, PDFs, audio and video are linked
   instead). The same paste attaches to a mail, links in a chat box and adds pictures to a social post. Folders,
-  links and network paths are refused with a message, and a big copy runs in the background. Other text pastes as
-  usual.
+  links and network paths are refused with a message, and a big copy runs in the background. Pasted **text** that
+  is the path or `file://` address of existing files asks first (EDIT-019): copy into the vault (C), link where it is
+  (L), paste as text (T), Esc for nothing. Other text pastes as usual.
 
 - **Sound players.** `![[song.mp3]]` shows a small player instead of a link, in the editor, the
   markdown preview and the reading view (mp3, ogg, oga, flac, m4a, aac and wav play, also the A-law and µ-law WAV files of phone systems
@@ -359,8 +360,8 @@ section of Settings → Keybindings that holds them.
   a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
   **Settings → Add-ons → Publishing → Include files from outside the vault** is ticked (off by default).
   **Settings → Import → Files from outside the vault** says what a pick with `[!` or an import
-  does with a picture, PDF, sound or video that is not in the vault (a paste never asks and copies, except with
-  Link where they are, MEDIA-033): **Ask** (the start value), **Copy
+  does with a picture, PDF, sound or video that is not in the vault (pasted files are copied without a question, except
+  with Link where they are, MEDIA-033; a pasted path always asks): **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name
   and a folder each) are set on the same page. A linked file under a library folder is written
   `![[@Videos/2024/a.mp4]]`, any other `![](<file:///…>)` (MEDIA-020). Nothing is linked because it lies

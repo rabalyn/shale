@@ -1122,6 +1122,21 @@ search-failed-list = The search failed, so this is not a result: notes that matc
 settings-file-broken = The settings file { $path } has an error and is not used until it is fixed. Changes made in the settings window are not saved until the file is fixed. The error: { $why }
 settings-file-start-left-alone = Changes made in the settings window are not saved while the file is left alone.
 paste-tree-busy = Nothing was pasted: the vault's files are in use by a sync or a save, so no file was copied and the note is unchanged. Paste again in a moment
+
+# A pasted text that names files (EDIT-019).
+paste-path-title = Paste a path
+paste-path-question = { $count ->
+    [one] The pasted text names a file:
+   *[other] The pasted text names { $count } files:
+  }
+paste-path-more = … and { $count } more
+paste-path-copy = Copy into the vault (C)
+paste-path-link = Link where it is (L)
+paste-path-text = Paste as text (T)
+paste-path-hint = C copy · L link · T text · Esc: nothing is pasted
+paste-path-moved = The note changed where you pasted, so the text was put at the cursor
+paste-path-gone = { $why }, so nothing was pasted
+paste-path-other-vault = Another vault is open now, so nothing was pasted
 mail-tree-busy = The attachment was not saved: the vault's files are in use by a sync or a save. The mail is still open; try again in a moment
 paperless-tree-busy = Paperless: the file has arrived, but the vault's files are in use by a sync or a save. It is kept and saved into the vault as soon as they are free
 clip-tree-busy = the vault's files are in use by a sync or a save, so the saved web pages wait and are imported when they are free

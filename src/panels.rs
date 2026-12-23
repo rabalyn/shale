@@ -966,8 +966,7 @@ impl ShaleApp {
         let mut keep = true;
         let (mut open_calendars, mut open_usage) = (false, false);
         let mut open_history = false;
-        let mut open_guide = false;
-        let mut open_restore = false;
+        let (mut open_guide, mut open_restore) = (false, false);
         let mut open_guide_in = false;
         let (mut open_mail, mut open_social) = (false, false);
         let mut open_tex_setup = false;
@@ -1106,6 +1105,7 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::PathPaste(ask) => keep = self.path_paste_dialog(&ctx, ask),
             Modal::LiftPaste { text } => {
                 let resp = crate::dialog::Dialog::new("lift-paste", "Lift headings?").width(440.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, "The pasted text has no # heading. Lift its headings?");

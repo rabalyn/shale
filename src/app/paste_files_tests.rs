@@ -59,7 +59,7 @@ fn media_033_the_shown_note_gets_the_link_where_the_paste_was() {
     paste(&mut p, &file, note(4..4));
     finish(&mut p);
     // the editor that shows the note puts them in, as one step of its undo
-    let (rel, insert) = p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_insert.take().expect("handed to the editor");
+    let (rel, insert) = p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_insert.pop().expect("handed to the editor");
     assert_eq!((rel.as_path(), insert.at), (Path::new("a.md"), 4..4));
     assert!(insert.links.len() == 1 && insert.links[0].ends_with("_x.pdf]]"), "{:?}", insert.links);
     assert_eq!((text(&p, "a.md"), media_files(&p)), ("one two".into(), 1));

@@ -1121,6 +1121,21 @@ search-failed-list = Die Suche ist fehlgeschlagen, das ist also kein Ergebnis: P
 settings-file-broken = Die Einstellungsdatei { $path } hat einen Fehler und wird nicht benutzt, bis er behoben ist. Änderungen im Einstellungsfenster werden nicht gespeichert, bis die Datei in Ordnung ist. Der Fehler: { $why }
 settings-file-start-left-alone = Änderungen im Einstellungsfenster werden nicht gespeichert, solange die Datei unangetastet bleibt.
 paste-tree-busy = Es wurde nichts eingefügt: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung, daher wurde keine Datei kopiert und die Notiz ist unverändert. Füge gleich noch einmal ein
+
+# Ein eingefügter Text, der Dateien nennt (EDIT-019).
+paste-path-title = Pfad einfügen
+paste-path-question = { $count ->
+    [one] Der eingefügte Text nennt eine Datei:
+   *[other] Der eingefügte Text nennt { $count } Dateien:
+  }
+paste-path-more = … und { $count } weitere
+paste-path-copy = In den Vault kopieren (C)
+paste-path-link = Dort verlinken, wo sie liegt (L)
+paste-path-text = Als Text einfügen (T)
+paste-path-hint = C kopieren · L verlinken · T Text · Esc: nichts wird eingefügt
+paste-path-moved = Die Notiz hat sich dort geändert, wo du eingefügt hast, daher steht der Text an der Schreibmarke
+paste-path-gone = { $why }, daher wurde nichts eingefügt
+paste-path-other-vault = Jetzt ist ein anderer Vault geöffnet, daher wurde nichts eingefügt
 mail-tree-busy = Der Anhang wurde nicht gespeichert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Die Mail bleibt offen; versuche es gleich noch einmal
 paperless-tree-busy = Paperless: Die Datei ist angekommen, aber die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Sie wird aufbewahrt und in den Vault gelegt, sobald sie frei sind
 clip-tree-busy = Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung, daher warten die gespeicherten Webseiten und werden importiert, sobald sie frei sind
