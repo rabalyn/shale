@@ -119,6 +119,18 @@ pub struct Extras<'a> {
     pub(crate) nested: Option<Nested>,
 }
 
+impl Extras<'_> {
+    /// The block of the line `line` was drawn: the view goes to it when it is asked for, and a landing is told where it is.
+    fn arrive(&self, line: usize, block: &egui::Response) {
+        if let Some((_, at)) = self.landing.filter(|(wanted, _)| *wanted == line) {
+            at.set(Some(block.rect));
+        }
+        if self.scroll_to == Some(line) {
+            block.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
+}
+
 /// Where the body of a callout is drawn (EDIT-159): the language of the note and the id of the callout.
 #[derive(Clone, Copy)]
 pub(crate) struct Nested {
@@ -1619,12 +1631,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     }
                     inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
-                if let Some((_, at)) = extras.landing.filter(|(line, _)| *line == i) {
-                    at.set(Some(shown.response.rect));
-                }
-                if extras.scroll_to == Some(i) {
-                    shown.response.scroll_to_me(Some(egui::Align::TOP));
-                }
+                extras.arrive(i, &shown.response);
                 // the space above a heading belongs to the section before it (the first block of the note has none before it)
                 if let (Some(t), Some(Some(before))) = (extras.top, seen_before) {
                     if shown.response.rect.min.y > ui.clip_rect().min.y + 1.0 {
