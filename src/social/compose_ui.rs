@@ -81,6 +81,8 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
             }
         });
     }
+    // before the window: a pasted file's name must not go into the text
+    paste(ctx, st, &mut c, &info);
     // (a post that is only a reference has no name yet)
     let title = match (&c.reply, &c.quote) {
         (Some(r), _) if !r.author.name().is_empty() => format!("Reply to {}", r.author.name()),
@@ -126,6 +128,7 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
         c.stage = Stage::Edit;
     }
     if out.close {
+        st.intake.queued.clear();
         c.forget_pasted();
         // closed on purpose: the kept copy goes too (SOC-085)
         st.keep_forget();
@@ -364,6 +367,41 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
     });
 }
 
+/// Take what a paste offers (MEDIA-033): pictures and videos are copied into the vault and then join the post; without a vault a file is added
+/// from where it is and a picture becomes a temporary file (SOC-058).
+fn paste(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info: &super::actions::InstanceInfo) {
+    use crate::media::clipboard::{claim, focus_in, submit, Claim};
+    use crate::media::paste_in::{Item, Request, To};
+    if c.stage != Stage::Edit || !st.intake.box_rect.is_none_or(|r| focus_in(ctx, r)) {
+        return;
+    }
+    let to = To::Social { tab: c.tab, account: c.account.clone() };
+    match claim(ctx, crate::media::clipboard_image) {
+        Some(Claim::Files(files)) => {
+            let is_medium = |f: &std::path::PathBuf| f.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm", "mpg", "mpeg"].iter().any(|m| e.eq_ignore_ascii_case(m)));
+            if c.poll.is_some() {
+                c.error = Some("A poll and pictures or a video cannot be in one post. Remove the poll first.".into());
+            } else if !files.iter().all(is_medium) {
+                c.error = Some("A post takes JPEG, PNG, GIF or WebP pictures and MP4, QuickTime, WebM or MPEG videos: nothing was added.".into());
+            } else if st.vault.is_some() {
+                submit(ctx, Request { item: Item::Files(files), to });
+            } else {
+                c.error = c.attach_files(&files, info).err();
+            }
+        }
+        Some(Claim::Pictures(pictures)) => {
+            for picture in pictures {
+                match picture {
+                    Ok(img) if st.vault.is_some() => submit(ctx, Request { item: Item::Picture(img), to: to.clone() }),
+                    Ok(img) => c.error = c.attach_pasted(&img, info).err(),
+                    Err(e) => c.error = Some(format!("Could not paste the picture: {e}")),
+                }
+            }
+        }
+        None => {}
+    }
+}
+
 /// What reaches the box besides typing (SOC-058): the dialog's answer, pictures pasted from the
 /// clipboard, files dropped on the box (with a highlight while they hover over it). `rect` is where
 /// the box is; the app does not import a drop the box took.
@@ -383,9 +421,6 @@ fn pictures_in(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info:
             st.intake.took_drop = true;
         }
         return;
-    }
-    for img in pictures::take_pasted(ctx, crate::media::clipboard_image) {
-        c.error = img.and_then(|img| c.attach_pasted(&img, info)).err();
     }
     let Some(r) = rect else { return };
     let mut dropped = std::mem::take(&mut st.intake.queued);
