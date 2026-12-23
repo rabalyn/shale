@@ -41,8 +41,8 @@ impl Out {
         (self.notify)();
     }
 
-    pub(super) fn failed(&self, command: AccountCommand, message: String) {
-        self.send(Event::Failed { command, message });
+    pub(super) fn failed(&self, command: AccountCommand, account: Option<&str>, message: String) {
+        self.send(Event::Failed { command, account: account.map(str::to_string), message });
     }
 }
 
@@ -311,7 +311,7 @@ impl Hub {
     pub(super) async fn restore_all(&self) {
         let records = match self.layout.accounts() {
             Ok(records) => records,
-            Err(message) => return self.out.failed(AccountCommand::Restore, message),
+            Err(message) => return self.out.failed(AccountCommand::Restore, None, message),
         };
         for record in &records {
             match self.client_of(record).await {

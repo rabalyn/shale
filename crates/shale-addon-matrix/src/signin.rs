@@ -52,7 +52,7 @@ impl Hub {
     pub(super) async fn sign_in(&self, account: Option<&str>, input: &str, legacy: bool) {
         match self.sign_in_inner(account, input, legacy).await {
             Ok(record) => self.out.send(Event::SignedIn { account: AccountInfo::of(&record), restored: false }),
-            Err(message) => self.out.failed(AccountCommand::SignIn, message),
+            Err(message) => self.out.failed(AccountCommand::SignIn, account, message),
         }
     }
 
