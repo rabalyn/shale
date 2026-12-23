@@ -1,7 +1,7 @@
 //! A note taken out of the addons folder (ADDON-025, ADR-0058 §6): it stays private by its type, and Shale says so.
 //!
 //! The folder protects every note below it (the ignore rule, the push check, publishing and the personal-data check, ADDON-019);
-//! outside it only the type does (`crate::publish_rules::rules::PRIVATE_TYPES`). A note dragged out keeps its type, so it is still
+//! outside it only the type does (`crate::note_types::known::is_private`). A note dragged out keeps its type, so it is still
 //! held by the push check and left out of "all notes" when publishing, and the person is told when it happens.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ pub fn notice(addons: &str, from: &Path, to: &Path, notes: &[(PathBuf, String)])
     if !below(addons, from) || below(addons, to) {
         return None;
     }
-    let mut types: Vec<String> = notes.iter().filter_map(|(_, text)| crate::note_types::type_value(text)).filter(|t| crate::publish_rules::rules::PRIVATE_TYPES.contains(&t.as_str())).collect();
+    let mut types: Vec<String> = notes.iter().filter_map(|(_, text)| crate::note_types::type_value(text)).filter(|t| crate::note_types::known::is_private(t)).collect();
     types.sort();
     types.dedup();
     if types.is_empty() {

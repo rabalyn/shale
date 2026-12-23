@@ -290,6 +290,10 @@ section of Settings → Keybindings that holds them.
   captions, Copy code); what would break the place is off with its reason. An entry under the pointer or reached with
   the arrow keys is **previewed** in the note, marked as such and only painted (EDIT-321 to EDIT-327, #1579, #1213).
 
+  The same menu has **Turn selection into note** (the selected text becomes a new note, a link takes its place, one
+  undo step; EDIT-450 to EDIT-455) and **Change type to ▸** (Note, Person, Meeting, Journal, Task list / board; only
+  `type:` and missing empty properties are written; EDIT-460 to EDIT-463). Both are also palette commands.
+
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
   Its lists and the toolbar's are the same, with the same keys and icons (EDIT-332, #1598).

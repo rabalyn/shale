@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::fsutil::avoid_device_name;
+use crate::git::names::is_git_folder_name;
 use crate::i18n::{tr, tr_args, tr_count};
 
 /// The longest file name, in bytes, that the file systems of Linux take.
@@ -58,8 +59,8 @@ pub fn problems(path: &str) -> Vec<Problem> {
         if part.len() > NAME_MAX {
             found.push(Problem::TooLong);
         }
-        let plain = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
-        if plain == "git~1" || (plain == ".git" && part.len() != plain.len()) {
+        // (`.git` itself is the folder of the repository, not a name of a note)
+        if part != ".git" && is_git_folder_name(part) {
             found.push(Problem::LikeGit);
         }
         for p in found {
@@ -77,7 +78,9 @@ pub fn problems(path: &str) -> Vec<Problem> {
 fn looked_at(line: &str) -> Option<(&str, bool)> {
     let (path, why) = line.split_once("could not look at “")?.1.split_once("”: ")?;
     let code: u32 = why.rsplit_once("(os error ")?.1.split_once(')')?.0.parse().ok()?;
-    [36, 63, 123, 206].contains(&code).then_some((path, code != 123))
+    // Windows says 123 ("the syntax is incorrect") also for a name that is only too long
+    let too_long = || path.split('/').any(|part| part.encode_utf16().count() > NAME_MAX);
+    [36, 63, 123, 206].contains(&code).then(|| (path, code != 123 || too_long()))
 }
 
 /// The files that the error of a sync says could not be made **because of their names**, each once, with `true` when the
@@ -135,7 +138,9 @@ pub fn explain(error: &str) -> Option<String> {
                 why.push(tr("name-problem-long"));
             }
             if why.is_empty() {
-                why.push(tr("name-problem-other"));
+                // `.git` itself, which [`problems`] leaves out
+                let git = path.split('/').any(is_git_folder_name);
+                why.push(if git { Problem::LikeGit.words() } else { tr("name-problem-other") });
             }
             (path, why)
         })
@@ -207,6 +212,8 @@ mod tests {
         // Shale's own look, before git: Linux (run), and Windows with its words in another language (not run)
         assert_eq!(refused("could not look at “nnn.md”: File name too long (os error 36)"), vec![("nnn.md".to_string(), true)]);
         assert_eq!(refused("could not look at “a?.md”: Die Syntax für den Dateinamen ist falsch. (os error 123)"), vec![("a?.md".to_string(), false)]);
+        let long = format!("d/{}.md", "n".repeat(300));
+        assert_eq!(refused(&format!("could not look at “{long}”: The filename, directory name, or volume label syntax is incorrect. (os error 123)")), vec![(long, true)]);
         assert_eq!(refused("could not look at “a.md”: Permission denied (os error 13)"), Vec::new());
         for other in ["error: unable to create file a.md: Permission denied", "error: unable to create file a.md: No space left on device", "git push: the remote said no", ""] {
             assert_eq!(refused(other), Vec::new(), "{other}");

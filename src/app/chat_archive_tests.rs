@@ -949,6 +949,8 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     assert!(s.app.tabbar.tabs[s.app.tabbar.active].view.chat_ref() == Some(&chat));
     assert!(s.app.chat.archive.search_open && s.app.chat.archive.search_focus);
     // Archive settings…: Settings → Add-ons → Matrix
+    // (the page is there for an add-on that is installed or offered; without this it takes the program of the add-on in the build folder, which a test run need not have)
+    s.app.addons_app.offer("matrix", "Matrix");
     s.app.chat_ask(Ask::Accounts);
     assert!(matches!(s.app.modal, Some(Modal::Settings { tab, .. }) if tab == SettingsTab::Addon(crate::settings::addon_tabs::MATRIX)));
 }

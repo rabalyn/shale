@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::{json, Value};
 
+/// An absolute folder of this system.
+const TEX_BIN: &str = if cfg!(windows) { r"C:\texlive\bin" } else { "/usr/bin" };
+
 fn params() -> Value {
     json!({
         "run": "c1-1",
@@ -15,7 +18,7 @@ fn params() -> Value {
         "imported_at": "2026-12-13",
         "single_root": true,
         "wall_seconds": 300,
-        "latex": {"tex_bin": "/usr/bin"}
+        "latex": {"tex_bin": TEX_BIN}
     })
 }
 
@@ -108,7 +111,7 @@ fn ext_273_params_with_a_bad_name_folder_day_limit_or_option_are_refused() {
     assert!(refused(|v| v["source"] = json!({"kind": "local", "path": "a\u{7}b"})).contains("source"));
     assert!(refused(|v| v["source"] = json!({"kind": "ftp", "path": "a"})).contains("ftp"));
     assert!(refused(|v| v["latex"] = json!({"tex_bin": "bin"})).contains("tex_bin"));
-    assert!(refused(|v| v["latex"] = json!({"tex_bin": "/usr/bin", "max_runs": 9})).contains("max_runs"));
+    assert!(refused(|v| v["latex"] = json!({"tex_bin": TEX_BIN, "max_runs": 9})).contains("max_runs"));
     assert!(refused(|v| v["run"] = json!("")).contains("run"));
 }
 

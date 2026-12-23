@@ -1252,3 +1252,29 @@ sync-name-more =
         [one] (and { $shown } more file)
        *[other] (and { $shown } more files)
     }
+
+# Turn selection into note (EDIT-450), Change type to (EDIT-460)
+menu-turn-into-note = Turn selection into note
+menu-change-type = Change type to
+palette-turn-into-note = Turn the selection into a note
+palette-change-type = Change the type of the note
+split-name = Name of the new note
+split-folder = Make it in
+split-no-name = The new note needs a name; nothing was changed
+split-exists = “{ $name }” is there already; nothing was changed
+split-footnote = The selection holds a definition of a footnote or link that the rest of the note uses; nothing was changed
+split-kept = The note “{ $name }” was made; the text stays here as well, because this note changed meanwhile or could not be written
+change-off-not-editing = The note is not open for editing
+change-off-read-only = The note is read-only
+change-type-pick = Change the type to
+change-type-note = Note
+change-type-person = Person
+change-type-meeting = Meeting
+change-type-journal = Journal
+change-type-board = Task list / board
+change-type-off-damaged = The properties of this note cannot be read safely, so they are left as they are
+change-type-off-imported = This note was imported; its type stays
+change-type-off-synced = This note belongs to a synced address book
+change-type-move = Move the note to an address book?
+change-type-move-to = Move to { $name } ({ $folder })
+change-type-stay = Leave it here

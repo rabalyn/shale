@@ -520,3 +520,41 @@ fn sync_202_a_name_the_disk_refuses_is_explained_with_gits_own_text() {
     let failure = env.try_sync(&b).expect_err("the disk refuses the name");
     assert_eq!(super::names::refused(&failure), vec![(long, true)], "{failure}");
 }
+
+// spec: SYNC-204
+#[test]
+fn sync_204_a_name_of_gits_own_folder_from_another_device_is_refused_before_it_is_looked_at() {
+    for own in [false, true] {
+        let env = Env::new(if own { "gitname-merge" } else { "gitname-ff" });
+        let remote = env.bare();
+        let a = env.vault("a", &remote);
+        write(&a, "kept.md", "old\n");
+        env.sync(&a);
+        let b = env.vault("b", &remote);
+        env.sync(&b);
+        if own {
+            write(&b, "mine.md", "mine\n");
+        }
+        // git's own commands do not make such a tree: its bytes are written as they are, entries in git's order
+        let blob = env.git(&a, &["rev-parse", "HEAD:kept.md"]);
+        let id: Vec<u8> = (0..blob.len()).step_by(2).map(|i| u8::from_str_radix(&blob[i..i + 2], 16).unwrap()).collect();
+        let mut tree = Vec::new();
+        for name in [".git", "kept.md"] {
+            tree.extend(format!("100644 {name}\0").into_bytes());
+            tree.extend(&id);
+        }
+        std::fs::write(a.join(".git").join("made-tree"), tree).unwrap();
+        let file = a.join(".git").join("made-tree");
+        let tree = env.git(&a, &["hash-object", "-t", "tree", "--literally", "-w", file.to_str().unwrap()]);
+        let commit = env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@example.com", "commit-tree", &tree, "-p", "HEAD", "-m", "x"]);
+        env.git(&a, &["push", "-q", "origin", &format!("{commit}:refs/heads/main")]);
+
+        let why = env.try_sync(&b).expect_err("the name is refused");
+        assert!(why.contains("error: invalid path '.git'"), "{why}");
+        let mut there: Vec<String> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        let expected: &[&str] = if own { &[".git", ".gitattributes", ".gitignore", "kept.md", "mine.md"] } else { &[".git", ".gitattributes", ".gitignore", "kept.md"] };
+        assert!(there.iter().all(|n| expected.contains(&n.as_str())), "nothing was made in the vault: {there:?}");
+        assert_eq!(read(&b, "kept.md"), "old\n");
+    }
+}
