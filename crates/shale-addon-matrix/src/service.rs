@@ -9,7 +9,7 @@ use crate::accounts::{self, Layout};
 use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, Tag, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
-use crate::server::{request_async, Outbox};
+use crate::server::{request_async, request_now, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
 use crate::wire;
 use crate::{AccountInfo, Command, Config, Event, MatrixHandle, Services};
@@ -250,11 +250,18 @@ impl Service {
 
     /// [`Service::start`] with the resolver of the direct route given: the program that runs the helper in process (Windows and macOS, EXT-178) gives its own checked one.
     pub fn start_with(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
+        Service::start_configured(out, dir, route, resolver, Config::new)
+    }
+
+    /// [`Service::start_with`] with the Matrix thread's configuration made by `config` (a test's takes `http` to this computer).
+    pub(crate) fn start_configured(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>, config: fn(PathBuf, Services) -> Config) -> Result<Arc<Service>, String> {
         let ids: Arc<Mutex<Ids>> = Arc::default();
         let (sink_out, sink_ids) = (out.clone(), ids.clone());
+        // a request, not a notification: the host answers whether its keyring took the session (EXT-171)
         let sessions = Arc::new(Handover::new(Box::new(move |local, device, session| {
             let account = lock(&sink_ids).host(local);
-            sink_out.notify(
+            let answer = request_now(
+                &sink_out,
                 ACCOUNT_SESSION,
                 AccountSession {
                     account,
@@ -262,12 +269,13 @@ impl Service {
                     session: SessionSecret { access_token: ChatSecret::new(&session.tokens.access_token), refresh_token: session.tokens.refresh_token.as_deref().map(ChatSecret::new), store_key: ChatSecret::new(&session.store_key) },
                 },
             );
+            Box::pin(async move { answer.await.map(|_| ()).map_err(|e| e.message) })
         })));
         let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
         let flow_browser = Arc::new(FlowBrowser::default());
         let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()) };
         let (wake, woken) = channel::<()>();
-        let handle = MatrixHandle::spawn(Config::new(dir.clone(), services), move || {
+        let handle = MatrixHandle::spawn(config(dir.clone(), services), move || {
             let _ = wake.send(());
         })?;
         let service = Arc::new(Service {

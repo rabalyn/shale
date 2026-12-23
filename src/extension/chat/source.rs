@@ -10,7 +10,7 @@
 
 use super::inbox::{ChatInbox, Inbound};
 use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, is_message, is_outcome, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
-use super::session;
+use super::session::{self, HostSession, Unread};
 use super::timeline::HostTimeline;
 use crate::chat::trust::{Recover, TrustCmd, TrustUpdate};
 use crate::chat::undelivered::Fate;
@@ -27,6 +27,7 @@ use shale_source_protocol::{
     CHAT_TRUST, MAX_ARCHIVE_EVENTS, MAX_CATCH_UP_LIMIT, MAX_CHAT_BLOB_BYTES,
 };
 use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -52,6 +53,19 @@ pub trait ChatLink: Send + Sync {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type SessionRead = Result<Option<HostSession>, Unread>;
+
+/// The pause before the next try of a keyring that did not answer (the tests' pauses are a thousandth).
+fn keyring_pause(tried: usize) -> Duration {
+    const PAUSES: [u64; 5] = [2, 5, 15, 30, 60];
+    let seconds = PAUSES[tried.min(PAUSES.len() - 1)];
+    if cfg!(test) {
+        Duration::from_millis(seconds)
+    } else {
+        Duration::from_secs(seconds)
+    }
 }
 
 /// What a worker thread hands back.
@@ -159,6 +173,8 @@ pub struct ProtocolChatSource {
     stored_busy: bool,
     /// The questions that wait for it, in order.
     stored_queue: VecDeque<(Vec<String>, Vec<String>)>,
+    /// The next tries of a keyring that did not answer (CHAT-231): `Some` once it did.
+    keyring: Option<Receiver<Option<SessionRead>>>,
 }
 
 /// The most commands that wait for an add-on that is not running yet.
@@ -196,6 +212,7 @@ impl ProtocolChatSource {
             connection_live: false,
             stored_busy: false,
             stored_queue: VecDeque::new(),
+            keyring: None,
         }
     }
 
@@ -279,10 +296,12 @@ impl ProtocolChatSource {
     fn open_account(&mut self) {
         let support = self.link.support();
         let session = if support.session_secret {
-            match session::read(&self.addon, self.account()) {
+            // a keyring that does not answer: the account is not opened yet, never opened as one that is signed out (CHAT-231)
+            let Some(read) = self.read_session() else { return };
+            match read {
                 Ok(s) => s.map(|h| h.to_wire()),
                 Err(why) => {
-                    self.out.push(ChatUpdate::Error(why));
+                    self.out.push(ChatUpdate::Error(why.to_string()));
                     None
                 }
             }
@@ -346,6 +365,42 @@ impl ProtocolChatSource {
         self.opened = false;
         self.opening = false;
         self.show_sync(SyncState::Error("The chat add-on is not running.".to_string()));
+    }
+
+    /// The session of the account as the keyring has it; none while the keyring does not answer. Then it is said once, and a thread tries again, with
+    /// growing pauses, until it answers or the source is gone.
+    fn read_session(&mut self) -> Option<SessionRead> {
+        if let Some(waiting) = &self.keyring {
+            let read = waiting.try_iter().flatten().next()?;
+            self.keyring = None;
+            return Some(read);
+        }
+        let read = session::read(&self.addon, self.account());
+        if !matches!(read, Err(Unread::Silent)) {
+            return Some(read);
+        }
+        let why = crate::i18n::tr("chat-keyring-silent");
+        self.out.push(ChatUpdate::Error(why.clone()));
+        self.show_sync(SyncState::Error(why));
+        let (found, waiting) = channel();
+        let (addon, account, wake) = (self.addon.clone(), self.account().to_string(), self.wake.clone());
+        let started = std::thread::Builder::new().name("chat-keyring-read".into()).spawn(move || {
+            for tried in 0.. {
+                std::thread::sleep(keyring_pause(tried));
+                let read = session::read(&addon, &account);
+                let answered = !matches!(read, Err(Unread::Silent));
+                // (nothing is sent for a silent keyring but the sign of life that says whether anyone still waits)
+                if found.send(answered.then_some(read)).is_err() || answered {
+                    break;
+                }
+            }
+            wake();
+        });
+        match started {
+            Ok(_) => self.keyring = Some(waiting),
+            Err(e) => tracing::warn!("the system keyring is not asked again: {e}"),
+        }
+        None
     }
 
     /// Watches the add-on: opens the account when it runs, and tells when it stopped, also when it came back before a frame saw it stopped.

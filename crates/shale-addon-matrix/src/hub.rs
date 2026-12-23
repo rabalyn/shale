@@ -10,7 +10,7 @@ use crate::browser::Browser;
 use crate::files as fsutil;
 use crate::model::{ChatUpdate, SendPolicy};
 use crate::net::Network;
-use crate::sessions::{Session, Sessions};
+use crate::sessions::{keep_renewals, Session, Sessions, RETRY_PAUSES};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::ErrorKind;
@@ -211,27 +211,22 @@ impl Hub {
     /// that is not kept is a sign-in lost, EXT-171), and the end of the session by the server is told to the window. `store_key` is the
     /// passphrase of the account's store, which goes back with the tokens.
     pub(super) fn adopt(&self, id: &str, client: Client, store_key: String) {
-        let mut changes = client.subscribe_to_session_changes();
+        let changes = client.subscribe_to_session_changes();
         let (out, watched, account, sessions) = (self.out.clone(), client.clone(), id.to_string(), self.services.sessions.clone());
         let watcher = tokio::spawn(async move {
-            use matrix_sdk::SessionChange;
-            use tokio::sync::broadcast::error::RecvError;
-            loop {
-                match changes.recv().await {
-                    Ok(SessionChange::TokensRefreshed) => {
-                        if let Some(tokens) = watched.session_tokens() {
-                            if let Err(message) = sessions.save(&account, None, &Session { tokens, store_key: store_key.clone() }) {
-                                out.failed(AccountCommand::KeepSignIn, format!("The renewed sign-in could not be saved: {message}"));
-                            }
-                        }
-                    }
-                    Ok(SessionChange::UnknownToken(_)) => {
-                        out.send(Event::SessionEnded { account: account.clone(), message: "The server ended this sign-in (it was signed out from another place, or the server forgot it). Sign in again.".to_string() })
-                    }
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => break,
-                }
-            }
+            let (saved, failed, gone) = (account.clone(), account.clone(), account);
+            let (told, ending) = (out.clone(), out);
+            keep_renewals(
+                changes,
+                move || watched.session_tokens().map(|tokens| sessions.save(&saved, None, &Session { tokens, store_key: store_key.clone() })),
+                &RETRY_PAUSES,
+                move |why| {
+                    let message = format!("The renewed sign-in could not be saved yet, so a restart of Shale may ask for a new sign-in. Shale tries again. {why}");
+                    told.send(Event::Chat { account: failed.clone(), update: Box::new(ChatUpdate::Error(message)) });
+                },
+                move || ending.send(Event::SessionEnded { account: gone.clone(), message: "The server ended this sign-in (it was signed out from another place, or the server forgot it). Sign in again.".to_string() }),
+            )
+            .await;
         });
         self.live().insert(id.to_string(), Live { client, watcher });
     }

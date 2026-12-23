@@ -95,6 +95,10 @@ pub enum AccountEvent {
         account: AccountRow,
         message: String,
     },
+    /// a part of `Restore`: the system keyring did not answer, so it is not known whether the account is signed in. It stays (CHAT-231)
+    KeyringSilent {
+        account: AccountRow,
+    },
     /// the accounts on this computer (the end of `Restore`)
     Accounts(Vec<AccountRow>),
     SignedOut(AccountRow),
