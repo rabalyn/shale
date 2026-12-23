@@ -865,6 +865,77 @@ fn ext_441_text_typed_while_the_download_runs_is_kept_next_to_the_embed() {
     assert_eq!(w.text(), format!("{BEFORE}{}\n\ntyped meanwhile", embed_of(&w.vault, &w.saved()[0])));
 }
 
+/// The open note, cut at its cursor.
+fn around_the_cursor(w: &W) -> (String, String) {
+    let text = &w.app.notes[Path::new("A.md")].text;
+    let id = w.app.tabbar.tabs[w.app.tabbar.active].editor.id;
+    let at = egui::text_edit::TextEditState::load(w.hl.ctx(), id).and_then(|s| s.cursor.char_range()).expect("a cursor").primary.index.0;
+    (text.chars().take(at).collect(), text.chars().skip(at).collect())
+}
+
+/// The embed and the dates of the first save come in one frame: what is typed next goes where the person was.
+fn the_cursor_stays_in_its_words(tag: &'static str, letter: &'static str, vim: bool) {
+    let mut w = W::new(tag, letter).consent();
+    let _clock = crate::ui_test_support::HeldClock::new();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    w.hl.frame(&mut w.app, vec![Event::Text(" one two".into())]);
+    w.hl.frames(&mut w.app, 2);
+    if vim {
+        w.app.cfg.vim_mode = true;
+        w.hl.frames(&mut w.app, 2);
+        w.hl.frame(&mut w.app, vec![Event::Text("i".into())]);
+        w.hl.frames(&mut w.app, 2);
+        assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].editor.vim.mode, crate::vim::Mode::Insert);
+    }
+    let (_, behind) = around_the_cursor(&w);
+    assert!(!w.app.notes[Path::new("A.md")].text.starts_with("---"), "no save has put the dates above the text yet");
+    drop(gate);
+    w.finished();
+    assert!(w.app.notes[Path::new("A.md")].text.starts_with("---"), "the save of the embed put the dates above the text");
+    let (before, after) = around_the_cursor(&w);
+    assert_eq!(after, behind, "what is behind the cursor is what it was");
+    assert!(before.contains("![[z_media/"), "the cursor is behind the embed: {before:?}");
+    w.hl.frame(&mut w.app, vec![Event::Text("X".into())]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(around_the_cursor(&w), (format!("{before}X"), after), "what is typed next goes there");
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_what_is_typed_after_the_picture_arrived_goes_where_the_cursor_was_and_not_into_the_dates() {
+    the_cursor_stays_in_its_words("dl-cursor", "dva", false);
+}
+
+// spec: EXT-441, VAULT-045
+#[test]
+fn ext_441_two_changes_of_the_note_between_two_frames_leave_the_cursor_in_its_words() {
+    let mut w = W::new("dl-cursor-two", "dvc");
+    let _clock = crate::ui_test_support::HeldClock::new();
+    w.hl.frame(&mut w.app, vec![Event::Text("first second end".into())]);
+    w.hl.frames(&mut w.app, 2);
+    w.press(Key::ArrowLeft, Modifiers::NONE);
+    let (_, behind) = around_the_cursor(&w);
+    let rel = Path::new("A.md");
+    for (from, to) in [("first", "the longer first"), ("second", "2")] {
+        let seen = w.app.notes[rel].text.to_string();
+        assert!(w.app.edit_note_text(rel, &seen, |t| Some(t.replace(from, to))));
+    }
+    w.hl.frames(&mut w.app, 2);
+    let (before, after) = around_the_cursor(&w);
+    assert!(before.starts_with("---") && before.ends_with("the longer first 2 en"), "{before:?}");
+    assert_eq!(after, behind);
+}
+
+// spec: EXT-441
+#[test]
+fn ext_441_with_vim_keys_too_the_cursor_stays_in_its_words_when_the_picture_arrives() {
+    the_cursor_stays_in_its_words("dl-cursor-vim", "dvb", true);
+}
+
 // spec: EXT-441, DATA-003
 #[test]
 fn ext_441_a_note_changed_on_disk_by_another_program_keeps_that_text_and_the_picture_stays() {

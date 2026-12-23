@@ -401,7 +401,7 @@ impl ShaleApp {
             }
             let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return Ok(()) };
             self.undo.of(rel).checkpoint(&doc.text);
-            doc.text = new.into();
+            let old = std::mem::replace(&mut doc.text, new.into());
             doc.dirty = true;
             doc.last_edit = crate::scheduler::now();
             let text = doc.text.clone();
@@ -409,6 +409,7 @@ impl ShaleApp {
                 v.set_note_text(rel, &text);
             }
             self.undo.of(rel).checkpoint(&text);
+            self.editors_follow(rel, &old, &text);
             self.save_note(tree, rel);
             Ok(())
         } else if let Some(v) = self.vault.as_mut() {
@@ -430,6 +431,17 @@ impl ShaleApp {
             }
         } else {
             Ok(())
+        }
+    }
+
+    /// The cursor of every editor that shows the note `rel` stays at its place in the text when the app changes it from `old` to `new`.
+    fn editors_follow(&mut self, rel: &Path, old: &str, new: &str) {
+        let Some(ctx) = self.ctx.clone() else { return };
+        for tab in self.all_tabs_mut().filter(|t| matches!(&t.view, View::Note(p) if p == rel)) {
+            tab.editor.follow_change(&ctx, old, new);
+        }
+        if let Some(peek) = self.boards.peek.as_mut().filter(|p| p.rel == rel) {
+            peek.editor.follow_change(&ctx, old, new);
         }
     }
 
