@@ -174,6 +174,20 @@ fn ext_147_media_are_named_numbered_and_placed_by_the_host() {
     assert_eq!(text, format!("![[{dir}/ns-a.png]] ![[{dir}/ns-a 2.png]] [[{dir}/b.pdf|The b]] [[{dir}/b.pdf|T]]"));
 }
 
+// spec: EXT-484
+#[cfg(unix)]
+#[test]
+fn ext_484_a_media_file_the_helper_marked_executable_arrives_in_the_vault_as_a_plain_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let kit = Kit::new("media-mode");
+    kit.script.executable.store(true, std::sync::atomic::Ordering::SeqCst);
+    kit.script.writes("media/0", b"#!/bin/sh\n");
+    kit.script.proposes(vec![note("P.md", "{{file:ns:run.pdf}}"), file("ns:run.pdf", "media/0", b"#!/bin/sh\n")]);
+    import(&kit, "Office").unwrap();
+    let to = kit.vault.join(today_media_dir(&kit.vault)).join("ns-run.pdf");
+    assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o111, 0);
+}
+
 // spec: EXT-147, IMP-099, IMP-101, IMP-103
 #[test]
 fn ext_147_a_media_file_the_vault_holds_already_is_linked_and_not_written_again() {

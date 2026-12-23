@@ -235,7 +235,7 @@ fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), Stri
     let media_stage = stage.join("media");
     std::fs::create_dir_all(&media_stage).map_err(|e| format!("{} could not be made ({e})", media_stage.display()))?;
     for (i, m) in plan.media.iter().enumerate() {
-        crate::fsutil::copy_new(&m.from, &media_stage.join(i.to_string())).map_err(|e| format!("{} could not be copied ({e})", m.from.display()))?;
+        crate::fsutil::copy_new_plain(&m.from, &media_stage.join(i.to_string())).map_err(|e| format!("{} could not be copied ({e})", m.from.display()))?;
     }
     // in place: the folder of the notes first, then each media file; a failure removes what was put in place
     let dest = vault_root.join(&plan.folder);

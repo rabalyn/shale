@@ -33,6 +33,8 @@ pub(crate) struct Script {
     pub entries: Mutex<Vec<Proposal>>,
     /// files it writes into the output folder before it answers: the path below it, and the bytes
     pub blobs: Mutex<Vec<(String, Vec<u8>)>>,
+    /// the written files are marked executable (Unix)
+    pub executable: std::sync::atomic::AtomicBool,
     pub summary: Mutex<ImporterSummary>,
     /// the run is answered with this error
     pub fail: Mutex<Option<String>>,
@@ -116,7 +118,11 @@ pub(crate) fn serve(reader: PipeReader, mut writer: PipeWriter, script: Arc<Scri
                     for (path, bytes) in script.blobs.lock().unwrap().iter() {
                         let to = Path::new(&run.output).join(path);
                         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-                        std::fs::write(to, bytes).unwrap();
+                        std::fs::write(&to, bytes).unwrap();
+                        #[cfg(unix)]
+                        if script.executable.load(std::sync::atomic::Ordering::SeqCst) {
+                            std::fs::set_permissions(&to, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755)).unwrap();
+                        }
                     }
                     Message::ok(r.id, page(&script, 0))
                 }
