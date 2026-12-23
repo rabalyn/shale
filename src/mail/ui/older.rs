@@ -2,13 +2,16 @@
 //! fetches the newest [`crate::mail::ui::LISTING_LIMIT`] headers that are not in the index yet, and scrolling to the end
 //! of the list asks for the next ones. A page is chosen by UID from a fresh search, never by a position; what the person
 //! sees stays where it is when the rows of a page take their places.
+//!
+//! The hits of a mail search are listed a page at a time too (MAIL-260): a further page asks the same question again for
+//! more rows, so a page never skips or repeats a mail when others came or went in between.
 
 use crate::config::Config;
 use crate::link_pages::{rest_line, Rest};
 use crate::mail::db::MessageSummary;
 use crate::mail::imap_sync::{self, Listed, NO_PASSWORD};
 use crate::mail::keys::MenuTarget;
-use crate::mail::ui::{flatten, key_account, Event, ListingState, MailState, Retry};
+use crate::mail::ui::{flatten, key_account, Event, ListingState, MailState, Retry, SEARCH_LIMIT};
 use eframe::egui::{Rect, Ui};
 
 /// What a listed folder has beyond the headers that are here.
@@ -31,6 +34,42 @@ impl Older {
         } else {
             Rest::More
         }
+    }
+}
+
+/// How far down the hits of a search the person went.
+pub struct SearchPages {
+    /// hits one page has: [`SEARCH_LIMIT`]; a test sets fewer
+    pub page: usize,
+    /// hits the question asks for
+    pub shown: usize,
+    /// there are hits beyond those
+    pub more: bool,
+    /// a further page is on its way
+    asked: bool,
+    failed: bool,
+    /// the query and folder the pages are of
+    of: (String, Option<i64>),
+}
+
+impl Default for SearchPages {
+    fn default() -> Self {
+        SearchPages { page: SEARCH_LIMIT, shown: 0, more: false, asked: false, failed: false, of: Default::default() }
+    }
+}
+
+impl SearchPages {
+    /// The question is about to be asked: another one starts at its first page. Returns how many hits to ask for.
+    pub(crate) fn follow(&mut self, query: &str, folder: Option<i64>) -> usize {
+        if self.shown == 0 || self.of.0 != query || self.of.1 != folder {
+            *self = SearchPages { page: self.page, shown: self.page, of: (query.to_string(), folder), ..SearchPages::default() };
+        }
+        self.shown
+    }
+
+    /// The search is over: the next one starts at its first page.
+    pub(crate) fn reset(&mut self) {
+        *self = SearchPages { page: self.page, ..SearchPages::default() };
     }
 }
 
@@ -104,10 +143,82 @@ impl MailState {
         self.dirty = true;
     }
 
+    /// What the line after the last row of the list says; `Unknown`: there is no line.
+    pub(crate) fn tail_rest(&self) -> Rest {
+        if self.results.is_none() {
+            return self.folder.map_or(Rest::Unknown, |id| self.older_rest(id));
+        }
+        match &self.hits {
+            h if h.asked && self.searching => Rest::Loading,
+            h if h.failed => Rest::Failed,
+            h if h.more => Rest::More,
+            _ => Rest::Unknown,
+        }
+    }
+
+    /// Fetch what comes after the last row: the next hits of a search, else older headers of the folder.
+    pub(crate) fn load_tail(&mut self, cfg: &Config) {
+        if self.results.is_some() {
+            self.load_more_hits();
+        } else if let Some(id) = self.folder {
+            self.load_older(cfg, id);
+        }
+    }
+
+    fn load_more_hits(&mut self) {
+        if !self.tail_rest().can_ask() {
+            return;
+        }
+        self.hits.shown += self.hits.page;
+        (self.hits.asked, self.hits.failed) = (true, false);
+        self.run_search();
+    }
+
+    /// The hits of a search came. A further page leaves the cursor on its mail; an open menu always stays with its
+    /// mail or closes.
+    pub(crate) fn search_arrived(&mut self, result: Result<Vec<MessageSummary>, String>) {
+        self.searching = false;
+        let asked = std::mem::take(&mut self.hits.asked);
+        let mut found = match result {
+            Ok(v) => v,
+            Err(_) if asked => {
+                self.hits.failed = true;
+                self.hits.shown = self.hits.shown.saturating_sub(self.hits.page);
+                return;
+            }
+            Err(e) => {
+                self.results = Some(vec![]);
+                self.search_error = Some(e);
+                return;
+            }
+        };
+        self.hits.more = found.len() > self.hits.shown;
+        found.truncate(self.hits.shown);
+        let id_at = |i: usize| self.row(i).map(|m| m.id);
+        let cursor = self.cursor.filter(|_| asked).and_then(id_at);
+        let menu = self.kbd.menu.as_ref().and_then(|m| match m.target {
+            MenuTarget::Message(i) => Some(id_at(i)),
+            _ => None,
+        });
+        let place = |id: i64| found.iter().position(|m| m.id == id);
+        self.cursor = if std::mem::take(&mut self.to_results) && !found.is_empty() { Some(0) } else { cursor.and_then(place) };
+        if let Some(held) = menu {
+            match held.and_then(place) {
+                Some(now) => {
+                    if let Some(m) = self.kbd.menu.as_mut() {
+                        m.target = MenuTarget::Message(now);
+                    }
+                }
+                None => self.kbd.menu = None,
+            }
+        }
+        self.results = Some(found);
+        self.search_error = None;
+    }
+
     /// The line after the last row: there are older mails; it asks for them when it comes into sight.
     pub(crate) fn older_line(&mut self, ui: &mut Ui, cfg: &Config, rows: usize, rects: &mut Vec<(String, Rect)>) {
-        let Some(id) = self.folder else { return };
-        let rest = self.older_rest(id);
+        let rest = self.tail_rest();
         let mut gesture = std::mem::take(&mut self.older_gesture);
         let (at, ask) = ui
             .horizontal(|ui| {
@@ -120,7 +231,7 @@ impl MailState {
             rects.push(("mail:older".into(), at));
         }
         if ask {
-            self.load_older(cfg, id);
+            self.load_tail(cfg);
         }
     }
 

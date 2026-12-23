@@ -527,6 +527,8 @@ pub struct MailView {
     /// what the listed folders have beyond the headers that are here (MAIL-258)
     pub older: HashMap<i64, older::Older>,
     older_gesture: crate::link_pages::Gesture,
+    /// how far down the hits of a search the person went (MAIL-260)
+    pub hits: older::SearchPages,
     /// headers one listing fetches: [`LISTING_LIMIT`]; a test sets fewer
     pub(crate) listing_limit: usize,
     /// a key went to the last row: the next page is wanted
@@ -764,6 +766,7 @@ impl MailView {
             listings: HashMap::new(),
             older: HashMap::new(),
             older_gesture: Default::default(),
+            hits: Default::default(),
             listing_limit: LISTING_LIMIT,
             older_wanted: false,
             list_offset: 0.0,
@@ -1116,20 +1119,7 @@ impl MailView {
                 }
             }
             Event::Store(Err(e)) => self.store = StoreState::Failed(e),
-            Event::Search { gen, result } if gen == self.search_gen => {
-                self.searching = false;
-                match result {
-                    Ok(v) => {
-                        self.cursor = if std::mem::take(&mut self.to_results) && !v.is_empty() { Some(0) } else { None };
-                        self.results = Some(v);
-                        self.search_error = None;
-                    }
-                    Err(e) => {
-                        self.results = Some(vec![]);
-                        self.search_error = Some(e);
-                    }
-                }
-            }
+            Event::Search { gen, result } if gen == self.search_gen => self.search_arrived(result),
             Event::Search { .. } => {}
             Event::Message { id, result } => {
                 let mut check = None;
@@ -1948,10 +1938,12 @@ impl MailView {
         let gen = self.search_gen;
         self.searching = true;
         let folder = if self.search_all { None } else { self.folder };
+        // (one more than is listed says whether there are more)
+        let wanted = self.hits.follow(&q, folder) + 1;
         self.spawn(
             move || {
                 let r = store.reader().map_err(|e| e.0)?;
-                r.search(&q, folder, SEARCH_LIMIT, 0).map_err(|e| e.0)
+                r.search(&q, folder, wanted, 0).map_err(|e| e.0)
             },
             move |r| Event::Search { gen, result: flatten(r) },
         );
@@ -1966,6 +1958,7 @@ impl MailView {
         }
         self.query.clear();
         self.search_error = None;
+        self.hits.reset();
     }
 
     // ------------------------------------------------------------ sync and test

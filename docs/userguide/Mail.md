@@ -61,7 +61,8 @@ it. See [[Notifications]].
 
 # Reading and keys
 
-Search with `/` (words, `"phrases"` and fields such as `from:` and `subject:`: [[Search syntax]]). One of the three
+Search with `/` (words, `"phrases"` and fields such as `from:` and `subject:`: [[Search syntax]]). The list shows the newest 2000 hits; scroll to its end (or click the line there)
+for the next 2000, up to every match. One of the three
 panes has the keyboard and is framed; **h** / **l** move it out of / into the pane. j / k, `u` read or unread, `s`
 or `f` flag, `d` delete, Shift+D delete the local copy of a mail deleted on the server, `m` move, `i` import to the vault ([[Import]]). All mail keys are in
 [[Keyboard shortcuts]] and can be changed in Settings → Keybindings.

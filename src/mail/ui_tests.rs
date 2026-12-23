@@ -953,6 +953,47 @@ fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
     assert_eq!(w.subjects()[1], "Moved late");
 }
 
+// spec: MAIL-260, MAIL-259
+#[test]
+fn mail_260_the_end_of_the_hits_of_a_search_brings_the_next_ones_until_there_are_none() {
+    let mut w = W::new("morehits", true);
+    w.sync_and_wait();
+    let search = |w: &mut W| {
+        // (every address of the seed ends in x.de)
+        w.app.mail.query = "x".into();
+        w.app.mail.search_now();
+        w.until("the hits", |a| !a.mail.searching && a.mail.results.is_some());
+        w.app.mail.results.as_ref().unwrap().iter().map(|m| m.id).collect::<Vec<_>>()
+    };
+    let all = search(&mut w);
+    assert!(all.len() >= 3, "{all:?}");
+    w.app.mail.clear_search();
+    w.app.mail.hits.page = 1;
+    assert_eq!(search(&mut w), all[..1]);
+    w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+    w.app.mail.cursor = Some(0);
+    w.click("mail:older");
+    w.until("the second page", |a| !a.mail.searching && a.mail.list_len() == 2);
+    assert_eq!(w.app.mail.cursor, Some(0), "the cursor stays on its mail");
+    w.app.mail.cursor = Some(1);
+    w.app.mail.open_menu_by_key();
+    let cfg = w.app.cfg.clone();
+    w.app.mail.load_tail(&cfg);
+    w.until("the third page", |a| !a.mail.searching && a.mail.list_len() == 3);
+    let target = w.app.mail.kbd.menu.as_ref().map(|m| m.target);
+    assert_eq!(target, Some(crate::mail::keys::MenuTarget::Message(1)), "the menu stays with its mail");
+    w.app.mail.kbd.menu = None;
+    for n in 4..=all.len() {
+        // a key on the last row asks too
+        w.app.mail.cursor = Some(n - 2);
+        w.app.mail.move_cursor(1);
+        w.until("the next page", move |a| !a.mail.searching && a.mail.list_len() == n);
+    }
+    assert_eq!(w.app.mail.results.as_ref().unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), all, "the rows shown stay, every hit is reached");
+    w.frame(vec![]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
+}
+
 // spec: MAIL-055
 #[test]
 fn a_message_over_the_size_limit_has_a_load_button() {

@@ -772,7 +772,7 @@ impl MailView {
             return;
         }
         let title = match (&self.results, self.folder.and_then(|f| self.folder_row(f))) {
-            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if r.len() >= SEARCH_LIMIT { " (the newest are shown)" } else { "" }),
+            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if self.hits.more { " (the newest; more below)" } else { "" }),
             (None, Some(f)) => format!("{}  ·  {} message{}", folder_label(f), self.total, if self.total == 1 { "" } else { "s" }),
             (None, None) => "Choose a folder".to_string(),
         };
@@ -823,12 +823,12 @@ impl MailView {
             }
         }
         ui.add_space(2.0);
-        // the last line of a folder that has more on the server (MAIL-258); a key on the last row asks too
-        let older = self.folder.filter(|id| self.older_rest(*id) != Rest::Unknown);
-        if let (true, Some(id)) = (std::mem::take(&mut self.older_wanted), older) {
-            self.load_older(cfg, id);
+        // the last line of a list that has more (MAIL-258, MAIL-260); a key on the last row asks too
+        let older = self.tail_rest() != Rest::Unknown;
+        if std::mem::take(&mut self.older_wanted) {
+            self.load_tail(cfg);
         }
-        if self.list_len() == 0 && older.is_none() {
+        if self.list_len() == 0 && !older {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let t = if self.results.is_some() {
@@ -862,7 +862,7 @@ impl MailView {
         let mut menu_at: Option<(usize, Pos2)> = None;
         let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
-        let out = area.show_rows(ui, ROW_H, n + usize::from(older.is_some()), |ui, range| {
+        let out = area.show_rows(ui, ROW_H, n + usize::from(older), |ui, range| {
             let range = range.start.min(n)..range.end.min(n);
             let last = range.end == n;
             self.ensure_rows(range.clone());
@@ -881,7 +881,7 @@ impl MailView {
                     menu_at = Some((i, ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.rect.center())));
                 }
             }
-            if last && older.is_some() {
+            if last && older {
                 self.older_line(ui, cfg, n, rects);
             }
             range
