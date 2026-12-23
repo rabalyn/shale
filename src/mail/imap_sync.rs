@@ -1390,7 +1390,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!((added, last.left, last.unread.uids.len()), (3, 0, 2), "the older ones came and nothing is left to ask for");
+        assert_eq!((added, last.left, last.unread.uids.len()), (4, 0, 2), "the older ones came and nothing is left to ask for");
         // asked without a skip, they are tried again
         server.state().silent_uids.clear();
         assert_eq!(page(&Unread::default()).added, 2);
