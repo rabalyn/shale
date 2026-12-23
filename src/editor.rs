@@ -976,6 +976,8 @@ pub struct NoteEditor {
     menu_request: Option<crate::editor::menu::popup::Pick>,
     /// the selection a right press found: the text box moves its cursor to the press and drops it (EDIT-321)
     menu_before: Option<CCursorRange>,
+    /// The landing of a jump that opened a place from elsewhere (EDIT-333).
+    pub landing: crate::landing::Landing,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
     /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
@@ -1152,6 +1154,7 @@ impl NoteEditor {
             label_fix: None,
             menu_request: None,
             menu_before: None,
+            landing: Default::default(),
             pending_cursor: None,
             paste_markdown: false,
             pending_mark_end: None,
@@ -2505,7 +2508,7 @@ impl NoteEditor {
         // line numbers (EDIT-018): a gutter wide enough for the last number, left of the text
         let number_font = egui::FontId::monospace((base_size * 0.8).round());
         let numbers_w = if self.line_numbers {
-            let digits = self.line_count(text).to_string().len().max(2);
+            let digits = (self.line_count(text) - self.front_lines(text)).to_string().len().max(2);
             ui.painter().layout_no_wrap("0".repeat(digits), number_font.clone(), theme::palette().faint).size().x + GUTTER_GAP
         } else {
             0.0
@@ -2668,6 +2671,8 @@ impl NoteEditor {
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
         let (front, front_slot) = paint::front_slot(ui, text, rel);
+        // and so does the pulse of the line a jump landed on (EDIT-335)
+        let pulse_slot = self.landing.pulsing().map(|_| ui.painter().add(Shape::Noop));
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2787,7 +2792,8 @@ impl NoteEditor {
         mermaid_ui::paint(ui, &view, &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
-            paint_line_numbers(ui, &view, (resp, cursor_range), (&number_font, quote_room));
+            let front = self.front_lines(text);
+            paint_line_numbers(ui, &view, (resp, cursor_range), (&number_font, quote_room, front));
         }
         // when the cursor moved into or out of an image link, lay out again next frame
         if self.inline_images || self.live_preview {
@@ -2797,7 +2803,11 @@ impl NoteEditor {
                 ui.ctx().request_repaint();
             }
         }
-        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line), base_size);
+        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line, rel), base_size);
+        self.land(ui, &view, rel);
+        if let Some(slot) = pulse_slot {
+            self.pulse_line(ui, &view, (rel, text), resp.rect.x_range(), slot);
+        }
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor
@@ -3743,6 +3753,32 @@ mod tests {
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         h.frame(&mut ed, &mut text, &v, rel, vec![Event::Text("!".into())]);
         assert_eq!(text, "one\ntwo\nthree!");
+    }
+
+    // spec: EDIT-334, EDIT-018
+    #[test]
+    fn edit_334_the_gutter_starts_at_one_after_the_front_matter() {
+        let (v, _d) = vault_for_tests("gutter-front");
+        let rel = Path::new("Start here.md");
+        // where the text starts and which numbers are painted
+        let shown = |mut text: String, id: &str| {
+            let mut ed = NoteEditor::new(egui::Id::unique(id));
+            ed.line_numbers = true;
+            let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+            h.frame(&mut ed, &mut text, &v, rel, vec![]);
+            h.frame(&mut ed, &mut text, &v, rel, vec![]);
+            let numbers: Vec<usize> = h.texts.iter().filter_map(|t| t.parse().ok()).collect();
+            (ed.last_layout().unwrap().1.x, numbers)
+        };
+        let (_, numbers) = shown("---\na: x\n---\n\nbody\nlast".to_string(), "front");
+        assert_eq!(numbers, vec![1, 2, 3], "no number for the front matter, and the first line after it (a blank one) is 1");
+        let (_, numbers) = shown("---\na: x\nbody\nlast".to_string(), "open");
+        assert_eq!(numbers, vec![1, 2, 3, 4], "a front matter that is not closed is text");
+        // the gutter is as wide as the last number that is shown, not as the file's line count
+        let body = vec!["b"; 98].join("\n");
+        let (plain, _) = shown(body.clone(), "plain");
+        let (with, _) = shown(format!("---\na: x\nb: x\nc: x\n---\n{body}"), "wide");
+        assert_eq!(plain, with, "103 lines in the file, 98 numbered: the gutter has room for two digits");
     }
 
     // spec: EDIT-007

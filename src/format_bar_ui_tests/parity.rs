@@ -131,11 +131,22 @@ struct Row {
     picture: Drawing,
 }
 
-/// Where the name of a row stands and its picture: for the room between the two.
+/// Where the parts of a row stand: the name and its picture for the room between the two, what is typed and the key for
+/// their columns.
 #[derive(Clone, Copy, Debug)]
 struct Placed {
     name_left: f32,
+    typed_left: Option<f32>,
+    key_left: Option<f32>,
     picture: Option<Rect>,
+}
+
+/// Where a text was put: the column it starts in, whatever room its first letter leaves on its left.
+fn column(p: &Piece) -> f32 {
+    match &p.shape {
+        Shape::Text(t) => t.pos.x,
+        _ => p.rect.left(),
+    }
 }
 
 fn rows(list: &[Piece]) -> Vec<(Row, Placed)> {
@@ -155,14 +166,18 @@ fn rows(list: &[Piece]) -> Vec<(Row, Placed)> {
             line.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
             let name = line[0];
             let text = |p: &Piece| p.text.clone().expect("a text");
-            let typed = line[1..].iter().find(|p| text(p).1).map_or_else(String::new, |p| text(p).0);
-            let key = line[1..].iter().filter(|p| !text(p).1 && !hints.contains(&text(p).0)).map(|p| text(p).0).collect::<Vec<_>>().join(" ");
+            let typed_at = line[1..].iter().find(|p| text(p).1);
+            let typed_left = typed_at.copied().map(column);
+            let typed = typed_at.map_or_else(String::new, |p| text(p).0);
+            let keys: Vec<&&Piece> = line[1..].iter().filter(|p| !text(p).1 && !hints.contains(&text(p).0)).collect();
+            let key_left = keys.first().map(|p| column(p));
+            let key = keys.iter().map(|p| text(p).0).collect::<Vec<_>>().join(" ");
             let y = name.rect.center().y;
             let parts: Vec<&Piece> = list.iter().filter(|p| p.text.is_none() && p.rect.width() <= ICON + 2.0 && p.rect.height() <= ICON + 2.0 && p.rect.right() <= name.rect.left() && (p.rect.center().y - y).abs() < 9.0).collect();
             let bounds = parts.iter().map(|p| p.rect).reduce(|a, b| a.union(b));
             let picture = outline(&parts);
             let row = Row { name: text(name).0.trim_start_matches("✓ ").to_string(), typed, key, picture };
-            (row, Placed { name_left: name.rect.left(), picture: bounds })
+            (row, Placed { name_left: name.rect.left(), typed_left, key_left, picture: bounds })
         })
         .collect()
 }
@@ -411,6 +426,59 @@ fn edit_332_the_room_between_a_picture_and_the_name_is_the_same_in_every_list_at
             }
             for r in &list {
                 assert!((r.1.name_left - with[0].name_left).abs() <= 1.0, "{name} at {size} %: the names line up, {} at {}", r.0.name, r.1.name_left);
+            }
+        }
+    }
+    crate::link_prefix::unregister(owner);
+}
+
+/// The lists of both menus that have columns, those with a row that opens a list among them.
+fn column_lists(fx: &mut Fx) -> Vec<(&'static str, Vec<(Row, Placed)>)> {
+    let (link, insert) = (tr("menu-link-to"), tr("menu-insert"));
+    let paths: [(&'static str, Vec<String>); 6] = [
+        ("right-click links", vec![link.clone()]),
+        ("right-click insert", vec![insert.clone()]),
+        ("right-click format", vec![tr("menu-format")]),
+        ("right-click headings", vec![insert.clone(), tr("menu-heading")]),
+        ("right-click callouts", vec![insert.clone(), tr("menu-callout")]),
+        ("right-click thesis", vec![insert.clone(), tr("menu-thesis")]),
+    ];
+    let mut lists = vec![];
+    for (name, path) in paths {
+        lists.push((name, rows(&menu(fx, &path))));
+        close(fx);
+    }
+    lists.push(("toolbar links", rows(&toolbar(fx, &link, &[]))));
+    close(fx);
+    lists.push(("toolbar insert", rows(&toolbar(fx, &insert, &[]))));
+    close(fx);
+    lists.push(("toolbar callouts", rows(&toolbar(fx, &insert, &[tr("menu-callout")]))));
+    close(fx);
+    let chosen = fx.app.cfg.toolbar_buttons.replace(vec![]);
+    fx.hl.frames(&mut fx.app, 3);
+    lists.push(("toolbar more", rows(&toolbar(fx, &tr("toolbar-more"), &[]))));
+    close(fx);
+    fx.app.cfg.toolbar_buttons = chosen;
+    fx.hl.frames(&mut fx.app, 3);
+    lists
+}
+
+// spec: EDIT-332
+#[test]
+fn edit_332_what_is_typed_and_the_keys_stand_below_each_other_in_every_list_at_every_button_size() {
+    let owner = "edit-332-columns";
+    register(owner, "tqpd");
+    let mut fx = Fx::new("parity-columns", NOTE);
+    for size in [80, 100, 200] {
+        fx.app.cfg.toolbar_size = size;
+        fx.hl.frames(&mut fx.app, 3);
+        for (name, list) in column_lists(&mut fx) {
+            assert!(list.iter().filter(|r| r.1.typed_left.is_some()).count() >= 2, "{name} at {size} %: rows with what is typed");
+            type Column = fn(&Placed) -> Option<f32>;
+            let columns: [(&str, Column); 2] = [("what is typed", |p| p.typed_left), ("the keys", |p| p.key_left)];
+            for (column, left) in columns {
+                let found: Vec<(&str, f32)> = list.iter().filter_map(|r| left(&r.1).map(|x| (r.0.name.as_str(), x))).collect();
+                assert!(found.iter().all(|f| (f.1 - found[0].1).abs() <= 1.0), "{name} at {size} %: {column} stand below each other: {found:?}");
             }
         }
     }

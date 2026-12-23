@@ -152,6 +152,8 @@ pub struct Embed {
     pub range: std::ops::Range<usize>,
     /// the line, trimmed
     pub text: String,
+    /// the lines of the note's front matter (EDIT-334)
+    pub front: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2159,7 +2161,14 @@ impl Vault {
                 let start = note.text[..link.range.start].rfind('\n').map_or(0, |n| n + 1);
                 let line = note.text[..start].matches('\n').count();
                 let end = note.text[start..].find('\n').map_or(note.text.len(), |n| start + n);
-                out.entry(target.clone()).or_default().push(Embed { rel: f.rel.clone(), line, col: link.range.start - start, range: link.range.clone(), text: note.text[start..end].trim().to_string() });
+                out.entry(target.clone()).or_default().push(Embed {
+                    rel: f.rel.clone(),
+                    line,
+                    col: link.range.start - start,
+                    range: link.range.clone(),
+                    text: note.text[start..end].trim().to_string(),
+                    front: crate::markdown::front_matter_lines(&note.text),
+                });
             }
         }
         out

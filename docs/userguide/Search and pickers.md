@@ -112,7 +112,7 @@ formula is shown raw, and a hit shows at most 120 characters of its line.
 ↓ or Enter in the box browse the results: j / k (or ↓ / ↑) go from hit to hit through all
 groups, Shift+J / Shift+K to the first hit of the next / previous note, and in mail and posts to
 the first hit of the next / previous group. Enter (or a click) opens the hit where it belongs:
-the note at the found text, the mail in the mail view, the post in a Feeds tab. Esc goes back to
+the note at the found text (the found line comes to the middle of the view and pulses for a moment, so that you see it; a key or a click ends the pulse), the mail in the mail view, the post in a Feeds tab. Esc goes back to
 the box. You can also choose a hit without leaving the box: Ctrl+J / Ctrl+K select the next /
 previous hit one by one, as in the pickers (the same keys as the pickers' ↓ / ↑ list keys), the keyboard stays in
 the box so you can go on typing, and Enter opens the chosen hit. In the list itself Shift+J / Shift+K

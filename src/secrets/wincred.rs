@@ -115,12 +115,15 @@ mod tests {
         let _g = Cleanup::new(&app, &[("https://c.example:443", "ann")]);
         assert!(available());
         assert!(lookup(&app, "https://c.example:443", "ann").is_none());
+        assert!(matches!(find(&app, "https://c.example:443", "ann"), Ok(None)), "no entry is an answer");
         assert!(store(&app, "https://c.example:443", "ann", "first"));
         assert_eq!(lookup(&app, "https://c.example:443", "ann").unwrap().expose(), "first");
         assert!(store(&app, "https://c.example:443", "ann", "second"));
         assert_eq!(lookup(&app, "https://c.example:443", "ann").unwrap().expose(), "second");
+        assert!(matches!(find(&app, "https://c.example:443", "ann"), Ok(Some(s)) if s.expose() == "second"));
         clear(&app, "https://c.example:443", "ann");
         assert!(lookup(&app, "https://c.example:443", "ann").is_none());
+        assert!(matches!(find(&app, "https://c.example:443", "ann"), Ok(None)), "no entry is an answer");
     }
 
     // spec: SEC-025
