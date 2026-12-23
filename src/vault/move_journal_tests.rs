@@ -187,3 +187,44 @@ fn vault_075_in_a_note_that_changed_since_a_link_that_leads_to_a_moved_file_is_l
         assert_eq!(s.text("n.md"), want, "{before}");
     }
 }
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_link_that_cannot_be_written_keeps_the_journal_for_the_next_start() {
+    let s = Setup::new("failed", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    // the journal is the first write, the note is the second
+    let armed = fault::arm(Step::Write, 1, Fault::NoSpace);
+    s.rename("sub/Old.md", "sub/New.md").unwrap();
+    drop(armed);
+    assert_eq!(s.text("a.md"), LINKS);
+    assert_eq!(s.journals().len(), 1);
+    // the disk is still full at the next start: told, and the journal stays
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    let done = s.recover();
+    drop(armed);
+    assert!(matches!(done.notices.as_slice(), [Notice::Failed(note, _)] if note == Path::new("a.md")), "{:?}", done.notices);
+    assert_eq!((s.text("a.md"), s.journals().len()), (LINKS.into(), 1));
+    // and the start after that finishes the links
+    assert_eq!(s.recover().rewritten, [PathBuf::from("a.md")]);
+    assert_eq!(s.text("a.md"), "[[New]] and [x](sub/New.md)\n");
+    assert!(s.journals().is_empty());
+}
+
+// spec: VAULT-075, EDIT-190
+#[test]
+fn vault_075_the_next_start_finishes_the_links_of_a_canvas_and_of_drawings() {
+    let scene = crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", "\"see [[Old]]\"")).unwrap();
+    let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"sub/Old.md","x":0,"y":0,"width":240,"height":70},{"id":"b","type":"text","text":"[[Old]]","x":0,"y":160,"width":240,"height":70}],"edges":[]}"#;
+    let (plain, plugin) = (scene.to_json(), crate::drawing::excalidraw_md::new_file(&scene));
+    let s = Setup::new("drawings", &[("sub/Old.md", "old\n"), ("c.canvas", canvas), ("p.excalidraw", &plain), ("q.excalidraw.md", &plugin)]);
+    s.planned("sub/Old.md", "sub/New.md");
+    s.moved("sub/Old.md", "sub/New.md");
+    let done = s.recover();
+    assert_eq!(done.rewritten, ["c.canvas", "p.excalidraw", "q.excalidraw.md"].map(PathBuf::from), "{:?}", done.notices);
+    assert_eq!(s.text("c.canvas"), canvas.replace("sub/Old.md", "sub/New.md").replace("[[Old]]", "[[New]]"));
+    for drawing in ["p.excalidraw", "q.excalidraw.md"] {
+        let text = s.text(drawing);
+        assert!(text.contains("[[New]]") && !text.contains("[[Old]]"), "{drawing}: {text}");
+    }
+    assert!(s.journals().is_empty());
+}

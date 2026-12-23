@@ -3365,7 +3365,9 @@ impl Vault {
 
     /// Move a file or a whole folder into the folder `into` (keeping its name). Links are kept
     /// pointing at what they pointed to (VAULT-015, VAULT-016), in notes and drawings. Returns the
-    /// new path and what happened to links elsewhere.
+    /// new path and what happened to links elsewhere. The window moves with [`Vault::move_target`] and
+    /// [`Vault::rename_journaled`] (VAULT-075), so only tests use this.
+    #[cfg(test)]
     pub fn move_into(&mut self, tree: &TreeGuard, from: &Path, into: &Path) -> io::Result<(PathBuf, LinkUpdate)> {
         let to = self.move_target(from, into)?;
         if to == from {
