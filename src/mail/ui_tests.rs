@@ -938,6 +938,28 @@ fn mail_258_the_end_of_a_listed_folder_brings_the_next_headers_until_there_are_n
     assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
 }
 
+// spec: MAIL-261
+#[test]
+fn mail_261_the_list_reaches_past_a_message_without_headers_and_says_that_it_could_not_be_read() {
+    let mut w = W::new("unreadable", true);
+    let uid = w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
+    w.sync_and_wait();
+    w.server.state().silent_uids = vec![uid];
+    w.app.mail.paging.limit = 1;
+    let trash = w.folder_id("Trash");
+    w.open_folder("Trash");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))));
+    for wanted in 1..=2 {
+        w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+        w.click("mail:older");
+        w.until("the next page", move |a| a.mail.total == wanted && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
+    }
+    w.frame(vec![]);
+    assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter"]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left to ask for: the line ends");
+    assert!(w.app.mail.rects.iter().any(|r| r.0 == "mail:unread"), "the list says that one could not be read");
+}
+
 // spec: MAIL-259
 #[test]
 fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
