@@ -1308,6 +1308,7 @@ impl ShaleApp {
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
+            self.tabbar.tabs[active].editor.landing.give_way();
         }
         // the link to the item at its source, for a note of an add-on's family (EXT-125): drawn under the title, outside the text
         let source = self.source_link_of(&rel);
@@ -1361,28 +1362,16 @@ impl ShaleApp {
                     let Some(vault) = self.vault.as_mut() else { return };
                     let Some(doc) = self.notes.get_mut(&rel) else { return };
                     if let Some(why) = &doc.unreadable {
-                        // never shown as an empty note that the next keystroke would save over the file (DATA-008)
-                        ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
-                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
-                        if let Some(kept) = &doc.kept {
-                            ui.add_space(8.0);
-                            ui.label("The text this note had when it was last read:");
-                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
-                        }
+                        unreadable_note(ui, why, doc.kept.as_deref());
                         return;
                     }
                     if reading {
                         let text = doc.text.clone();
-                        let jump = tab.reader_line.take();
-                        if let Some(line) = jump {
-                            tab.editor.landing.start(&rel, line, egui::Align::TOP);
-                        }
-                        let (landed, landing) = (std::cell::Cell::new(None), tab.editor.landing.target().map(|(line, _)| line).or(tab.editor.landing.pulsing()));
-                        let pulse_slot = tab.editor.landing.pulsing().map(|_| ui.painter().add(egui::Shape::Noop));
+                        let at = tab.editor.landing.reader_begin(ui, &rel, tab.reader_line.take());
                         let extras = reader::Extras {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
-                            scroll_to: jump,
-                            landing: landing.map(|line| (line, &landed)),
+                            scroll_to: at.jump,
+                            landing: at.wanted(),
                             top: Some(&reader_top),
                             properties: self.cfg.properties_in_reader,
                             card_lines: self.cfg.properties_card_lines,
@@ -1394,11 +1383,7 @@ impl ShaleApp {
                         let pass = reader_search.take().map(|(query, current, scroll)| crate::reader_find::ReaderFind::begin(ui.ctx(), query, current, scroll));
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
                         drop(extras);
-                        tab.editor.landing.step(ui, &rel, landed.get(), crate::media::look::Looks::of(ui.ctx()).busy());
-                        if let Some(slot) = pulse_slot {
-                            let column = ui.min_rect().x_range();
-                            tab.editor.landing.pulse(ui, (&rel, text.len()), slot, |line| (line, line), |_| landed.get().map(|r| egui::Rect::from_x_y_ranges(column, r.y_range())));
-                        }
+                        tab.editor.landing.reader_end(ui, &rel, text.len(), at);
                         if let Some(pass) = pass {
                             tab.editor.reader_found(ui.ctx(), pass.end(ui.ctx()));
                         }
@@ -1614,6 +1599,17 @@ fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<cra
     editor.thesis = thesis.clone();
     editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
     editor.assist.front.set_with(Some(&root.join(rel)), || front.aid(root, rel));
+}
+
+/// A note that could not be read is never shown as an empty note that the next keystroke would save over the file (DATA-008).
+/// The last text of the buffer (`kept`) stays visible, read-only and selectable for copying; it is never saved or indexed (#1487).
+fn unreadable_note(ui: &mut Ui, why: &str, mut kept: Option<&str>) {
+    ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+    if let Some(kept) = &mut kept {
+        ui.add_space(8.0);
+        ui.label("The text this note had when it was last read:");
+        ui.add(egui::TextEdit::multiline(kept).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+    }
 }
 
 #[cfg(test)]

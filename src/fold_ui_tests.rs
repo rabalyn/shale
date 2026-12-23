@@ -127,6 +127,13 @@ impl W {
         n
     }
 
+    /// The lines of the file (from 1) that have a row in the last frame. (The gutter cannot say it for a front matter, whose lines
+    /// have no number, EDIT-334; no line of these notes wraps.)
+    fn lines_shown(&mut self) -> Vec<usize> {
+        self.hl.frames(&mut self.app, 1);
+        self.heights().iter().enumerate().filter(|(_, h)| **h >= 1.0).map(|(i, _)| i + 1).collect()
+    }
+
     fn hover(&mut self, p: Pos2) {
         self.hl.frame(&mut self.app, vec![Event::PointerMoved(p)]);
         self.hl.frames(&mut self.app, 1);
@@ -466,8 +473,9 @@ const MAIL: &str = "---\ntype: email\nfrom: Anna <anna@example.org>\nsubject: Hi
 #[test]
 fn edit_081_a_note_opens_with_its_front_matter_folded_to_a_summary_line() {
     let mut w = W::new("front", MAIL, true);
-    let n = w.numbers();
+    let n = w.lines_shown();
     assert!(n.contains(&1) && n.contains(&6) && !n.contains(&2) && !n.contains(&5), "only the first line of the front matter stays: {n:?}");
+    assert_eq!(w.numbers(), vec![1, 2, 3, 5, 6, 7], "no number for the front matter, the first line after it is 1 (EDIT-334)");
     assert!(w.painted("Properties \u{b7} email \u{b7} Anna"), "the summary line: {:?}", w.hl.text.iter().map(|t| &t.0).collect::<Vec<_>>());
     assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()), "no fold marker: the raw lines are reached by editing (EDIT-084)");
     assert_eq!(w.text(), MAIL, "the text is as it was");
@@ -475,7 +483,7 @@ fn edit_081_a_note_opens_with_its_front_matter_folded_to_a_summary_line() {
     let row = w.row_of("---");
     let x = w.text_x();
     w.click(Pos2::new(x + 40.0, row.center().y));
-    assert!(w.painted("type: email") || w.numbers().contains(&2), "the lines are open: {:?}", w.numbers());
+    assert!(w.painted("type: email") || w.lines_shown().contains(&2), "the lines are open: {:?}", w.lines_shown());
     assert!(w.cursor_line() >= 1 && w.cursor_line() <= 4, "{}", w.cursor_line());
     assert_eq!(std::fs::read_to_string(w.dir.join(NOTE)).unwrap(), MAIL);
 }
@@ -484,7 +492,7 @@ fn edit_081_a_note_opens_with_its_front_matter_folded_to_a_summary_line() {
 #[test]
 fn edit_081_the_setting_raw_leaves_the_front_matter_open_and_a_note_without_one_is_not_affected() {
     let mut w = W::new_with("front-raw", MAIL, true, |app| app.cfg.properties_in_editor = crate::config::PropertiesView::Raw);
-    assert!(w.numbers().contains(&3), "all the lines of the front matter show: {:?}", w.numbers());
+    assert!(w.lines_shown().contains(&3), "all the lines of the front matter show: {:?}", w.lines_shown());
     assert!(!w.painted("Properties \u{b7} email"));
     // it can still be folded by hand: a badge with the count, no summary
     let m = w.marker("---");
@@ -512,8 +520,9 @@ fn at(w: &W, needle: &str) -> Pos2 {
 fn edit_081_the_setting_card_draws_the_card_in_place_of_the_summary_line_and_a_click_opens_the_front_matter() {
     let mut w = W::new_with("card", CARD_MAIL, true, card_on);
     // folded as with Folded, but the card is drawn, not the summary line
-    let n = w.numbers();
+    let n = w.lines_shown();
     assert!(n.contains(&1) && n.contains(&7) && !n.contains(&2) && !n.contains(&5), "folded: {n:?}");
+    assert_eq!(w.numbers(), vec![1, 2, 3], "the numbers start after the front matter (EDIT-334)");
     assert!(!w.hl.text.iter().any(|(t, _)| t.starts_with("Properties \u{b7}")), "no summary line: {:?}", w.hl.text);
     assert!(w.painted("Hi there") && w.painted("B"), "the card: {:?}", w.hl.text);
     assert!(!w.painted("All properties"), "no raw-lines toggle in the editor");
@@ -527,12 +536,12 @@ fn edit_081_the_setting_card_draws_the_card_in_place_of_the_summary_line_and_a_c
     // a click on the card, away from the people and the dates, opens the lines with the cursor in them
     let x = w.text_x();
     w.click(Pos2::new(x + 300.0, row.min.y + 3.0));
-    assert!(w.numbers().contains(&2), "open: {:?}", w.numbers());
+    assert!(w.lines_shown().contains(&2), "open: {:?}", w.lines_shown());
     assert!(!w.painted("Hi there"), "the card is gone");
     assert!((1..=5).contains(&w.cursor_line()), "{}", w.cursor_line());
     // the cursor leaving folds it, and the card is back
     w.cursor_in("Hello");
-    assert!(!w.numbers().contains(&2), "folded again: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&2), "folded again: {:?}", w.lines_shown());
     assert!(w.painted("Hi there"), "the card again: {:?}", w.hl.text);
     assert_eq!(std::fs::read_to_string(w.dir.join(NOTE)).unwrap(), CARD_MAIL);
     // Folded still has the line and Raw neither
@@ -566,22 +575,22 @@ fn edit_081_a_person_of_the_card_opens_the_note_and_a_front_matter_without_a_car
 fn edit_084_the_cursor_entering_the_front_matter_opens_it_and_leaving_folds_it_again() {
     let mut w = W::new("front-cursor", MAIL, false);
     w.cursor_in("Hello");
-    assert!(!w.numbers().contains(&2), "folded: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&2), "folded: {:?}", w.lines_shown());
     // Cmd/Ctrl+Up goes to the first line (egui: `command` + ArrowUp is the start of the text on every
     // platform, while Ctrl+Home does nothing on macOS): the raw front matter opens
     w.press(Key::ArrowUp, Modifiers::COMMAND);
     assert_eq!(w.cursor_line(), 0);
-    assert!(w.numbers().contains(&2) && w.numbers().contains(&4), "opened: {:?}", w.numbers());
+    assert!(w.lines_shown().contains(&2) && w.lines_shown().contains(&4), "opened: {:?}", w.lines_shown());
     // moving on to the body folds it back
     w.press(Key::ArrowDown, Modifiers::COMMAND);
-    assert!(!w.numbers().contains(&2), "folded again: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&2), "folded again: {:?}", w.lines_shown());
     // an Up arrow from the first line of the body goes into the hidden lines: they open and take the cursor
     w.cursor_in("Hello");
     w.press(Key::ArrowUp, Modifiers::NONE);
     assert_eq!(w.cursor_line(), 4);
-    assert!(w.numbers().contains(&3), "{:?}", w.numbers());
+    assert!(w.lines_shown().contains(&3), "{:?}", w.lines_shown());
     w.press(Key::ArrowDown, Modifiers::NONE);
-    assert!(!w.numbers().contains(&3), "folded again after the cursor left: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&3), "folded again after the cursor left: {:?}", w.lines_shown());
 }
 
 // spec: EDIT-084
@@ -591,14 +600,14 @@ fn edit_084_the_raw_lines_open_by_editing_and_fold_again_whoever_opened_them_and
     // a fold key on the folded line opens it with the cursor in it; the cursor leaving folds it again
     w.cursor_in("---");
     w.unfold();
-    assert!(w.numbers().contains(&3), "opened by the key: {:?}", w.numbers());
+    assert!(w.lines_shown().contains(&3), "opened by the key: {:?}", w.lines_shown());
     w.cursor_in("Hello");
-    assert!(!w.numbers().contains(&3), "the cursor leaving folds what a key opened too: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&3), "the cursor leaving folds what a key opened too: {:?}", w.lines_shown());
     // put the cursor on the folded line and type: the text goes into the front matter, which opens
     w.cursor_in("---");
     w.hl.frame(&mut w.app, vec![Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 3);
-    assert!(w.numbers().contains(&3), "typing opens it: {:?}", w.numbers());
+    assert!(w.lines_shown().contains(&3), "typing opens it: {:?}", w.lines_shown());
 }
 
 /// A note with a front matter of many generic rows, so that its card is taller than the line limit.
@@ -625,15 +634,15 @@ fn edit_084_the_marker_of_a_tall_card_switches_between_the_clipped_card_and_the_
     w.click(m.center());
     assert!((w.row_of("---").height() - clipped).abs() < 0.5, "clipped again");
     assert!(marker(&w).is_some());
-    assert!(!w.numbers().contains(&2), "the raw lines did not open: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&2), "the raw lines did not open: {:?}", w.lines_shown());
     assert_eq!(w.text(), note);
     // the card comes back after editing: a click on the card opens the raw lines, the cursor leaving folds them
     let row = w.row_of("---");
     let x = w.text_x();
     w.click(Pos2::new(x + 300.0, row.min.y + 3.0));
-    assert!(w.numbers().contains(&2), "{:?}", w.numbers());
+    assert!(w.lines_shown().contains(&2), "{:?}", w.lines_shown());
     w.cursor_in("Body");
-    assert!(!w.numbers().contains(&2) && marker(&w).is_some(), "the card is back with its marker: {:?}", w.numbers());
+    assert!(!w.lines_shown().contains(&2) && marker(&w).is_some(), "the card is back with its marker: {:?}", w.lines_shown());
     // a short card has no marker: there is nothing to switch
     let w = W::new_with("card-short", CARD_MAIL, true, card_on);
     assert!(w.editor().fold.widgets.iter().all(|x| x.line != 0 || x.marker.is_none()));

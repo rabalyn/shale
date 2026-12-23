@@ -413,3 +413,39 @@ fn edit_335_a_heading_link_pulses_in_the_reading_view_too() {
     w.hl.frames(&mut w.app, 45);
     assert!(!w.pulsing() && w.pulse_box(vec![]).is_none());
 }
+
+// spec: EDIT-333
+#[test]
+fn edit_333_a_scroll_that_is_asked_for_ends_the_landing_and_is_not_fought() {
+    let long = note(400, 300, false);
+    for reading in [false, true] {
+        let mut w = W::new(&format!("asked-{reading}"), &long);
+        if reading {
+            w.app.open(Path::new("Long.md"), false);
+            w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+            w.hl.frames(&mut w.app, 6);
+            w.heading(&long);
+        } else {
+            w.jump(file_line(&long));
+        }
+        w.hl.frames(&mut w.app, 4);
+        assert!(w.landing(), "reading {reading}: the landing is under way");
+        // a place that is restored, as a restored tab has one (NAV-038)
+        let active = w.app.tabbar.active;
+        w.app.tabbar.tabs[active].place.restore_scroll = Some(0.0);
+        w.hl.frames(&mut w.app, 40);
+        assert!(!w.landing(), "reading {reading}");
+        let at = w.app.tabbar.tabs[active].place.scroll;
+        assert_eq!(at, Some(0.0), "reading {reading}: the view stays where it was put");
+    }
+    // the editor is told to go to another place, by something that is no jump from elsewhere (an undo from a menu, a reveal)
+    let mut w = W::new("asked-cursor", &long);
+    w.jump(file_line(&long));
+    w.hl.frames(&mut w.app, 4);
+    assert!(w.landing(), "the landing is under way");
+    let active = w.app.tabbar.active;
+    w.app.tabbar.tabs[active].editor.pending_cursor = Some(0);
+    w.hl.frames(&mut w.app, 60);
+    assert!(!w.landing());
+    assert!(w.app.tabbar.tabs[active].place.scroll.is_some_and(|y| y < 200.0), "the view went to the start of the note: {:?}", w.app.tabbar.tabs[active].place.scroll);
+}
