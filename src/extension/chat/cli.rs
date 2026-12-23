@@ -175,6 +175,8 @@ pub fn run_to(args: impl IntoIterator<Item = String>, env: &Env, out: &mut dyn W
             return 2;
         }
     };
+    // the add-on may ask to reach the server for this id, and the host answers only for an account it knows (#1604)
+    env.link.allow_account("cli");
     let asked = InvokeParams { account: "cli".to_string(), action: "versions".to_string(), items: vec![], params: json!({"server": server}), record: None };
     let Ok(params) = serde_json::to_value(&asked) else { return 1 };
     match env.link.request(methods::INVOKE, params).wait(timeout) {

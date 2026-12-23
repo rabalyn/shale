@@ -18,7 +18,7 @@ use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::AccountSession;
 use shale_source_protocol::{ChatSecret, SessionSecret};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -160,13 +160,36 @@ fn wait_for_open_jobs() {
     now.ends -= 1;
 }
 
+/// The accounts of sign-ins that did not end well. Their ids are random and never used again, so nothing is kept for them from then on.
+static ABANDONED: Mutex<BTreeSet<Account>> = Mutex::new(BTreeSet::new());
+
+fn abandoned(account: &Account) -> bool {
+    ABANDONED.lock().unwrap_or_else(|e| e.into_inner()).contains(account)
+}
+
+/// Takes away what the keyring has of a sign-in that did not end well, and refuses what the add-on still sends for it (#1604). Only for an account that was
+/// made for that sign-in.
+pub fn abandon(addon: &str, account: &str) {
+    ABANDONED.lock().unwrap_or_else(|e| e.into_inner()).insert((addon.to_string(), account.to_string()));
+    clear(addon, account);
+}
+
 /// Keeps the session an add-on reported in `account/session`: the tokens and the store key go into the keyring, read back by the keyring layer. `Err`
 /// says why not (no keyring, an unlock that was refused), and the add-on is told. A sign-in (it names its device) that is not kept is nowhere; a renewal
 /// that is not kept is held in memory, for the running program.
 pub fn keep(addon: &str, session: &AccountSession) -> Result<(), String> {
     let pair = Pair::of(&session.session)?;
-    let kept = pair.store(addon, &session.account);
     let account = (addon.to_string(), session.account.clone());
+    let given_up = || Err("the sign-in was given up".to_string());
+    if abandoned(&account) {
+        return given_up();
+    }
+    let kept = pair.store(addon, &session.account);
+    // (given up while the keyring was writing: what it wrote goes again)
+    if abandoned(&account) {
+        clear(addon, &session.account);
+        return given_up();
+    }
     match &kept {
         Ok(()) => {
             unkept().remove(&account);

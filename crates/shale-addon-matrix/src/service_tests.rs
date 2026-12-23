@@ -258,13 +258,14 @@ fn ext_172_a_host_is_asked_of_the_host_program_with_net_allow_and_its_refusal_co
 // spec: EXT-171, EXT-168
 #[test]
 fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_an_account_session_request_whose_answer_says_whether_it_was_kept_and_nothing_prints_it() {
-    let (_dir, _out, service, mut host) = started();
+    let (_dir, out, service, mut host) = started();
     service.local("acct1");
     let session = Session { tokens: matrix_sdk::SessionTokens { access_token: "ACCESS-1".into(), refresh_token: Some("REFRESH-1".into()) }, store_key: "KEY-1".into() };
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     for (answer, expected) in [(Ok(json!({})), Ok(())), (Err(RpcError::new(INTERNAL_ERROR, "the keyring is locked")), Err("the keyring is locked".to_string()))] {
         let saved = crate::sessions::Sessions::save(service.sessions.as_ref(), "acct1", Some("DEV"), &session);
-        // the request is on the wire before anyone waits for the answer
+        // the request is on the wire before anyone waits for the answer; the marker after it makes a missing request a failure and not a wait without end
+        out.notify(methods::PROGRESS, json!({"marker": true}));
         let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
         assert_eq!(r.method, ACCOUNT_SESSION);
         let given: AccountSession = serde_json::from_value(r.params).unwrap();
@@ -276,6 +277,7 @@ fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_an_account
             Err(e) => Message::err(r.id, e),
         })
         .unwrap();
+        assert!(matches!(host.recv().unwrap(), Some(Message::Notification(_))), "the marker");
         assert_eq!(rt.block_on(saved), expected);
     }
     service.shutdown();
@@ -419,5 +421,18 @@ fn ext_414_two_overlapping_stored_requests_each_get_their_own_answer_and_a_late_
     answer(5, Err("late".into()));
     assert_eq!((first.1.recv().unwrap(), second.1.recv().unwrap()), (Ok(vec!["0123456789abcdef0123456789abcdef".to_string()]), Ok(vec![])));
     assert!(lock(&service.waiters).stored.is_empty(), "an answered waiter is taken out");
+    service.shutdown();
+}
+
+// spec: EXT-171 (#1604)
+#[test]
+fn ext_171_a_failure_of_no_account_is_told_to_every_account_the_host_named() {
+    let (_dir, _out, service, mut host) = started();
+    service.local("acct1");
+    service.on_event(crate::Event::Failed { command: shale_source_protocol::AccountCommand::Restore, account: None, message: "the list is damaged".into() });
+    let Some(Message::Notification(n)) = host.recv().unwrap() else { panic!("a notice") };
+    let told: shale_source_protocol::ChatNotification = serde_json::from_value(n.params).unwrap();
+    assert_eq!((n.method.as_str(), told.account.as_str()), (shale_source_protocol::CHAT_UPDATE, "acct1"));
+    assert!(format!("{:?}", told.notice).contains("the list is damaged"));
     service.shutdown();
 }
