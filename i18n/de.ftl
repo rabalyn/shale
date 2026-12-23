@@ -1150,6 +1150,7 @@ new-note-kept-title = Die Notiz ist noch nicht angelegt
 new-note-kept-text = Die Dateien des Vaults werden gerade von einer Synchronisierung oder einem Speichern benutzt, daher wurde „{ $name }“ nicht angelegt. Deine Eingaben bleiben erhalten: Drücke gleich noch einmal auf Anlegen.
 new-note-kept-create = Anlegen
 templates-tree-busy = Es wurde nichts geändert: Die Dateien des Vaults sind gerade von einer Synchronisierung oder einem Speichern in Benutzung. Versuche es gleich noch einmal
+files-being-moved = Es wurde nichts geändert: Die Quellordner werden gerade in den Add-on-Ordner verschoben. Versuche es noch einmal, wenn das fertig ist
 pull-pending = Es wurde nichts gesendet oder geschrieben: Ein Abruf der Synchronisierung wurde nicht abgeschlossen, deshalb können Dateien des Vaults fehlen. Synchronisiere einmal und versuche es dann noch einmal
 read-busy = Es wurde nichts gesendet oder geschrieben: Die Dateien des Vaults sind gerade in Benutzung (eine Synchronisierung, ein Wiederherstellen, ein Verschieben oder ein Import ändert sie). Versuche es gleich noch einmal
 flush-busy = Die offenen Notizen konnten nicht gespeichert werden, daher wurde nichts ausgeführt: Die Dateien des Vaults sind gerade in Benutzung, versuche es gleich noch einmal

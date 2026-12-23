@@ -358,6 +358,12 @@ impl ShaleApp {
     /// source folders had ended and was followed just now: the caller has a path from before the move, so it writes
     /// nothing and the person is told to try again (#1372, ADDON-023). It never gives the lock after following a move.
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
+        // VAULT-071: the job of the move took the lock and somebody holds it. This call could only wait and then be refused (a job that has
+        // taken the lock is never followed by a `Held`), so it is refused at once. The work of the program's end keeps its wait.
+        if self.addons_move.ended_unfollowed() && self.sync.tree.is_held() && !self.program_end.ending() {
+            self.toast(crate::i18n::tr("files-being-moved"));
+            return None;
+        }
         match self.hold_or_follow() {
             TreeHold::Held(g) => Some(g),
             TreeHold::Busy => None,
