@@ -502,6 +502,7 @@ mod tests {
             mail: None,
             posts: Home::Memory("none".into()),
             chat: None,
+            waiting: Default::default(),
         }
     }
 

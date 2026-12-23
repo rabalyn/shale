@@ -957,6 +957,45 @@ impl ShaleApp {
         keep
     }
 
+    /// The question before a file goes to the trash; false: the dialog is closed.
+    fn confirm_trash(&mut self, ctx: &egui::Context, rel: &Path) -> bool {
+        let mut keep = true;
+        // other notes that link to the file are named before it goes (VAULT-065)
+        let linkers = self.trash_linkers(rel);
+        // and the values that wait for it, which go with it (PPL-067)
+        let waiting = self.waiting_of(rel);
+        let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
+            if !linkers.is_empty() {
+                crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
+                for n in &linkers {
+                    ui.label(rel_to_string(n));
+                }
+            }
+            if !waiting.is_empty() {
+                crate::theme::paragraph(ui, "These values wait for your answer and are thrown away with it:".to_string());
+                for e in &waiting {
+                    let (field, change) = crate::properties_ui::waiting::describe(e);
+                    ui.label(format!("{}: {field}: {change}", crate::people::waiting::title(&e.note)));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
+                    self.trash(rel);
+                    self.waiting_deleted(rel, &waiting);
+                    keep = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if resp.should_close() {
+            keep = false;
+        }
+        keep
+    }
+
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
@@ -1024,38 +1063,7 @@ impl ShaleApp {
                 }
             }
             Modal::ConfirmTrash { rel } => {
-                // other notes that link to the file are named before it goes (VAULT-065)
-                let linkers = self.trash_linkers(rel);
-                // and the values that wait for it, which go with it (PPL-067)
-                let waiting = self.waiting_of(rel);
-                let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(&ctx, |ui| {
-                    crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
-                    if !linkers.is_empty() {
-                        crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
-                        for n in &linkers {
-                            ui.label(rel_to_string(n));
-                        }
-                    }
-                    if !waiting.is_empty() {
-                        crate::theme::paragraph(ui, "These values wait for your answer and are thrown away with it:".to_string());
-                        for e in &waiting {
-                            let (field, change) = crate::properties_ui::waiting::describe(e);
-                            ui.label(format!("{}: {field}: {change}", crate::people::waiting::title(&e.note)));
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
-                            let r = rel.clone();
-                            self.trash(&r);
-                            self.waiting_deleted(&r, &waiting);
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
+                if !self.confirm_trash(&ctx, rel) {
                     keep = false;
                 }
             }

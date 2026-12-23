@@ -886,3 +886,16 @@ fn sync_102_a_list_of_contacts_that_was_cut_holds_an_ordinary_file_and_not_a_fil
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
 }
+
+// spec: PPL-061, SYNC-092
+#[test]
+fn ppl_061_the_push_check_holds_a_waiting_file_of_a_private_book_as_the_book() {
+    let env = Env::new("guard-waiting");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "Adressbuch/.waiting/0123.json", "{\"value\": \"Bonn\"}");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), vec![("Adressbuch/.waiting/0123.json", guard::Why::Folder("Adressbuch".into()))]);
+}

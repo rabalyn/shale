@@ -26,7 +26,7 @@ pub fn describe(e: &Entry) -> (String, String) {
     let empty = |v: &str| if v.is_empty() { "(empty)".to_string() } else { v.to_string() };
     match &e.what {
         What::Stored { field, anonymized: true, .. } => (field.clone(), "The note was anonymized; the value is not shown.".into()),
-        What::Stored { field, value, current, .. } | What::New { field, value, current, .. } => (field.clone(), format!("yours: {}  →  new: {}", empty(current), empty(value))),
+        What::Stored { field, value, current, .. } | What::New { field, value, current, .. } => (field.clone(), format!("in the note: {}  →  waiting: {}", empty(current), empty(value))),
         What::Block { group, added, removed } => {
             let mut parts = vec![];
             if !added.is_empty() {
@@ -71,13 +71,13 @@ pub(super) fn rows(ui: &mut Ui, rel: &Path, out: &mut Option<ReaderAction>) {
         let (field, change) = describe(e);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("not accepted yet").small().strong().color(theme::palette().link_missing));
-            ui.label(crate::app::muted(format!("{field}: {change} ({} {})", e.source, e.day)));
+            super::muted(ui, &format!("{field}: {change} ({} {})", e.source, e.day));
             if let Some(a) = buttons(ui, e) {
                 *out = Some(ReaderAction::Waiting(Box::new(e.clone()), a));
             }
         });
         if let Some(why) = why_less(e) {
-            ui.label(crate::app::muted(why));
+            super::muted(ui, why);
         }
     }
 }

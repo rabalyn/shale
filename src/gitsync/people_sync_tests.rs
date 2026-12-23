@@ -3,7 +3,9 @@
 
 use super::Report;
 use crate::git::tests::{assert_no_markers, read, write, Env};
+use crate::people::waiting::answer::{answer, Answer, Notes};
 use crate::people::waiting::store::{self, Kind};
+use crate::people::waiting::{list, notes_of};
 use std::path::{Path, PathBuf};
 
 pub(super) const ANNA: &str = "Adressbuch/Anna.md";
@@ -393,4 +395,75 @@ fn ppl_066_an_answer_beats_a_rename_of_the_same_waiting_file() {
         }
         assert_eq!(env.git(&a, &["rev-parse", "HEAD"]), env.git(&remote, &["rev-parse", "main"]));
     }
+}
+
+/// Writes a note of a test directly, as an answer writes a closed one.
+struct Disk<'a>(&'a Path);
+
+impl Notes for Disk<'_> {
+    fn change(&mut self, _: &crate::git::TreeGuard, rel: &Path, change: &dyn Fn(&str) -> Option<String>) -> Result<Option<(String, String)>, String> {
+        let before = std::fs::read_to_string(self.0.join(rel)).map_err(|e| e.to_string())?;
+        let Some(after) = change(&before) else { return Ok(None) };
+        std::fs::write(self.0.join(rel), &after).map_err(|e| e.to_string())?;
+        Ok(Some((before, after)))
+    }
+}
+
+/// The one value that waits in `dir`, answered with `a` as the view answers it.
+fn give(dir: &Path, a: Answer) {
+    let books = vec!["Adressbuch".to_string()];
+    let listed = list(dir, &books, &notes_of(&crate::vault::Vault::open(dir).unwrap())).entries;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    answer(&crate::git::TreeLock::default().hold(), dir, Path::new("Adressbuch"), &listed, &listed[0], a, &mut Disk(dir)).unwrap();
+}
+
+// spec: PPL-066
+#[test]
+fn ppl_066_every_pair_of_answers_on_two_devices_ends_the_same_on_both() {
+    for on_a in [Answer::Take, Answer::Keep] {
+        for on_b in [Answer::Take, Answer::Keep] {
+            let (env, remote, a, b) = city(&format!("pair-{on_a:?}-{on_b:?}"));
+            env.sync(&b);
+            env.sync(&a);
+            give(&a, on_a);
+            give(&b, on_b);
+            env.sync(&a);
+            env.sync(&b);
+            let note = agree(&env, &remote, &a, &b);
+            let took = on_a == Answer::Take || on_b == Answer::Take;
+            assert_eq!(note, person(if took { "city: Bonn\nnick: a\n" } else { "city: Kiel\nnick: a\n" }), "{on_a:?} {on_b:?}");
+            assert!(waiting_files(&a).is_empty() && waiting_files(&b).is_empty(), "{on_a:?} {on_b:?}");
+            assert!(copies(&a).is_empty(), "{on_a:?} {on_b:?}");
+        }
+    }
+}
+
+// spec: PPL-066
+#[test]
+fn ppl_066_an_answer_on_one_device_empties_the_list_of_the_other() {
+    let (env, remote, a, b) = city("answer-one");
+    env.sync(&b);
+    env.sync(&a);
+    assert_eq!(waiting_files(&a).len(), 1);
+    give(&a, Answer::Keep);
+    env.sync(&a);
+    env.sync(&b);
+    agree(&env, &remote, &a, &b);
+    assert!(waiting_files(&b).is_empty());
+}
+
+// spec: PPL-061, SYNC-089
+#[test]
+fn ppl_061_a_book_that_git_ignores_keeps_its_waiting_files_out_of_every_commit_and_off_the_remote() {
+    let env = Env::new("people-private-waiting");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "Note.md", "a note\n");
+    write(&v, ".gitignore", "/Adressbuch/\n");
+    write(&v, ANNA, &person("city: Kiel\n"));
+    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind: Kind::Field { value: "Bonn".into(), against: "Kiel".into() } };
+    store::add(&crate::git::TreeLock::default().hold(), &v, Path::new("Adressbuch"), &record).unwrap();
+    env.sync(&v);
+    let tracked = env.git(&remote, &["ls-tree", "-r", "--name-only", "main"]);
+    assert!(tracked.contains("Note.md") && !tracked.contains("Adressbuch"), "{tracked}");
 }

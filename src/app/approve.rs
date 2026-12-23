@@ -259,7 +259,7 @@ impl ShaleApp {
         for undo in batch.iter().rev() {
             match answer::undo(&tree, &root, undo, self) {
                 Ok(true) => {}
-                Ok(false) => problems.push(format!("“{}” changed after the answer: it is left as it is, and the value waits again", rel_to_string(&undo.note))),
+                Ok(false) => problems.push(format!("“{}” changed after the answer and is left as it is; a value it does not hold waits again", rel_to_string(&undo.note))),
                 Err(e) => problems.push(format!("Could not undo in “{}”: {}", rel_to_string(&undo.note), said(&e))),
             }
         }

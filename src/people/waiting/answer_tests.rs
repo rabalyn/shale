@@ -213,7 +213,56 @@ fn ppl_064_a_field_written_in_a_form_that_shale_leaves_alone_is_not_changed() {
     put(root, ANNA, note);
     let file = keep(root, "city", "Bonn");
     let entry = listed(root).remove(0);
-    assert_eq!(give(root, &entry, Answer::Take), Err(Refused::Form));
+    // (only "Keep" is offered for such a field, so nothing writes into it)
+    assert_eq!(give(root, &entry, Answer::Take), Err(Refused::NotOffered));
     assert_eq!(read(root, ANNA), note);
     assert!(root.join(&file).exists());
+}
+
+/// Counts the writes; a note named in `fails` cannot be written.
+struct Counted<'a> {
+    disk: Disk<'a>,
+    writes: Vec<PathBuf>,
+    fails: &'a str,
+}
+
+impl Notes for Counted<'_> {
+    fn change(&mut self, tree: &TreeGuard, rel: &Path, change: &dyn Fn(&str) -> Option<String>) -> Result<Option<(String, String)>, String> {
+        if rel == Path::new(self.fails) {
+            return Err("refused".into());
+        }
+        self.writes.push(rel.to_path_buf());
+        self.disk.change(tree, rel, change)
+    }
+}
+
+// spec: NAV-084
+#[test]
+fn nav_084_ten_answers_of_three_notes_write_each_note_once_and_a_failing_note_keeps_its_rows() {
+    for fails in ["", "Book/C.md"] {
+        let dir = TestDir::new("answer-many");
+        let root: &Path = &dir;
+        for (note, fields) in [("Book/A.md", 4), ("Book/B.md", 3), ("Book/C.md", 3)] {
+            put(root, note, "---\ntype: person\n---\n");
+            for i in 0..fields {
+                let record = super::store::Record {
+                    note: PathBuf::from(note),
+                    identities: vec![],
+                    field: format!("f{i}"),
+                    source: "laptop".into(),
+                    day: "2026-12-01".into(),
+                    kind: super::store::Kind::Field { value: "v".into(), against: "x".into() },
+                };
+                super::store::add(&TreeLock::default().hold(), root, Path::new("Book"), &record).unwrap();
+            }
+        }
+        let all = listed(root);
+        assert_eq!(all.len(), 10);
+        let mut notes = Counted { disk: Disk(root), writes: vec![], fails };
+        let done = answer_all(&TreeLock::default().hold(), root, &books(), &all, &all, Answer::Take, &mut notes);
+        let good = if fails.is_empty() { 3 } else { 2 };
+        assert_eq!((notes.writes.len(), done.done.len()), (good, good), "{fails}");
+        assert_eq!(done.refused.len(), if fails.is_empty() { 0 } else { 3 }, "{fails}");
+        assert_eq!(listed(root).len(), if fails.is_empty() { 0 } else { 3 }, "{fails}");
+    }
 }
