@@ -6282,6 +6282,120 @@ mod tests {
         }
     }
 
+    /// What egui and the window do for a paste of this text with an empty file list: the raw input step, then the frame.
+    fn arrived(ctx: &egui::Context, events: Vec<Event>) -> Vec<Event> {
+        let mut raw = RawInput { events, ..Default::default() };
+        assert_eq!(crate::media::clipboard::Watch::default().arrive(ctx, &mut raw, &crate::media::clipboard::Reader::none()), None);
+        raw.events
+    }
+
+    // spec: MEDIA-033, EDIT-019
+    #[test]
+    fn media_033_text_naming_a_file_stays_text_in_a_note() {
+        let (v, _d) = vault_for_tests("paste-text");
+        let out = test_dir::TestDir::new("paste-text-out");
+        let f = out.join("x.png");
+        std::fs::write(&f, b"x").unwrap();
+        let pasted = format!("x-special/nautilus-clipboard\ncopy\n{}\n", file_uri(&f));
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-text-ed"));
+        let mut text = String::new();
+        ed.pending_cursor = Some(0);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let events = arrived(&ctx, vec![Event::Paste(pasted.clone())]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, events);
+        assert_eq!(text, pasted);
+        assert!(crate::media::clipboard::take_requests(&ctx).is_empty());
+    }
+
+    /// What one paste of this kind does after these vim keys (`None`: vim is off), on "alpha beta".
+    fn vim_paste(tag: &str, keys: Option<&[&str]>, what: &str) -> (String, Vec<std::ops::Range<usize>>, usize) {
+        let (v, d) = vault_for_tests(tag);
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("vimctrlv-ed").with(what));
+        ed.assist.outside = crate::media::intake::OutsideFiles::Copy;
+        ed.vim_enabled = keys.is_some();
+        let mut text = String::from("alpha beta");
+        ed.pending_cursor = Some(0);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        for k in keys.unwrap_or_default() {
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text((*k).into())]);
+        }
+        crate::media::clipboard::take_requests(&ctx);
+        let events = match what {
+            "text" => vec![Event::Paste("ZZ".into())],
+            "picture" => vec![Event::PasteImage(Arc::new(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[1, 2, 3, 255])))],
+            _ => {
+                crate::media::clipboard::offer(&ctx, vec![d.join("x.pdf")], false);
+                vec![]
+            }
+        };
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, events);
+        let asked = crate::media::clipboard::take_requests(&ctx)
+            .into_iter()
+            .map(|r| match r.to {
+                crate::media::paste_in::To::Note { at, .. } => at,
+                other => panic!("not for a note: {other:?}"),
+            })
+            .collect();
+        let pictures = walk_files(&d).iter().filter(|p| p.to_string_lossy().ends_with("Pasted image.png")).count();
+        (text, asked, pictures)
+    }
+
+    /// Text, a picture and files are pasted at the same place: what `replaced` is where the text went.
+    fn pastes_alike(tag: &str, keys: Option<&[&str]>, replaced: std::ops::Range<usize>) {
+        let base = "alpha beta";
+        let (text, asked, _) = vim_paste(&format!("{tag}-text"), keys, "text");
+        assert_eq!(text, format!("{}ZZ{}", &base[..replaced.start], &base[replaced.end..]));
+        assert!(asked.is_empty());
+        let (text, asked, pictures) = vim_paste(&format!("{tag}-files"), keys, "files");
+        assert_eq!((text.as_str(), asked), (base, vec![replaced]));
+        assert_eq!(pictures, 0);
+        let (text, _, pictures) = vim_paste(&format!("{tag}-picture"), keys, "picture");
+        assert!(text.contains("Pasted image.png]]") && pictures == 1, "{text}");
+    }
+
+    // Shale's vim mode has no block selection: Ctrl+V is Paste in every mode, for files and pictures as for text.
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_normal_mode_ctrl_v_pastes_files_and_pictures_as_it_pastes_text() {
+        pastes_alike("vimv-normal", Some(&[]), 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_visual_mode_ctrl_v_replaces_the_selection_as_it_does_with_text() {
+        pastes_alike("vimv-visual", Some(&["v", "l", "l"]), 0..3);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_insert_mode_ctrl_v_pastes_files_and_pictures() {
+        pastes_alike("vimv-insert", Some(&["i"]), 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_off_ctrl_v_pastes_files_and_pictures() {
+        pastes_alike("vimv-off", None, 0..0);
+    }
+
+    // spec: MEDIA-033
+    #[test]
+    fn media_033_vim_p_takes_text_files_and_pictures() {
+        // p: after the cursor's line for files (a line of its own is asked for), after the cursor for text
+        let (text, asked, _) = vim_paste("vimv-p-text", Some(&["p"]), "text");
+        assert!(text.contains("ZZ") && asked.is_empty(), "{text}");
+        let (text, asked, _) = vim_paste("vimv-p-files", Some(&["p"]), "files");
+        assert_eq!((text.as_str(), asked.len()), ("alpha beta", 1));
+        let (text, _, pictures) = vim_paste("vimv-p-picture", Some(&["p"]), "picture");
+        assert!(text.starts_with("alpha beta\n![[") && pictures == 1, "{text}");
+    }
+
     // spec: MEDIA-033
     // spec: MEDIA-033, EDIT-019
     #[test]

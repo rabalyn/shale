@@ -106,16 +106,16 @@ fn media_033_files_nobody_takes_are_named_at_the_end_of_the_frame() {
     assert!(end_frame(&ctx).is_none());
 }
 
+// spec: MEDIA-033
 #[test]
-fn media_033_the_file_managers_text_form_of_copy_and_cut_names_the_files() {
-    let dir = std::env::temp_dir().join("a b.png");
-    let uri = crate::media::intake::file_uri(&dir);
-    for verb in ["copy", "cut"] {
-        let text = format!("x-special/nautilus-clipboard\n{verb}\n{uri}\n");
-        assert_eq!(nautilus_files(&text), Some(vec![dir.clone()]));
-    }
-    assert_eq!(nautilus_files("copy\nfile:///x"), None);
-    assert_eq!(nautilus_files("x-special/nautilus-clipboard\ncopy\n"), None);
+fn media_033_text_is_never_read_as_a_list_of_files() {
+    let uri = crate::media::intake::file_uri(&std::env::temp_dir().join("id_rsa"));
+    let text = format!("x-special/nautilus-clipboard\ncopy\n{uri}\n");
+    let ctx = Context::default();
+    let mut frame = raw(vec![Event::Paste(text.clone())]);
+    assert_eq!(Watch::default().arrive(&ctx, &mut frame, &Reader::none()), None);
+    assert_eq!(claim_files(&ctx), None);
+    assert_eq!(frame.events, vec![Event::Paste(text)]);
 }
 
 #[test]

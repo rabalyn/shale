@@ -1,5 +1,6 @@
 //! "What is on the clipboard" (MEDIA-033): the one step that a paste of the note editor, a mail, a chat box and a social post share. The list of
-//! files comes first, then a picture, then the text.
+//! files comes first, then a picture, then the text. Text is never read as a list of files here: a web page can put any text on the clipboard,
+//! with the address of a private file in it (only the note editor takes addresses of media files, EDIT-019).
 //!
 //! egui-winit takes the press of Ctrl+V and hands on `Paste(text)` or `PasteImage`, and **nothing** when the clipboard holds neither (files
 //! only). The release of the key still arrives, so [`Watch::arrive`] takes a release without a seen press, after a held Ctrl or Cmd, as a paste
@@ -32,17 +33,6 @@ impl Reader {
 
 fn system_files() -> Vec<PathBuf> {
     arboard::Clipboard::new().ok().and_then(|mut c| c.get().file_list().ok()).unwrap_or_default()
-}
-
-/// The files that the GNOME file manager's "copy" puts on the clipboard **as text** (`x-special/nautilus-clipboard`, `copy` or `cut`, then one
-/// `file://` address a line). None for any other text.
-pub fn nautilus_files(text: &str) -> Option<Vec<PathBuf>> {
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    if lines.next()? != "x-special/nautilus-clipboard" || !matches!(lines.next()?, "copy" | "cut") {
-        return None;
-    }
-    let files: Option<Vec<PathBuf>> = lines.map(super::file_uri_path).collect();
-    files.filter(|f| !f.is_empty())
 }
 
 /// What a paste of this frame offers to the widgets.
@@ -93,17 +83,13 @@ impl Watch {
     pub fn arrive(&mut self, ctx: &Context, raw: &mut RawInput, reader: &Reader) -> Option<String> {
         let asked = ctx.data_mut(|d| d.remove_temp::<bool>(asked_id())).unwrap_or(false);
         let (mut had_event, mut swallowed) = (false, false);
-        let mut text = None;
         for e in &raw.events {
             match e {
                 Event::ModifiersChanged(m) => {
                     self.armed |= m.command;
                     self.armed_shift |= m.shift;
                 }
-                Event::Paste(t) if !t.is_empty() => {
-                    (had_event, self.answered) = (true, true);
-                    text = Some(t.clone());
-                }
+                Event::Paste(t) if !t.is_empty() => (had_event, self.answered) = (true, true),
                 Event::PasteImage(_) => (had_event, self.answered) = (true, true),
                 Event::Key { key: key @ (Key::V | Key::Insert | Key::Paste), pressed, modifiers, .. } => {
                     if *pressed {
@@ -126,10 +112,7 @@ impl Watch {
         if !(had_event || swallowed || asked) {
             return None;
         }
-        let mut files = (reader.files)();
-        if files.is_empty() {
-            files = text.as_deref().and_then(nautilus_files).unwrap_or_default();
-        }
+        let files = (reader.files)();
         if !files.is_empty() {
             ctx.data_mut(|d| d.insert_temp(offer_id(), Offer { files, had_event, taken: false }));
             return None;
