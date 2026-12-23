@@ -39,6 +39,9 @@ pub(crate) struct Waiting {
     pub created: Option<i64>,
     /// The server refused it for good; it stays with CHAT-510's Retry and Discard.
     pub wedged: bool,
+    /// A deletion: however old, it is not asked about and not removed by the answer, so that a message the person deleted
+    /// does not stay for others.
+    pub deletion: bool,
 }
 
 /// The send queues of an account, as far as these rules need them.
@@ -228,7 +231,7 @@ impl<Q: Queues> Gate<Q> {
         let mut ages = self.ages().await;
         let mut changed = false;
         let mut times: BTreeMap<&str, Option<i64>> = BTreeMap::new();
-        for w in waiting.iter().filter(|w| !refused.contains(w.key.as_str())) {
+        for w in waiting.iter().filter(|w| !w.deletion && !refused.contains(w.key.as_str())) {
             let time = times.entry(w.key.as_str()).or_insert(None);
             *time = [*time, known(w.created)].into_iter().flatten().min();
         }

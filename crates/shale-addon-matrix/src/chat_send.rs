@@ -276,8 +276,13 @@ impl SdkQueues {
         let store = self.0.state_store();
         let requests = matrix_sdk::StateStore::load_send_queue_requests(store, room).await.map_err(words)?;
         let dependents = matrix_sdk::StateStore::load_dependent_queued_requests(store, room).await.map_err(words)?;
-        let requests = requests.iter().map(|r| Waiting { key: key_of(r), created: Some(i64::from(r.created_at.0)), wedged: r.error.is_some() });
-        let dependents = dependents.iter().filter(|d| !part_of_an_upload(d)).map(|d| Waiting { key: d.own_transaction_id.to_string(), created: Some(i64::from(d.created_at.0)), wedged: false });
+        let requests = requests.iter().map(|r| Waiting { key: key_of(r), created: Some(i64::from(r.created_at.0)), wedged: r.error.is_some(), deletion: matches!(r.kind, QueuedRequestKind::Redaction { .. }) });
+        let dependents = dependents.iter().filter(|d| !part_of_an_upload(d)).map(|d| Waiting {
+            key: d.own_transaction_id.to_string(),
+            created: Some(i64::from(d.created_at.0)),
+            wedged: false,
+            deletion: matches!(d.kind, DependentQueuedRequestKind::RedactEventWithReason { .. }),
+        });
         Ok(requests.chain(dependents).collect())
     }
 }

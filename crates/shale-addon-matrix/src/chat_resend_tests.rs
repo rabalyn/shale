@@ -83,7 +83,7 @@ impl Queues for Fake {
 }
 
 fn written(key: &str, ago: i64) -> Waiting {
-    Waiting { key: key.to_string(), created: Some(NOW - ago), wedged: false }
+    Waiting { key: key.to_string(), created: Some(NOW - ago), wedged: false, deletion: false }
 }
 
 fn gate(fake: &Fake) -> (Gate<Fake>, Arc<AtomicI64>) {
@@ -152,7 +152,7 @@ fn chat_583_an_age_that_is_not_known_holds_and_a_clock_that_was_set_back_a_littl
     run(async {
         for (created, held) in [(None, true), (Some(NOW + HOUR), true), (Some(NOW + CLOCK_SLACK_MS), false), (Some(NOW - TOO_OLD_MS), false), (Some(NOW - TOO_OLD_MS - 1), true)] {
             let fake = Fake::default();
-            fake.put("!a", &[Waiting { key: "1".into(), created, wedged: false }]);
+            fake.put("!a", &[Waiting { key: "1".into(), created, wedged: false, deletion: false }]);
             let (mut g, _) = gate(&fake);
             let step = g.on(Signal::All).await;
             assert_eq!((step.tell, fake.switched()), if held { (told("!a", 1), vec![]) } else { (vec![], vec![on("!a")]) }, "{created:?}");
@@ -172,6 +172,24 @@ fn chat_583_a_room_that_was_on_goes_off_when_something_in_it_becomes_too_old() {
         clock.store(NOW + 24 * HOUR, Ordering::SeqCst);
         assert_eq!(g.on(Signal::Connected).await.tell, told("!a", 1));
         assert_eq!(fake.switched(), [off("!a")]);
+    });
+}
+
+// spec: CHAT-583
+#[test]
+fn chat_583_a_deletion_is_never_too_old_and_delete_leaves_it() {
+    run(async {
+        let fake = Fake::default();
+        let deletion = |key: &str| Waiting { deletion: true, ..written(key, 30 * HOUR) };
+        fake.put("!a", &[deletion("gone")]);
+        fake.put("!b", &[written("old", 30 * HOUR), deletion("also gone")]);
+        let (mut g, _) = gate(&fake);
+        let step = g.on(Signal::Connected).await;
+        assert_eq!(step.tell, told("!b", 1));
+        assert_eq!(fake.switched(), [on("!a")]);
+        g.on(Signal::Answer { room: "!b".into(), send: false }).await;
+        assert_eq!(fake.state().removed, [("!b".to_string(), BTreeSet::from(["old".to_string()]))]);
+        assert_eq!(fake.switched(), [on("!b")]);
     });
 }
 

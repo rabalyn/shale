@@ -259,12 +259,11 @@ that you know who can read it.
 - **Messages that have waited more than a day**: what you wrote goes out by itself when the connection is back, also after a
   restart and in rooms you do not open, as long as it is less than a day old. If something in a room is older than 24 hours, or
   Shale cannot tell how old it is, **nothing of that room is sent** until you answer, so the order stays. This holds for messages,
-  replies, edits, reactions, deletions and files. A window **Messages that have waited** names each room with the number:
+  replies, edits, reactions and files. A deletion is never asked about, however old: a message you deleted should not stay for others. It
+  goes out by itself, or right after your answer when something older holds its room, and **Delete…** leaves it in place. A window **Messages that have waited** names each room with the number:
   **Send**, **Delete…** (it asks once; only the old entries are removed, and what is younger then goes out), **Show room** and
   **Later**. While something is held, a line "N messages wait for your answer." with **Show…** stays above the chat. A new
-  message in such a room brings the window up again. **Send** counts until Shale is closed: after a restart you are asked again.
-  One exception: a deletion you asked for long ago of a message that had already reached the server may still go out without
-  asking. An older Matrix add-on sends the waiting messages as before and does not ask.
+  message in such a room brings the window up again. **Send** counts until Shale is closed: after a restart you are asked again. An older Matrix add-on sends the waiting messages as before and does not ask.
 - **Edit your own message**: right-click a message of yours that is a text (not a file, not one that is still sending) and choose
   **Edit**. The box then holds the message as you typed it, a strip says "Editing your message" with **Cancel**, and **Send** is
   **Save**. Saving works like sending: the same Markdown rules, the same key, the same undo window ("Saving in 4 s…" with
