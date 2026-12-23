@@ -610,7 +610,7 @@ impl ShaleApp {
         let hits = match (user, self.vault.as_mut()) {
             (Some(user), Some(vault)) => {
                 let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
-                crate::chat::archive::search::note_hits(&io, &user, &chat.room, &want.1, crate::chat::archive::search::LIMIT)
+                crate::chat::archive::search::note_hits(&io, &user, &chat.room, &want.1, usize::MAX)
             }
             _ => vec![],
         };

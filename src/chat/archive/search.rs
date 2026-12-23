@@ -180,7 +180,7 @@ impl Snapshot {
 
 /// The messages of the loaded timelines that match, newest first. `only`: this room alone.
 pub fn search(st: &ChatState, query: &str, only: Option<&ChatRef>) -> Vec<Hit> {
-    snapshot(st, only).search(query, LIMIT)
+    snapshot(st, only).search(query, usize::MAX)
 }
 
 /// A message of an archive note that the search of a room found (CHAT-435).
@@ -266,16 +266,22 @@ pub fn note_hits(io: &dyn NoteIo, user_id: &str, room_id: &str, query: &str, lim
     hits
 }
 
-/// The hits of a room's search in one list, newest first, at most [`LIMIT`]: the loaded messages, and the
+/// The hits of a room's search in one list, newest first: the first `most` of them, and how many there are. The loaded messages, and the
 /// messages of the notes that are not among them (a message that is loaded and archived is listed once,
 /// as the loaded one, which the room scrolls to).
-pub fn room_hits(loaded: Vec<Hit>, from_notes: &[NoteHit]) -> Vec<RoomHit> {
+pub fn room_hits(loaded: Vec<Hit>, from_notes: &[NoteHit], most: usize) -> (Vec<RoomHit>, usize) {
     let loaded_ids: HashSet<String> = loaded.iter().map(|h| super::render::anchor(&h.event_id)).collect();
-    let mut all: Vec<RoomHit> = loaded.into_iter().map(RoomHit::Loaded).collect();
-    all.extend(from_notes.iter().filter(|n| !loaded_ids.contains(&n.anchor)).cloned().map(RoomHit::Note));
-    all.sort_by_key(|h| std::cmp::Reverse(h.when()));
-    all.truncate(LIMIT);
-    all
+    let notes: Vec<&NoteHit> = from_notes.iter().filter(|n| !loaded_ids.contains(&n.anchor)).collect();
+    let total = loaded.len() + notes.len();
+    // both are newest first: the newer of the two heads is next, so a longer list begins with the rows of a shorter one
+    let mut loaded = loaded.into_iter().map(RoomHit::Loaded).peekable();
+    let mut notes = notes.into_iter().map(|n| RoomHit::Note(n.clone())).peekable();
+    let rows = std::iter::from_fn(|| match (loaded.peek(), notes.peek()) {
+        (Some(l), Some(n)) if n.when() > l.when() => notes.next(),
+        (Some(_), _) => loaded.next(),
+        (None, _) => notes.next(),
+    });
+    (rows.take(most).collect(), total)
 }
 
 /// Is the note one of the room that `wanted` (the text of `in:`, folded) says (CHAT-436)? The room's name
@@ -458,20 +464,26 @@ mod tests {
         let from_notes = note_hits(&v, &entry.user_id, DEV, "release", LIMIT);
         let loaded_hits = search(&st, "release", Some(&here));
         assert!(!from_notes.is_empty() && !loaded_hits.is_empty());
-        let both = room_hits(loaded_hits.clone(), &from_notes);
+        let both = room_hits(loaded_hits.clone(), &from_notes, LIMIT).0;
         assert_eq!(both.len(), loaded_hits.len(), "everything that is archived is loaded too: one entry each");
         assert!(both.iter().all(|h| matches!(h, RoomHit::Loaded(_))));
         // a message of a note that is not loaded (a page the window has not asked for) joins them, in time order
         let mut older = from_notes[0].clone();
         older.anchor = "m-ffffffffffffffff".into();
         older.stamp = "2001-01-01 00:00".into();
-        let mixed = room_hits(loaded_hits.clone(), &[older.clone()]);
+        let mixed = room_hits(loaded_hits.clone(), &[older.clone()], LIMIT).0;
         assert_eq!(mixed.len(), loaded_hits.len() + 1);
         assert_eq!(mixed.last(), Some(&RoomHit::Note(older)), "the oldest at the end");
         assert!(mixed.windows(2).all(|w| w[0].when() >= w[1].when()));
-        // never more than the limit
+        // a page at a time, and every hit in the end
         let flood: Vec<NoteHit> = (0..LIMIT + 10).map(|i| NoteHit { anchor: format!("m-{i:016x}"), stamp: format!("2020-01-01 00:{:02}", i % 60), ..from_notes[0].clone() }).collect();
-        assert_eq!(room_hits(vec![], &flood).len(), LIMIT);
+        let mut flood = flood;
+        flood.sort_by(|a, b| (&b.stamp, b.sec).cmp(&(&a.stamp, a.sec)));
+        let (first, total) = room_hits(vec![], &flood, LIMIT);
+        assert_eq!((first.len(), total), (LIMIT, LIMIT + 10));
+        let (all, _) = room_hits(vec![], &flood, 2 * LIMIT);
+        assert_eq!(all.len(), LIMIT + 10);
+        assert_eq!(all[..LIMIT], first[..], "the rows shown stay");
     }
 
     // spec: CHAT-436

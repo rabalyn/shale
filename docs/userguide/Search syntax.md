@@ -188,7 +188,8 @@ back is loaded first). The fields are **`from:`** and **`in:`**.
 The **⋯** menu of a room has **Search this room's history** (**Ctrl+F** while a room is shown). It looks
 through the messages this window has loaded **and** through the notes your automatic archive and your saves
 made of this room (found by the `room-id` and `account` of their front matter), newest first. `from:` and
-words work as above; `in:` means nothing there, you are in the room already. A click on a loaded message opens
+words work as above; `in:` means nothing there, you are in the room already. It lists 60 hits and more as
+you scroll to the end of the list. A click on a loaded message opens
 the room scrolled to it; a click on a message of a note opens the note on that message.
 
 ## One room's notes in the search of everything
