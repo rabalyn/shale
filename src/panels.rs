@@ -1026,6 +1026,8 @@ impl ShaleApp {
             Modal::ConfirmTrash { rel } => {
                 // other notes that link to the file are named before it goes (VAULT-065)
                 let linkers = self.trash_linkers(rel);
+                // and the values that wait for it, which go with it (PPL-067)
+                let waiting = self.waiting_of(rel);
                 let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
                     if !linkers.is_empty() {
@@ -1034,10 +1036,18 @@ impl ShaleApp {
                             ui.label(rel_to_string(n));
                         }
                     }
+                    if !waiting.is_empty() {
+                        crate::theme::paragraph(ui, "These values wait for your answer and are thrown away with it:".to_string());
+                        for e in &waiting {
+                            let (field, change) = crate::properties_ui::waiting::describe(e);
+                            ui.label(format!("{}: {field}: {change}", crate::people::waiting::title(&e.note)));
+                        }
+                    }
                     ui.horizontal(|ui| {
                         if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
                             let r = rel.clone();
                             self.trash(&r);
+                            self.waiting_deleted(&r, &waiting);
                             keep = false;
                         }
                         if ui.button("Cancel").clicked() {

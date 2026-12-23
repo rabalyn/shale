@@ -15,6 +15,7 @@ mod colour;
 mod contact;
 mod edit;
 pub mod links;
+pub mod waiting;
 pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
@@ -88,6 +89,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
         }
         // the other record of a contact (ZAM-066)
         contact::row(ui, text, vault, rel, out);
+        waiting::rows(ui, rel, out);
         colour::row(ui, text, rel, out);
     });
 }
@@ -107,6 +109,7 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>
                 card_body(ui, &c, vault, rel, out);
             }
             contact::row(ui, text, vault, rel, out);
+            waiting::rows(ui, rel, out);
             colour::row(ui, text, rel, out);
             // the same toggle as the reading view's card has (EDIT-187)
             if edit::toggle(ui, editing) {

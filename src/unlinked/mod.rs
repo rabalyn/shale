@@ -10,6 +10,7 @@
 //! * this file: the pure data, the order and the list kept per state of the vault (PERF-001);
 //! * `view`: the widget of the tab.
 
+pub mod approve;
 mod view;
 
 #[cfg(test)]
@@ -28,16 +29,19 @@ pub enum Mode {
     Orphan,
     /// no other file links to it (it may link out)
     NoBacklinks,
+    /// not files but the values that wait for an answer (NAV-083)
+    ToApprove,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::Orphan, Mode::NoBacklinks];
+    pub const ALL: [Mode; 3] = [Mode::Orphan, Mode::NoBacklinks, Mode::ToApprove];
 
     /// The name saved with the tab.
     pub fn name(self) -> &'static str {
         match self {
             Mode::Orphan => "orphan",
             Mode::NoBacklinks => "no-backlinks",
+            Mode::ToApprove => "to-approve",
         }
     }
 
@@ -49,6 +53,7 @@ impl Mode {
         match self {
             Mode::Orphan => "Orphans",
             Mode::NoBacklinks => "No backlinks",
+            Mode::ToApprove => "To approve",
         }
     }
 
@@ -56,6 +61,7 @@ impl Mode {
         match self {
             Mode::Orphan => "Notes and drawings with no link in and none out.",
             Mode::NoBacklinks => "Notes and drawings that nothing links to; they may link out.",
+            Mode::ToApprove => "Values from another device or a source that wait for your answer.",
         }
     }
 
@@ -63,6 +69,7 @@ impl Mode {
         match self {
             Mode::Orphan => "No orphans: every note and drawing has a link.",
             Mode::NoBacklinks => "Every note and drawing is linked from another one.",
+            Mode::ToApprove => "Nothing waits for your answer.",
         }
     }
 }
@@ -195,6 +202,8 @@ pub struct Unlinked {
     /// how many times the vault was read (tests)
     #[cfg(test)]
     pub(crate) reads: usize,
+    /// the values that wait (NAV-083)
+    pub approve: approve::Approve,
     /// the controls drawn in the last frame and where (tests)
     pub rects: Vec<(String, eframe::egui::Rect)>,
 }

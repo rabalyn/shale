@@ -31,10 +31,12 @@ pub enum Answer {
 
 /// The answers `entry` allows; none is preselected.
 pub fn offered(entry: &Entry) -> Vec<Answer> {
-    if entry.missing {
+    if entry.missing || matches!(entry.what, What::Stored { anonymized: true, .. }) {
         return vec![Answer::Discard];
     }
     match &entry.what {
+        // a value that the note holds in a form Shale does not edit: nothing can be written
+        What::Stored { locked: true, .. } | What::New { locked: true, .. } => vec![Answer::Keep],
         What::Stored { items, current, .. } | What::New { items, current, .. } => {
             if current.is_empty() {
                 return vec![Answer::Take, Answer::Keep];
@@ -190,43 +192,138 @@ pub enum Refused {
     Form,
     /// the answer is not one of this entry
     NotOffered,
+    /// another of the answers given at once writes the same field
+    Another,
     Write(String),
 }
 
-/// PPL-064: give `answer` to `entry`. `listed` is what the list says now: an entry that is not in it, as the person saw it, is not
-/// answered.
+/// What [`answer_all`] did: one [`Undo`] for each note, and the entries that were not answered with the reason.
+#[derive(Debug, Default)]
+pub struct Answered {
+    pub done: Vec<Undo>,
+    pub refused: Vec<(Entry, Refused)>,
+}
+
+/// NAV-084: give `answer` to every entry of `entries`. Each note is written once however many of its entries are answered, and an entry
+/// that cannot be written is left with its reason while the others are done.
+pub fn answer_all(tree: &TreeGuard, root: &Path, books: &[String], listed: &[Entry], entries: &[Entry], answer: Answer, notes: &mut dyn Notes) -> Answered {
+    let mut groups: Vec<(&Path, Vec<&Entry>)> = vec![];
+    for entry in entries {
+        match groups.iter_mut().find(|(note, _)| *note == entry.note) {
+            Some((_, list)) => list.push(entry),
+            None => groups.push((&entry.note, vec![entry])),
+        }
+    }
+    let mut out = Answered::default();
+    for (note, group) in groups {
+        let book = super::store::book_of(note, books).unwrap_or_default();
+        let (undo, refused) = answer_note(tree, root, &book, listed, &group, answer, notes);
+        out.done.extend(undo);
+        out.refused.extend(refused);
+    }
+    out
+}
+
+/// PPL-064: give `answer` to one entry (the tests of each answer).
+#[cfg(test)]
 pub fn answer(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], entry: &Entry, answer: Answer, notes: &mut dyn Notes) -> Result<Undo, Refused> {
-    if !offered(entry).contains(&answer) {
-        return Err(Refused::NotOffered);
+    let (undo, mut refused) = answer_note(tree, root, book, listed, &[entry], answer, notes);
+    match refused.pop() {
+        Some((_, why)) => Err(why),
+        None => undo.ok_or(Refused::Changed),
     }
-    if !listed.contains(entry) {
-        return Err(Refused::Changed);
-    }
-    let write = |e: std::io::Error| Refused::Write(e.to_string());
-    let stored = match &entry.what {
-        What::Stored { stored, .. } => Some(stored),
-        _ => None,
-    };
-    if let Some(s) = stored {
-        if crate::fsutil::read(root.join(&s.file)).ok().as_ref() != Some(&s.bytes) {
-            return Err(Refused::Changed);
+}
+
+/// The field an answer to `entry` writes.
+fn written_field(entry: &Entry, answer: Answer) -> Option<String> {
+    matches!(answer, Answer::Take | Answer::Add).then(|| new_value(entry).map(|(field, _)| field.to_lowercase())).flatten()
+}
+
+/// PPL-064: the entries `entries` of one note. `listed` is what the list says now: an entry that is not in it, as the person saw it, is
+/// not answered. The note is written once, before any waiting file is removed or made.
+fn answer_note(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], entries: &[&Entry], answer: Answer, notes: &mut dyn Notes) -> (Option<Undo>, Vec<(Entry, Refused)>) {
+    let mut refused: Vec<(Entry, Refused)> = vec![];
+    let mut wanted: Vec<&Entry> = vec![];
+    let mut fields: Vec<String> = vec![];
+    for &entry in entries {
+        let why = if !offered(entry).contains(&answer) {
+            Some(Refused::NotOffered)
+        } else if !listed.contains(entry) || !unchanged(root, entry) {
+            Some(Refused::Changed)
+        } else {
+            // taking one value and then another would throw the first one away
+            match written_field(entry, answer) {
+                Some(field) if answer == Answer::Take && fields.contains(&field) => Some(Refused::Another),
+                field => {
+                    fields.extend(field);
+                    None
+                }
+            }
+        };
+        match why {
+            Some(why) => refused.push((entry.clone(), why)),
+            None => wanted.push(entry),
         }
     }
-    let mut undo = Undo { note: entry.note.clone(), text: None, removed: vec![], added: vec![] };
+    let Some(note) = wanted.first().map(|e| e.note.clone()) else { return (None, refused) };
+    let mut undo = Undo { note: note.clone(), text: None, removed: vec![], added: vec![] };
     if !matches!(answer, Answer::Keep | Answer::Discard) {
-        // the text the answer was worked out from, so that a note that cannot take it is told apart from one that changed
-        let form = std::cell::Cell::new(false);
-        let wrote = notes.change(tree, &entry.note, &|text| {
-            let new = edit(text, entry, answer);
-            form.set(new.is_none());
-            new.filter(|n| n != text)
+        // the entries whose value the note cannot take, as found on the text that was changed
+        let form = std::cell::RefCell::new(Vec::new());
+        let wrote = notes.change(tree, &note, &|text| {
+            let mut new = text.to_string();
+            let mut cannot = vec![];
+            for (i, entry) in wanted.iter().enumerate() {
+                match edit(&new, entry, answer) {
+                    Some(next) => new = next,
+                    None => cannot.push(i),
+                }
+            }
+            *form.borrow_mut() = cannot;
+            (new != text).then_some(new)
         });
-        undo.text = wrote.map_err(Refused::Write)?;
-        match &undo.text {
-            None if form.get() => return Err(Refused::Form),
-            None => return Err(Refused::Changed),
-            Some((_, after)) => holds(root, &entry.note, after, entry, answer)?,
+        let cannot = form.into_inner();
+        for &i in cannot.iter().rev() {
+            refused.push((wanted.remove(i).clone(), Refused::Form));
         }
+        let why = match wrote {
+            Err(e) => Some(Refused::Write(e)),
+            Ok(None) => Some(Refused::Changed),
+            Ok(Some(text)) => {
+                undo.text = Some(text);
+                None
+            }
+        };
+        if let Some(why) = why {
+            refused.extend(wanted.into_iter().map(|e| (e.clone(), why.clone())));
+            return (None, refused);
+        }
+    }
+    for entry in wanted {
+        let after = undo.text.as_ref().map(|(_, after)| after.clone());
+        match settle(tree, root, book, entry, answer, after.as_deref(), &mut undo) {
+            Ok(()) => {}
+            Err(why) => refused.push((entry.clone(), why)),
+        }
+    }
+    let nothing = undo.text.is_none() && undo.removed.is_empty() && undo.added.is_empty();
+    ((!nothing).then_some(undo), refused)
+}
+
+/// The waiting file of `entry` holds what was listed.
+fn unchanged(root: &Path, entry: &Entry) -> bool {
+    match &entry.what {
+        What::Stored { stored, .. } => crate::fsutil::read(root.join(&stored.file)).ok().as_ref() == Some(&stored.bytes),
+        _ => true,
+    }
+}
+
+/// What follows the write of the note for one entry: its waiting file goes (only when the note on disk holds the answer), or a declined
+/// value is remembered.
+fn settle(tree: &TreeGuard, root: &Path, book: &Path, entry: &Entry, answer: Answer, after: Option<&str>, undo: &mut Undo) -> Result<(), Refused> {
+    let write = |e: std::io::Error| Refused::Write(e.to_string());
+    if let Some(after) = after {
+        holds(root, &entry.note, after, entry, answer)?;
     }
     match (&entry.what, answer) {
         (What::Stored { stored, .. }, _) => {
@@ -249,7 +346,7 @@ pub fn answer(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], entr
         }
         _ => {}
     }
-    Ok(undo)
+    Ok(())
 }
 
 /// The note **on disk** holds the value that was taken: only then may its waiting file go (no value only in a buffer).

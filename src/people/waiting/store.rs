@@ -66,6 +66,18 @@ pub enum Problem {
     TooMany,
 }
 
+impl Problem {
+    /// What the view says about the file.
+    pub fn words(&self) -> String {
+        match self {
+            Problem::Damaged(why) => why.clone(),
+            Problem::Newer(v) => format!("Written by a newer Shale (format {v}); update Shale to answer it."),
+            Problem::TooLarge => "The waiting file is too large and is not read.".into(),
+            Problem::TooMany => "There are too many waiting files in this folder; not all are read.".into(),
+        }
+    }
+}
+
 /// What the `.waiting/` folders of the books hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {

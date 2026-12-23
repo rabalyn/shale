@@ -6,6 +6,9 @@
 pub mod answer;
 pub mod store;
 
+/// PPL-067: a note, a folder or a book was renamed or moved in Shale.
+pub use store::rename as moved;
+
 use crate::markdown;
 use crate::people::books::in_books;
 use crate::people::groups::{block, is_group, markers};
@@ -48,9 +51,13 @@ pub enum What {
         /// how many values the field has, when it is a list of phones or addresses
         items: Option<usize>,
         stored: Box<Stored>,
+        /// the note holds the field in a form that Shale does not edit
+        locked: bool,
+        /// the note was anonymized (ZAM-048): the value is not shown or searched, only thrown away
+        anonymized: bool,
     },
     /// new data of a source (PPL-030): the person's note is `note`, the source's `from`
-    New { field: String, value: String, current: String, items: Option<usize>, from: PathBuf },
+    New { field: String, value: String, current: String, items: Option<usize>, from: PathBuf, locked: bool },
     /// the marked lines of a group block (PPL-043)
     Block { group: String, added: Vec<String>, removed: Vec<String> },
     /// one person marked removed from a group
@@ -67,9 +74,35 @@ pub enum What {
 pub struct Listing {
     pub entries: Vec<Entry>,
     /// waiting files that ask nothing any more (the note holds the value; a source went back to the person's own): they can be removed
-    pub stale: Vec<Stored>,
+    pub stale: Vec<Stale>,
     /// files in `.waiting/` that cannot be read; they are kept
     pub problems: Vec<(PathBuf, Problem)>,
+}
+
+/// A waiting file that asks nothing any more, and the note it is about.
+#[derive(Clone, Debug)]
+pub struct Stale {
+    pub stored: Stored,
+    pub note: PathBuf,
+}
+
+/// Whether the note **on disk** still says that `stale` asks nothing: the list is made from the index, which may hold text that is only
+/// in a buffer (PPL-064: no value only in memory).
+pub fn still_stale(root: &Path, stale: &Stale) -> bool {
+    match &stale.stored.record.kind {
+        // a declined value holds no value
+        Kind::Declined { .. } => true,
+        Kind::Field { value, .. } => vault::read_note_bytes(&root.join(&stale.note)).is_ok_and(|n| holds_value(&values_of(&n.text, &stale.stored.record.field), value)),
+    }
+}
+
+fn values_of(text: &str, field: &str) -> Vec<String> {
+    values(&markdown::front_matter_values(text), &[&field.to_lowercase()])
+}
+
+fn holds_value(now: &[String], waiting: &str) -> bool {
+    let value = markdown::yaml_scalar(waiting);
+    now.contains(&value) || (value.is_empty() && now.is_empty())
 }
 
 /// The list of the vault at `root` with the address books `books`, from the notes `notes`. A vault without waiting files, sources and marks
@@ -162,20 +195,23 @@ fn of_files(contents: &Contents, books: &[String], notes: &Notes, by_path: &Hash
         let Kind::Field { value, .. } = &stored.record.kind else { continue };
         let note = note_of(stored, books, notes, by_path);
         let field = stored.record.field.clone();
-        let values_now = note.and_then(|rel| by_path.get(rel)).map(|n| values(&markdown::front_matter_values(&n.text), &[&field.to_lowercase()]));
+        let index = note.and_then(|rel| by_path.get(rel));
+        let values_now = index.map(|n| values_of(&n.text, &field));
         let current = values_now.as_ref().map(|v| v.join(", ")).unwrap_or_default();
-        let value = markdown::yaml_scalar(value);
         // PPL-064: what a crash between the note's write and the file's removal leaves is no question any more
-        if values_now.as_ref().is_some_and(|v| v.contains(&value) || (value.is_empty() && v.is_empty())) {
-            out.stale.push(stored.clone());
+        if let (Some(rel), true) = (note, values_now.as_ref().is_some_and(|v| holds_value(v, value))) {
+            out.stale.push(Stale { stored: stored.clone(), note: rel.to_path_buf() });
             continue;
         }
+        let anonymized = index.is_some_and(|n| anonymized(&markdown::front_matter_values(&n.text)));
+        let locked = index.is_some_and(|n| !crate::properties::editable(&n.text, &field));
+        let value = if anonymized { String::new() } else { markdown::yaml_scalar(value) };
         out.entries.push(Entry {
             note: note.map_or_else(|| stored.record.note.clone(), Path::to_path_buf),
             missing: note.is_none(),
             source: stored.record.source.clone(),
             day: stored.record.day.clone(),
-            what: What::Stored { items: is_list_field(&field).then(|| values_now.map_or(0, |v| v.len())), field, value, current, stored: Box::new(stored.clone()) },
+            what: What::Stored { items: is_list_field(&field).then(|| values_now.map_or(0, |v| v.len())), field, value, current, stored: Box::new(stored.clone()), locked, anonymized },
         });
     }
 }
@@ -233,7 +269,7 @@ fn of_sources(contents: &Contents, books: &[String], notes: &Notes, by_path: &Ha
                     missing: false,
                     source: source.clone(),
                     day: String::new(),
-                    what: What::New { field: key.to_string(), value, current: have.join(", "), items: field.list.then_some(have.len()), from: from.clone() },
+                    what: What::New { field: key.to_string(), value, current: have.join(", "), items: field.list.then_some(have.len()), from: from.clone(), locked: !crate::properties::editable(&note.text, key) },
                 });
             }
         }
@@ -241,7 +277,7 @@ fn of_sources(contents: &Contents, books: &[String], notes: &Notes, by_path: &Ha
     for stored in contents.stored.iter().filter(|s| matches!(s.record.kind, Kind::Declined { .. })) {
         let Some(person) = note_of(stored, books, notes, by_path) else { continue };
         if offered.get(&(person.to_path_buf(), stored.record.field.clone(), stored.record.source.clone())) == Some(&false) {
-            out.stale.push(stored.clone());
+            out.stale.push(Stale { stored: stored.clone(), note: person.to_path_buf() });
         }
     }
 }
