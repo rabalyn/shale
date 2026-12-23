@@ -19,7 +19,7 @@ pub mod seen;
 pub mod update;
 
 pub use change::Change;
-pub use model::is_group;
+pub use model::{is_group, is_second_copy};
 
 #[cfg(test)]
 mod groups_tests;

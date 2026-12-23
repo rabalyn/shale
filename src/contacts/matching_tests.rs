@@ -260,3 +260,18 @@ fn data_026_a_contact_note_with_a_byte_order_mark_is_found_matched_and_written_w
     assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"), "matched by the address of the own note, which has a mark too: {text}");
     assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found).unwrap(), 0, "a run again writes nothing");
 }
+
+// spec: SYNC-133
+#[test]
+fn sync_133_a_conflict_copy_of_an_own_note_is_no_second_person_for_the_matching() {
+    let (_d, root) = disk("matching-conflict-copy");
+    let contact = root.join("addons/Zammad-Kontakte/2026/10/Max Mustermann.md");
+    std::fs::write(&contact, ZAMMAD).unwrap();
+    for name in ["Max Mustermann.md", "Max Mustermann (conflict 2026-11-14 1200).md"] {
+        std::fs::write(root.join("Adressbuch").join(name), "max@kunde.example\n").unwrap();
+    }
+    let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
+    run(crate::git::TreeGuard::shared_test(), &root, &own, std::slice::from_ref(&contact)).unwrap();
+    let text = std::fs::read_to_string(&contact).unwrap();
+    assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\n"), "{text}");
+}

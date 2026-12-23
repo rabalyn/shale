@@ -35,14 +35,20 @@ pub(super) fn link_target(entry: &str) -> Option<String> {
     markdown::find_links(entry).into_iter().find(|l| !l.embed).map(|l| l.target)
 }
 
+/// A conflict copy of a note that is there: no second person or group (SYNC-133), so matching, completion and group lists leave it out. A copy whose original
+/// is gone is a note like any other.
+pub fn is_second_copy(vault: &Vault, rel: &Path) -> bool {
+    vault.conflict_of(rel).is_some_and(|c| c.original.is_some())
+}
+
 /// Is the note `rel` a group note: in one of the address books `books` and a group by its text in the index (PPL-039).
 pub fn is_group_note(vault: &Vault, books: &[String], rel: &Path) -> bool {
-    in_books(rel, books) && vault.notes.get(rel).is_some_and(|n| is_group(&n.text))
+    in_books(rel, books) && !is_second_copy(vault, rel) && vault.notes.get(rel).is_some_and(|n| is_group(&n.text))
 }
 
 /// Is the note `rel` a person: a note of an address book that is no group.
 pub fn is_person_note(vault: &Vault, books: &[String], rel: &Path) -> bool {
-    in_books(rel, books) && vault.notes.get(rel).is_some_and(|n| !is_group(&n.text))
+    in_books(rel, books) && !is_second_copy(vault, rel) && vault.notes.get(rel).is_some_and(|n| !is_group(&n.text))
 }
 
 /// The person notes the members of the group note `group` (written `text`) resolve to, in the order written, each once; an entry
@@ -79,7 +85,7 @@ impl Index {
     /// The groups among the notes of the address books `books`, read from the notes of the index (no file is read).
     pub fn build(vault: &Vault, books: &[String]) -> Index {
         let mut index = Index::default();
-        for (rel, n) in vault.notes.iter().filter(|(rel, _)| in_books(rel, books)) {
+        for (rel, n) in vault.notes.iter().filter(|(rel, _)| in_books(rel, books) && !is_second_copy(vault, rel)) {
             if is_group(&n.text) {
                 index.members.insert(rel.clone(), person_notes(vault, books, rel, &n.text));
             }

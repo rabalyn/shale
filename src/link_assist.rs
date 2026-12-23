@@ -1009,7 +1009,7 @@ impl LinkAssist {
             .files
             .iter()
             .filter(|f| {
-                vault.file(&f.rel).is_some_and(|e| e.kind == crate::vault::FileKind::Note) && {
+                vault.file(&f.rel).is_some_and(|e| e.kind == crate::vault::FileKind::Note) && !crate::people::groups::is_second_copy(vault, &f.rel) && {
                     let rel = crate::vault::rel_to_string(&f.rel).to_lowercase();
                     prefixes.iter().any(|p| rel.starts_with(p))
                 }
@@ -1602,5 +1602,22 @@ mod tests {
         assist.books = vec!["Nowhere".into()];
         assist.fill_suggestions(&vault, "p ann", "");
         assert!(assist.ac_items.iter().all(|(_, exists)| !exists), "no contact in another address book: {:?}", assist.ac_items);
+    }
+
+    // spec: SYNC-133
+    #[test]
+    fn sync_133_the_people_list_offers_no_conflict_copy_of_a_contact() {
+        let dir = test_dir::TestDir::new("test-copy-assist");
+        std::fs::create_dir_all(dir.join("Kontakte")).unwrap();
+        for name in ["Anna.md", "Anna (conflict 2026-11-14 1200).md", "Annika (conflict 2026-11-14 1200).md"] {
+            std::fs::write(dir.join("Kontakte").join(name), "").unwrap();
+        }
+        let vault = Vault::open(&dir).unwrap();
+        let mut assist = LinkAssist::new(egui::Id::unique("copies"));
+        assist.books = vec!["Kontakte".into()];
+        assist.fill_suggestions(&vault, "p ann", "");
+        let found: Vec<&String> = assist.ac_items.iter().filter(|(_, exists)| *exists).map(|(t, _)| t).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|t| !t.contains("Anna (conflict")), "{found:?}");
     }
 }

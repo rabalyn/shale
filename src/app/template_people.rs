@@ -13,7 +13,8 @@ use std::path::PathBuf;
 
 /// The names of the person notes of every address book (PPL-001, ZAM-060), sorted by name, each name once. A group is no person (PPL-039).
 pub(super) fn people_names(vault: &Vault, books: &[String]) -> Vec<String> {
-    let mut names: Vec<String> = vault.notes.iter().filter(|(rel, n)| in_books(rel, books) && !is_group(&n.text)).filter_map(|(rel, _)| rel.file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
+    let mut names: Vec<String> =
+        vault.notes.iter().filter(|(rel, n)| in_books(rel, books) && !is_group(&n.text) && !model::is_second_copy(vault, rel)).filter_map(|(rel, _)| rel.file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
     names.sort_by_cached_key(|n| (name_key(n), n.clone()));
     names.dedup_by(|a, b| name_key(a) == name_key(b));
     names
@@ -103,5 +104,24 @@ impl super::ShaleApp {
                 flow.pick(name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: SYNC-133
+    #[test]
+    fn sync_133_a_template_question_offers_no_conflict_copy_of_a_person_or_group() {
+        let dir = test_dir::TestDir::new("template-copies");
+        std::fs::create_dir_all(dir.join("Kontakte")).unwrap();
+        for (name, text) in [("Anna", ""), ("Anna (conflict 2026-11-14 1200)", ""), ("Team", "---\nmembers: []\n---\n"), ("Team (conflict 2026-11-14 1200)", "---\nmembers: []\n---\n")] {
+            std::fs::write(dir.join("Kontakte").join(format!("{name}.md")), text).unwrap();
+        }
+        let vault = Vault::open(&dir).unwrap();
+        let books = vec!["Kontakte".to_string()];
+        assert_eq!(people_names(&vault, &books), ["Anna"]);
+        assert_eq!(group_notes(&vault, &books), [PathBuf::from("Kontakte").join("Team.md")]);
     }
 }

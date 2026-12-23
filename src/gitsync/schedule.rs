@@ -213,6 +213,7 @@ impl ShaleApp {
         if !all_copies.is_empty() {
             msg.push(format!("both versions kept, see {}", all_copies.join(", ")));
         }
+        msg.extend(report.differing_notes());
         if !msg.is_empty() {
             self.toast(format!("Git sync: {}", msg.join("; ")));
         }
