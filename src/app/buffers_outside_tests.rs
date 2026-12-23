@@ -227,6 +227,40 @@ fn addon_023_save_all_while_the_move_has_not_begun_saves_at_the_present_path() {
     assert_eq!(unstamped(&std::fs::read_to_string(d.join("N.md")).unwrap()), "base\ntyped\n", "saved where the note is");
 }
 
+// spec: VAULT-071
+#[test]
+fn vault_071_a_rename_move_or_trash_while_the_move_has_the_files_is_refused_without_a_wait_and_changes_nothing() {
+    let _cfg = crate::config::testing::TestConfig::new("buffers-outside-gate");
+    let (mut app, d) = typed_window("gate", false);
+    // only a guard against a hang: without the gate each call below waits this long for the lock
+    app.sync.tree_wait = Some(Duration::from_millis(50));
+    let gates = app.addons_move_test_job(Report::default());
+    gates.hold_the_lock();
+    let waits = app.sync.tree.waits();
+    assert!(app.rename(Path::new("N.md"), "M").is_err(), "a rename is refused");
+    assert!(app.move_into(Path::new("N.md"), Path::new("sub")).is_err(), "a move is refused");
+    app.trash(Path::new("N.md"));
+    assert_eq!(app.sync.tree.waits(), waits, "the window did not wait for the lock");
+    let said = crate::i18n::tr("files-being-moved");
+    assert_eq!(app.toasts.iter().filter(|(t, _)| *t == said).count(), 3, "each of the three says why: {:?}", app.toasts);
+    assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "base\n", "the file is as it was");
+    assert!(!d.join("M.md").exists() && !d.join("sub").exists() && !d.join(".trash").exists(), "nothing was made");
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!((doc.text.to_string(), doc.dirty), ("base\ntyped\n".to_string(), true), "the typed text stays in the buffer");
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+}
+
+// spec: VAULT-071
+#[test]
+fn vault_071_a_move_that_has_not_taken_the_lock_yet_refuses_nothing() {
+    let _cfg = crate::config::testing::TestConfig::new("buffers-outside-gate-not-begun");
+    let (mut app, _d) = typed_window("gate-not-begun", false);
+    let _gates = app.addons_move_test_job(Report::default());
+    assert!(app.addons_move.running());
+    assert!(app.hold_sync_tree().is_some(), "the lock is free and the job has not begun: the action goes on");
+}
+
 // spec: DATA-011, ADDON-023, SYNC-013
 #[test]
 fn data_011_exit_while_the_move_holds_the_lock_rescues_the_text_under_its_old_path_and_makes_no_file_in_the_vault() {
