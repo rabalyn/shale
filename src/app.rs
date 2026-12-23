@@ -359,6 +359,7 @@ mod migrate_caldav;
 #[cfg(test)]
 mod migrate_caldav_tests;
 mod outside_copy;
+mod paste_files;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
@@ -549,10 +550,6 @@ pub enum Modal {
     ImportSummary(Box<crate::import::summary::ImportSummary>),
     /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
     LiftPaste {
-        text: String,
-    },
-    /// pasted files outside the vault: copy them into the vault or link them where they are? (MEDIA-019)
-    OutsideFiles {
         text: String,
     },
     /// the first download of an add-on's link source into this vault: allow it? (EXT-441)
@@ -848,10 +845,6 @@ pub enum Action {
     ShiftHeadings(PathBuf),
     /// paste this text into the open note's editor (the answer to the question above)
     PasteText(String),
-    /// the pasted text names media files outside the vault and the setting is Ask: copy or link? (MEDIA-019)
-    AskOutsideFiles(String),
-    /// bring these pasted files into the open note's editor as the answer says (the answer to the question above)
-    PasteFiles(String, crate::media::intake::Choice),
 }
 
 #[derive(Default)]
@@ -4511,12 +4504,6 @@ impl ShaleApp {
                 Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
                 Action::AskLiftHeadings(text) => self.open_paste_modal(Modal::LiftPaste { text }),
                 Action::ShiftHeadings(rel) => self.shift_headings(&rel),
-                Action::AskOutsideFiles(text) => self.open_paste_modal(Modal::OutsideFiles { text }),
-                Action::PasteFiles(text, how) => {
-                    if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
-                        tab.editor.pending_files = Some((text, how));
-                    }
-                }
                 Action::PasteText(text) => {
                     if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
                         tab.editor.pending_paste = Some(text);
@@ -4957,6 +4944,9 @@ impl eframe::App for ShaleApp {
         if replace_nul_in_input(&mut raw.events) {
             self.toast("A NUL character in the pasted text was replaced by \u{fffd}.");
         }
+        if let Some(message) = self.drag.paste.arrive(ctx, raw) {
+            self.toast(message);
+        }
         self.events_frame(ctx, raw);
     }
 
@@ -5043,7 +5033,7 @@ impl ShaleApp {
         self.file_safety_tick(ui.ctx());
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
-        self.outside_copy_tick();
+        self.file_copies_tick();
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
@@ -5125,7 +5115,7 @@ impl ShaleApp {
             self.script.note_texts(ui.ctx());
         }
         self.process_actions();
-        self.ask_wakes(ui.ctx());
+        self.frame_end(ui.ctx());
     }
 }
 
@@ -5241,7 +5231,6 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::CreateLinkedNote { name, cursor } => app_actions.push(Action::CreateLinkedNote { name, from: from.to_path_buf(), cursor }),
         EditorAction::AddBlockId { note, line, text, id } => app_actions.push(Action::AddBlockId { from: from.to_path_buf(), note, line, text, id }),
         EditorAction::AskLiftHeadings(text) => app_actions.push(Action::AskLiftHeadings(text)),
-        EditorAction::AskOutsideFiles(text) => app_actions.push(Action::AskOutsideFiles(text)),
         EditorAction::CopyOutside(target) => app_actions.push(Action::CopyOutside { rel: from.to_path_buf(), target: Some(target) }),
         EditorAction::OpenVaultSettings => app_actions.push(Action::OpenVaultSettings),
         EditorAction::Property(a) => handle_reader_action(app_actions, a, from),

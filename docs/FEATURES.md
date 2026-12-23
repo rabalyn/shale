@@ -291,6 +291,10 @@ section of Settings → Keybindings that holds them.
 
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
+  Its lists and the toolbar's are the same, with the same keys and icons (EDIT-332, #1598).
+
+  ![The callout list of the right-click menu, each type with its icon](userguide/z_media/screenshots/editor-menu-callouts.webp)
+
   ![The heading list of the right-click menu](userguide/z_media/screenshots/editor-menu-headings.webp)
 
   ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)
@@ -308,10 +312,12 @@ section of Settings → Keybindings that holds them.
   copied to the media folder (`z_media/<year>/<month>/` unless the vault chose another one, below), or (a picture, PDF, sound or video) linked where it is, or
   asked about, as Settings → Import → Files from outside the vault says; the last line of the picker
   shows what a pick does and **Alt+Shift+L** (definable, KEY-002) changes it for this pick (MEDIA-019).
-- Paste a picture (Ctrl+V, or `p` in vim mode) and it is saved in the media folder as
-  `Pasted image.png` with a link at the cursor; paste files copied in a file manager (pictures, PDFs,
-  audio, video) and they are copied there and linked, one link per line, or linked where they are,
-  or a small question asks which (the same setting). Other text pastes as usual.
+- **Pasting files and pictures** (MEDIA-033): Ctrl+V (Cmd+V), the menu's Paste or `p` in vim mode copy the files
+  or the picture on the clipboard into the media folder and put the link at the cursor, one link per line, without
+  asking (a picture as `Pasted image.png`; with **Link where they are** pictures, PDFs, audio and video are linked
+  instead). The same paste attaches to a mail, links in a chat box and adds pictures to a social post. Folders,
+  links and network paths are refused with a message, and a big copy runs in the background. Other text pastes as
+  usual.
 
 - **Sound players.** `![[song.mp3]]` shows a small player instead of a link, in the editor, the
   markdown preview and the reading view (mp3, ogg, oga, flac, m4a, aac and wav play, also the A-law and µ-law WAV files of phone systems
@@ -351,8 +357,9 @@ section of Settings → Keybindings that holds them.
   (MEDIA-023): Settings → Add-ons → Sync says how many files the vault links from outside, and the caption of such
   a file says "Outside the vault: not synced" on hover. A published site copies such a file only when
   **Settings → Add-ons → Publishing → Include files from outside the vault** is ticked (off by default).
-  **Settings → Import → Files from outside the vault** says what a pick with `[!`, a paste or an import
-  does with a picture, PDF, sound or video that is not in the vault: **Ask** (the start value), **Copy
+  **Settings → Import → Files from outside the vault** says what a pick with `[!` or an import
+  does with a picture, PDF, sound or video that is not in the vault (a paste never asks and copies, except with
+  Link where they are, MEDIA-033): **Ask** (the start value), **Copy
   into the vault** or **Link where they are** (MEDIA-019); the library folders of this computer (a name
   and a folder each) are set on the same page. A linked file under a library folder is written
   `![[@Videos/2024/a.mp4]]`, any other `![](<file:///…>)` (MEDIA-020). Nothing is linked because it lies
@@ -1870,7 +1877,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   characters), on Mastodon a content warning and who may see the post (a reply starts with the
   author's @mention and is no more public than the post it answers), up to **4 pictures with a
   description each** (**Choose pictures…** opens the system's file dialog, or drop picture files
-  on the box, or paste a picture with Ctrl+V, or type the path of a file or of one in the vault;
+  on the box, or paste a picture or a picture or video file with Ctrl+V (stored in the vault when one is open), or type
+  the path of a file or of one in the vault;
   JPEG, PNG, GIF, WebP; Bluesky takes 1 MB, so bigger pictures are scaled down) or **one video** (MP4, QuickTime, WebM, MPEG; up to
   what the server allows and 100 MB; on Bluesky it goes through the video service, with its size sent along and a video over 10 minutes refused when ffmpeg is installed), a **language** for the post (starts with the
   setting Post language), on Mastodon a **poll** (options, duration, several choices, hidden totals; not together with

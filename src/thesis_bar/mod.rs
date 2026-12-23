@@ -11,7 +11,7 @@ use crate::format_bar::{caret, separator, text_galley, text_tool, tool, Label, B
 use crate::key_badges::Badges;
 use crate::keys::Action;
 use crate::theme;
-use edit::{CaptionAt, Floats, Marker, Op, Part};
+use edit::{CaptionAt, Floats, Insertion, Op, Part};
 use eframe::egui::{self, CornerRadius, Pos2, Ui, Vec2};
 use std::ops::Range;
 
@@ -123,6 +123,16 @@ fn entry(ui: &mut Ui, label: &str, enabled: bool, on: bool) -> bool {
     b.clicked()
 }
 
+/// A row of the Insert menu: the name and what is typed, drawn as the rows of the other menus are (EDIT-328).
+fn insertion_row(ui: &mut Ui, row: Insertion, enabled: bool) -> bool {
+    let name = egui::RichText::new(row.label()).color(if enabled { theme::palette().text } else { theme::palette().faint });
+    let atoms = crate::note_entries::row::atoms(ui, name, "", &row.typed(), "", false);
+    let b = ui.add_enabled(enabled, egui::Button::new(atoms).frame(false).min_size(Vec2::new(160.0, 22.0)));
+    crate::script::hint(ui.ctx(), row.label(), b.rect);
+    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, row.label()));
+    b.clicked()
+}
+
 impl ThesisBar {
     /// Open the menu of a button in the next frame (its key, KEY-015).
     pub fn open(&mut self, menu: Menu) {
@@ -175,15 +185,17 @@ impl ThesisBar {
                 let note = info.note;
                 asks.push(popup(ui, &r, open == Some(Menu::Insert) && !cell, |ui| {
                     let mut pick = None;
-                    for m in Marker::ALL {
-                        if entry(ui, m.label(), !edit::has_marker(note, m), false) {
-                            pick = Some(Request::Op(Op::Marker(m)));
-                        }
-                    }
-                    ui.separator();
-                    for b in edit::Block::ALL {
-                        if entry(ui, b.label(), true, false) {
-                            pick = Some(Request::Op(Op::Block(b)));
+                    for row in Insertion::menu() {
+                        let Some(row) = row else {
+                            ui.separator();
+                            continue;
+                        };
+                        let (enabled, op) = match row {
+                            Insertion::Marker(m) => (!edit::has_marker(note, m), Op::Marker(m)),
+                            Insertion::Block(b) => (true, Op::Block(b)),
+                        };
+                        if insertion_row(ui, row, enabled) {
+                            pick = Some(Request::Op(op));
                         }
                     }
                     pick

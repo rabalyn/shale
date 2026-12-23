@@ -190,7 +190,7 @@ impl MailView {
                 });
             }
             StoreState::Ready(_) if self.compose.is_some() => {
-                let out = self.compose_view(ui, cfg, body, &mut rects);
+                let out = self.compose_area(ui, cfg, body, &mut rects);
                 self.apply_compose_out(cfg, out);
             }
             StoreState::Ready(_) => {

@@ -103,6 +103,10 @@ fn edit_331_what_a_source_inserts_is_behind_the_insert_list_with_its_label_icon_
     let after = list.iter().position(|i| i.what == What::Template).expect("the template") + 1;
     assert!(list.iter().skip(after).all(|i| matches!(i.what, What::Insert(_))), "{list:?}");
     assert!(list.iter().skip(after).any(|i| i.what == What::Insert(owner.to_string())), "{list:?}");
+    // one line parts them from Shale's own, in both menus
+    let menu = super::lists::insert_menu();
+    let first = menu.iter().position(|l| matches!(l, super::lists::Line::Entry(i) if matches!(i.what, What::Insert(_)))).expect("the first of them");
+    assert_eq!(menu.iter().enumerate().filter(|(_, l)| **l == super::lists::Line::Rule).map(|(n, _)| n).collect::<Vec<_>>(), [first - 1], "{menu:?}");
     assert!(found(plain).is_none(), "a source without an insert is not listed");
     crate::link_prefix::unregister(owner);
     assert!(found(owner).is_none(), "gone with its source");

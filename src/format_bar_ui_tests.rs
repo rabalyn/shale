@@ -2442,8 +2442,8 @@ impl Fx {
     }
 }
 
-/// The entry of Insert ▸ as it is painted, behind the room for its icon.
-const ECHO_ROW: &str = "      Picture from Echo";
+/// The name of the entry of [`offer_echo`] as it is painted.
+const ECHO_ROW: &str = "Picture from Echo";
 
 // spec: EDIT-331, EXT-445
 #[test]
@@ -2556,3 +2556,5 @@ fn edit_331_in_a_table_cell_of_the_grid_the_right_click_menu_has_what_a_source_i
     assert_eq!(fx.text(), CELLS);
     crate::link_prefix::unregister(owner);
 }
+
+mod parity;
