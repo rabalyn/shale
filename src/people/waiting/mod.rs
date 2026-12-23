@@ -47,7 +47,7 @@ pub enum What {
         current: String,
         /// how many values the field has, when it is a list of phones or addresses
         items: Option<usize>,
-        stored: Stored,
+        stored: Box<Stored>,
     },
     /// new data of a source (PPL-030): the person's note is `note`, the source's `from`
     New { field: String, value: String, current: String, items: Option<usize>, from: PathBuf },
@@ -175,7 +175,7 @@ fn of_files(contents: &Contents, books: &[String], notes: &Notes, by_path: &Hash
             missing: note.is_none(),
             source: stored.record.source.clone(),
             day: stored.record.day.clone(),
-            what: What::Stored { items: is_list_field(&field).then(|| values_now.map_or(0, |v| v.len())), field, value, current, stored: stored.clone() },
+            what: What::Stored { items: is_list_field(&field).then(|| values_now.map_or(0, |v| v.len())), field, value, current, stored: Box::new(stored.clone()) },
         });
     }
 }

@@ -318,7 +318,7 @@ pub fn remove(tree: &TreeGuard, root: &Path, file: &Path, bytes: &[u8]) -> io::R
 pub fn restore(tree: &TreeGuard, root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     tree.covers(root)?;
     match put(root, file, bytes) {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fsutil::read(&root.join(file))? == bytes => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fsutil::read(root.join(file))? == bytes => Ok(()),
         other => other,
     }
 }

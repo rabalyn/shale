@@ -208,7 +208,7 @@ pub fn answer(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], entr
         _ => None,
     };
     if let Some(s) = stored {
-        if crate::fsutil::read(&root.join(&s.file)).ok().as_ref() != Some(&s.bytes) {
+        if crate::fsutil::read(root.join(&s.file)).ok().as_ref() != Some(&s.bytes) {
             return Err(Refused::Changed);
         }
     }

@@ -563,7 +563,7 @@ fn left_going(message: &str, why: &str) -> String {
 /// call fails, there is no abort, the note stays and the message says so, as for an edit kept nowhere else. After a successful undo the copies are untracked files (the report
 /// names them, `Made::kept`); the next sync commits them.
 fn undo_failed_merge(tree: &TreeGuard, git: &Git, vault: &Path, e: Failed, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> String {
-    let Failed { message, unkept, copies, reused, waiting, recheck } = e;
+    let Failed { message, unkept, copies, reused, recheck } = e;
     if let Some(path) = unkept {
         return left_going(&message, &format!("“{}” holds a text that is kept nowhere else and the undo would replace it", names::show(&path)));
     }
@@ -579,7 +579,7 @@ fn undo_failed_merge(tree: &TreeGuard, git: &Git, vault: &Path, e: Failed, kept:
     match git.run(vault, args!["merge", "--abort"]) {
         Ok(o) if o.ok => {
             // PPL-062: an undone merge removes the waiting files it wrote, and only those; the note holds our values again
-            for (file, bytes) in &waiting {
+            for (file, bytes) in &recheck.waiting {
                 if let Err(e) = store::remove(tree, vault, file, bytes) {
                     tracing::warn!("the waiting file {} of the undone merge stays: {e}", file.display());
                 }
@@ -622,14 +622,7 @@ pub(super) fn resolve(tree: &git::TreeGuard, git: &Git, vault: &Path, opts: &Opt
     match settle_all(git, vault, ident, &mut made, seen, &mut unmerged) {
         Ok(()) => Ok(()),
         // (`unkept` is the first look; the undo looks again, as its last step, after the copies are out of the index: `Failed::recheck`)
-        Err(message) => Err(Failed {
-            message,
-            unkept: conflict_file::first_unkept(&made, seen, &unmerged),
-            copies: made.taken.clone(),
-            reused: made.reused.clone(),
-            waiting: std::mem::take(&mut made.waiting),
-            recheck: Box::new(Recheck::of(&made, seen, &unmerged)),
-        }),
+        Err(message) => Err(Failed { message, unkept: conflict_file::first_unkept(&made, seen, &unmerged), copies: made.taken.clone(), reused: made.reused.clone(), recheck: Box::new(Recheck::of(&made, seen, &unmerged)) }),
     }
 }
 
@@ -655,14 +648,7 @@ fn finish_clean(tree: &git::TreeGuard, git: &Git, vault: &Path, opts: &Options, 
         foreign::check_merge(git, vault)?;
         commit(git, vault, ident, &["commit", "--quiet", "-m", msg]).map(|_| ())
     };
-    write().map_err(|message| Failed {
-        message,
-        unkept: conflict_file::first_unkept(&made, &seen, &unmerged),
-        copies: made.taken.clone(),
-        reused: made.reused.clone(),
-        waiting: std::mem::take(&mut made.waiting),
-        recheck: Box::new(Recheck::of(&made, &seen, &unmerged)),
-    })
+    write().map_err(|message| Failed { message, unkept: conflict_file::first_unkept(&made, &seen, &unmerged), copies: made.taken.clone(), reused: made.reused.clone(), recheck: Box::new(Recheck::of(&made, &seen, &unmerged)) })
 }
 
 /// PPL-062: this device's values of `change` are written as waiting files **before** the note is. When one cannot be written, or git would

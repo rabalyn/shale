@@ -35,8 +35,6 @@ pub(super) struct Failed {
     pub copies: Vec<PathBuf>,
     /// The copies of our side that an earlier try made and this run used again (`Made::reused`).
     pub reused: Vec<PathBuf>,
-    /// The waiting files made in this run, with their bytes (`Made::waiting`): an undone merge removes them (PPL-062).
-    pub waiting: Vec<(PathBuf, Vec<u8>)>,
     /// What the last look before the abort needs (`first_unkept` again, after the copies are out of the index).
     pub recheck: Box<Recheck>,
 }
@@ -49,19 +47,21 @@ pub(super) struct Recheck {
     safe: BTreeMap<PathBuf, Vec<u64>>,
     seen: BTreeMap<PathBuf, Option<u64>>,
     unmerged: Vec<PathBuf>,
+    /// the waiting files written in this run, which a successful undo removes (PPL-062)
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Failed {
     /// A failure with no conflict behind it (a clean merge whose check or commit failed, #1465): no copy was made and no file holds a text of ours that the undo could replace.
     pub(super) fn plain(vault: &Path, message: String) -> Failed {
-        let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![] };
-        Failed { message, unkept: None, copies: vec![], reused: vec![], waiting: vec![], recheck: Box::new(recheck) }
+        let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![], waiting: vec![] };
+        Failed { message, unkept: None, copies: vec![], reused: vec![], recheck: Box::new(recheck) }
     }
 }
 
 impl Recheck {
     pub(super) fn of(made: &Made, seen: &BTreeMap<PathBuf, Option<u64>>, unmerged: &[PathBuf]) -> Recheck {
-        Recheck { vault: made.vault.to_path_buf(), safe: made.safe.clone(), seen: seen.clone(), unmerged: unmerged.to_vec() }
+        Recheck { vault: made.vault.to_path_buf(), safe: made.safe.clone(), seen: seen.clone(), unmerged: unmerged.to_vec(), waiting: made.waiting.clone() }
     }
 
     /// [`first_unkept`], by looking at the files now.
@@ -82,8 +82,6 @@ pub(super) struct Made<'a> {
     pub taken: Vec<PathBuf>,
     /// the copies of our side that an earlier try made and that this run used again (not made in this run, so not in `taken`; they may be in `HEAD` already)
     pub reused: Vec<PathBuf>,
-    /// the waiting files written in this run (PPL-062)
-    pub waiting: Vec<(PathBuf, Vec<u8>)>,
     /// the paths git left in conflict in this merge (`merge_fingerprints`): no copy of ours is taken from one of them
     pub conflicted: &'a BTreeMap<PathBuf, Option<u64>>,
     /// per path: the digests of the texts that `git merge --abort` may put the commit's text over, because they are kept: every text that was made a copy (safe
@@ -91,6 +89,8 @@ pub(super) struct Made<'a> {
     /// text this run wrote at the path (what git left, `seen`, is added by [`first_unkept`])
     pub safe: BTreeMap<PathBuf, Vec<u64>>,
     pub report: &'a mut Report,
+    /// the waiting files written in this run (PPL-062)
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Made<'_> {
