@@ -17,11 +17,12 @@ struct W {
     app: ShaleApp,
     hl: Headless,
     script: Arc<Script>,
+    addon: &'static str,
     _dirs: [test_dir::TestDir; 2],
 }
 
 impl W {
-    fn new(addon: &str, letter: &str) -> W {
+    fn new(addon: &'static str, letter: &str) -> W {
         let tail = "\n[link_source]\nname = \"Fixture\"\nicon = \"server\"\n";
         let f = with_manifest(addon, addon, &format!("link_assist = \"{letter}\""), tail);
         f.script.features.lock().unwrap().push(shale_source_protocol::feature::LINK_SOURCE.to_string());
@@ -36,7 +37,7 @@ impl W {
         app.cfg.addons.insert(addon.to_string(), account);
         app.open(Path::new("A.md"), false);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), script: f.script, _dirs: [vault, f.dir] };
+        let mut w = W { app, hl: Headless::new(), script: f.script, addon, _dirs: [vault, f.dir] };
         w.hl.frames(&mut w.app, 4);
         w.cursor_at_end();
         w
@@ -132,4 +133,154 @@ fn ext_448_a_switched_off_add_on_has_no_list_and_its_text_is_a_note_name_again()
     w.type_text("[[qsd rack");
     w.until("qsd rack plan");
     assert!(w.asked().is_empty() && !w.painted("Fixture"));
+}
+
+/// A hit with a small picture, of the device `n` of the fixture's server.
+fn pictured(n: usize) -> Value {
+    json!({"title": format!("Thing {n}"), "kind": "Picture", "url": format!("https://box.example.org/dcim/devices/{n}/"), "picture": true})
+}
+
+impl W {
+    /// A window whose add-on also lists `link-picture` and whose next searches find `things` hits with a picture.
+    fn with_pictures(addon: &'static str, letter: &str, searches: &[usize]) -> W {
+        let w = W::new(addon, letter);
+        w.script.features.lock().unwrap().push(shale_source_protocol::feature::LINK_PICTURE.to_string());
+        let answers = searches.iter().map(|things| json!({"hits": (1..=*things).map(pictured).collect::<Vec<_>>()})).collect();
+        w.script.answer(shale_source_protocol::LINK_SEARCH, answers);
+        w
+    }
+
+    fn pictures_asked(&self) -> Vec<String> {
+        self.script.seen(shale_source_protocol::LINK_PICTURE).iter().filter_map(|p| p.get("url").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+
+    /// Where the painted text that holds `what` begins.
+    fn left_of(&self, what: &str) -> Option<f32> {
+        self.hl.text.iter().find(|(t, _)| t.contains(what)).map(|(_, at)| at.x)
+    }
+
+    /// Frames until the row that holds `what` has no place for a picture: it begins where the note's row does.
+    fn until_text_row(&mut self, what: &str) {
+        let note = format!("{} rack plan", crate::link_prefix::prefix_of(self.addon).expect("a letter"));
+        wait_for("the row to be a text row", || {
+            self.hl.frames(&mut self.app, 1);
+            self.left_of(what).is_some() && self.left_of(what) == self.left_of(&note)
+        });
+    }
+
+    /// Frames until `n` pictures were asked for.
+    fn until_asked(&mut self, n: usize) {
+        wait_for("the picture requests", || {
+            self.hl.frames(&mut self.app, 1);
+            self.pictures_asked().len() >= n
+        });
+    }
+
+    /// The files below the add-on's data folder and the vault, the vault's own `.shale` aside.
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                match entry.path() {
+                    path if path.file_name().is_some_and(|n| n == ".shale") => {}
+                    path if path.is_dir() => walk(&path, out),
+                    path => out.push(path),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for dir in &self._dirs {
+            walk(dir, &mut out);
+        }
+        out.sort();
+        out
+    }
+}
+
+// spec: EXT-457
+#[test]
+fn ext_457_an_add_on_without_the_feature_is_never_asked_for_a_picture_and_its_rows_are_text_rows() {
+    let mut w = W::new("search-no-picture", "qse");
+    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![json!({"hits": [pictured(1)]})]);
+    w.type_text("[[qse rack");
+    w.until("Thing 1");
+    w.until_text_row("Thing 1");
+    assert!(w.pictures_asked().is_empty());
+}
+
+// spec: EXT-457
+#[test]
+fn ext_457_an_answer_over_the_limit_or_not_base64_leaves_a_text_row() {
+    let mut w = W::with_pictures("search-bad-picture", "qsf", &[2]);
+    let over = "A".repeat((shale_source_protocol::MAX_LINK_PICTURE / 3 + 2) * 4);
+    w.script.answer(shale_source_protocol::LINK_PICTURE, vec![json!({"data_base64": "not base64!"}), json!({"data_base64": over})]);
+    w.type_text("[[qsf rack");
+    w.until_asked(2);
+    w.until_text_row("Thing 1");
+    assert_eq!(w.pictures_asked().len(), 2, "once each");
+}
+
+// spec: EXT-458
+#[test]
+fn ext_458_each_drawn_row_is_asked_once_and_the_rows_keep_their_words_and_their_pick() {
+    let mut w = W::with_pictures("search-pictures", "qsg", &[3]);
+    w.type_text("[[qsg rack");
+    w.until("Thing 3");
+    let files = w.files();
+    w.until_asked(3);
+    w.hl.frames(&mut w.app, 8);
+    assert!(w.left_of("Thing 1") > w.left_of("qsg rack plan"), "a place before the words");
+    w.press(Key::Escape, Modifiers::NONE);
+    w.app.open_link_list("search-pictures");
+    w.hl.frames(&mut w.app, 4);
+    w.type_text("rack");
+    w.until("Thing 3");
+    w.hl.frames(&mut w.app, 40);
+    assert_eq!(w.pictures_asked().len(), 3, "kept in memory");
+    assert_eq!(w.files(), files, "nothing is written");
+    let words = "Thing 1 · Picture";
+    w.hl.find_label_topmost(&mut w.app, words);
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(w.text().contains("[Thing 1](https://box.example.org/dcim/devices/1/)"), "{}", w.text());
+}
+
+// spec: EXT-458
+#[test]
+fn ext_458_a_key_that_may_not_ends_the_picture_requests_of_its_account() {
+    let mut w = W::with_pictures("search-forbidden", "qsh", &[4, 1]);
+    let refuse = json!({"refuse": shale_source_protocol::LINK_FILE_FORBIDDEN});
+    w.script.answer(shale_source_protocol::LINK_PICTURE, vec![refuse.clone(), refuse]);
+    w.type_text("[[qsh rack");
+    w.until_asked(1);
+    w.until_text_row("Thing 1");
+    let asked = w.pictures_asked().len();
+    assert!(asked <= 2, "at most two were out: {asked}");
+    w.type_text("s");
+    w.until("Thing 1");
+    w.until_text_row("Thing 1");
+    assert_eq!(w.pictures_asked().len(), asked);
+}
+
+// spec: EXT-459
+#[test]
+fn ext_459_a_changed_account_and_a_switched_off_add_on_drop_the_pictures() {
+    let mut w = W::with_pictures("search-dropped", "qsi", &[1, 1, 1]);
+    w.type_text("[[qsi rack");
+    w.until_asked(1);
+    w.press(Key::Escape, Modifiers::NONE);
+    let account = json!({"accounts": [{"id": "a1", "name": "Work 2", "url": "https://box.example.org", "sync_on_start": false}]});
+    w.app.cfg.addons.insert("search-dropped".to_string(), account);
+    w.hl.frames(&mut w.app, 4);
+    w.app.open_link_list("search-dropped");
+    w.hl.frames(&mut w.app, 4);
+    w.type_text("rack");
+    w.until_asked(2);
+    w.press(Key::Escape, Modifiers::NONE);
+    w.app.cfg.enabled_addons.clear();
+    w.hl.frames(&mut w.app, 4);
+    w.app.cfg.enabled_addons = vec!["search-dropped".to_string()];
+    w.hl.frames(&mut w.app, 4);
+    w.app.open_link_list("search-dropped");
+    w.hl.frames(&mut w.app, 4);
+    w.type_text("rack");
+    w.until_asked(3);
 }

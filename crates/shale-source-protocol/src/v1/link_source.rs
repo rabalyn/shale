@@ -1,5 +1,6 @@
-//! Link sources (feature `link-source`, #1584, EXT-430 to EXT-434, ADR-0085): the three requests of the host, `link/search`, `link/card` and `link/file`, their params and answers, and the
-//! manifest's `[link_source]` with the checks of the keys that go with it (`read_only`, `read_posts`). All texts are plain text, never Markdown.
+//! Link sources (feature `link-source`, #1584, EXT-430 to EXT-434, ADR-0085): the requests of the host, `link/search`, `link/card`, `link/file` and `link/picture` (feature
+//! `link-picture`, #1600, EXT-457), their params and answers, and the manifest's `[link_source]` with the checks of the keys that go with it (`read_only`, `read_posts`).
+//! All texts are plain text, never Markdown.
 //!
 //! Every answer is checked with [`Validate`] and refused as a whole when it is over a limit; the errors name the field and quote no content. That the address of a hit is on the
 //! account's own server, and that a text is cleaned before it is drawn, is the host's part.
@@ -16,12 +17,18 @@ pub const LINK_CARD: &str = "link/card";
 /// Host to add-on: the file behind an address ([`LinkFileParams`], answered with [`LinkFileAnswer`]).
 pub const LINK_FILE: &str = "link/file";
 
-/// The requests of a link source, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen.
-pub const LINK_METHODS: [&str; 3] = [LINK_SEARCH, LINK_CARD, LINK_FILE];
+/// Host to add-on: the small picture of an address ([`LinkPictureParams`], answered with [`LinkPictureAnswer`]).
+pub const LINK_PICTURE: &str = "link/picture";
 
-/// The error code of `link/file` when the key lacks the permission for that variant (EXT-433): the host then takes another one where the person's choice allows it.
+/// The requests of a link source, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen.
+pub const LINK_METHODS: [&str; 4] = [LINK_SEARCH, LINK_CARD, LINK_FILE, LINK_PICTURE];
+
+/// The error code of `link/file` and `link/picture` when the key lacks the permission for that (EXT-433, EXT-457): for a file the host then takes another variant where the
+/// person's choice allows it, for a picture it asks no more for this account.
 pub const LINK_FILE_FORBIDDEN: i64 = -32012;
 
+/// The most bytes of the small picture of `link/picture`.
+pub const MAX_LINK_PICTURE: usize = 256 * 1024;
 /// The most hits of one `link/search`.
 pub const MAX_LINK_HITS: usize = 20;
 /// The most characters of one line of a hit or a card (title, detail, kind, state, label, tag, query, file name).
@@ -85,6 +92,9 @@ pub struct LinkHit {
     /// The thing can be downloaded with `link/file`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file: bool,
+    /// There is a small picture for `link/picture`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picture: bool,
 }
 
 impl Validate for LinkHit {
@@ -156,7 +166,7 @@ pub struct LinkCard {
     /// The time of the last change (RFC 3339), or empty.
     #[serde(default)]
     pub changed: String,
-    /// The address to ask `link/file` for the picture of the card.
+    /// The address to ask `link/picture` for the picture of the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
 }
@@ -200,6 +210,45 @@ impl Validate for LinkCardAnswer {
             // (a word of a newer peer is kept, only its length is bounded: the host shows its general words for it)
             LinkCardAnswer::Reason(why) => check_len("link_card.reason", why.as_str().len(), MAX_ID),
         }
+    }
+}
+
+/// The params of `link/picture`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPictureParams {
+    pub account: String,
+    pub url: String,
+}
+
+impl Validate for LinkPictureParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("link_picture.account", &self.account)?;
+        check_address("link_picture.url", &self.url)
+    }
+}
+
+/// The answer of `link/picture`: the bytes of the small picture. Their format is told by the bytes themselves.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPictureAnswer {
+    pub data_base64: String,
+}
+
+/// The bytes of a picture are no text for a log.
+impl std::fmt::Debug for LinkPictureAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkPictureAnswer").field("len", &self.data_base64.len()).finish()
+    }
+}
+
+impl Validate for LinkPictureAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        if self.data_base64.is_empty() {
+            return Err(fail("link_picture.data_base64", "is empty"));
+        }
+        if self.data_base64.len() > MAX_LINK_PICTURE.div_ceil(3) * 4 {
+            return Err(fail("link_picture.data_base64", format!("is longer than {MAX_LINK_PICTURE} bytes")));
+        }
+        Ok(())
     }
 }
 

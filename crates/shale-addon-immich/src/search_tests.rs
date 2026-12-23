@@ -135,3 +135,14 @@ fn imm_004_a_hostile_answer_gives_no_path_and_no_oversized_row() {
         assert_eq!(run(&f, &account, "n", 20).unwrap_err(), "This address answers, but not as an Immich.", "{body}");
     }
 }
+
+// spec: IMM-012
+#[test]
+fn imm_012_a_picture_and_a_video_have_a_small_picture_but_only_a_picture_a_file() {
+    let mut f = FakeImmich::new(URL);
+    f.assets.push(asset(1, "beach.jpg", "image/jpeg", "IMAGE"));
+    f.assets.push(asset(2, "beach.mp4", "video/mp4", "VIDEO"));
+    let hits = run(&f, &account(URL, json!({"search_content": false})), "beach", 20).unwrap().hits;
+    let rows: Vec<(&str, bool, bool)> = hits.iter().map(|h| (h.kind.as_str(), h.picture, h.file)).collect();
+    assert_eq!(rows, [("Picture", true, true), ("Video", true, false)]);
+}

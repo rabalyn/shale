@@ -258,6 +258,7 @@ impl ShaleApp {
         let (pos, pivot) = if below { (Pos2::new(x, anchor.max.y + 4.0), Align2::LEFT_TOP) } else { (Pos2::new(x, anchor.min.y - 4.0), Align2::LEFT_BOTTOM) };
         let stroke = stroke_of(open.focused);
         let (scenes, media) = (&mut self.scenes, &self.media);
+        let pictures = self.addons_app.link_pictures();
         let lp = &mut self.link_preview;
         let mut clicked = None;
         // the handles (EDIT-037): which one is dragged, by how much, and whether the drag ended
@@ -266,7 +267,7 @@ impl ShaleApp {
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).pivot(pivot).constrain(true).show(&ctx, |ui| {
             let frame = egui::Frame::popup(ui.style()).stroke(stroke).show(ui, |ui| {
                 ui.set_width(size.x - pad.x);
-                clicked = crate::fonts::with_area(ui, &fonts.rendered, |ui| lp.show(ui, vault, &mut crate::reader::Caches { scenes, media }, base, dark));
+                clicked = crate::fonts::with_area(ui, &fonts.rendered, |ui| lp.show(ui, vault, &mut crate::reader::Caches { scenes, media }, base, dark, &pictures));
             });
             for grip in Grip::ALL {
                 let resp = ui.interact(grip.rect(frame.response.rect), id.with(("grip", grip.x, grip.y)), egui::Sense::drag()).on_hover_cursor(grip.cursor());

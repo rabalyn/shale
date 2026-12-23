@@ -8,7 +8,7 @@ fn refused<T: Validate>(v: &T, field: &str) {
 }
 
 fn hit() -> LinkHit {
-    LinkHit { title: "switch-1".into(), detail: "rack A".into(), kind: "device".into(), url: "https://netbox.example.org/dcim/devices/1/".into(), file: false }
+    LinkHit { title: "switch-1".into(), detail: "rack A".into(), kind: "device".into(), url: "https://netbox.example.org/dcim/devices/1/".into(), file: false, picture: false }
 }
 
 fn card() -> LinkCard {
@@ -38,7 +38,7 @@ fn reading_manifest() -> Manifest {
 fn ext_430_the_link_source_feature_and_its_methods_are_new_names_beside_the_frozen_list() {
     assert_eq!(feature::LINK_SOURCE, "link-source");
     assert!(!is_experimental(feature::LINK_SOURCE));
-    assert_eq!(LINK_METHODS, ["link/search", "link/card", "link/file"]);
+    assert_eq!(LINK_METHODS, ["link/search", "link/card", "link/file", "link/picture"]);
     for m in LINK_METHODS {
         assert!(!methods::ALL.contains(&m));
     }
@@ -156,4 +156,23 @@ fn ext_442_read_posts_goes_only_with_read_only_and_takes_exact_paths() {
 fn ext_433_the_full_picture_variant_has_the_wire_word_full() {
     assert_eq!(serde_json::to_value(LinkVariant::Full).unwrap(), json!("full"));
     assert_eq!(serde_json::from_value::<LinkVariant>(json!("full")).unwrap(), LinkVariant::Full);
+}
+
+// spec: EXT-457
+#[test]
+fn ext_457_a_picture_answer_is_refused_empty_or_over_the_limit_and_shows_only_its_length() {
+    assert_eq!(feature::LINK_PICTURE, "link-picture");
+    let params = LinkPictureParams { account: "home".into(), url: "https://immich.example.org/photos/1".into() };
+    params.validate().unwrap();
+    refused(&LinkPictureParams { account: String::new(), ..params.clone() }, "account");
+    refused(&LinkPictureParams { url: "file:///etc/passwd".into(), ..params }, "url");
+    let longest = MAX_LINK_PICTURE.div_ceil(3) * 4;
+    LinkPictureAnswer { data_base64: "A".repeat(longest) }.validate().unwrap();
+    refused(&LinkPictureAnswer { data_base64: "A".repeat(longest + 1) }, "data_base64");
+    refused(&LinkPictureAnswer::default(), "data_base64");
+    let e = LinkPictureAnswer { data_base64: "secretbytes".repeat(longest) }.validate().unwrap_err();
+    assert!(!e.to_string().contains("secretbytes"), "{e}");
+    assert_eq!(format!("{:?}", LinkPictureAnswer { data_base64: "secretbytes".into() }), "LinkPictureAnswer { len: 11 }");
+    let hit = serde_json::to_value(hit()).unwrap();
+    assert!(hit.get("picture").is_none(), "left out when there is none: {hit}");
 }

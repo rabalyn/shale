@@ -4,10 +4,13 @@
 //! No text of a search is logged or written to disk. Every text of an answer is cleaned, and the link of a row is made here, never taken from the add-on.
 
 use crate::i18n::{tr, tr_args};
+use crate::link_card::Key;
 use crate::link_file::Download;
+use crate::link_picture::{At, Pictures, Shown};
 use crate::link_prefix::{self, Listing, Row, MAX_ROWS};
 use crate::media::remake::Choice;
 use crate::remote_text::plain_name;
+use eframe::egui;
 use shale_source_protocol::{AccountRecord, LinkHit};
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
@@ -15,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// How long no key is pressed before a search leaves (EXT-435).
 pub const PAUSE: Duration = Duration::from_millis(300);
+/// How long neither the text nor the rows changed before the small pictures of the rows are asked for (EXT-458).
+pub const REST: Duration = Duration::from_millis(300);
 /// The fewest characters that are searched for.
 pub const MIN_CHARS: usize = 2;
 /// The answers of this many texts are kept, per account.
@@ -53,6 +58,8 @@ struct Kept {
     text: String,
     at: Instant,
     rows: Vec<Row>,
+    /// Of the rows with a small picture: the link and the address to ask it for.
+    pictured: Vec<(String, String)>,
 }
 
 /// The searches of one source: of one add-on, over its accounts. A change of the accounts makes a new one, which drops what was kept.
@@ -61,6 +68,8 @@ pub struct Search {
     /// What the open list was last asked for, cleaned.
     text: String,
     since: Option<Instant>,
+    /// When the text or the rows last changed.
+    changed: Option<Instant>,
     /// A list shows this source: nothing is asked for while none does.
     open: bool,
     kept: VecDeque<Kept>,
@@ -73,7 +82,7 @@ pub struct Search {
 
 impl Search {
     pub fn new(accounts: Vec<Account>) -> Search {
-        Search { accounts, text: String::new(), since: None, open: false, kept: VecDeque::new(), out: Vec::new(), failed: Vec::new(), revision: 0 }
+        Search { accounts, text: String::new(), since: None, changed: None, open: false, kept: VecDeque::new(), out: Vec::new(), failed: Vec::new(), revision: 0 }
     }
 
     pub fn accounts(&self) -> &[Account] {
@@ -92,6 +101,7 @@ impl Search {
         if !same {
             self.text = text;
             self.since = Some(now);
+            self.changed = Some(now);
             self.failed.clear();
         }
         self.open = true;
@@ -138,6 +148,32 @@ impl Search {
         Some(PAUSE.saturating_sub(now.saturating_duration_since(self.since?)))
     }
 
+    /// Whether a search of this source is out.
+    pub fn busy(&self) -> bool {
+        !self.out.is_empty()
+    }
+
+    /// How long until the open list came to rest, so that its small pictures may be asked for; none while it rests, or while nothing will
+    /// make it rest (it is closed, or a search is out).
+    pub fn rest_in(&self, now: Instant) -> Option<Duration> {
+        if !self.open || self.busy() {
+            return None;
+        }
+        let left = REST.saturating_sub(now.saturating_duration_since(self.changed?));
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// Whether the list is open, no search is out and neither the text nor the rows changed for [`REST`].
+    pub fn rested(&self, now: Instant) -> bool {
+        self.open && !self.busy() && self.changed.is_some() && self.rest_in(now).is_none()
+    }
+
+    /// The account and the address of the small picture of the row with `link`, for the text.
+    pub fn picture_of(&self, link: &str) -> Option<(String, String)> {
+        let lists = self.accounts.iter().filter_map(|a| self.kept_for(&a.id));
+        lists.flat_map(|kept| kept.pictured.iter().map(move |p| (kept.account.clone(), p))).find(|(_, p)| p.0 == link).map(|(account, p)| (account, p.1.clone()))
+    }
+
     /// The answer of `account` for `text`: its hits, or none for a failure. An answer for another text than the one that is listed is dropped.
     pub fn answered(&mut self, account: &str, text: &str, hits: Option<&[LinkHit]>, now: Instant) {
         let before = self.out.len();
@@ -149,7 +185,9 @@ impl Search {
         match hits {
             Some(hits) => {
                 self.kept.retain(|k| k.account != account || k.text != text);
-                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows: rows_of(hits, account, &url) });
+                let (rows, pictured) = rows_of(hits, account, &url);
+                self.changed = Some(now);
+                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows, pictured });
                 while self.kept.len() > KEPT_TEXTS * self.accounts.len() {
                     self.kept.pop_front();
                 }
@@ -206,17 +244,23 @@ fn joined(a: &str, b: &str) -> String {
 }
 
 /// The rows of the hits of `account` at `url`: a hit whose address is not on that account's server is dropped (EXT-431). A hit with a file can be
-/// downloaded (EXT-447).
-fn rows_of(hits: &[LinkHit], account: &str, url: &str) -> Vec<Row> {
+/// downloaded (EXT-447). The second list names, of those with a small picture, the link of the row and the address to ask for it.
+fn rows_of(hits: &[LinkHit], account: &str, url: &str) -> (Vec<Row>, Vec<(String, String)>) {
     let own = hits.iter().filter(|h| crate::link_card::on_server(&h.url, url));
-    own.take(MAX_ROWS)
+    let mut pictured = Vec::new();
+    let rows = own
+        .take(MAX_ROWS)
         .map(|h| {
             let title = plain_name(&h.title);
             let link = link_prefix::markdown_link(&link_prefix::inert_words(&title), &h.url);
+            if h.picture {
+                pictured.push((link.clone(), h.url.clone()));
+            }
             let download = h.file.then(|| Download { account: account.to_string(), url: h.url.clone(), title: title.clone() });
             Row { label: title, detail: joined(&plain_name(&h.kind), &plain_name(&h.detail)), link, download }
         })
-        .collect()
+        .collect();
+    (rows, pictured)
 }
 
 /// The source of an add-on in the registry: what the open list is asked for goes into its [`Search`], and `wake` asks for a frame so that the caller
@@ -227,11 +271,19 @@ pub struct Server {
     /// what a download starts with (the add-on's settings, EXT-449)
     start: Mutex<Choice>,
     wake: Box<dyn Fn() + Send + Sync>,
+    /// The add-on's id and the store of the small pictures of its rows.
+    pictures: Option<(String, Pictures)>,
 }
 
 impl Server {
     pub fn new(name: &str, accounts: Vec<Account>, wake: Box<dyn Fn() + Send + Sync>) -> Server {
-        Server { name: plain_name(name), search: Mutex::new(Search::new(accounts)), start: Mutex::default(), wake }
+        Server { name: plain_name(name), search: Mutex::new(Search::new(accounts)), start: Mutex::default(), wake, pictures: None }
+    }
+
+    /// The rows of this source of the add-on `addon` have small pictures out of `pictures`.
+    pub fn with_pictures(mut self, addon: &str, pictures: Pictures) -> Server {
+        self.pictures = Some((addon.to_string(), pictures));
+        self
     }
 
     /// The settings' size and location, for the lists that open from now on.
@@ -277,6 +329,13 @@ impl link_prefix::Source for Server {
 
     fn closed(&self) {
         self.search().closed();
+    }
+
+    fn picture(&self, ctx: &egui::Context, row: &Row) -> Shown {
+        let Some((addon, pictures)) = &self.pictures else { return Shown::Nothing };
+        let found = self.search().picture_of(&row.link);
+        let Some((account, url)) = found else { return Shown::Nothing };
+        pictures.want(ctx, &Key { addon: addon.clone(), account, url }, At::Row, crate::time::now())
     }
 }
 

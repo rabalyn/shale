@@ -34,3 +34,14 @@ fn dev_007_the_made_up_cards_pass_the_checks_and_have_the_form_the_manifest_name
         assert!(matches!(answer, LinkCardAnswer::Card(_)));
     }
 }
+
+// spec: DEV-007, EXT-457
+#[test]
+fn dev_007_the_made_up_small_picture_passes_the_checks_and_can_be_decoded() {
+    let immich = &ACCOUNTS[1];
+    let answer: LinkPictureAnswer = serde_json::from_value(picture(immich.addon, IMMICH_CARD)).expect("an answer");
+    answer.validate().expect("it passes the checks");
+    let bytes = crate::encoding::base64_decode(answer.data_base64.as_bytes());
+    let image = crate::limits::decode_small_image(&bytes, crate::limits::MAX_LINK_PICTURE_SIDE).expect("a picture");
+    assert_eq!((image.width(), image.height()), PICTURE_SIZE);
+}
