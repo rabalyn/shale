@@ -105,7 +105,8 @@ section of Settings → Keybindings that holds them.
   on the same dark code background (PDF-007). A long block (20 lines or more) is plain for a moment and then coloured,
   highlighted on a background thread so typing and scrolling do not stall; exports are coloured at once.
 - Line numbers are shown left of the text (Settings → Editor, on by default); a wrapped
-  line keeps one number.
+  line keeps one number. The first line after the properties (the front matter) is 1; `:N`, `NG` and the
+  line numbers of search results count the same way.
 - **Folding.** Headings (up to the next heading of the same or a higher level), quotes, list items and whole lists can be
   folded away: a folded block shows its first line and a muted `… n lines` badge; the rest is hidden (no line
   numbers for it), with the Markdown preview on and off. Hover a line that starts a block and click the ▾ marker left of

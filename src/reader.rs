@@ -97,6 +97,8 @@ mod transclude;
 pub struct Extras<'a> {
     pub numbers: HashMap<usize, String>,
     pub scroll_to: Option<usize>,
+    /// a line a jump is landing on (EDIT-333): where its block is drawn is written to the cell
+    pub landing: Option<(usize, &'a std::cell::Cell<Option<egui::Rect>>)>,
     /// where the line at the top of the visible part is written, for the outline (LINK-028)
     pub top: Option<&'a std::cell::Cell<Option<usize>>>,
     /// how the front matter is drawn (CFG-050)
@@ -1271,7 +1273,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
         ui.data_mut(|d| d.insert_temp(id, shared.clone()));
         shared
     });
-    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).collect();
+    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).chain(extras.landing.map(|(line, _)| line)).collect();
     // the Mermaid blocks of the text (MERM-008): in the body, in list items and in quotes
     let mermaid_blocks = crate::mermaid::blocks::find(text);
     // the reasons that a block in a quote stays code, to be told under its last line: its end line and why
@@ -1623,6 +1625,9 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     }
                     inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
+                if let Some((_, at)) = extras.landing.filter(|(line, _)| *line == i) {
+                    at.set(Some(shown.response.rect));
+                }
                 if extras.scroll_to == Some(i) {
                     shown.response.scroll_to_me(Some(egui::Align::TOP));
                 }
@@ -2309,6 +2314,7 @@ pub(crate) mod tests {
                     let e = Extras {
                         numbers: extras.numbers.clone(),
                         scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        landing: extras.landing.filter(|_| n == 0),
                         top: None,
                         properties: extras.properties,
                         card_lines: extras.card_lines,

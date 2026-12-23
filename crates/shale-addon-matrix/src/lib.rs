@@ -106,7 +106,7 @@ pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 pub enum Command {
     /// Build a client for a server (a server name like `matrix.org`, or the address of a homeserver) and
     /// report the Matrix versions it speaks: [`Event::ServerVersions`] or [`Event::Failed`].
-    ServerVersions { server: String },
+    ServerVersions { server: String, account: Option<String> },
     /// Sign in with the browser (CHAT-210). `target` is what the person typed: a user ID (`@alice:example.org`), a
     /// server name or the address of a homeserver. `legacy` asks for the older single sign-on of the homeserver
     /// even when the server has an account service (for a server whose account service does not work). The
@@ -195,7 +195,7 @@ pub enum Event {
     /// The answer to [`Command::ServerVersions`]: the versions as the server names them (`v1.5`), oldest first.
     ServerVersions { server: String, versions: Vec<String> },
     /// A command did not work: which one and why, in words.
-    Failed { command: AccountCommand, message: String },
+    Failed { command: AccountCommand, account: Option<String>, message: String },
     /// A step of [`Command::SignIn`].
     SignInProgress { step: SignInStep },
     /// An account is signed in: it just signed in (`restored` false) or came back from the keyring and the store.
@@ -236,6 +236,16 @@ impl Command {
             Command::Chat { .. } => AccountCommand::Chat,
             Command::ClearMediaCache { .. } => AccountCommand::ClearMedia,
             Command::SetPolicy(_) => AccountCommand::SendingSettings,
+        }
+    }
+
+    /// The account the command is for, when it is for one: its failure is told to it (#1604).
+    fn account(&self) -> Option<&str> {
+        match self {
+            Command::ServerVersions { account, .. } | Command::SignIn { account, .. } => account.as_deref(),
+            Command::WhoAmI { account } | Command::SignOut { account } | Command::ForgetLocally { account } | Command::ChatStart { account } | Command::ChatStop { account } | Command::ClearMediaCache { account } => Some(account),
+            Command::Chat { account, .. } => Some(account),
+            Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) => None,
         }
     }
 }
@@ -355,12 +365,12 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
             tokio::spawn(async move { hub.policy_changed(old, new).await });
             continue;
         }
-        let name = command.account_command();
+        let (name, of) = (command.account_command(), command.account().map(str::to_string));
         tokio::spawn(async move {
             let inner = hub.clone();
             // (a command that panics ends its task and tells nothing: the window would wait for ever, so the end of the task is told as a failure, #1464)
             if tokio::spawn(async move { run(&inner, command).await }).await.is_err() {
-                hub.out.failed(name, "The command stopped because of an error in the Matrix add-on.".to_string());
+                hub.out.failed(name, of.as_deref(), "The command stopped because of an error in the Matrix add-on.".to_string());
             }
         });
     }
@@ -369,32 +379,32 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
 
 /// One command: it tells its events to the window itself (a sign-in has several).
 async fn run(hub: &Hub, command: Command) {
-    let name = command.account_command();
+    let (name, of) = (command.account_command(), command.account().map(str::to_string));
     match command {
-        Command::ServerVersions { server } => match server_versions(&hub.services.net, &server, true).await {
+        Command::ServerVersions { server, account } => match server_versions(&account.map_or_else(|| hub.services.net.clone(), |a| hub.services.net.with_account(&a)), &server, true).await {
             Ok(versions) => hub.out.send(Event::ServerVersions { server, versions }),
-            Err(message) => hub.out.failed(name, message),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
         },
         Command::SignIn { account, target, legacy } => hub.sign_in(account.as_deref(), &target, legacy).await,
         Command::CancelSignIn => hub.cancel_signin(),
         Command::Restore => hub.restore_all().await,
         Command::ListAccounts => match hub.layout.accounts() {
             Ok(records) => hub.out.send(Event::Accounts(records.iter().map(AccountInfo::of).collect())),
-            Err(message) => hub.out.failed(name, message),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
         },
         Command::WhoAmI { account } => match hub.record(&account) {
             Ok(record) => match hub.whoami(&record).await {
                 Ok((user_id, device_id)) => hub.out.send(Event::WhoAmI { account: record.id, user_id, device_id }),
-                Err(message) => hub.out.failed(name, message),
+                Err(message) => hub.out.failed(name, of.as_deref(), message),
             },
-            Err(message) => hub.out.failed(name, message),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
         },
         Command::SignOut { account } => match hub.record(&account) {
             Ok(record) => match hub.sign_out(&record).await {
                 Ok(()) => hub.out.send(Event::SignedOut { account: AccountInfo::of(&record) }),
-                Err(message) => hub.out.failed(name, message),
+                Err(message) => hub.out.failed(name, of.as_deref(), message),
             },
-            Err(message) => hub.out.failed(name, message),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
         },
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
@@ -413,9 +423,9 @@ async fn run(hub: &Hub, command: Command) {
         Command::ForgetLocally { account } => match hub.record(&account) {
             Ok(record) => match hub.forget_with_chat(&record).await {
                 Ok(()) => hub.out.send(Event::Forgotten { account: AccountInfo::of(&record) }),
-                Err(message) => hub.out.failed(name, message),
+                Err(message) => hub.out.failed(name, of.as_deref(), message),
             },
-            Err(message) => hub.out.failed(name, message),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
         },
     }
 }

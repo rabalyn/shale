@@ -693,7 +693,8 @@ impl Vim {
                 self.finish(format!("{kind}{line}<CR>"));
                 if kind == ':' {
                     match line.trim().parse::<usize>() {
-                        Ok(n) => self.cursor = clamp_normal(&c, line_n(&c, n.saturating_sub(1))),
+                        // (the number the gutter shows, EDIT-334)
+                        Ok(n) => self.cursor = clamp_normal(&c, line_n(&c, markdown::line_numbers::file_line(markdown::front_matter_lines(text), n))),
                         Err(_) if line.trim().is_empty() => {}
                         Err(_) => self.message = Some(format!("Not a line number: {line}")),
                     }

@@ -63,6 +63,13 @@ impl Ids {
     fn host(&self, local: &str) -> String {
         self.host_of.get(local).cloned().unwrap_or_else(|| local.to_string())
     }
+
+    /// Every account the host has named.
+    fn hosts(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.host_of.values().cloned().collect();
+        all.sort();
+        all
+    }
 }
 
 /// What a sign-in tells the request that drives it: the next step for the host, or the end.
@@ -133,8 +140,7 @@ enum Asking {
 
 impl HostGrants {
     fn ask(&self, account: &str, host: &str, port: u16) -> NetAllow {
-        let account = lock(&self.ids).host(account);
-        NetAllow::grant(&if account.is_empty() { "none".to_string() } else { account }, host, port)
+        NetAllow::grant(&lock(&self.ids).host(account), host, port)
     }
 }
 
@@ -344,13 +350,25 @@ impl Service {
             Event::Chat { account, update } => self.on_update(&account, *update),
             Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) }, connection: None, send_id: None }),
             Event::SignedIn { account, restored: false } => self.flow_done(Ok(account_json(&account))),
-            Event::Failed { command: AccountCommand::SignIn, message } => self.flow_done(Err(message)),
+            Event::Failed { command: AccountCommand::SignIn, message, .. } => self.flow_done(Err(message)),
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
-            Event::Failed { command: AccountCommand::ServerVersions, message } => self.versions_done(Err(message)),
+            Event::Failed { command: AccountCommand::ServerVersions, message, .. } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
-            Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") }, connection: None, send_id: None }),
+            Event::Failed { command, account, message } => self.failed(command, account.as_deref(), &message),
             Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None, send_id: None }),
             Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
+        }
+    }
+
+    /// A command that did not work, told to the account it was for. The host takes a notice only for an account it knows, so one of no account (the list of the
+    /// accounts, the restore) is told to every account the host has named (#1604).
+    fn failed(&self, command: AccountCommand, account: Option<&str>, why: &str) {
+        let to = account.map_or_else(|| lock(&self.ids).hosts(), |a| vec![self.host(a)]);
+        if to.is_empty() {
+            tracing::warn!("{command} failed, with no account to tell: {why}");
+        }
+        for account in to {
+            self.out.notify(CHAT_UPDATE, ChatNotification { account, notice: ChatNotice::Error { message: format!("{command}: {why}") }, connection: None, send_id: None });
         }
     }
 
@@ -688,7 +706,7 @@ impl Service {
                 if lock(&self.waiters).versions.replace(tx).is_some() {
                     return Err(invalid("another question about the versions of a server is under way"));
                 }
-                self.send(Command::ServerVersions { server });
+                self.send(Command::ServerVersions { server, account: Some(local) });
                 let answer = rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| Err("the server did not answer in time".to_string()));
                 lock(&self.waiters).versions = None;
                 answer.map(|versions| json!({"versions": versions})).map_err(|why| RpcError::new(INTERNAL_ERROR, why))
