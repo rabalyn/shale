@@ -21,7 +21,7 @@ use crate::mail::db::{FolderRow, MessageSummary, STATE_FULL, STATE_HEADER, STATE
 use crate::mail::gpg::Gnupg;
 use crate::mail::imap_client::decode_mutf7;
 use crate::mail::imap_client::MailFlag;
-use crate::mail::imap_sync::{self, ConnectorFactory, FolderKind, LazyConnector, Progress, SyncOptions, SyncSummary, NO_PASSWORD};
+use crate::mail::imap_sync::{self, ConnectorFactory, FolderKind, LazyConnector, Listed, Progress, SyncOptions, SyncSummary, NO_PASSWORD};
 use crate::mail::ops::{self, Action, Confirmed, OpsReport};
 use crate::mail::outbox::{DraftInfo, Item, Outbox, Recovery, State, Unreadable, UnreadableFolder};
 use crate::mail::send::{self, SendReport, SmtpConnector};
@@ -40,6 +40,8 @@ use std::time::{Duration, Instant};
 pub const PAGE: usize = 200;
 /// How many headers of the newest mail a listing of Trash or Junk fetches.
 pub const LISTING_LIMIT: usize = 1000;
+
+pub(crate) mod older;
 /// The most hits one search shows.
 pub const SEARCH_LIMIT: usize = 2000;
 /// Typing pauses this long before a search starts (MAIL-060).
@@ -377,7 +379,9 @@ enum Event {
     },
     Listing {
         folder: i64,
-        result: Result<usize, String>,
+        /// a further page of a folder that is listed already (MAIL-258)
+        older: bool,
+        result: Result<Listed, String>,
     },
     Tested {
         account: String,
@@ -520,6 +524,18 @@ pub struct MailView {
     pub open: Option<OpenMail>,
     fetching: HashSet<(i64, u32)>,
     pub listings: HashMap<i64, ListingState>,
+    /// what the listed folders have beyond the headers that are here (MAIL-258)
+    pub older: HashMap<i64, older::Older>,
+    older_gesture: crate::link_pages::Gesture,
+    /// how far down the hits of a search the person went (MAIL-260)
+    pub hits: older::SearchPages,
+    /// headers one listing fetches: [`LISTING_LIMIT`]; a test sets fewer
+    pub(crate) listing_limit: usize,
+    /// a key went to the last row: the next page is wanted
+    pub(crate) older_wanted: bool,
+    /// where the list is scrolled to, and whether rows that came in above moved it
+    pub(crate) list_offset: f32,
+    pub(crate) list_shifted: bool,
     // sync
     pub syncs: HashMap<String, SyncRun>,
     last_auto: Option<Instant>,
@@ -748,6 +764,13 @@ impl MailView {
             open: None,
             fetching: HashSet::new(),
             listings: HashMap::new(),
+            older: HashMap::new(),
+            older_gesture: Default::default(),
+            hits: Default::default(),
+            listing_limit: LISTING_LIMIT,
+            older_wanted: false,
+            list_offset: 0.0,
+            list_shifted: false,
             syncs: HashMap::new(),
             last_auto: None,
             watch: Watch::default(),
@@ -1062,7 +1085,7 @@ impl MailView {
             || self.searching
             || self.search_edited.is_some()
             || self.dirty
-            || self.fetching.len() + self.listings.values().filter(|l| matches!(l, ListingState::Loading)).count() > 0
+            || self.fetching.len() + self.listings.values().filter(|l| matches!(l, ListingState::Loading)).count() + self.older.values().filter(|o| o.loading).count() > 0
             || self.tests.values().any(|t| matches!(t, TestState::Running))
             || self.signins.values().any(|t| matches!(t, SignInState::Waiting { .. }))
             || matches!(self.open.as_ref().map(|o| &o.body), Some(Body::Loading))
@@ -1096,20 +1119,7 @@ impl MailView {
                 }
             }
             Event::Store(Err(e)) => self.store = StoreState::Failed(e),
-            Event::Search { gen, result } if gen == self.search_gen => {
-                self.searching = false;
-                match result {
-                    Ok(v) => {
-                        self.cursor = if std::mem::take(&mut self.to_results) && !v.is_empty() { Some(0) } else { None };
-                        self.results = Some(v);
-                        self.search_error = None;
-                    }
-                    Err(e) => {
-                        self.results = Some(vec![]);
-                        self.search_error = Some(e);
-                    }
-                }
-            }
+            Event::Search { gen, result } if gen == self.search_gen => self.search_arrived(result),
             Event::Search { .. } => {}
             Event::Message { id, result } => {
                 let mut check = None;
@@ -1211,20 +1221,7 @@ impl MailView {
                     }
                 }
             }
-            Event::Listing { folder, result } => {
-                match result {
-                    Ok(n) => {
-                        self.listings.insert(folder, ListingState::Done(n));
-                    }
-                    Err(e) => {
-                        if e.contains(NO_PASSWORD) {
-                            self.ask_password(&key_account(&self.folders, folder), Retry::Listing(folder));
-                        }
-                        self.listings.insert(folder, ListingState::Failed(e));
-                    }
-                }
-                self.dirty = true;
-            }
+            Event::Listing { folder, older, result } => self.listing_arrived(folder, older, result),
             Event::Secret { account, stored } => {
                 if stored {
                     // the keyring has it now; from here on it is the one source
@@ -1448,6 +1445,7 @@ impl MailView {
         }
         self.unsent = r.unsent_copies(false).unwrap_or_default();
         self.unsent_open &= !self.unsent.is_empty();
+        let pin = self.pin_rows();
         // the marked mails and the open one as the index has them now (flags change, mail moves away)
         let ids: Vec<i64> = self.marked.keys().copied().collect();
         for id in ids {
@@ -1485,6 +1483,7 @@ impl MailView {
                 self.cursor = self.cursor.and_then(|c| if self.total == 0 { None } else { Some(c.min(self.total - 1)) });
             }
         }
+        self.unpin_rows(pin);
         if self.results.is_some() && !self.query.trim().is_empty() {
             self.run_search();
         }
@@ -1725,14 +1724,14 @@ impl MailView {
         let Some(row) = self.folder_row(id).cloned() else { return };
         let kind = imap_sync::kind_of(&row);
         let on_demand = matches!(kind, FolderKind::Trash | FolderKind::Junk) || (kind == FolderKind::All && !row.sync_enabled);
-        if !on_demand || matches!(self.listings.get(&id), Some(ListingState::Loading)) || (!force && self.listings.contains_key(&id)) {
+        if !on_demand || matches!(self.listings.get(&id), Some(ListingState::Loading)) || self.older.get(&id).is_some_and(|o| o.loading) || (!force && self.listings.contains_key(&id)) {
             return;
         }
         let (Some(store), Some(account)) = (self.ready_store(), cfg.mail_accounts.iter().find(|a| a.id == row.account).cloned()) else { return };
         self.listings.insert(id, ListingState::Loading);
         let connector = self.lazy_connector(&account, None);
-        let opts = self.opts.clone();
-        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, LISTING_LIMIT, &opts), move |r| Event::Listing { folder: id, result: flatten(r) });
+        let (opts, limit) = (self.opts.clone(), self.listing_limit);
+        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &opts), move |r| Event::Listing { folder: id, older: false, result: flatten(r) });
     }
 
     fn lazy_connector(&self, account: &MailAccount, typed: Option<crate::secret::Secret>) -> LazyConnector {
@@ -1754,6 +1753,7 @@ impl MailView {
         };
         self.cursor = Some(at);
         self.scroll_to_cursor = true;
+        self.older_wanted = delta > 0 && at + 1 == n;
     }
 
     /// The message under the cursor (its page is read if need be).
@@ -1938,10 +1938,12 @@ impl MailView {
         let gen = self.search_gen;
         self.searching = true;
         let folder = if self.search_all { None } else { self.folder };
+        // (one more than is listed says whether there are more)
+        let wanted = self.hits.follow(&q, folder) + 1;
         self.spawn(
             move || {
                 let r = store.reader().map_err(|e| e.0)?;
-                r.search(&q, folder, SEARCH_LIMIT, 0).map_err(|e| e.0)
+                r.search(&q, folder, wanted, 0).map_err(|e| e.0)
             },
             move |r| Event::Search { gen, result: flatten(r) },
         );
@@ -1956,6 +1958,7 @@ impl MailView {
         }
         self.query.clear();
         self.search_error = None;
+        self.hits.reset();
     }
 
     // ------------------------------------------------------------ sync and test

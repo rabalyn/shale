@@ -654,9 +654,18 @@ fn folder_row(store: &MailStore, account_id: &str, name: &str) -> Result<FolderR
     store.ensure_folder(account_id, account_id, name, None, None, false).map_err(err_text)
 }
 
+/// What a listing brought.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// headers that were new
+    pub added: usize,
+    /// messages of the window that are still not in the index: the next listing takes the newest of them (MAIL-258)
+    pub left: usize,
+}
+
 /// The list of a folder that is not synced (Trash, Junk): headers of the newest `limit`
-/// messages of the window are fetched and indexed, without bodies. Returns how many were new.
-pub fn fetch_folder_listing(store: &MailStore, connector: &dyn Connector, account_id: &str, folder_name: &str, limit: usize, opts: &SyncOptions) -> Result<usize, String> {
+/// messages of the window that are not in the index are fetched and indexed, without bodies.
+pub fn fetch_folder_listing(store: &MailStore, connector: &dyn Connector, account_id: &str, folder_name: &str, limit: usize, opts: &SyncOptions) -> Result<Listed, String> {
     let mut client = connector.connect().map_err(err_text)?;
     let sel = client.examine(folder_name).map_err(err_text)?;
     let row = adopt_validity(store, &folder_row(store, account_id, folder_name)?, &sel, opts.now())?;
@@ -666,6 +675,7 @@ pub fn fetch_folder_listing(store: &MailStore, connector: &dyn Connector, accoun
     let known = store.reader().map_err(err_text)?.flags_of(row.id, uv).map_err(err_text)?;
     uids.retain(|u| !known.contains_key(u));
     uids.sort_unstable_by(|a, b| b.cmp(a));
+    let left = uids.len().saturating_sub(limit);
     uids.truncate(limit);
     let mut added = 0;
     for chunk in uids.chunks(opts.batch_size.max(1)) {
@@ -682,7 +692,7 @@ pub fn fetch_folder_listing(store: &MailStore, connector: &dyn Connector, accoun
         store.commit(ops).map_err(err_text)?;
     }
     client.logout();
-    Ok(added)
+    Ok(Listed { added, left })
 }
 
 /// Download one message (for opening it in a folder that is not synced) and return its row.
@@ -1288,7 +1298,7 @@ mod tests {
         let store = MailStore::open(&dir).unwrap();
         run(&store, &server, &opts());
         let c = connector(&server);
-        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Trash", 50, &opts()).unwrap(), 1);
+        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Trash", 50, &opts()).unwrap().added, 1);
         let r = store.reader().unwrap();
         let f = r.folders(Some("acct1")).unwrap().into_iter().find(|f| f.name == "Trash").unwrap();
         let listed = r.list(f.id, 10, 0).unwrap();
@@ -1301,12 +1311,43 @@ mod tests {
         assert!(dir.join(&opened.path).is_file());
         assert_eq!(store.read_mail(&opened).unwrap().text, "in the bin");
         // listing again adds nothing, and Spam can be browsed the same way
-        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Trash", 50, &opts()).unwrap(), 0);
-        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Spam", 50, &opts()).unwrap(), 1);
+        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Trash", 50, &opts()).unwrap().added, 0);
+        assert_eq!(fetch_folder_listing(&store, &c, "acct1", "Spam", 50, &opts()).unwrap().added, 1);
         // a later full sync still does not touch them
         let before = server.state().commands.len();
         run(&store, &server, &opts());
         assert!(!server.state().verbs()[before..].iter().any(|v| v.contains("Trash") || v.contains("Spam")));
+    }
+
+    // spec: MAIL-258
+    #[test]
+    fn mail_258_a_listing_takes_the_newest_unknown_uids_a_page_at_a_time_and_a_new_uidvalidity_starts_over() {
+        let (dir, server) = (root("pages"), server());
+        for i in 0..4 {
+            server.state().add_message("Trash", message(&format!("old {i}"), "x@x.de", "in the bin"), NOW - DAY);
+        }
+        let store = MailStore::open(&dir).unwrap();
+        let c = connector(&server);
+        let uids = |store: &MailStore| {
+            let r = store.reader().unwrap();
+            let f = r.folders(Some("acct1")).unwrap().into_iter().find(|f| f.name == "Trash").unwrap();
+            let mut v: Vec<u32> = r.list(f.id, 20, 0).unwrap().iter().map(|m| m.uid).collect();
+            v.sort_unstable();
+            v
+        };
+        let page = |store: &MailStore| fetch_folder_listing(store, &c, "acct1", "Trash", 2, &opts()).unwrap();
+        assert_eq!(page(&store), Listed { added: 2, left: 3 });
+        let first = uids(&store);
+        // a message that is gone between two pages is not asked for and the others still come
+        let gone = first[0] - 1;
+        server.state().delete_message("Trash", gone);
+        assert_eq!(page(&store), Listed { added: 2, left: 0 });
+        assert_eq!(uids(&store).len(), 4);
+        assert!(!uids(&store).contains(&gone));
+        // other numbers for the folder: what was known says nothing, the pages start at the newest again
+        server.state().renumber("Trash", 4242);
+        assert_eq!(page(&store), Listed { added: 2, left: 2 });
+        assert_eq!(page(&store), Listed { added: 2, left: 0 });
     }
 
     // spec: MAIL-007

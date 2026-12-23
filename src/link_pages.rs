@@ -54,6 +54,8 @@ pub enum Rest {
     All,
     /// The server has more and does not give it.
     Capped,
+    /// There is more, and the list holds no more rows than it has (#1616).
+    Full,
     Failed,
 }
 
@@ -71,6 +73,7 @@ impl Rest {
             Rest::Loading => Some(tr("link-pages-loading")),
             Rest::All => Some(tr("link-pages-all")),
             Rest::Capped => Some(tr("link-pages-capped")),
+            Rest::Full => Some(tr("link-pages-full")),
             Rest::Failed => Some(tr("link-pages-failed")),
         }
     }
@@ -133,6 +136,16 @@ fn wheeled_down(ctx: &egui::Context, rect: egui::Rect) -> bool {
         let over = i.pointer.hover_pos().is_some_and(|p| rect.contains(p));
         over && i.raw.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y < 0.0))
     })
+}
+
+/// The line after the rows of a list that is drawn as a whole (not by [`Scroll`]): what there is after them. Returns where it was drawn and whether the next
+/// page is to be asked for: it was clicked, or it is in sight while the person turns the wheel towards the end (once in a gesture). `rows`: how many rows there
+/// are.
+pub fn rest_line(ui: &mut egui::Ui, gesture: &mut Gesture, rest: Rest, rows: usize) -> (Option<egui::Rect>, bool) {
+    let Some(text) = rest.line() else { return (None, false) };
+    let shown = ui.add(egui::Button::new(egui::RichText::new(text).weak()).frame(false));
+    let reached = ui.is_rect_visible(shown.rect) && wheeled_down(ui.ctx(), ui.clip_rect()) && gesture.ask(ui.input(|i| i.time), rows, rest.can_ask());
+    (Some(shown.rect), rest.can_ask() && (shown.clicked() || reached))
 }
 
 /// The part of a long list that is drawn: the rows in sight, each of the same height.

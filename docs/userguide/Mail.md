@@ -37,8 +37,11 @@ The **Notify** box of each folder in the list chooses whose new mail the bell an
 password. The password goes into the system keyring, never into the settings file. **Test
 connection** checks the login. Sign in with **OAuth2** (Google, Microsoft or your own provider)
 with your own client ID; the provider setup steps are in the README. Folders to sync are chosen
-with tick boxes; Trash, Junk and "All Mail" load on demand. New mail is fetched every 10
-minutes (0 = off). "Mark as read when opened" is on, after 2 seconds.
+with tick boxes; Trash, Junk and "All Mail" load on demand: the newest 1000 messages come first,
+and scrolling to the end of the list (or going there with the keys) loads the next ones, until there
+are no more. A message moved there late can be older than the ones above it; it takes its place
+by date. New mail is fetched every 10 minutes (0 = off). "Mark as read when opened" is on, after
+2 seconds.
 
 # Changes made in another program
 
@@ -58,7 +61,8 @@ it. See [[Notifications]].
 
 # Reading and keys
 
-Search with `/` (words, `"phrases"` and fields such as `from:` and `subject:`: [[Search syntax]]). One of the three
+Search with `/` (words, `"phrases"` and fields such as `from:` and `subject:`: [[Search syntax]]). The list shows the newest 2000 hits; scroll to its end (or click the line there)
+for the next 2000, up to every match. One of the three
 panes has the keyboard and is framed; **h** / **l** move it out of / into the pane. j / k, `u` read or unread, `s`
 or `f` flag, `d` delete, Shift+D delete the local copy of a mail deleted on the server, `m` move, `i` import to the vault ([[Import]]). All mail keys are in
 [[Keyboard shortcuts]] and can be changed in Settings → Keybindings.

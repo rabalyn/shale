@@ -11,6 +11,7 @@ use crate::chat::notify::NotifyMode;
 use crate::chat::notify_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
+use crate::link_pages::{rest_line, Rest};
 use crate::theme;
 use eframe::egui::{self, Color32, Rect, RichText, Ui};
 use std::collections::HashSet;
@@ -388,13 +389,23 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
             st.archive.search_open = false;
         }
     });
-    let from_notes: Vec<search::NoteHit> = st.archive.note_query.as_ref().filter(|q| q.0 == *chat).map(|_| st.archive.note_hits.clone()).unwrap_or_default();
+    st.archive.search_reach.follow(chat, &st.archive.search);
+    let from_notes: &[search::NoteHit] = if st.archive.note_query.as_ref().is_some_and(|q| q.0 == *chat) { &st.archive.note_hits } else { &[] };
     let loaded = search::search(st, &st.archive.search, Some(chat));
     let counts = (loaded.len(), from_notes.len());
-    let hits = search::room_hits(loaded, &from_notes);
+    let (hits, total) = search::room_hits(loaded, from_notes, search::LIMIT + st.archive.search_reach.further);
     if !st.archive.search.trim().is_empty() {
-        ui.label(muted(format!("{} found: {} in the messages loaded in this window, {} in the saved notes of this room", hits.len(), counts.0, counts.1)).size(12.0));
+        ui.label(muted(format!("{total} found: {} in the messages loaded in this window, {} in the saved notes of this room", counts.0, counts.1)).size(12.0));
     }
+    let rest = if total > hits.len() {
+        Rest::More
+    } else if total > search::LIMIT {
+        Rest::All
+    } else {
+        Rest::Unknown
+    };
+    let mut gesture = std::mem::take(&mut st.archive.search_reach.gesture);
+    let mut further = false;
     egui::ScrollArea::vertical().max_height(180.0).id_salt(("chat-search", &chat.account)).show(ui, |ui| {
         for h in &hits {
             let (stamp, _) = h.when();
@@ -415,7 +426,17 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
                 }
             });
         }
+        let (at, ask) = rest_line(ui, &mut gesture, rest, hits.len());
+        if let Some(at) = at {
+            rects.push(("search-more".into(), at));
+        }
+        further = ask;
     });
+    st.archive.search_reach.gesture = gesture;
+    if further {
+        st.archive.search_reach.further += search::LIMIT;
+        ui.ctx().request_repaint();
+    }
     ui.separator();
     clicked
 }
