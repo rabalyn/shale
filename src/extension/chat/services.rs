@@ -28,7 +28,7 @@ pub fn features(id: &str, manifest: Option<&Manifest>) -> Vec<&'static str> {
     if !manifest.is_some_and(|m| m.families.contains(&Family::ChatEvent)) {
         return Vec::new();
     }
-    let mut features = vec![feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW, feature::CHAT_STORED];
+    let mut features = vec![feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW, feature::CHAT_STORED, feature::CHAT_HELD];
     if SESSION_ADDONS.contains(&id) {
         features.push(feature::SESSION_SECRET);
     }
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn ext_171_the_session_secret_is_offered_to_the_add_on_of_that_name_only() {
         let chat = manifest("\"chat_event\"");
-        let all = [feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW, feature::CHAT_STORED];
+        let all = [feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW, feature::CHAT_STORED, feature::CHAT_HELD];
         assert_eq!(features("matrix", Some(&chat)), [all.as_slice(), &[feature::SESSION_SECRET]].concat());
         assert_eq!(features("irc", Some(&chat)), all, "another chat add-on gets the chat features and no session");
         assert!(features("zammad", Some(&manifest("\"ticket\""))).is_empty(), "an add-on that is no chat gets none");

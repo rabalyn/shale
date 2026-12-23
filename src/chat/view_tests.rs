@@ -52,6 +52,8 @@ struct H {
     vault: Option<crate::vault::Vault>,
     /// the acts that the person confirmed in the question before an account ends (CHAT-575)
     ended: Vec<super::state::waiting::Removal>,
+    /// the rooms that the person asked to see from the question about held messages (CHAT-583)
+    shown: Vec<ChatRef>,
     /// the vault's settings that the notes of the check are taken with (the address books, CHAT-526)
     settings: crate::vault_state::VaultSettings,
     /// how often the window took the notes for a check of a file (CHAT-526)
@@ -88,6 +90,7 @@ impl H {
             opened: vec![],
             vault: None,
             ended: vec![],
+            shown: vec![],
             settings: Default::default(),
             snapshots: 0,
             contact_limit: None,
@@ -129,6 +132,7 @@ impl H {
                 opened: vec![],
                 vault: None,
                 ended: vec![],
+                shown: vec![],
                 settings: Default::default(),
                 snapshots: 0,
                 contact_limit: None,
@@ -166,6 +170,7 @@ impl H {
             super::composer::edit::delete_dialog(ui.ctx(), &mut self.st);
             super::composer::ui::quit_dialog(ui.ctx(), &mut self.st);
             self.ended.extend(super::waiting_ui::dialogs(ui.ctx(), &mut self.st));
+            self.shown.extend(super::held_ui::dialogs(ui.ctx(), &mut self.st));
             self.opened.extend(super::composer::confirm_ui::dialog(ui.ctx(), &mut self.st));
         });
         out.textures_delta.clear();
@@ -2315,6 +2320,7 @@ mod changes;
 mod doubt;
 #[cfg(test)]
 mod files;
+mod held;
 #[cfg(test)]
 mod links;
 #[cfg(test)]
