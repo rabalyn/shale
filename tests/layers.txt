@@ -57,7 +57,10 @@ cursor_style shared
 data_usage feature
 device_local base
 diag shared
+diagram shared
 diagram_canvas shared
+diagram_embed shared
+diagram_links shared
 dialog shared
 digest base
 dms feature

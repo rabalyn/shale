@@ -834,6 +834,8 @@ enum Art {
     Inline(Option<egui::TextureHandle>),
     /// a drawing and its path (its pictures are found from there)
     Scene(Arc<crate::drawing::Scene>, std::path::PathBuf),
+    /// a page of a diagram an add-on's format opens (EXT-388), painted from its display list
+    Diagram(Arc<crate::diagram_embed::Embedded>),
     /// first page of a PDF, and its page count
     Pdf(egui::TextureHandle, usize),
     /// the player of a sound file (MEDIA-001): the file, and the card's number among the embeds

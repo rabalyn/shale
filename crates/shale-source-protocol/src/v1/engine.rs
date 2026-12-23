@@ -345,7 +345,7 @@ impl EngineCompile {
 }
 
 /// A file name that stays inside a folder: one part, no separator, no `..`, no control character, no drive.
-fn check_entry(field: &str, name: &str) -> Result<(), ValidationError> {
+pub(super) fn check_entry(field: &str, name: &str) -> Result<(), ValidationError> {
     let bad = name.is_empty() || name.chars().count() > 128 || name == "." || name == ".." || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control);
     if bad {
         return Err(fail(field, "is not a plain file name inside the folder"));

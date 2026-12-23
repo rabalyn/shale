@@ -155,6 +155,7 @@ impl ShaleApp {
         self.trash_auto.leave();
         self.outside_copy = None;
         self.media_index.stop();
+        self.diagram_index.stop();
         self.outside_opens.clear();
         self.link_preview.open = None;
         self.forget_link_cards();

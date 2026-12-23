@@ -140,6 +140,10 @@ impl NoteEditor {
         let asked = dragged.or(l.embed_width());
         // the height of `|300x200` counts until a drag gives the width a new value (EDIT-165)
         let asked_h = l.embed_ask().height.filter(|_| dragged.is_none());
+        // a file that a usable format of an add-on claims (`![[x.drawio#Page|300]]`, also `a.x.svg`) is a diagram: the longest suffix decides (EXT-388)
+        if diagram_embed(ui.ctx(), cx, l, (&p, &abs), ((asked, asked_h), &mut *images)) {
+            return;
+        }
         if crate::media::is_image(&p) {
             if self.media.notice(ui.ctx(), &abs).is_some() && !outside {
                 let size = crate::embed_size::not_downloaded(max_w);
@@ -261,4 +265,25 @@ impl NoteEditor {
             images.push((w.range.clone(), size.y + 6.0, art, size));
         }
     }
+}
+
+/// The embed of a file an add-on's format claims (EXT-388): the page painted from its display list at the size the link asks for, a strip while it is on its way, a sentence when it cannot be
+/// shown, pushed to `images`. Nothing is read here: the service answers from memory. The editor asks for **every embed of the text it plans** (a note that is not sliced has all of its embeds planned, `base_end` is `usize::MAX`) and has no position at hand to tell the screen from the rest, so the queue (16), the running limit (2) and the bound on the pages held keep the work down. False when no usable
+/// format claims the file (it is what it always was), and when an add-on claims it and cannot open it now only the reason is shown (EXT-365), for a file that has no other meaning.
+fn diagram_embed(ctx: &eframe::egui::Context, cx: &EmbedCx, l: &LinkSpan, (rel, abs): (&Path, &Path), ((width, height), images): ((Option<f32>, Option<f32>), &mut Vec<Image>)) -> bool {
+    use crate::diagram_embed::{face, Face, Place};
+    let EmbedCx { vault, max_w, caption_h, .. } = *cx;
+    let stamp = vault.file(rel).and_then(|f| f.modified);
+    let place = Place { rel, abs, stamp, heading: l.heading.as_deref(), width, height, max_w, visible: true };
+    let strip = || crate::embed_size::not_downloaded(max_w);
+    let Some(shown) = face(ctx, &place) else { return false };
+    let (art, size) = match shown {
+        Face::Page(held, size) => (Art::Diagram(held), size),
+        Face::Loading => (Art::Loading(file_name_of(abs), false), strip()),
+        Face::Notice(words) => (Art::Notice(words), strip()),
+        Face::Unavailable(_) if crate::media::media_kind(rel).is_some() || vault.file(rel).is_some_and(|f| f.kind == crate::vault::FileKind::Text) => return false,
+        Face::Unavailable(words) => (Art::Notice(words), strip()),
+    };
+    images.push((l.range.clone(), size.y + 6.0 + caption_h, art, size));
+    true
 }

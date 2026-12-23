@@ -148,6 +148,8 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
             // a name that two notes share is not a link the site can be sure of (SITE-017)
             Some(FileKind::Note) if env.vault.ambiguity(&l.target, Some(from)).is_some() => Target::Plain,
             Some(FileKind::Note) => env.layout.notes.get(&rel).map_or(Target::Plain, |p| Target::Page { note: rel, url: p.url.clone() }),
+            // an embedded diagram of an add-on's format is a picture, written as an SVG below `media/diagrams/` (EXT-393); without the add-on the file is what it always was
+            Some(FileKind::Text | FileKind::Other) if l.embed && file_allowed(&rel) && !env.private_files.contains(&rel) && claimed(&rel) => diagram_target(env, st, from, &rel, l),
             Some(FileKind::Text | FileKind::Other) if file_allowed(&rel) => {
                 let url = format!("/{}", encode_url(&vault_media_path(&rel)));
                 let kind = media_kind(&rel);
@@ -244,6 +246,35 @@ fn drawing_target(env: &Env, st: &mut State, from: &Path, rel: &Path) -> Target 
         }
     }
     Target::Drawing { url: format!("/{}", encode_url(&drawing_path(rel))), size: st.drawings[rel].1 }
+}
+
+/// Whether a usable format of an add-on claims the file (the longest suffix decides, so `a.x.svg` is a diagram while the add-on is there).
+fn claimed(rel: &Path) -> bool {
+    matches!(crate::diagram_embed::service().claim(rel), crate::diagram_embed::Claim::Usable(_))
+}
+
+/// The picture of the diagram `rel`, embedded by the note `from` (EXT-393): the page the link names as an SVG below `static/media/diagrams/`, once for each page, with the plain web links of its
+/// items. A diagram that cannot be had is a placeholder and a warning, never a failed export.
+fn diagram_target(env: &Env, st: &mut State, from: &Path, rel: &Path, l: &LinkSpan) -> Target {
+    use crate::diagram_embed::{for_export, Exported};
+    let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match for_export(rel, &env.vault.abs(rel), l.heading.as_deref(), crate::diagram_embed::Form::Site, &|| false) {
+        Exported::Unclaimed => Target::Plain,
+        Exported::Failed(why) => {
+            let w = format!("{}: {why}", crate::vault::rel_to_string(from));
+            if !st.warnings.contains(&w) {
+                st.warnings.push(w);
+            }
+            Target::Missing { name }
+        }
+        Exported::Picture(p) => {
+            let file = format!("{}.svg", p.name);
+            let size = (p.width.ceil() as u32, p.height.ceil() as u32);
+            let url = format!("/{}", encode_url(&diagram_path(&file)));
+            st.diagrams.entry(file).or_insert((p.svg, size));
+            Target::Drawing { url, size }
+        }
+    }
 }
 
 /// `s` as literal text in Markdown (and nothing Hugo would take for math or a shortcode).

@@ -7,8 +7,11 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
 use crate::diagram_canvas::{
-    blocker, box_scale, dist_to_segment, far_corner, marquee_rect, min_scale, paint_grid, panel_frame, point_in_poly, resize_corners, rotate_about, selection_box, with_opacity, zoom_controls, Camera, History, UiRects, CORNER_HIT_PX,
+    blocker, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head, paint_line_end_handle, paint_link_mark,
+    paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, with_opacity, zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HEADS,
+    STROKE_STYLES,
 };
 pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 
@@ -20,7 +23,6 @@ use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
 mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
-mod layout;
 mod links;
 pub(crate) mod pictures;
 mod text_box;
@@ -272,7 +274,6 @@ pub fn new_id(rng: &mut Rng) -> String {
 
 pub const STROKE_COLORS: [&str; 6] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#9c36b5"];
 pub const BG_COLORS: [&str; 6] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#eebefa"];
-const ACCENT: Color32 = Color32::from_rgb(105, 101, 219);
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
@@ -383,17 +384,6 @@ fn hatch_lines(poly: &[Pos2], gap: f32, angle: f32) -> Vec<[Pos2; 2]> {
     out
 }
 
-fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<Shape>) {
-    match style {
-        "dashed" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 4.0 + 4.0, stroke.width * 3.0 + 3.0)),
-        "dotted" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 2.5 + 3.0, stroke.width * 0.6 + 0.5)),
-        "sparsedots" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 5.0 + 8.0, stroke.width * 0.7 + 0.6)),
-        "longdash" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 8.0 + 14.0, stroke.width * 3.0 + 6.0)),
-        "dashdot" => out.extend(Shape::dashed_line_with_offset(&points, stroke, &[stroke.width * 5.0 + 10.0, stroke.width * 0.6 + 0.8], &[stroke.width * 2.0 + 4.0, stroke.width * 2.0 + 4.0], 0.0)),
-        _ => out.push(Shape::line(points, stroke)),
-    }
-}
-
 /// Paint all elements. `dark` turns colours into their dark-canvas variants.
 pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bool, skip_id: Option<&str>, pics: &crate::drawing::pictures::Pictures) {
     let mut shapes = Vec::new();
@@ -455,21 +445,6 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
                 let r = roughen(&pts, false, rough * 0.8, &mut rng);
                 stroke_shapes(to_s(r), stroke, &e.stroke_style, out);
             }
-            let head = |tip: Pos2, from: Pos2, out: &mut Vec<Shape>| {
-                let d = tip - from;
-                let len = d.length();
-                if len < 0.1 {
-                    return;
-                }
-                let size = (len * 0.4).min(24.0 + e.stroke_width as f32 * 2.0);
-                let dir = d / len;
-                for a in [0.45f32, -0.45] {
-                    let (s, c) = a.sin_cos();
-                    let back = Vec2::new(-dir.x * c + dir.y * s, -dir.x * s - dir.y * c) * size;
-                    out.push(Shape::line_segment([view.to_screen(tip), view.to_screen(tip + back)], stroke));
-                }
-            };
-            let _ = &head;
             let solid = Stroke::new(width, stroke_col);
             if let Some(k) = e.arrowhead("endArrowhead") {
                 paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.stroke_width as f32, solid, view, out);
@@ -526,11 +501,7 @@ pub fn paint_thumbnail(painter: &egui::Painter, scene: &Scene, rect: Rect, dark:
         painter.text(rect.center(), Align2::CENTER_CENTER, "Empty drawing", FontId::proportional(13.0), Color32::GRAY);
         return;
     };
-    let b = b.expand(20.0);
-    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(1.5);
-    let content = b.size() * zoom;
-    let origin = rect.center() - content / 2.0;
-    let view = View { origin, offset: -b.min.to_vec2(), zoom };
+    let view = fit_rect(b, rect, 20.0, 1.5);
     paint_scene(&painter.with_clip_rect(rect), scene, &view, dark, None, pics);
 }
 
@@ -541,15 +512,9 @@ pub fn hit(e: &Element, p: Pos2, tol: f32) -> bool {
     match e.kind.as_str() {
         "rectangle" | "diamond" | "ellipse" => {
             let poly = outline(e);
-            point_in_poly(p, &poly) || (0..poly.len()).any(|i| dist_to_segment(p, poly[i], poly[(i + 1) % poly.len()]) < tol)
+            hit_outline(p, &poly, tol)
         }
-        "line" | "arrow" | "freedraw" => {
-            let pts = linear_points(e);
-            if pts.len() == 1 {
-                return (pts[0] - p).length() < tol;
-            }
-            pts.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) < tol + e.stroke_width as f32)
-        }
+        "line" | "arrow" | "freedraw" => hit_path(p, &linear_points(e), tol, e.stroke_width as f32),
         _ => e.bounds().expand(tol * 0.5).contains(p),
     }
 }
@@ -1058,7 +1023,7 @@ impl DrawingDoc {
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.ui_rects.push("canvas", rect);
-        let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
+        let bg = canvas_background(dark);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
         self.camera.fit_once(rect, || self.scene.bounds());
@@ -1275,28 +1240,22 @@ impl DrawingDoc {
         if !self.selection.is_empty() && self.editing_text.is_none() {
             for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
                 let b = selection_box(e.bounds(), self.camera.zoom);
-                let r = Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max));
-                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
             }
             let single_line = if self.selection.len() == 1 { self.scene.live().find(|e| e.id == self.selection[0] && e.is_linear() && e.kind != "freedraw" && e.points.len() >= 2).cloned() } else { None };
             if let Some(l) = &single_line {
                 for (i, p) in [l.points[0], *l.points.last().unwrap()].iter().enumerate() {
                     let sp = view.to_screen(Pos2::new((l.x + p[0]) as f32, (l.y + p[1]) as f32));
                     let bound = binding_of(l, if i == 0 { "startBinding" } else { "endBinding" }).is_some();
-                    painter.circle_filled(sp, 5.5, if bound { ACCENT } else { bg });
-                    painter.circle_stroke(sp, 5.5, Stroke::new(1.5, ACCENT));
+                    paint_line_end_handle(&painter, sp, bound, bg);
                 }
             } else if !self.selection.is_empty() {
                 if let Some(b) = self.selection_bounds() {
                     let b = selection_box(b, self.camera.zoom);
                     if self.selection.len() >= 2 {
-                        painter.rect_stroke(Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)), CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                        paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
                     }
-                    for c in [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()] {
-                        let hr = Rect::from_center_size(view.to_screen(c), Vec2::splat(8.0));
-                        painter.rect_filled(hr, CornerRadius::same(2), bg);
-                        painter.rect_stroke(hr, CornerRadius::same(2), Stroke::new(1.0, ACCENT), StrokeKind::Middle);
-                    }
+                    paint_corner_handles(&painter, [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()].map(|c| view.to_screen(c)), bg);
                 }
             }
         }
@@ -1307,20 +1266,15 @@ impl DrawingDoc {
             let target = self.snap_hint.clone().map(|sn| sn.0).or_else(|| hp.and_then(|p| self.find_snap(p, None)).map(|sn| sn.0));
             if let Some(tid) = target {
                 if let Some(t) = self.scene.live().find(|e| e.id == tid) {
-                    for ratio in layout::anchor_ratios(&t.kind) {
-                        let ap = view.to_screen(layout::anchor_point(t.bounds(), ratio));
-                        painter.circle_stroke(ap, 4.0, Stroke::new(1.2, ACCENT));
-                    }
+                    paint_anchor_markers(&painter, anchor_ratios(&t.kind).into_iter().map(|ratio| view.to_screen(anchor_point(t.bounds(), ratio))));
                 }
             }
             if let Some((_, p)) = &self.snap_hint {
-                painter.circle_filled(view.to_screen(*p), 6.0, ACCENT);
+                paint_snap_marker(&painter, view.to_screen(*p));
             }
         }
         if let Some(m) = self.marquee {
-            let r = Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max));
-            painter.rect_filled(r, CornerRadius::ZERO, ACCENT.gamma_multiply(0.1));
-            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+            paint_marquee(&painter, Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max)));
         }
 
         if resp.hovered() {

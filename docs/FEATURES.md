@@ -639,6 +639,8 @@ section of Settings → Keybindings that holds them.
 
 ![An ER diagram](userguide/z_media/screenshots/diagram-er.webp)
 
+- **draw.io files are read by the draw.io add-on, view only** (#1436, DIO-064, DIO-090 to DIO-097, ADR-0083): the add-on (`crates/shale-addon-drawio`, helper `shale-source-drawio`, not installed by default) claims `.drawio`, `.dio`, `.drawio.svg` and `.drawio.png`. It reads the file in a sandbox with no network and no access to the vault, turns each page into a drawing Shale paints (shapes, edges with their routes and arrow heads, labels, containers and swimlanes, pictures that are part of the file) and gives the texts and links of every page to the search. What it cannot draw (the shape libraries of draw.io, stencils) is shown as a box with its label and counted in a note of the page; a picture at a web address is never fetched. The file is never written, moved or removed; its pictures and display lists are made as new files in a folder of Shale's own. Windows runs the add-on in the program until the sandboxes are verified (#1046). A draw.io file opens in a **diagram tab** (#1438): the page is painted from the drawing the add-on made, with the page list, the layers and the pictures of the file, and the tab says why the diagram is read-only; reloading it opens the file again. The notes the add-on has about a page are sent with the page, but the tab does not show them yet (#1439).
+
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
@@ -974,6 +976,32 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   question.
 
 ![The question when a canvas is opened](userguide/z_media/screenshots/canvas-convert.webp)
+
+### Diagrams of an add-on (view only)
+
+- An add-on can declare a file format of diagrams (`[[file_formats]]` in its manifest, ADR-0083, EXT-340 to EXT-387). Its files open
+  in a tab of their own, **view only** (editing comes later): the pages (tabs or a menu), zoom (buttons, **+**, **-**, **0**,
+  wheel, pinch), **Page up**/**Page down**, a layers menu for this tab, the add-on's notes (about the file, and apart those about the page shown), "Open in <program>" when the format
+  names one, and Reload; the file is read again by itself when it changes on disk, keeping the page, the view and the layers.
+- Hover shows the tooltip and the link of a shape, a click follows the link: a page of the diagram, a web or mail address (the
+  rules of a link in a note) or a note of the vault; never a path outside the vault. Pictures are decoded off the window's thread.
+- Nothing in the tab writes, renames or deletes the file. Without the add-on a file shows a note with "Enable <add-on>" (or the
+  reason it cannot open) and "Open with the system's program"; `Name.format.png` and `.svg` stay pictures. The texts are in
+  English and German. This needs an add-on that provides a format; Shale itself reads none.
+- **Embeds and exports** (EXT-388, EXT-389, EXT-460, EXT-391 to EXT-395): `![[x.drawio]]` shows the first page of a diagram file and `![[x.drawio#Page name]]`
+  the first page of that name (an unknown name is said in words), in the editor and the reading view, with the size of every
+  embed (`|300`, `|300x200`); a click opens the tab at that page, and so does a link `[[x.drawio#Page name]]`. Pages are read once
+  for a file at a version of the add-on (kept in memory only, never in the vault) off the window's thread, and only for an embed
+  that is shown (a bounded number are held at once). The built-in PDF, the LaTeX export and the site show the page too (as a picture, a PNG next to the `.tex`,
+  an SVG file); a diagram that cannot be had is a sentence in the report of the export, never a hole and never a failed export.
+  Without the add-on a file is what it was (an unknown file, or the picture for `Name.x.png`).
+- **The links and texts of these diagrams count** (#1439, EXT-363, EXT-461 to EXT-466): in the background the add-on is asked for the
+  texts and links of every page, so a `[[note]]` in a diagram (or a link field naming a note or file of the vault) is a backlink of
+  that note, an edge of the graph (a missing target a red node) and a line of the Outgoing panel of the open diagram, and the search
+  finds a diagram by a text, with the name of its page; a click on such a result or backlink opens the diagram **at that page**. What the add-on answers is kept in Shale's cache folder by the digest of the
+  file and the add-on's version, so a start of Shale with nothing changed asks no add-on, a rename or move costs no new run, and an
+  add-on that is switched off takes its diagrams out of every list. Reading only: **links inside a diagram are not rewritten** when
+  a note is renamed or moved; the message names the diagrams that still point to the old name (and "and N more").
 
 ## To-do list across all notes
 

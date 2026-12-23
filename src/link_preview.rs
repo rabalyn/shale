@@ -549,6 +549,8 @@ pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_tex
             Content::Note { text: shown, numbers, rel }
         }
         Some(FileKind::Drawing) => Content::File { rel, kind: "Drawing" },
+        // a file that a usable format of an add-on claims is a diagram, also `a.x.svg` (EXT-388)
+        _ if matches!(crate::diagram_embed::service().claim(&rel), crate::diagram_embed::Claim::Usable(_)) => Content::File { rel, kind: "Diagram" },
         _ if crate::media::is_image(&rel) => Content::Image { abs: vault.abs(&rel), rel },
         _ => {
             let kind = if rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { "PDF" } else { "File" };

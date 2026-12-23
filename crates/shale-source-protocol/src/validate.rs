@@ -210,6 +210,7 @@ impl Validate for Manifest {
         crate::v1::check_importers(&self.importers)?;
         crate::v1::check_engines(&self.engines)?;
         crate::v1::check_engine_programs(&self.capabilities, &self.engines)?;
+        crate::v1::check_file_formats(&self.file_formats)?;
         if let Some(c) = &self.catalogue {
             c.validate()?;
         }
@@ -427,6 +428,7 @@ mod tests {
             sinks: vec![],
             importers: vec![],
             engines: vec![],
+            file_formats: vec![],
             templates: vec![],
             catalogue: None,
             links: vec![],
