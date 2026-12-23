@@ -1250,3 +1250,29 @@ sync-name-more =
         [one] (und { $shown } weitere Datei)
        *[other] (und { $shown } weitere Dateien)
     }
+
+# Turn selection into note (EDIT-450), Change type to (EDIT-460)
+menu-turn-into-note = Auswahl in Notiz umwandeln
+menu-change-type = Typ ändern in
+palette-turn-into-note = Auswahl in eine Notiz umwandeln
+palette-change-type = Typ der Notiz ändern
+split-name = Name der neuen Notiz
+split-folder = Anlegen in
+split-no-name = Die neue Notiz braucht einen Namen; nichts wurde geändert
+split-exists = „{ $name }“ gibt es schon; nichts wurde geändert
+split-footnote = Die Auswahl enthält die Definition einer Fußnote oder eines Links, die der Rest der Notiz verwendet; nichts wurde geändert
+split-kept = Die Notiz „{ $name }“ wurde angelegt; der Text bleibt auch hier stehen, weil sich diese Notiz inzwischen geändert hat oder nicht geschrieben werden konnte
+change-off-not-editing = Die Notiz ist nicht zum Bearbeiten geöffnet
+change-off-read-only = Die Notiz ist schreibgeschützt
+change-type-pick = Typ ändern in
+change-type-note = Notiz
+change-type-person = Person
+change-type-meeting = Besprechung
+change-type-journal = Journal
+change-type-board = Aufgabenliste / Board
+change-type-off-damaged = Die Eigenschaften dieser Notiz lassen sich nicht sicher lesen und bleiben, wie sie sind
+change-type-off-imported = Diese Notiz wurde importiert; ihr Typ bleibt
+change-type-off-synced = Diese Notiz gehört zu einem synchronisierten Adressbuch
+change-type-move = Die Notiz in ein Adressbuch verschieben?
+change-type-move-to = Nach { $name } verschieben ({ $folder })
+change-type-stay = Hier lassen

@@ -84,14 +84,11 @@ pub type Keys = [(Action, String)];
 
 /// The actions an entry can have, to look their keys up.
 pub fn actions() -> impl Iterator<Item = Action> {
-    BUTTON_KEYS.iter().map(|(a, _)| *a).chain([Action::NoteHighlightColour, Action::NoteHighlightPalette, Action::NoteFontColour, Action::NoteFontPalette, Action::NoteHeading, Action::NoteCallout]).chain([
-        Action::NoteFormula,
-        Action::NoteCite,
-        Action::NoteReference,
-        Action::NoteLabel,
-        Action::NoteCopyCode,
-        Action::LinkDownload,
-    ])
+    BUTTON_KEYS
+        .iter()
+        .map(|(a, _)| *a)
+        .chain([Action::NoteHighlightColour, Action::NoteHighlightPalette, Action::NoteFontColour, Action::NoteFontPalette, Action::NoteHeading, Action::NoteCallout, Action::NoteTurnIntoNote, Action::NoteChangeType])
+        .chain([Action::NoteFormula, Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteCopyCode, Action::LinkDownload])
 }
 
 /// The key of `action` as it is written in the last column; empty when none is bound.

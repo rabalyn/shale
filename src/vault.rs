@@ -1149,7 +1149,20 @@ fn typed_path(v: &Vault, folder: &Path, name: &str) -> PathBuf {
 /// The naming of a new note (VAULT-010, VAULT-018, VAULT-027) for the vault at `root`: a name with `/` is a path, `..` and empty parts are dropped, a `folder` outside the vault is the root, and a taken name is numbered.
 pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
     let folder = VaultPath::new(folder).unwrap_or_default();
-    let folder = folder.as_path();
+    first_free(folder.as_path(), name, max_bytes, |p| fs::symlink_metadata(root.join(p)).is_ok())
+}
+
+/// The path [`new_note_path_in`] gives `name` in `folder` when no file has it: the name without a number.
+pub(crate) fn unnumbered_note_path(folder: &Path, name: &str) -> PathBuf {
+    first_free(folder, name, fsutil::TYPED_NAME_MAX, |_| false)
+}
+
+/// The name of a note as a title: its file name without `.md`.
+pub(crate) fn title_of_path(rel: &Path) -> String {
+    markdown::strip_md_ext(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string()
+}
+
+fn first_free(folder: &Path, name: &str, max_bytes: usize, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let name = name.trim().trim_start_matches('/');
     // the file name is cut below, when the extension and a number are known
     let count = name.split('/').count();
@@ -1178,7 +1191,7 @@ pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes
     };
     let mut candidate = fit("");
     let mut i = 1;
-    while fs::symlink_metadata(root.join(&candidate)).is_ok() {
+    while taken(&candidate) {
         candidate = fit(&format!(" {i}"));
         i += 1;
     }

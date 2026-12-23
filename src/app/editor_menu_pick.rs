@@ -46,7 +46,11 @@ impl ShaleApp {
         let tab = self.tabbar.tabs.get(active).filter(|t| !t.reading && t.view == View::Note(open.rel.clone()));
         let now = tab.zip(self.notes.get(&open.rel)).map(|(t, d)| (open.rel.as_path(), t.editor.id, d.text.as_str()));
         let list = self.template_list(ctx);
+        let text = now.map(|n| n.2.to_string()).unwrap_or_default();
+        let types = crate::note_types::known::offered_types().map(|(value, c)| (value, (c.label)(), crate::note_types::known::current(&text) == value)).collect();
         let env = Env {
+            types: Arc::new(types),
+            type_off: self.type_change_off(&open.rel, &text),
             templates: Arc::new(move |ui: &mut egui::Ui| match crate::templates::insert_menu(ui, &list) {
                 Some(crate::templates::Pick::Insert(id)) => Some(id),
                 _ => None,
@@ -81,6 +85,11 @@ impl ShaleApp {
                 tab.editor.menu_place(ctx, &text, sel);
                 return tab.editor.open_link_list(owner);
             }
+            What::TurnIntoNote => {
+                tab.editor.menu_place(ctx, &text, sel.clone());
+                return self.split_from(ctx, &rel, &text, sel);
+            }
+            What::ChangeType(value) => return self.type_from_menu(ctx, &rel, value),
             What::LinkDownload(owner) => {
                 tab.editor.menu_place(ctx, &text, sel);
                 return tab.editor.open_link_download(owner);
@@ -113,6 +122,49 @@ mod tests {
         let mut texts = Vec::new();
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
         texts
+    }
+
+    /// Open the menu with the bytes of `part` selected and click the entry `path` (a row of a list: the list first).
+    fn pick_of_the_app(tag: &str, note: &str, part: &str, path: &[&str]) -> ShaleApp {
+        let (mut app, d) = app_in(tag, &[("N.md", note.as_bytes())]);
+        app.open(Path::new("N.md"), false);
+        let ctx = egui::Context::default();
+        app.ctx = Some(ctx.clone());
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let editor = app.tabbar.tabs[app.tabbar.active].editor.id;
+        let text = app.notes[Path::new("N.md")].text.to_string();
+        let at = text.find(part).unwrap();
+        popup::open(&ctx, egui::pos2(500.0, 100.0), Target { editor, rel: "N.md".into(), text: Arc::new(text.clone()), sel: at..at + part.len(), grid: false });
+        for key in path {
+            let entry = crate::i18n::tr(key);
+            let shown = (0..4).map(|_| frame(&mut app, &ctx, vec![])).last().unwrap();
+            let p = shown.iter().find(|(t, _)| *t == entry).unwrap_or_else(|| panic!("“{entry}” is not shown: {shown:?}")).1.center();
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(p)]);
+            for pressed in [true, false] {
+                frame(&mut app, &ctx, vec![egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+            }
+        }
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        drop(d);
+        app
+    }
+
+    // spec: EDIT-450
+    #[test]
+    fn edit_450_the_entry_of_the_menu_asks_for_the_name() {
+        let app = pick_of_the_app("edit-450-menu", "one two\n", "two", &["menu-turn-into-note"]);
+        assert_eq!(app.palette.flow.as_ref().map(|f| f.source.as_str()), Some("note-split"));
+    }
+
+    // spec: EDIT-460, EDIT-461
+    #[test]
+    fn edit_461_the_list_of_the_menu_changes_the_type() {
+        let app = pick_of_the_app("edit-461-menu", "one two\n", "two", &["menu-change-type", "change-type-meeting"]);
+        assert_eq!(crate::note_types::known::current(&app.notes[Path::new("N.md")].text), "meeting");
     }
 
     // spec: EDIT-327, DATA-001

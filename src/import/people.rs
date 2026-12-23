@@ -4,6 +4,7 @@
 
 use crate::git::TreeGuard;
 use crate::markdown;
+use crate::note_types::known::{add_keys, PERSON_KEYS, PERSON_VALUE};
 use crate::vault::{rel_to_string, Vault};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -230,10 +231,6 @@ pub fn ensure_note(tree: &TreeGuard, vault: &mut Vault, dir: &str, other: &[Stri
     vault.create_file(tree, &rel, &note_for(p)).map_err(|e| format!("could not make the contact note for {}: {e}", p.name))
 }
 
-/// The keys of a person note that the contact card shows (PPL-024), each with the other names under which a note may hold the
-/// same thing already; a key the note has under any of them is not added.
-const PERSON_KEYS: [(&str, &[&str]); 4] = [("email", &["e-mail", "mail", "emails"]), ("phone", &["tel", "telephone", "mobile"]), ("organization", &["org", "company"]), ("role", &[])];
-
 /// `text` as a person note (PPL-024): `type: person`, the keys of the contact card empty, and `created` (the value of
 /// [`crate::note_props::prefix_created`], VAULT-045) when the note has none. A key the note has is not touched; `modified:` stays
 /// (VAULT-046: front matter alone does not move it).
@@ -242,17 +239,12 @@ pub fn as_person(text: &str, created: Option<&str>) -> String {
     let has = |names: &[&str]| have.iter().any(|h| names.contains(&h.as_str()));
     let mut out = text.to_string();
     if !has(&["type"]) {
-        out = crate::note_props::set_property(&out, "type", "person");
+        out = crate::note_props::set_property(&out, "type", PERSON_VALUE);
     }
     if let Some(created) = created.filter(|_| !has(&["created"])) {
         out = crate::note_props::set_property(&out, "created", created);
     }
-    for (key, others) in PERSON_KEYS {
-        if !has(&[key]) && !has(others) {
-            out = crate::properties::write(&out, key, &crate::properties::Value::Raw(String::new()));
-        }
-    }
-    out
+    add_keys(&out, PERSON_KEYS)
 }
 
 #[cfg(test)]

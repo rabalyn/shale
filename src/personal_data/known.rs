@@ -119,7 +119,7 @@ impl Known {
                 continue;
             }
             let values = markdown::front_matter_values(text);
-            let typed = values.iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| matches!(t.trim().to_lowercase().as_str(), "person" | "contact")));
+            let typed = values.iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| crate::note_types::known::get(&t.trim().to_lowercase()).is_some_and(|k| k.graph == Some(crate::note_types::PERSON))));
             if !typed && !book_folders.iter().any(|b| below(&path, b)) {
                 continue;
             }

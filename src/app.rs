@@ -309,6 +309,7 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod note_entry_menu;
 #[cfg(test)]
 mod one_state_tests;
 mod paperless_token;
@@ -3502,6 +3503,7 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
+            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType => self.note_entry_key(ctx, a),
             KeyAction::NoteSinkCheck => {
                 let rel = rel.clone();
                 self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
