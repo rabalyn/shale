@@ -109,8 +109,9 @@ pub trait Launchers {
     }
 
     /// A launcher for one run of an importer's helper (EXT-146): like [`Launchers::launcher`], and the helper may also read the
-    /// folder `input`, read-only. The default is for launchers that confine nothing themselves (an in-process source, a test).
-    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, _input: &Path) -> io::Result<Box<dyn Launcher>> {
+    /// folder `input`, read-only, and write in the run's own folder `output` (EXT-480). The default is for launchers that confine
+    /// nothing themselves (an in-process source, a test).
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, _input: &Path, _output: &Path) -> io::Result<Box<dyn Launcher>> {
         self.launcher(id, helper, caps)
     }
 }
@@ -524,9 +525,9 @@ impl AddonsApp {
         let net = Arc::new(NetService::new());
         let manifest = self.env.installer.manifest(id);
         let chat = super::chat::services::features(id, manifest.as_ref());
-        let spool_dir = self.spool_dir(id);
-        // a chat add-on's spool is the one its source reads the files from (EXT-167): one for the run, which a start again does not clean away
-        let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
+        super::launch::retire_old_places(&self.env.data_root, id);
+        // a chat add-on's spool is the exchange folder its source reads the files from (EXT-167, EXT-481): one for the run, which a start again does not clean away
+        let spool = if chat.is_empty() { Spool::new(&self.spool_dir(id)).map(Arc::new) } else { super::chat::link::spool_for(id, &super::launch::exchange_dir(&self.env.data_root, id)) };
         let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         services.set_tree(self.tree.clone());
@@ -558,7 +559,7 @@ impl AddonsApp {
 
     /// The folder where the host's blobs of add-on `id` are (EXT-101).
     pub fn spool_dir(&self, id: &str) -> std::path::PathBuf {
-        super::launch::work_dir(&self.env.data_root, id).join("spool")
+        super::launch::host_dir(&self.env.data_root, id).join("spool")
     }
 
     /// Asks a started add-on to answer a ping (the Start button of the page): it is started first when it is not running, and
@@ -622,7 +623,8 @@ impl AddonsApp {
             }
             let manifest = self.env.installer.manifest(id);
             let prefix = manifest.as_ref().and_then(|m| m.search_prefix.as_deref()).and_then(|p| p.chars().next());
-            let index_path = super::launch::work_dir(&self.env.data_root, id).join("index.json");
+            super::launch::retire_old_places(&self.env.data_root, id);
+            let index_path = super::launch::host_dir(&self.env.data_root, id).join("index.json");
             self.wired.insert(id.clone(), Wired::attach(id, index_path, prefix, self.busy.clone(), manifest.as_ref()));
         }
         let now = Instant::now();

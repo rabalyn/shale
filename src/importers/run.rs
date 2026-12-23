@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{read_message, write_message, FrameError, Id, Message, RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{feature, methods, negotiate, Hello, ImporterEntries, ImporterPage, ImporterRun, ImporterSummary, Property, Proposal, ProtocolVersion, TaskCancel, TaskProgress};
-use std::io::{BufReader, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -275,7 +275,7 @@ impl Limits {
                 let mut text = match text_blob {
                     Some(blob) => {
                         let file = checked_file(output, &blob.path, blob.size, &blob.sha256, MAX_NOTE_BYTES)?;
-                        String::from_utf8(crate::fsutil::read(&file).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?).map_err(|_| failed("a note of the importer is not text"))?
+                        String::from_utf8(proposed_bytes(&file, blob.size, &blob.sha256)?).map_err(|_| failed("a note of the importer is not text"))?
                     }
                     None => text.clone(),
                 };
@@ -310,6 +310,18 @@ impl Limits {
 
 /// The file `rel` of the output folder `output` that a helper named: below the folder, with no link on the way, a plain file of `size`
 /// bytes (at most `max`) whose SHA-256 is `sha256`. The helper writes the output folder, so none of it is taken on trust.
+/// The bytes of the file `path` of the output folder, which are what was proposed: a link is not followed, and the size and SHA-256
+/// are those of the very bytes that are returned, so that a file the helper changed after [`checked_file`] looked at it is not used
+/// (EXT-482).
+pub(super) fn proposed_bytes(path: &Path, size: u64, sha256: &str) -> Result<Vec<u8>, Stop> {
+    let mut bytes = Vec::new();
+    crate::extension::services::spool::open_plain_file(path).and_then(|file| file.take(size.saturating_add(1)).read_to_end(&mut bytes)).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?;
+    if bytes.len() as u64 != size || crate::digest::sha256_hex(&bytes) != sha256 {
+        return Err(failed("a note of the importer is not what the importer said it was (size or SHA-256 differ): refused"));
+    }
+    Ok(bytes)
+}
+
 fn checked_file(output: &Path, rel: &str, size: u64, sha256: &str, max: u64) -> Result<PathBuf, Stop> {
     if size > max {
         return Err(failed(format!("{rel} is larger than {} MB: refused", max >> 20)));

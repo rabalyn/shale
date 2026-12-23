@@ -111,7 +111,7 @@ fn ext_145_the_kind_of_input_is_the_one_the_manifest_declares() {
     }
 }
 
-// spec: EXT-145
+// spec: EXT-145, EXT-480
 #[test]
 fn ext_145_the_helper_gets_the_unpacked_folder_read_only_and_no_other_path() {
     let kit = Kit::new("input-handed");
@@ -125,7 +125,7 @@ fn ext_145_the_helper_gets_the_unpacked_folder_read_only_and_no_other_path() {
     let said = kit.script.runs.lock().unwrap()[0].clone();
     assert_eq!(Path::new(&said.input), input, "the helper is told the very folder the sandbox opens");
     assert!(input.starts_with(&kit.system.temp), "an archive is unpacked below the private temporary folders: {}", input.display());
-    assert!(Path::new(&said.output).starts_with(crate::extension::launch::work_dir(&kit.system.data_root, "wiki")), "the output folder is below the add-on's own data folder");
+    assert!(Path::new(&said.output).starts_with(&kit.system.temp), "the output folder is a private temporary folder, not the add-on's own (EXT-480)");
     assert_eq!((said.folder_name.as_str(), said.source_name.as_str(), said.importer.as_str()), ("Wiki", "wiki.tar", "import"));
 }
 

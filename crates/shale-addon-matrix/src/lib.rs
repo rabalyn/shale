@@ -9,7 +9,7 @@
 //! - thread to program: the thread puts an [`Event`] on a std channel and calls the `notify` function it was
 //!   started with; the program collects them.
 //!
-//! The crate has no I/O of its own beyond its data folder and what the program gives it through [`Services`] (EXT-179): the secrets of an
+//! The crate has no I/O of its own beyond its data folder, the exchange folder (EXT-481) and what the program gives it through [`Services`] (EXT-179): the secrets of an
 //! account come from [`Sessions`], the browser of a sign-in is a [`Browser`], and the network is a [`Network`] (EXT-173). [`model`] holds the
 //! plain types of the chat and [`wire`] turns them into the protocol's chat types (EXT-163 to EXT-169); [`service`] answers the protocol's
 //! requests with them.

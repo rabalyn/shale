@@ -3,7 +3,7 @@
 //! of a thread that answers by events: which timelines are open (and open again when the client was built again), the batches of a timeline
 //! ([`TimelineBuilder`]), who waits for which media file, the sign-in that is a step machine over `invoke`, and the ids of the host's accounts.
 //!
-//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the spool.
+//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the exchange folder.
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
@@ -26,8 +26,10 @@ use std::time::{Duration, Instant};
 
 /// How long a request waits for the Matrix thread's answer (a media file, the events of an archive page).
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
-/// The folder of the data folder that holds the blobs of the spool (EXT-167): files that the host hands over and files that this add-on hands back.
-pub const SPOOL: &str = "spool";
+/// The folder of the exchange place that holds the files the host hands over (EXT-167, EXT-481): this add-on reads it.
+pub const IN: &str = "in";
+/// The folder of the exchange place that holds the files this add-on hands back.
+pub const OUT: &str = "out";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -230,6 +232,8 @@ struct Flow {
 pub struct Service {
     out: Arc<Outbox>,
     dir: PathBuf,
+    /// The exchange place of the files (EXT-481); none when the host named none, then no file can be handed over.
+    exchange: Option<PathBuf>,
     handle: Mutex<MatrixHandle>,
     sessions: Arc<Handover>,
     flow_browser: Arc<FlowBrowser>,
@@ -250,17 +254,17 @@ pub struct Service {
 impl Service {
     /// Start the Matrix thread in the data folder `dir` and the pump that turns its events into the host's messages. `route` is how the
     /// helper reaches the servers ([`Route::Broker`] in the sandbox of Linux, EXT-173).
-    pub fn start(out: Arc<Outbox>, dir: PathBuf, route: Route) -> Result<Arc<Service>, String> {
-        Service::start_with(out, dir, route, Arc::new(SystemResolver { local: false }))
+    pub fn start(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route) -> Result<Arc<Service>, String> {
+        Service::start_with(out, dir, exchange, route, Arc::new(SystemResolver { local: false }))
     }
 
     /// [`Service::start`] with the resolver of the direct route given: the program that runs the helper in process (Windows and macOS, EXT-178) gives its own checked one.
-    pub fn start_with(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
-        Service::start_configured(out, dir, route, resolver, Config::new)
+    pub fn start_with(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
+        Service::start_configured(out, dir, exchange, route, resolver, Config::new)
     }
 
     /// [`Service::start_with`] with the Matrix thread's configuration made by `config` (a test's takes `http` to this computer).
-    pub(crate) fn start_configured(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>, config: fn(PathBuf, Services) -> Config) -> Result<Arc<Service>, String> {
+    pub(crate) fn start_configured(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route, resolver: Arc<dyn Resolver>, config: fn(PathBuf, Services) -> Config) -> Result<Arc<Service>, String> {
         let ids: Arc<Mutex<Ids>> = Arc::default();
         let (sink_out, sink_ids) = (out.clone(), ids.clone());
         // a request, not a notification: the host answers whether its keyring took the session (EXT-171)
@@ -287,6 +291,7 @@ impl Service {
         let service = Arc::new(Service {
             out,
             dir,
+            exchange,
             handle: Mutex::new(handle),
             sessions,
             flow_browser,
@@ -659,14 +664,15 @@ impl Service {
 
     // ------------------------------------------------------------------ the spool (EXT-167)
 
-    fn spool(&self) -> PathBuf {
-        self.dir.join(SPOOL)
+    /// The folder `side` of the exchange place the host named.
+    fn exchange(&self, side: &str) -> Result<PathBuf, String> {
+        self.exchange.as_ref().map(|home| home.join(side)).ok_or_else(|| "the host named no exchange folder".to_string())
     }
 
     /// Put bytes in a new file of the spool and say its handle: the path is relative to the spool, its size and SHA-256.
     fn write_blob(&self, bytes: &[u8]) -> Result<BlobHandle, String> {
         use sha2::{Digest, Sha256};
-        let spool = self.spool();
+        let spool = self.exchange(OUT)?;
         crate::files::ensure_private_dir(&spool).map_err(|e| format!("the spool could not be made: {e}"))?;
         let name = format!("m{}-{}", std::process::id(), self.blobs.fetch_add(1, Ordering::SeqCst));
         crate::files::write_atomic_private(&spool.join(&name), bytes).map_err(|e| format!("the file could not be put in the spool: {e}"))?;
@@ -677,7 +683,7 @@ impl Service {
     fn read_blob(&self, blob: &BlobHandle) -> Result<Vec<u8>, String> {
         use sha2::{Digest, Sha256};
         blob.validate().map_err(|e| e.to_string())?;
-        let bytes = shale_fsio::read(self.spool().join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
+        let bytes = shale_fsio::read(self.exchange(IN)?.join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
         if bytes.len() as u64 != blob.size || crate::files::hex(&Sha256::digest(&bytes)) != blob.sha256 {
             return Err("the file of the spool is not the one that was named".to_string());
         }

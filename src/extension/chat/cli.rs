@@ -122,6 +122,8 @@ pub struct Env {
     pub addon: String,
     pub link: Arc<dyn ChatLink>,
     pub dir: PathBuf,
+    /// The core's own folder for the files of a command (EXT-480): account commands put none there.
+    pub spool: PathBuf,
     pub book: Arc<dyn AccountBook>,
     /// Where the sign-in's browser address goes (the system browser).
     pub open_url: super::backend::OpenUrl,
@@ -141,6 +143,7 @@ fn real_env() -> Result<Env, String> {
     let host = Host::new(config, launcher).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let dir = super::accounts_root();
     Ok(Env {
+        spool: crate::extension::launch::host_dir(&data, super::MATRIX).join("spool-command"),
         addon: super::MATRIX.to_string(),
         link: Arc::new(HostLink { host }),
         book: Arc::new(FileBook::new(dir.clone())),
@@ -265,7 +268,7 @@ pub fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, env
             }
         },
     };
-    let spool = match Spool::new(&env.dir.join("spool-command")) {
+    let spool = match Spool::new(&env.spool) {
         Ok(spool) => Arc::new(spool),
         Err(e) => {
             let _ = writeln!(err, "shale: {e}");
@@ -394,7 +397,7 @@ mod tests {
             });
             Ok(())
         });
-        Env { link: rig.link(), dir: rig._dir.join("addon"), addon: rig.addon.clone(), book: Arc::new(Book(Mutex::new(rows))), open_url, patience: Duration::from_secs(60) }
+        Env { link: rig.link(), dir: rig._dir.join("addon"), spool: rig._dir.join("spool-command"), addon: rig.addon.clone(), book: Arc::new(Book(Mutex::new(rows))), open_url, patience: Duration::from_secs(60) }
     }
 
     fn row(id: &str) -> AccountRow {

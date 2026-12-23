@@ -163,6 +163,13 @@ pub fn copy_new_scratch(src: &Path, dest: &Path) -> io::Result<()> {
     copy_new_with(src, dest, false)
 }
 
+/// [`copy_new`] for a file that a helper made (EXT-484): the copy has the mode of a plain new file, whatever the mode of `src` is,
+/// so that nothing a helper marks executable becomes executable.
+pub fn copy_new_plain(src: &Path, dest: &Path) -> io::Result<()> {
+    let mut from = File::open(src).map_err(|e| named(src, e))?;
+    create_new_with(dest, Perms::Normal, true, None, None, |f| io::copy(&mut from, f).map(|_| ()))
+}
+
 fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {
     let mut from = File::open(src).map_err(|e| named(src, e))?;
     // the mode of the copy is known before a byte is written: the temporary file is owner-only and gets it when it is complete, so a copy

@@ -233,7 +233,7 @@ impl Signed {
             addon: super::MATRIX.to_string(),
             link: link.clone(),
             inbox,
-            spool: spool_for(super::MATRIX, &dir.join("spool")).expect("the spool"),
+            spool: spool_for(super::MATRIX, &crate::extension::launch::exchange_dir(&data, super::MATRIX)).expect("the spool"),
             book: Arc::new(FileBook::new(dir.clone())),
             // what a person does with the address of the sign-in: the headless browser, on a thread of its own, since the listener waits in the backend's worker
             open_url: Arc::new(|url: &str| {
