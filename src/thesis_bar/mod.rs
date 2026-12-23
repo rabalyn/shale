@@ -125,8 +125,10 @@ fn entry(ui: &mut Ui, label: &str, enabled: bool, on: bool) -> bool {
 
 /// A row of the Insert menu: the name and what is typed, drawn as the rows of the other menus are (EDIT-328).
 fn insertion_row(ui: &mut Ui, row: Insertion, enabled: bool) -> bool {
+    let typed = row.typed();
+    let columns = crate::note_entries::row::Columns::new(ui, false, false, [typed.as_str()]);
     let name = egui::RichText::new(row.label()).color(if enabled { theme::palette().text } else { theme::palette().faint });
-    let atoms = crate::note_entries::row::atoms(ui, name, "", &row.typed(), "", false);
+    let atoms = crate::note_entries::row::atoms(ui, name, "", (&typed, ""), columns, false);
     let b = ui.add_enabled(enabled, egui::Button::new(atoms).frame(false).min_size(Vec2::new(160.0, 22.0)));
     crate::script::hint(ui.ctx(), row.label(), b.rect);
     b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, row.label()));

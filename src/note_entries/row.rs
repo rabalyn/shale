@@ -4,6 +4,7 @@
 use super::{key_of, Item, Keys};
 use crate::callout::Kind;
 use crate::theme;
+use eframe::egui::containers::menu::SubMenuButton;
 use eframe::egui::{self, Align2, Atom, AtomExt as _, Color32, Pos2, Rect, Response, RichText, Stroke, Ui, Vec2};
 
 /// Paints the icon with a name of the host's icon set into a rectangle.
@@ -28,13 +29,34 @@ pub enum Picture {
     Swatch([u8; 3]),
 }
 
-/// The columns of a menu row: room for an icon in a list that has one (`icons`), the name, a hint behind it, what is typed
-/// (monospace) and the key.
-pub fn atoms(ui: &Ui, name: impl Into<RichText>, hint: &str, syntax: &str, key: &str, icons: bool) -> egui::Atoms<'static> {
+/// What all the rows of one list share, so that their columns stand below each other.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Columns {
+    /// some row has a picture: every row leaves room for one
+    pub icons: bool,
+    /// some row opens a list: every row leaves room for its arrow
+    pub arrows: bool,
+    /// the width of the column of what is typed
+    typed: f32,
+}
+
+impl Columns {
+    /// `typed`: what is typed in the rows of the list. A longer text (a marker of the thesis) widens the column, and so the
+    /// menu, for all rows.
+    pub fn new<'a>(ui: &Ui, icons: bool, arrows: bool, typed: impl IntoIterator<Item = &'a str>) -> Self {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let widest = typed.into_iter().map(|t| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x.ceil());
+        Self { icons, arrows, typed: widest.fold(SYNTAX_WIDTH, f32::max) }
+    }
+}
+
+/// The columns of a menu row: room for an icon, the name, a hint behind it, what is typed (monospace), the key and, last,
+/// the arrow of a row that `opens` a list, or its room.
+pub fn atoms(ui: &Ui, name: impl Into<RichText>, hint: &str, (syntax, key): (&str, &str), columns: Columns, opens: bool) -> egui::Atoms<'static> {
     // a column of a fixed width needs the height of its line too, or its text hangs below the name
     let height = ui.text_style_height(&egui::TextStyle::Monospace);
     let mut atoms = egui::Atoms::default();
-    if icons {
+    if columns.icons {
         // the button puts its own gap between two columns, which is part of the room behind the icon
         atoms.push_right(Atom::default().atom_size(Vec2::new(ICON + GAP - ui.spacing().icon_spacing, ICON)));
     }
@@ -43,17 +65,26 @@ pub fn atoms(ui: &Ui, name: impl Into<RichText>, hint: &str, syntax: &str, key: 
         atoms.push_right(RichText::new(hint).small().weak());
     }
     atoms.push_right(Atom::grow());
-    // a longer text (a marker of the thesis) widens its column and so the menu, it does not stick out of it
-    let typed = ui.painter().layout_no_wrap(syntax.to_owned(), egui::TextStyle::Monospace.resolve(ui.style()), Color32::PLACEHOLDER).size().x.ceil().max(SYNTAX_WIDTH);
-    for (text, width) in [(RichText::new(syntax).monospace().weak(), typed), (RichText::new(key).weak(), KEY_WIDTH)] {
+    for (text, width) in [(RichText::new(syntax).monospace().weak(), columns.typed.max(SYNTAX_WIDTH)), (RichText::new(key).weak(), KEY_WIDTH)] {
         atoms.push_right(text.atom_size(Vec2::new(width, height)).atom_align(Align2::LEFT_CENTER));
+    }
+    if opens {
+        atoms.push_right(SubMenuButton::arrow_atom(None));
+    } else if columns.arrows {
+        atoms.push_right(Atom::default().atom_size(Vec2::splat(ui.spacing().icon_width)));
     }
     atoms
 }
 
 /// The button of the row of `item`, drawn with `name`.
-pub fn button(ui: &Ui, keys: &Keys, item: &Item, name: impl Into<RichText>, hint: &str, icons: bool) -> egui::Button<'static> {
-    egui::Button::new(atoms(ui, name, hint, &item.syntax, &key_of(keys, item.action), icons))
+pub fn button(ui: &Ui, keys: &Keys, item: &Item, name: impl Into<RichText>, hint: &str, columns: Columns) -> egui::Button<'static> {
+    egui::Button::new(atoms(ui, name, hint, (&item.syntax, &key_of(keys, item.action)), columns, false))
+}
+
+/// The row that opens a list of a menu, and the list. Its arrow is one of the columns, so that it moves no other.
+pub fn opener(ui: &mut Ui, keys: &Keys, item: &Item, columns: Columns, content: impl FnOnce(&mut Ui)) -> Response {
+    let atoms = atoms(ui, item.name.clone(), "", (&item.syntax, &key_of(keys, item.action)), columns, true);
+    SubMenuButton::from_button(egui::Button::new(atoms)).ui(ui, content).0
 }
 
 /// What a row has besides its columns, once it is on screen: its picture, and what a screen reader calls it.
