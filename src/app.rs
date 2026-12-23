@@ -428,6 +428,8 @@ mod retention_window_tests;
 mod screenshot;
 mod settle;
 mod social;
+#[cfg(test)]
+mod stale_region_tests;
 pub(crate) mod sync;
 pub(crate) mod tab_jumps;
 mod tabs;

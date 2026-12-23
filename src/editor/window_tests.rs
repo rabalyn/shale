@@ -979,3 +979,26 @@ fn edit_292_keys_typed_into_prose_make_the_folds_from_the_changed_lines_and_not_
         solo.ed.win.made
     );
 }
+
+// spec: EDIT-283
+#[test]
+fn edit_283_a_region_of_another_text_with_fitting_lengths_is_refused() {
+    let mut win = window::Windowed::default();
+    let rel = std::path::Path::new("A.md");
+    let (a, b, c) = ("see [[B]] here\n", "see [[B]] herx\n", "see [[B]] hery\n");
+    win.follow_text(rel, a);
+    let from_a = win.rev();
+    win.follow_text(rel, b);
+    assert!(win.take_region(from_a).is_some(), "one edit, from the text it was made from to the text of now");
+    win.follow_text(rel, c);
+    // the region of b to c: every length fits, the text before it is another one
+    assert_eq!(win.take_region(from_a), None);
+    // and one that was not taken is not handed out for a later text
+    win.follow_text(rel, a);
+    let from_a = win.rev();
+    win.follow_text(rel, b);
+    let from_b = win.rev();
+    win.follow_text(rel, b);
+    assert_eq!(win.take_region(from_b), None, "nothing was edited since");
+    assert_eq!(win.take_region(from_a), None, "it was asked for once");
+}

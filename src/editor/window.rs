@@ -14,7 +14,7 @@ use super::view::{Base, View};
 use super::NoteEditor;
 use crate::fonts::EditorFonts;
 use crate::markdown;
-use crate::note_blocks::{BlockId, Metrics, NoteBlocks, Window};
+use crate::note_blocks::{BlockId, EditRegion, Metrics, NoteBlocks, Window};
 use eframe::egui::{self, text::CCursor, Ui};
 use std::ops::Range;
 use std::path::Path;
@@ -47,6 +47,8 @@ pub(super) struct Windowed {
     rev: u64,
     /// the last change the text box made, for what is kept per text (the folds): as long as it is the change that led to `rev`
     edit: Option<markdown::line_edit::Edited>,
+    /// the bytes the last change of the table read again, with the revisions it went from and to (EDIT-283)
+    region: Option<(u64, u64, EditRegion)>,
     /// when the last input came, or the width of the text box last changed (the time of the frame's input): the background pass
     /// waits until it is [`QUIET`] ago (EDIT-280)
     last_busy: f64,
@@ -125,8 +127,25 @@ impl Windowed {
             t.blocks.edit(&t.shadow, text);
             t.shadow.clear();
             t.shadow.push_str(text);
-            self.rev = crate::doc_text::fresh();
+            let from = std::mem::replace(&mut self.rev, crate::doc_text::fresh());
+            self.region = t.blocks.take_region().map(|r| (from, self.rev, r));
         }
+    }
+
+    /// The bytes of the note read again between the text of revision `from` and the text the table follows now: none unless one change
+    /// led from the one to the other (a region of any other pair of texts is not handed out, EDIT-283).
+    pub(super) fn take_region(&mut self, from: u64) -> Option<EditRegion> {
+        let to = self.rev;
+        self.region.take().filter(|r| r.0 == from && r.1 == to).map(|r| r.2)
+    }
+
+    /// [`Windowed::take_region`] at the end of a call that changed the text. `late`: something wrote it after the text box, past the
+    /// table, which follows it first (the region of the box's edit alone would be that of another text).
+    pub(super) fn region_of_call(&mut self, rel: &std::path::Path, text: &str, from: u64, late: bool) -> Option<EditRegion> {
+        if late {
+            self.follow_text(rel, text);
+        }
+        self.take_region(from)
     }
 
     /// The revision of the text the table follows, for what is kept per text (the folds, EDIT-292). It is that of the text only while nothing
@@ -194,12 +213,14 @@ impl Windowed {
                 t.blocks.edit_span(text, &span);
                 let from = std::mem::replace(&mut self.rev, crate::doc_text::fresh());
                 self.edit = Some(markdown::line_edit::Edited { from, to: self.rev, span, old });
+                self.region = t.blocks.take_region().map(|r| (from, self.rev, r));
             }
             _ => {
                 t.blocks.edit(&t.shadow, text);
                 t.shadow.clear();
                 t.shadow.push_str(text);
-                self.rev = crate::doc_text::fresh();
+                let from = std::mem::replace(&mut self.rev, crate::doc_text::fresh());
+                self.region = t.blocks.take_region().map(|r| (from, self.rev, r));
             }
         }
     }
@@ -620,7 +641,7 @@ impl NoteEditor {
                 self.win.measured(hit.index, 0.0);
             } else {
                 let hidden = fold.view.hidden_at(hit.line).filter(|h| h.start < hit.line).map_or(0, |h| h.end.min(hit.line + hit.newlines.max(1)) - hit.line);
-                let pre = super::Pre { probe: Some(hit.index), changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size };
+                let pre = super::Pre { probe: Some(hit.index), changed: false, action: None, focused: false, media_handled: false, fold, had_cmd: false, note_top: 0.0, base_size, from: 0 };
                 self.show_text(ui, text, vault, super::Note { rel, undo: &mut Default::default() }, (fonts, false), pre);
                 // a fold that starts in an earlier block and hides the first lines of this one is not in the block's own slice (a fold that starts in the
                 // block is): the lines it hides
@@ -734,9 +755,10 @@ impl NoteEditor {
         (part, x..y)
     }
 
-    /// The bytes the edit of this frame read again in the block table, for the vault's index (EDIT-283): none when there were several edits.
-    pub fn take_edit_region(&mut self) -> Option<crate::note_blocks::EditRegion> {
-        self.win.table.as_mut().and_then(|t| t.blocks.take_region())
+    /// The bytes read again between the text the last `show` got and the text it left, for the vault's index (EDIT-283): none when
+    /// it changed nothing or there were several edits.
+    pub fn take_edit_region(&mut self) -> Option<EditRegion> {
+        self.edit_region.take()
     }
 
     /// Whether the background pass has no block left to measure (a note that is not shown yet has none to do).
