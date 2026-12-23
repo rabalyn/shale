@@ -198,7 +198,10 @@ impl Rig {
         while found.source.rest().can_ask() {
             assert!(pages < 20, "the pages do not end");
             found.source.more();
+            let mut steps = 0;
             wait_for("the next page", || {
+                steps += 1;
+                assert!(steps <= 2000, "no next page after 2000 steps");
                 let link = Arc::clone(&self.link);
                 let now = unix_now();
                 self.app.tick_link_searches(Instant::now(), now, |_| Arc::clone(&link));

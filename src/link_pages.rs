@@ -9,6 +9,33 @@ use std::ops::Range;
 /// The next page is asked for when the person is this many rows from the last one that is here.
 pub const NEAR: usize = 4;
 
+/// Movements of the wheel, the finger or the scroll bar that are no further apart than this (seconds of egui's clock) are one gesture: a wheel that
+/// glides on and a flick move the list over many frames.
+const GESTURE_GAP: f64 = 0.3;
+
+/// The movements of the person towards the end, so that one gesture does not ask again and again while nothing comes of it (EXT-461).
+#[derive(Default)]
+pub struct Gesture {
+    moved: Option<f64>,
+    /// how many rows there were when this gesture asked
+    asked: Option<usize>,
+}
+
+impl Gesture {
+    /// The person moved at `now` over a list of `rows` rows; `wanted`: near the end, and there is something to ask for. Whether to ask: once in a
+    /// gesture, and again in it only when more rows have come since. A page with nothing new, and one that failed, wait for the next gesture.
+    pub fn ask(&mut self, now: f64, rows: usize, wanted: bool) -> bool {
+        if self.moved.replace(now).is_none_or(|moved| now - moved > GESTURE_GAP) {
+            self.asked = None;
+        }
+        if !wanted || self.asked == Some(rows) {
+            return false;
+        }
+        self.asked = Some(rows);
+        true
+    }
+}
+
 /// Whether row `at` of `rows` is near the last one.
 pub fn near_end(at: usize, rows: usize) -> bool {
     at + NEAR >= rows
@@ -101,7 +128,7 @@ impl Feed {
 }
 
 /// Whether the person turned the wheel towards the end over `rect` in this frame.
-pub fn wheeled_down(ctx: &egui::Context, rect: egui::Rect) -> bool {
+fn wheeled_down(ctx: &egui::Context, rect: egui::Rect) -> bool {
     ctx.input(|i| {
         let over = i.pointer.hover_pos().is_some_and(|p| rect.contains(p));
         over && i.raw.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y < 0.0))
@@ -115,12 +142,13 @@ pub struct Scroll {
     /// the row a key went to, to be brought into sight
     reveal: Option<usize>,
     reset: bool,
+    gesture: Gesture,
 }
 
 impl Scroll {
     /// Another list starts at its first row.
     pub fn top(&mut self) {
-        (self.reset, self.reveal) = (true, None);
+        (self.reset, self.reveal, self.gesture) = (true, None, Gesture::default());
     }
 
     /// Brings row `at` into sight with the next frame.
@@ -138,8 +166,14 @@ impl Scroll {
         Some(if top < self.offset { top } else { self.offset.max(top + height - view) })
     }
 
-    /// Draws `shown` of `rows` rows of `height` at a time; `draw` gets the range that is in sight. True when the person scrolled near the end.
-    pub fn show(&mut self, ui: &mut egui::Ui, (rows, shown, height): (usize, usize, f32), mut draw: impl FnMut(&mut egui::Ui, Range<usize>)) -> bool {
+    /// The wheel over a list of `rows` rows that is too short to scroll. True when the next page is to be asked for.
+    pub fn wheel(&mut self, ctx: &egui::Context, rect: egui::Rect, rows: usize, can_ask: bool) -> bool {
+        wheeled_down(ctx, rect) && self.gesture.ask(ctx.input(|i| i.time), rows, can_ask)
+    }
+
+    /// Draws `shown` of `rows` rows of `height` at a time; `draw` gets the range that is in sight. True when the person scrolled near the end and the
+    /// next page is to be asked for (`can_ask`: there is something to ask for).
+    pub fn show(&mut self, ui: &mut egui::Ui, (rows, shown, height, can_ask): (usize, usize, f32, bool), mut draw: impl FnMut(&mut egui::Ui, Range<usize>)) -> bool {
         let spacing = ui.spacing().item_spacing.y;
         let step = height + spacing;
         let view = step * shown as f32 - spacing;
@@ -156,7 +190,8 @@ impl Scroll {
         let offset = out.state.clamped_offset().y;
         let moved = forced.is_none() && offset > self.offset + 0.5;
         self.offset = offset;
-        (moved || wheeled_down(ui.ctx(), out.inner_rect)) && near_end(last.saturating_sub(1), rows)
+        let wanted = can_ask && near_end(last.saturating_sub(1), rows);
+        (moved || wheeled_down(ui.ctx(), out.inner_rect)) && self.gesture.ask(ui.input(|i| i.time), rows, wanted)
     }
 }
 

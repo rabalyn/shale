@@ -331,9 +331,12 @@ fn ext_462_closing_the_list_stops_the_paging() {
     s.typed("sw", t);
     s.wish_more();
     further(&mut s);
-    s.closed();
     s.page_answered("a", "sw", "two", Some(&page(20, 40, Some("three"))), t);
-    assert_eq!(s.rows().len(), 20, "a page that comes late is not held");
+    s.wish_more();
+    further(&mut s);
+    s.closed();
+    s.page_answered("a", "sw", "three", Some(&page(40, 60, Some("four"))), t);
+    assert_eq!(s.rows().len(), 20, "the further page is dropped and one that comes late is not held");
 }
 
 /// A server of one paged account with `hits` hits, driven through the list as it is used: every request is counted and answered with twenty hits.

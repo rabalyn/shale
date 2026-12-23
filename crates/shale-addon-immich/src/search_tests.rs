@@ -177,11 +177,13 @@ fn many() -> (FakeImmich, BTreeSet<String>) {
         f.assets.push(value);
     };
     for n in 0..45 {
-        // (every fifth is a sound and every seventh in the trash: neither is a row)
-        let (kind, shown) = if n % 5 == 0 { ("AUDIO", false) } else { ("IMAGE", n % 7 != 0) };
+        // (after the first two pages every fifth is a sound and every seventh in the trash: neither is a row. Before, every search has a full page of rows, more
+        // than one page of the list holds)
+        let (sound, trashed, again) = (n >= 16 && n % 5 == 0, n >= 16 && n % 7 == 0, n >= 16 && n % 3 == 0);
+        let (kind, shown) = if sound { ("AUDIO", false) } else { ("IMAGE", !trashed) };
         let mut value = asset(n, &format!("core-{n:02}.jpg"), "image/jpeg", kind);
-        value["isTrashed"] = json!(n % 7 == 0);
-        if n % 3 == 0 {
+        value["isTrashed"] = json!(trashed);
+        if again {
             value["exifInfo"]["description"] = json!("core again");
         }
         put(&mut f, value, shown);

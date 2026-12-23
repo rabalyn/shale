@@ -262,7 +262,8 @@ fn objects(net: &mut FakeNetbox, path: &str, ids: std::ops::RangeInclusive<u32>)
 fn nbx_011_paging_to_the_end_lists_every_hit_of_every_type() {
     let mut net = FakeNetbox::new(URL);
     for (n, k) in KINDS.iter().enumerate() {
-        objects(&mut net, k.path, 1..=(3 + 4 * n as u32));
+        // (the last types have the fewest: what a page cuts off them is all they have)
+        objects(&mut net, k.path, 1..=(3 + 4 * (KINDS.len() - 1 - n) as u32));
     }
     let (pages, last) = pages(&net, all_types());
     assert!(pages.iter().all(|p| p.len() <= 20), "{pages:?}");

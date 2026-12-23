@@ -44,3 +44,15 @@ fn ext_461_near_the_end_are_the_last_four_rows() {
     assert!(near_end(16, 20) && near_end(19, 20));
     assert!(near_end(0, 0) && near_end(0, 3));
 }
+
+// spec: EXT-461
+#[test]
+fn ext_461_a_gesture_asks_once_until_rows_come_and_a_new_one_asks_again() {
+    let mut gesture = Gesture::default();
+    assert!(!gesture.ask(1.0, 20, false), "nothing wanted yet");
+    assert!(gesture.ask(1.1, 20, true));
+    assert!(!gesture.ask(1.2, 20, true) && !gesture.ask(1.4, 20, true), "the same gesture, no row more");
+    assert!(gesture.ask(1.5, 40, true), "rows came: the long scroll goes on");
+    assert!(!gesture.ask(1.6, 40, true));
+    assert!(gesture.ask(2.0, 40, true), "after a rest the person moves anew");
+}

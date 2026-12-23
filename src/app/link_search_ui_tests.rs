@@ -4,7 +4,7 @@
 
 use super::super::Options;
 use super::*;
-use crate::extension::app::testkit::{wait_for, with_manifest, Script};
+use crate::extension::app::testkit::{with_manifest, Script};
 use crate::ui_test_support::Headless;
 use eframe::egui::{text::CCursor, text::CCursorRange, Event, Key, Modifiers};
 use serde_json::{json, Value};
@@ -12,6 +12,21 @@ use std::path::Path;
 
 const BEFORE: &str = "plain words\n\n";
 const URL: &str = "https://box.example.org/dcim/devices/1/";
+
+/// The most steps a wait of these tests takes. Each step may run a frame of the window, and a wait for something that never comes must not run frames
+/// without end.
+const STEPS: usize = 1000;
+
+/// Runs `step` until it holds, at most [`STEPS`] times; fails naming `what` after that.
+fn steps_until(what: &str, mut step: impl FnMut() -> bool) {
+    for _ in 0..STEPS {
+        if step() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("not reached after {STEPS} steps: {what}");
+}
 
 struct W {
     app: ShaleApp,
@@ -77,7 +92,7 @@ impl W {
     }
 
     fn until(&mut self, what: &str) {
-        wait_for(what, || {
+        steps_until(what, || {
             self.hl.frames(&mut self.app, 1);
             self.painted(what)
         });
@@ -162,7 +177,7 @@ impl W {
     /// Frames until the row that holds `what` has no place for a picture: it begins where the note's row does.
     fn until_text_row(&mut self, what: &str) {
         let note = format!("{} rack plan", crate::link_prefix::prefix_of(self.addon).expect("a letter"));
-        wait_for("the row to be a text row", || {
+        steps_until("the row to be a text row", || {
             self.hl.frames(&mut self.app, 1);
             self.left_of(what).is_some() && self.left_of(what) == self.left_of(&note)
         });
@@ -170,7 +185,7 @@ impl W {
 
     /// Frames until `n` pictures were asked for.
     fn until_asked(&mut self, n: usize) {
-        wait_for("the picture requests", || {
+        steps_until("the picture requests", || {
             self.hl.frames(&mut self.app, 1);
             self.pictures_asked().len() >= n
         });
@@ -256,7 +271,7 @@ fn ext_458_a_key_that_may_not_ends_the_picture_requests_of_its_account() {
     let asked = w.pictures_asked().len();
     assert!(asked <= 2, "at most two were out: {asked}");
     w.type_text(" p");
-    wait_for("the second search", || {
+    steps_until("the second search", || {
         w.hl.frames(&mut w.app, 1);
         w.asked().len() == 2
     });
@@ -340,7 +355,7 @@ fn ext_461_the_arrow_keys_bring_the_further_pages_and_a_row_of_one_can_be_picked
     w.down(14);
     assert_eq!(w.cursors().len(), 1, "row 15 of 20 is not near the end");
     w.down(2);
-    wait_for("the second page", || {
+    steps_until("the second page", || {
         w.hl.frames(&mut w.app, 1);
         w.cursors().len() == 2 && !w.painted("Loading more")
     });
@@ -379,10 +394,114 @@ fn ext_461_the_wheel_over_the_list_brings_the_next_page() {
     };
     wheel(&mut w);
     assert_eq!(w.cursors().len(), 1, "the first turn is not near the end");
-    wait_for("the second page", || {
+    // (each turn runs 21 frames: a bound of its own)
+    for _ in 0..40 {
         wheel(&mut w);
-        w.cursors().len() == 2
+        if w.cursors().len() == 2 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("no second page after 40 turns of the wheel");
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_the_last_line_of_a_short_list_is_pressed_for_the_next_page() {
+    let mut w = W::paged("search-press", "qst", vec![paged_hits(1, 3, Some("p2")), paged_hits(4, 6, None)]);
+    w.type_text("[[qst rack");
+    w.until("More results");
+    let at = w.hl.text.iter().find(|(t, _)| t.starts_with("More results")).map(|(_, at)| *at + eframe::egui::vec2(4.0, 4.0)).expect("the line");
+    let button = |pressed| Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for event in [Event::PointerMoved(at), button(true), button(false)] {
+        w.hl.frame(&mut w.app, vec![event]);
+    }
+    w.until("Thing 6  ");
+    assert_eq!(w.cursors().len(), 2);
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_the_wheel_over_a_short_list_brings_the_next_page() {
+    let mut w = W::paged("search-short", "qsu", vec![paged_hits(1, 3, Some("p2")), paged_hits(4, 6, None)]);
+    w.type_text("[[qsu rack");
+    w.until("More results");
+    let at = w.hl.text.iter().find(|(t, _)| t.starts_with("Thing 2  ")).map(|(_, at)| *at + eframe::egui::vec2(4.0, 4.0)).expect("a row");
+    let delta = eframe::egui::vec2(0.0, -200.0);
+    let turn = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE, phase: eframe::egui::TouchPhase::Move, source: eframe::egui::MouseWheelSource::Wheel };
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(at), turn]);
+    w.until("Thing 6  ");
+    assert_eq!(w.cursors().len(), 2);
+}
+
+impl W {
+    /// One gesture of the wheel over the row of `Thing 2`: a turn in each of `frames` frames, with no rest between them.
+    fn gesture(&mut self, at: eframe::egui::Pos2, frames: usize) {
+        for _ in 0..frames {
+            let delta = eframe::egui::vec2(0.0, -400.0);
+            let turn = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE, phase: eframe::egui::TouchPhase::Move, source: eframe::egui::MouseWheelSource::Wheel };
+            self.hl.frame(&mut self.app, vec![Event::PointerMoved(at), turn]);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Where the row of `Thing 2` is.
+    fn second_row(&self) -> eframe::egui::Pos2 {
+        let at = self.hl.text.iter().find(|(t, _)| t.starts_with("Thing 2  ")).map(|(_, at)| *at).expect("a row");
+        at + eframe::egui::vec2(4.0, 4.0)
+    }
+}
+
+/// One gesture over `after`, the answers to every page after the first, sends one request; the next gesture sends one more.
+fn one_request_a_gesture(addon: &'static str, letter: &str, after: Value) {
+    let mut pages = vec![paged_hits(1, 20, Some("p2"))];
+    pages.extend((3..40).map(|n| {
+        let mut page = after.clone();
+        page["next"] = json!(format!("p{n}"));
+        page
+    }));
+    let mut w = W::paged(addon, letter, pages);
+    w.type_text(&format!("[[{letter} rack"));
+    w.until("More results");
+    let at = w.second_row();
+    w.gesture(at, 60);
+    w.hl.frames(&mut w.app, 20);
+    assert_eq!(w.cursors().len(), 2, "one gesture, one request");
+    w.gesture(at, 1);
+    steps_until("the request of the next gesture", || {
+        w.hl.frames(&mut w.app, 1);
+        w.cursors().len() == 3
     });
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_one_gesture_sends_one_request_for_pages_that_bring_nothing_new() {
+    one_request_a_gesture("search-twice", "qsv", paged_hits(1, 20, None));
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_one_gesture_sends_one_request_when_the_page_fails() {
+    one_request_a_gesture("search-failing", "qsw", json!({"hits": [{"title": "", "url": URL}]}));
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_one_long_gesture_goes_on_through_pages_with_new_rows() {
+    let pages = vec![paged_hits(1, 20, Some("p2")), paged_hits(21, 40, Some("p3")), paged_hits(41, 60, None)];
+    let mut w = W::paged("search-long", "qsx", pages);
+    w.type_text("[[qsx rack");
+    w.until("More results");
+    let at = w.second_row();
+    for _ in 0..40 {
+        w.gesture(at, 5);
+        if w.shows(60) {
+            break;
+        }
+    }
+    assert!(w.shows(60), "the last row of the third page is reached without a rest");
+    assert_eq!(w.cursors().len(), 3);
 }
 
 // spec: EXT-461

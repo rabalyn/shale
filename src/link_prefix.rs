@@ -608,7 +608,7 @@ impl Open {
         });
         // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)
         let long = self.scrolls();
-        if !long && self.rest.can_ask() && link_pages::wheeled_down(ui.ctx(), area.response.rect) {
+        if !long && self.scroll.wheel(ui.ctx(), area.response.rect, self.listing.rows.len(), self.rest.can_ask()) {
             self.more();
         }
         Drawn { clicked, used, rect: area.response.rect }
@@ -635,7 +635,7 @@ impl Open {
         let pictured = self.source.as_ref().is_some_and(|s| s.pictured());
         let height = ui.spacing().interact_size.y.max(if pictured { ROW_PICTURE.y } else { 0.0 });
         let mut scroll = std::mem::take(&mut self.scroll);
-        let near = scroll.show(ui, (rows, MAX_ROWS, height), |ui, range| {
+        let near = scroll.show(ui, (rows, MAX_ROWS, height, self.rest.can_ask()), |ui, range| {
             let pictures = self.pictures(ui.ctx(), range.clone());
             for (at, i) in range.enumerate() {
                 clicked = self.draw_row(ui, i, pictures.get(at), Some(height)).or(clicked);
