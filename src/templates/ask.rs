@@ -11,13 +11,25 @@ use std::path::PathBuf;
 pub enum Target {
     /// a new note in this folder (empty: the top of the vault, or the template's own `folder`)
     NewNote { folder: PathBuf },
-    /// the text goes into `note`, in place of the bytes `replace` of it (the selection when it was started)
-    Insert { note: PathBuf, replace: Range<usize> },
+    /// the text goes into the open note, where it was started (TPL-012, TPL-100)
+    Insert(InsertAt),
     /// a capture (TPL-030): the text is shown in the capture window and goes to the target of the template; `new_note_in` is
     /// the folder of a capture that makes a new note (empty: the template's own `folder`), none for a target in a note
     Capture { new_note_in: Option<PathBuf> },
     /// the new note of a selection turned into a note (EDIT-455), in a folder that has a rule
     Split { split: Box<Split>, folder: PathBuf, name: String, text: String },
+}
+
+/// Where a template is inserted, as it was when the person started it: nothing goes anywhere else (TPL-100).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertAt {
+    /// the vault of the note
+    pub root: PathBuf,
+    pub note: PathBuf,
+    /// the bytes of `seen` the text replaces (the selection)
+    pub replace: Range<usize>,
+    /// the text of the note
+    pub seen: std::sync::Arc<String>,
 }
 
 /// The text a person turns into a note (EDIT-450): the note it is in, as it was, and the bytes of it.
@@ -33,7 +45,7 @@ impl Target {
     pub fn mode(&self) -> Mode {
         match self {
             Target::NewNote { .. } | Target::Split { .. } => Mode::NewNote,
-            Target::Insert { .. } => Mode::Insert,
+            Target::Insert(_) => Mode::Insert,
             Target::Capture { new_note_in: Some(_) } => Mode::NewNote,
             Target::Capture { new_note_in: None } => Mode::Capture,
         }

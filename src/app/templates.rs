@@ -9,7 +9,7 @@ use crate::history::compare_ui::draw_row;
 use crate::history::diff::{self, Row};
 use crate::palette::{self, Answer, Step};
 use crate::pdf::tex::catalogue::Package;
-use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
+use crate::templates::{self as tpl, Context, Flow, InsertAt, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
@@ -257,23 +257,61 @@ impl ShaleApp {
         self.start_template(Flow::new(template, Target::NewNote { folder: folder.to_path_buf() }, ctx).titled(title));
     }
 
-    /// "Insert template ▸ …": the template at the cursor of the open note, in place of the selection (TPL-012).
+    /// "Insert template ▸ …" and a drop-in of the capture menu: the template at the cursor of the open note, in place of the selection
+    /// (TPL-012, TPL-100).
     pub(crate) fn insert_template(&mut self, note: &Path, id: &str) {
         let Some(template) = self.template_by_id(id) else { return };
-        let text = self.notes.get(note).map(|d| d.text.clone());
-        let tab = self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading);
-        let (Some(text), Some(tab)) = (text, tab) else {
-            self.toast("Insert template works in a note that is open for editing");
-            return;
+        if let Err(why) = self.start_insert(template, note, None) {
+            self.toast(why);
+        }
+    }
+
+    /// Why nothing can be inserted into `note` now (TPL-100): it is not the note open for editing, it could not be read, or it is one side
+    /// of a conflict. None: it can.
+    pub(crate) fn insert_blocked(&self, note: &Path) -> Option<String> {
+        let open = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| !t.reading && t.view == View::Note(note.to_path_buf()));
+        let Some(doc) = self.notes.get(note).filter(|_| open) else { return Some(crate::i18n::tr("tpl-insert-closed")) };
+        if doc.unreadable.is_some() {
+            return Some(crate::i18n::tr("tpl-insert-unreadable"));
+        }
+        let conflict = self.vault.as_ref().is_some_and(|v| v.conflict_of(note).is_some_and(|c| c.original.is_some()) || !v.copies_of(note).is_empty());
+        conflict.then(|| crate::i18n::tr("tpl-insert-conflict"))
+    }
+
+    /// The note that is open for editing now, or why there is none to insert into.
+    pub(crate) fn insert_note(&self) -> Result<PathBuf, String> {
+        let note = match self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) {
+            Some(View::Note(rel)) => rel.clone(),
+            _ => return Err(crate::i18n::tr("tpl-insert-closed")),
         };
-        let selected = match &self.ctx {
-            Some(c) => tab.editor.selection_bytes(c, &text),
-            None => text.len()..text.len(),
+        self.insert_blocked(&note).map_or(Ok(note), Err)
+    }
+
+    /// Start the insertion of `template` into `note`: its questions first (TPL-004). `handed` is a text from outside (`shale capture`): it is the
+    /// `{{selection}}`, and then nothing of the note is replaced.
+    pub(crate) fn start_insert(&mut self, template: Template, note: &Path, handed: Option<String>) -> Result<(), String> {
+        if let Some(why) = self.insert_blocked(note) {
+            return Err(why);
+        }
+        let root = self.vault.as_ref().ok_or("No vault is open")?.root.clone();
+        let (Some(doc), Some(tab)) = (self.notes.get(note), self.tabbar.tabs.get(self.tabbar.active)) else { return Err(crate::i18n::tr("tpl-insert-closed")) };
+        let seen = Arc::new((*doc.text).clone());
+        let mut replace = match &self.ctx {
+            Some(c) => tab.editor.selection_bytes(c, &seen),
+            None => seen.len()..seen.len(),
         };
-        let selection = text.get(selected.clone()).unwrap_or_default().to_string();
+        let selection = match &handed {
+            Some(t) => {
+                replace.start = replace.end;
+                t.clone()
+            }
+            None => seen.get(replace.clone()).unwrap_or_default().to_string(),
+        };
         let mut ctx = self.template_context(&template, Mode::Insert, selection, Some(note));
         ctx.title = note.file_name().map(|n| crate::markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
-        self.start_template(Flow::new(template, Target::Insert { note: note.to_path_buf(), replace: selected }, ctx));
+        let at = InsertAt { root, note: note.to_path_buf(), replace, seen };
+        self.start_template(Flow::new(template, Target::Insert(at), ctx).handed_in(handed.as_deref()));
+        Ok(())
     }
 
     /// Ask what is left to ask in the palette's box, or go on at once when the template asks nothing (TPL-004).
@@ -342,7 +380,7 @@ impl ShaleApp {
         let made = flow.expand();
         match flow.target {
             Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, made),
-            Target::Insert { note, replace } => self.insert_expanded(&flow.template.name, &note, replace, made),
+            Target::Insert(at) => self.insert_expanded(&flow.template.name, at, made),
             Target::Capture { .. } => {}
             Target::Split { split, folder, name, text } => {
                 // a template that did not take the selection gets it behind its own text: it is never left out

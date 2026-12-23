@@ -36,6 +36,7 @@ the settings themselves in [[Settings reference]].
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
 | Callout | A highlighted box made of a quote that starts with `[!type]` (**Insert** → **Callout** in the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
+| Capture menu | The one-key menu of the drop-ins and captures ([[Templates]]) | `Ctrl+Shift+N` | Everywhere |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
 | Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
@@ -153,7 +154,7 @@ the settings themselves in [[Settings reference]].
 | NetBox | Link to the devices, addresses and networks of your NetBox and see what a link stands for; it only reads ([[NetBox]]) | none | none |
 | New note | A new note: name, then folder, asked in the command palette box ([[Command palette]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
-| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
+| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
 | Notes and links | A vault is a folder of markdown files that link with `[[wiki links]]` ([[Notes and links]]) | none | none |
 
 # P
