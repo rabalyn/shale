@@ -7,7 +7,11 @@ use crate::format::{callout_word, Cmd};
 use crate::i18n::{tr, tr_args};
 use crate::keys::Action;
 use crate::markdown::Align;
-use eframe::egui;
+
+pub mod lists;
+pub mod row;
+
+use row::Picture;
 
 /// The commands of the toolbar that have a definable key (KEY-015).
 pub const BUTTON_KEYS: [(Action, Cmd); 18] = [
@@ -67,6 +71,10 @@ pub struct Item {
     pub what: What,
     /// the icon of a link source, by the name the registry has for it; empty for every other entry
     pub icon: String,
+    /// the picture of an entry that is no link source: a callout's icon, a colour
+    mark: Option<Picture>,
+    /// what the row is called where its tooltip would say more than its name
+    said: Option<String>,
 }
 
 /// The keys bound now, of the actions that have one.
@@ -90,7 +98,28 @@ pub fn key_of(keys: &Keys, action: Option<Action>) -> String {
 
 impl Item {
     fn new(name: String, syntax: impl Into<String>, action: Option<Action>, what: What) -> Item {
-        Item { name, syntax: syntax.into(), action, what, icon: String::new() }
+        Item { name, syntax: syntax.into(), action, what, icon: String::new(), mark: None, said: None }
+    }
+
+    /// An entry that is its name only: the line that opens a list, or one of the thesis bar's.
+    pub fn plain(name: String, cmd: Cmd) -> Item {
+        let said = Some(name.clone());
+        Item { said, ..Item::new(name, "", None, What::Cmd(cmd)) }
+    }
+
+    /// An entry that is no command of `format`: what it does is its caller's to say.
+    pub fn with_key(name: String, syntax: &str, action: Action) -> Item {
+        Item::new(name, syntax, Some(action), What::Formula)
+    }
+
+    /// What is drawn in front of the name.
+    pub fn picture(&self) -> Option<Picture> {
+        self.mark.clone().or_else(|| (!self.icon.is_empty()).then(|| Picture::Named(self.icon.clone())))
+    }
+
+    /// What a row of a menu is called: what it says of itself, or the tooltip of a button for it.
+    pub fn label(&self, keys: &Keys) -> String {
+        self.said.clone().unwrap_or_else(|| self.tooltip(keys))
     }
 
     /// The tooltip of a button for the entry: its name, what is typed and the key, each when there is one.
@@ -139,7 +168,13 @@ pub fn of(cmd: Cmd) -> Item {
         Cmd::FontColour(None) => (tr("menu-default-colour"), String::new()),
         Cmd::Clear => (tr("menu-clear"), String::new()),
     };
-    Item::new(name, syntax, action_of(cmd), What::Cmd(cmd))
+    let (mark, said) = match cmd {
+        Cmd::Callout(kind) => (Some(Picture::Callout(kind)), Some(format!("{}: {name}", tr("menu-callout")))),
+        Cmd::HighlightColour(c) | Cmd::FontColour(c) => (c.map(Picture::Swatch), Some(name.clone())),
+        Cmd::Heading(_) => (None, Some(name.clone())),
+        _ => (None, None),
+    };
+    Item { mark, said, ..Item::new(name, syntax, action_of(cmd), What::Cmd(cmd)) }
 }
 
 /// The heading of the list of headings, of callouts and of the two colours.
@@ -182,23 +217,6 @@ pub fn sources() -> Vec<Item> {
 pub fn inserts() -> Vec<Item> {
     vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()]
 }
-
-/// The columns of a menu row: the name, what is typed (monospace) and the key bound now.
-pub fn row(ui: &egui::Ui, name: impl Into<egui::RichText>, syntax: &str, key: &str) -> egui::Atoms<'static> {
-    use egui::{Align2, Atom, AtomExt as _, RichText, Vec2};
-    // a column of a fixed width needs the height of its line too, or its text hangs below the name
-    let height = ui.text_style_height(&egui::TextStyle::Monospace);
-    let mut atoms = egui::Atoms::new(name.into());
-    atoms.push_right(Atom::grow());
-    for (text, width) in [(RichText::new(syntax).monospace().weak(), SYNTAX_WIDTH), (RichText::new(key).weak(), KEY_WIDTH)] {
-        atoms.push_right(text.atom_size(Vec2::new(width, height)).atom_align(Align2::LEFT_CENTER));
-    }
-    atoms
-}
-
-/// The widths of the two columns behind the names.
-const SYNTAX_WIDTH: f32 = 140.0;
-const KEY_WIDTH: f32 = 96.0;
 
 #[cfg(test)]
 mod tests;
