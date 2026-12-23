@@ -1519,7 +1519,7 @@ pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
 
 /// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
 /// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
-fn cut_yaml_comment(line: &str) -> &str {
+pub(crate) fn cut_yaml_comment(line: &str) -> &str {
     let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
     for (i, c) in line.char_indices() {
         match quote {
