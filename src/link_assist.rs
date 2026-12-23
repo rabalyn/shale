@@ -406,7 +406,7 @@ impl LinkAssist {
                     self.media.how = Some(self.media.how.or(self.outside.choice()).map_or(Choice::Link, Choice::toggled));
                 }
                 let (down, up, tab, enter, esc) =
-                    ui.input_mut(|i| (n > 0 && down_key(i), n > 0 && up_key(i), i.consume_key(Modifiers::NONE, Key::Tab), n > 0 && i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
+                    ui.input_mut(|i| (n > 0 && down_key(i), n > 0 && up_key(i), n > 0 && i.consume_key(Modifiers::NONE, Key::Tab), n > 0 && i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
                 if down {
                     self.media.sel = (self.media.sel + 1) % n;
                 }
@@ -431,7 +431,8 @@ impl LinkAssist {
                 }
                 // only count as handled when the picker actually took a key
                 out.handled = down || up || tab || enter || esc || toggle;
-                out.picker_open = true;
+                // a list with no row holds no key: Enter and Tab do what they do without it (EDIT-002, #1613)
+                out.picker_open = n > 0;
             } else {
                 self.media.active = false;
             }
@@ -569,7 +570,9 @@ impl LinkAssist {
         let armed = self.picker_before.is_some();
         if let Some((pcb, pstart, ptyped)) = self.picker_before.take() {
             let before = std::mem::take(&mut self.text_before);
-            let inserted = |what: &str| text.len() == before.len() + what.len() && text.get(..pcb) == before.get(..pcb) && text.get(pcb..pcb + what.len()) == Some(what) && text.get(pcb + what.len()..) == before.get(pcb..);
+            // (with no row there is nothing to do in the box's place: what it typed stays)
+            let rows = !self.media.items.is_empty();
+            let inserted = |what: &str| rows && text.len() == before.len() + what.len() && text.get(..pcb) == before.get(..pcb) && text.get(pcb..pcb + what.len()) == Some(what) && text.get(pcb + what.len()..) == before.get(pcb..);
             let (k_down, k_up, k_esc) = ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Escape)));
             if inserted("\t") {
                 *text = before.clone();
@@ -580,8 +583,7 @@ impl LinkAssist {
             } else if inserted("\n") || inserted("\r\n") || inserted("\r") {
                 *text = before.clone();
                 self.set_cursor_byte(ui, text, pcb);
-                let n = self.media.items.len();
-                if let Some(e) = self.media.items.get(self.media.sel.min(n.saturating_sub(1))).cloned() {
+                if let Some(e) = self.media.items.get(self.media.sel.min(self.media.items.len().saturating_sub(1))).cloned() {
                     let (_, a) = self.media_accept(ui, text, &MediaTyped { vault, home: &home, start: pstart, cursor: pcb, typed: &ptyped }, &e);
                     if a.is_some() {
                         action = a;
