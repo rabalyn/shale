@@ -71,7 +71,7 @@ fn repository(fx: &mut Fixtures, versions: usize, text: &dyn Fn(usize) -> Vec<u8
 
 /// The purge of `repo` as a run of the app makes it, with a thread that counts how long the tree lock was held; it says so on stderr.
 fn run_with_lock_watch(repo: &Repo) {
-    let tree = TreeLock::default();
+    let tree = TreeLock::for_vault(&repo.vault);
     let (stop, held) = (Arc::new(AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicU64::new(0)));
     let watcher = {
         let (tree, stop, held) = (tree.clone(), stop.clone(), held.clone());

@@ -399,14 +399,17 @@ fn note_save_long(fx: &mut Fixtures) -> Body {
     std::fs::write(dir.join("Long.md"), long_note_text("a")).expect("the long note is written");
     let mut v = Vault::open(&dir).expect("the benchmark vault opens");
     let rel = std::path::PathBuf::from("Long.md");
+    let lock = crate::git::TreeLock::for_vault(&dir);
     let texts = [long_note_text("b"), long_note_text("c")];
     let mut base = crate::vault::Stamp::of(&v.notes[&rel].text);
     let mut turn = 0;
     // each run saves the other text, so the bytes differ and the safe write happens
     Box::new(move || {
         turn ^= 1;
-        if let Ok(crate::vault::Saved::Written(stamp)) = v.save_checked(&rel, &texts[turn], base) {
-            base = stamp;
+        match v.save_checked(&lock.hold(), &rel, &texts[turn], base) {
+            Ok(crate::vault::Saved::Written(stamp)) => base = stamp,
+            // a save that writes nothing would be measured as a fast one
+            other => panic!("the long note is not saved: {other:?}"),
         }
     })
 }
