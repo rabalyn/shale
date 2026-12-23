@@ -177,7 +177,9 @@ On Windows git is not confined yet.
 
 - A note changed on two computers keeps the remote version, and yours is kept next to it as
   `Note (conflict 2026-11-14 1530).md`. A note deleted on one side and changed on the other is
-  kept.
+  kept. A person or group of an address book that you sync is first merged property by property,
+  so two computers that edit one person make one note ([[Tags and people]], *One person on two
+  computers*).
 - A sync never force-pushes, never writes conflict markers into notes, and pauses if git is in
   the middle of something you started (a merge, a rebase). The one force push Shale knows is the
   purge of deleted chat messages from the synced history, which is off until you turn it on and

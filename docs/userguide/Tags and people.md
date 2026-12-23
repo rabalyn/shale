@@ -57,6 +57,16 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.
 
+# One person on two computers
+
+When the sync includes an address book (the books are left out of git unless you take them in, [[Git sync]]) and a person or a group was changed on two computers, Shale merges the note instead of keeping two:
+
+- Every property is merged on its own: what one computer changed, added or removed is taken. Lists (`emails`, `phones`, `members`, `links`) get what either added and lose what either removed. The text below the properties is merged line by line.
+- **The same property set to two different values**: the value that reached the server first stays in the note, your whole version is kept as a conflict copy next to it, and the sync names the note and the property. Compare the two and keep what you want. A conflict copy is not a second person: it is not offered in the lists of people and groups and nothing is matched to it.
+- **What a source (such as [[Zammad]]) wrote** is taken from the later run. An identity that was forgotten or anonymized on one computer is never brought back by such an update. When one computer forgot or anonymized a person's identity and the other changed one of your own properties that the first removed or changed, Shale cannot tell which came last: you get the conflict copy.
+- **When Shale is not sure** (a note it cannot read for certain, a group on one computer and a person on the other, two changes of the same lines of text, two new notes of one name), you get the conflict copy as for any note.
+- Older versions in the history of a synced address book still contain the data of a person who was removed, forgotten or anonymized.
+
 # Contact groups
 
 A **group** is a note in an address book with `type: group` or a `members` list of links to person notes:
