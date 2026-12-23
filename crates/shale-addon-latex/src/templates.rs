@@ -508,9 +508,15 @@ fn assemble(ctx: &Ctx, src: &Path, out: &Path) -> Result<SetSummary, Stop> {
 /// at most [`MAX_SET_FILES`] files and [`MAX_SET_BYTES`] bytes, at most [`MAX_SET_FILE_BYTES`] in one. The count of files and the bytes.
 fn check_tree(out: &Path) -> Result<(u32, u64), String> {
     fn walk(base: &Path, dir: &Path, files: &mut u32, bytes: &mut u64) -> Result<(), String> {
+        // files before folders, each by name: which of several wrong files is named does not depend on the disk
+        let mut entries = Vec::new();
         for entry in std::fs::read_dir(dir).map_err(|e| format!("{} cannot be read ({e})", dir.display()))? {
             let entry = entry.map_err(|e| e.to_string())?;
             let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            entries.push((meta.is_dir(), entry.file_name(), entry, meta));
+        }
+        entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        for (_, _, entry, meta) in entries {
             let rel = entry.path().strip_prefix(base).map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")).unwrap_or_default();
             if meta.is_dir() {
                 walk(base, &entry.path(), files, bytes)?;
