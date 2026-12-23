@@ -168,3 +168,25 @@ fn ext_146_the_sandbox_policy_of_an_importer_reads_the_input_and_writes_only_its
     let other = ProcessLauncher::new("wiki", d.join("shale-source-wiki"), data_root).unwrap().policy(&dir);
     assert!(!other.read.contains(&input));
 }
+
+// spec: EXT-482
+#[test]
+fn ext_482_the_text_of_a_note_is_checked_on_the_very_bytes_that_are_used() {
+    let d = test_dir::TestDir::new("importer-proposed");
+    let (path, said) = (d.join("note"), crate::digest::sha256_hex(b"proposed"));
+    std::fs::write(&path, b"proposed").unwrap();
+    assert_eq!(super::run::proposed_bytes(&path, 8, &said).unwrap(), b"proposed");
+    // another file of the same length took its place after it was looked at
+    std::fs::write(&path, b"replaced").unwrap();
+    assert!(super::run::proposed_bytes(&path, 8, &said).is_err());
+}
+
+// spec: EXT-482
+#[cfg(unix)]
+#[test]
+fn ext_482_a_link_in_the_place_of_a_note_text_is_not_followed() {
+    let d = test_dir::TestDir::new("importer-proposed-link");
+    std::fs::write(d.join("other"), b"proposed").unwrap();
+    std::os::unix::fs::symlink(d.join("other"), d.join("note")).unwrap();
+    assert!(super::run::proposed_bytes(&d.join("note"), 8, &crate::digest::sha256_hex(b"proposed")).is_err());
+}
