@@ -98,7 +98,7 @@ pub fn search(addon: &str, query: &str) -> Value {
         _ => Vec::new(),
     };
     // (texts and switches: it cannot fail to be written; a null would be refused)
-    serde_json::to_value(LinkSearchAnswer { hits }).unwrap_or_default()
+    serde_json::to_value(LinkSearchAnswer { hits, ..Default::default() }).unwrap_or_default()
 }
 
 fn fields(rows: &[(&str, &str, &str)]) -> Vec<LinkField> {

@@ -47,16 +47,16 @@ fn ext_430_the_link_source_feature_and_its_methods_are_new_names_beside_the_froz
 // spec: EXT-431
 #[test]
 fn ext_431_a_search_answer_is_refused_as_a_whole_over_its_limits_and_the_error_holds_no_content() {
-    let ok = LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS] };
+    let ok = LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS], ..Default::default() };
     ok.validate().unwrap();
-    refused(&LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS + 1] }, "hits");
+    refused(&LinkSearchAnswer { hits: vec![hit(); MAX_LINK_HITS + 1], ..Default::default() }, "hits");
     refused(&LinkHit { title: "é".repeat(MAX_LINK_LINE + 1), ..hit() }, "title");
     refused(&LinkHit { title: String::new(), ..hit() }, "title");
     refused(&LinkHit { url: String::new(), ..hit() }, "url");
     refused(&LinkHit { url: "file:///etc/passwd".into(), ..hit() }, "url");
     let e = LinkHit { detail: "hidden-word\n".into(), ..hit() }.validate().unwrap_err();
     assert!(!e.to_string().contains("hidden-word"), "{e}");
-    let params = LinkSearchParams { account: "home".into(), query: "sw".into(), limit: 8 };
+    let params = LinkSearchParams { account: "home".into(), query: "sw".into(), limit: 8, cursor: None };
     params.validate().unwrap();
     refused(&LinkSearchParams { limit: 0, ..params.clone() }, "limit");
     refused(&LinkSearchParams { limit: MAX_LINK_HITS as u32 + 1, ..params.clone() }, "limit");
@@ -175,4 +175,43 @@ fn ext_457_a_picture_answer_is_refused_empty_or_over_the_limit_and_shows_only_it
     assert_eq!(format!("{:?}", LinkPictureAnswer { data_base64: "secretbytes".into() }), "LinkPictureAnswer { len: 11 }");
     let hit = serde_json::to_value(hit()).unwrap();
     assert!(hit.get("picture").is_none(), "left out when there is none: {hit}");
+}
+
+// spec: EXT-460
+#[test]
+fn ext_460_a_cursor_is_bounded_plain_text_and_left_out_when_there_is_none() {
+    assert_eq!(feature::LINK_MORE, "link-more");
+    let params = LinkSearchParams { account: "home".into(), query: "sw".into(), limit: 20, cursor: None };
+    assert!(serde_json::to_value(&params).unwrap().get("cursor").is_none());
+    let answer = serde_json::to_value(LinkSearchAnswer::default()).unwrap();
+    assert!(answer.get("next").is_none() && answer.get("capped").is_none(), "as before: {answer}");
+    // (an add-on or a host without the feature reads and writes what it did)
+    assert_eq!(serde_json::from_value::<LinkSearchAnswer>(json!({"hits": []})).unwrap(), LinkSearchAnswer::default());
+    let with = |cursor: &str| LinkSearchParams { cursor: Some(cursor.into()), ..params.clone() };
+    let next = |cursor: &str| LinkSearchAnswer { next: Some(cursor.into()), ..Default::default() };
+    with("").validate().unwrap();
+    let longest = "a".repeat(MAX_LINK_CURSOR);
+    for good in ["n:2.3;c:1.0", "0.5,1-_=", longest.as_str()] {
+        with(good).validate().unwrap();
+        next(good).validate().unwrap();
+    }
+    refused(&next(""), "next");
+    for bad in ["secret word", "secret&x=1", "secret/..", "secret%20", "secret\n", "secretü", &"secret".repeat(MAX_LINK_CURSOR)] {
+        for e in [with(bad).validate().unwrap_err(), next(bad).validate().unwrap_err()] {
+            assert!(!e.to_string().contains("secret"), "{e}");
+        }
+    }
+}
+
+// spec: EXT-460
+#[test]
+fn ext_460_a_page_takes_only_from_the_front_of_each_search_and_counts_what_it_used() {
+    let list = |things: &[Option<(u8, &'static str)>]| things.to_vec();
+    let mut lists = [list(&[Some((0, "a")), Some((2, "b")), Some((0, "c"))]), list(&[None, Some((1, "a")), Some((1, "d"))])];
+    let (taken, used) = merge_fronts(&mut lists, 3, |t| t.0, |t| t.1.to_string());
+    // ("c" is behind "b" in its search: it can't be taken before it, and "a" is taken once)
+    assert_eq!(taken, [(0, "a"), (1, "d"), (2, "b")]);
+    assert_eq!(used, [2, 3]);
+    let mut lists = [list(&[Some((0, "a")), None, Some((0, "a"))])];
+    assert_eq!(merge_fronts(&mut lists, 1, |t| t.0, |t| t.1.to_string()).1, [3], "what is left out is used up, also after the page is full");
 }

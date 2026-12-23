@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, methods, AccountRecord, InvokeParams, LinkCardAnswer, LinkCardParams, LinkNoCard, LinkPictureAnswer, LinkPictureParams, LinkSearchAnswer, LinkSearchParams, Manifest, LINK_CARD, LINK_FILE_FORBIDDEN, LINK_PICTURE, LINK_SEARCH,
+    MAX_LINK_HITS,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,7 +42,7 @@ const GIVE_UP_SECS: i64 = 120;
 /// The features the host offers an add-on with this manifest: `link-source` and `link-picture` for one that declares a link source.
 pub fn features(manifest: Option<&Manifest>) -> Vec<&'static str> {
     match manifest.and_then(|m| m.link_source.as_ref()) {
-        Some(_) => vec![feature::LINK_SOURCE, feature::LINK_PICTURE],
+        Some(_) => vec![feature::LINK_SOURCE, feature::LINK_PICTURE, feature::LINK_MORE],
         None => Vec::new(),
     }
 }
@@ -113,15 +114,16 @@ impl AddonsApp {
     }
 
     fn run_searches(&mut self, searches: &mut Searches, (clock, now): (Instant, i64), link: &impl Fn(&str) -> Arc<AddonLink>, tick: &mut SearchTick) {
-        for (ask, result) in searches.asker.poll(now, |ask| self.offers(ask)) {
+        for (ask, result) in searches.asker.poll(now, |ask| self.offers(ask), |addon| self.negotiated_has(addon, feature::LINK_MORE)) {
             tick.answered |= searches.answered(ask, result, clock);
         }
         let mut made_up = Vec::new();
         for (addon, server) in &searches.sources {
-            let due = server.search().due(clock);
-            for (account, query) in due {
+            let first = server.search().due(clock).into_iter().map(|(account, query)| (account, query, String::new()));
+            let further = server.search().due_more();
+            for (account, query, after) in first.chain(further) {
                 let answer = self.link_demo.as_ref().map(|_| link_demo::search(addon, &query));
-                let ask = Ask::Search { addon: addon.clone(), account: account.id, query };
+                let ask = Ask::Search { addon: addon.clone(), account: account.id, query, after, paged: false };
                 match answer {
                     // (a screenshot run: nothing is sent)
                     Some(answer) => made_up.push((ask, answer)),
@@ -141,7 +143,7 @@ impl AddonsApp {
     /// The small pictures (EXT-458): the answers are handed to the store, and those that are wished for are asked, of rows only once the
     /// open list came to rest, and none while a search of the add-on is out. An address outside the account's server is not asked.
     fn run_pictures(&mut self, searches: &mut Searches, (clock, now): (Instant, i64), link: &impl Fn(&str) -> Arc<AddonLink>, tick: &mut SearchTick) {
-        for (ask, result) in searches.picture_asker.poll(now, |ask| self.offers(ask)) {
+        for (ask, result) in searches.picture_asker.poll(now, |ask| self.offers(ask), |_| false) {
             if let Ask::Picture(key, number) = ask {
                 searches.picture_answered(&key, number, result, now);
             }
@@ -198,7 +200,7 @@ impl AddonsApp {
     /// The answers that arrived, each checked (EXT-432), and the requests given up at `now`. No wait.
     pub fn poll_links(&mut self, now: i64) -> Vec<(Key, Result<LinkCardAnswer, Why>)> {
         let mut asker = std::mem::take(&mut self.link_asker);
-        let done = asker.poll(now, |ask| self.offers(ask));
+        let done = asker.poll(now, |ask| self.offers(ask), |_| false);
         self.link_asker = asker;
         done.into_iter()
             .filter_map(|(ask, result)| match ask {
@@ -343,11 +345,15 @@ impl Searches {
 
     /// Hands an answer to its source; true when there is one for it.
     fn answered(&mut self, ask: Ask, result: Result<Value, Why>, clock: Instant) -> bool {
-        let Ask::Search { addon, account, query } = ask else { return false };
+        let Ask::Search { addon, account, query, after, paged } = ask else { return false };
         let Some((_, server)) = self.sources.iter().find(|(id, _)| *id == addon) else { return false };
         // (checked as a whole: an answer over its limits is a failure, EXT-431)
         let answer = result.and_then(checked::<LinkSearchAnswer>).ok();
-        server.search().answered(&account, &query, answer.as_ref().map(|a| a.hits.as_slice()), clock);
+        if paged {
+            server.search().page_answered(&account, &query, &after, answer.as_ref(), clock);
+        } else {
+            server.search().answered(&account, &query, answer.as_ref().map(|a| a.hits.as_slice()), clock);
+        }
         true
     }
 }
@@ -367,6 +373,10 @@ pub enum Ask {
         addon: String,
         account: String,
         query: String,
+        /// the cursor of the page; empty for the first one
+        after: String,
+        /// set when the request is sent: the add-on gives pages (`link-more`)
+        paged: bool,
     },
     /// A small picture, under the number of the store's request.
     Picture(Key, u64),
@@ -387,11 +397,22 @@ impl Ask {
         }
     }
 
+    /// Notes of a search whether its add-on gives pages; false for a further page of one that does not.
+    fn page(&mut self, pages: impl Fn(&str) -> bool) -> bool {
+        let Ask::Search { addon, after, paged, .. } = self else { return true };
+        *paged = pages(addon);
+        *paged || after.is_empty()
+    }
+
     /// The request that follows the account's settings. (Strings and a number: it cannot fail to be written; a null would be refused.)
     fn send(&self, link: &AddonLink) -> Pending {
         let (method, params) = match self {
             Ask::Card(key) => (LINK_CARD, serde_json::to_value(LinkCardParams { account: key.account.clone(), url: key.url.clone() })),
-            Ask::Search { account, query, .. } => (LINK_SEARCH, serde_json::to_value(LinkSearchParams { account: account.clone(), query: query.clone(), limit: crate::link_prefix::MAX_ROWS as u32 })),
+            Ask::Search { account, query, after, paged, .. } => {
+                let limit = if *paged { MAX_LINK_HITS } else { crate::link_prefix::MAX_ROWS };
+                let cursor = paged.then(|| after.clone());
+                (LINK_SEARCH, serde_json::to_value(LinkSearchParams { account: account.clone(), query: query.clone(), limit: limit as u32, cursor }))
+            }
             Ask::Picture(key, _) => (LINK_PICTURE, serde_json::to_value(LinkPictureParams { account: key.account.clone(), url: key.url.clone() })),
         };
         ChatLink::request(link, method, params.unwrap_or(Value::Null))
@@ -431,8 +452,9 @@ impl Asker {
 
     /// Takes each request a step further and returns the ones that ended, each with the answer as it came. `offers` says whether a running
     /// add-on listed the feature a request needs: one that did not is never sent it (EXT-430, EXT-457). One that began [`GIVE_UP_SECS`]
-    /// before `now` ends as failed and its answer, should it still come, is dropped. Of a picture, that the key may not is kept apart.
-    fn poll(&mut self, now: i64, offers: impl Fn(&Ask) -> bool) -> Vec<(Ask, Result<Value, Why>)> {
+    /// before `now` ends as failed and its answer, should it still come, is dropped. Of a picture, that the key may not is kept apart. `pages` says whether
+    /// the add-on of that id listed `link-more`: a search is then sent with a cursor; a further page is not sent to one that did not.
+    fn poll(&mut self, now: i64, offers: impl Fn(&Ask) -> bool, pages: impl Fn(&str) -> bool) -> Vec<(Ask, Result<Value, Why>)> {
         let mut done = Vec::new();
         let mut left = Vec::new();
         for mut flight in std::mem::take(&mut self.flights) {
@@ -442,7 +464,7 @@ impl Asker {
             }
             // (a helper that does not know the action says so: nothing is lost)
             if matches!(&flight.step, Step::Told(p) if p.wait(Duration::ZERO).is_some()) {
-                if !offers(&flight.ask) {
+                if !offers(&flight.ask) || !flight.ask.page(&pages) {
                     done.push((flight.ask, Err(Why::Failed)));
                     continue;
                 }
@@ -510,16 +532,16 @@ mod tests {
         let mut asker = Asker::default();
         assert!(cards.open(&key, 1000));
         asker.ask(link.clone(), Ask::Card(key.clone()), &record, 1000);
-        assert!(asker.poll(1000, |_| true).is_empty());
+        assert!(asker.poll(1000, |_| true, |_| false).is_empty());
         // the first step is answered and the card never is: the time of both counts together
         link.refuse("the first step is answered");
-        assert!(asker.poll(1000 + GIVE_UP_SECS - 1, |_| true).is_empty());
+        assert!(asker.poll(1000 + GIVE_UP_SECS - 1, |_| true, |_| false).is_empty());
         assert!(asker.waiting());
-        let done = asker.poll(1000 + GIVE_UP_SECS, |_| true);
+        let done = asker.poll(1000 + GIVE_UP_SECS, |_| true, |_| false);
         assert_eq!(done, vec![(Ask::Card(key.clone()), Err(Why::Failed))]);
         assert!(!asker.waiting(), "nothing is waited for afterwards");
         link.refuse("late");
-        assert!(asker.poll(1000 + GIVE_UP_SECS, |_| true).is_empty(), "a late answer is dropped");
+        assert!(asker.poll(1000 + GIVE_UP_SECS, |_| true, |_| false).is_empty(), "a late answer is dropped");
         for (_, answer) in done {
             cards.answered(&key, answer.and_then(checked), 1000 + GIVE_UP_SECS);
         }
@@ -533,7 +555,7 @@ mod tests {
         let key = Key { addon: "mute".into(), account: "a1".into(), url: "https://box.example.org/d/1/".into() };
         let mut asker = Asker::default();
         asker.ask(link, Ask::Card(key.clone()), &AccountRecord::default(), 50);
-        assert_eq!(asker.poll(50 + GIVE_UP_SECS, |_| true), vec![(Ask::Card(key), Err(Why::Failed))]);
+        assert_eq!(asker.poll(50 + GIVE_UP_SECS, |_| true, |_| false), vec![(Ask::Card(key), Err(Why::Failed))]);
         assert!(!asker.waiting());
     }
 

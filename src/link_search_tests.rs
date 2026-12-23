@@ -1,5 +1,7 @@
 use super::*;
+use crate::link_pages::Rest;
 use crate::link_prefix::{Found, Open, Source};
+use shale_source_protocol::LinkSearchAnswer;
 use std::sync::Arc;
 
 fn account(id: &str, name: &str) -> Account {
@@ -184,4 +186,210 @@ fn ext_458_the_pictures_wait_until_neither_the_text_nor_the_rows_changed_and_no_
     assert_eq!(s.picture_of(&s.rows()[1].link), None);
     s.closed();
     assert!(!s.rested(at + ms(9000)), "a closed list asks nothing");
+}
+
+/// A page of hits `from..to` with the cursor `next`.
+fn page(from: usize, to: usize, next: Option<&str>) -> LinkSearchAnswer {
+    LinkSearchAnswer { hits: (from..to).map(|n| hit(&format!("h{n}"), n)).collect(), next: next.map(str::to_string), capped: false }
+}
+
+/// A search of one paged account whose first page `0..20` is listed.
+fn paged() -> (Search, Instant) {
+    let (mut s, t) = search(&["a"]);
+    s.typed("sw", t);
+    s.due(t + PAUSE);
+    s.page_answered("a", "sw", "", Some(&page(0, 20, Some("two"))), t + PAUSE);
+    (s, t + PAUSE)
+}
+
+fn further(s: &mut Search) -> Vec<String> {
+    s.due_more().into_iter().map(|(a, text, after)| format!("{} {text} {after}", a.id)).collect()
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_a_further_page_is_asked_only_when_wished_once_and_goes_below() {
+    let (mut s, t) = paged();
+    assert_eq!((s.rows().len(), s.rest()), (20, Rest::More));
+    assert!(further(&mut s).is_empty() && s.due(t + KEPT_FOR).is_empty(), "nothing by itself");
+    let before = s.rows();
+    s.wish_more();
+    assert_eq!(s.rest(), Rest::Loading);
+    assert_eq!(further(&mut s), ["a sw two"]);
+    s.wish_more();
+    assert!(further(&mut s).is_empty(), "one request out");
+    // (the server repeats two that are listed)
+    s.page_answered("a", "sw", "two", Some(&page(18, 30, Some("three"))), t);
+    assert_eq!(s.rows().len(), 30);
+    assert_eq!(s.rows()[..20], before[..]);
+    assert_eq!(s.rest(), Rest::More);
+    assert!(further(&mut s).is_empty(), "the next one waits for the person");
+    s.wish_more();
+    assert_eq!(further(&mut s), ["a sw three"]);
+    s.page_answered("a", "sw", "three", Some(&page(30, 31, None)), t);
+    assert_eq!((s.rows().len(), s.rest()), (31, Rest::All));
+    s.wish_more();
+    assert!(further(&mut s).is_empty());
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_a_page_that_failed_is_asked_again_only_when_wished_again() {
+    let (mut s, t) = paged();
+    s.wish_more();
+    further(&mut s);
+    s.page_answered("a", "sw", "two", None, t);
+    assert_eq!((s.rows().len(), s.rest()), (20, Rest::Failed));
+    assert!(further(&mut s).is_empty());
+    s.wish_more();
+    assert_eq!(further(&mut s), ["a sw two"]);
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_a_late_page_of_another_text_is_dropped_and_the_pages_of_a_text_stay_with_it() {
+    let (mut s, t) = paged();
+    s.wish_more();
+    further(&mut s);
+    s.typed("swi", t);
+    assert_eq!(s.due(t + PAUSE).len(), 0, "the page is still out");
+    s.page_answered("a", "sw", "two", Some(&page(20, 40, None)), t);
+    assert!(s.rows().is_empty());
+    s.typed("sw", t);
+    assert_eq!((s.rows().len(), s.rest()), (20, Rest::More), "from memory, the place kept");
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_each_account_has_its_own_cursor_and_a_wish_waits_for_every_first_page() {
+    let (mut s, t) = search(&["a", "b"]);
+    s.typed("sw", t);
+    s.due(t + PAUSE);
+    s.page_answered("a", "sw", "", Some(&page(0, 10, Some("a2"))), t);
+    assert_eq!(s.rest(), Rest::Waiting);
+    s.wish_more();
+    assert!(further(&mut s).is_empty());
+    s.page_answered("b", "sw", "", Some(&page(10, 20, Some("b2"))), t);
+    let labels_before = labels(&s);
+    assert_eq!(labels_before[..4], ["h0", "h10", "h1", "h11"]);
+    s.wish_more();
+    assert_eq!(further(&mut s), ["a sw a2", "b sw b2"]);
+    s.page_answered("b", "sw", "b2", Some(&page(40, 41, None)), t);
+    assert_eq!(s.rest(), Rest::Loading);
+    s.page_answered("a", "sw", "a2", Some(&page(30, 31, None)), t);
+    assert_eq!(labels(&s)[..20], labels_before[..]);
+    assert_eq!(labels(&s)[20..], ["h40", "h30"], "as they came");
+    assert_eq!(s.rows()[20].detail, "b");
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_an_empty_first_page_with_a_cursor_is_not_no_result() {
+    let (mut s, t) = search(&["a"]);
+    s.typed("sw", t);
+    s.due(t + PAUSE);
+    s.page_answered("a", "sw", "", Some(&page(0, 0, Some("two"))), t);
+    assert_eq!((s.state(), s.rest()), (State::Found, Rest::More));
+    s.wish_more();
+    further(&mut s);
+    s.page_answered("a", "sw", "two", Some(&page(0, 0, None)), t);
+    assert_eq!((s.state(), s.rest()), (State::Nothing, Rest::Waiting));
+}
+
+// spec: EXT-462
+#[test]
+fn ext_462_a_text_that_is_left_keeps_its_first_page_and_its_place() {
+    let (mut s, t) = paged();
+    s.wish_more();
+    further(&mut s);
+    s.page_answered("a", "sw", "two", Some(&page(20, 40, Some("three"))), t);
+    assert_eq!(s.rows().len(), 40);
+    for leave in [
+        |s: &mut Search, t| s.typed("other", t),
+        |s: &mut Search, t| {
+            s.closed();
+            s.typed("sw", t)
+        },
+    ] {
+        leave(&mut s, t);
+        s.typed("sw", t);
+        assert_eq!((s.rows().len(), s.rest()), (20, Rest::More));
+        s.wish_more();
+        assert_eq!(further(&mut s), ["a sw two"], "it goes on after the first page");
+        s.page_answered("a", "sw", "two", Some(&page(20, 40, Some("three"))), t);
+        assert_eq!(s.rows().len(), 40, "none of them counts as listed already");
+    }
+}
+
+// spec: EXT-462
+#[test]
+fn ext_462_closing_the_list_stops_the_paging() {
+    let (mut s, t) = paged();
+    s.wish_more();
+    s.closed();
+    assert!(further(&mut s).is_empty(), "a wish goes with the list");
+    s.typed("sw", t);
+    s.wish_more();
+    further(&mut s);
+    s.page_answered("a", "sw", "two", Some(&page(20, 40, Some("three"))), t);
+    s.wish_more();
+    further(&mut s);
+    s.closed();
+    s.page_answered("a", "sw", "three", Some(&page(40, 60, Some("four"))), t);
+    assert_eq!(s.rows().len(), 20, "the further page is dropped and one that comes late is not held");
+}
+
+/// A server of one paged account with `hits` hits, driven through the list as it is used: every request is counted and answered with twenty hits.
+struct Long {
+    server: Arc<Server>,
+    open: Open,
+    at: Instant,
+    hits: usize,
+    requests: usize,
+}
+
+impl Long {
+    fn answer(&mut self, sent: &str) {
+        let from: usize = sent.parse().unwrap_or(0);
+        let to = (from + 20).min(self.hits);
+        let next = (to < self.hits).then(|| to.to_string());
+        self.requests += 1;
+        self.server.search().page_answered("a", "sw", sent, Some(&page(from, to, next.as_deref())), self.at);
+    }
+
+    /// What a frame does: sends what is due and takes the rows.
+    fn frame(&mut self) {
+        let first = self.server.search().due(self.at);
+        let further = self.server.search().due_more();
+        for _ in first {
+            self.answer("");
+        }
+        for (_, _, sent) in further {
+            self.answer(&sent);
+        }
+        let found = Found { owner: "box".into(), typed: "sw".into(), source: self.server.clone(), revision: 1 };
+        self.open.update(&found, Vec::new);
+    }
+}
+
+// spec: EXT-461, EXT-462
+#[test]
+fn ext_461_thousands_of_hits_cost_one_request_until_the_person_moves_and_each_is_reached_once() {
+    let server = Arc::new(Server::new("Box", vec![account("a", "A")], Box::new(|| {})));
+    let mut long = Long { server, open: Open::default(), at: Instant::now(), hits: 3000, requests: 0 };
+    long.frame();
+    long.at = Instant::now() + PAUSE;
+    for _ in 0..50 {
+        long.frame();
+    }
+    assert_eq!((long.requests, long.open.listing.rows.len()), (1, 20), "opened and not moved");
+    for _ in 0..long.hits + 100 {
+        long.open.step(true);
+        long.frame();
+        if long.open.rest == Rest::All && long.open.sel + 1 == long.hits {
+            break;
+        }
+    }
+    let listed: std::collections::HashSet<&str> = long.open.listing.rows.iter().map(|r| r.link.as_str()).collect();
+    assert_eq!((long.open.listing.rows.len(), listed.len(), long.requests), (3000, 3000, 150));
 }

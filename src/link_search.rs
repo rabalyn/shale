@@ -6,13 +6,14 @@
 use crate::i18n::{tr, tr_args};
 use crate::link_card::Key;
 use crate::link_file::Download;
+use crate::link_pages::{Feed, Rest};
 use crate::link_picture::{At, Pictures, Shown};
 use crate::link_prefix::{self, Listing, Row, MAX_ROWS};
 use crate::media::remake::Choice;
 use crate::remote_text::plain_name;
 use eframe::egui;
-use shale_source_protocol::{AccountRecord, LinkHit};
-use std::collections::VecDeque;
+use shale_source_protocol::{AccountRecord, LinkHit, LinkSearchAnswer, MAX_LINK_HITS};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,32 @@ struct Kept {
     rows: Vec<Row>,
     /// Of the rows with a small picture: the link and the address to ask it for.
     pictured: Vec<(String, String)>,
+    /// The rows of the further pages, each with the number of its arrival over all accounts.
+    more: Vec<(u64, Row)>,
+    /// The addresses listed, so that none comes twice.
+    urls: HashSet<String>,
+    /// Of those, the ones of the further pages.
+    more_urls: Vec<String>,
+    /// Where the search goes on; none for an add-on that gives one page.
+    feed: Option<Feed>,
+    /// Where it went on after the first page, and how many of `pictured` are of that page: what is left when the list goes (EXT-462).
+    first: (Option<Feed>, usize),
+}
+
+impl Kept {
+    /// Drops the further pages; whether there were any.
+    fn first_page_only(&mut self) -> bool {
+        if self.feed == self.first.0 && self.more.is_empty() {
+            return false;
+        }
+        self.more = Vec::new();
+        for url in self.more_urls.drain(..) {
+            self.urls.remove(&url);
+        }
+        self.pictured.truncate(self.first.1);
+        self.feed = self.first.0.clone();
+        true
+    }
 }
 
 /// The searches of one source: of one add-on, over its accounts. A change of the accounts makes a new one, which drops what was kept.
@@ -78,11 +105,15 @@ pub struct Search {
     /// The accounts whose search for `text` failed.
     failed: Vec<String>,
     revision: u64,
+    /// The person moved near the end and the next pages are not sent yet.
+    wished: bool,
+    /// Counts the rows of further pages.
+    arrived: u64,
 }
 
 impl Search {
     pub fn new(accounts: Vec<Account>) -> Search {
-        Search { accounts, text: String::new(), since: None, changed: None, open: false, kept: VecDeque::new(), out: Vec::new(), failed: Vec::new(), revision: 0 }
+        Search { accounts, text: String::new(), since: None, changed: None, open: false, kept: VecDeque::new(), out: Vec::new(), failed: Vec::new(), revision: 0, wished: false, arrived: 0 }
     }
 
     pub fn accounts(&self) -> &[Account] {
@@ -103,6 +134,8 @@ impl Search {
             self.since = Some(now);
             self.changed = Some(now);
             self.failed.clear();
+            self.wished = false;
+            self.first_pages_only(|kept, text| kept != text);
         }
         self.open = true;
         true
@@ -110,7 +143,17 @@ impl Search {
 
     /// The list is gone.
     pub fn closed(&mut self) {
-        self.open = false;
+        (self.open, self.wished) = (false, false);
+        self.first_pages_only(|_, _| true);
+    }
+
+    /// The paging of the texts that `leaving` names stops: what is kept of them is their first page.
+    fn first_pages_only(&mut self, leaving: impl Fn(&str, &str) -> bool) {
+        let mut dropped = false;
+        for kept in self.kept.iter_mut().filter(|k| leaving(&k.text, &self.text)) {
+            dropped |= kept.first_page_only();
+        }
+        self.revision += u64::from(dropped);
     }
 
     fn long_enough(&self) -> bool {
@@ -142,6 +185,59 @@ impl Search {
         due
     }
 
+    /// The person moved near the end of the list: the next pages are to be sent, those that failed again. Nothing while a first page is not here.
+    pub fn wish_more(&mut self) {
+        if !self.open || !self.long_enough() || self.accounts.iter().any(|a| self.unanswered(&a.id)) {
+            return;
+        }
+        for kept in self.kept.iter_mut().filter(|k| k.text == self.text) {
+            let Some(feed) = kept.feed.as_mut().filter(|f| f.next().is_some()) else { continue };
+            feed.retry();
+            if !self.wished {
+                (self.wished, self.revision) = (true, self.revision + 1);
+            }
+        }
+    }
+
+    /// The further pages to send now, as (account, text, cursor): only after [`Search::wish_more`], and one request out per account. Each counts as out from
+    /// here on.
+    pub fn due_more(&mut self) -> Vec<(Account, String, String)> {
+        if !std::mem::take(&mut self.wished) {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        for account in &self.accounts {
+            let kept = self.kept_for(&account.id).and_then(|k| k.feed.as_ref());
+            let Some(next) = kept.and_then(Feed::next) else { continue };
+            // (a request for an earlier text is still out: the wish stays)
+            match self.out.iter().find(|(id, _)| *id == account.id) {
+                Some((_, text)) => self.wished |= *text != self.text,
+                None => due.push((account.clone(), self.text.clone(), next.to_string())),
+            }
+        }
+        self.out.extend(due.iter().map(|(a, text, _)| (a.id.clone(), text.clone())));
+        due
+    }
+
+    /// Whether the list is paged, and what there is after its rows (EXT-461).
+    pub fn rest(&self) -> Rest {
+        let kept: Vec<(&Account, &Feed)> = self.accounts.iter().filter_map(|a| Some((a, self.kept_for(&a.id)?.feed.as_ref()?))).collect();
+        if kept.is_empty() {
+            return Rest::Unknown;
+        }
+        if self.accounts.iter().any(|a| self.unanswered(&a.id)) {
+            return Rest::Waiting;
+        }
+        if self.wished || kept.iter().any(|(a, _)| self.out.iter().any(|(id, text)| *id == a.id && *text == self.text)) {
+            return Rest::Loading;
+        }
+        match Feed::rest(kept.iter().map(|(_, f)| *f)) {
+            // (that these are all can't be said when an account did not answer, and need not be said of nothing)
+            Rest::All if !self.failed.is_empty() || !self.has_rows() => Rest::Waiting,
+            rest => rest,
+        }
+    }
+
     /// How long until [`Search::due`] has something; none while nothing waits for the pause.
     pub fn wake_in(&self, now: Instant) -> Option<Duration> {
         self.wanted().next()?;
@@ -168,26 +264,60 @@ impl Search {
         self.open && !self.busy() && self.changed.is_some() && self.rest_in(now).is_none()
     }
 
+    /// Whether a listed row has a small picture.
+    pub fn has_pictures(&self) -> bool {
+        self.accounts.iter().filter_map(|a| self.kept_for(&a.id)).any(|kept| !kept.pictured.is_empty())
+    }
+
     /// The account and the address of the small picture of the row with `link`, for the text.
     pub fn picture_of(&self, link: &str) -> Option<(String, String)> {
         let lists = self.accounts.iter().filter_map(|a| self.kept_for(&a.id));
         lists.flat_map(|kept| kept.pictured.iter().map(move |p| (kept.account.clone(), p))).find(|(_, p)| p.0 == link).map(|(account, p)| (account, p.1.clone()))
     }
 
-    /// The answer of `account` for `text`: its hits, or none for a failure. An answer for another text than the one that is listed is dropped.
+    /// The answer of `account` for `text` from an add-on that gives one page: its hits, or none for a failure. An answer for another text than the one that is
+    /// listed is dropped.
     pub fn answered(&mut self, account: &str, text: &str, hits: Option<&[LinkHit]>, now: Instant) {
-        let before = self.out.len();
-        self.out.retain(|(id, asked)| id != account || asked != text);
-        if before == self.out.len() || text != self.text {
+        if self.was_out(account, text) {
+            self.first_page(account, text, hits.map(|hits| (hits, None)), now);
+        }
+    }
+
+    /// The answer to a request of a paged add-on, sent with the cursor `sent` (empty: the first page).
+    pub fn page_answered(&mut self, account: &str, text: &str, sent: &str, answer: Option<&LinkSearchAnswer>, now: Instant) {
+        if !self.was_out(account, text) {
             return;
         }
-        let Some(url) = self.accounts.iter().find(|a| a.id == account).map(|a| a.record.url.clone()) else { return };
-        match hits {
-            Some(hits) => {
+        if sent.is_empty() {
+            let page = answer.map(|a| (a.hits.as_slice(), Some(Feed::first(a.next.clone(), a.capped))));
+            self.first_page(account, text, page, now);
+        } else {
+            self.further_page(account, sent, answer, now);
+        }
+    }
+
+    /// Takes the request out of those that are out; false when it was none of them or is for another text than the listed one.
+    fn was_out(&mut self, account: &str, text: &str) -> bool {
+        let before = self.out.len();
+        self.out.retain(|(id, asked)| id != account || asked != text);
+        before != self.out.len() && text == self.text
+    }
+
+    fn url_of(&self, account: &str) -> Option<String> {
+        self.accounts.iter().find(|a| a.id == account).map(|a| a.record.url.clone())
+    }
+
+    fn first_page(&mut self, account: &str, text: &str, page: Option<(&[LinkHit], Option<Feed>)>, now: Instant) {
+        let Some(url) = self.url_of(account) else { return };
+        match page {
+            Some((hits, feed)) => {
                 self.kept.retain(|k| k.account != account || k.text != text);
-                let (rows, pictured) = rows_of(hits, account, &url);
+                let most = if feed.is_some() { MAX_LINK_HITS } else { MAX_ROWS };
+                let mut urls = HashSet::new();
+                let (rows, pictured) = rows_of(hits, account, &url, (most, &mut urls, &mut Vec::new()));
                 self.changed = Some(now);
-                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows, pictured });
+                let first = (feed.clone(), pictured.len());
+                self.kept.push_back(Kept { account: account.to_string(), text: text.to_string(), at: now, rows, pictured, more: Vec::new(), urls, more_urls: Vec::new(), feed, first });
                 while self.kept.len() > KEPT_TEXTS * self.accounts.len() {
                     self.kept.pop_front();
                 }
@@ -197,22 +327,62 @@ impl Search {
         self.revision += 1;
     }
 
-    /// The rows for the text: the best of every account in turn, at most [`MAX_ROWS`]. With more than one account each row says which.
-    pub fn rows(&self) -> Vec<Row> {
-        let lists: Vec<(&Account, &[Row])> = self.accounts.iter().filter_map(|a| Some((a, self.kept_for(&a.id)?.rows.as_slice()))).collect();
-        let mut out = Vec::new();
-        for turn in 0..MAX_ROWS {
-            for (account, rows) in &lists {
-                let Some(row) = rows.get(turn) else { continue };
-                let mut row = row.clone();
-                if self.accounts.len() > 1 {
-                    row.detail = joined(&row.detail, &plain_name(&account.name));
+    /// A further page goes below what is listed; one for a cursor that is not the next any more, or for a list that is gone, is dropped.
+    fn further_page(&mut self, account: &str, sent: &str, answer: Option<&LinkSearchAnswer>, now: Instant) {
+        let Some(url) = self.url_of(account).filter(|_| self.open) else { return };
+        let text = self.text.clone();
+        let Some(kept) = self.kept.iter_mut().find(|k| k.account == account && k.text == text) else { return };
+        let Some(feed) = kept.feed.as_mut().filter(|f| f.next() == Some(sent)) else { return };
+        match answer {
+            Some(answer) => {
+                let (rows, pictured) = rows_of(&answer.hits, account, &url, (MAX_LINK_HITS, &mut kept.urls, &mut kept.more_urls));
+                feed.answered(sent, answer.next.clone(), answer.capped, rows.len());
+                if !rows.is_empty() {
+                    self.changed = Some(now);
                 }
-                out.push(row);
+                for row in rows {
+                    self.arrived += 1;
+                    kept.more.push((self.arrived, row));
+                }
+                kept.pictured.extend(pictured);
             }
+            None => feed.fail(),
         }
-        out.truncate(MAX_ROWS);
+        self.revision += 1;
+    }
+
+    /// The rows for the text: first the first pages, the best of every account in turn, then the further pages as they came. A list of one-page add-ons is cut
+    /// at [`MAX_ROWS`]; a paged one is not. With more than one account each row says which.
+    pub fn rows(&self) -> Vec<Row> {
+        let lists: Vec<(&Account, &Kept)> = self.accounts.iter().filter_map(|a| Some((a, self.kept_for(&a.id)?))).collect();
+        let shown = |account: &Account, row: &Row| {
+            let mut row = row.clone();
+            if self.accounts.len() > 1 {
+                row.detail = joined(&row.detail, &plain_name(&account.name));
+            }
+            row
+        };
+        let mut out = Vec::new();
+        for turn in 0..MAX_LINK_HITS {
+            out.extend(lists.iter().filter_map(|(a, kept)| Some(shown(a, kept.rows.get(turn)?))));
+        }
+        if lists.iter().all(|(_, kept)| kept.feed.is_none()) {
+            out.truncate(MAX_ROWS);
+            return out;
+        }
+        let mut more: Vec<(u64, &Account, &Row)> = lists.iter().flat_map(|(a, kept)| kept.more.iter().map(move |(n, row)| (*n, *a, row))).collect();
+        more.sort_unstable_by_key(|(n, ..)| *n);
+        out.extend(more.into_iter().map(|(_, a, row)| shown(a, row)));
         out
+    }
+
+    fn has_rows(&self) -> bool {
+        self.accounts.iter().filter_map(|a| self.kept_for(&a.id)).any(|k| !k.rows.is_empty() || !k.more.is_empty())
+    }
+
+    /// Whether an account of the text has a further page.
+    fn goes_on(&self) -> bool {
+        self.accounts.iter().filter_map(|a| self.kept_for(&a.id)).any(|k| k.feed.as_ref().is_some_and(|f| f.next().is_some()))
     }
 
     pub fn state(&self) -> State {
@@ -222,7 +392,7 @@ impl Search {
             State::Failed
         } else if self.accounts.iter().any(|a| self.unanswered(&a.id)) {
             State::Searching
-        } else if self.rows().is_empty() {
+        } else if !self.has_rows() && !self.goes_on() {
             State::Nothing
         } else {
             State::Found
@@ -244,12 +414,19 @@ fn joined(a: &str, b: &str) -> String {
 }
 
 /// The rows of the hits of `account` at `url`: a hit whose address is not on that account's server is dropped (EXT-431). A hit with a file can be
-/// downloaded (EXT-447). The second list names, of those with a small picture, the link of the row and the address to ask for it.
-fn rows_of(hits: &[LinkHit], account: &str, url: &str) -> (Vec<Row>, Vec<(String, String)>) {
+/// downloaded (EXT-447). The second list names, of those with a small picture, the link of the row and the address to ask for it. At most `most` hits are
+/// taken, and none whose address is in `seen`, which the taken ones go into.
+fn rows_of(hits: &[LinkHit], account: &str, url: &str, (most, seen, added): (usize, &mut HashSet<String>, &mut Vec<String>)) -> (Vec<Row>, Vec<(String, String)>) {
     let own = hits.iter().filter(|h| crate::link_card::on_server(&h.url, url));
     let mut pictured = Vec::new();
     let rows = own
-        .take(MAX_ROWS)
+        .take(most)
+        .filter(|h| {
+            seen.insert(h.url.clone()) && {
+                added.push(h.url.clone());
+                true
+            }
+        })
         .map(|h| {
             let title = plain_name(&h.title);
             let link = link_prefix::markdown_link(&link_prefix::inert_words(&title), &h.url);
@@ -323,8 +500,21 @@ impl link_prefix::Source for Server {
         self.search().revision()
     }
 
+    fn rest(&self) -> Rest {
+        self.search().rest()
+    }
+
+    fn more(&self) {
+        self.search().wish_more();
+        (self.wake)();
+    }
+
     fn asks_server(&self) -> bool {
         true
+    }
+
+    fn pictured(&self) -> bool {
+        self.pictures.is_some() && self.search().has_pictures()
     }
 
     fn closed(&self) {

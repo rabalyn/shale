@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Our `ssp/hello`: protocol 1.0 to 1.3, the stored credential, the account's record and the link source (EXT-430).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE])
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE, feature::LINK_MORE])
 }
 
 /// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
@@ -101,7 +101,7 @@ impl NetboxService {
             methods::INVOKE => self.invoke(net, params),
             LINK_SEARCH => typed(params, |p: LinkSearchParams| {
                 let account = self.account(&p.account)?;
-                search::run(net, &account, &p.query, p.limit as usize).map_err(failed)
+                search::run(net, &account, &p.query, p.limit as usize, p.cursor.as_deref()).map_err(failed)
             }),
             LINK_CARD => typed(params, |p: LinkCardParams| {
                 let account = self.account(&p.account)?;

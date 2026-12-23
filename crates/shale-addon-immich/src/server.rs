@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// (EXT-457) and files into the host's spool (EXT-101).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    let features = [feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE, feature::LINK_PICTURE, feature::HTTP_BLOB];
+    let features = [feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE, feature::LINK_PICTURE, feature::LINK_MORE, feature::HTTP_BLOB];
     build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &features)
 }
 
@@ -104,7 +104,7 @@ impl ImmichService {
             methods::INVOKE => self.invoke(net, params),
             LINK_SEARCH => typed(params, |p: LinkSearchParams| {
                 let account = self.account(&p.account)?;
-                search::run(net, &account, &p.query, p.limit as usize).map_err(failed)
+                search::run(net, &account, &p.query, p.limit as usize, p.cursor.as_deref()).map_err(failed)
             }),
             LINK_CARD => typed(params, |p: LinkCardParams| {
                 let account = self.account(&p.account)?;
