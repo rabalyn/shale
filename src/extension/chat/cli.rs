@@ -303,6 +303,10 @@ fn wait_for_the_answer(backend: &ProtocolChatBackend, patience: Duration, out: &
                 AccountEvent::SignedIn { account, restored: true } => {
                     let _ = writeln!(out, "Restored {} (device {}) from the keyring and its store", account.user_id, account.device_id);
                 }
+                AccountEvent::KeyringSilent { account } => {
+                    restore_failed = true;
+                    let _ = writeln!(err, "shale: {} could not be restored: {}", account.user_id, super::session::Unread::Silent);
+                }
                 AccountEvent::RestoreFailed { account, message } => {
                     restore_failed = true;
                     let _ = writeln!(err, "shale: {} could not be restored: {message}", account.user_id);

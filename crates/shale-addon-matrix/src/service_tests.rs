@@ -257,17 +257,27 @@ fn ext_172_a_host_is_asked_of_the_host_program_with_net_allow_and_its_refusal_co
 
 // spec: EXT-171, EXT-168
 #[test]
-fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_account_session_and_nothing_prints_it() {
+fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_an_account_session_request_whose_answer_says_whether_it_was_kept_and_nothing_prints_it() {
     let (_dir, _out, service, mut host) = started();
     service.local("acct1");
     let session = Session { tokens: matrix_sdk::SessionTokens { access_token: "ACCESS-1".into(), refresh_token: Some("REFRESH-1".into()) }, store_key: "KEY-1".into() };
-    crate::sessions::Sessions::save(service.sessions.as_ref(), "acct1", Some("DEV"), &session).unwrap();
-    let Some(Message::Notification(n)) = host.recv().unwrap() else { panic!("a notification") };
-    assert_eq!(n.method, ACCOUNT_SESSION);
-    let given: AccountSession = serde_json::from_value(n.params).unwrap();
-    given.validate().unwrap();
-    assert_eq!((given.account.as_str(), given.device_id.as_deref(), given.session.access_token.expose(), given.session.store_key.expose()), ("acct1", Some("DEV"), "ACCESS-1", "KEY-1"));
-    assert!(!format!("{given:?}").contains("ACCESS-1"));
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    for (answer, expected) in [(Ok(json!({})), Ok(())), (Err(RpcError::new(INTERNAL_ERROR, "the keyring is locked")), Err("the keyring is locked".to_string()))] {
+        let saved = crate::sessions::Sessions::save(service.sessions.as_ref(), "acct1", Some("DEV"), &session);
+        // the request is on the wire before anyone waits for the answer
+        let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
+        assert_eq!(r.method, ACCOUNT_SESSION);
+        let given: AccountSession = serde_json::from_value(r.params).unwrap();
+        given.validate().unwrap();
+        assert_eq!((given.account.as_str(), given.device_id.as_deref(), given.session.access_token.expose(), given.session.store_key.expose()), ("acct1", Some("DEV"), "ACCESS-1", "KEY-1"));
+        assert!(!format!("{given:?}").contains("ACCESS-1"));
+        host.send(&match answer {
+            Ok(v) => Message::ok(r.id, v),
+            Err(e) => Message::err(r.id, e),
+        })
+        .unwrap();
+        assert_eq!(rt.block_on(saved), expected);
+    }
     service.shutdown();
 }
 

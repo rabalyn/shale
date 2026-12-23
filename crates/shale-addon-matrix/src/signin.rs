@@ -102,7 +102,12 @@ impl Hub {
         };
         let record = Record { id: id.to_string(), user_id: meta.user_id.to_string(), device_id: meta.device_id.to_string(), homeserver: client.homeserver().to_string(), method, client_id, hosts };
         let session = crate::sessions::Session { tokens, store_key: key.to_string() };
-        if let Err(message) = self.services.sessions.save(id, Some(&record.device_id), &session).and_then(|()| self.layout.save(&record)) {
+        // the host keeps the session before the account is recorded and the sign-in is done: one it cannot keep is no sign-in (CHAT-230)
+        let kept = match self.services.sessions.save(id, Some(&record.device_id), &session).await {
+            Ok(()) => self.layout.save(&record),
+            Err(why) => Err(format!("The sign-in could not be kept: {why}")),
+        };
+        if let Err(message) = kept {
             // a session that cannot be kept would be a device on the server nobody can sign out: end it
             let _ = client.logout().await;
             return Err(message);

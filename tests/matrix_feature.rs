@@ -60,7 +60,8 @@ fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_o
         }
     }
     let windows = "[target.'cfg(windows)'.dependencies]";
-    assert_eq!(crate_in, [windows], "the crate is a dependency for Windows only, not for Linux or macOS and not as a dev-dependency");
+    // (the dev-dependency is for the test of the real add-on behind the real host, EXT-171: it is in no build of the program)
+    assert_eq!(crate_in, ["[dev-dependencies]", windows], "the crate is a dependency of the program for Windows only, not for Linux or macOS");
     assert_eq!(tokio_in, [windows], "the runtime that resolves a name for the in-process route is in the same table only");
     // the client is the add-on's crate (EXT-178): the SDK is its dependency, not the program's
     let addon = read("crates/shale-addon-matrix/Cargo.toml");
@@ -94,7 +95,12 @@ fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_o
         }
     }
     naming_the_crate.sort();
-    assert_eq!(naming_the_crate, ["extension/app/launchers.rs", "extension/chat/inproc.rs"], "only the launcher and the resolver of the in-process route name the crate, each behind `cfg(windows)`");
+    assert_eq!(
+        naming_the_crate,
+        ["extension/app/launchers.rs", "extension/chat/inproc.rs", "extension/chat/session_real_tests.rs"],
+        "only the launcher and the resolver of the in-process route name the crate, each behind `cfg(windows)`, and one test"
+    );
+    assert!(read("src/extension/chat/session_real_tests.rs").contains("\n#![cfg(test)]\n"), "and that one is a test");
     for file in ["src/extension/app/launchers.rs", "src/extension/chat/inproc.rs"] {
         let text = read(file);
         for (at, _) in text.match_indices(crate_name) {

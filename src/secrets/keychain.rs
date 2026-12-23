@@ -32,6 +32,18 @@ pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
     std::str::from_utf8(&bytes).ok().map(Secret::new)
 }
 
+/// [`lookup`] that tells "no such item" from a keychain that did not answer (locked without a screen, a cancelled prompt).
+pub fn find(app: &str, server: &str, user: &str) -> Result<Option<Secret>, super::NoAnswer> {
+    match get_generic_password(&names::service(app), &names::account(server, user)) {
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            Ok(std::str::from_utf8(&bytes).ok().filter(|s| !s.is_empty()).map(Secret::new))
+        }
+        Err(e) if e.code() == errSecItemNotFound => Ok(None),
+        Err(_) => Err(super::NoAnswer),
+    }
+}
+
 pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
     if !available() {
         return false;

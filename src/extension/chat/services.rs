@@ -8,15 +8,14 @@ use super::session;
 use crate::extension::services::ServiceHandler;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{feature, AccountSession, ChatAck, Family, Manifest, NetAllow, NetAllowAnswer, NetAllowReason, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
+use std::sync::mpsc::{sync_channel, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 
 /// The add-ons that are handed their own session (`session-secret`, EXT-171): the one named exception to "an add-on never gets a token". The host
 /// keeps the tokens of such an add-on and hands them back to it, and to no other.
@@ -36,13 +35,30 @@ pub fn features(id: &str, manifest: Option<&Manifest>) -> Vec<&'static str> {
     features
 }
 
+/// How many sessions may wait for the keyring; an add-on that sends more is told so.
+const WAITING: usize = 64;
+
 /// The chat services of one add-on.
 pub struct ChatServices {
+    /// The thread that writes the sessions into the keyring, one after the other in the order they came (made at the first session).
+    keeper: Mutex<Option<SyncSender<Keep>>>,
     addon: String,
     hosts: Arc<RunHosts>,
     /// The device ids the server gave, by account, as `account/session` told them; the window puts them into the account's record.
     #[cfg(test)]
-    devices: Mutex<HashMap<String, String>>,
+    devices: Devices,
+}
+
+#[cfg(test)]
+type Devices = Arc<Mutex<HashMap<String, String>>>;
+
+/// One session to keep and where the answer goes.
+struct Keep {
+    id: Id,
+    session: AccountSession,
+    out: Sender<Message>,
+    /// held while the session is on its way: the end of Shale waits for it
+    _open: session::OpenJob,
 }
 
 fn refused(what: &str, feature: &str) -> RpcError {
@@ -69,8 +85,9 @@ impl ChatServices {
         Arc::new(ChatServices {
             addon: addon.to_string(),
             hosts: hosts_for(addon),
+            keeper: Mutex::new(None),
             #[cfg(test)]
-            devices: Mutex::new(HashMap::new()),
+            devices: Devices::default(),
         })
     }
 
@@ -93,18 +110,65 @@ impl ChatServices {
         self.devices.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned()
     }
 
-    fn session(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+    /// The session of an `account/session` that may be kept: the feature is there, the params are a session and the account is one of this add-on.
+    fn checked(request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<AccountSession, RpcError> {
         if !features.iter().any(|f| f == feature::SESSION_SECRET) {
             return Err(refused(ACCOUNT_SESSION, feature::SESSION_SECRET));
         }
         let session: AccountSession = parse(&request.params, "an account session")?;
         account_of(&session.account, accounts)?;
-        session::keep(&self.addon, &session).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+        Ok(session)
+    }
+
+    /// What writes a session into the keyring and says what became of it.
+    fn keeping(&self) -> impl Fn(&AccountSession) -> Result<Value, RpcError> + Send + 'static {
+        let addon = self.addon.clone();
         #[cfg(test)]
-        if let Some(device) = &session.device_id {
-            self.devices.lock().unwrap_or_else(|e| e.into_inner()).insert(session.account.clone(), device.clone());
+        let devices = Arc::clone(&self.devices);
+        move |session| {
+            session::keep(&addon, session).map_err(|e| {
+                // (the account and the reason, never a value)
+                tracing::warn!(extension = %addon, "the sign-in of {} could not be kept: {e}", session.account);
+                RpcError::new(INTERNAL_ERROR, e)
+            })?;
+            #[cfg(test)]
+            if let Some(device) = &session.device_id {
+                devices.lock().unwrap_or_else(|e| e.into_inner()).insert(session.account.clone(), device.clone());
+            }
+            Ok(ack())
         }
-        Ok(ack())
+    }
+
+    /// Hands a session to the thread of the keyring, which is started with the first one.
+    fn keep_later(&self, job: Keep) {
+        let mut keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
+        if keeper.is_none() {
+            let (jobs, waiting) = sync_channel::<Keep>(WAITING);
+            let keep = self.keeping();
+            let started = std::thread::Builder::new().name("chat-keyring".into()).spawn(move || {
+                for job in waiting {
+                    let mut outcome = Err(RpcError::new(INTERNAL_ERROR, "the sign-in was not kept because of an error in Shale"));
+                    // (a panic is reported and the thread goes on with the next session, CRASH-012)
+                    let _ = crate::jobs::catch_job(crate::job_failure::Job::ChatAccounts, || outcome = keep(&job.session));
+                    let _ = job.out.send(match outcome {
+                        Ok(value) => Message::ok(job.id, value),
+                        Err(e) => Message::err(job.id, e),
+                    });
+                }
+            });
+            if started.is_ok() {
+                *keeper = Some(jobs);
+            }
+        }
+        // (also without a thread the add-on gets its answer: it waits for one)
+        let (id, out) = match keeper.as_ref() {
+            Some(jobs) => match jobs.try_send(job) {
+                Ok(()) => return,
+                Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => (job.id, job.out),
+            },
+            None => (job.id, job.out),
+        };
+        let _ = out.send(Message::err(id, RpcError::new(INTERNAL_ERROR, "the system keyring does not take the sign-in at the moment")));
     }
 
     fn allow(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
@@ -134,9 +198,24 @@ fn ack() -> Value {
 }
 
 impl ServiceHandler for ChatServices {
+    /// `account/session` is written on the keyring's own thread: an unlock prompt may hold it for a minute (EXT-171).
+    fn take_over(&self, request: Request, accounts: &HashSet<String>, features: &[String], out: &Sender<Message>) -> Option<Request> {
+        if request.method != ACCOUNT_SESSION {
+            return Some(request);
+        }
+        match Self::checked(&request, accounts, features) {
+            Ok(session) => self.keep_later(Keep { id: request.id, session, out: out.clone(), _open: session::OpenJob::new() }),
+            Err(e) => {
+                tracing::warn!("refused {ACCOUNT_SESSION}: {}", e.message);
+                let _ = out.send(Message::err(request.id, e));
+            }
+        }
+        None
+    }
+
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
         match request.method.as_str() {
-            ACCOUNT_SESSION => self.session(request, accounts, features),
+            ACCOUNT_SESSION => self.keeping()(&Self::checked(request, accounts, features)?),
             NET_ALLOW => self.allow(request, accounts, features),
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other}"))),
         }
@@ -146,7 +225,6 @@ impl ServiceHandler for ChatServices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shale_source_protocol::framing::Id;
 
     fn manifest(families: &str) -> Manifest {
         toml::from_str(&format!("id = \"chat\"\nversion = \"1\"\nfamilies = [{families}]\n[protocol]\nmin = \"1.0\"\nmax = \"1.2\"\n")).expect("a manifest")
@@ -233,5 +311,49 @@ mod tests {
         let none = s.handle(&request(NET_ALLOW, json!({"account": "m1", "host": "y.example.org", "port": 443})), &accounts(), &features_of(&[])).unwrap_err();
         assert_eq!(none.code, METHOD_NOT_FOUND);
         assert!(ChatServices::handles(ACCOUNT_SESSION) && ChatServices::handles(NET_ALLOW) && !ChatServices::handles("vault/propose"));
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_a_slow_keyring_holds_up_neither_the_one_who_reads_the_add_on_nor_its_other_requests() {
+        let (services, accounts, account) = (ChatServices::new("matrix"), HashSet::from(["slow-keyring".to_string()]), "slow-keyring");
+        let features = vec![shale_source_protocol::feature::SESSION_SECRET.to_string(), shale_source_protocol::feature::NET_ALLOW.to_string()];
+        let answer = crate::secrets::FAULTS.gate(account);
+        let (out, answers) = std::sync::mpsc::channel();
+        let session = json!({"account": account, "device_id": "DEV", "session": {"access_token": "A", "store_key": "K"}});
+        assert!(services.take_over(request(ACCOUNT_SESSION, session), &accounts, &features, &out).is_none(), "taken");
+        // the call is back while the keyring still waits: no answer yet, and the next request of the add-on is served
+        assert!(answers.try_recv().is_err());
+        let other = services.take_over(request(NET_ALLOW, json!({})), &accounts, &features, &out);
+        assert!(other.is_some(), "any other request goes its usual way");
+        services.handle(&request(NET_ALLOW, json!({"account": account, "host": "chat.example.org", "port": 443})), &accounts, &features).unwrap();
+        assert!(answers.try_recv().is_err());
+        answer.send(()).unwrap();
+        let Ok(Message::Response(response)) = answers.recv() else { panic!("an answer") };
+        assert!(response.outcome.is_ok(), "{response:?}");
+        session::clear("matrix", account);
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_the_end_of_shale_waits_for_a_renewed_session_that_is_still_being_written() {
+        let (services, account) = (ChatServices::new("matrix"), "end-under-way");
+        let (accounts, features) = (HashSet::from([account.to_string()]), vec![shale_source_protocol::feature::SESSION_SECRET.to_string()]);
+        let session = |access: &str, device: Option<&str>| json!({"account": account, "device_id": device, "session": {"access_token": access, "store_key": "K"}});
+        services.handle(&request(ACCOUNT_SESSION, session("A1", Some("DEV"))), &accounts, &features).unwrap();
+        let gate = crate::secrets::FAULTS.gate(account);
+        let (out, _answers) = std::sync::mpsc::channel();
+        assert!(services.take_over(request(ACCOUNT_SESSION, session("A2", None)), &accounts, &features, &out).is_none());
+        let end = std::thread::spawn(move || {
+            session::last_try(std::time::Duration::from_secs(20));
+            crate::secrets::addon_secret("matrix", account, session::TOKENS).map(|t| t.expose().to_string())
+        });
+        // (the gate opens only once the end is seen waiting; an end that does not wait ends with the old tokens)
+        while !session::end_waits() && !end.is_finished() {
+            std::thread::yield_now();
+        }
+        let _ = gate.send(());
+        assert!(end.join().unwrap().is_some_and(|t| t.contains("A2")), "the renewal was in the keyring when the end was done");
+        session::clear("matrix", account);
     }
 }
