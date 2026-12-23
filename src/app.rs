@@ -13,6 +13,7 @@ use crate::panels::FileTree;
 use crate::reader::{ReaderAction, SceneCache};
 use crate::search_panel::SearchBox;
 use crate::theme;
+use crate::vault::move_journal;
 use crate::vault::{self, rel_to_string, FileKind, Saved, Vault};
 use crate::vault_path::VaultPath;
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -2050,6 +2051,8 @@ impl ShaleApp {
         self.calendar.vault_root = Some(v.root.clone());
         self.calendar.tree = self.sync.tree.clone();
         self.vault = Some(v);
+        // before the tabs open and before the first sync
+        self.recover_moves();
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)
             let nesting = if self.cfg.vaults.contains(path) { None } else { self.cfg.vaults.nested_with(path, None) };
@@ -3163,7 +3166,7 @@ impl ShaleApp {
         let update_links = self.cfg.update_links_on_rename;
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let changed = v.rename(&tree, rel, to, update_links).map_err(|e| e.to_string())?;
+        let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, to, is_dir, &changed.changed);
@@ -3172,6 +3175,24 @@ impl ShaleApp {
         let failed = self.rewrite_reasons(failed);
         self.remember_open_files();
         Ok((changed, failed))
+    }
+
+    /// Finish what a rename or move that was interrupted had planned (VAULT-075). Before the first sync of the vault, under its lock;
+    /// when the lock is not to be had, the journals stay for the next time the vault is opened.
+    fn recover_moves(&mut self) {
+        let base = move_journal::default_base();
+        if !self.vault.as_ref().is_some_and(|v| !move_journal::journals(&base, &v.root).is_empty()) {
+            return;
+        }
+        let Some(tree) = self.hold_sync_tree() else { return };
+        let Some(v) = self.vault.as_mut() else { return };
+        let done = v.recover_moves(&tree, &base);
+        if !done.rewritten.is_empty() {
+            tree.moved();
+        }
+        for notice in done.notices {
+            self.toast(notice.message());
+        }
     }
 
     /// Create the folder `name` (may be nested: `a/b`) inside `parent`. The result always stays
@@ -3301,11 +3322,11 @@ impl ShaleApp {
         let renamed = person.as_ref().map(|p| p.to.clone()).filter(|to| *to != plain);
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let (to, changed) = match renamed {
-            Some(to) => v.rename(&tree, rel, &to, true).map(|changed| (to, changed)),
-            None => v.move_into(&tree, rel, into),
-        }
-        .map_err(|e| e.to_string())?;
+        let to = match renamed {
+            Some(to) => to,
+            None => v.move_target(rel, into).map_err(|e| e.to_string())?,
+        };
+        let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, &to, true).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
