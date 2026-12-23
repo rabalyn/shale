@@ -8,7 +8,7 @@ pub(crate) mod preview;
 
 use crate::format::{self, Cmd, Out};
 use crate::lists;
-use crate::markdown::{self, fenced_code_lines, front_matter_lines, heading_level, Align};
+use crate::markdown::{self, fenced_code_lines, front_matter_lines, heading_level};
 use crate::table::{self, Edit};
 use crate::thesis_bar::edit::{self as thesis, Block, Marker, Op};
 use std::ops::Range;
@@ -36,11 +36,8 @@ pub enum Entry {
     AnotherSlide,
 }
 
-/// The toolbar's commands of the menu, in the order and groups it lists them (EDIT-322); headings, callouts and colours are
-/// lists of their own.
-pub const LISTS: [Cmd; 3] = [Cmd::Bullet, Cmd::Numbered, Cmd::Task];
-pub const STYLES: [Cmd; 5] = [Cmd::Bold, Cmd::Italic, Cmd::Strike, Cmd::Highlight, Cmd::Code];
-pub const ALIGNS: [Cmd; 4] = [Cmd::Align(Align::Left), Cmd::Align(Align::Center), Cmd::Align(Align::Right), Cmd::Clear];
+#[cfg(test)]
+use crate::note_entries::lists::{ALIGNS, LISTS, STYLES};
 
 /// Why an entry is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

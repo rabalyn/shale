@@ -290,6 +290,10 @@ section of Settings → Keybindings that holds them.
 
   ![The right-click menu of the editor with Insert open](userguide/z_media/screenshots/editor-menu.webp)
 
+  Its lists and the toolbar's are the same, with the same keys and icons (EDIT-332, #1598).
+
+  ![The callout list of the right-click menu, each type with its icon](userguide/z_media/screenshots/editor-menu-callouts.webp)
+
   ![The heading list of the right-click menu](userguide/z_media/screenshots/editor-menu-headings.webp)
 
   ![A heading level previewed before it is chosen](userguide/z_media/screenshots/editor-menu-preview.webp)

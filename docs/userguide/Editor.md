@@ -305,6 +305,10 @@ The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has
 
 A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
 **Insert ▸** and **Format ▸**.
+Their lists are the toolbar's: the same entries in the same order, with the same keys and the same icons in front of
+the callout types, link sources and colours.
+
+![[editor-menu-callouts.webp]]
 
 ![[editor-menu.webp]]
 
