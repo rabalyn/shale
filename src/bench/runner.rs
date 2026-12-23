@@ -156,8 +156,11 @@ pub fn measure(id: &str, iters: usize, warmup: bool, min_ms: Option<u64>, f: &mu
     measure_with(id, iters, warmup, min_ms, f, &mut measured_region)
 }
 
+/// A measured loop, as [`measured_region`] is one.
+type Region<'a> = dyn FnMut(usize, &mut dyn FnMut()) -> Vec<Sample> + 'a;
+
 /// [`measure`] with the measured loop given: a test hands in one with made-up times and counts the rounds (DEV-130).
-fn measure_with(id: &str, iters: usize, warmup: bool, min_ms: Option<u64>, f: &mut dyn FnMut(), region: &mut dyn FnMut(usize, &mut dyn FnMut()) -> Vec<Sample>) -> ScenarioResult {
+fn measure_with(id: &str, iters: usize, warmup: bool, min_ms: Option<u64>, f: &mut dyn FnMut(), region: &mut Region<'_>) -> ScenarioResult {
     quiesce();
     if warmup {
         f();

@@ -193,6 +193,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # no shipped build has the `bench` feature, so the step above never compiles the benchmark harness (BUILD-035)
+      - name: Clippy of the benchmark build
+        run: cargo clippy --all-targets --locked --features bench -- -D warnings
+
       # the seeding tool of the Matrix test stack is a crate of its own, checked by nothing else (CHAT-240)
       - name: Clippy of the Matrix seeding tool
         run: cargo clippy --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml -- -D warnings
