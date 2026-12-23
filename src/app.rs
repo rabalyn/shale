@@ -312,6 +312,8 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+#[cfg(all(test, feature = "bench"))]
+mod move_measure_tests;
 mod note_entry_menu;
 #[cfg(test)]
 mod one_state_tests;

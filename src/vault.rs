@@ -850,6 +850,10 @@ pub struct Vault {
     pub(crate) parses: std::sync::atomic::AtomicUsize,
 }
 
+/// The copy of the index for a job (VAULT-072): measured first, so only the measurement builds it.
+#[cfg(all(test, feature = "bench"))]
+mod detached;
+
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
 
