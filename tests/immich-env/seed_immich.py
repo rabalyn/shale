@@ -31,6 +31,7 @@ FILES = [
     "lantern-discarded.jpg",
     "lantern-clip.mp4",
 ]
+SPARES = [f"beacon-{n:02}.jpg" for n in range(1, 12)]
 DOWNLOADS = ["asset.read", "asset.view", "asset.download", "album.read"]
 KEYS = {"IMMICH_FULL": ("full", DOWNLOADS), "IMMICH_READ_ONLY": ("read only", ["asset.read"]), "IMMICH_VIEW": ("view", ["asset.read", "asset.view"]), "IMMICH_DELETED": ("deleted", ["asset.read"])}
 
@@ -62,13 +63,13 @@ class Api:
         self.call("POST", "/api/auth/admin-sign-up", {"email": EMAIL, "password": PASSWORD, "name": "Shale Admin"}, allow=(400,))
         self.token = self.call("POST", "/api/auth/login", {"email": EMAIL, "password": PASSWORD})["accessToken"]
 
-    def upload(self, path, name):
+    def upload(self, path, name, tail=b""):
         boundary = uuid.uuid4().hex
         parts = []
         for key, value in [("fileCreatedAt", "2024-06-15T09:30:00.000Z"), ("fileModifiedAt", "2024-06-15T09:30:00.000Z"), ("filename", name)]:
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
         with open(path, "rb") as source:
-            data = source.read()
+            data = source.read() + tail
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="assetData"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + data + b"\r\n")
         parts.append(f"--{boundary}--\r\n".encode())
         return self.call("POST", "/api/assets", b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}")["id"]
@@ -126,6 +127,9 @@ def main():
     api = Api(base)
     api.sign_in()
     ids = {name: api.upload(os.path.join(fixtures, name), name) for name in FILES}
+    # (more pictures than one search of the add-on holds in a page, IMM-013; the bytes after the end of the picture make each a file of its own)
+    for name in SPARES:
+        ids[name] = api.upload(os.path.join(fixtures, "lantern-square.jpg"), name, tail=name.encode())
     wait_until_settled(api, ids)
     api.call("PUT", f"/api/assets/{ids['lantern-tower.jpg']}", {"description": DESCRIPTION})
     make_album(api, ids["lantern-square.jpg"])

@@ -89,6 +89,19 @@ fn imm_003_a_search_finds_by_file_name_and_description_and_not_in_the_trash() {
     assert_eq!(hint, Some(crate::i18n::tr("link-search-none")));
 }
 
+// spec: IMM-013, EXT-461
+#[test]
+#[ignore = "needs tests/immich-env/immich-env.sh up"]
+fn imm_013_more_pictures_than_a_page_of_one_search_are_all_reached_by_asking_for_the_next_one() {
+    let _turn = turn();
+    let mut rig = rig("IMMICH_FULL");
+    let (first, _) = rig.search("beacon");
+    assert_eq!(first.len(), 8, "one page of the search by name");
+    let (rows, pages) = rig.search_all("beacon");
+    let listed: std::collections::BTreeSet<&str> = rows.iter().map(|r| r.url.as_str()).collect();
+    assert_eq!((rows.len(), listed.len(), pages), (11, 11, 2), "{rows:?}");
+}
+
 // spec: IMM-004, IMM-005
 #[test]
 #[ignore = "needs tests/immich-env/immich-env.sh up"]

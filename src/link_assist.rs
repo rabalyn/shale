@@ -736,7 +736,7 @@ impl LinkAssist {
         }
         let n = self.ext.rows().count();
         let (switch, size, location) = (crate::keys::link_switch(ui.ctx()), crate::keys::link_size(ui.ctx()), crate::keys::link_location(ui.ctx()));
-        ui.input_mut(|i| {
+        let (down, up) = ui.input_mut(|i| {
             // (a key that the list has no use for is left to whoever else has it)
             if self.ext.downloadable() && switch.take(i) {
                 self.ext.flip();
@@ -747,16 +747,19 @@ impl LinkAssist {
             if self.ext.downloading() && location.take(i) {
                 self.ext.other_location();
             }
-            if n > 0 {
-                if down_key(i) {
-                    self.ext.sel = (self.ext.sel + 1) % n;
-                }
-                if up_key(i) {
-                    self.ext.sel = (self.ext.sel + n - 1) % n;
-                }
-                if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                    self.ext_pick = self.ext.rows().nth(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
-                }
+            let takes = self.ext.takes_keys();
+            (takes && down_key(i), takes && up_key(i))
+        });
+        // (outside the lock of the input: a step near the end asks the source for more, which wakes the window)
+        if down {
+            self.ext.step(true);
+        }
+        if up {
+            self.ext.step(false);
+        }
+        ui.input_mut(|i| {
+            if n > 0 && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)) {
+                self.ext_pick = self.ext.rows().nth(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
                 self.ext.open = false;

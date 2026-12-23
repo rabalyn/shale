@@ -143,8 +143,12 @@ impl FakeImmich {
                 question["query"].as_str().is_some_and(|q| holds(&a["smart"], q))
             }
         };
-        let items: Vec<&Value> = self.assets.iter().filter(|a| a["isTrashed"] != true).filter(hit).take(size).collect();
-        json_answer(&json!({"albums": {"items": []}, "assets": {"items": items, "nextPage": null}}))
+        let page = question["page"].as_u64().unwrap_or(1) as usize;
+        let mut found = self.assets.iter().filter(|a| a["isTrashed"] != true).filter(hit).skip(size * (page - 1));
+        let items: Vec<&Value> = found.by_ref().take(size).collect();
+        // (Immich names the next page as a string)
+        let next = found.next().map(|_| (page + 1).to_string());
+        json_answer(&json!({"albums": {"items": []}, "assets": {"items": items, "nextPage": next}}))
     }
 
     fn picture(&self, asked: &str, what: &str, to_blob: bool) -> HttpResponse {

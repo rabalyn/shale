@@ -121,6 +121,13 @@ def addresses(api, ids):
     api.call("PATCH", f"/api/virtualization/virtual-machines/{ids['vm']}/", {"primary_ip4": made[2], "primary_ip6": made[3]})
 
 
+def spares(api):
+    """More objects than one page of a list holds (NBX-011), all found by "beacon" and by no other query of the tests."""
+    for n in range(1, 26):
+        address = f"198.51.100.{n}/24"
+        api.ensure("/api/ipam/ip-addresses/", {"address": address}, {"address": address, "status": "active", "dns_name": f"beacon-{n:02}.example.org"})
+
+
 def circuits(api, ids):
     provider = api.ensure("/api/circuits/providers/", {"slug": "lantern-carrier"}, {"name": "Lantern Carrier", "slug": "lantern-carrier"})
     circuit_type = api.ensure("/api/circuits/circuit-types/", {"slug": "lantern-fibre"}, {"name": "lantern-fibre", "slug": "lantern-fibre"})
@@ -166,6 +173,7 @@ def main():
     vlans(api, ids)
     addresses(api, ids)
     circuits(api, ids)
+    spares(api)
     users_and_tokens(api, sys.argv[2])
     print(f"seeded NetBox; tokens written to {sys.argv[2]}")
 

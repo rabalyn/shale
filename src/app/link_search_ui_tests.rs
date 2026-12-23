@@ -289,3 +289,112 @@ fn ext_459_a_changed_account_and_a_switched_off_add_on_drop_the_pictures() {
     w.type_text("rack");
     w.until_asked(3);
 }
+
+/// The pages of a paged add-on: hits `from..=to` and the cursor of the next one.
+fn paged_hits(from: usize, to: usize, next: Option<&str>) -> Value {
+    let mut answer = json!({"hits": (from..=to).map(pictured).collect::<Vec<_>>()});
+    if let Some(next) = next {
+        answer["next"] = json!(next);
+    }
+    answer
+}
+
+impl W {
+    /// A window whose add-on lists `link-more` and `link-picture` and answers its searches with `pages`.
+    fn paged(addon: &'static str, letter: &str, pages: Vec<Value>) -> W {
+        let w = W::new(addon, letter);
+        for feature in [shale_source_protocol::feature::LINK_MORE, shale_source_protocol::feature::LINK_PICTURE] {
+            w.script.features.lock().unwrap().push(feature.to_string());
+        }
+        w.script.answer(shale_source_protocol::LINK_SEARCH, pages);
+        w
+    }
+
+    /// The cursor and the limit of every search asked.
+    fn cursors(&self) -> Vec<(String, u64)> {
+        let seen = self.script.seen(shale_source_protocol::LINK_SEARCH);
+        seen.iter().map(|p| (p.get("cursor").and_then(Value::as_str).unwrap_or("none").to_string(), p["limit"].as_u64().unwrap_or(0))).collect()
+    }
+
+    fn shows(&self, n: usize) -> bool {
+        let words = format!("Thing {n}  ");
+        self.hl.text.iter().any(|(t, _)| t.starts_with(&words))
+    }
+
+    fn down(&mut self, times: usize) {
+        for _ in 0..times {
+            self.press(Key::ArrowDown, Modifiers::NONE);
+        }
+    }
+}
+
+// spec: EXT-461, EXT-463
+#[test]
+fn ext_461_the_arrow_keys_bring_the_further_pages_and_a_row_of_one_can_be_picked() {
+    let mut w = W::paged("search-paged", "qsp", vec![paged_hits(1, 20, Some("p2")), paged_hits(21, 40, None)]);
+    w.type_text("[[qsp rack");
+    w.until("More results");
+    assert!(w.shows(1) && w.shows(8) && !w.shows(10), "eight rows in sight");
+    w.hl.frames(&mut w.app, 20);
+    assert_eq!(w.cursors(), [(String::new(), 20)], "nothing further while the list rests");
+    w.down(14);
+    assert_eq!(w.cursors().len(), 1, "row 15 of 20 is not near the end");
+    w.down(2);
+    wait_for("the second page", || {
+        w.hl.frames(&mut w.app, 1);
+        w.cursors().len() == 2 && !w.painted("Loading more")
+    });
+    assert_eq!(w.cursors()[1], ("p2".to_string(), 20));
+    assert!(w.shows(17), "the chosen row stays in sight");
+    w.down(23);
+    assert!(w.shows(40) && w.painted("These are all results."));
+    assert_eq!(w.cursors().len(), 2);
+    assert!(w.pictures_asked().len() < 40, "no picture for rows that were never drawn at rest: {}", w.pictures_asked().len());
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.text(), format!("{BEFORE}[Thing 40](https://box.example.org/dcim/devices/40/)"));
+}
+
+// spec: EXT-458, EXT-463
+#[test]
+fn ext_463_only_the_rows_in_sight_ask_for_a_picture() {
+    let mut w = W::paged("search-sight", "qsq", vec![paged_hits(1, 20, None)]);
+    w.type_text("[[qsq rack");
+    w.until_asked(8);
+    w.hl.frames(&mut w.app, 20);
+    assert!(w.pictures_asked().len() <= 9, "{:?}", w.pictures_asked());
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_the_wheel_over_the_list_brings_the_next_page() {
+    let mut w = W::paged("search-wheel", "qsr", vec![paged_hits(1, 20, Some("p2")), paged_hits(21, 40, None)]);
+    w.type_text("[[qsr rack");
+    w.until("More results");
+    let at = w.hl.text.iter().find(|(t, _)| t.starts_with("Thing 2  ")).map(|(_, at)| *at).expect("a row");
+    let wheel = |w: &mut W| {
+        let delta = eframe::egui::vec2(0.0, -200.0);
+        let turn = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE, phase: eframe::egui::TouchPhase::Move, source: eframe::egui::MouseWheelSource::Wheel };
+        w.hl.frame(&mut w.app, vec![Event::PointerMoved(at + eframe::egui::vec2(4.0, 4.0)), turn]);
+        w.hl.frames(&mut w.app, 20);
+    };
+    wheel(&mut w);
+    assert_eq!(w.cursors().len(), 1, "the first turn is not near the end");
+    wait_for("the second page", || {
+        wheel(&mut w);
+        w.cursors().len() == 2
+    });
+}
+
+// spec: EXT-461
+#[test]
+fn ext_461_an_add_on_without_the_feature_is_asked_and_listed_as_before() {
+    let mut w = W::new("search-unpaged", "qss");
+    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![paged_hits(1, 20, Some("p2"))]);
+    w.type_text("[[qss rack");
+    w.until("Thing 8");
+    w.down(12);
+    let seen = w.script.seen(shale_source_protocol::LINK_SEARCH);
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].get("cursor"), seen[0]["limit"].as_u64()), (None, Some(8)));
+    assert!(!w.painted("Thing 9  ") && !w.painted("More results"));
+}

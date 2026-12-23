@@ -29,6 +29,8 @@ pub const LINK_FILE_FORBIDDEN: i64 = -32012;
 
 /// The most bytes of the small picture of `link/picture`.
 pub const MAX_LINK_PICTURE: usize = 256 * 1024;
+/// The longest cursor of `link/search` (feature `link-more`), in bytes.
+pub const MAX_LINK_CURSOR: usize = 512;
 /// The most hits of one `link/search`.
 pub const MAX_LINK_HITS: usize = 20;
 /// The most characters of one line of a hit or a card (title, detail, kind, state, label, tag, query, file name).
@@ -60,6 +62,18 @@ fn check_address(field: &str, url: &str) -> Result<(), ValidationError> {
     check_forge_url(field, url)
 }
 
+/// A cursor is plain ASCII: letters, digits and `-._:;,=`. It is the add-on's own; the host only hands it back.
+fn check_cursor(field: &str, cursor: &str, empty: bool) -> Result<(), ValidationError> {
+    if cursor.is_empty() && !empty {
+        return Err(fail(field, "is empty"));
+    }
+    check_len(field, cursor.len(), MAX_LINK_CURSOR)?;
+    if !cursor.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:;,=".contains(&b)) {
+        return Err(fail(field, "has a character that a cursor may not have"));
+    }
+    Ok(())
+}
+
 /// The params of `link/search`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkSearchParams {
@@ -67,6 +81,10 @@ pub struct LinkSearchParams {
     pub query: String,
     /// The most hits the host wants: 1 to [`MAX_LINK_HITS`].
     pub limit: u32,
+    /// Feature `link-more` only: empty for the first page, later the `next` of the page before. With it the answer says where to go on; left out, the add-on
+    /// answers one page as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 impl Validate for LinkSearchParams {
@@ -76,6 +94,7 @@ impl Validate for LinkSearchParams {
         if self.limit == 0 || self.limit as usize > MAX_LINK_HITS {
             return Err(fail("link_search.limit", format!("is not between 1 and {MAX_LINK_HITS}")));
         }
+        self.cursor.iter().try_for_each(|c| check_cursor("link_search.cursor", c, true))?;
         Ok(())
     }
 }
@@ -110,13 +129,47 @@ impl Validate for LinkHit {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkSearchAnswer {
     pub hits: Vec<LinkHit>,
+    /// Feature `link-more`: where the next page begins; left out when the server has nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// Feature `link-more`: the server gives no more although it has more, so the list does not say that these are all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capped: bool,
 }
 
 impl Validate for LinkSearchAnswer {
     fn validate(&self) -> Result<(), ValidationError> {
         check_len("link_search.hits", self.hits.len(), MAX_LINK_HITS)?;
+        self.next.iter().try_for_each(|c| check_cursor("link_search.next", c, false))?;
         self.hits.iter().try_for_each(Validate::validate)
     }
+}
+
+/// For an add-on with `link-more` whose page is put together from several searches: takes at most `limit` things from `lists`, each only from its front, so that
+/// where a search goes on is a count. The front with the lowest `rank` is taken next (the earlier list on a tie). A place that holds nothing (the thing was left
+/// out) or a thing of an `id` that was taken already is used up without a place in the page. Gives what was taken, sorted by rank, and how many places of each
+/// list are used up.
+pub fn merge_fronts<T>(lists: &mut [Vec<Option<T>>], limit: usize, rank: impl Fn(&T) -> u8, id: impl Fn(&T) -> String) -> (Vec<T>, Vec<usize>) {
+    let mut fronts: Vec<std::collections::VecDeque<Option<T>>> = lists.iter_mut().map(|l| std::mem::take(l).into()).collect();
+    let mut used = vec![0; fronts.len()];
+    let mut taken: Vec<T> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        for (front, used) in fronts.iter_mut().zip(&mut used) {
+            while front.front().is_some_and(|t| t.as_ref().is_none_or(|t| seen.contains(&id(t)))) {
+                front.pop_front();
+                *used += 1;
+            }
+        }
+        let best = fronts.iter().enumerate().filter_map(|(at, f)| Some((rank(f.front()?.as_ref()?), at))).min();
+        let Some((_, at)) = best.filter(|_| taken.len() < limit) else { break };
+        let Some(Some(thing)) = fronts[at].pop_front() else { break };
+        used[at] += 1;
+        seen.insert(id(&thing));
+        taken.push(thing);
+    }
+    taken.sort_by_key(|t| rank(t));
+    (taken, used)
 }
 
 /// The params of `link/card`.

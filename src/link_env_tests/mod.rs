@@ -20,6 +20,7 @@ use crate::extension::services::spool::Spool;
 use crate::extension::supervise::Timing;
 use crate::link_card::{Key, Why};
 use crate::link_file::{Download, Request};
+use crate::link_pages::Rest;
 use crate::link_picture::Shown;
 use crate::media::remake::Choice;
 use serde_json::{json, Map, Value};
@@ -186,6 +187,32 @@ impl Rig {
         });
         let rows = listing.rows.into_iter().map(|r| Row { url: address_of(&r.link), label: r.label, detail: r.detail, download: r.download }).collect();
         (rows, listing.hint)
+    }
+
+    /// The first page of the list for `text`, then one further page per step, as scrolling to the end asks for them, until the server has no more. The rows
+    /// and how many pages it took.
+    fn search_all(&mut self, text: &str) -> (Vec<Row>, usize) {
+        let (first, _) = self.search(text);
+        let found = crate::link_prefix::found(self.id, text).expect("the add-on is in the registry of link sources");
+        let (mut listed, mut pages) = (first.len(), 1);
+        while found.source.rest().can_ask() {
+            assert!(pages < 20, "the pages do not end");
+            found.source.more();
+            wait_for("the next page", || {
+                let link = Arc::clone(&self.link);
+                let now = unix_now();
+                self.app.tick_link_searches(Instant::now(), now, |_| Arc::clone(&link));
+                self.pump();
+                let rows = found.source.list(text).rows.len();
+                let came = rows > listed || matches!(found.source.rest(), Rest::All | Rest::Capped | Rest::Failed);
+                listed = rows;
+                came
+            });
+            pages += 1;
+        }
+        assert_eq!(found.source.rest(), Rest::All);
+        let listing = found.source.list(text);
+        (listing.rows.into_iter().map(|r| Row { url: address_of(&r.link), label: r.label, detail: r.detail, download: r.download }).collect(), pages)
     }
 
     /// The size of the small picture that the list for `text` shows before the row that links to `url`, once it is settled; none when the
