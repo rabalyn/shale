@@ -50,6 +50,7 @@ fn entries() -> Vec<Entry> {
         e("create_new_private", None, false, |d| create_new_private(&d.join(TARGET), NEW)),
         e("copy_new", None, true, |d| copy_new(&d.join("src.bin"), &d.join(TARGET))),
         e("copy_new_plain", None, true, |d| copy_new_plain(&d.join("src.bin"), &d.join(TARGET))),
+        e("copy_new_plain_from", None, true, |d| copy_new_plain_from(&mut std::fs::File::open(d.join("src.bin"))?, &d.join(TARGET))),
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),

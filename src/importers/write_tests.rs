@@ -253,3 +253,63 @@ fn ext_148_imp_093_a_reference_becomes_the_link_of_the_old_importer() {
     import(&kit, "Office").unwrap();
     assert_eq!(read(kit.vault.join("Office/Office.md")), "See [[Office/printers/printers]] and [[Office/it/network|the network]] and [[Office/printers/printers#Setup|how]] and [[#local]] and ![[Office/it/network]]");
 }
+
+// spec: EXT-482
+#[test]
+fn ext_482_a_media_file_that_changed_after_the_run_looked_at_it_refuses_the_import_and_leaves_nothing_in_the_vault() {
+    let kit = Kit::new("changed-media");
+    let out = kit.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let from = out.join("a.png");
+    let collected = |bytes: &[u8]| {
+        std::fs::write(&from, bytes).unwrap();
+        let mut c = collected(&[("A.md", "one")]);
+        c.files.push(super::run::File { media_id: "a.png".into(), path: from.clone(), size: bytes.len() as u64, sha256: crate::digest::sha256_hex(bytes) });
+        c
+    };
+    // another content of the same size, a longer one, a shorter one
+    for after in [&b"picture-B"[..], b"picture-A and more", b"pic"] {
+        let plan = plan(&collected(b"picture-A"), &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap();
+        std::fs::write(&from, after).unwrap();
+        let why = super::write::write(&plan, &kit.vault).unwrap_err();
+        assert!(why.contains("not what the importer said"), "{why}");
+        assert_eq!(Kit::tree(&kit.vault), [".shale"], "nothing is in the vault, no stage is left");
+    }
+}
+
+// spec: EXT-482
+#[cfg(unix)]
+#[test]
+fn ext_482_a_media_file_that_became_a_link_is_not_followed() {
+    let kit = Kit::new("linked-media");
+    let out = kit.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let (from, other) = (out.join("a.png"), kit.dir.join("other"));
+    std::fs::write(&from, "same").unwrap();
+    std::fs::write(&other, "same").unwrap();
+    let mut c = collected(&[("A.md", "one")]);
+    c.files.push(super::run::File { media_id: "a.png".into(), path: from.clone(), size: 4, sha256: crate::digest::sha256_hex(b"same") });
+    let plan = plan(&c, &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap();
+    std::fs::remove_file(&from).unwrap();
+    std::os::unix::fs::symlink(&other, &from).unwrap();
+    assert!(super::write::write(&plan, &kit.vault).is_err());
+    assert_eq!(Kit::tree(&kit.vault), [".shale"]);
+}
+
+// spec: EXT-480, EXT-482
+#[test]
+fn ext_480_a_full_disk_while_the_media_are_staged_ends_the_import_with_a_message_and_nothing_in_the_vault() {
+    let kit = Kit::new("full-disk");
+    let out = kit.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let from = out.join("a.png");
+    std::fs::write(&from, "picture").unwrap();
+    let mut c = collected(&[]);
+    c.files.push(super::run::File { media_id: "a.png".into(), path: from, size: 7, sha256: crate::digest::sha256_hex(b"picture") });
+    let plan = plan(&c, &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap();
+    let full = shale_fsio::fault::arm(shale_fsio::fault::Step::Write, 0, shale_fsio::fault::Fault::NoSpace);
+    let why = super::write::write(&plan, &kit.vault).unwrap_err();
+    drop(full);
+    assert!(why.contains("nothing was imported"), "{why}");
+    assert_eq!(Kit::tree(&kit.vault), [".shale"]);
+}

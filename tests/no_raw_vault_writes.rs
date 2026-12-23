@@ -200,6 +200,7 @@ const WRITES: &[&str] = &[
     "remove_if_unchanged_in(",
     "copy_new(",
     "copy_new_plain(",
+    "copy_new_plain_from(",
     "rename_noreplace(",
     "keep_beside(",
     "save_private(",

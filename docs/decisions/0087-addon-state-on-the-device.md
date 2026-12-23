@@ -1,6 +1,6 @@
 # ADR-0087: What an add-on keeps on the computer goes over the protocol
 
-- **Status**: Proposed (*owner*: add-ons write nothing to the disk, Matrix keeps its databases, #1395; the answers to the open questions below: decided by the orchestrator, owner to confirm)
+- **Status**: Accepted (*owner*: add-ons write nothing to the disk, Matrix keeps its databases, #1395; the answers to the open questions below: decided by the owner 2026-12-23)
 - **Date**: 2026-12-23
 - **Issue**: #1395
 - **Specs**: EXT-480 to EXT-491 ([`docs/spec/addon-api.md`](../spec/addon-api.md))
@@ -30,7 +30,7 @@ A `data` document answers `damaged` at every start until the person decides.
 **5. Only the SDK's databases stay the add-on's own**, declared with `[storage]` in the manifest and shown at the installation.
 Without `[storage]` a helper has no folder it can write.
 
-## Open questions, with the answers taken here (decided by the orchestrator, owner to confirm)
+## Open questions, with the answers taken here (decided by the owner 2026-12-23)
 
 1. Damaged `people` or `retired` of Zammad: the sync of that account stops until the person decides. Nothing is lost and no
    deleted ticket comes back.
