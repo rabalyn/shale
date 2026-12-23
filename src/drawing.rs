@@ -9,15 +9,19 @@ use std::time::Instant;
 
 use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
 use crate::diagram_canvas::{
-    blocker, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head, paint_line_end_handle, paint_link_mark,
-    paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, with_opacity, zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HEADS,
-    STROKE_STYLES,
+    add_to_selection, blocker, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head,
+    paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, with_opacity, zoom_controls, Camera, History,
+    UiRects, ACCENT, CORNER_HIT_PX, HEADS, STROKE_STYLES,
 };
 pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
+#[cfg(test)]
+mod group_tests;
+mod groups;
+mod keys;
 use connect::*;
 use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
@@ -437,7 +441,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             if is_closed_line(e) {
                 if let Some(bg) = col(&e.background_color) {
-                    out.push(Shape::convex_polygon(to_s(pts.clone()), bg, Stroke::NONE));
+                    crate::diagram::solid_polygon(to_s(pts.clone()), bg, out);
                 }
             }
             let passes = if rough > 0.0 { 2 } else { 1 };
@@ -673,6 +677,8 @@ pub struct DrawingDoc {
     pub tool: Tool,
     pub tool_locked: bool,
     pub selection: Vec<String>,
+    /// the group a double-click has gone into (DRAW-024); never saved
+    entered: Option<String>,
     pub style: Style,
     drag: Drag,
     editing_text: Option<String>,
@@ -733,6 +739,7 @@ impl DrawingDoc {
             tool: Tool::Select,
             tool_locked: false,
             selection: vec![],
+            entered: None,
             style: Style::default(),
             drag: Drag::None,
             editing_text: None,
@@ -971,6 +978,7 @@ impl DrawingDoc {
                 }
             }
         }
+        self.regroup_copies(&new_sel);
         self.selection = new_sel;
         self.changed();
     }
@@ -1028,81 +1036,9 @@ impl DrawingDoc {
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
         self.camera.fit_once(rect, || self.scene.bounds());
 
-        // ---- keyboard
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && (resp.contains_pointer() || resp.has_focus()) {
-            let mut undo = false;
-            let mut redo = false;
-            let mut dup = false;
-            let mut all = false;
-            let mut tool = None;
-            ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z) || i.consume_key(egui::Modifiers::COMMAND, Key::Y) {
-                    redo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::Z) {
-                    undo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::D) {
-                    dup = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::A) {
-                    all = true;
-                } else if !i.modifiers.command && !i.modifiers.alt {
-                    let keys = [
-                        (Key::Num1, Tool::Hand),
-                        (Key::H, Tool::Hand),
-                        (Key::Num2, Tool::Select),
-                        (Key::V, Tool::Select),
-                        (Key::Num3, Tool::Rectangle),
-                        (Key::R, Tool::Rectangle),
-                        (Key::Num4, Tool::Diamond),
-                        (Key::D, Tool::Diamond),
-                        (Key::Num5, Tool::Ellipse),
-                        (Key::O, Tool::Ellipse),
-                        (Key::Num6, Tool::Arrow),
-                        (Key::A, Tool::Arrow),
-                        (Key::Num7, Tool::Line),
-                        (Key::L, Tool::Line),
-                        (Key::Num8, Tool::Draw),
-                        (Key::P, Tool::Draw),
-                        (Key::Num9, Tool::Text),
-                        (Key::T, Tool::Text),
-                        (Key::Num0, Tool::Eraser),
-                        (Key::E, Tool::Eraser),
-                    ];
-                    for (k, t) in keys {
-                        if i.key_pressed(k) {
-                            tool = Some(t);
-                        }
-                    }
-                }
-            });
-            if undo {
-                self.undo();
-            }
-            if redo {
-                self.redo();
-            }
-            if dup {
-                self.duplicate_selection();
-            }
-            if all {
-                self.selection = self.scene.live().map(|e| e.id.clone()).collect();
-            }
-            if let Some(t) = tool {
-                self.tool = t;
-            }
-            if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace)) {
-                self.delete_selection();
-            }
-            if self.selection.len() == 1 && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let id = self.selection[0].clone();
-                if self.scene.live().any(|e| e.id == id && is_labelable(e)) {
-                    self.edit_label(&id);
-                }
-            }
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.selection.clear();
-                self.tool = Tool::Select;
-            }
+            self.keyboard(ui);
         }
 
         self.camera.wheel(ui, rect, &resp);
@@ -1350,10 +1286,8 @@ impl DrawingDoc {
                 }
                 match self.topmost_hit(wp, tol) {
                     Some(id) => {
-                        if shift && !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        } else if !self.selection.contains(&id) {
-                            self.selection = vec![id];
+                        if !self.selection.contains(&id) {
+                            self.pick(&id, shift);
                         }
                         self.snapshot();
                         self.detach_unselected();
@@ -1362,6 +1296,7 @@ impl DrawingDoc {
                     None => {
                         if !shift {
                             self.selection.clear();
+                            self.entered = None;
                         }
                         self.drag = Drag::Marquee { start: wp };
                     }
@@ -1389,11 +1324,12 @@ impl DrawingDoc {
 
     fn erase_at(&mut self, wp: Pos2, tol: f32) {
         if let Some(id) = self.topmost_hit(wp, tol * 1.5) {
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+            let gone = self.unit_of(&id);
+            for e in self.scene.elements.iter_mut().filter(|e| gone.contains(&e.id)) {
                 e.is_deleted = true;
             }
-            self.touch_ids(std::slice::from_ref(&id));
-            self.selection.retain(|s| *s != id);
+            self.touch_ids(&gone);
+            self.selection.retain(|s| !gone.contains(s));
             self.changed();
         }
     }
@@ -1410,12 +1346,6 @@ impl DrawingDoc {
             _ => None,
         };
         self.snap_hint = snap.as_ref().map(|sn| (sn.0.clone(), sn.2));
-        let lock45 = |from: Pos2, to: Pos2| -> Pos2 {
-            let d = to - from;
-            let step = std::f32::consts::FRAC_PI_4;
-            let a = (d.angle() / step).round() * step;
-            from + Vec2::angled(a) * d.length()
-        };
         if let Drag::Endpoint { id, start, target } = &mut self.drag {
             let (id, start) = (id.clone(), *start);
             *target = snap.as_ref().map(|sn| (sn.0.clone(), sn.1));
@@ -1425,7 +1355,7 @@ impl DrawingDoc {
                 let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
                 abs[idx] = match &snap {
                     Some(sn) => sn.2,
-                    None if shift => lock45(other, wp),
+                    None if shift => lock_45(other, wp),
                     None => wp,
                 };
                 set_abs_points(e, &abs);
@@ -1451,7 +1381,7 @@ impl DrawingDoc {
                             // snapped to a shape anchor, or locked to 45 degree steps with Shift
                             let end = match &snap {
                                 Some(sn) => sn.2,
-                                None if shift => lock45(start, wp),
+                                None if shift => lock_45(start, wp),
                                 None => wp,
                             };
                             let d = end - start;
@@ -1633,11 +1563,8 @@ impl DrawingDoc {
             Drag::Marquee { .. } => {
                 if let Some(m) = self.marquee.take() {
                     let ids: Vec<String> = self.scene.live().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
-                    for id in ids {
-                        if !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        }
-                    }
+                    let ids = self.whole_groups(&ids);
+                    add_to_selection(&mut self.selection, ids);
                 }
             }
             Drag::Move { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } => {
@@ -1664,6 +1591,10 @@ impl DrawingDoc {
         match self.tool {
             Tool::Text => self.start_text(wp, hit_text),
             Tool::Select if double => {
+                // a grouped element is gone into first; its text is edited by the next one
+                if self.topmost_hit(wp, tol).is_some_and(|id| self.enter_group(&id)) {
+                    return;
+                }
                 let free_text = hit_text.clone().filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
                 // a label (inside a shape or on a line or arrow) edits the label of its container
                 let labelled = hit_text.and_then(|id| self.scene.live().find(|e| e.id == id).and_then(container_of)).filter(|c| self.scene.live().any(|e| e.id == *c && is_labelable(e)));
@@ -1675,20 +1606,11 @@ impl DrawingDoc {
                 }
             }
             Tool::Select => match self.topmost_hit(wp, tol) {
-                Some(id) => {
-                    if shift {
-                        if let Some(i) = self.selection.iter().position(|s| *s == id) {
-                            self.selection.remove(i);
-                        } else {
-                            self.selection.push(id);
-                        }
-                    } else {
-                        self.selection = vec![id];
-                    }
-                }
+                Some(id) => self.pick(&id, shift),
                 None => {
                     if !shift {
                         self.selection.clear();
+                        self.entered = None;
                     }
                 }
             },

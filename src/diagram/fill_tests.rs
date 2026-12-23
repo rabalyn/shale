@@ -198,7 +198,8 @@ fn ext_371_an_opaque_fill_with_no_stroke_gets_a_seam_line_of_its_colour() {
 #[test]
 fn ext_371_a_thinned_band_does_not_push_a_nearly_flat_edge_past_its_ends() {
     // the top edge runs 1000 wide and only 20 high; the left side has a point at every unit, so the bands are thinned to a few
-    let mut pts: Vec<(f32, f32)> = vec![(0.0, 0.0), (1000.0, 20.0), (1000.0, 100.0), (0.0, 100.0)];
+    // (the notch in the bottom makes it concave, so that it is filled by bands and not as one convex polygon)
+    let mut pts: Vec<(f32, f32)> = vec![(0.0, 0.0), (1000.0, 20.0), (1000.0, 100.0), (500.0, 90.0), (0.0, 100.0)];
     pts.extend((1..100).rev().map(|k| (0.0, k as f32)));
     let shape = part(&pts);
     let mut none_left = 0usize;

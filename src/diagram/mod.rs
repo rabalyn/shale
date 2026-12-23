@@ -47,6 +47,7 @@ mod test_pages;
 mod text_tests;
 
 pub use colors::Look;
+pub use fill::solid_polygon;
 pub use hit::hit_test;
 pub use index::{fit_page, PageIndex};
 #[cfg(test)]

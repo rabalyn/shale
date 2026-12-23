@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::clickable::ComboBoxPointer;
-use crate::diagram_canvas::layout::{self as lay, anchor_point, anchor_ratios, nearest_anchor};
+use crate::diagram_canvas::layout::{self as lay, anchor_point, anchor_ratios};
+use crate::diagram_canvas::{snap, SnapShape};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align, FontFamily};
 use std::collections::HashMap;
@@ -204,31 +205,8 @@ impl DrawingDoc {
 
     /// The anchor of a shape near `p` that a connection end would snap to.
     pub(super) fn find_snap(&self, p: Pos2, exclude: Option<&str>) -> Option<(String, [f32; 2], Pos2)> {
-        let reach = 22.0 / self.camera.zoom;
-        let mut best: Option<(String, [f32; 2], Pos2, f32, bool)> = None;
-        for e in self.scene.live().filter(|e| is_bindable(e)) {
-            if Some(e.id.as_str()) == exclude {
-                continue;
-            }
-            let r = e.bounds();
-            if !r.expand(reach).contains(p) {
-                continue;
-            }
-            let inside = hit(e, p, 0.0) || r.contains(p);
-            let (i, q, d) = nearest_anchor(&e.kind, r, p);
-            if !inside && d > reach * 1.5 {
-                continue;
-            }
-            let better = match &best {
-                None => true,
-                // the topmost shape the pointer is inside wins; otherwise the closest anchor
-                Some(b) => (inside && !b.4) || (inside == b.4 && d < b.3),
-            };
-            if better {
-                best = Some((e.id.clone(), anchor_ratios(&e.kind)[i], q, d, inside));
-            }
-        }
-        best.map(|b| (b.0, b.1, b.2))
+        let shapes = self.scene.live().filter(|e| is_bindable(e) && Some(e.id.as_str()) != exclude).map(|e| SnapShape { id: &e.id, kind: &e.kind, rect: e.bounds(), hit: hit(e, p, 0.0) });
+        snap(shapes, p, self.camera.zoom).map(|s| (s.id, s.ratio, s.point))
     }
 
     /// Attach (or detach with None) one end of a line/arrow to a shape anchor.

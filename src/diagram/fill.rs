@@ -22,7 +22,7 @@ use super::colors::Resolved;
 use super::path::{Part, Spin};
 use crate::diagram_canvas::View;
 use eframe::egui::epaint::Vertex;
-use eframe::egui::{Mesh, Pos2, Rect, Shape, Stroke};
+use eframe::egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// The work (edges times bands) one path may take.
 pub const FILL_WORK_PER_PATH: usize = 4_000_000;
@@ -279,4 +279,14 @@ pub fn fill_shapes(spec: &FillSpec, budget: &mut usize, out: &mut Vec<Shape>) {
     if spec.seam && flat.a() == 255 {
         out.extend(polys.iter().map(|p| Shape::closed_line(screen(spec, p), Stroke::new(1.0, flat))));
     }
+}
+
+/// A solid fill of one closed outline given in screen points, concave or not (DRAW-026).
+pub fn solid_polygon(pts: Vec<Pos2>, colour: Color32, out: &mut Vec<Shape>) {
+    let gbox = Rect::from_points(&pts);
+    let parts = [Part { pts, closed: true }];
+    let paint = Resolved::Solid(colour);
+    let spec = FillSpec { parts: &parts, paint: &paint, gbox, spin: Spin::none(), view: View { origin: Pos2::ZERO, offset: Vec2::ZERO, zoom: 1.0 }, seam: true };
+    let mut budget = FILL_WORK_PER_PATH;
+    fill_shapes(&spec, &mut budget, out);
 }

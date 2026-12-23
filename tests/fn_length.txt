@@ -35,8 +35,8 @@ src/config.rs | default | 106
 src/data_usage/caches.rs | builtin | 152
 src/diagram_canvas/layout.rs | layered | 189
 src/dialog.rs | show_inner | 120
-src/drawing.rs | continue_drag | 182
-src/drawing.rs | ui | 275
+src/drawing.rs | continue_drag | 176
+src/drawing.rs | ui | 204
 src/drawing/connect.rs | properties | 246
 src/editor.rs | show_text | 409
 src/editor/format.rs | format_chunk | 326
