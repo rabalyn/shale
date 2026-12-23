@@ -228,3 +228,16 @@ fn vault_075_the_next_start_finishes_the_links_of_a_canvas_and_of_drawings() {
     }
     assert!(s.journals().is_empty());
 }
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_journal_whose_files_are_not_found_stays() {
+    let s = Setup::new("gone", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    s.planned("sub/Old.md", "sub/New.md");
+    // neither where it was nor where it was to go, as with a folder that is not mounted now
+    fs::remove_file(s.abs("sub/Old.md")).unwrap();
+    let done = s.recover();
+    assert!(done.rewritten.is_empty() && done.notices.is_empty());
+    assert_eq!(s.text("a.md"), LINKS);
+    assert_eq!(s.journals().len(), 1);
+}
