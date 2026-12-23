@@ -346,6 +346,7 @@ actions! {
     ThreadPrevious => "global.thread_previous", "Previous message of the thread of the note", Global, ["Ctrl+Shift+PageUp"];
     ThreadNext => "global.thread_next", "Next message of the thread of the note", Global, ["Ctrl+Shift+PageDown"];
     ThreadOverview => "global.thread_overview", "Thread overview (the keyboard goes into its list)", Global, [];
+    PreviewLink => "global.preview_link", "Preview the link at the cursor", Global, [];
     // The focus timer (FOCUS-014): Ctrl+Alt+P (KEY-074: Ctrl+Shift+P is the command palette), none on Windows; Ctrl+Shift+S skips
     FocusToggle => "global.focus_toggle", "Focus timer: start the chosen preset, pause or go on", Global, ["Ctrl+Alt+P"];
     FocusSkip => "global.focus_skip", "Focus timer: skip the phase that is on", Global, ["Ctrl+Shift+S"];
@@ -420,6 +421,9 @@ actions! {
     NoteFindNext => "note.find_next", "Go to the next match of the find bar", NoteView, ["F3"];
     NoteFindPrev => "note.find_prev", "Go to the previous match of the find bar", NoteView, ["Shift+F3"];
     LinkDownload => "note.link_download", "Switch link and download for this pick", Editor, ["Alt+Shift+L"];
+    // the choice of one download in the list of a link source (EXT-450)
+    LinkSize => "note.link_size", "Next size of the picture that is downloaded", Editor, ["Alt+Shift+S"];
+    LinkLocation => "note.link_location", "Keep or remove the location of the picture that is downloaded", Editor, ["Alt+Shift+G"];
     // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
@@ -558,10 +562,10 @@ impl Action {
         matches!(self, Action::NotePasteMarkdown | Action::FocusToggle)
     }
 
-    /// Whether the key belongs to the open list of a text box, which takes it itself ([`LinkSwitch`]): reading the scope for the window leaves it alone, else
+    /// Whether the key belongs to the open list of a text box, which takes it itself ([`LinkKey`]): reading the scope for the window leaves it alone, else
     /// the list would never see it (EXT-447).
     fn is_of_link_list(self) -> bool {
-        self == Action::LinkDownload
+        LINK_LIST_ACTIONS.contains(&self)
     }
 
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
@@ -580,6 +584,9 @@ impl Action {
     }
 }
 
+/// The actions whose keys the open list of a text box takes itself (EXT-447, EXT-450).
+const LINK_LIST_ACTIONS: [Action; 3] = [Action::LinkDownload, Action::LinkSize, Action::LinkLocation];
+
 /// The buttons of the thesis bar and the action that shows the bar (EDIT-130 to EDIT-132, EDIT-150).
 pub const THESIS_ACTIONS: [Action; 8] = [Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteMarkers, Action::NotePart, Action::NoteCaptions, Action::NoteFormula, Action::NoteThesisBar];
 
@@ -590,20 +597,31 @@ pub const FOCUS_PANES: [Action; 10] = [Action::FocusPane0, Action::FocusPane1, A
 pub const RIBBON_SLOTS: [Action; 10] =
     [Action::RibbonSlot1, Action::RibbonSlot2, Action::RibbonSlot3, Action::RibbonSlot4, Action::RibbonSlot5, Action::RibbonSlot6, Action::RibbonSlot7, Action::RibbonSlot8, Action::RibbonSlot9, Action::RibbonSlot10];
 
-/// The keys of [`Action::LinkDownload`] in force, for the lists of a text box, which has no keymap (EXT-447): the window puts them into the context
+/// The keys in force of one action of the lists of a text box, which has no keymap (EXT-447, EXT-450): the window puts them into the context
 /// ([`Keymap::publish_link_switch`]); where nothing did, the default.
 #[derive(Clone)]
-pub struct LinkSwitch(Vec<Binding>);
+pub struct LinkKey(Vec<Binding>);
 
-fn link_switch_id() -> eframe::egui::Id {
-    eframe::egui::Id::unique("key-link-download")
+fn link_key(ctx: &eframe::egui::Context, a: Action) -> LinkKey {
+    ctx.data(|d| d.get_temp::<LinkKey>(eframe::egui::Id::unique(("key-of-a-link-list", a.def().id)))).unwrap_or_else(|| LinkKey(Keymap::from_overrides(&Default::default()).bindings(a)))
 }
 
-pub fn link_switch(ctx: &eframe::egui::Context) -> LinkSwitch {
-    ctx.data(|d| d.get_temp::<LinkSwitch>(link_switch_id())).unwrap_or_else(|| LinkSwitch(Keymap::from_overrides(&Default::default()).bindings(Action::LinkDownload)))
+/// The key that turns a pick between link and download ([`Action::LinkDownload`]).
+pub fn link_switch(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkDownload)
 }
 
-impl LinkSwitch {
+/// The key for the next size of a downloaded picture ([`Action::LinkSize`]).
+pub fn link_size(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkSize)
+}
+
+/// The key that keeps or removes the location of a downloaded picture ([`Action::LinkLocation`]).
+pub fn link_location(ctx: &eframe::egui::Context) -> LinkKey {
+    link_key(ctx, Action::LinkLocation)
+}
+
+impl LinkKey {
     /// Takes the key out of the frame's input if it was pressed, with the character it typed (Option+Shift+L is a letter on a Mac).
     pub fn take(&self, input: &mut InputState) -> bool {
         let pressed = self.0.iter().any(|b| b.0.len() == 1 && consume_exact(input, b.0[0]));
@@ -814,10 +832,12 @@ impl Keymap {
         (!self.bindings(a).is_empty()).then(|| self.display(a))
     }
 
-    /// Makes the key of the link and download switch known to the text boxes (see [`link_switch`]).
+    /// Makes the keys of the link lists known to the text boxes (see [`link_switch`], [`link_size`], [`link_location`]).
     pub fn publish_link_switch(&self, ctx: &eframe::egui::Context) {
-        let keys = LinkSwitch(self.bindings(Action::LinkDownload));
-        ctx.data_mut(|d| d.insert_temp(link_switch_id(), keys));
+        for a in LINK_LIST_ACTIONS {
+            let keys = LinkKey(self.bindings(a));
+            ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::unique(("key-of-a-link-list", a.def().id)), keys));
+        }
     }
 
     /// Take the key press of `a` out of the frame's input: true when one of its bindings (single
@@ -1095,7 +1115,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074) and the command of the link to the source (EXT-125) have no default key
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438) and the command of the link to the source (EXT-125) have no default key
             assert!(
                 !d.defaults.is_empty()
                     || d.action.is_thesis_button()
@@ -1110,6 +1130,7 @@ mod tests {
                             | Action::FocusSidebar
                             | Action::FocusEditor
                             | Action::ThreadOverview
+                            | Action::PreviewLink
                             | Action::NoteOpenSource
                     ),
                 "{} has no default",
@@ -1147,8 +1168,10 @@ mod tests {
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
         // (+ the favourite key of the forge tree, FRG-297)
-        // (+ note.link_download, EXT-447)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1);
+        // (+ the preview of the link at the cursor, EXT-438: a 1)
+        // (+ note.link_download, EXT-447: a 1)
+        // (+ note.link_size and note.link_location, EXT-450: the last 2)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -1715,18 +1738,20 @@ mod tests {
         assert_eq!(frame(&mut k, sc, vec![key_event(Key::F, Modifiers::NONE)]), Some(Action::TreeToggleFolder), "and completes");
     }
 
-    // spec: EXT-447
+    // spec: EXT-447, EXT-450
     #[test]
-    fn ext_447_the_window_leaves_the_key_of_a_link_list_to_the_list() {
-        let mut k = linux();
-        let ctx = egui::Context::default();
-        let events = vec![key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT)];
-        let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
-            assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Editor)), None);
-            let keys = LinkSwitch(k.bindings(Action::LinkDownload));
-            assert!(ui.input_mut(|i| keys.take(i)), "the list still finds it");
-        });
-        out.textures_delta.clear();
+    fn ext_447_the_window_leaves_the_keys_of_a_link_list_to_the_list() {
+        for (key, action) in [(Key::L, Action::LinkDownload), (Key::S, Action::LinkSize), (Key::G, Action::LinkLocation)] {
+            let mut k = linux();
+            let ctx = egui::Context::default();
+            let events = vec![key_event(key, Modifiers::ALT | Modifiers::SHIFT)];
+            let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+                assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Editor)), None, "{key:?}");
+                let keys = LinkKey(k.bindings(action));
+                assert!(ui.input_mut(|i| keys.take(i)), "the list still finds {key:?}");
+            });
+            out.textures_delta.clear();
+        }
     }
 
     fn key_event(key: Key, mods: Modifiers) -> Event {

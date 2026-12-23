@@ -9,6 +9,11 @@ use crate::extension::chat::link::{AddonLink, Seen};
 use shale_source_protocol::ChatSupport;
 
 impl AddonsApp {
+    /// Whether add-on `id` and the host both listed `feature` in the last hello of its helper (EXT-430).
+    pub(in crate::extension) fn negotiated_has(&self, id: &str, feature: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature))
+    }
+
     /// Serves the link of chat add-on `link.addon()` once a frame, on the window's thread, without waiting.
     pub fn serve_chat(&mut self, link: &AddonLink, enabled: &[String], waker: &Waker) {
         let id = link.addon().to_string();

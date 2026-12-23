@@ -35,7 +35,7 @@ impl LinkAssist {
             labels.truncate(keep);
         }
         let header = if people { crate::i18n::tr("menu-link-person") } else { crate::i18n::tr("menu-link-note") };
-        let rows = list.iter().zip(labels).map(|((name, _), label)| Row { label, detail: String::new(), link: name.clone() }).collect();
+        let rows = list.iter().zip(labels).map(|((name, _), label)| Row { label, detail: String::new(), link: name.clone(), download: None }).collect();
         self.ext.listing = Listing { header, rows, hint: None };
         self.ext.sel = 0;
         names.rows = list;

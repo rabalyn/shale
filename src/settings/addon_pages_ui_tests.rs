@@ -113,7 +113,7 @@ fn ext_230_the_pages_are_in_the_order_of_the_names_without_case_a_missing_name_i
     assert_ne!(SettingsTab::addon("paper"), SettingsTab::addon("zammad"));
 }
 
-// spec: EXT-230
+// spec: EXT-230, IMM-011, NBX-010
 #[test]
 fn ext_230_the_tab_list_has_an_indented_page_for_each_add_on_directly_below_add_ons_and_the_fixed_tabs_stay() {
     let f = with_manifest("pages-list", "paper", "name = \"Aardvark\"", "");
@@ -128,7 +128,7 @@ fn ext_230_the_tab_list_has_an_indented_page_for_each_add_on_directly_below_add_
     assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "zammad"), "{:?}", w.current());
 }
 
-// spec: EXT-231
+// spec: EXT-231, IMM-011, NBX-010
 #[test]
 fn ext_231_the_add_ons_page_lists_the_add_on_with_its_switch_and_a_link_and_none_of_its_fields_or_accounts() {
     let mut w = W::new("add-ons", with_settings("pages-231", &everything()), &["paper"], SettingsTab::Addons);
@@ -144,7 +144,7 @@ fn ext_231_the_add_ons_page_lists_the_add_on_with_its_switch_and_a_link_and_none
     assert!(w.shows("Fetch documents") && w.shows("Accounts of Paper") && w.shows("Add account"), "{:?}", w.hl.text);
 }
 
-// spec: EXT-232
+// spec: EXT-232, IMM-011, NBX-010
 #[test]
 fn ext_232_the_page_has_its_sections_in_order_from_the_manifest_and_a_changed_field_is_written_as_before() {
     let mut w = W::new("sections", with_settings("pages-232", &everything()), &["paper"], SettingsTab::addon("paper"));

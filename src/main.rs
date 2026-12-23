@@ -207,9 +207,14 @@ mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_card;
 mod link_chip;
 #[cfg(test)]
 mod link_chip_tests;
+// the link-source add-ons run as real helpers against the NetBox and the Immich of `tests/netbox-env/` and `tests/immich-env/`
+#[cfg(all(test, target_os = "linux"))]
+mod link_env_tests;
+mod link_file;
 mod link_list;
 mod link_prefix;
 #[cfg(test)]
@@ -218,6 +223,7 @@ mod link_preview;
 #[cfg(test)]
 mod link_preview_ui_tests;
 mod link_row;
+mod link_search;
 mod linkage;
 mod lists;
 mod logins;
@@ -423,6 +429,7 @@ mod utf8_tests;
 mod vault;
 mod vault_cache;
 mod vault_check;
+mod vault_consent;
 mod vault_lock;
 mod vault_menu;
 #[cfg(test)]

@@ -208,6 +208,28 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                     None => Message::ok(r.id, answer.unwrap_or_else(|| json!("done"))),
                 }
             }
+            // (`link/card`: the queued answer, else a card whose title is the address asked for)
+            shale_source_protocol::LINK_CARD => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_CARD).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!({"card": {"title": format!("Card of {}", r.params["url"].as_str().unwrap_or("")), "kind": "Device"}})))
+            }
+            // (`link/search`: the queued answer, else one hit whose title names the text asked for)
+            shale_source_protocol::LINK_SEARCH => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_SEARCH).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!({"hits": [{"title": format!("Hit for {}", r.params["query"].as_str().unwrap_or("")), "kind": "Device", "url": "https://box.example.org/dcim/devices/1/"}]})))
+            }
+            // (`link/file`: the queued answer, `{"refuse": code}` is an error with that code; none is an error)
+            shale_source_protocol::LINK_FILE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_FILE).and_then(|a| a.pop_front());
+                let code = answer.as_ref().map_or(Some(shale_source_protocol::framing::INTERNAL_ERROR), |v| v.get("refuse").and_then(Value::as_i64));
+                match code {
+                    Some(code) => Message::err(r.id, shale_source_protocol::framing::RpcError::new(code, "no file")),
+                    None => Message::ok(r.id, answer.unwrap_or_default()),
+                }
+            }
             methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
             methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC | methods::USAGE_PRUNE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));

@@ -15,6 +15,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The add-ons of the window: kept in the data folder when this is the app itself (`persist`), else in a temporary one.
+pub(super) fn addons_of_the_window(persist: bool) -> crate::extension::app::AddonsApp {
+    let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
+    // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
+    if persist {
+        crate::addon_settings::publish(addons.settings.registry());
+    }
+    addons
+}
+
 /// A waker that repaints the window, for the hosts' threads.
 fn waker_of(ctx: &Context) -> Waker {
     let ctx = ctx.clone();
@@ -32,6 +42,7 @@ impl ShaleApp {
     /// taken in (EXT-105).
     pub(crate) fn addons_tick(&mut self, ctx: &Context) {
         self.sinks_tick(ctx);
+        self.link_download_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }
@@ -209,6 +220,35 @@ impl ShaleApp {
             model::upsert(&mut self.cfg.addons, "zammad", account);
         }
         self.open_addon_page("zammad", None);
+    }
+
+    /// `--view netbox-settings`, `immich-settings`, `link-sources` and `link-sources:<file>` (a screenshot run only, DEV-007): the NetBox
+    /// and Immich add-ons switched on, each with a made-up account whose answers are made up too. Then an add-on's page, or the file.
+    pub(crate) fn show_link_demo(&mut self, view: &str) {
+        use crate::extension::accounts::{model, Account};
+        use crate::extension::link_demo;
+        use std::path::Path;
+        if self.shot.path.is_none() {
+            return;
+        }
+        self.addons_app.link_demo = Some(link_demo::LinkDemo);
+        for made_up in &link_demo::ACCOUNTS {
+            if !self.cfg.enabled_addons.iter().any(|e| e == made_up.addon) {
+                self.cfg.enabled_addons.push(made_up.addon.to_string());
+            }
+            if let Some(schema) = self.addons_app.manifest(made_up.addon).and_then(|m| m.account_schema) {
+                let mut account = Account::new(&schema);
+                account.id = made_up.name.to_string();
+                account.name = made_up.name.to_string();
+                account.url = made_up.server.to_string();
+                model::upsert(&mut self.cfg.addons, made_up.addon, account);
+            }
+        }
+        if let Some(addon) = view.strip_suffix("-settings") {
+            self.open_addon_page(addon, None);
+        } else if let Some(file) = view.strip_prefix("link-sources:") {
+            self.open(Path::new(file), false);
+        }
     }
 
     /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the

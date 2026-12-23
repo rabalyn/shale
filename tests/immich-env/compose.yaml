@@ -1,0 +1,57 @@
+# Shale's Immich test environment: Immich 4.0 (server only, no machine-learning image) with PostgreSQL (VectorChord) and Valkey. Machine
+# learning, the version check, the map and the database backup are off (immich.json); telemetry is off by default. Listens on 127.0.0.1
+# only. The credentials are test values for this stack; it never talks to the owner's production instance.
+#
+#   ./immich-env.sh up      start and seed
+#   ./immich-env.sh down    stop; ./immich-env.sh reset also deletes the pictures and the keys of the seed
+#
+# Works with `podman-compose` and with `docker compose`. The images are pinned by tag and digest.
+name: shale-immich-env
+
+services:
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+    container_name: shale-immich-env-database
+    environment:
+      POSTGRES_PASSWORD: shale-test-db-pw
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    shm_size: 128mb
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+
+  redis:
+    image: docker.io/valkey/valkey:9.1.2-alpine@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11
+    container_name: shale-immich-env-redis
+    volumes:
+      - redisdata:/data
+
+  server:
+    image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+    container_name: shale-immich-env-server
+    # it ends when the database does not listen yet, which is so at the first start
+    restart: on-failure
+    depends_on:
+      - database
+      - redis
+    ports:
+      - "127.0.0.1:18130:2283"
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: postgres
+      DB_PASSWORD: shale-test-db-pw
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: redis
+      IMMICH_CONFIG_FILE: /config/immich.json
+    volumes:
+      - data:/data
+      - ./immich.json:/config/immich.json:ro
+
+volumes:
+  dbdata:
+    name: shale-immich-env-database
+  redisdata:
+    name: shale-immich-env-redis
+  data:
+    name: shale-immich-env-data

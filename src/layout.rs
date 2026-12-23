@@ -53,6 +53,10 @@ pub enum Icon {
     FocusTimer,
     /// the ticket of an add-on's icon (EXT-417)
     Ticket,
+    /// a rack of servers, for a source of devices (EXT-434)
+    Server,
+    /// a picture, for a source of photos (EXT-434)
+    Picture,
     /// an add-on that names no icon the host knows: a puzzle piece (EXT-417)
     Addon,
     Keymap,
@@ -104,12 +108,40 @@ fn paint_ticket(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
     }
 }
 
+/// A rack (EXT-434): two servers, each with its light.
+fn paint_server(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
+    for y in [-0.18_f32, 0.18] {
+        let unit = Rect::from_center_size(cx + Vec2::new(0.0, y * w), Vec2::new(w * 0.72, w * 0.28));
+        p.rect_stroke(unit, CornerRadius::same(1), s, StrokeKind::Middle);
+        p.circle_filled(unit.left_center() + Vec2::new(w * 0.14, 0.0), w * 0.05, c);
+    }
+}
+
+/// A picture (EXT-434): the frame, a sun and a mountain.
+fn paint_picture(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
+    let frame = Rect::from_center_size(cx, Vec2::new(w * 0.76, w * 0.6));
+    p.rect_stroke(frame, CornerRadius::same(1), s, StrokeKind::Middle);
+    p.circle_filled(cx + Vec2::new(-w * 0.18, -w * 0.12), w * 0.06, c);
+    p.line_segment([cx + Vec2::new(-w * 0.3, w * 0.22), cx + Vec2::new(w * 0.08, -w * 0.08)], s);
+    p.line_segment([cx + Vec2::new(w * 0.08, -w * 0.08), cx + Vec2::new(w * 0.32, w * 0.16)], s);
+}
+
 /// A puzzle piece (EXT-417): a square with a knob on top and one on the right.
 fn paint_puzzle(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
     let body = Rect::from_min_max(Pos2::new(cx.x - w * 0.34, cx.y - w * 0.14), Pos2::new(cx.x + w * 0.14, cx.y + w * 0.34));
     p.rect_stroke(body, CornerRadius::same(1), s, StrokeKind::Middle);
     p.circle_stroke(Pos2::new(body.center().x, body.min.y - w * 0.09), w * 0.1, s);
     p.circle_stroke(Pos2::new(body.max.x + w * 0.09, body.center().y), w * 0.1, s);
+}
+
+/// The icons that only an add-on names (EXT-417, EXT-434); any other is the puzzle piece.
+fn paint_of_an_addon(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, icon: Icon) {
+    match icon {
+        Icon::Ticket => paint_ticket(p, cx, w, s),
+        Icon::Server => paint_server(p, cx, w, s, s.color),
+        Icon::Picture => paint_picture(p, cx, w, s, s.color),
+        _ => paint_puzzle(p, cx, w, s),
+    }
 }
 
 /// The icon that a name of a link source or of an add-on means, painted into `r` (EDIT-330).
@@ -366,8 +398,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.line_segment([Pos2::new(cx.x - w * 0.31 + w * x, y), Pos2::new(cx.x - w * 0.31 + w * (x + len), y)], s);
             }
         }
-        Icon::Ticket => paint_ticket(p, cx, w, s),
-        Icon::Addon => paint_puzzle(p, cx, w, s),
+        Icon::Ticket | Icon::Server | Icon::Picture | Icon::Addon => paint_of_an_addon(p, cx, w, s, icon),
         Icon::History => paint_history(p, cx, w, s),
         Icon::Thread => {
             // a line through three dots: the mails of a thread

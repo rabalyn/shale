@@ -101,6 +101,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Immich | Link to the pictures of your photo library, see what a link stands for, and save a picture into the vault; it only reads ([[Immich]]) | none | none |
 | Import | Mails, events and files become notes, notes become Word files ([[Import]]) | none | none |
 | Importing a mail | Import the mail under the cursor to the vault, or the open mail ([[Mail]]) | `i`; button `Alt+I` | Mail view |
 
@@ -126,6 +127,8 @@ the settings themselves in [[Settings reference]].
 | Left and right in the layout | Move the keyboard one place left or right: split panes, then the left sidebar ([[Window layout]]); the actions `global.focus_sidebar` and `global.focus_editor` have no default key, use the panes by number | none | Everywhere |
 | Links | Link to a note and web link buttons ([[Notes and links]]) | `Alt+L` `Alt+W` | Note view |
 | Link or download | Switch link and download for this pick, in the list of Paperless documents and in the file picker ([[Paperless]], [[Notes and links]]); `note.link_download` | `Alt+Shift+L` | Note view |
+| Link or download: location | Keep or remove the location of the picture that a link source downloads, for this pick ([[Immich]]); `note.link_location` | `Alt+Shift+G` | Note view |
+| Link or download: size | Next size of the picture that a link source downloads, for this pick ([[Immich]]); `note.link_size` | `Alt+Shift+S` | Note view |
 | Link preview | Preview the link under the cursor, in vim normal mode ([[Editor]]) | `Shift+K` | Vim-style editing, normal mode |
 | Lists | Bullet list, numbered list and task buttons ([[Editor]]) | `Alt+U` `Alt+O` `Alt+T` | Note view |
 | List windows | The pickers, the quick switcher and the font list: next, previous, open, close, and the sources of the search of everything | `↓` `Ctrl+J` `↑` `Ctrl+K` `Enter` `Esc` `Shift+Tab` `Tab` `Ctrl+Shift+G` | List windows (pickers, quick switcher) |
@@ -147,6 +150,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| NetBox | Link to the devices, addresses and networks of your NetBox and see what a link stands for; it only reads ([[NetBox]]) | none | none |
 | New note | A new note: name, then folder, asked in the command palette box ([[Command palette]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
 | Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+N` `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |

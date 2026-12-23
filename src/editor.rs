@@ -862,6 +862,8 @@ fn file_name_of(abs: &std::path::Path) -> String {
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
     PaperlessPick { id: u64, title: String, flip: bool },
+    /// a file of a link source was picked for download and its web link written: fetch it (EXT-441)
+    LinkDownload(Box<crate::link_file::Request>),
     OpenLink {
         target: String,
         heading: Option<String>,
@@ -1073,6 +1075,8 @@ pub struct NoteEditor {
     vim_follow: bool,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
     pub vim_cursor_rect: Option<Rect>,
+    /// The character at the cursor as it was last drawn with the keyboard in the text, in any mode (EXT-438).
+    pub caret_rect: Option<Rect>,
     /// the shapes and the blinking of the text cursor (EDIT-039…EDIT-041)
     pub cursor_style: crate::cursor_style::CursorStyle,
     /// where Esc from insert mode puts the cursor (EDIT-043)
@@ -1211,6 +1215,7 @@ impl NoteEditor {
             card_lines: crate::config::DEFAULT_CARD_LINES,
             vim_follow: false,
             vim_cursor_rect: None,
+            caret_rect: None,
             cursor_style: crate::cursor_style::CursorStyle::default(),
             esc_cursor: crate::vim::EscCursor::default(),
             cursor_seen: None,
@@ -1311,6 +1316,10 @@ impl NoteEditor {
             }
             Act::Do(What::Source(owner)) => {
                 self.open_link_list(&owner);
+                return None;
+            }
+            Act::Do(What::Insert(owner)) => {
+                self.open_link_download(&owner);
                 return None;
             }
             other => return Some(other),
@@ -2040,6 +2049,28 @@ impl NoteEditor {
         (card, hint)
     }
 
+    /// The pointer on the web link `w` of the text, drawn in the row `at.0` with the pointer at `at.1`: its stay opens the card of the address when
+    /// it has one (EXT-438), else the tooltip says what a click does. True for a document of the vault's Paperless server, which has a preview in
+    /// the tooltip and a menu (DMS-058, DMS-059).
+    fn web_hover(resp: &egui::Response, at: (Option<Rect>, f32), w: &crate::lists::WebLink, ctrl_to_follow: bool) -> bool {
+        if let Some(row) = at.0 {
+            let anchor = Rect::from_min_max(Pos2::new(at.1, row.min.y), Pos2::new(at.1, row.max.y));
+            crate::link_preview::report_hover(&resp.ctx, crate::link_preview::Hover { target: crate::link_preview::Target::Web { url: w.url.clone() }, anchor });
+        }
+        let (card, hint) = Self::web_card(&w.url, ctrl_to_follow);
+        let paperless = crate::dms::links::recognise_in(&resp.ctx, &w.url);
+        if !crate::link_preview::card_is_open(&resp.ctx, &w.url) {
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                if let Some(doc) = &paperless {
+                    crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
+                }
+                crate::link_chip::card_ui(ui, &card, &w.url);
+                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+            });
+        }
+        paperless.is_some()
+    }
+
     /// What following a link does: the one place a click and `gt` (EDIT-023) share.
     fn follow_action(link: Option<&(LinkSpan, bool)>, web: Option<&crate::lists::WebLink>, new_tab: bool) -> Option<EditorAction> {
         match (web, link) {
@@ -2251,6 +2282,11 @@ impl NoteEditor {
     /// untouched until the pick.
     pub fn open_link_list(&mut self, owner: &str) {
         self.assist.ask_at(owner);
+    }
+
+    /// [`NoteEditor::open_link_list`] with Download chosen: "insert from" a source that offers it (`insert` of its entry, EXT-445).
+    pub fn open_link_download(&mut self, owner: &str) {
+        self.assist.ask_download_at(owner);
     }
 
     /// Give the editor the settings of the window before it is drawn: the tab of a note and the
@@ -2914,17 +2950,8 @@ impl NoteEditor {
                     if follow_ok {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    let (card, hint) = Self::web_card(&w.url, ctrl_to_follow);
-                    // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
-                    let paperless = crate::dms::links::recognise_in(ui.ctx(), &w.url);
-                    resp.clone().on_hover_ui_at_pointer(|ui| {
-                        if let Some(doc) = &paperless {
-                            crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
-                        }
-                        crate::link_chip::card_ui(ui, &card, &w.url);
-                        ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
-                    });
-                    if paperless.is_some() && resp.secondary_clicked() {
+                    let paperless = Self::web_hover(resp, (view.char_rect(under), hp.x), w, ctrl_to_follow);
+                    if paperless && resp.secondary_clicked() {
                         crate::dms::links::open_menu(ui.ctx(), hp, rel, &w.url);
                     }
                 }

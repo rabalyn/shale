@@ -33,7 +33,7 @@ impl ShaleApp {
         match action {
             Action::AddonLink(Click::Open { addon, section }) => self.open_addon_page(&addon, section.as_deref()),
             Action::AddonLink(Click::More) => self.open_settings(SettingsTab::Addons),
-            other => return Some(other),
+            other => return self.link_download_action(other),
         }
         None
     }

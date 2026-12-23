@@ -30,6 +30,12 @@ impl Spool {
         Spool::with_limit(dir, MAX_SPOOL_BYTES)
     }
 
+    /// The spool below `dir` as it is, to take or remove a blob that the add-on of this folder answered with (EXT-101). Nothing is made and
+    /// nothing is cleaned away, unlike [`Spool::new`]: the helper of the add-on may be running and writing into it.
+    pub fn existing(dir: &Path) -> Spool {
+        Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit: MAX_SPOOL_BYTES }
+    }
+
     pub fn with_limit(dir: &Path, limit: u64) -> io::Result<Spool> {
         std::fs::create_dir_all(dir)?;
         let spool = Spool { dir: dir.to_path_buf(), next: AtomicU64::new(0), limit };
@@ -169,6 +175,29 @@ mod tests {
             assert!(s.take(&BlobHandle { path: path.into(), ..h.clone() }, 100).is_err(), "{path}");
         }
         assert_eq!(s.take(&h, 100).unwrap(), b"abc", "the blob itself is still there after the refused handles");
+    }
+
+    // spec: EXT-101
+    #[test]
+    fn ext_101_a_full_disk_at_any_write_step_leaves_no_partial_blob() {
+        use shale_fsio::fault::{self, Fault, Step};
+        // (a fault that never fires, to learn the steps)
+        let (s, _d) = spool("full-steps", 1 << 20);
+        let armed = fault::arm(Step::MoveRemove, usize::MAX, Fault::Error);
+        s.put(b"hello").unwrap();
+        let steps = fault::seen();
+        drop(armed);
+        assert!(steps.contains(&Step::Write) && steps.contains(&Step::Rename), "{steps:?}");
+        for (i, step) in steps.iter().enumerate() {
+            let (s, _d) = spool("full", 1 << 20);
+            let armed = fault::arm(*step, steps[..i].iter().filter(|s| *s == step).count(), Fault::NoSpace);
+            let result = s.put(b"hello");
+            drop(armed);
+            match result {
+                Ok(h) => assert_eq!(s.take(&h, 100).unwrap(), b"hello", "{step:?}"),
+                Err(_) => assert!(files_below(s.dir()).is_empty(), "{step:?}: a part of a blob is left"),
+            }
+        }
     }
 
     // spec: EXT-110

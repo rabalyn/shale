@@ -9,7 +9,6 @@ use super::registry::Extra;
 use super::rows_ui;
 use crate::addon_settings::{Field, Kind, Section};
 use crate::clickable::ComboBoxPointer;
-use crate::extension::app::page::name_of;
 use crate::extension::app::AddonsApp;
 use crate::theme;
 use eframe::egui::{self, Ui};
@@ -29,7 +28,7 @@ pub fn extras(app: &AddonsApp, addons: &Map<String, Value>) -> Vec<Extra> {
     for shipped in app.installed() {
         let Some(section) = app.settings.section(&shipped.id) else { continue };
         let section = with_prefix(section, app, addons, &shipped.id);
-        let name = name_of(&shipped.id);
+        let name = app.shown_name(&shipped.id);
         let tab = super::SettingsTab::Addon(super::addon_tabs::key_of(app, &shipped.id));
         out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab, label: format!("{name}: {}", f.label), help: f.description.clone() }));
         for f in &section.fields {
@@ -142,7 +141,7 @@ pub fn of(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>, id: &st
         theme::section(ui, "Settings");
         changed |= show(ui, id, &with_prefix(section, app, addons, id), addons);
     } else if let Some(why) = app.settings.refusal(id) {
-        let name = name_of(id);
+        let name = app.shown_name(id);
         theme::section(ui, "Settings");
         theme::problem(ui, format!("The settings of {name} are not available: {why}. What is written for it in the settings file is kept as it is."));
     }

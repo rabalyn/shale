@@ -82,6 +82,33 @@ impl NoteEditor {
         changed
     }
 
+    /// The app changed the text of the note from `old` to `new` between two frames (the link of a download became its file's, EXT-441): the
+    /// cursor, the selection and the places vim remembers move with the text. The front matter alone is followed at the next frame
+    /// (VAULT-045), and so are the dates that a save adds to `new`. An editor that did not show `old` keeps its places.
+    pub fn follow_change(&mut self, ctx: &eframe::egui::Context, old: &str, new: &str) {
+        let (seen, now) = (super::front_matter_extent(old), super::front_matter_extent(new));
+        if self.fm_seen.as_ref().is_some_and(|f| *f != seen) {
+            // the save of a change before this one, in the same frame
+            self.follow_front_matter(ctx, old);
+        }
+        if self.fm_seen.as_ref() != Some(&seen) || old[seen.0.len()..] == new[now.0.len()..] {
+            return;
+        }
+        self.fm_seen = Some(now);
+        let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count();
+        let (was, is) = (old.chars().count(), new.chars().count());
+        let tail = old.chars().rev().zip(new.chars().rev()).take(was.min(is) - same).take_while(|(a, b)| a == b).count();
+        let shift = |at: usize| super::after_relink(at, &(same..was - tail), is - tail - same);
+        if let Some(r) = self.sel().get(ctx) {
+            self.sel().set(ctx, super::moving_first(shift(r.primary.index.0), shift(r.secondary.index.0)));
+        }
+        self.last_selection = self.last_selection.map(|(a, b)| (shift(a), shift(b)));
+        if self.vim_enabled {
+            self.vim.follow(new, &shift);
+            self.vim_expected = self.vim_expected.map(|(a, b)| (shift(a), shift(b)));
+        }
+    }
+
     /// Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
     /// Alt+Up / Alt+Down move lines. True when the text changed.
     pub(super) fn smart_edit_keys(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories) -> bool {

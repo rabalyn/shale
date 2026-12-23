@@ -502,7 +502,7 @@ fn enabled_entry(item: &Item, cell: bool) -> bool {
     match &item.what {
         What::Cmd(cmd) => enabled_in(*cmd, cell),
         What::Formula => true,
-        What::Template | What::LinkPerson | What::Source(_) => !cell,
+        What::Template | What::LinkPerson | What::Source(_) | What::Insert(_) => !cell,
         What::LinkNote => true,
     }
 }

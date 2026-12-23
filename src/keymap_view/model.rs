@@ -615,6 +615,8 @@ pub fn short_of(def: &Def) -> String {
     }
     let label = def.label.strip_prefix("Note: ").or_else(|| def.label.strip_prefix("Open mail: ")).unwrap_or(def.label);
     let label = label.split(" button").next().unwrap_or(label);
+    // (a chip is small: the place an action works at is left out of it)
+    let label = label.split(" at the cursor").next().unwrap_or(label);
     label.split(" (").next().unwrap_or(label).to_string()
 }
 

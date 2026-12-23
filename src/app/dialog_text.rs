@@ -120,6 +120,7 @@ impl ShaleApp {
             | Modal::CaptureMenu(_)
             | Modal::ImportSummary(_)
             | Modal::PaperlessConsent { .. }
+            | Modal::LinkConsent { .. }
             | Modal::AddonConsent(_)
             | Modal::AddonsMove
             | Modal::ConvertCanvas { .. } => DialogText::Nothing,

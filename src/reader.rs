@@ -1028,14 +1028,20 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         let paperless = crate::dms::links::recognise_in(ui.ctx(), &l.target);
         // an address an add-on knows (a chip, FRG-206): its card says what it is; a click opens it there, Ctrl+click (Cmd on a Mac) or a middle click the browser
         let card = if l.embed { Vec::new() } else { crate::link_chip::card(&l.target) };
-        resp.clone().on_hover_ui_at_pointer(|ui| {
-            if let Some(doc) = &paperless {
-                crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
-            }
-            crate::link_chip::card_ui(ui, &card, &l.target);
-            let hint = if card.is_empty() { "Opens in your browser".to_string() } else { crate::i18n::tr("link-chip-hint") };
-            ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
-        });
+        // the pointer's stay on a web link opens its card, when it has one (EXT-438)
+        if !l.embed {
+            crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Web { url: l.target.clone() }, anchor: row });
+        }
+        if !crate::link_preview::card_is_open(ui.ctx(), &l.target) {
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                if let Some(doc) = &paperless {
+                    crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
+                }
+                crate::link_chip::card_ui(ui, &card, &l.target);
+                let hint = if card.is_empty() { "Opens in your browser".to_string() } else { crate::i18n::tr("link-chip-hint") };
+                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+            });
+        }
         if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
             crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target);
         }

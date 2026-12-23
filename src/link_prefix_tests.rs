@@ -17,7 +17,7 @@ struct Counting {
 impl Source for Counting {
     fn list(&self, typed: &str) -> Listing {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        let rows = typed.split_whitespace().map(|w| Row { label: w.to_string(), detail: String::new(), link: markdown_link(w, "https://example.test/x") }).collect();
+        let rows = typed.split_whitespace().map(|w| Row { label: w.to_string(), detail: String::new(), link: markdown_link(w, "https://example.test/x"), download: None }).collect();
         Listing { header: "Test".into(), rows, hint: None }
     }
 
@@ -82,27 +82,27 @@ fn frg_207_the_rows_are_made_when_the_text_the_registry_or_the_source_changes_an
     register("lp-open", SHOWN, "tqd", None, src.clone());
     let mut open = Open::default();
     let found = |q: &str| context(q).expect("a source");
-    assert!(open.update(&found("tqd one two")));
+    assert!(open.update(&found("tqd one two"), Vec::new));
     assert_eq!(open.listing.rows.len(), 2);
     for _ in 0..50 {
-        assert!(!open.update(&found("tqd one two")), "a frame with the same text and data asks nobody");
+        assert!(!open.update(&found("tqd one two"), Vec::new), "a frame with the same text and data asks nobody");
     }
     assert_eq!(src.asked.load(Ordering::Relaxed), 1);
     open.sel = 1;
-    assert!(open.update(&found("tqd one")), "another text");
+    assert!(open.update(&found("tqd one"), Vec::new), "another text");
     assert_eq!((open.sel, open.listing.rows.len()), (0, 1), "the choice starts again");
     src.revision.store(5, Ordering::Relaxed);
-    assert!(open.update(&found("tqd one")), "what the source reads changed");
+    assert!(open.update(&found("tqd one"), Vec::new), "what the source reads changed");
     register("lp-other", SHOWN, "tqe", None, source());
-    assert!(!open.update(&found("tqd one")), "another add-on registering changes nothing here");
+    assert!(!open.update(&found("tqd one"), Vec::new), "another add-on registering changes nothing here");
     register("lp-open", SHOWN, "tqd", None, src.clone());
-    assert!(open.update(&found("tqd one")), "the source was registered again");
+    assert!(open.update(&found("tqd one"), Vec::new), "the source was registered again");
     assert_eq!(src.asked.load(Ordering::Relaxed), 4);
     open.close();
     assert!(!open.open && open.listing.rows.is_empty());
-    assert!(open.update(&found("tqd one")), "a closed list is made again when it opens");
+    assert!(open.update(&found("tqd one"), Vec::new), "a closed list is made again when it opens");
     let many = "w ".repeat(40);
-    assert!(open.update(&found(&format!("tqd {many}"))));
+    assert!(open.update(&found(&format!("tqd {many}")), Vec::new));
     assert_eq!(open.listing.rows.len(), MAX_ROWS, "a list is never longer than the rows it may show");
     unregister("lp-open");
     unregister("lp-other");
@@ -151,7 +151,7 @@ const PHASES: [&[&str]; 3] = [&["one", "two", "three"], &["zero", "one", "two", 
 impl Source for Shifting {
     fn list(&self, _typed: &str) -> Listing {
         let words = PHASES[self.revision.load(Ordering::Relaxed) as usize];
-        let rows = words.iter().map(|w| Row { label: (*w).to_string(), detail: String::new(), link: markdown_link(w, &format!("https://git.example.test/ada/shale/issues/{w}")) }).collect();
+        let rows = words.iter().map(|w| Row { label: (*w).to_string(), detail: String::new(), link: markdown_link(w, &format!("https://git.example.test/ada/shale/issues/{w}")), download: None }).collect();
         Listing { header: "Test".into(), rows, hint: None }
     }
 
@@ -167,23 +167,23 @@ fn frg_204_when_the_rows_are_made_again_for_the_same_text_the_row_the_person_is_
     register("lp-shift", SHOWN, "tqs", None, src.clone());
     let mut open = Open::default();
     let found = || context("tqs words").expect("a source");
-    assert!(open.update(&found()));
+    assert!(open.update(&found(), Vec::new));
     open.sel = 2;
     let on = open.picked_link().expect("a row");
     assert!(on.contains("three"));
     // a batch of the sync put a row before it: the choice is still on the same link, now at the fourth place
     src.revision.store(1, Ordering::Relaxed);
-    assert!(open.update(&found()));
+    assert!(open.update(&found(), Vec::new));
     assert_eq!((open.sel, open.picked_link()), (3, Some(on)), "the same row, found by its link");
     // the row is gone: the first one
     src.revision.store(2, Ordering::Relaxed);
-    assert!(open.update(&found()));
+    assert!(open.update(&found(), Vec::new));
     assert_eq!(open.sel, 0);
     assert!(open.picked_link().is_some_and(|l| l.contains("[x]")));
     // another text starts again at the first, whatever the person was on
     src.revision.store(1, Ordering::Relaxed);
     open.sel = 2;
-    assert!(open.update(&context("tqs other").unwrap()));
+    assert!(open.update(&context("tqs other").unwrap(), Vec::new));
     assert_eq!(open.sel, 0);
     open.close();
     assert_eq!(open.picked_link(), None, "a closed list has no row");
@@ -198,7 +198,7 @@ fn ext_434_the_registry_lists_every_source_with_name_icon_and_the_prefix_in_forc
     register("lp-chosen", SHOWN, "tqm", Some("tqn"), source());
     let listed: Vec<Entry> = entries().into_iter().filter(|e| ["lp-own", "lp-taker", "lp-chosen"].contains(&e.owner.as_str())).collect();
     let entry = |owner: &str| listed.iter().find(|e| e.owner == owner).cloned().expect("listed");
-    assert_eq!(entry("lp-own"), Entry { owner: "lp-own".into(), name: "Own".into(), icon: "own".into(), prefix: Some("tqo".into()) });
+    assert_eq!(entry("lp-own"), Entry { owner: "lp-own".into(), name: "Own".into(), icon: "own".into(), prefix: Some("tqo".into()), insert: None });
     assert_eq!(entry("lp-taker").prefix, None, "the prefix is taken: listed without one");
     assert_eq!(entry("lp-chosen").prefix.as_deref(), Some("tqn"), "the chosen prefix is the one in force");
     assert!(clashes().iter().any(|(o, _)| o == "lp-taker"), "and the clash is reported");
@@ -227,4 +227,33 @@ fn ext_444_the_selected_text_takes_the_place_of_the_label_and_cannot_end_it() {
     assert_eq!(with_label("[shale#1](https://example.test/1)", "the fix"), "[the fix](https://example.test/1)");
     assert_eq!(with_label("[a](https://example.test/1)", "x](https://evil.example.test/)"), format!("[{}](https://example.test/1)", label_text("x](https://evil.example.test/)")));
     assert_eq!(with_label("plain", "label"), "plain", "what is no link stays as it is");
+}
+
+// spec: EXT-448
+#[test]
+fn ext_448_a_list_that_goes_over_to_another_source_tells_the_old_one_that_it_closed() {
+    #[derive(Default)]
+    struct Told(AtomicUsize);
+    impl Source for Told {
+        fn list(&self, _typed: &str) -> Listing {
+            Listing::default()
+        }
+        fn revision(&self) -> u64 {
+            0
+        }
+        fn closed(&self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let (one, two) = (Arc::<Told>::default(), Arc::<Told>::default());
+    register("lp-from", SHOWN, "tqw", None, one.clone());
+    register("lp-to", SHOWN, "tqx", None, two.clone());
+    let mut open = Open::default();
+    open.update(&context("tqw a").expect("a source"), Vec::new);
+    open.update(&context("tqw b").expect("a source"), Vec::new);
+    assert_eq!(one.0.load(Ordering::Relaxed), 0, "the same source goes on");
+    open.update(&context("tqx a").expect("a source"), Vec::new);
+    assert_eq!((one.0.load(Ordering::Relaxed), two.0.load(Ordering::Relaxed)), (1, 0));
+    open.close();
+    assert_eq!(two.0.load(Ordering::Relaxed), 1);
 }

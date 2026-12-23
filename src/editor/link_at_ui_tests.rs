@@ -21,7 +21,7 @@ struct Echo {
 impl Source for Echo {
     fn list(&self, typed: &str) -> Listing {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        let row = Row { label: "the row".into(), detail: String::new(), link: link_prefix::markdown_link("shale#12", URL) };
+        let row = Row { label: "the row".into(), detail: String::new(), link: link_prefix::markdown_link("shale#12", URL), download: None };
         Listing { header: format!("Asked for <{typed}>"), rows: vec![row], hint: None }
     }
 

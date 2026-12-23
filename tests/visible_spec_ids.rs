@@ -215,7 +215,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
         if p.is_dir() {
-            if !["tests", "env_tests", "testdata", "target", "golden", "vendor"].contains(&name.as_str()) {
+            if !name.ends_with("_tests") && !["tests", "testdata", "target", "golden", "vendor"].contains(&name.as_str()) {
                 walk(&p, out);
             }
         } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && !["tests.rs", "testkit.rs"].contains(&name.as_str()) {

@@ -86,7 +86,7 @@ fn row_of(e: &Entry, style: LabelStyle) -> Option<Row> {
         index::Thing::Issue | index::Thing::Pull => format!("{} · {}", super::list::state_text(e.state), e.repo),
         index::Thing::Commit | index::Thing::Repo => e.repo.clone(),
     };
-    Some(Row { label, detail, link })
+    Some(Row { label, detail, link, download: None })
 }
 
 /// The rows for `typed` (at most [`MAX_ROWS`]): only entries with an address are offered. With nothing typed it is the followed repositories, what was viewed lately,

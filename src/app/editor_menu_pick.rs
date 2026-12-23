@@ -81,6 +81,10 @@ impl ShaleApp {
                 tab.editor.menu_place(ctx, &text, sel);
                 return tab.editor.open_link_list(owner);
             }
+            What::LinkDownload(owner) => {
+                tab.editor.menu_place(ctx, &text, sel);
+                return tab.editor.open_link_download(owner);
+            }
             _ => return tab.editor.menu_pick(pick),
         };
         tab.editor.menu_place(ctx, &text, sel);
