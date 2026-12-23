@@ -1,0 +1,189 @@
+//! VAULT-075 (#1429): the journal of a rename or move and the repair at the next start. An interrupted move is made here by writing
+//! the journal as the move does and then moving (part of) the files without rewriting a link.
+
+use super::*;
+use crate::git::TreeLock;
+use shale_fsio::fault::{self, Fault, Step};
+use std::sync::{Arc, Mutex};
+use test_dir::TestDir;
+
+const LINKS: &str = "[[Old]] and [x](sub/Old.md)\n";
+
+struct Setup {
+    vault: TestDir,
+    base: TestDir,
+}
+
+impl Setup {
+    fn new(tag: &str, files: &[(&str, &str)]) -> Setup {
+        let s = Setup { vault: TestDir::new(&format!("journal-{tag}")), base: TestDir::new(&format!("journal-base-{tag}")) };
+        for (rel, text) in files {
+            let p = s.abs(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        s
+    }
+
+    fn abs(&self, rel: &str) -> PathBuf {
+        self.vault.join(rel)
+    }
+
+    fn open(&self) -> Vault {
+        Vault::open(&self.vault).unwrap()
+    }
+
+    fn text(&self, rel: &str) -> String {
+        fs::read_to_string(self.abs(rel)).unwrap()
+    }
+
+    fn journals(&self) -> Vec<PathBuf> {
+        journals(&self.base, &self.vault)
+    }
+
+    /// The journal of the move `from` to `to`, written as the move writes it; nothing is moved.
+    fn planned(&self, from: &str, to: &str) -> PathBuf {
+        let record = self.open().move_record(Path::new(from), Path::new(to), true);
+        write_record(&self.base, &self.vault, &record).unwrap()
+    }
+
+    fn moved(&self, from: &str, to: &str) {
+        fs::create_dir_all(self.abs(to).parent().unwrap()).unwrap();
+        fs::rename(self.abs(from), self.abs(to)).unwrap();
+    }
+
+    fn recover(&self) -> Recovery {
+        let tree = TreeLock::for_vault(&self.vault).hold();
+        self.open().recover_moves(&tree, &self.base)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> io::Result<LinkUpdate> {
+        let tree = TreeLock::for_vault(&self.vault).hold();
+        self.open().rename_journaled(&tree, &self.base, Path::new(from), Path::new(to), true)
+    }
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_the_journal_is_there_before_the_file_moves_and_gone_after() {
+    let s = Setup::new("before", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    let seen = Arc::new(Mutex::new(None));
+    let (into, old, base, root) = (seen.clone(), s.abs("sub/Old.md"), s.base.to_path_buf(), s.vault.to_path_buf());
+    // the first rename is the journal's own (it is written beside and put in place), the second is the move
+    let armed = fault::arm(Step::Rename, 1, Fault::Run(Box::new(move || *into.lock().unwrap() = Some((journals(&base, &root).len(), old.exists())))));
+    s.rename("sub/Old.md", "sub/New.md").unwrap();
+    drop(armed);
+    assert_eq!(*seen.lock().unwrap(), Some((1, true)), "one journal, and the file not moved yet");
+    assert!(s.journals().is_empty());
+    assert_eq!(s.text("a.md"), "[[New]] and [x](sub/New.md)\n");
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_journal_that_cannot_be_written_moves_nothing() {
+    let s = Setup::new("unwritable", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    let blocked = s.base.join("a-file");
+    fs::write(&blocked, "in the way").unwrap();
+    let tree = TreeLock::for_vault(&s.vault).hold();
+    let done = s.open().rename_journaled(&tree, &blocked, Path::new("sub/Old.md"), Path::new("sub/New.md"), true);
+    assert!(done.is_err());
+    assert!(s.abs("sub/Old.md").exists() && !s.abs("sub/New.md").exists());
+    assert_eq!(s.text("a.md"), LINKS);
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_the_next_start_finishes_the_links_of_an_interrupted_rename() {
+    let s = Setup::new("finish", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    s.planned("sub/Old.md", "sub/New.md");
+    s.moved("sub/Old.md", "sub/New.md");
+    let done = s.recover();
+    assert_eq!(s.text("a.md"), "[[New]] and [x](sub/New.md)\n");
+    assert_eq!(done.rewritten, [PathBuf::from("a.md")]);
+    assert_eq!(done.notices, [Notice::Finished(vec!["a.md".into()])]);
+    assert!(s.journals().is_empty());
+    assert!(s.recover().notices.is_empty());
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_move_that_never_happened_changes_nothing() {
+    let s = Setup::new("never", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    s.planned("sub/Old.md", "sub/New.md");
+    let done = s.recover();
+    assert!(done.rewritten.is_empty() && done.notices.is_empty());
+    assert_eq!(s.text("a.md"), LINKS);
+    assert!(s.journals().is_empty());
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_two_copies_are_both_kept_and_named() {
+    let s = Setup::new("two", &[("a.md", LINKS), ("sub/Old.md", "old\n")]);
+    s.planned("sub/Old.md", "sub/New.md");
+    fs::copy(s.abs("sub/Old.md"), s.abs("sub/New.md")).unwrap();
+    let done = s.recover();
+    assert_eq!(done.notices, [Notice::Two("sub/Old.md".into(), "sub/New.md".into())]);
+    assert_eq!((s.text("sub/Old.md"), s.text("sub/New.md")), ("old\n".into(), "old\n".into()));
+    assert_eq!(s.text("a.md"), LINKS);
+    assert_eq!(s.journals().len(), 1);
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_folder_moved_in_part_is_named_and_the_moved_files_keep_their_links() {
+    let s = Setup::new("split", &[("a.md", "[one](f/one.md) [two](f/two.md)\n"), ("f/one.md", "1\n"), ("f/two.md", "2\n")]);
+    s.planned("f", "g");
+    s.moved("f/one.md", "g/one.md");
+    let done = s.recover();
+    assert!(done.notices.contains(&Notice::Split("f".into(), "g".into())), "{:?}", done.notices);
+    assert_eq!(s.text("a.md"), "[one](g/one.md) [two](f/two.md)\n");
+    assert_eq!((s.text("g/one.md"), s.text("f/two.md")), ("1\n".into(), "2\n".into()));
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_a_damaged_newer_or_foreign_journal_is_told_and_nothing_is_touched() {
+    let s = Setup::new("bad", &[("a.md", LINKS), ("sub/New.md", "old\n")]);
+    let folder = folder_of(&s.base, &s.vault);
+    fs::create_dir_all(&folder).unwrap();
+    let record = |vault: String, to: &str| {
+        let link = Link { was: "a.md".into(), now: to.into(), written: "Old".into(), want: "sub/New.md".into(), before: 0 };
+        let r = Record { version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link] };
+        serde_json::to_string(&r).unwrap()
+    };
+    let own = s.vault.to_string_lossy().into_owned();
+    let bad = ["{\"version\":1,".to_string(), "{\"version\":2,\"something\":\"new\"}".to_string(), record("another".into(), "a.md"), record(own.clone(), "../outside.md"), record(own.clone(), ".git/config"), record(own, "")];
+    for (i, text) in bad.iter().enumerate() {
+        fs::write(folder.join(format!("{}.json", i + 1)), text).unwrap();
+    }
+    let done = s.recover();
+    let file = |n: u32| folder.join(format!("{n}.json"));
+    let expected = [Notice::Damaged(file(1)), Notice::Newer(file(2)), Notice::OtherVault(file(3)), Notice::Damaged(file(4)), Notice::Damaged(file(5)), Notice::Damaged(file(6))];
+    assert_eq!(done.notices, expected);
+    assert!(done.rewritten.is_empty());
+    assert_eq!(s.text("a.md"), LINKS);
+    for (i, text) in bad.iter().enumerate() {
+        assert_eq!(&fs::read_to_string(file(i as u32 + 1)).unwrap(), text);
+    }
+    // and a new move never writes over one of them
+    s.rename("sub/New.md", "sub/Newer.md").unwrap();
+    assert_eq!(&fs::read_to_string(file(1)).unwrap(), &bad[0]);
+    assert_eq!(s.journals().len(), bad.len());
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_in_a_note_that_changed_since_a_link_that_leads_to_a_moved_file_is_left_alone() {
+    let text = "![[f.png]]\n";
+    for (before, want) in [(0, "![[f.png]]\n"), (hash(text), "![[x/f.png]]\n")] {
+        let s = Setup::new("changed", &[("n.md", text), ("f.png", "root"), ("x/f.png", "x"), ("new.md", "")]);
+        let link = |written: &str, want: &str| Link { was: "n.md".into(), now: "n.md".into(), written: written.into(), want: want.into(), before };
+        let links = vec![link("f.png", "x/f.png"), link("other", "f.png")];
+        let vault = s.vault.to_string_lossy().into_owned();
+        let record = Record { version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links };
+        write_record(&s.base, &s.vault, &record).unwrap();
+        s.recover();
+        assert_eq!(s.text("n.md"), want, "{before}");
+    }
+}

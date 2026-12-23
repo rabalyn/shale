@@ -1,0 +1,348 @@
+//! The journal of a rename or move and its repair at the next start (VAULT-075, #1429).
+//!
+//! Before anything moves, one small file says what is about to happen: the move, every file that goes with it and every link that
+//! has to change (which note, how the link is written, which file it must point to). No note text is in it. It lies in this
+//! device's data folder ([`default_base`]), in a folder per vault, never in the vault: another device would find it there. It is
+//! written and synced before the rename; when it cannot be written, nothing moves. A move that ended removes it.
+//!
+//! One that is found at the next start belongs to a move that was interrupted. What happened is read from the disk, file by file,
+//! and the links that the move itself had planned are finished with the checked writes of the rename (VAULT-016). The repair moves,
+//! copies and deletes no file of the vault. A journal that cannot be read, is damaged, is of a newer version or of another vault is
+//! told and left as it is, and a new move never writes over a journal.
+
+use super::{moved_path, rel_to_string, reserved_part, LinkUpdate, Vault};
+use crate::git::TreeGuard;
+use crate::i18n::tr_args;
+use crate::vault_path::VaultPath;
+use crate::{fsutil, markdown};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The version of the journal that this Shale writes, and the newest it reads.
+const VERSION: u64 = 1;
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Record {
+    version: u64,
+    /// the folder of the vault, and its ID when it has one (SYNC-031)
+    vault: String,
+    id: Option<String>,
+    from: String,
+    to: String,
+    /// every file that moves: (where it was, where it goes)
+    files: Vec<(String, String)>,
+    links: Vec<Link>,
+}
+
+/// A link that has to point to `want` after the move, in the note that was at `was` and goes to `now`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+struct Link {
+    was: String,
+    now: String,
+    /// the target as the note writes it
+    written: String,
+    want: String,
+    /// a hash of the note's text before the move, to know whether it was rewritten since
+    before: u64,
+}
+
+/// What the repair has to say.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Notice {
+    /// the links of these notes were finished
+    Finished(Vec<PathBuf>),
+    /// both files are there; both are kept
+    Two(PathBuf, PathBuf),
+    /// a folder whose files are partly in the old and partly in the new folder
+    Split(PathBuf, PathBuf),
+    /// a note whose links could not be written, with the reason
+    Failed(PathBuf, String),
+    /// the journal is left as it is: (the journal file, what is wrong with it)
+    Unreadable(PathBuf, String),
+    Damaged(PathBuf),
+    Newer(PathBuf),
+    OtherVault(PathBuf),
+}
+
+impl Notice {
+    /// The words for the person.
+    pub(crate) fn message(&self) -> String {
+        let shown = |p: &Path| p.display().to_string();
+        match self {
+            Notice::Finished(notes) => {
+                let names = notes.iter().map(|n| rel_to_string(n)).collect::<Vec<_>>().join(", ");
+                tr_args("move-journal-finished", &[("notes", names.as_str())])
+            }
+            Notice::Two(a, b) => tr_args("move-journal-two", &[("old", rel_to_string(a).as_str()), ("new", rel_to_string(b).as_str())]),
+            Notice::Split(a, b) => tr_args("move-journal-split", &[("old", rel_to_string(a).as_str()), ("new", rel_to_string(b).as_str())]),
+            Notice::Failed(note, why) => tr_args("move-journal-failed", &[("note", rel_to_string(note).as_str()), ("why", why.as_str())]),
+            Notice::Unreadable(file, why) => tr_args("move-journal-unreadable", &[("file", shown(file).as_str()), ("why", why.as_str())]),
+            Notice::Damaged(file) => tr_args("move-journal-damaged", &[("file", shown(file).as_str())]),
+            Notice::Newer(file) => tr_args("move-journal-newer", &[("file", shown(file).as_str())]),
+            Notice::OtherVault(file) => tr_args("move-journal-other-vault", &[("file", shown(file).as_str())]),
+        }
+    }
+}
+
+/// What the repair did.
+#[derive(Debug, Default)]
+pub(crate) struct Recovery {
+    pub rewritten: Vec<PathBuf>,
+    pub notices: Vec<Notice>,
+}
+
+/// `<data folder>/shale/moves`: where the journals are.
+pub(crate) fn default_base() -> PathBuf {
+    crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("moves")
+}
+
+/// FNV-1a: the same from one build to the next.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The folder of the journals of the vault at `root`: named after its path .
+fn folder_of(base: &Path, root: &Path) -> PathBuf {
+    base.join(format!("{:016x}", hash(&root.to_string_lossy())))
+}
+
+/// The journals of the vault at `root`, the oldest number first.
+pub(crate) fn journals(base: &Path, root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder_of(base, root)) else { return Vec::new() };
+    let number = |p: &Path| p.extension().is_some_and(|e| e == "json").then(|| p.file_stem()?.to_str()?.parse::<u32>().ok()).flatten();
+    let mut found: Vec<(u32, PathBuf)> = entries.filter_map(|e| e.ok()).filter_map(|e| Some((number(&e.path())?, e.path()))).collect();
+    found.sort();
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Write `record` as a new journal, synced; never over one that is there.
+fn write_record(base: &Path, root: &Path, record: &Record) -> io::Result<PathBuf> {
+    let folder = folder_of(base, root);
+    fsutil::ensure_private_dir(&folder)?;
+    let bytes = serde_json::to_vec(record)?;
+    for n in 1..1000u32 {
+        let path = folder.join(format!("{n}.json"));
+        match fsutil::create_new_private(&path, &bytes) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("too many journals of interrupted moves"))
+}
+
+/// Where a file that was to move is now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    Old,
+    New,
+    Both,
+    Neither,
+}
+
+impl Vault {
+    /// [`Vault::rename`] with a journal of it below `base` (VAULT-075): written first, removed when the move ended with every link
+    /// written, or when nothing moved. When it cannot be written, nothing is moved.
+    pub(crate) fn rename_journaled(&mut self, tree: &TreeGuard, base: &Path, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        tree.covers(&self.root)?;
+        self.abs_checked(from)?;
+        self.abs_checked(to)?;
+        let (old, new) = (self.abs(from), self.abs(to));
+        // nothing to write down: only the letter case changes (links are read without it), or the rename refuses anyway
+        if fsutil::is_case_only_rename(&old, &new) || new.exists() || !old.exists() {
+            return self.rename(tree, from, to, update_links);
+        }
+        let record = self.move_record(from, to, update_links);
+        let journal = write_record(base, &self.root, &record).map_err(|e| io::Error::new(e.kind(), tr_args("move-journal-unwritable", &[("why", e.to_string().as_str())])))?;
+        let done = self.rename(tree, from, to, update_links);
+        // a failed rename can still have happened (a broken connection): the journal goes only when the disk shows that it did not
+        let untouched = old.symlink_metadata().is_ok() && new.symlink_metadata().is_err();
+        let finished = done.is_ok() && self.failed_rewrites.is_empty();
+        if finished || (done.is_err() && untouched) {
+            let _ = fs::remove_file(&journal);
+        }
+        done
+    }
+
+    /// What the rename of `from` to `to` is going to do, from the index as it is.
+    fn move_record(&self, from: &Path, to: &Path, update_links: bool) -> Record {
+        let is_dir = self.abs(from).is_dir();
+        let moved = |p: &Path| moved_path(p, from, to, is_dir);
+        let files = if is_dir { self.files.iter().filter_map(|f| moved(&f.rel).map(|new| (rel_to_string(&f.rel), rel_to_string(&new)))).collect() } else { vec![(rel_to_string(from), rel_to_string(to))] };
+        let mut links: Vec<Link> = Vec::new();
+        let mut seen: HashSet<Link> = HashSet::new();
+        for (src, n) in self.linkers().filter(|_| update_links) {
+            let now = moved(src);
+            let before = hash(&n.text);
+            for (l, r) in n.links.iter().zip(&n.resolved) {
+                let Some(r) = r else { continue };
+                let target = moved(r);
+                // neither end moves: the link stays right
+                if target.is_none() && now.is_none() {
+                    continue;
+                }
+                let link = Link { was: rel_to_string(src), now: rel_to_string(now.as_deref().unwrap_or(src)), written: markdown::written_target(&n.text, l), want: rel_to_string(target.as_deref().unwrap_or(r)), before };
+                if seen.insert(link.clone()) {
+                    links.push(link);
+                }
+            }
+        }
+        Record { version: VERSION, vault: self.root.to_string_lossy().into_owned(), id: crate::git::history::vault_id(&self.root), from: rel_to_string(from), to: rel_to_string(to), files, links }
+    }
+
+    /// Finish what the interrupted moves of this vault had planned (VAULT-075). The index must be fresh from the disk.
+    pub(crate) fn recover_moves(&mut self, tree: &TreeGuard, base: &Path) -> Recovery {
+        let mut out = Recovery::default();
+        if tree.covers(&self.root).is_err() {
+            return out;
+        }
+        for journal in journals(base, &self.root) {
+            match self.read_record(&journal) {
+                Ok(record) => self.finish_record(tree, &journal, &record, &mut out),
+                Err(notice) => out.notices.push(notice),
+            }
+        }
+        if !out.rewritten.is_empty() {
+            out.notices.insert(0, Notice::Finished(out.rewritten.clone()));
+        }
+        out
+    }
+
+    /// The journal at `journal`, checked: its version, its vault and every path in it.
+    fn read_record(&self, journal: &Path) -> Result<Record, Notice> {
+        let file = || journal.to_path_buf();
+        let text = fsutil::read_to_string(journal).map_err(|e| Notice::Unreadable(file(), e.to_string()))?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| Notice::Damaged(file()))?;
+        match value.get("version").and_then(serde_json::Value::as_u64) {
+            Some(v) if v > VERSION => return Err(Notice::Newer(file())),
+            Some(VERSION) => {}
+            _ => return Err(Notice::Damaged(file())),
+        }
+        let record: Record = serde_json::from_value(value).map_err(|_| Notice::Damaged(file()))?;
+        let other_id = record.id.is_some() && record.id != crate::git::history::vault_id(&self.root);
+        if record.vault != self.root.to_string_lossy() || other_id {
+            return Err(Notice::OtherVault(file()));
+        }
+        let pairs = record.files.iter().flat_map(|(a, b)| [a, b]);
+        let links = record.links.iter().flat_map(|l| [&l.was, &l.now, &l.want]);
+        if [&record.from, &record.to].into_iter().chain(pairs).chain(links).any(|p| !self.stays_inside(p)) {
+            return Err(Notice::Damaged(file()));
+        }
+        Ok(record)
+    }
+
+    /// Whether the path `p` of a journal names a file of the vault: relative, no `..`, not the vault itself, not of git or Shale, and
+    /// through no link (SEC-047).
+    fn stays_inside(&self, p: &str) -> bool {
+        let p = Path::new(p);
+        VaultPath::new(p).is_ok_and(|v| v.as_path() == p) && reserved_part(p).is_none() && self.abs_checked(p).is_ok()
+    }
+
+    fn at(&self, was: &str, now: &str) -> At {
+        let there = |p: &str| self.abs(Path::new(p)).symlink_metadata().is_ok();
+        match (there(was), there(now)) {
+            (true, false) => At::Old,
+            (false, true) => At::New,
+            (true, true) => At::Both,
+            (false, false) => At::Neither,
+        }
+    }
+
+    /// Finish the links of one interrupted move and remove its journal, unless a choice of the person or a failed write is left.
+    fn finish_record(&mut self, tree: &TreeGuard, journal: &Path, record: &Record, out: &mut Recovery) {
+        // where every file that was to move is, by the place it goes to
+        let at: HashMap<&str, At> = record.files.iter().map(|(was, now)| (now.as_str(), self.at(was, now))).collect();
+        let has = |a: At| at.values().any(|x| *x == a);
+        let mut keep = has(At::Both);
+        for (was, now) in &record.files {
+            if at[now.as_str()] == At::Both {
+                out.notices.push(Notice::Two(was.into(), now.into()));
+            }
+        }
+        if has(At::Old) && has(At::New) {
+            out.notices.push(Notice::Split(record.from.clone().into(), record.to.clone().into()));
+        }
+        // no file is where it was or where it was to go (a folder that is not there now): nothing can be told, the journal stays
+        keep |= !at.is_empty() && at.values().all(|x| *x == At::Neither);
+        // nothing moved: no link is touched
+        let links = if has(At::New) { &record.links[..] } else { &[] };
+        let mut by_note: BTreeMap<&str, Vec<&Link>> = BTreeMap::new();
+        for link in links {
+            // the note where it is now; one of which two are there is left as it is
+            let note = match at.get(link.now.as_str()) {
+                _ if link.was == link.now => &link.now,
+                Some(At::New) => &link.now,
+                Some(At::Old) => &link.was,
+                _ => continue,
+            };
+            let target_there = match at.get(link.want.as_str()) {
+                Some(state) => *state == At::New,
+                None => self.abs(Path::new(&link.want)).is_file(),
+            };
+            if target_there {
+                by_note.entry(note).or_default().push(link);
+            }
+        }
+        for (note, wanted) in by_note {
+            let note = PathBuf::from(note);
+            match self.finish_links(tree, &note, &wanted) {
+                Ok(true) => out.rewritten.push(note),
+                Ok(false) => {}
+                Err(e) => {
+                    keep = true;
+                    out.notices.push(Notice::Failed(note, e.to_string()));
+                }
+            }
+        }
+        if !keep {
+            let _ = fs::remove_file(journal);
+        }
+    }
+
+    /// Make the links of `note` that the journal names point where they should, where they do not already. Whether the note changed.
+    fn finish_links(&mut self, tree: &TreeGuard, note: &Path, wanted: &[&Link]) -> io::Result<bool> {
+        let Some(n) = self.notes.get(note).map(|n| &**n).or_else(|| self.drawings.get(note)) else { return Ok(false) };
+        let text = n.text.clone();
+        // a note that changed since (the move rewrote part of it, or the person wrote in it): a link that already leads to a file
+        // of the journal is left alone, even when another link was written the same way before
+        let untouched = wanted.iter().all(|w| w.before == hash(&text));
+        let done = |r: &Path| !untouched && wanted.iter().any(|w| Path::new(&w.want) == r);
+        let mut edits = Vec::new();
+        for (l, r) in n.links.iter().zip(&n.resolved) {
+            let written = markdown::written_target(&text, l);
+            let Some(link) = wanted.iter().find(|w| w.written == written) else { continue };
+            let want = PathBuf::from(&link.want);
+            if r.as_ref() != Some(&want) && !r.as_deref().is_some_and(done) {
+                let new = self.link_text_for(&written, &want, note);
+                edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &new), want));
+            }
+        }
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        self.write_link_edits(tree, note, &text, edits)
+    }
+}
+
+/// The journal of the move `from` to `to` as the move writes it, with nothing moved: a move that is about to be interrupted (tests).
+#[cfg(test)]
+pub(crate) fn plan_for_test(vault: &Vault, base: &Path, from: &str, to: &str) {
+    let record = vault.move_record(Path::new(from), Path::new(to), true);
+    write_record(base, &vault.root, &record).expect("the journal");
+}
+
+/// A file where the folder of the journals of `vault` should be, so that none can be written; the file, to remove again (tests).
+#[cfg(test)]
+pub(crate) fn block_for_test(vault: &Vault, base: &Path) -> PathBuf {
+    let place = folder_of(base, &vault.root);
+    fs::create_dir_all(base).expect("the folder of the journals");
+    fs::write(&place, "in the way").expect("the file in the way");
+    place
+}
+
+#[cfg(test)]
+#[path = "move_journal_tests.rs"]
+mod tests;

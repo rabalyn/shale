@@ -850,6 +850,13 @@ pub struct Vault {
     pub(crate) parses: std::sync::atomic::AtomicUsize,
 }
 
+/// The copy of the index for a job (VAULT-072): measured first, so only the measurement builds it.
+#[cfg(all(test, feature = "bench"))]
+mod detached;
+
+/// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
+pub(crate) mod move_journal;
+
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
 
@@ -3360,10 +3367,20 @@ impl Vault {
     /// pointing at what they pointed to (VAULT-015, VAULT-016), in notes and drawings. Returns the
     /// new path and what happened to links elsewhere.
     pub fn move_into(&mut self, tree: &TreeGuard, from: &Path, into: &Path) -> io::Result<(PathBuf, LinkUpdate)> {
+        let to = self.move_target(from, into)?;
+        if to == from {
+            return Ok((to, LinkUpdate::default()));
+        }
+        let done = self.relocate(tree, from, &to, true)?;
+        Ok((to, done))
+    }
+
+    /// Where [`Vault::move_into`] would put `from` (`from` itself when it is in `into` already); an error when it can't go there.
+    pub(crate) fn move_target(&self, from: &Path, into: &Path) -> io::Result<PathBuf> {
         let name = from.file_name().ok_or_else(|| io::Error::other("nothing to move"))?;
         let to = into.join(name);
         if to == from {
-            return Ok((to, LinkUpdate::default()));
+            return Ok(to);
         }
         if into.starts_with(from) {
             return Err(io::Error::other("a folder can't go into itself"));
@@ -3371,8 +3388,7 @@ impl Vault {
         if self.abs(&to).exists() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” already has a “{}”", if into.as_os_str().is_empty() { "the vault".into() } else { rel_to_string(into) }, name.to_string_lossy())));
         }
-        let done = self.relocate(tree, from, &to, true)?;
-        Ok((to, done))
+        Ok(to)
     }
 
     /// Rename a file or folder (`to` is its new vault path). When `update_links`, links in notes
@@ -3611,7 +3627,6 @@ impl Vault {
             None => self.notes.keys().chain(self.drawings.keys()).cloned().collect(),
         };
         for rel in paths {
-            let is_drawing = !self.notes.contains_key(&rel) && self.drawings.contains_key(&rel);
             let Some(n) = self.notes.get(&rel).map(|n| &**n).or_else(|| self.drawings.get(&rel)) else { continue };
             let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
             let text = n.text.clone();
@@ -3633,20 +3648,7 @@ impl Vault {
             if edits.is_empty() {
                 continue;
             }
-            let result: io::Result<bool> = if is_drawing {
-                let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
-                let mut done_here = LinkUpdate::default();
-                let written = if crate::drawing::canvas::is_canvas_path(&rel) {
-                    let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
-                    self.rewrite_canvas(tree, &rel, &triples, &mut done_here)
-                } else {
-                    let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
-                    self.rewrite_drawing(tree, &rel, &mut done_here, &|t: &str| replace_link_targets(t, &pairs))
-                };
-                written.map(|()| !done_here.changed.is_empty())
-            } else {
-                self.rewrite_note(tree, &rel, &text, edits.into_iter().map(|(r, new, _)| (r, new)).collect())
-            };
+            let result = self.write_link_edits(tree, &rel, &text, edits);
             match result {
                 Ok(true) => out.rewritten.push(rel),
                 Ok(false) => {}
@@ -3654,6 +3656,24 @@ impl Vault {
             }
         }
         out
+    }
+
+    /// Write `edits` (place in `text`, new link text, file it points to) into the note, drawing or canvas `rel`, with the routines of
+    /// the rewrite of a rename (VAULT-016, EDIT-190), only if the file still holds `text`. Whether it was changed.
+    fn write_link_edits(&mut self, tree: &TreeGuard, rel: &Path, text: &str, edits: Vec<(std::ops::Range<usize>, String, PathBuf)>) -> io::Result<bool> {
+        if self.notes.contains_key(rel) || !self.drawings.contains_key(rel) {
+            return self.rewrite_note(tree, rel, text, edits.into_iter().map(|(r, new, _)| (r, new)).collect());
+        }
+        let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+        let mut done = LinkUpdate::default();
+        if crate::drawing::canvas::is_canvas_path(rel) {
+            let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+            self.rewrite_canvas(tree, rel, &triples, &mut done)?;
+        } else {
+            let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+            self.rewrite_drawing(tree, rel, &mut done, &|t: &str| replace_link_targets(t, &pairs))?;
+        }
+        Ok(!done.changed.is_empty())
     }
 
     /// Whether the link `target` (resolved to `resolved`) of a note whose folder was `old_dir` names a path that `lookup` knows by its key (`name_key`): the
