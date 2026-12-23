@@ -130,6 +130,7 @@ link_card shared
 link_chip shared
 link_file shared
 link_list shared
+link_picture shared
 link_prefix shared
 note_entries shared
 link_preview shared

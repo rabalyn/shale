@@ -194,6 +194,10 @@ pub mod feature {
     /// within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
     pub const LINK_SOURCE: &str = "link-source";
 
+    /// The request `link/picture` and the `picture` of a hit: the small pictures of a link source (EXT-457, #1600). Used only when both sides list it; it goes only with
+    /// [`LINK_SOURCE`]; within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const LINK_PICTURE: &str = "link-picture";
+
     /// The add-on keeps the `send_id` of a message, edit or file command in its account's own store after the client stored the request, returns it on the outcome, and
     /// answers `chat/stored` (EXT-414, #1545). Used only when both sides list it; it needs `chat-send`. Within a major it changes only by adding. It is not one of
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.

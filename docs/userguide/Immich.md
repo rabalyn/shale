@@ -20,9 +20,11 @@ You can have several accounts, one for each Immich.
 
 # Link to a picture or download it
 
-Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows the day taken and the city for each. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on.
+Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows a small picture, the day taken and the city for each; a video has a small picture too. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on.
 
-![A note with "[[i lake" typed at its end and the list below it, turned to Download: each picture says the size and what happens to its location](z_media/screenshots/immich-list.webp)
+The small pictures are the small copies that your Immich makes. Shale asks for them only once the list has stood still for a moment, so not while you type. They are kept in memory only, never on disk. A key without `asset.view` gives a list and cards with words only.
+
+![A note with "[[i lake" typed at its end and the list below it, turned to Download: each row has a small picture, and each picture says the size and what happens to its location](z_media/screenshots/immich-list.webp)
 
 You can also open the list without typing the prefix: **Immich** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]). The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
 
@@ -51,12 +53,12 @@ For HEIC, AVIF and RAW files there are limits: the original is saved only with i
 
 # The card
 
-Resting the pointer on a link to a picture of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows file name, date taken, place in words, camera and lens, exposure, size, albums, people, tags and description, whichever of them there are. The coordinates are never shown, and hidden people are left out. If the card cannot be had, it says whether the picture is gone, the key may not view it or was refused, or the server cannot be reached.
+Resting the pointer on a link to a picture of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows the small picture below its title, then file name, date taken, place in words, camera and lens, exposure, size, albums, people, tags and description, whichever of them there are. The coordinates are never shown, and hidden people are left out. If the card cannot be had, it says whether the picture is gone, the key may not view it or was refused, or the server cannot be reached.
 
 Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
 
-![The card of a link to a picture in Immich: the day it was taken, the place and the camera](z_media/screenshots/immich-card.webp)
+![The card of a link to a picture in Immich: the small picture, the day it was taken, the place and the camera](z_media/screenshots/immich-card.webp)
 
 # What leaves your computer
 
-Only your Immich is asked: the text you type after `[[i `, and the pictures you look at or pick. A picture is downloaded only after you pick it. Nothing is indexed: without a connection there are no results and no card.
+Only your Immich is asked: the text you type after `[[i `, the small pictures of the rows and cards you see, and the pictures you look at or pick. A picture is saved into your vault only after you pick it. Nothing is indexed: without a connection there are no results and no card.

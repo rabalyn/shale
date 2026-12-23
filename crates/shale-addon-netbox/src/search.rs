@@ -22,7 +22,7 @@ fn hit(account: &AccountConfig, kind: &Kind, object: &Value) -> Option<LinkHit> 
     let id = object["id"].as_u64().filter(|id| *id > 0)?;
     let said = object["display_url"].as_str().filter(|u| clean::is_address(u) && account.base.below(u).is_some());
     let url = said.map_or_else(|| account.base.page(kind, id), str::to_string);
-    Some(LinkHit { title: kind.title(object, id), detail: kind.detail(object), kind: clean::line(kind.label, MAX_LINK_LINE), url, file: false })
+    Some(LinkHit { title: kind.title(object, id), detail: kind.detail(object), kind: clean::line(kind.label, MAX_LINK_LINE), url, file: false, picture: false })
 }
 
 fn of_type(net: &dyn Net, account: &AccountConfig, kind: &Kind, query: &str) -> Result<Vec<LinkHit>, Failure> {

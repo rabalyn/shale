@@ -1,6 +1,6 @@
 //! The helper's side of the protocol: `serve` reads the host's requests on the SDK's threaded loop (EXT-251), so a slow Immich never
-//! holds up the next request, and answers `invoke` (`account`, `check`, `account_removed`), `link/search`, `link/card` and `link/file`. Every answer
-//! is checked with the protocol's own `validate` before it goes out.
+//! holds up the next request, and answers `invoke` (`account`, `check`, `account_removed`), `link/search`, `link/card`, `link/file` and
+//! `link/picture`. Every answer is checked with the protocol's own `validate` before it goes out.
 //!
 //! The host sends `invoke` with the action `account` and the account's record (EXT-104: the settings and the address, never the key)
 //! before every link request, as for the forge add-on (FRG-114). Taking a record sends no web request.
@@ -16,16 +16,18 @@ use shale_addon_sdk::hello::hello as build_hello;
 use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, LinkCardParams, LinkFileParams, LinkSearchParams, ProtocolVersion, LINK_CARD, LINK_FILE, LINK_SEARCH};
+use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, LinkCardParams, LinkFileParams, LinkPictureParams, LinkSearchParams, ProtocolVersion};
+use shale_source_protocol::{LINK_CARD, LINK_FILE, LINK_PICTURE, LINK_SEARCH};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Our `ssp/hello`: protocol 1.0 to 1.3, the stored credential, the account's record, the link source (EXT-430) and files into the
-/// host's spool (EXT-101).
+/// Our `ssp/hello`: protocol 1.0 to 1.3, the stored credential, the account's record, the link source (EXT-430) with its small pictures
+/// (EXT-457) and files into the host's spool (EXT-101).
 pub fn hello() -> Hello {
     let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE, feature::HTTP_BLOB])
+    let features = [feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::LINK_SOURCE, feature::LINK_PICTURE, feature::HTTP_BLOB];
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &features)
 }
 
 /// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
@@ -111,6 +113,10 @@ impl ImmichService {
             LINK_FILE => typed(params, |p: LinkFileParams| {
                 let account = self.account(&p.account)?;
                 file::run(net, &account, &p.url, &p.variant)
+            }),
+            LINK_PICTURE => typed(params, |p: LinkPictureParams| {
+                let account = self.account(&p.account)?;
+                file::picture(net, &account, &p.url)
             }),
             _ => return Handled::Unknown,
         })

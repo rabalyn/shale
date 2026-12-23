@@ -17,6 +17,7 @@ impl ShaleApp {
         let changed = self.link_preview.cards.set_sources(sources);
         for (addon, account) in &changed {
             self.addons_app.link_asker.forget(addon, account);
+            self.addons_app.link_searches.forget_pictures(addon, account);
         }
         let stale = self.link_preview.open.as_ref().is_some_and(|o| matches!(&o.target, Target::Card { key } if changed.contains(&(key.addon.clone(), key.account.clone()))));
         if stale {

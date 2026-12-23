@@ -7,7 +7,7 @@ fn account(id: &str, name: &str) -> Account {
 }
 
 fn hit(title: &str, n: usize) -> LinkHit {
-    LinkHit { title: title.into(), detail: String::new(), kind: String::new(), url: format!("https://box.example.org/netbox/d/{n}/"), file: false }
+    LinkHit { title: title.into(), detail: String::new(), kind: String::new(), url: format!("https://box.example.org/netbox/d/{n}/"), file: false, picture: false }
 }
 
 fn search(accounts: &[&str]) -> (Search, Instant) {
@@ -162,4 +162,26 @@ fn ext_431_a_hit_of_another_server_is_dropped_and_the_link_is_made_by_the_host()
     assert_eq!(rows.len(), 1);
     assert!(!rows[0].label.contains('\u{202e}'));
     assert_eq!(rows[0].link, "[Own )( ＃tag](https://box.example.org/netbox/d/7/)");
+}
+
+// spec: EXT-458
+#[test]
+fn ext_458_the_pictures_wait_until_neither_the_text_nor_the_rows_changed_and_no_search_is_out() {
+    let (mut s, t) = search(&["a"]);
+    s.typed("rack", t);
+    assert!(!s.rested(t + ms(100)), "while typing");
+    assert_eq!(s.due(t + PAUSE).len(), 1);
+    assert!(!s.rested(t + ms(5000)), "a search is out");
+    assert_eq!(s.rest_in(t + ms(5000)), None, "the answer wakes the window, not a clock");
+    let pictured = LinkHit { picture: true, ..hit("Rack", 1) };
+    let at = t + ms(6000);
+    s.answered("a", "rack", Some(&[pictured, hit("Shelf", 2)]), at);
+    assert!(!s.rested(at + REST - ms(1)));
+    assert_eq!(s.rest_in(at + ms(100)), Some(REST - ms(100)));
+    assert!(s.rested(at + REST));
+    let link = s.rows()[0].link.clone();
+    assert_eq!(s.picture_of(&link), Some(("a".to_string(), "https://box.example.org/netbox/d/1/".to_string())));
+    assert_eq!(s.picture_of(&s.rows()[1].link), None);
+    s.closed();
+    assert!(!s.rested(at + ms(9000)), "a closed list asks nothing");
 }

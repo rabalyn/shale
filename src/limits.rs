@@ -54,6 +54,10 @@ pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 /// owner's decision (#847).
 pub const MAX_CHAT_ATTACHMENT_BYTES: u64 = 25 << 20;
 
+/// No side of the small picture of a link source is longer than this before it is shrunk (EXT-459): the size is read from the head of the
+/// file, so a larger one is refused before anything is decoded.
+pub const MAX_LINK_PICTURE_SIDE: u32 = 2048;
+
 /// Largest mail body (HTML or text) the reader parses into text.
 pub const MAX_MAIL_PARSE_BYTES: usize = 4 << 20;
 /// Deepest quote nesting of a mail that is shown with `> ` prefixes.
@@ -150,11 +154,11 @@ pub fn is_allowed_image_format(format: Option<image::ImageFormat>) -> bool {
     matches!(format, Some(Png | Jpeg | WebP | Gif | Bmp))
 }
 
-fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>) -> Option<image::DynamicImage> {
+fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>, limits: image::Limits) -> Option<image::DynamicImage> {
     if !is_allowed_image_format(reader.format()) {
         return None;
     }
-    reader.limits(image_limits());
+    reader.limits(limits);
     let img = reader.decode().ok()?;
     (u64::from(img.width()) * u64::from(img.height()) <= MAX_IMAGE_PIXELS).then_some(img)
 }
@@ -163,12 +167,21 @@ fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::Im
 /// [`MAX_IMAGE_PIXELS`] pixels (or one that asks for more memory than that needs) is an error, not an allocation, and so is
 /// a format other than PNG, JPEG, WebP, GIF and BMP.
 pub fn decode_image(bytes: &[u8]) -> Option<image::DynamicImage> {
-    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?)
+    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?, image_limits())
+}
+
+/// [`decode_image`] for a picture that is only ever shown small: one with a side above `max_side` is refused from its head.
+pub fn decode_small_image(bytes: &[u8], max_side: u32) -> Option<image::DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max_side);
+    limits.max_image_height = Some(max_side);
+    limits.max_alloc = Some(u64::from(max_side) * u64::from(max_side) * 8);
+    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?, limits)
 }
 
 /// Open a picture file the way `image::open` does, with the same limits and formats as [`decode_image`].
 pub fn open_image(path: &std::path::Path) -> Option<image::DynamicImage> {
-    decode_with_limits(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?)
+    decode_with_limits(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?, image_limits())
 }
 
 /// Whether a bitmap from the clipboard (`width` × `height` pixels, four bytes each, `len` bytes in all) may be taken in
@@ -394,6 +407,16 @@ mod tests {
         let ok = dir.join("ok.png");
         std::fs::write(&ok, tiny_png(8, 8)).unwrap();
         assert!(open_image(&ok).is_some());
+    }
+
+    #[test]
+    fn ext_459_a_small_picture_has_at_most_the_allowed_sides_and_one_of_the_allowed_formats() {
+        let side = MAX_LINK_PICTURE_SIDE;
+        assert!(decode_small_image(&tiny_png(side + 1, 1), side).is_none());
+        assert!(decode_small_image(&tiny_png(1, side + 1), side).is_none());
+        assert_eq!(decode_small_image(&tiny_png(side, 2), side).map(|i| (i.width(), i.height())), Some((side, 2)));
+        assert!(decode_small_image(b"II*\0\x08\0\0\0\0\0\0\0\0\0\0\0", side).is_none());
+        assert!(decode_small_image(b"no picture at all", side).is_none());
     }
 
     // spec: SEC-059

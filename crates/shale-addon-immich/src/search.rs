@@ -51,7 +51,7 @@ fn hit(account: &AccountConfig, asset: &Asset) -> LinkHit {
     let (title, described) = asset.label();
     let name = if described { asset.name.clone() } else { String::new() };
     let parts: Vec<String> = [name, asset.day(), asset.city()].into_iter().filter(|p| !p.is_empty()).collect();
-    LinkHit { title, detail: clean::line(&parts.join(" · "), MAX_LINK_LINE), kind: asset.media.word().into(), url: account.base.page(&asset.id), file: asset.media == Media::Picture }
+    LinkHit { title, detail: clean::line(&parts.join(" · "), MAX_LINK_LINE), kind: asset.media.word().into(), url: account.base.page(&asset.id), file: asset.media == Media::Picture, picture: asset.media != Media::Other }
 }
 
 /// 0 for a name that begins with the text, 1 for another name hit, 2 for a description hit, 3 for a content hit.

@@ -261,3 +261,45 @@ fn dev_007_a_download_with_made_up_link_sources_is_refused_before_the_consent() 
     assert!(w.app.modal.is_none(), "no consent is asked for");
     assert_eq!(w.app.notes[Path::new("A.md")].text, note);
 }
+
+impl W {
+    /// A card with a picture at `picture`, from an add-on that also lists `link-picture`.
+    fn with_card_picture(addon: &str, picture: &str) -> W {
+        let w = W::new(addon, ALL);
+        w.script.features.lock().unwrap().push(shale_source_protocol::feature::LINK_PICTURE.to_string());
+        w.script.answer(shale_source_protocol::LINK_CARD, vec![json!({"card": {"title": "Card of one", "kind": "Picture", "picture": picture}})]);
+        w
+    }
+
+    fn pictures_asked(&self) -> Vec<String> {
+        self.script.seen(shale_source_protocol::LINK_PICTURE).iter().filter_map(|p| p.get("url").and_then(Value::as_str).map(str::to_string)).collect()
+    }
+}
+
+// spec: EXT-458
+#[test]
+fn ext_458_a_card_asks_for_its_picture_once() {
+    let mut w = W::with_card_picture("card-picture", &address(1));
+    w.cursor_on(1);
+    w.shift_k();
+    wait_for("the picture request", || {
+        w.hl.frames(&mut w.app, 1);
+        !w.pictures_asked().is_empty()
+    });
+    w.hl.frames(&mut w.app, 20);
+    w.key(Key::Escape, Modifiers::NONE, "");
+    w.shift_k();
+    w.hl.frames(&mut w.app, 20);
+    assert_eq!(w.pictures_asked(), vec![address(1)]);
+}
+
+// spec: EXT-458
+#[test]
+fn ext_458_a_card_whose_picture_is_on_another_server_asks_nothing() {
+    let mut w = W::with_card_picture("card-picture-away", "https://other.example.org/dcim/devices/1/");
+    w.cursor_on(1);
+    w.shift_k();
+    w.until("Card of one");
+    w.hl.frames(&mut w.app, 40);
+    assert!(w.pictures_asked().is_empty());
+}

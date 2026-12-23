@@ -1,6 +1,7 @@
 //! The host's side of the add-ons that declare `[link_source]` (feature `link-source`, #1584, EXT-448, ADR-0085): which accounts have cards
 //! ([`AddonsApp::link_sources`]), the feature in the host's hello ([`features`]), the sources of the registry of link sources ([`Searches`],
-//! EXT-431, EXT-435) and the requests ([`AddonsApp::ask_link_card`], [`AddonsApp::poll_links`], [`AddonsApp::tick_link_searches`]). No add-on is
+//! EXT-431, EXT-435) and the requests ([`AddonsApp::ask_link_card`], [`AddonsApp::poll_links`], [`AddonsApp::tick_link_searches`], which also
+//! asks for the small pictures of rows and cards, EXT-457, EXT-458). No add-on is
 //! named here. Nothing waits: a request goes over the add-on's [`AddonLink`], which starts the helper,
 //! and its answer is looked at, with no wait, at the next poll. A request without an answer is given up after [`GIVE_UP_SECS`]. No address is
 //! logged.
@@ -12,14 +13,17 @@ use super::chat::link::AddonLink;
 use super::chat::ChatLink;
 use super::host::Pending;
 use super::link_demo;
-use crate::link_card::{Key, Source, Why};
+use crate::link_card::{on_server, Key, Source, Why};
+use crate::link_picture::{At, Pictures, Refused};
 use crate::link_search::{self, Server};
 use crate::logins::Login;
 use crate::media::remake::Choice;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, AccountRecord, InvokeParams, LinkCardAnswer, LinkCardParams, LinkSearchAnswer, LinkSearchParams, Manifest, LINK_CARD, LINK_SEARCH};
+use shale_source_protocol::{
+    feature, methods, AccountRecord, InvokeParams, LinkCardAnswer, LinkCardParams, LinkNoCard, LinkPictureAnswer, LinkPictureParams, LinkSearchAnswer, LinkSearchParams, Manifest, LINK_CARD, LINK_FILE_FORBIDDEN, LINK_PICTURE, LINK_SEARCH,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,9 +38,12 @@ const LOCATION_SETTING: &str = "picture_location";
 /// answer may be a big one (`http-read`), for each redirect hop. A card is small answers only, so this is four of the shorter ones.
 const GIVE_UP_SECS: i64 = 120;
 
-/// The features the host offers an add-on with this manifest: `link-source` for one that declares a link source.
+/// The features the host offers an add-on with this manifest: `link-source` and `link-picture` for one that declares a link source.
 pub fn features(manifest: Option<&Manifest>) -> Vec<&'static str> {
-    manifest.and_then(|m| m.link_source.as_ref()).map(|_| feature::LINK_SOURCE).into_iter().collect()
+    match manifest.and_then(|m| m.link_source.as_ref()) {
+        Some(_) => vec![feature::LINK_SOURCE, feature::LINK_PICTURE],
+        None => Vec::new(),
+    }
 }
 
 impl AddonsApp {
@@ -95,11 +102,18 @@ impl AddonsApp {
     /// `now` (Unix seconds) that of the limit of a request, and `link` gives the link of an add-on.
     pub fn tick_link_searches(&mut self, clock: Instant, now: i64, link: impl Fn(&str) -> Arc<AddonLink>) -> SearchTick {
         let mut tick = SearchTick::default();
-        if self.link_searches.sources.is_empty() {
-            return tick;
-        }
         let mut searches = std::mem::take(&mut self.link_searches);
-        for (ask, result) in searches.asker.poll(now, |addon| self.negotiated_has(addon, feature::LINK_SOURCE)) {
+        if !searches.sources.is_empty() {
+            self.run_searches(&mut searches, (clock, now), &link, &mut tick);
+        }
+        self.run_pictures(&mut searches, (clock, now), &link, &mut tick);
+        tick.waiting = searches.asker.waiting() || searches.picture_asker.waiting();
+        self.link_searches = searches;
+        tick
+    }
+
+    fn run_searches(&mut self, searches: &mut Searches, (clock, now): (Instant, i64), link: &impl Fn(&str) -> Arc<AddonLink>, tick: &mut SearchTick) {
+        for (ask, result) in searches.asker.poll(now, |ask| self.offers(ask)) {
             tick.answered |= searches.answered(ask, result, clock);
         }
         let mut made_up = Vec::new();
@@ -122,9 +136,53 @@ impl AddonsApp {
         for (ask, answer) in made_up {
             tick.answered |= searches.answered(ask, Ok(answer), clock);
         }
-        tick.waiting = searches.asker.waiting();
-        self.link_searches = searches;
-        tick
+    }
+
+    /// The small pictures (EXT-458): the answers are handed to the store, and those that are wished for are asked, of rows only once the
+    /// open list came to rest, and none while a search of the add-on is out. An address outside the account's server is not asked.
+    fn run_pictures(&mut self, searches: &mut Searches, (clock, now): (Instant, i64), link: &impl Fn(&str) -> Arc<AddonLink>, tick: &mut SearchTick) {
+        for (ask, result) in searches.picture_asker.poll(now, |ask| self.offers(ask)) {
+            if let Ask::Picture(key, number) = ask {
+                searches.picture_answered(&key, number, result, now);
+            }
+        }
+        let sources = &searches.sources;
+        let due = searches.pictures.take_due(|key, at| {
+            sources.iter().any(|(id, server)| {
+                let search = server.search();
+                *id == key.addon && !search.busy() && (at == At::Card || search.rested(clock))
+            })
+        });
+        for (key, number) in due {
+            let Some(record) = searches.record(&key).filter(|r| on_server(&key.url, &r.url)) else {
+                searches.picture_answered(&key, number, Err(Why::Failed), now);
+                continue;
+            };
+            match self.link_demo.as_ref().map(|_| link_demo::picture(&key.addon, &key.url)) {
+                // (a screenshot run: nothing is sent)
+                Some(answer) => searches.picture_answered(&key, number, Ok(answer), now),
+                None => {
+                    searches.picture_asker.ask(link(&key.addon), Ask::Picture(key, number), &record, now);
+                    tick.sent = true;
+                }
+            }
+        }
+        let rests = searches.sources.iter().filter_map(|(_, server)| server.search().rest_in(clock));
+        tick.wake_in = tick.wake_in.into_iter().chain(rests).min();
+    }
+
+    /// Whether the running add-on listed the feature that `ask` needs (EXT-430, EXT-457).
+    fn offers(&self, ask: &Ask) -> bool {
+        let needed = match ask {
+            Ask::Picture(..) => feature::LINK_PICTURE,
+            Ask::Card(_) | Ask::Search { .. } => feature::LINK_SOURCE,
+        };
+        self.negotiated_has(ask.addon(), needed)
+    }
+
+    /// The store of the small pictures, for what draws a card.
+    pub fn link_pictures(&self) -> Pictures {
+        self.link_searches.pictures.clone()
     }
 
     /// The made-up answer for the card of `key`, checked like a real one; none in every run but a screenshot run of the link sources.
@@ -140,12 +198,12 @@ impl AddonsApp {
     /// The answers that arrived, each checked (EXT-432), and the requests given up at `now`. No wait.
     pub fn poll_links(&mut self, now: i64) -> Vec<(Key, Result<LinkCardAnswer, Why>)> {
         let mut asker = std::mem::take(&mut self.link_asker);
-        let done = asker.poll(now, |addon| self.negotiated_has(addon, feature::LINK_SOURCE));
+        let done = asker.poll(now, |ask| self.offers(ask));
         self.link_asker = asker;
         done.into_iter()
             .filter_map(|(ask, result)| match ask {
                 Ask::Card(key) => Some((key, result.and_then(checked))),
-                Ask::Search { .. } => None,
+                Ask::Search { .. } | Ask::Picture(..) => None,
             })
             .collect()
     }
@@ -199,15 +257,22 @@ pub struct Searches {
     seen: Option<Seen>,
     /// The add-ons whose clash was said.
     told: Vec<String>,
+    /// The small pictures of rows and cards, the requests for them and how the window is woken when one is decoded.
+    pictures: Pictures,
+    picture_asker: Asker,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Searches {
     /// Registers `listed` and takes back what is no longer among them. An add-on whose accounts are as before keeps what it has read; any
     /// other starts empty.
     fn list(&mut self, listed: Vec<Listed>, wake: impl Fn() + Clone + Send + Sync + 'static) {
+        self.wake = Some(Arc::new(wake.clone()));
         for (id, _) in self.sources.iter().filter(|(id, _)| !listed.iter().any(|l| l.id == *id)) {
             crate::link_prefix::unregister(id);
             self.asker.forget_addon(id);
+            self.picture_asker.forget_addon(id);
+            self.pictures.forget_addon(id);
         }
         let mut sources = Vec::new();
         for new in listed {
@@ -216,7 +281,9 @@ impl Searches {
                 Some((_, server)) => server.clone(),
                 None => {
                     self.asker.forget_addon(&new.id);
-                    Arc::new(Server::new(&new.name, new.accounts, Box::new(wake.clone())))
+                    self.picture_asker.forget_addon(&new.id);
+                    self.pictures.forget_addon(&new.id);
+                    Arc::new(Server::new(&new.name, new.accounts, Box::new(wake.clone())).with_pictures(&new.id, self.pictures.clone()))
                 }
             };
             server.set_start_choice(new.choice);
@@ -241,7 +308,37 @@ impl Searches {
     /// Takes every entry back: the vault is another one.
     pub fn clear(&mut self) {
         self.list(Vec::new(), || {});
+        // (a card that still holds the store finds it empty)
+        self.pictures.clear();
         *self = Searches::default();
+    }
+
+    /// Drops the pictures of an account that changed or is gone, and their requests.
+    pub fn forget_pictures(&mut self, addon: &str, account: &str) {
+        self.picture_asker.forget(addon, account);
+        self.pictures.forget_account(addon, account);
+    }
+
+    /// The settings of the account of `key`, when its add-on is listed.
+    fn record(&self, key: &Key) -> Option<AccountRecord> {
+        let (_, server) = self.sources.iter().find(|(id, _)| *id == key.addon)?;
+        let search = server.search();
+        let record = search.accounts().iter().find(|a| a.id == key.account).map(|a| a.record.clone());
+        record
+    }
+
+    /// Hands the answer of a picture to the store, checked (EXT-457): the bytes, or why there are none.
+    fn picture_answered(&self, key: &Key, number: u64, result: Result<Value, Why>, now: i64) {
+        let bytes = match result {
+            Err(Why::Reason(LinkNoCard::Forbidden)) => Err(Refused::Forbidden),
+            result => result.and_then(checked::<LinkPictureAnswer>).ok().and_then(|a| strict_base64(&a.data_base64)).ok_or(Refused::Failed),
+        };
+        let wake = self.wake.clone();
+        self.pictures.answered(key, number, bytes, now, move || {
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
     }
 
     /// Hands an answer to its source; true when there is one for it.
@@ -266,20 +363,26 @@ enum Step {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Card(Key),
-    Search { addon: String, account: String, query: String },
+    Search {
+        addon: String,
+        account: String,
+        query: String,
+    },
+    /// A small picture, under the number of the store's request.
+    Picture(Key, u64),
 }
 
 impl Ask {
     fn addon(&self) -> &str {
         match self {
-            Ask::Card(key) => &key.addon,
+            Ask::Card(key) | Ask::Picture(key, _) => &key.addon,
             Ask::Search { addon, .. } => addon,
         }
     }
 
     fn account(&self) -> &str {
         match self {
-            Ask::Card(key) => &key.account,
+            Ask::Card(key) | Ask::Picture(key, _) => &key.account,
             Ask::Search { account, .. } => account,
         }
     }
@@ -289,6 +392,7 @@ impl Ask {
         let (method, params) = match self {
             Ask::Card(key) => (LINK_CARD, serde_json::to_value(LinkCardParams { account: key.account.clone(), url: key.url.clone() })),
             Ask::Search { account, query, .. } => (LINK_SEARCH, serde_json::to_value(LinkSearchParams { account: account.clone(), query: query.clone(), limit: crate::link_prefix::MAX_ROWS as u32 })),
+            Ask::Picture(key, _) => (LINK_PICTURE, serde_json::to_value(LinkPictureParams { account: key.account.clone(), url: key.url.clone() })),
         };
         ChatLink::request(link, method, params.unwrap_or(Value::Null))
     }
@@ -326,9 +430,9 @@ impl Asker {
     }
 
     /// Takes each request a step further and returns the ones that ended, each with the answer as it came. `offers` says whether a running
-    /// add-on listed `link-source`: one that did not is never sent the request (EXT-430). One that began [`GIVE_UP_SECS`] before `now` ends
-    /// as failed and its answer, should it still come, is dropped.
-    fn poll(&mut self, now: i64, offers: impl Fn(&str) -> bool) -> Vec<(Ask, Result<Value, Why>)> {
+    /// add-on listed the feature a request needs: one that did not is never sent it (EXT-430, EXT-457). One that began [`GIVE_UP_SECS`]
+    /// before `now` ends as failed and its answer, should it still come, is dropped. Of a picture, that the key may not is kept apart.
+    fn poll(&mut self, now: i64, offers: impl Fn(&Ask) -> bool) -> Vec<(Ask, Result<Value, Why>)> {
         let mut done = Vec::new();
         let mut left = Vec::new();
         for mut flight in std::mem::take(&mut self.flights) {
@@ -338,7 +442,7 @@ impl Asker {
             }
             // (a helper that does not know the action says so: nothing is lost)
             if matches!(&flight.step, Step::Told(p) if p.wait(Duration::ZERO).is_some()) {
-                if !offers(flight.ask.addon()) {
+                if !offers(&flight.ask) {
                     done.push((flight.ask, Err(Why::Failed)));
                     continue;
                 }
@@ -349,7 +453,13 @@ impl Asker {
                 Step::Told(_) => None,
             };
             match answer {
-                Some(result) => done.push((flight.ask, result.ok().ok_or(Why::Failed))),
+                Some(result) => {
+                    let result = result.map_err(|e| match &flight.ask {
+                        Ask::Picture(..) if e.code == LINK_FILE_FORBIDDEN => Why::Reason(LinkNoCard::Forbidden),
+                        _ => Why::Failed,
+                    });
+                    done.push((flight.ask, result));
+                }
                 None => left.push(flight),
             }
         }
@@ -365,6 +475,14 @@ impl Asker {
     fn forget_addon(&mut self, addon: &str) {
         self.flights.retain(|f| f.ask.addon() != addon);
     }
+}
+
+/// The bytes of standard base64 with its padding; none for anything else.
+fn strict_base64(text: &str) -> Option<Vec<u8>> {
+    let data = text.trim_end_matches('=');
+    let whole = text.len().is_multiple_of(4) && text.len() - data.len() <= 2;
+    let alphabet = data.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    (whole && alphabet).then(|| crate::encoding::base64_decode(text.as_bytes()))
 }
 
 /// An answer, checked as a whole.
@@ -459,6 +577,40 @@ mod tests {
             assert_eq!(f.app.made_up_card(&key).is_some(), demo);
         }
         assert!(matches!(f.app.made_up_card(&key), Some(Ok(LinkCardAnswer::Card(_)))));
+    }
+
+    // spec: EXT-458
+    #[test]
+    fn ext_458_no_picture_is_asked_before_the_list_came_to_rest_and_never_more_than_two_are_out() {
+        use crate::link_prefix::Source as _;
+        let mut f = crate::extension::app::testkit::plain("link-picture-tick");
+        let record = AccountRecord { url: "https://box.example.org".into(), ..Default::default() };
+        let account = link_search::Account { id: "a1".into(), name: "Work".into(), record };
+        let pictures = Pictures::default();
+        let server = Arc::new(Server::new("Fixture", vec![account], Box::new(|| {})).with_pictures("ext458-tick", pictures.clone()));
+        f.app.link_searches = Searches { sources: vec![("ext458-tick".to_string(), server.clone())], pictures, ..Default::default() };
+        let links = std::cell::Cell::new(0);
+        let link = |addon: &str| {
+            links.set(links.get() + 1);
+            Arc::new(AddonLink::new(addon))
+        };
+        let hits: Vec<shale_source_protocol::LinkHit> = (1..=5).map(|n| serde_json::from_value(serde_json::json!({"title": "A", "url": format!("https://box.example.org/{n}/"), "picture": true})).expect("a hit")).collect();
+        let start = Instant::now();
+        server.search().typed("rack", start);
+        assert_eq!(server.search().due(start + link_search::PAUSE).len(), 1);
+        let answered = start + link_search::PAUSE * 2;
+        server.search().answered("a1", "rack", Some(&hits), answered);
+        let ctx = eframe::egui::Context::default();
+        let rows = server.search().rows();
+        let draw = || rows.iter().for_each(|row| drop(server.picture(&ctx, row)));
+        draw();
+        let tick = f.app.tick_link_searches(answered + link_search::REST / 2, 0, link);
+        assert_eq!((links.get(), tick.sent, tick.wake_in), (0, false, Some(link_search::REST / 2)));
+        for _ in 0..3 {
+            draw();
+            f.app.tick_link_searches(answered + link_search::REST, 0, link);
+        }
+        assert_eq!(links.get(), 2);
     }
 
     // spec: EXT-448

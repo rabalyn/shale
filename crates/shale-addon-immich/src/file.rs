@@ -2,13 +2,15 @@
 //! "full" variant is Immich's full size only for a file it converts; for any other that address answers the file as it came, with its
 //! location, so the preview is answered instead. A video is only linked. A key that may not do what a variant needs is answered with
 //! [`LINK_FILE_FORBIDDEN`], so that the host can take another variant (EXT-433); every other failure is an internal error.
+//!
+//! `link/picture` (IMM-012) is the small picture of a row or a card: Immich's thumbnail, in the answer itself and never in the spool.
 
 use crate::account::AccountConfig;
 use crate::asset::{asset_of, Media};
 use crate::card::read;
 use crate::net::{file, Failure, Net};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{LinkFileAnswer, LinkVariant, LINK_FILE_FORBIDDEN};
+use shale_source_protocol::{LinkFileAnswer, LinkPictureAnswer, LinkVariant, LINK_FILE_FORBIDDEN};
 
 const VIEW: &str = "asset.view";
 const DOWNLOAD: &str = "asset.download";
@@ -72,6 +74,13 @@ pub fn run(net: &dyn Net, account: &AccountConfig, url: &str, variant: &LinkVari
     let Wanted { tail, permission, name, sha1, size } = wanted(net, account, id, variant)?;
     let blob = file(net, &account.id, account.base.api(&format!("assets/{id}/{tail}")), permission).map_err(failed)?;
     Ok(LinkFileAnswer { blob, name, sha1, size })
+}
+
+/// The small picture of the asset at `url`: one `GET` of its thumbnail, without reading the asset.
+pub fn picture(net: &dyn Net, account: &AccountConfig, url: &str) -> Result<LinkPictureAnswer, RpcError> {
+    let id = asset_of(&account.base, url).ok_or_else(|| refused("This address is not a page of a picture of this Immich."))?;
+    let data_base64 = crate::net::picture(net, &account.id, account.base.api(&format!("assets/{id}/thumbnail?size=thumbnail")), VIEW).map_err(failed)?;
+    Ok(LinkPictureAnswer { data_base64 })
 }
 
 #[cfg(test)]

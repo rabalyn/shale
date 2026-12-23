@@ -216,6 +216,7 @@ mod link_chip_tests;
 mod link_env_tests;
 mod link_file;
 mod link_list;
+mod link_picture;
 mod link_prefix;
 #[cfg(test)]
 mod link_prefix_tests;

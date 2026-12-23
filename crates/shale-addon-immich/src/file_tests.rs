@@ -1,7 +1,9 @@
 use super::*;
 use crate::fake_server::{account, asset, id, FakeImmich, Fault, URL};
+use base64::Engine as _;
 use serde_json::json;
 use shale_source_protocol::validate::Validate;
+use shale_source_protocol::MAX_LINK_PICTURE;
 
 fn url(n: u32) -> String {
     format!("{URL}/photos/{}", id(n))
@@ -161,4 +163,57 @@ fn imm_008_the_original_is_never_asked_as_edited() {
     }
     assert!(f.asked().iter().all(|a| !a.contains("edited")), "{:?}", f.asked());
     assert_eq!(last(&f), format!("assets/{}/original", id(1)));
+}
+
+fn small(f: &FakeImmich) -> Result<String, RpcError> {
+    picture(f, &account(URL, json!({})), &url(1)).map(|answer| answer.data_base64)
+}
+
+// spec: IMM-012
+#[test]
+fn imm_012_a_small_picture_takes_one_get_of_the_thumbnail_and_never_a_blob() {
+    for (name, mime, kind) in [("a.jpg", "image/jpeg", "IMAGE"), ("a.mp4", "video/mp4", "VIDEO")] {
+        let f = one(name, mime, kind);
+        let data = small(&f).unwrap();
+        assert_eq!(data, base64::engine::general_purpose::STANDARD.encode(b"a small picture"));
+        assert_eq!(f.asked(), [format!("assets/{}/thumbnail?size=thumbnail", id(1))], "{name}");
+        let log = f.log.lock().unwrap();
+        assert!(!log[0].to_blob && !log[0].follow && log[0].method == "GET");
+    }
+}
+
+// spec: IMM-012
+#[test]
+fn imm_012_a_key_without_the_view_permission_gets_the_forbidden_code() {
+    let mut f = one("a.jpg", "image/jpeg", "IMAGE");
+    f.permissions = vec!["asset.read"];
+    let refused = small(&f).unwrap_err();
+    assert_eq!(refused.code, LINK_FILE_FORBIDDEN);
+    assert_eq!(refused.message, "This key lacks the permission asset.view.");
+}
+
+// spec: IMM-012
+#[test]
+fn imm_012_an_empty_or_oversized_body_or_an_unknown_asset_is_refused() {
+    let mut f = one("a.jpg", "image/jpeg", "IMAGE");
+    // (base64 goes in steps of three bytes; the host checks the exact size)
+    for body in [Vec::new(), vec![0; MAX_LINK_PICTURE + 3]] {
+        f.small = body;
+        assert_eq!(small(&f).unwrap_err().code, INTERNAL_ERROR);
+    }
+    f.small = vec![0; MAX_LINK_PICTURE];
+    assert!(small(&f).is_ok());
+    f.assets.clear();
+    assert!(small(&f).is_err());
+}
+
+// spec: IMM-012
+#[test]
+fn imm_012_an_address_of_another_server_asks_nothing() {
+    let f = one("a.jpg", "image/jpeg", "IMAGE");
+    let account = account(URL, json!({}));
+    for bad in [format!("https://other.example/photos/{}", id(1)), format!("{URL}/albums/{}", id(1)), format!("{URL}/photos/../api-keys/me")] {
+        assert!(picture(&f, &account, &bad).is_err(), "{bad}");
+    }
+    assert!(f.asked().is_empty());
 }
