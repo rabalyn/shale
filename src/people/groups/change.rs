@@ -2,14 +2,28 @@
 //! groups a changed person is in. A stamp is no change: `created`, `modified`, `updated` and `synced` of the front matter, and the `synced`
 //! stamps inside `identities`.
 
-use super::model::is_group;
-use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// The front matter keys that only say when: a change of one of them alone is no change.
 const STAMPS: &[&str] = &["created", "modified", "updated", "synced"];
 
+/// The front matter keys a source or the matching keeps for itself (PPL-056): a change of one of them is nothing one can see of a person.
+const BOOKKEEPING: &[&str] = &["zammad-hash", "zammad-account", "zammad-user-id", "zammad-id", "org-user-id", "forge-hash", "forge-account", "forge-id", "own-contact", "own-contact-match", "own-contact-possible"];
+
+/// What this device knew of a changed person before the change (PPL-053).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looked {
+    /// the day this device last looked at the person's note
+    pub since: String,
+    /// the day of the last change of the person for which this device wrote markers itself
+    #[serde(default)]
+    pub marked: Option<String>,
+}
+
 /// What changed for the blocks of one group (PPL-045).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     /// the group note
     pub group: PathBuf,
@@ -19,6 +33,12 @@ pub struct Change {
     pub removed: Vec<PathBuf>,
     /// members whose own note really changed
     pub changed: Vec<PathBuf>,
+    /// the day of the change (PPL-051); None: the day of the run
+    #[serde(default)]
+    pub day: Option<String>,
+    /// for the changed members whose change came from elsewhere (PPL-053)
+    #[serde(default)]
+    pub seen: BTreeMap<PathBuf, Looked>,
 }
 
 impl Change {
@@ -27,9 +47,8 @@ impl Change {
     }
 }
 
-/// `text` without its stamps (PPL-044): the lines of the stamp keys of the front matter, and the value of every `synced` inside `identities`. What is
-/// left is what the comparison of two states looks at.
-pub fn without_stamps(text: &str) -> String {
+/// `text` without the lines of the keys of `skip` in its front matter; the value of every `synced` inside `identities` is left out with them (PPL-044).
+fn without_keys(text: &str, skip: &[&str]) -> String {
     let front = crate::markdown::front_matter_head(text).len();
     if front == 0 {
         return text.to_string();
@@ -47,7 +66,7 @@ pub fn without_stamps(text: &str) -> String {
         if top {
             key = line.split(':').next().unwrap_or("").trim().to_lowercase();
         }
-        if STAMPS.contains(&key.as_str()) {
+        if skip.contains(&key.as_str()) {
             continue;
         }
         let item = line.trim_start().trim_start_matches("- ");
@@ -60,9 +79,11 @@ pub fn without_stamps(text: &str) -> String {
     format!("{}{}", kept.join("\n"), &text[front..])
 }
 
-/// Does the note differ from its earlier state in more than its stamps (PPL-044)?
-pub fn is_real_change(before: &str, after: &str) -> bool {
-    before != after && without_stamps(&without_blocks(before)) != without_stamps(&without_blocks(after))
+/// What of a note counts when two states of it are compared (PPL-044, PPL-048, PPL-056): the note without its stamps, without the keys a source
+/// keeps for itself and without its group blocks, with `\n` line ends and no white space at its end.
+pub fn comparable(text: &str) -> String {
+    let keys: Vec<&str> = STAMPS.iter().chain(BOOKKEEPING).copied().collect();
+    without_keys(&without_blocks(text).replace("\r\n", "\n"), &keys).trim_end().to_string()
 }
 
 /// `text` without the lines of its group blocks: what the update of a block writes is no change of the note it is written in (PPL-044).
@@ -74,40 +95,13 @@ fn without_blocks(text: &str) -> String {
     out
 }
 
-/// What the window knows that the texts do not: who the members of a group note's text are, and the groups a person is in.
-pub struct Lookup<'a> {
-    /// the person notes the members of the group note (first argument) written as the text (second) resolve to
-    pub members: &'a dyn Fn(&Path, &str) -> Vec<PathBuf>,
-    /// the group notes of a person note
-    pub groups_of: &'a dyn Fn(&Path) -> Vec<PathBuf>,
-}
-
-/// The changes of the groups that a save of the note `rel` makes, from its text `before` and `after` the save (PPL-044, PPL-045).
-/// A group note: the members that came and went, compared as person notes (the order and the spelling of the links do not count).
-/// A person note: one change for each group it is in, when it really changed. A save that changes nothing real gives none.
-pub fn detect(rel: &Path, before: &str, after: &str, look: &Lookup) -> Vec<Change> {
-    if before == after {
-        return vec![];
-    }
-    let (was, is) = (is_group(before), is_group(after));
-    if was || is {
-        let old = if was { (look.members)(rel, before) } else { vec![] };
-        let new = if is { (look.members)(rel, after) } else { vec![] };
-        let change = Change { group: rel.to_path_buf(), added: new.iter().filter(|p| !old.contains(p)).cloned().collect(), removed: old.iter().filter(|p| !new.contains(p)).cloned().collect(), changed: vec![] };
-        return if change.is_empty() { vec![] } else { vec![change] };
-    }
-    if !is_real_change(before, after) {
-        return vec![];
-    }
-    (look.groups_of)(rel).into_iter().map(|group| Change { group, changed: vec![rel.to_path_buf()], ..Change::default() }).collect()
-}
-
-/// The changes of one group joined into one, so that a note is written once for it.
+/// The changes of one group and day joined into one, in the order of the days, so that the latest state wins (PPL-052).
 pub fn merged(changes: Vec<Change>) -> Vec<Change> {
     let mut out: Vec<Change> = vec![];
     for c in changes {
-        match out.iter_mut().find(|o| o.group == c.group) {
+        match out.iter_mut().find(|o| o.group == c.group && o.day == c.day) {
             Some(o) => {
+                o.seen.extend(c.seen);
                 for (list, more) in [(&mut o.added, c.added), (&mut o.removed, c.removed), (&mut o.changed, c.changed)] {
                     for p in more {
                         if !list.contains(&p) {
@@ -119,5 +113,6 @@ pub fn merged(changes: Vec<Change>) -> Vec<Change> {
             None => out.push(c),
         }
     }
+    out.sort_by(|a, b| a.day.cmp(&b.day));
     out
 }

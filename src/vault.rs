@@ -822,6 +822,8 @@ pub struct Vault {
     own_run: Option<(PathBuf, u64, u64)>,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
+    /// The notes whose text or whose presence changed other than by typing, since [`Vault::take_touched`] was last asked (PPL-047).
+    touched: std::collections::BTreeSet<PathBuf>,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
     rescan_epoch: u64,
     /// The scan that was applied last: the epoch it left and the print of what it saw ([`Scan::print`]). The next scan finds nothing
@@ -1943,6 +1945,12 @@ impl Vault {
         } else if formulas_changed || bases_changed {
             self.generation += 1;
         }
+        self.touch(changed)
+    }
+
+    /// Keep the notes of `changed` for [`Vault::take_touched`].
+    fn touch(&mut self, changed: Vec<PathBuf>) -> Vec<PathBuf> {
+        self.touched.extend(changed.iter().cloned());
         changed
     }
 
@@ -1958,7 +1966,13 @@ impl Vault {
         });
         for rel in gone {
             self.set_type(&rel, None);
+            self.touched.insert(rel);
         }
+    }
+
+    /// The notes that a scan found new, changed or gone and the notes that were written since the last call (PPL-047).
+    pub fn take_touched(&mut self) -> std::collections::BTreeSet<PathBuf> {
+        std::mem::take(&mut self.touched)
     }
 
     /// Put what the scan read of the drawing `rel` into the index, unless it was read again since the scan began (what the index holds is newer); whether its links changed.
@@ -3299,6 +3313,7 @@ impl Vault {
             _ => return,
         }
         let mtime = FileStamp::of(&self.abs(rel));
+        self.touched.insert(rel.to_path_buf());
         self.set_note_text(rel, text);
         self.snapshot.clear();
         self.refresh_times(rel);

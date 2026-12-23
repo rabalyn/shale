@@ -1,13 +1,14 @@
 //! `link/search` (NBX-004 to NBX-006, NBX-008): one `GET /api/<app>/<type>/?q=…` for each chosen type, at most four at once; the rows
 //! of all of them, those whose name begins with the text first. A type that fails does not hide the others; a refused token ends all
-//! (when every type answers 403, `status/` says whether it is the token).
+//! (when every type answers 403, `status/` says whether it is the token). Further pages (`link-more`, NBX-011) go on with `offset`, from a cursor that holds
+//! only numbers.
 
 use crate::account::AccountConfig;
 use crate::clean;
-use crate::kinds::Kind;
+use crate::kinds::{Kind, KINDS};
 use crate::net::{at_once, get, token_refused, Failure, Net};
 use serde_json::Value;
-use shale_source_protocol::{LinkHit, LinkSearchAnswer, MAX_LINK_LINE};
+use shale_source_protocol::{merge_fronts, LinkHit, LinkSearchAnswer, MAX_LINK_LINE};
 
 /// The most rows asked of one type.
 const PER_TYPE: usize = 5;
@@ -25,11 +26,53 @@ fn hit(account: &AccountConfig, kind: &Kind, object: &Value) -> Option<LinkHit> 
     Some(LinkHit { title: kind.title(object, id), detail: kind.detail(object), kind: clean::line(kind.label, MAX_LINK_LINE), url, file: false, picture: false })
 }
 
-fn of_type(net: &dyn Net, account: &AccountConfig, kind: &Kind, query: &str) -> Result<Vec<LinkHit>, Failure> {
-    let url = account.base.api(&format!("{}/?q={}&limit={PER_TYPE}&fields={}", kind.path, encoded(query), kind.search_fields));
+/// The highest offset a cursor may name.
+const MAX_OFFSET: u64 = 1_000_000_000;
+
+const BAD_CURSOR: &str = "the cursor is not one of this add-on";
+
+/// The types still to be asked, by their place in [`KINDS`], and the offset each goes on at: empty for the start of every chosen type, else `place:offset` of
+/// the types that are not finished, in the order of [`KINDS`].
+fn positions(cursor: &str, chosen: &[&'static Kind]) -> Result<Vec<(usize, u64)>, String> {
+    let place = |kind: &Kind| KINDS.iter().position(|k| k.path == kind.path);
+    if cursor.is_empty() {
+        return Ok(chosen.iter().filter_map(|k| Some((place(k)?, 0))).collect());
+    }
+    let number = |text: &str| Some(text).filter(|t| !t.is_empty() && t.len() <= 10 && t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse::<u64>().ok());
+    let mut all = Vec::new();
+    for entry in cursor.split(';') {
+        let read = entry.split_once(':').and_then(|(p, o)| Some((usize::try_from(number(p)?).ok()?, number(o)?)));
+        let fits = |&(p, o): &(usize, u64)| p < KINDS.len() && o <= MAX_OFFSET && all.last().is_none_or(|&(last, _)| last < p);
+        all.push(read.filter(fits).ok_or(BAD_CURSOR)?);
+    }
+    all.retain(|&(p, _)| chosen.iter().any(|k| place(k) == Some(p)));
+    Ok(all)
+}
+
+fn cursor(mut positions: Vec<(usize, u64)>) -> Option<String> {
+    positions.sort_unstable();
+    let all: Vec<String> = positions.iter().map(|(place, offset)| format!("{place}:{offset}")).collect();
+    (!all.is_empty()).then(|| all.join(";"))
+}
+
+/// One page of one type: its objects, those that are no row left empty, and whether NetBox has more after them.
+struct Page {
+    rows: Vec<Option<LinkHit>>,
+    more: bool,
+    /// NetBox says it has more and gives none.
+    capped: bool,
+}
+
+fn of_type(net: &dyn Net, account: &AccountConfig, kind: &Kind, query: &str, (offset, size): (u64, usize)) -> Result<Page, Failure> {
+    let from = if offset == 0 { String::new() } else { format!("&offset={offset}") };
+    let url = account.base.api(&format!("{}/?q={}&limit={size}{from}&fields={}", kind.path, encoded(query), kind.search_fields));
     let answer = get(net, &account.id, url)?;
-    let rows = answer["results"].as_array().ok_or(Failure::NotNetbox)?;
-    Ok(rows.iter().take(PER_TYPE).filter_map(|row| hit(account, kind, row)).collect())
+    let results = answer["results"].as_array().ok_or(Failure::NotNetbox)?;
+    let rows: Vec<Option<LinkHit>> = results.iter().take(size).map(|row| hit(account, kind, row)).collect();
+    // (the address of `next` is never asked for: only whether there is one)
+    let more = !answer["next"].is_null() || results.len() > size;
+    let capped = rows.is_empty() && (more || answer["count"].as_u64().is_some_and(|count| count > offset));
+    Ok(Page { more: more && !rows.is_empty(), capped, rows })
 }
 
 /// Why nothing at all was found, when every type failed: the first failure that is no missing permission, else all the types.
@@ -52,35 +95,63 @@ fn rank(title: &str, query: &str) -> u8 {
     }
 }
 
-pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize) -> Result<LinkSearchAnswer, String> {
+/// The rows for `query`. Without `paged` (a host without `link-more`): five rows of every type, the best `limit` of them. With it (the cursor, empty for the
+/// first page): the next rows of every type that is not finished, taken from the front of each, so that what did not fit stands first in the next page
+/// (EXT-460).
+pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
     let query = query.trim();
+    let jobs = positions(paged.unwrap_or_default(), &account.kinds)?;
     // (NetBox answers an empty `q` with everything, so none is ever sent)
-    if query.is_empty() || account.kinds.is_empty() {
+    if query.is_empty() || jobs.is_empty() {
         return Ok(LinkSearchAnswer::default());
     }
-    let answers = at_once(&account.kinds, |kind| of_type(net, account, kind, query));
-    let mut hits = Vec::new();
-    let mut failures = Vec::new();
-    for answer in answers {
+    let size = if paged.is_some() { (limit / jobs.len()).max(PER_TYPE) } else { PER_TYPE };
+    let kinds: Vec<&Kind> = jobs.iter().map(|&(place, _)| &KINDS[place]).collect();
+    let answers = at_once(&jobs, |&(place, offset)| of_type(net, account, &KINDS[place], query, (offset, size)));
+    let (mut pages, mut failed, mut failures) = (Vec::new(), Vec::new(), Vec::new());
+    for (&job, answer) in jobs.iter().zip(answers) {
         match answer {
-            Ok(found) => hits.extend(found),
+            Ok(page) => pages.push((job, page)),
             Err(Failure::Refused) => return Err(Failure::Refused.words("")),
-            Err(failure) => failures.push(failure),
+            Err(failure) => {
+                failed.push((job, failure));
+                failures.push(failure);
+            }
         }
     }
-    if failures.len() == account.kinds.len() {
+    if failures.len() == jobs.len() {
         // every type forbidden may as well be the token: one request tells
         let forbidden = failures.iter().all(|f| *f == Failure::Forbidden);
         if forbidden && token_refused(net, &account.id, account.base.api("status/")) {
             return Err(Failure::Refused.words(""));
         }
-        return Err(all_failed(&account.kinds, &failures));
+        return Err(all_failed(&kinds, &failures));
     }
     let lower = query.to_lowercase();
-    // (stable: within one rank the order of the types and of NetBox stays)
-    hits.sort_by_key(|h| rank(&h.title, &lower));
-    hits.truncate(limit);
-    Ok(LinkSearchAnswer { hits })
+    let mut lists: Vec<Vec<Option<LinkHit>>> = pages.iter_mut().map(|(_, page)| std::mem::take(&mut page.rows)).collect();
+    let lengths: Vec<usize> = lists.iter().map(Vec::len).collect();
+    let (hits, used) = if paged.is_some() {
+        merge_fronts(&mut lists, limit, |h| rank(&h.title, &lower), |h| h.url.clone())
+    } else {
+        let mut hits: Vec<LinkHit> = lists.into_iter().flatten().flatten().collect();
+        // (stable: within one rank the order of the types and of NetBox stays)
+        hits.sort_by_key(|h| rank(&h.title, &lower));
+        hits.truncate(limit);
+        (hits, Vec::new())
+    };
+    if paged.is_none() {
+        return Ok(LinkSearchAnswer { hits, ..Default::default() });
+    }
+    // (a type that failed stays where it is; one that the token may not view and never listed is finished)
+    let mut go_on: Vec<(usize, u64)> = failed.into_iter().filter(|&((_, offset), failure)| failure != Failure::Forbidden || offset > 0).map(|(job, _)| job).collect();
+    let mut capped = false;
+    for ((((place, offset), page), used), len) in pages.iter().zip(used).zip(lengths) {
+        if used < len || page.more {
+            go_on.push((*place, offset + used as u64));
+        }
+        capped |= page.capped;
+    }
+    Ok(LinkSearchAnswer { hits, next: cursor(go_on), capped })
 }
 
 #[cfg(test)]

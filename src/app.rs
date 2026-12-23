@@ -302,6 +302,9 @@ mod git_ask;
 mod git_ask_tests;
 mod graph_left_out;
 mod group_insert;
+mod group_seen;
+#[cfg(test)]
+mod group_seen_tests;
 mod group_update;
 #[cfg(test)]
 mod group_update_tests;

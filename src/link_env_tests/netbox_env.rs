@@ -281,6 +281,19 @@ fn nbx_009_a_type_the_token_may_not_view_is_left_out_and_named_by_the_check() {
     assert_eq!(sentence(&why, "NetBox"), "This key is not allowed to read this.");
 }
 
+// spec: NBX-011, EXT-461
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_011_more_objects_than_a_page_holds_are_all_reached_by_asking_for_the_next_one() {
+    let _turn = turn();
+    let mut rig = rig("NETBOX_VIEWER_V2", &["search_ip_addresses"]);
+    let (first, _) = rig.search("beacon");
+    assert_eq!(first.len(), 20, "one page");
+    let (rows, pages) = rig.search_all("beacon");
+    let listed: std::collections::BTreeSet<&str> = rows.iter().map(|r| r.url.as_str()).collect();
+    assert_eq!((rows.len(), listed.len(), pages), (25, 25, 2), "{rows:?}");
+}
+
 /// A token that the server does not accept, at a server that is there.
 fn assert_refused(token: &str, url: &str) {
     let mut rig = rig_at(BASE, token, &["search_devices"]);
