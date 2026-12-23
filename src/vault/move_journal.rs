@@ -327,6 +327,13 @@ impl Vault {
     }
 }
 
+/// The journal of the move `from` to `to` as the move writes it, with nothing moved: a move that is about to be interrupted (tests).
+#[cfg(test)]
+pub(crate) fn plan_for_test(vault: &Vault, base: &Path, from: &str, to: &str) {
+    let record = vault.move_record(Path::new(from), Path::new(to), true);
+    write_record(base, &vault.root, &record).expect("the journal");
+}
+
 #[cfg(test)]
 #[path = "move_journal_tests.rs"]
 mod tests;

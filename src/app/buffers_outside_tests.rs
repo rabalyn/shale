@@ -499,3 +499,22 @@ fn sync_013_after_a_sync_an_open_windows_1252_note_shows_its_text_and_unsaved_ed
     assert!(found[0].starts_with("M "), "{found:?}");
     assert_eq!(std::fs::read_to_string(d.join(&found[0])).unwrap(), "café Ł\n", "the unsaved edits of M are in the copy");
 }
+
+// spec: VAULT-075
+#[test]
+fn vault_075_opening_a_vault_finishes_the_links_of_an_interrupted_rename() {
+    use crate::vault::move_journal::{default_base, journals, plan_for_test};
+    let _cfg = crate::config::testing::TestConfig::new("journal-open");
+    let dir = test_dir::TestDir::new("journal-open");
+    std::fs::write(dir.join("a.md"), "[[Old]]\n").unwrap();
+    std::fs::write(dir.join("Old.md"), "old\n").unwrap();
+    let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: None, view: None, keys: None }, false);
+    app.open_vault(&dir);
+    let root = app.vault.as_ref().unwrap().root.clone();
+    plan_for_test(&crate::vault::Vault::open(&root).unwrap(), &default_base(), "Old.md", "New.md");
+    std::fs::rename(dir.join("Old.md"), dir.join("New.md")).unwrap();
+    // break: `recover_moves` in `finish_open_vault`
+    app.open_vault(&dir);
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), "[[New]]\n");
+    assert!(journals(&default_base(), &root).is_empty());
+}
