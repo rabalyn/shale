@@ -233,8 +233,8 @@ fn cfg_073_a_picked_setting_is_boxed_for_a_moment_and_the_box_fades() {
     // it lasts, then it is gone
     w.frames(10);
     assert!(w.highlighted().is_some(), "still there after half a second");
-    w.frames((anchor::DURATION / 0.05) as usize + 5);
-    assert_eq!(w.highlighted(), None, "gone after {} seconds", anchor::DURATION);
+    w.frames((crate::pulse::DURATION / 0.05) as usize + 5);
+    assert_eq!(w.highlighted(), None, "gone after {} seconds", crate::pulse::DURATION);
     // a new pick starts it again
     w.open(SettingsTab::Vault);
     w.search("number headings");

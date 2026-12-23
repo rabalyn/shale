@@ -291,6 +291,21 @@ impl NoteEditor {
         }
     }
 
+    /// The pulse of the line a jump landed on (EDIT-335): the whole rows of it, across the column, in the slot behind the text.
+    pub(super) fn pulse_line(&mut self, ui: &Ui, view: &View, (rel, text): (&std::path::Path, &str), column: egui::Rangef, slot: egui::layers::ShapeIdx) {
+        let ends_of = |c: usize| {
+            let byte = markdown::char_to_byte(text, c);
+            let start = text[..byte].rfind('\n').map_or(0, |i| i + 1);
+            let end = text[byte..].find('\n').map_or(text.len(), |i| byte + i);
+            (c - text[start..byte].chars().count(), c + text[byte..end].chars().count())
+        };
+        let around = |(start, end): (usize, usize)| {
+            let (first, last) = (view.char_rect(start)?, view.char_rect(end)?);
+            Some(egui::Rect::from_x_y_ranges(column, first.min.y..=last.max.y))
+        };
+        self.landing.pulse(ui, (rel, text.len()), slot, ends_of, around);
+    }
+
     /// One pass of the landing of a jump from elsewhere (EDIT-333), after the text was drawn.
     pub(super) fn land(&mut self, ui: &Ui, view: &View, rel: &std::path::Path) {
         let Some((c, _)) = self.landing.target() else { return };

@@ -278,3 +278,138 @@ fn edit_333_a_wheel_a_key_or_a_click_ends_the_landing_at_once() {
         assert!(!w.landing(), "{tag}: what the person does takes over");
     }
 }
+
+/// The box of the pulse around the row of the hit in the next frame: its stroke colour, and whether it is painted before (behind)
+/// the text. The second value says where the landing and the pulse are.
+impl W {
+    fn pulse_box(&mut self, events: Vec<Event>) -> Option<(egui::Color32, bool)> {
+        fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, out)),
+                _ => out.push(shape),
+            }
+        }
+        let out = self.hl.frame(&mut self.app, events);
+        let mut shapes = vec![];
+        out.shapes.iter().for_each(|s| flat(&s.shape, &mut shapes));
+        let (text_at, row) = shapes.iter().enumerate().find_map(|(i, s)| match s {
+            egui::Shape::Text(t) => {
+                let c = t.galley.text()[..t.galley.text().find(HIT)?].chars().count();
+                Some((i, t.galley.pos_from_cursor(egui::text::CCursor::new(egui::text::CharIndex(c))).translate(t.pos.to_vec2())))
+            }
+            _ => None,
+        })?;
+        shapes.iter().enumerate().find_map(|(i, s)| match s {
+            egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke_kind == egui::StrokeKind::Outside && r.rect.width() > 300.0 && r.rect.y_range().contains(row.center().y) => Some((r.stroke.color, i < text_at)),
+            _ => None,
+        })
+    }
+
+    fn pulsing(&self) -> bool {
+        self.app.tabbar.tabs[self.app.tabbar.active].editor.landing.pulsing().is_some()
+    }
+
+    /// Frames until the landing is over and the pulse of the line runs: no box before that.
+    fn until_pulsing(&mut self) {
+        for _ in 0..700 {
+            if self.pulsing() {
+                return;
+            }
+            assert!(self.pulse_box(vec![]).is_none(), "no pulse while the view is still on its way");
+        }
+        panic!("no pulse");
+    }
+
+    /// The window shows the note "Long" after a jump to its hit, with the pulse running.
+    fn pulsing_hit(tag: &str) -> W {
+        let long = note(120, 80, true);
+        let mut w = W::new(tag, &long);
+        w.jump(file_line(&long));
+        w.until_pulsing();
+        assert!(w.pulse_box(vec![]).is_some(), "the box is painted");
+        w
+    }
+}
+
+// spec: EDIT-335
+#[test]
+fn edit_335_the_found_line_pulses_behind_its_text_after_the_view_has_arrived_and_then_no_more() {
+    let long = note(120, 80, true);
+    let mut w = W::new("pulse", &long);
+    w.jump(file_line(&long));
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.landing() && !w.pulsing(), "still landing");
+    w.until_pulsing();
+    w.assert_in_view(true);
+    let seen: Vec<(egui::Color32, bool)> = (0..20).filter_map(|_| w.pulse_box(vec![])).collect();
+    assert_eq!(seen.len(), 20, "it stays for a while");
+    assert!(seen.iter().all(|(_, behind)| *behind), "behind the text");
+    assert!(seen.iter().any(|(c, _)| c.a() < seen[0].0.a()), "it beats");
+    // the input time of the frames runs on: after the time of the pulse it is gone and asks for nothing
+    w.hl.frames(&mut w.app, 40);
+    assert!(!w.pulsing() && w.pulse_box(vec![]).is_none());
+    w.hl.frames(&mut w.app, 2);
+    let causes = w.hl.ctx().repaint_causes();
+    assert!(!causes.iter().any(|c| c.file.ends_with("landing.rs")), "no more passes: {causes:?}");
+}
+
+// spec: EDIT-335
+#[test]
+fn edit_335_the_pulse_ends_on_a_key_a_click_an_edit_and_another_note_but_not_on_the_wheel() {
+    let key = Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let mut w = W::pulsing_hit("pulse-wheel");
+    w.wheel(-20.0);
+    assert!(w.pulsing() && w.pulse_box(vec![]).is_some(), "a wheel moves the view and the pulse goes on");
+
+    let mut w = W::pulsing_hit("pulse-key");
+    assert!(w.pulse_box(vec![key]).is_none() && !w.pulsing(), "a key ends it at once");
+
+    let mut w = W::pulsing_hit("pulse-click");
+    let pos = Pos2::new(900.0, 150.0);
+    let click = vec![Event::PointerMoved(pos), Headless::button(pos, egui::PointerButton::Primary, true)];
+    assert!(w.pulse_box(click).is_none() && !w.pulsing(), "a click ends it at once");
+
+    let mut w = W::pulsing_hit("pulse-edit");
+    w.app.notes.get_mut(Path::new("Long.md")).unwrap().text.edit(|t| t.push_str("more\n"), |()| true);
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(!w.pulsing(), "a change of the text ends it");
+
+    let mut w = W::pulsing_hit("pulse-away");
+    w.app.open(Path::new("A first.md"), false);
+    w.hl.frames(&mut w.app, 2);
+    w.app.open(Path::new("Long.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.pulsing(), "it does not come back with the note");
+}
+
+// spec: EDIT-335
+#[test]
+fn edit_335_the_pulse_is_only_painted() {
+    let long = note(120, 80, true);
+    let mut w = W::pulsing_hit("pulse-paint");
+    w.hl.frames(&mut w.app, 45);
+    assert!(!w.pulsing(), "over");
+    let doc = &w.app.notes[Path::new("Long.md")];
+    assert_eq!(&*doc.text, long.as_str());
+    assert!(!doc.dirty);
+    assert_eq!(std::fs::read_to_string(w.dir.join("Long.md")).unwrap(), long);
+    let tab = &w.app.tabbar.tabs[w.app.tabbar.active];
+    let at = crate::markdown::byte_to_char(&long, crate::markdown::line_start_byte(&long, file_line(&long)));
+    assert_eq!(tab.editor.selection_chars(w.hl.ctx()), Some((at, at)), "the cursor at the hit, nothing selected");
+}
+
+// spec: EDIT-335
+#[test]
+fn edit_335_a_heading_link_pulses_in_the_reading_view_too() {
+    let long = heading_note();
+    let mut w = W::new("pulse-reading", &long);
+    w.app.open(Path::new("Long.md"), false);
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+    w.app.open(Path::new("A first.md"), false);
+    w.hl.frames(&mut w.app, 2);
+    w.heading(&long);
+    w.until_pulsing();
+    assert!(w.pulse_box(vec![]).is_some_and(|(_, behind)| behind), "a box behind the heading");
+    w.hl.frames(&mut w.app, 45);
+    assert!(!w.pulsing() && w.pulse_box(vec![]).is_none());
+}

@@ -245,6 +245,7 @@ mod netlimits;
 mod netshare_env_tests;
 #[cfg(test)]
 mod new_note_ui_tests;
+mod pulse;
 // The block table of the windowed editor (EDIT-231, ADR-0035 step 3, #399).
 mod note_blocks;
 #[cfg(test)]

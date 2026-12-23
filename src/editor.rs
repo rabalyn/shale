@@ -2666,6 +2666,8 @@ impl NoteEditor {
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
         let (front, front_slot) = paint::front_slot(ui, text, rel);
+        // and so does the pulse of the line a jump landed on (EDIT-335)
+        let pulse_slot = self.landing.pulsing().map(|_| ui.painter().add(Shape::Noop));
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2798,6 +2800,9 @@ impl NoteEditor {
         }
         self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line, rel), base_size);
         self.land(ui, &view, rel);
+        if let Some(slot) = pulse_slot {
+            self.pulse_line(ui, &view, (rel, text), resp.rect.x_range(), slot);
+        }
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor

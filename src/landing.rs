@@ -2,8 +2,9 @@
 //! The first frame of a note knows the heights above the place only in part (a picture has no size before it is read, a block
 //! out of view is estimated), so one scroll ends at the wrong place. The landing scrolls to the place again in every pass until
 //! nothing moves for [`SETTLED`] passes, and ends at once when the person does something. It counts passes, never time (DEV-130).
+//! When the place is final its line pulses for a moment (EDIT-335), timed by egui's input time.
 
-use eframe::egui::{self, Align, Event, Rect, Ui};
+use eframe::egui::{self, layers::ShapeIdx, Align, Event, Rect, Ui};
 use std::path::{Path, PathBuf};
 
 /// The passes in a row in which nothing moved, after which the place is final.
@@ -17,6 +18,18 @@ pub struct Landing {
     /// a jump was asked for and the view has not seen it yet
     asked: bool,
     follow: Option<Follow>,
+    pulse: Option<Pulse>,
+}
+
+struct Pulse {
+    rel: PathBuf,
+    place: usize,
+    started: f64,
+    /// what `ends_of` found for the place when the pulse was first drawn
+    ends: Option<(usize, usize)>,
+    /// the length of the note then: an edit ends the pulse
+    len: usize,
+    drawn: Option<u64>,
 }
 
 struct Follow {
@@ -32,11 +45,14 @@ struct Follow {
     drawn: Option<u64>,
 }
 
-/// Whether the person did something in this pass that takes the view over from a jump.
-fn taken_over(ui: &Ui) -> bool {
-    ui.input(|i| {
-        i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::Text(_) | Event::Paste(_) | Event::Cut | Event::MouseWheel { .. } | Event::Touch { .. } | Event::Zoom(_)))
-    })
+/// Whether the person pressed a key or a button, typed or pasted in this pass.
+fn acted(ui: &Ui) -> bool {
+    ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::Text(_) | Event::Paste(_) | Event::Cut)))
+}
+
+/// Whether the person moved the view in this pass.
+fn moved(ui: &Ui) -> bool {
+    ui.input(|i| i.events.iter().any(|e| matches!(e, Event::MouseWheel { .. } | Event::Touch { .. } | Event::Zoom(_))))
 }
 
 impl Landing {
@@ -44,6 +60,7 @@ impl Landing {
     pub fn ask(&mut self) {
         self.asked = true;
         self.follow = None;
+        self.pulse = None;
     }
 
     /// Whether a jump was asked for; it is taken.
@@ -54,6 +71,7 @@ impl Landing {
     /// Start to land on `place` of the note `rel`, at the top or in the middle of the view.
     pub fn start(&mut self, rel: &Path, place: usize, align: Align) {
         self.asked = false;
+        self.pulse = None;
         self.follow = Some(Follow { rel: rel.to_path_buf(), place, align, seen: None, still: 0, passes: 0, drawn: None });
     }
 
@@ -69,8 +87,14 @@ impl Landing {
         let pass = ui.ctx().cumulative_pass_nr();
         let gone = f.rel != rel || f.drawn.is_some_and(|d| pass > d + 1);
         // (the pass of the jump itself may hold the key or the click that asked for it)
-        if gone || (f.drawn.is_some() && taken_over(ui)) {
+        let first = f.drawn.is_none();
+        if gone || (!first && acted(ui)) {
             self.follow = None;
+            return;
+        }
+        // a wheel takes the view over: the line pulses where it is
+        if !first && moved(ui) {
+            self.land(ui);
             return;
         }
         f.drawn = Some(pass);
@@ -90,9 +114,43 @@ impl Landing {
         }
         f.passes += 1;
         if f.still >= SETTLED || f.passes >= GIVE_UP {
-            self.follow = None;
+            self.land(ui);
         } else {
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The follow is over: the pulse of the place starts.
+    fn land(&mut self, ui: &Ui) {
+        let Some(f) = self.follow.take() else { return };
+        self.pulse = Some(Pulse { rel: f.rel, place: f.place, started: ui.input(|i| i.time), ends: None, len: 0, drawn: None });
+        ui.ctx().request_repaint();
+    }
+
+    /// The place whose line pulses.
+    pub fn pulsing(&self) -> Option<usize> {
+        self.pulse.as_ref().map(|p| p.place)
+    }
+
+    /// One pass of the pulse of the note `rel`, inside its scroll area, after the content: the box goes into `slot`, which was
+    /// taken behind the text. `len` is the length of the note, `ends_of` finds what the place covers (once), and `around` says
+    /// where that is on the screen (`None` while it is not laid out).
+    pub fn pulse(&mut self, ui: &Ui, (rel, len): (&Path, usize), slot: ShapeIdx, ends_of: impl FnOnce(usize) -> (usize, usize), around: impl FnOnce((usize, usize)) -> Option<Rect>) {
+        let Some(p) = self.pulse.as_mut() else { return };
+        let pass = ui.ctx().cumulative_pass_nr();
+        let gone = p.rel != rel || p.drawn.is_some_and(|d| pass > d + 1 || len != p.len);
+        let elapsed = ui.input(|i| i.time) - p.started;
+        if gone || acted(ui) || elapsed >= crate::pulse::DURATION {
+            self.pulse = None;
+            return;
+        }
+        p.drawn = Some(pass);
+        p.len = len;
+        let ends = *p.ends.get_or_insert_with(|| ends_of(p.place));
+        if let Some(rect) = around(ends) {
+            let k = crate::pulse::intensity(elapsed, crate::pulse::steady(ui.ctx()));
+            ui.painter().set(slot, crate::pulse::shapes(rect, k));
+        }
+        ui.ctx().request_repaint();
     }
 }
