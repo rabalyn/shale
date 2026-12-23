@@ -189,3 +189,16 @@ fn edit_310_tab_on_an_untouched_empty_line_indents_and_picks_nothing() {
     assert!(text.starts_with("---\n") && !text.contains(':'), "no name was picked: {text:?}");
     assert!(text.len() > 4 && text[4..].chars().all(char::is_whitespace), "the line is indented: {text:?}");
 }
+
+// spec: EDIT-297, EDIT-310
+#[test]
+fn edit_310_a_front_matter_list_with_no_match_does_not_hold_enter() {
+    let (mut ed, mut h, v, _d, rel) = setup("no-match");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\norder: [zzzqq".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(!ed.assist.front.is_open(), "a list with no match is not shown");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, "---\norder: [zzzqq\n");
+}

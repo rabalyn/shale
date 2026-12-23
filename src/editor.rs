@@ -20,6 +20,8 @@ mod context_menu;
 #[cfg(test)]
 mod context_menu_tests;
 mod embeds;
+#[cfg(test)]
+mod empty_list_ui_tests;
 mod find_ui;
 mod format;
 #[cfg(test)]

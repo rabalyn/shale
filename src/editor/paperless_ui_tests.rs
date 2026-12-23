@@ -189,3 +189,33 @@ fn ext_447_the_rebound_switch_key_works_the_old_one_does_not_and_the_line_shows_
     frame(&mut ed, &mut h, &v, &mut text, vec![chord(Key::F9)]);
     assert!(ed.assist.dms.flip, "the new key does");
 }
+
+// spec: DMS-034
+#[test]
+fn dms_034_a_list_with_no_row_does_not_hold_enter_while_searching_or_with_no_hit() {
+    // still searching: the server does not answer before Enter
+    let gate = Arc::new(std::sync::Mutex::new(()));
+    let held = gate.clone();
+    let slow: Backend = Arc::new(move |_| {
+        drop(held.lock());
+        Ok(vec![row(11, "late", "")])
+    });
+    let (mut ed, mut h, v, _d, mut text) = setup("dms34-wait", Some(slow));
+    let guard = gate.lock().unwrap();
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("- see [[d rech".into())]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert!(ed.assist.dms.open && ed.assist.dms.rows.is_empty(), "open, no row yet");
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "- see [[d rech\n- ");
+    drop(guard);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert!(!ed.assist.is_open(), "the list is closed");
+    assert_eq!(text, "- see [[d rech\n- ", "an answer that comes late writes nothing");
+
+    // no hit
+    let none: Backend = Arc::new(|_| Ok(vec![]));
+    let (mut ed, mut h, v, _d, mut text) = setup("dms34-none", Some(none));
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "- see [[d rech", |e| e.assist.dms.open && e.assist.dms.rows.is_empty());
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "- see [[d rech\n- ");
+}
