@@ -771,3 +771,26 @@ fn vault_074_cancel_keeps_the_window_open_and_the_next_close_asks_again() {
     assert!(held(&pass(&mut w, vec![], true)));
     drop(gates);
 }
+
+// spec: VAULT-074
+#[test]
+fn vault_074_a_vault_switch_waits_for_the_move_however_long_and_then_happens() {
+    let (mut w, _state, _recovery) = window("switch-moving");
+    let other = test_dir::TestDir::new("switch-moving-other");
+    std::fs::write(other.join("B.md"), "b\n").unwrap();
+    let before = w.app.vault.as_ref().unwrap().root.clone();
+    let gates = w.app.addons_move_test_job(Default::default());
+    gates.hold_the_lock();
+    w.app.open_vault_in_background(&other, After::Nothing);
+    // break: the exception for a move: the wait for a sync gives up after `SYNC_WAIT`
+    w.app.vault_leave_step(std::time::Instant::now() + super::vault_close::SYNC_WAIT * 10);
+    // break: the move in `leave_blocked`
+    assert!(w.app.pending_leave.is_some());
+    assert_eq!(w.app.vault.as_ref().unwrap().root, before);
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    crate::ui_test_support::poll_until("the other vault is opened", || {
+        pass(&mut w, vec![], false);
+        w.app.vault.as_ref().is_some_and(|v| v.root != before)
+    });
+}

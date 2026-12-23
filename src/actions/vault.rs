@@ -73,7 +73,8 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::
         let taken: std::collections::HashSet<String> = std::fs::read_dir(vault.join(parent)).map(|d| d.flatten().map(|e| crate::vault::name_key(&e.file_name().to_string_lossy())).collect()).unwrap_or_default();
         let name = crate::vault_check::free_name(proposed, f.is_dir, |n| taken.contains(&crate::vault::name_key(n)));
         let to = parent.join(&name);
-        match v.rename(tree, &f.rel, &to, ctx.env.config.update_links_on_rename) {
+        // with the journal of VAULT-075, as in the window: one that is interrupted has its links finished when the vault is opened next
+        match v.rename_journaled(tree, &crate::vault::move_journal::default_base(), &f.rel, &to, ctx.env.config.update_links_on_rename) {
             Ok(done) => {
                 // a path that was worked out before is not to be trusted any more (SYNC-145)
                 tree.moved();
@@ -174,6 +175,22 @@ mod tests {
         // nothing is left to fix
         let (code, out, _) = cli(&["vault", "check", "--fix", "--vault", at], env(&d));
         assert_eq!((code, out.as_str()), (0, "Renamed 0 files and folders.\n"));
+    }
+
+    // spec: VAULT-075
+    #[test]
+    fn vault_075_a_fix_whose_journal_cannot_be_written_renames_nothing() {
+        let d = test_dir::TestDir::new("cli-vault-fix-journal");
+        std::fs::create_dir_all(d.join("v/.shale")).unwrap();
+        let long = "x".repeat(210) + ".md";
+        std::fs::write(d.join("v").join(&long), "x").unwrap();
+        let at = d.join("v");
+        let base = crate::vault::move_journal::default_base();
+        let blocked = crate::vault::move_journal::block_for_test(&crate::vault::Vault::open(&at).unwrap(), &base);
+        let (code, out, _) = cli(&["vault", "check", "--fix", "--vault", at.to_str().unwrap()], env(&d));
+        std::fs::remove_file(blocked).unwrap();
+        assert_eq!(code, 3, "{out}");
+        assert!(at.join(&long).is_file(), "{out}");
     }
 
     // spec: CLI-032

@@ -334,6 +334,15 @@ pub(crate) fn plan_for_test(vault: &Vault, base: &Path, from: &str, to: &str) {
     write_record(base, &vault.root, &record).expect("the journal");
 }
 
+/// A file where the folder of the journals of `vault` should be, so that none can be written; the file, to remove again (tests).
+#[cfg(test)]
+pub(crate) fn block_for_test(vault: &Vault, base: &Path) -> PathBuf {
+    let place = folder_of(base, &vault.root);
+    fs::create_dir_all(base).expect("the folder of the journals");
+    fs::write(&place, "in the way").expect("the file in the way");
+    place
+}
+
 #[cfg(test)]
 #[path = "move_journal_tests.rs"]
 mod tests;
