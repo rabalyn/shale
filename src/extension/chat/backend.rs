@@ -255,10 +255,11 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
     }
     let who: SignedIn = serde_json::from_value(done["account"].clone()).map_err(|e| format!("the add-on did not say who signed in: {e}"))?;
     let row = AccountRow { id: account, user_id: who.user_id, device_id: who.device_id, homeserver: who.homeserver, oauth: who.oauth };
+    // (before the row is saved: from here on nothing may take the entry of a signed-in account away)
+    made.accounts.clear();
     inner.env.book.save(&row);
     // the add-on recorded the account: its homeserver and the account service it named are the account's own hosts from now on, which the helper has at its next start (EXT-181)
     refresh_own(&inner.hosts, &inner.env.dir);
-    made.accounts.clear();
     Ok(row)
 }
 
