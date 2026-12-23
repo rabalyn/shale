@@ -361,6 +361,7 @@ mod migrate_caldav;
 mod migrate_caldav_tests;
 mod outside_copy;
 mod paste_files;
+mod path_paste;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
@@ -550,6 +551,8 @@ pub enum Modal {
     /// what an import of two or more items made (IMP-056)
     ImportSummary(Box<crate::import::summary::ImportSummary>),
     /// pasted text with headings, none of them `#`: lift them? (EDIT-038)
+    /// a pasted text names files: copy, link or paste it (EDIT-019)
+    PathPaste(Box<path_paste::PathPaste>),
     LiftPaste {
         text: String,
     },
@@ -4996,6 +4999,19 @@ impl ShaleApp {
     }
 
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
+    /// The window below the menus: the start screen, or the tabs of the vault.
+    fn main_view(&mut self, ui: &mut Ui) {
+        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
+            self.release_notes_start_screen(ui);
+        } else if self.vault.is_none() || self.vault_load.is_loading() {
+            self.welcome(ui);
+        } else {
+            self.layout(ui);
+        }
+        // what a paste left for an editor that was not drawn goes into its note (EDIT-019)
+        self.deliver_left_inserts();
+    }
+
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
         if self.program_end.ended_by_system() {
@@ -5094,13 +5110,7 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
-        if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
-            self.release_notes_start_screen(ui);
-        } else if self.vault.is_none() || self.vault_load.is_loading() {
-            self.welcome(ui);
-        } else {
-            self.layout(ui);
-        }
+        self.main_view(ui);
         self.feed_ticks(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);

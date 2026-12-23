@@ -995,8 +995,9 @@ pub struct NoteEditor {
     pub request_focus: bool,
     /// Text to paste at the cursor in the next frame: the answer to [`EditorAction::AskLiftHeadings`] (EDIT-038).
     pub pending_paste: Option<String>,
-    /// The links of files pasted into the note that are in the vault now (MEDIA-033): put in by the next frame of the note named.
-    pub pending_insert: Option<(std::path::PathBuf, crate::media::paste_in::Insert)>,
+    /// What pastes put into the note later (MEDIA-033, EDIT-019): the links of files that are in the vault now, or a text that was held back.
+    /// Put in by the next frame of the note named; the window puts in what no frame took.
+    pub pending_insert: Vec<(std::path::PathBuf, crate::media::paste_in::Insert)>,
     /// Copies of outside media that arrived in the vault: the note (by path) and the links (by
     /// target) to point at them in the next frame of that note (MEDIA-021).
     pub pending_relink: Option<(std::path::PathBuf, Vec<(String, std::path::PathBuf)>)>,
@@ -1167,7 +1168,7 @@ impl NoteEditor {
             numbered_headings: false,
             request_focus: false,
             pending_paste: None,
-            pending_insert: None,
+            pending_insert: Vec::new(),
             pending_relink: None,
             focus_retry: 0,
             view: None,
@@ -1848,13 +1849,35 @@ impl NoteEditor {
         self.paste_media_with(ui, vault, text, rel, in_row, crate::media::clipboard_image).or(said)
     }
 
-    /// Hand the pasted files to the window, which copies them and puts their links where the cursor is now.
-    fn paste_files(&mut self, ui: &Ui, text: &str, rel: &Path, files: Vec<std::path::PathBuf>) {
+    /// A pasted text that names files is not pasted yet: the window asks what to do with it (EDIT-019). The place of the paste is the one that
+    /// every answer uses.
+    fn ask_paths(&mut self, ui: &Ui, text: &str, rel: &Path, pasted: String, files: Vec<std::path::PathBuf>) {
+        let at = self.paste_range(ui, text);
+        let linewise = self.vim_enabled && self.vim.paste_pending;
+        let (text_at, put) = if linewise {
+            let (chars, put) = self.vim.paste_spot(&pasted, text);
+            let byte = markdown::char_to_byte(text, chars);
+            (byte..byte, put)
+        } else {
+            (at.clone(), pasted)
+        };
+        let to = crate::media::paste_in::To::Note { rel: rel.to_path_buf(), text: text.to_string(), at, line: linewise };
+        let text = crate::media::paste_in::Insert { before: text.to_string(), at: text_at, line: false, links: vec![put] };
+        crate::media::clipboard::ask(ui.ctx(), crate::media::paste_in::Question { files, to, text });
+    }
+
+    /// The selection (or cursor) in bytes; the end of the text without one.
+    fn paste_range(&self, ui: &Ui, text: &str) -> Range<usize> {
         let (a, b) = self.selection(ui.ctx()).map_or((text.chars().count(), text.chars().count()), |c| {
             let (a, b) = (c.primary.index.0, c.secondary.index.0);
             (a.min(b), a.max(b))
         });
-        let at = markdown::char_to_byte(text, a)..markdown::char_to_byte(text, b);
+        markdown::char_to_byte(text, a)..markdown::char_to_byte(text, b)
+    }
+
+    /// Hand the pasted files to the window, which copies them and puts their links where the cursor is now.
+    fn paste_files(&mut self, ui: &Ui, text: &str, rel: &Path, files: Vec<std::path::PathBuf>) {
+        let at = self.paste_range(ui, text);
         // vim's `p` puts a link on a line of its own below the cursor line (as it does with a line of text)
         let line = self.vim_enabled && std::mem::take(&mut self.vim.paste_pending);
         let to = crate::media::paste_in::To::Note { rel: rel.to_path_buf(), text: text.to_string(), at, line };
@@ -1896,7 +1919,7 @@ impl NoteEditor {
         let linewise = self.vim_enabled && self.vim.paste_pending;
         let date = crate::media::local_date();
         let mut messages: Vec<String> = Vec::new();
-        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        let mut named: Option<(String, Vec<std::path::PathBuf>)> = None;
         // the lock on the vault's files, tried once and only for a paste that writes (SYNC-147): a plain text is pasted whatever the lock is doing
         let mut tree: Option<crate::git::TreeGuard> = None;
         let mut busy = false;
@@ -1929,10 +1952,10 @@ impl NoteEditor {
                             return false;
                         }
                     },
-                    // the paths of media files as text (what some file managers give) are pasted files
-                    egui::Event::Paste(t) => match crate::media::pasted_files(t) {
-                        Some(found) => {
-                            files = found;
+                    // a text that names files is held until the person has said what to do with it
+                    egui::Event::Paste(t) if named.is_none() => match crate::media::pasted_paths(t).filter(|p| crate::media::may_be_files(p)) {
+                        Some(files) => {
+                            named = Some((std::mem::take(t), files));
                             return false;
                         }
                         None => None,
@@ -1953,8 +1976,8 @@ impl NoteEditor {
             })
         });
         drop(tree);
-        if !files.is_empty() {
-            self.paste_files(ui, text, rel, files);
+        if let Some((pasted, files)) = named {
+            self.ask_paths(ui, text, rel, pasted, files);
         }
         if busy {
             messages.push(crate::i18n::tr("paste-tree-busy"));
@@ -6328,14 +6351,84 @@ mod tests {
     }
 
     /// The files that the editor handed to the window to be copied, and whether they go on a line of their own.
-    fn asked_files(ctx: &egui::Context) -> (Vec<PathBuf>, bool) {
-        use crate::media::paste_in::{Item, To};
-        match crate::media::clipboard::take_requests(ctx).as_slice() {
-            [r] => match (&r.item, &r.to) {
-                (Item::Files(files), To::Note { line, .. }) => (files.clone(), *line),
-                _ => panic!("not files for a note: {r:?}"),
-            },
-            other => panic!("{} requests", other.len()),
+    fn asked_question(ctx: &egui::Context) -> crate::media::paste_in::Question {
+        assert!(crate::media::clipboard::take_requests(ctx).is_empty(), "nothing is copied before the answer");
+        crate::media::clipboard::take_question(ctx).expect("asked")
+    }
+
+    /// The answer "Paste as text" of a question, done on the text the question was made of.
+    fn pasted_as_text(question: &crate::media::paste_in::Question) -> String {
+        let mut text = question.text.before.clone();
+        let placed = question.text.place(&text, 0);
+        text.replace_range(placed.at, &placed.text);
+        text
+    }
+
+    // spec: EDIT-019
+    #[test]
+    fn edit_019_a_text_naming_files_is_held_for_the_question() {
+        let (v, d) = vault_for_tests("paste-ask");
+        let src = test_dir::TestDir::new("paste-ask-out");
+        for n in ["a b.pdf", "notes.txt"] {
+            std::fs::write(src.join(n), n).unwrap();
+        }
+        let (pdf, txt) = (src.join("a b.pdf"), src.join("notes.txt"));
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-ask-ed"));
+        // the setting does not matter: a path always asks
+        for setting in crate::media::intake::OutsideFiles::ALL {
+            ed.assist.outside = setting;
+            let mut text = String::from("ab cd");
+            ed.pending_cursor = Some(3);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+            let pasted = format!("{}\n{}\n", txt.display(), file_uri(&pdf));
+            let before = paste_tree_of(&d);
+            let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(pasted.clone())]);
+            assert!(a.is_none() && text == "ab cd", "{text}");
+            assert_eq!(paste_tree_of(&d), before, "nothing is written before the answer");
+            let question = asked_question(&ctx);
+            assert_eq!(question.files, [txt.clone(), pdf.clone()]);
+            assert!(matches!(&question.to, crate::media::paste_in::To::Note { at, line: false, .. } if *at == (3..3)));
+            assert_eq!(pasted_as_text(&question), format!("ab {pasted}cd"));
+        }
+        // a missing file, a folder, a path of another computer and other text paste at once
+        for other in [format!("{}\n{}", pdf.display(), src.join("gone.pdf").display()), src.display().to_string(), "//host/share/x.pdf".to_string(), r"\\host\share\x.pdf".to_string(), "see /etc".to_string()] {
+            let mut text = String::new();
+            ed.pending_cursor = Some(0);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(other.clone())]);
+            assert_eq!(text, other);
+            assert!(crate::media::clipboard::take_question(&ctx).is_none(), "{other}");
+        }
+    }
+
+    // spec: EDIT-019
+    #[test]
+    fn edit_019_vim_p_on_a_text_naming_files_asks_with_the_place_of_p() {
+        let (v, _d) = vault_for_tests("paste-ask-vim");
+        let src = test_dir::TestDir::new("paste-ask-vim-out");
+        std::fs::write(src.join("x.pdf"), b"%PDF").unwrap();
+        let path = src.join("x.pdf").display().to_string();
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-ask-vim-ed"));
+        ed.vim_enabled = true;
+        // characters: after the cursor's character; whole lines: below the cursor's line; `3p`: three times
+        for (keys, pasted, want) in [("p", path.clone(), format!("a{path}lpha\nbeta")), ("p", format!("{path}\n"), format!("alpha\n{path}\nbeta")), ("2p", path.clone(), format!("a{path}{path}lpha\nbeta"))] {
+            let mut text = String::from("alpha\nbeta");
+            ed.pending_cursor = Some(0);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text(keys.into())]);
+            crate::media::clipboard::take_requests(&ctx);
+            paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(pasted)]);
+            assert_eq!(text, "alpha\nbeta");
+            let question = asked_question(&ctx);
+            assert!(matches!(question.to, crate::media::paste_in::To::Note { line: true, .. }));
+            assert_eq!(pasted_as_text(&question), want, "{keys}");
+            assert!(!ed.vim.paste_pending);
         }
     }
 
@@ -6482,7 +6575,7 @@ mod tests {
         let requests = crate::media::clipboard::take_requests(&ctx);
         let crate::media::paste_in::To::Note { text: before, at, line, .. } = requests[0].to.clone() else { panic!("a note") };
         assert_eq!((before.as_str(), at.clone(), line), ("ab cd", 3..3, false));
-        ed.pending_insert = Some((rel.to_path_buf(), crate::media::paste_in::Insert { before, at, line, links: vec!["![[x.png]]".into(), "[[y]]".into()] }));
+        ed.pending_insert.push((rel.to_path_buf(), crate::media::paste_in::Insert { before, at, line, links: vec!["![[x.png]]".into(), "[[y]]".into()] }));
         frame(&mut ed, &mut text, &mut undo);
         assert_eq!(text, "ab ![[x.png]]\n[[y]]cd");
         assert!(undo.of(rel).undo(&mut text).is_some());
@@ -6688,8 +6781,8 @@ mod tests {
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(list)]);
         assert!(a.is_none() && text.is_empty(), "{text}");
         assert_eq!(paste_tree_of(&d), before, "the window's thread copies nothing");
-        let (files, _) = asked_files(&ctx);
-        assert_eq!(files, ["a b.pdf", "clip.mp4", "p.png"].map(|n| src.join(n)));
+        let question = asked_question(&ctx);
+        assert_eq!(question.files, ["a b.pdf", "clip.mp4", "p.png"].map(|n| src.join(n)));
         // any other text pastes as it is, a missing file too
         let mut text = String::new();
         ed.pending_cursor = Some(0);
@@ -6854,8 +6947,9 @@ mod tests {
         crate::media::clipboard::take_requests(&ctx);
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste(file_uri(&f))]);
         assert!(a.is_none());
-        let (files, line) = asked_files(&ctx);
-        assert_eq!((files, line), (vec![f], true));
+        let question = asked_question(&ctx);
+        assert!(matches!(question.to, crate::media::paste_in::To::Note { line: true, .. }));
+        assert_eq!(question.files, [f]);
         assert!(!ed.vim.paste_pending);
         // plain text with p stays as before
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Text("p".into())]);

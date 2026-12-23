@@ -55,6 +55,13 @@ pub(super) fn formula_modal(tex: &str) -> Modal {
     Modal::Formula(Box::new(builder))
 }
 
+fn path_modal() -> Modal {
+    use crate::media::paste_in::{Insert, Question, To};
+    let to = To::Note { rel: "Plan.md".into(), text: String::new(), at: 0..0, line: false };
+    let text = Insert { before: String::new(), at: 0..0, line: false, links: vec![PASTED_TEXT.to_string()] };
+    Modal::PathPaste(Box::new(super::path_paste::PathPaste { question: Question { files: Vec::new(), to, text }, root: PathBuf::new() }))
+}
+
 /// The dialogs that hold text, each with something typed: the name its words say, the dialog, and a word of its text.
 pub(super) fn dialogs_with_text() -> Vec<(&'static str, Modal, &'static str)> {
     vec![
@@ -62,6 +69,7 @@ pub(super) fn dialogs_with_text() -> Vec<(&'static str, Modal, &'static str)> {
         ("Event", event_modal(EVENT_TITLE), EVENT_TITLE),
         ("Formula builder", formula_modal(FORMULA_TEX), FORMULA_TEX),
         ("Lift headings?", Modal::LiftPaste { text: format!("## {PASTED_TEXT}\n") }, PASTED_TEXT),
+        ("Paste a path", path_modal(), PASTED_TEXT),
     ]
 }
 
@@ -265,6 +273,7 @@ fn data_033_each_dialog_says_what_it_holds_and_what_it_holds_is_the_text_to_keep
         (event_modal(EVENT_TITLE), "Event", EVENT_TITLE),
         (formula_modal(FORMULA_TEX), "Formula builder", FORMULA_TEX),
         (Modal::LiftPaste { text: PASTED_TEXT.to_string() }, "Lift headings?", PASTED_TEXT),
+        (path_modal(), "Paste a path", PASTED_TEXT),
         (rename(format!("{name}-new")), "Rename Plan.md", "-new"),
         (Modal::NewFolder { parent: PathBuf::new(), name: "Ideas".to_string() }, "New folder in ", "Ideas"),
         (Modal::PaperlessUpload(Box::new(paperless)), "Paperless upload", "-changed"),

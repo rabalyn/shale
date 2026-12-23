@@ -70,17 +70,25 @@ impl ShaleApp {
         for request in crate::media::clipboard::take_requests(ctx) {
             self.start_paste(request);
         }
+        if let Some(question) = crate::media::clipboard::take_question(ctx) {
+            self.ask_about_paths(question);
+        }
     }
 
-    fn start_paste(&mut self, Request { item, to }: Request) {
-        let Some(v) = self.vault.as_ref() else {
-            self.toast("Open a vault first: a pasted file is copied into it");
-            return;
-        };
-        let how = match &to {
+    fn start_paste(&mut self, request: Request) {
+        let how = match &request.to {
             To::Note { .. } => self.cfg.outside_files.choice().unwrap_or_default(),
             // an attachment is a file of the vault: a link to a place outside cannot be sent
             _ => crate::media::intake::Choice::Copy,
+        };
+        self.start_copy(request, how);
+    }
+
+    /// Bring what was pasted into the vault in a background job.
+    pub(crate) fn start_copy(&mut self, Request { item, to }: Request, how: crate::media::intake::Choice) {
+        let Some(v) = self.vault.as_ref() else {
+            self.toast("Open a vault first: a pasted file is copied into it");
+            return;
         };
         let (root, libraries, date) = (v.root.clone(), v.libraries().to_vec(), crate::media::local_date());
         let media = crate::media::MediaFolder::load(&root);
@@ -174,7 +182,21 @@ impl ShaleApp {
 
     /// Put the links of a paste into the note `rel`: the editor that shows it does it as one step of its undo in its next frame; else the text is
     /// changed here. Ok(true): the place of the paste is gone and the links are at the cursor. Err: why they are nowhere.
-    fn paste_into_note(&mut self, rel: &std::path::Path, insert: paste_in::Insert) -> Result<bool, String> {
+    pub(super) fn paste_into_note(&mut self, rel: &std::path::Path, insert: paste_in::Insert) -> Result<bool, String> {
+        self.check_target(rel)?;
+        if self.current_path().as_deref() == Some(rel) && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| !t.reading) {
+            let elsewhere = self.notes.get(rel).is_some_and(|d| insert.place(&d.text, d.text.len()).elsewhere);
+            self.tabbar.tabs[self.tabbar.active].editor.pending_insert.push((rel.to_path_buf(), insert));
+            if let Some(ctx) = &self.ctx {
+                ctx.request_repaint();
+            }
+            return Ok(elsewhere);
+        }
+        Ok(self.insert_into_doc(rel, &insert))
+    }
+
+    /// Err: why nothing can be put into the note `rel`.
+    fn check_target(&mut self, rel: &std::path::Path) -> Result<(), String> {
         let name = rel_to_string(rel);
         if !self.all_tabs_mut().any(|t| matches!(&t.view, View::Note(p) if p == rel)) {
             return Err(format!("“{name}” was closed"));
@@ -183,13 +205,12 @@ impl ShaleApp {
         if doc.unreadable.is_some() {
             return Err(format!("“{name}” could not be read, so it is not changed"));
         }
-        let elsewhere = insert.place(&doc.text, doc.text.len()).elsewhere;
-        if self.current_path().as_deref() == Some(rel) && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| !t.reading) {
-            let t = &mut self.tabbar.tabs[self.tabbar.active];
-            t.editor.pending_insert = Some((rel.to_path_buf(), insert));
-            return Ok(elsewhere);
-        }
-        let Some(doc) = self.notes.get_mut(rel) else { return Ok(elsewhere) };
+        Ok(())
+    }
+
+    /// Change the text of a note that no editor changes, as one step of its undo. True: the place of the paste was gone.
+    fn insert_into_doc(&mut self, rel: &std::path::Path, insert: &paste_in::Insert) -> bool {
+        let Some(doc) = self.notes.get_mut(rel) else { return false };
         let old = doc.text.to_string();
         let placed = insert.place(&old, old.len());
         let mut new = old.clone();
@@ -203,7 +224,23 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(rel, &new);
         }
-        Ok(elsewhere)
+        placed.elsewhere
+    }
+
+    /// After the notes are drawn: put in what a paste left for an editor that was not drawn with that note this frame (another tab was chosen, or
+    /// the tab went to another note), so that nothing is lost.
+    pub(crate) fn deliver_left_inserts(&mut self) {
+        let left: Vec<(PathBuf, paste_in::Insert)> = self.all_tabs_mut().flat_map(|t| std::mem::take(&mut t.editor.pending_insert)).collect();
+        for (rel, insert) in left {
+            match self.check_target(&rel) {
+                Ok(()) => {
+                    if self.insert_into_doc(&rel, &insert) {
+                        self.toast(paste_in::MOVED);
+                    }
+                }
+                Err(why) => self.toast(format!("{why}, so nothing was added")),
+            }
+        }
     }
 }
 

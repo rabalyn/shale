@@ -713,6 +713,25 @@ impl Vim {
         }
     }
 
+    /// Where a `p` puts `clip` in `text` (in characters) and what it puts there: after the cursor, or below the line when `clip` is whole lines
+    /// (`3p`: that many times). The count of the `p` is used up.
+    pub fn paste_spot(&mut self, clip: &str, text: &str) -> (usize, String) {
+        self.paste_pending = false;
+        let clip = clip.repeat(std::mem::replace(&mut self.paste_count, 1).max(1));
+        let c: Vec<char> = text.chars().collect();
+        let pos = self.cursor.min(c.len());
+        if clip.ends_with('\n') {
+            let e = line_end(&c, pos);
+            if e < c.len() {
+                (e + 1, clip)
+            } else {
+                (e, format!("\n{}", clip.trim_end_matches('\n')))
+            }
+        } else {
+            (if line_end(&c, pos) > line_start(&c, pos) { pos + 1 } else { pos }, clip)
+        }
+    }
+
     /// The clipboard text arrived after `p` (`3p`: that many times): put it after the cursor, or below the line when it
     /// is whole lines.
     pub fn paste(&mut self, clip: &str, text: &mut String, fx: &mut Effects) {
@@ -720,25 +739,10 @@ impl Vim {
         if clip.is_empty() {
             return;
         }
-        let clip = clip.repeat(std::mem::replace(&mut self.paste_count, 1).max(1));
-        let clip = clip.as_str();
-        let c: Vec<char> = text.chars().collect();
-        let pos = self.cursor.min(c.len());
-        if clip.ends_with('\n') {
-            let e = line_end(&c, pos);
-            if e < c.len() {
-                replace_chars(text, e + 1, e + 1, clip);
-                self.cursor = e + 1;
-            } else {
-                let body = clip.trim_end_matches('\n');
-                replace_chars(text, e, e, &format!("\n{body}"));
-                self.cursor = e + 1;
-            }
-        } else {
-            let at = if line_end(&c, pos) > line_start(&c, pos) { pos + 1 } else { pos };
-            replace_chars(text, at, at, clip);
-            self.cursor = at + clip.chars().count() - 1;
-        }
+        let linewise = clip.ends_with('\n');
+        let (at, put) = self.paste_spot(clip, text);
+        replace_chars(text, at, at, &put);
+        self.cursor = if linewise { at + usize::from(put.starts_with('\n')) } else { at + put.chars().count() - 1 };
         let c2: Vec<char> = text.chars().collect();
         self.cursor = clamp_normal(&c2, self.cursor);
         fx.changed = true;
