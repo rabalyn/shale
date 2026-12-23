@@ -69,6 +69,8 @@ pub const SHORT: &[(&str, &str)] = &[
     ("search.filter_form", "Filter form"),
     ("list.filter_form", "Filter form"),
     ("note.link_download", "Link or download"),
+    ("note.link_size", "Picture size"),
+    ("note.link_location", "Picture location"),
     ("mail.mark", "Mark message"),
     ("global.user_guide", "User guide"),
     ("global.prev_tab", "Prev tab"),

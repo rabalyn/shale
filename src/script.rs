@@ -1150,6 +1150,9 @@ mod tests {
                     "chat-thread",
                     "chat-settings",
                     "zammad-settings",
+                    "netbox-settings",
+                    "immich-settings",
+                    "link-sources",
                     "chat-verify",
                     "chat-recovery",
                     "chat-incoming",
@@ -1163,7 +1166,7 @@ mod tests {
                     "search",
                     "start",
                 ];
-                assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
+                assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:", "link-sources:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
             }
             if let Some(v) = k("vault") {
                 assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);

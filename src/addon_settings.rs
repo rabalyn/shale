@@ -31,6 +31,11 @@ pub fn name_of(id: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The name in the texts of an add-on's page (EXT-232): the `name` of its manifest, else the one made from the id. Never the name of a folder.
+pub fn shown_name(manifest_name: Option<&str>, id: &str) -> String {
+    manifest_name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| name_of(id), str::to_string)
+}
+
 /// The name the pages show for add-on `id`: the `name` of its manifest, else the id as written (the importers' list and Settings → Add-ons).
 pub fn addon_name(manifest_name: Option<&str>, id: &str) -> String {
     manifest_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id).to_string()

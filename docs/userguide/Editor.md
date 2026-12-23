@@ -272,6 +272,8 @@ and **⋯** (**More buttons**).
   `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
   [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
   and the reading view, a new page in the PDF, see [[PDF]]) and template.
+  At the end, an add-on can offer something to insert, such as **Picture from Immich**: it opens the add-on's search
+  with Download chosen.
 - **⋯** has **Plain highlight** (it writes Markdown's `==text==`; the highlighter button in the row writes a colour), `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
   (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
   not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
@@ -325,7 +327,7 @@ selection. Paste does what Ctrl+V does, with pictures, files and links.
   only the note link (around the words) and the web link can be chosen.
 - **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
   carousel, table, callout, code block, formula, horizontal rule, page break, template), and, while the thesis bar is
-  shown, the entries of [[#The thesis bar]].
+  shown, the entries of [[#The thesis bar]]. What an add-on can insert, such as **Picture from Immich**, is there too.
 - **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
   formatting. Each entry does what the toolbar button does and shows
   what you can type for it and its key.
@@ -776,8 +778,17 @@ mode): you can give it, for example, **Space P**.
 below the link, in a note, in the [[Reading view]] and on the mark of a link in a drawing. The preview closes by itself when the
 pointer has left both the link and the preview for a moment, on **Esc** or on a click elsewhere; a click
 inside it, or **Shift+K** (in the editor), makes it stay like one opened by the keyboard. Links to a note that does not
-exist and web links show no hover preview. Settings → Editor → "Preview a link on
+exist show no hover preview, nor do web links, except one with a card (below). Settings → Editor → "Preview a link on
 hover" sets the time in milliseconds; 0 turns it off.
+
+**The command.** **Preview the link at the cursor** (in the command palette; it has no key of its own until you
+give it one) opens the same preview with or without the vim-style keys.
+
+**Cards of add-ons.** An add-on that declares a link source knows the pages of its server. A web link to one of them
+(below the address of one of the add-on's accounts) shows a card in the preview: what the thing is, its state, some
+fields and tags. It opens when the pointer rests on the link, with **Shift+K** or with the command; **Enter** opens
+the browser. Shale asks the add-on only then, and keeps the cards in memory only: a card older than five minutes is
+shown with its time while it is asked again. When there is no card, the preview says why.
 
 The preview's size can be changed: drag one of its four edges or four corners (the mouse pointer
 turns into a resize arrow). The preview stays open while you drag, and the editor's cursor stays where

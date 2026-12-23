@@ -349,6 +349,7 @@ impl NoteEditor {
             if let Some(t) = next_toggle {
                 ui.ctx().request_repaint_after_secs(t as f32);
             }
+            self.caret_rect = Some(ch);
             if normal {
                 self.vim_cursor_rect = Some(ch);
             }

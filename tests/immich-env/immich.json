@@ -1,0 +1,6 @@
+{
+  "machineLearning": { "enabled": false },
+  "newVersionCheck": { "enabled": false },
+  "map": { "enabled": false },
+  "backup": { "database": { "enabled": false } }
+}

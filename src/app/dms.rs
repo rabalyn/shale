@@ -8,7 +8,7 @@ use crate::dms::fetch::{self, Running};
 use crate::dms::links::{self, Recogniser};
 use crate::dms::settings::Pick;
 use crate::dms::{consent, pick};
-use eframe::egui::Context;
+use eframe::egui::{self, Context};
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
@@ -38,6 +38,32 @@ impl ShaleApp {
     /// Start the download of a document whose link waits in `note` (DMS-040, DMS-045).
     pub(crate) fn dms_start(&mut self, id: u64, title: &str, note: &Path, ctx: &Context) {
         self.dms_start_link(id, title, note, None, ctx);
+    }
+
+    /// The question before the first Paperless document is saved into this vault (DMS-043); false once it is answered or closed.
+    pub(crate) fn paperless_consent(&mut self, ctx: &Context, id: u64, title: &str, note: &Path, link: Option<&str>) -> bool {
+        let mut keep = true;
+        let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
+            crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Add-ons → Paperless works without it for plain links.");
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Allow").strong()).clicked() {
+                    match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
+                        Some(Ok(())) => self.dms_start_link(id, title, note, link.map(str::to_string), ctx),
+                        Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
+                        None => {}
+                    }
+                    keep = false;
+                }
+                if ui.button("Not now").on_hover_text("The note keeps the link to the document in Paperless").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if resp.should_close() {
+            keep = false;
+        }
+        keep
     }
 
     /// [`ShaleApp::dms_start`] for a link that is in the note already (DMS-058): `link` is its text, which the file replaces; none:

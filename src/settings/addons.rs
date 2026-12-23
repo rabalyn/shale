@@ -9,7 +9,7 @@ use super::addon_page;
 use super::anchor::anchor;
 use crate::addons::path::check_relative;
 use crate::app::ShaleApp;
-use crate::extension::app::page::{self, name_of, Page, Row};
+use crate::extension::app::page::{self, Page, Row};
 use crate::extension::app::requires::{Fix, Needs};
 use crate::extension::app::AddonsApp;
 use crate::extension::services::folders::chosen;
@@ -188,7 +188,7 @@ pub(super) fn family_folders(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<Stri
         if families.is_empty() {
             continue;
         }
-        theme::section(ui, format!("Folders of {}", name_of(&shipped.id)));
+        theme::section(ui, format!("Folders of {}", app.shown_name(&shipped.id)));
         for (family, _) in families {
             let id = ui.scope_id().with(("addon-family-folder", &shipped.id, &family));
             let mut text: String = ui.memory(|m| m.data.get_temp(id)).unwrap_or_else(|| folder_now(addons, &shipped.id, &manifest, &family));

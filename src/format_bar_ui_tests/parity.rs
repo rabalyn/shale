@@ -347,10 +347,18 @@ fn pictures_are_right(seen: &BTreeMap<&'static str, Vec<Row>>) {
     let echo = seen["link"].iter().find(|r| r.name == "Echo").expect("the link source");
     assert_eq!(echo.picture, reference(|p, r| crate::layout::paint_named(p, r, "link", crate::theme::palette().text)), "the link source has its icon");
     assert_eq!(seen["link"].iter().filter(|r| !r.picture.is_empty()).count(), 1);
+    let insert = seen["insert"].last().expect("what the link source inserts");
+    assert_eq!(insert.name, INSERTS);
+    assert_eq!(insert.picture, reference(|p, r| crate::layout::paint_named(p, r, "server", crate::theme::palette().text)), "with the icon it has for that");
+    assert_eq!(seen["insert"].iter().filter(|r| !r.picture.is_empty()).count(), 1);
 }
+
+/// What the link source of [`register`] can insert.
+const INSERTS: &str = "Picture from Echo";
 
 fn register(owner: &str, prefix: &str) {
     crate::link_prefix::register(owner, crate::link_prefix::Shown { name: "Echo", icon: "link" }, prefix, None, std::sync::Arc::new(Silent));
+    crate::link_prefix::offer_insert(owner, Some(crate::link_prefix::Shown { name: INSERTS, icon: "server" }));
 }
 
 // spec: EDIT-328, EDIT-332
@@ -366,6 +374,8 @@ fn edit_332_the_menus_of_the_toolbar_and_of_the_right_click_have_the_same_rows_a
     let bold = seen["format"].iter().find(|r| r.name == tr("menu-bold")).expect("bold");
     assert_eq!((bold.typed.as_str(), bold.key.as_str()), ("**text**", "Alt+B"));
     assert_eq!(seen["link"].iter().find(|r| r.name == "Echo").map(|r| r.typed.as_str()), Some("[[tqpa "));
+    let insert = seen["insert"].last().expect("what the source inserts");
+    assert_eq!((insert.typed.as_str(), Some(insert.key.clone())), ("[[tqpa ", fx.app.keymap.hint(Action::LinkDownload)));
     crate::link_prefix::unregister(owner);
 }
 
@@ -382,6 +392,7 @@ fn edit_332_the_menus_stay_the_same_in_german_with_keys_rebound_and_unbound() {
     saved.insert(Action::NoteItalic.def().id.to_string(), vec![]);
     saved.insert(Action::NoteCallout.def().id.to_string(), vec!["Alt+G".to_string()]);
     saved.insert(Action::NoteTable.def().id.to_string(), vec![]);
+    saved.insert(Action::LinkDownload.def().id.to_string(), vec!["Alt+Shift+Y".to_string()]);
     fx.app.keymap = Keymap::from_overrides_for(&saved, false);
     fx.hl.frames(&mut fx.app, 3);
     let seen = compare(&mut fx);
@@ -390,6 +401,7 @@ fn edit_332_the_menus_stay_the_same_in_german_with_keys_rebound_and_unbound() {
     assert_eq!(key("format", Cmd::Bold).as_deref(), Some("Alt+Z"));
     assert_eq!(key("format", Cmd::Italic).as_deref(), Some(""));
     assert_eq!(key("insert", Cmd::Table).as_deref(), Some(""));
+    assert_eq!(seen["insert"].last().map(|r| r.key.as_str()), fx.app.keymap.hint(Action::LinkDownload).as_deref(), "what the source inserts, with the new key");
     assert_eq!(tr("menu-bold"), "Fett", "the menus are in German");
     crate::i18n::select("en");
     crate::link_prefix::unregister(owner);
@@ -413,6 +425,10 @@ fn edit_332_the_room_between_a_picture_and_the_name_is_the_same_in_every_list_at
         lists.push(("toolbar links", rows(&toolbar(&mut fx, &link, &[]))));
         close(&mut fx);
         lists.push(("right-click links", rows(&menu(&mut fx, std::slice::from_ref(&link)))));
+        close(&mut fx);
+        lists.push(("toolbar inserts", rows(&toolbar(&mut fx, &insert, &[]))));
+        close(&mut fx);
+        lists.push(("right-click inserts", rows(&menu(&mut fx, std::slice::from_ref(&insert)))));
         close(&mut fx);
         lists.push(("right-click colours", rows(&menu(&mut fx, &[tr("menu-format"), tr("menu-highlight-colour")]))));
         close(&mut fx);

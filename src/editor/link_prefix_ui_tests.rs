@@ -26,7 +26,7 @@ struct TwoRows {
 impl Source for TwoRows {
     fn list(&self, _typed: &str) -> Listing {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        let row = |label: &str, detail: &str, link: String| Row { label: label.into(), detail: detail.into(), link };
+        let row = |label: &str, detail: &str, link: String| Row { label: label.into(), detail: detail.into(), link, download: None };
         Listing {
             header: "Test forges".into(),
             rows: vec![row("shale#12 Search", "ada/shale", link_prefix::markdown_link("shale#12 x](https://evil.example.test/) [y", ONE)), row("shale#13 Other", "ada/shale", link_prefix::markdown_link("shale#13", TWO))],
@@ -149,7 +149,7 @@ fn issue_link(word: &str) -> String {
 
 impl Source for Shifting {
     fn list(&self, _typed: &str) -> Listing {
-        let rows = PHASES[self.revision.load(Ordering::Relaxed) as usize].iter().map(|w| Row { label: (*w).into(), detail: String::new(), link: issue_link(w) }).collect();
+        let rows = PHASES[self.revision.load(Ordering::Relaxed) as usize].iter().map(|w| Row { label: (*w).into(), detail: String::new(), link: issue_link(w), download: None }).collect();
         Listing { header: "Test shifting".into(), rows, hint: None }
     }
 

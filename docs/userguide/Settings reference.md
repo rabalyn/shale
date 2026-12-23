@@ -298,6 +298,26 @@ These are the settings of the vault, kept in `.shale/settings.json` under `paper
 
 The state of a sync (which query is seeded, the cursor of a seed that stopped, the start time of the last good run) is not a setting: it is kept per vault and account in Shale's data folder, `zammad/`, and removed with the account.
 
+## NetBox ([[NetBox]])
+
+| Key | Default | Where |
+|---|---|---|
+| `addons.netbox.accounts` | empty | Settings → Add-ons → NetBox (its own page): the accounts, one table `[[addons.netbox.accounts]]` each: `id`, `name`, `url` (`https`, or `http` for a server on this computer; a path below the host is kept) and the types to search, `search_devices`, `search_virtual_machines`, `search_ip_addresses`, `search_prefixes`, `search_vlans`, `search_sites` (on) and `search_racks`, `search_circuits`, `search_clusters`, `search_tenants` (off). The token is **never** in the file: it is in the system keyring |
+| `addons.netbox.link_prefix` | empty (`n`) | Settings → Add-ons → NetBox → Prefix after [[: one to eight letters or digits; a prefix that Shale or another add-on has is not used |
+
+## Immich ([[Immich]])
+
+| Key | Default | Where |
+|---|---|---|
+| `addons.immich.accounts` | empty | Settings → Add-ons → Immich (its own page): the accounts, one table `[[addons.immich.accounts]]` each: `id`, `name`, `url` (`https`, or `http` for a server on this computer; a path below the host is kept) and `search_content` (on: also search by what is in the picture). The API key is **never** in the file: it is in the system keyring |
+| `addons.immich.link_prefix` | empty (`i`) | Settings → Add-ons → Immich → Prefix after [[: one to eight letters or digits; a prefix that Shale or another add-on has is not used |
+| `addons.immich.picture_size` | `2048` (`original`, `1024`, `2048`, `4096`) | Settings → Add-ons → Immich → Size of a downloaded picture: the longest side of the saved picture, or the original; can be changed for one pick |
+| `addons.immich.picture_location` | `remove` (`keep`, `remove`) | Settings → Add-ons → Immich → Location of a downloaded picture: whether the saved picture keeps the place where it was taken; can be changed for one pick |
+
+A link source whose finds can be downloaded ([[Notes and links#Suggestions while you type]]) may also have the settings
+`addons.<name>.picture_size` (`original`, `1024`, `2048` or `4096`; `2048` when unset) and `addons.<name>.picture_location` (`keep` or
+`remove`; `remove` when unset), on its page in Settings → Add-ons: what a download starts with.
+
 ## Search ([[Search and pickers]])
 
 ![[settings-search.webp]]
@@ -462,7 +482,7 @@ Add-ons page has a link **Open the page of …** for each add-on. The search fin
 | `enabled_addons` | empty (not in the file while empty: every add-on is off); the ids of the add-ons that are on, such as `["zammad"]`; the id of an add-on that is not installed stays | Settings → Add-ons, the box of each add-on |
 | `requires` | empty (not in `.shale/settings.json` while empty); the ids of the add-ons this vault uses, sorted, written when an add-on is first started for the vault and read when it opens | written by Shale; shown as "Needed by this vault" in Settings → Add-ons when one is missing or off |
 | `addons.<id>.<name>` | the settings of an add-on, one table `[addons.<id>]` for each add-on that declares settings, each with the default and the description its manifest gives (a list of rows is written as `[[addons.<id>.<name>]]` tables, up to the number the manifest allows); the table of an add-on that is not installed, or whose settings Shale cannot show, is kept as it is | Settings → Add-ons → the add-on, "Settings" |
-| `addons.<id>.accounts` | the accounts of an add-on, one `[[addons.<id>.accounts]]` table each: `id` (made by Shale), `name`, `url`, `folder`, `sync_on_start` (default true), `sync_hours` (default 1; 0: not regularly) and the fields the add-on's manifest asks for (a list of entries is `[[addons.<id>.accounts.<name>]]`); a secret is never in the file, it is in the system keyring; the table of an add-on that is not installed is kept as it is | Settings → Add-ons → the add-on, "Accounts of …" |
+| `addons.<id>.accounts` | the accounts of an add-on, one `[[addons.<id>.accounts]]` table each: `id` (made by Shale), `name`, `url`, `folder`, `sync_on_start` (default true), `sync_hours` (default 1; 0: not regularly) and the fields the add-on's manifest asks for (a list of entries is `[[addons.<id>.accounts.<name>]]`); a secret is never in the file, it is in the system keyring; an add-on that only answers and never syncs (NetBox, Immich) does not use `folder`, `sync_on_start` and `sync_hours`, and its form does not show them; the table of an add-on that is not installed is kept as it is | Settings → Add-ons → the add-on, "Accounts of …" |
 | `addons.<id>.folders` | empty (not in the file while empty); a table of the folder below the addons folder for each kind of note of an add-on that has a folder of its own, by the name of the kind (`addons.zammad.folders.contact`); a kind that is not in it uses the folder the add-on gives it | Settings → Add-ons, "Folders of …" (a name that is not a plain folder below the addons folder, or that another kind of the add-on uses, is refused and the old one stays) |
 | `addon_grants` | empty (not in the file while empty); for each add-on id what it may write into this vault: its `folders`, the vault-relative folders the question named (an entry with none lets the add-on write nothing) | Settings → Add-ons, "In this vault" and Revoke |
 

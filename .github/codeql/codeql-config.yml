@@ -49,6 +49,8 @@ paths-ignore:
   - crates/shale-addon-forge/src/fake_net.rs
   - crates/shale-addon-forge/src/fake_server.rs
   - crates/shale-addon-forge/tests/fixtures/**
+  - crates/shale-addon-netbox/src/fake_server.rs
+  - crates/shale-addon-immich/src/fake_server.rs
   - crates/shale-addon-zammad/src/fake_host.rs
   - crates/shale-addon-zammad/src/fake_server.rs
   - crates/shale-addon-xwiki/src/fake_host.rs

@@ -79,6 +79,8 @@ pub(crate) fn icon_named(name: Option<&str>) -> Icon {
         Some("link") => Icon::Link,
         Some("mail") => Icon::Mail,
         Some("paperless") => Icon::Files,
+        Some("picture") => Icon::Picture,
+        Some("server") => Icon::Server,
         Some("tasks") => Icon::Tasks,
         Some("ticket") => Icon::Ticket,
         _ => Icon::Addon,

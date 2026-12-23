@@ -129,10 +129,27 @@ impl Validate for AccountRecord {
 }
 
 /// The manifest's `account_schema` (EXT-104): the fields of an account besides the host's own.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountSchema {
     #[serde(default)]
     pub fields: Vec<SchemaField>,
+    /// The accounts have something to sync; false: the add-on only answers (links, cards) and no sync is ever asked of it (EXT-456).
+    #[serde(default = "syncs", skip_serializing_if = "is_true")]
+    pub sync: bool,
+}
+
+impl Default for AccountSchema {
+    fn default() -> Self {
+        AccountSchema { fields: Vec::new(), sync: true }
+    }
+}
+
+fn syncs() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 fn check_field(path: &str, f: &SchemaField, in_record: bool, seen: &mut Vec<String>) -> Result<(), ValidationError> {
@@ -244,7 +261,7 @@ mod tests {
 
     fn schema() -> AccountSchema {
         let queries = SchemaField { fields: vec![field("name", FieldKind::Text), field("search", FieldKind::Text), field("paused", FieldKind::Checkbox)], max_records: Some(50), ..field("queries", FieldKind::List) };
-        AccountSchema { fields: vec![field("token", FieldKind::Secret), field("max_file_mb", FieldKind::Number), queries] }
+        AccountSchema { sync: true, fields: vec![field("token", FieldKind::Secret), field("max_file_mb", FieldKind::Number), queries] }
     }
 
     // spec: EXT-104
@@ -261,10 +278,22 @@ mod tests {
         assert_eq!(serde_json::from_value::<AccountSchema>(json!({})).unwrap(), AccountSchema::default());
     }
 
+    // spec: EXT-456
+    #[test]
+    fn ext_456_accounts_sync_unless_the_manifest_says_they_do_not() {
+        let old: AccountSchema = serde_json::from_value(json!({"fields": []})).unwrap();
+        assert!(old.sync, "a manifest without the word syncs as before");
+        assert!(serde_json::to_value(&old).unwrap().get("sync").is_none(), "the default is not written");
+        let never: AccountSchema = serde_json::from_value(json!({"sync": false})).unwrap();
+        assert!(!never.sync);
+        assert_eq!(serde_json::to_value(&never).unwrap()["sync"], json!(false));
+        never.validate().unwrap();
+    }
+
     // spec: EXT-194
     #[test]
     fn ext_194_the_login_field_kind_is_valid_in_an_account_schema_but_not_in_a_record_and_an_unknown_kind_is_still_refused() {
-        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
         let login = field("server", FieldKind::Login);
         with(login.clone()).validate().unwrap();
         assert_eq!(serde_json::to_value(&login).unwrap()["kind"], json!("login"));
@@ -278,12 +307,12 @@ mod tests {
     // spec: EXT-104
     #[test]
     fn ext_104_a_schema_that_breaks_the_rules_is_refused() {
-        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
         let list = |cols: Vec<SchemaField>| SchemaField { fields: cols, ..field("rows", FieldKind::List) };
         for host in HOST_ACCOUNT_FIELDS {
             assert!(with(field(host, FieldKind::Text)).validate().is_err(), "{host} belongs to the host");
         }
-        assert!(AccountSchema { fields: vec![field("a", FieldKind::Text), field("a", FieldKind::Number)] }.validate().is_err(), "twice");
+        assert!(AccountSchema { sync: true, fields: vec![field("a", FieldKind::Text), field("a", FieldKind::Number)] }.validate().is_err(), "twice");
         assert!(with(field("", FieldKind::Text)).validate().is_err());
         assert!(with(field("a", FieldKind::Other("map".into()))).validate().is_err(), "an unknown kind cannot be drawn");
         assert!(with(field("a", FieldKind::Password)).validate().is_err());
@@ -296,7 +325,7 @@ mod tests {
         assert!(with(SchemaField { fields: vec![field("x", FieldKind::Text)], ..field("a", FieldKind::Text) }).validate().is_err(), "columns on a text");
         assert!(with(SchemaField { label: "l".repeat(MAX_TEXT + 1), ..field("a", FieldKind::Text) }).validate().is_err());
         let many: Vec<SchemaField> = (0..=MAX_SMALL_LIST).map(|i| field(&format!("f{i}"), FieldKind::Text)).collect();
-        assert!(AccountSchema { fields: many }.validate().is_err());
+        assert!(AccountSchema { sync: true, fields: many }.validate().is_err());
     }
 
     // spec: EXT-104
@@ -304,7 +333,7 @@ mod tests {
     fn ext_104_a_row_action_names_columns_of_its_list_and_only_a_list_has_one() {
         let row_action = |params: &[(&str, &str)]| RowAction { action: "preview".into(), label: "Preview".into(), params: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
         let list = |a: RowAction| SchemaField { row_action: Some(a), fields: vec![field("name", FieldKind::Text), field("search", FieldKind::Text)], ..field("queries", FieldKind::List) };
-        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
         let good = with(list(row_action(&[("text", "search")])));
         good.validate().unwrap();
         let v = serde_json::to_value(&good).unwrap();

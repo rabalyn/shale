@@ -63,16 +63,21 @@ pub fn link_menu() -> Vec<Line> {
     out
 }
 
-/// Insert ▾ (EDIT-331), which Insert ▸ has below [`insert_first`].
+/// Insert ▾ (EDIT-331), which Insert ▸ has below [`insert_first`]. What the link sources can insert stands below a line.
 pub fn insert_menu() -> Vec<Line> {
-    inserts()
-        .into_iter()
-        .map(|item| match item.what {
+    let mut out = vec![];
+    let mut parted = false;
+    for item in inserts() {
+        if matches!(item.what, What::Insert(_)) && !std::mem::replace(&mut parted, true) {
+            out.push(Line::Rule);
+        }
+        out.push(match item.what {
             What::Cmd(Cmd::Callout(_)) => Line::Sub(Sub::Callouts),
             What::Template => Line::Sub(Sub::Templates),
             _ => Line::Entry(item),
-        })
-        .collect()
+        });
+    }
+    out
 }
 
 /// What Insert ▸ of the right-click menu has on top: the toolbar has a button for each (EDIT-331).
@@ -111,9 +116,8 @@ pub fn colour_menu(font: bool, presets: &[[u8; 3]]) -> Vec<Line> {
     presets.iter().map(|c| Some(*c)).chain([None]).map(|c| Line::Entry(of(cmd(c)))).collect()
 }
 
-/// Draw the lines of a list: the lines between the groups here, everything else by `draw`, which is given the columns of the
-/// list, so that the names, what is typed and the keys of all its rows stand below each other.
-pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, Columns)) {
+/// The columns of a list: whether some entry has a picture, some line opens a list, and what is typed in its rows.
+pub fn columns(ui: &Ui, lines: &[Line]) -> Columns {
     let icons = lines.iter().any(|l| matches!(l, Line::Entry(item) if item.picture().is_some()));
     let arrows = lines.iter().any(|l| matches!(l, Line::Sub(_)));
     let typed: Vec<String> = lines
@@ -124,7 +128,13 @@ pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, Co
             Line::Sub(sub) => Some(sub.item().syntax),
         })
         .collect();
-    let columns = Columns::new(ui, icons, arrows, typed.iter().map(String::as_str));
+    Columns::new(ui, icons, arrows, typed.iter().map(String::as_str))
+}
+
+/// Draw the lines of a list: the lines between the groups here, everything else by `draw`, which is given the columns of the
+/// list, so that the names, what is typed and the keys of all its rows stand below each other.
+pub fn walk(ui: &mut Ui, lines: &[Line], mut draw: impl FnMut(&mut Ui, &Line, Columns)) {
+    let columns = columns(ui, lines);
     for line in lines {
         match line {
             Line::Rule => {

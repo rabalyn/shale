@@ -94,7 +94,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// to EXT-103), the chat ones and the forge one. The one list: [`AddonsApp::start`] and the tests that play the window's host (`testkit::window_hello`, #1467) both make it here.
 pub(crate) fn host_features(id: &str, manifest: Option<&Manifest>, services: &Services) -> Vec<String> {
     let accounts = super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest).iter().copied());
-    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).map(str::to_string).collect()
+    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).chain(super::link_source::features(manifest)).map(str::to_string).collect()
 }
 
 /// Makes the launcher of an add-on's helper: a helper process in the app (EXT-107: the Zammad add-on in process on Windows and macOS), an in-process source in a test.
@@ -233,6 +233,12 @@ pub struct AddonsApp {
     pub missing_views: BTreeSet<String>,
     /// The settings sections of the installed add-ons (EXT-089).
     pub settings: settings::Settings,
+    /// The requests to the link sources that are on their way (EXT-448).
+    pub link_asker: super::link_source::Asker,
+    /// The add-ons' entries of the registry of link sources and their searches (EXT-435, EXT-448).
+    pub link_searches: super::link_source::Searches,
+    /// A screenshot run that shows the link sources (DEV-007): searches and cards are answered from a made-up table instead of being sent.
+    pub link_demo: Option<super::link_demo::LinkDemo>,
     /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
     form: Option<Form>,
     /// The logins registry (EXT-194) as the window last told it: the accounts that name a login are told its address and name, and their connections
@@ -308,6 +314,9 @@ impl AddonsApp {
             busy: Busy::default(),
             missing_views: BTreeSet::new(),
             settings,
+            link_asker: Default::default(),
+            link_searches: Default::default(),
+            link_demo: None,
             form: None,
             logins: Vec::new(),
             runs: Arc::default(),
@@ -515,7 +524,7 @@ impl AddonsApp {
         let net = Arc::new(NetService::new());
         let manifest = self.env.installer.manifest(id);
         let chat = super::chat::services::features(id, manifest.as_ref());
-        let spool_dir = super::launch::work_dir(&self.env.data_root, id).join("spool");
+        let spool_dir = self.spool_dir(id);
         // a chat add-on's spool is the one its source reads the files from (EXT-167): one for the run, which a start again does not clean away
         let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
         let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
@@ -545,6 +554,11 @@ impl AddonsApp {
         host.ensure_started();
         self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
         Ok(())
+    }
+
+    /// The folder where the host's blobs of add-on `id` are (EXT-101).
+    pub fn spool_dir(&self, id: &str) -> std::path::PathBuf {
+        super::launch::work_dir(&self.env.data_root, id).join("spool")
     }
 
     /// Asks a started add-on to answer a ping (the Start button of the page): it is started first when it is not running, and

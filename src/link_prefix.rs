@@ -11,7 +11,12 @@
 //! * **The rows** are made when the typed text or what the source reads changes ([`Open::update`]), never in every frame.
 //! * **The link** of a row is made by [`markdown_link`]: the label and the address are text from a forge and are made so that they can neither end the link nor begin
 //!   another construct of a note.
+//! * **Link or download** (EXT-447, EXT-450). A row that says what a download needs ([`Row::download`]) can be turned into one in a box that can save files
+//!   ([`Open::downloads`]): [`Open::pick`] says what a pick of a row does.
 
+use crate::i18n::{tr, tr_args};
+use crate::link_file::{self, Download, Request};
+use crate::media::remake::Choice;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, RichText, TextFormat, Ui};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -32,6 +37,8 @@ pub struct Row {
     pub detail: String,
     /// what a pick writes in place of `[[query` and the `]]` after it: a complete link, made by [`markdown_link`]
     pub link: String,
+    /// what a download needs, for a row whose file can be downloaded (EXT-447)
+    pub download: Option<Download>,
 }
 
 /// What a source lists for the typed text.
@@ -51,6 +58,19 @@ pub trait Source: Send + Sync {
 
     /// A number that moves when what [`Source::list`] reads changes: a list that is open is made again then.
     fn revision(&self) -> u64;
+
+    /// Whether the rows come from a server while the person types (EXT-435): notes are then listed below them (EXT-436).
+    fn asks_server(&self) -> bool {
+        false
+    }
+
+    /// The list that asked is gone.
+    fn closed(&self) {}
+
+    /// The size and location that a download from this source starts with (EXT-449).
+    fn start_choice(&self) -> Choice {
+        Choice::default()
+    }
 }
 
 /// How a source is named where it is offered: a menu, the palette.
@@ -69,6 +89,16 @@ pub struct Entry {
     pub icon: String,
     /// what is typed after `[[` for it now; none: it clashes, and can still be opened at a place (EXT-444)
     pub prefix: Option<String>,
+    /// it is offered as something to insert as well, with Download chosen (EXT-445)
+    pub insert: Option<Insert>,
+}
+
+/// How a source is offered as something to insert.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Insert {
+    pub label: String,
+    /// a name of the host's icon set
+    pub icon: String,
 }
 
 struct Registered {
@@ -81,6 +111,7 @@ struct Registered {
     source: Option<Arc<dyn Source>>,
     /// the number of the registration: a list made for an older one is made again
     generation: u64,
+    insert: Option<Insert>,
 }
 
 #[derive(Default)]
@@ -142,10 +173,17 @@ pub fn register_own(owner: &str, shown: Shown, prefix: &str) {
 fn put(owner: &str, shown: Shown, declared: &str, chosen: Option<String>, source: Option<Arc<dyn Source>>) {
     let mut reg = registry();
     reg.count += 1;
-    let new = Registered { owner: owner.to_string(), name: shown.name.to_string(), icon: shown.icon.to_string(), declared: declared.to_string(), chosen, source, generation: reg.count };
+    let new = Registered { owner: owner.to_string(), name: shown.name.to_string(), icon: shown.icon.to_string(), declared: declared.to_string(), chosen, source, generation: reg.count, insert: None };
     match reg.entries.iter_mut().find(|e| e.owner == owner) {
         Some(e) => *e = new,
         None => reg.entries.push(new),
+    }
+}
+
+/// Says that the source of `owner` is something to insert as well, or no longer (after [`register`], which starts without).
+pub fn offer_insert(owner: &str, insert: Option<Shown>) {
+    if let Some(e) = registry().entries.iter_mut().find(|e| e.owner == owner) {
+        e.insert = insert.map(|i| Insert { label: i.name.to_string(), icon: i.icon.to_string() });
     }
 }
 
@@ -153,7 +191,7 @@ fn put(owner: &str, shown: Shown, declared: &str, chosen: Option<String>, source
 pub fn entries() -> Vec<Entry> {
     let reg = registry();
     let eff = effective(&reg.entries);
-    reg.entries.iter().zip(eff).map(|(r, prefix)| Entry { owner: r.owner.clone(), name: r.name.clone(), icon: r.icon.clone(), prefix }).collect()
+    reg.entries.iter().zip(eff).map(|(r, prefix)| Entry { owner: r.owner.clone(), name: r.name.clone(), icon: r.icon.clone(), prefix, insert: r.insert.clone() }).collect()
 }
 
 /// Takes the source of `owner` back (the add-on is switched off or removed). Whether there was one.
@@ -325,34 +363,137 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// the notes below the hits of a source that asks a server (EXT-436), set off by a line; they are picked like rows
+    pub notes: Vec<Row>,
+    /// the source of the open list, told when it closes
+    source: Option<Arc<dyn Source>>,
     /// the byte where the query of the list starts (after its `[[`)
     pub start: Option<usize>,
     /// what the rows were made for: the owner, the typed text and the numbers of the registry and the source
     made: Option<(String, String, u64, u64)>,
+    /// the box can save a file: only then has a row a download (EXT-447)
+    pub downloads: bool,
+    /// the list stands on Download
+    download: bool,
+    /// the size and location of this pick: from the source's settings, gone with the list
+    choice: Choice,
+}
+
+/// What a click in the drawn list asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clicked {
+    pub row: usize,
+    /// by the row's Download button
+    pub download: bool,
+}
+
+/// What one frame of the drawn list gives back.
+pub struct Drawn {
+    pub clicked: Option<Clicked>,
+    /// a control of the list was used: the text box wants the keyboard back
+    pub used: bool,
+    pub rect: egui::Rect,
+}
+
+/// What a pick of a row writes into the note, and the download that follows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub link: String,
+    pub download: Option<Request>,
 }
 
 impl Open {
-    /// Makes the rows again when the typed text, the registry or what the source reads changed; true when it did.
-    pub fn update(&mut self, found: &Found) -> bool {
+    /// Makes the rows again when the typed text, the registry or what the source reads changed; true when it did. `notes` gives the rows below
+    /// the source's own.
+    pub fn update(&mut self, found: &Found, notes: impl FnOnce() -> Vec<Row>) -> bool {
         let key = (found.owner.clone(), found.typed.clone(), found.revision, found.source.revision());
         if self.made.as_ref() == Some(&key) {
             return false;
         }
         // (for the same text and owner the row the person is on stays the one they are on, found by its link: a sync batch or another view moves the revision under their hands)
         let same_text = self.made.as_ref().is_some_and(|(owner, typed, ..)| *owner == key.0 && *typed == key.1);
-        let on = if same_text { self.picked_link() } else { None };
+        // (a note that was on top only for want of hits gives the top to the first hit)
+        let on = if same_text && (self.sel > 0 || !self.listing.rows.is_empty()) { self.picked_link() } else { None };
         let mut listing = found.source.list(&found.typed);
         listing.rows.truncate(MAX_ROWS);
         self.listing = listing;
-        self.sel = on.and_then(|link| self.listing.rows.iter().position(|r| r.link == link)).unwrap_or(0);
+        self.notes = notes();
+        self.follow(found);
+        self.sel = on.and_then(|link| self.rows().position(|r| r.link == link)).unwrap_or(0);
         self.made = Some(key);
         true
+    }
+
+    /// Takes the source of `found`: another one than before is told that the old list is gone, and a new list starts as a link with the source's own choice.
+    fn follow(&mut self, found: &Found) {
+        if self.source.as_ref().is_some_and(|old| Arc::ptr_eq(old, &found.source)) {
+            return;
+        }
+        if let Some(old) = self.source.replace(Arc::clone(&found.source)) {
+            old.closed();
+        }
+        self.download = false;
+        self.choice = found.source.start_choice();
+    }
+
+    /// Whether a row of the list can be downloaded here.
+    pub fn downloadable(&self) -> bool {
+        self.downloads && self.rows().any(|r| r.download.is_some())
+    }
+
+    /// Whether the list stands on Download.
+    pub fn downloading(&self) -> bool {
+        self.download && self.downloadable()
+    }
+
+    /// Stands on Download (`true`) or Link.
+    pub fn set_download(&mut self, on: bool) {
+        self.download = on;
+    }
+
+    /// The other one of Link and Download; nothing for a list without a file to download.
+    pub fn flip(&mut self) {
+        if self.downloadable() {
+            self.download = !self.download;
+        }
+    }
+
+    pub fn next_size(&mut self) {
+        if self.downloading() {
+            self.choice.size = link_file::next_size(self.choice.size);
+        }
+    }
+
+    pub fn other_location(&mut self) {
+        if self.downloading() {
+            self.choice.location = link_file::other_location(self.choice.location);
+        }
+    }
+
+    /// What a pick of row `i` does; `download`: by its Download button. None for a download that can't be made of this file with this choice:
+    /// the list then stands on Download with the row chosen, which says why (EXT-452).
+    pub fn pick(&mut self, i: usize, download: bool) -> Option<Picked> {
+        let row = self.rows().nth(i)?.clone();
+        let file = row.download.filter(|_| self.downloads && (download || self.download));
+        let Some(file) = file else { return Some(Picked { link: row.link, download: None }) };
+        if matches!(link_file::outlook(&file.title, self.choice), link_file::Outlook::Refused(_)) {
+            (self.download, self.sel) = (true, i);
+            return None;
+        }
+        let owner = self.made.as_ref().map(|(owner, ..)| owner.clone())?;
+        let wanted = Request { owner, file, choice: self.choice, placeholder: row.link.clone() };
+        Some(Picked { link: row.link, download: Some(wanted) })
+    }
+
+    /// Everything that can be picked, in the order it is drawn: the source's rows, then the notes.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.listing.rows.iter().chain(&self.notes)
     }
 
     /// The link of the row the person is on: what Enter would write. Keys name the row by it, not by its place, because the rows can be made again between the key and
     /// the pick (FRG-204).
     pub fn picked_link(&self) -> Option<String> {
-        self.listing.rows.get(self.sel).map(|r| r.link.clone())
+        self.rows().nth(self.sel).map(|r| r.link.clone())
     }
 
     /// The list is not wanted (the query is another one or the box lost it).
@@ -361,12 +502,17 @@ impl Open {
         self.start = None;
         self.made = None;
         self.listing = Listing::default();
+        self.notes.clear();
+        self.download = false;
+        if let Some(source) = self.source.take() {
+            source.closed();
+        }
     }
 
-    /// Draws the list at `pos`, with a search field for one that was opened at a place: the heading, the rows, the muted line and the keys. Only text is drawn: what a
-    /// forge said never renders as markup. Gives the row clicked and where the list is.
-    pub fn popup(&self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> (Option<usize>, egui::Rect) {
-        let mut clicked = None;
+    /// Draws the list at `pos`, with a search field for one that was opened at a place: the heading, the rows, the muted line, the choice of a
+    /// download and the keys. Only text is drawn: what a forge said never renders as markup. A control that changes the list is applied here.
+    pub fn popup(&mut self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> Drawn {
+        let (mut clicked, mut used) = (None, false);
         let p = theme::palette();
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -377,27 +523,105 @@ impl Open {
                 if !self.listing.header.is_empty() {
                     ui.label(RichText::new(&self.listing.header).small().color(p.muted));
                 }
-                for (i, row) in self.listing.rows.iter().enumerate() {
-                    let mut job = LayoutJob::default();
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    job.append(&row.label, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
-                    if !row.detail.is_empty() {
-                        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
-                    }
-                    let r = ui.selectable_label(i == self.sel, job);
-                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row_words(row)));
-                    if r.clicked() {
-                        clicked = Some(i);
-                    }
+                for i in 0..self.listing.rows.len() {
+                    clicked = self.draw_row(ui, i).or(clicked);
                 }
                 if let Some(hint) = &self.listing.hint {
                     ui.label(RichText::new(hint).small().color(p.muted));
                 }
-                ui.label(RichText::new(crate::i18n::tr("link-prefix-keys")).small().color(p.faint));
+                if !self.notes.is_empty() {
+                    ui.separator();
+                }
+                for i in self.listing.rows.len()..self.listing.rows.len() + self.notes.len() {
+                    clicked = self.draw_row(ui, i).or(clicked);
+                }
+                used = self.draw_choice(ui);
+                ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
             });
         });
-        (clicked, area.response.rect)
+        Drawn { clicked, used, rect: area.response.rect }
     }
+
+    /// One row, with its Download button when it has a file; the chosen row of a list on Download says what will be saved.
+    fn draw_row(&self, ui: &mut Ui, i: usize) -> Option<Clicked> {
+        let row = self.rows().nth(i)?;
+        let selected = i == self.sel;
+        let file = row.download.as_ref().filter(|_| self.downloads);
+        let mut shown = row.clone();
+        if let Some(file) = file.filter(|_| selected && self.download) {
+            let words = link_file::row_words(&file.title, self.choice);
+            shown.detail = if shown.detail.is_empty() { words } else { format!("{} · {words}", shown.detail) };
+        }
+        let mut clicked = None;
+        ui.horizontal(|ui| {
+            if row_label(ui, &shown, selected) {
+                clicked = Some(Clicked { row: i, download: false });
+            }
+            if file.is_some() {
+                let button = ui.small_button(tr("link-download-button"));
+                let name = tr_args("link-download-button-for", &[("name", &row.label)]);
+                button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+                if button.clicked() {
+                    clicked = Some(Clicked { row: i, download: true });
+                }
+            }
+        });
+        clicked
+    }
+
+    /// The controls of the size and the location, while the list stands on Download. Whether one was used.
+    fn draw_choice(&mut self, ui: &mut Ui) -> bool {
+        if !self.downloading() {
+            return false;
+        }
+        let (mut size, mut location) = (false, false);
+        ui.horizontal_wrapped(|ui| {
+            let words = tr_args("link-download-size", &[("size", &link_file::size_words(self.choice.size))]);
+            size = ui.small_button(words).on_hover_text(tr("link-download-next-size")).clicked();
+            let words = tr_args("link-download-location", &[("location", &link_file::location_words(self.choice.location))]);
+            location = ui.small_button(words).on_hover_text(tr("link-download-toggle-location")).clicked();
+        });
+        if size {
+            self.next_size();
+        }
+        if location {
+            self.other_location();
+        }
+        size || location
+    }
+
+    /// The keys of the list, with the ones that are set now (EXT-447, EXT-450).
+    fn keys_line(&self, ctx: &egui::Context) -> String {
+        let mut line = tr("link-prefix-keys");
+        let mut add = |key: Option<String>, what: String| {
+            if let Some(key) = key {
+                line.push_str(" · ");
+                line.push_str(&format!("{key} {what}"));
+            }
+        };
+        if self.downloadable() {
+            add(crate::keys::link_switch(ctx).hint(), tr("link-download-switch"));
+        }
+        if self.downloading() {
+            add(crate::keys::link_size(ctx).hint(), tr("link-download-next-size"));
+            add(crate::keys::link_location(ctx).hint(), tr("link-download-toggle-location"));
+        }
+        line
+    }
+}
+
+/// The row's text, drawn; true when it was clicked.
+fn row_label(ui: &mut Ui, row: &Row, selected: bool) -> bool {
+    let p = theme::palette();
+    let mut job = LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    job.append(&row.label, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
+    if !row.detail.is_empty() {
+        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
+    }
+    let r = ui.selectable_label(selected, job);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, row_words(row)));
+    r.clicked()
 }
 
 /// The words a screen reader reads for a row.

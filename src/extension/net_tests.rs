@@ -557,6 +557,35 @@ fn large_of(answer: &Value) -> (u64, u64, String) {
     (l["handle"].as_u64().unwrap(), l["size"].as_u64().unwrap(), l["sha256"].as_str().unwrap().to_string())
 }
 
+// spec: EXT-101
+#[test]
+fn ext_101_a_file_request_answered_with_an_error_leaves_no_blob_in_the_spool() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http(3, |_, path, _, _| match path {
+        "/forbidden" => (403, "no".into()),
+        "/broken" => (500, "no".into()),
+        _ => (200, "file".into()),
+    });
+    let (net, spool, _dir) = reading_service("errorblob", &base, 1 << 30);
+    let host = host_reading(Arc::clone(&net));
+    let file = |path: &str| {
+        let mut params = get(&base, path);
+        params["to_blob"] = json!(true);
+        call(&host, methods::HTTP_REQUEST, params)
+    };
+    for (path, status) in [("/forbidden", 403), ("/broken", 500)] {
+        let answer = file(path);
+        assert_eq!(answer["ok"]["status"], status, "{answer}");
+        assert!(answer["ok"].get("blob").is_none(), "{answer}");
+        assert_eq!(spool.size(), 0);
+    }
+    let answer = file("/file");
+    assert_eq!(answer["ok"]["blob"]["size"], 4, "{answer}");
+    assert_eq!(spool.size(), 4);
+}
+
 // spec: EXT-110
 #[test]
 fn ext_110_an_answer_over_one_line_is_read_in_chunks_of_at_most_512_kib_to_the_end_and_then_gone() {

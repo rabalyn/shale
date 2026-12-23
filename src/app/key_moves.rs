@@ -7,11 +7,12 @@ use crate::keys::Action as KeyAction;
 use eframe::egui::{self, Ui};
 
 impl ShaleApp {
-    /// The Global keys of Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075).
+    /// The Global keys of Ctrl+Shift+O, Ctrl+Shift+T and Ctrl+0 to Ctrl+9 (KEY-074, KEY-075), and the preview of the link at the cursor (EXT-438).
     pub(crate) fn extra_global_keys(&mut self, ctx: &egui::Context, action: Option<KeyAction>) {
         match action {
             Some(KeyAction::GoToHeading) => self.open_headings(),
             Some(KeyAction::ReopenTab) => self.reopen_tab(),
+            Some(KeyAction::PreviewLink) => self.link_preview_key(ctx),
             Some(a) => {
                 if let Some(n) = a.pane_number() {
                     self.focus_pane_number(ctx, n);

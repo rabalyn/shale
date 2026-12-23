@@ -126,12 +126,15 @@ latex_engine shell
 layout shell
 limits base
 link_assist shared
+link_card shared
 link_chip shared
+link_file shared
 link_list shared
 link_prefix shared
 note_entries shared
 link_preview shared
 link_row shared
+link_search shared
 linkage shared
 lists shared
 logins base
@@ -246,6 +249,7 @@ userguide feature
 vault shared
 vault_cache shared
 vault_check feature
+vault_consent base
 vault_lock shared
 vault_menu shell
 vault_path base

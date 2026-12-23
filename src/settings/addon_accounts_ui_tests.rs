@@ -471,3 +471,47 @@ fn frg_302_a_value_the_form_has_no_field_for_survives_an_edit_so_the_favourites_
     assert_eq!(saved.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Renamed"], "{:?}", w.hl.text);
     assert_eq!(saved[0].values.get("repos"), Some(&json!([{"name": "o/a"}])));
 }
+
+/// The tail of the manifest of an add-on that only answers, with a help under its secret.
+const LINK_ONLY_ACCOUNTS: &str = "
+[credential]
+field = \"token\"
+scheme = \"token\"
+[account_schema]
+sync = false
+[[account_schema.fields]]
+id = \"token\"
+label = \"API token\"
+kind = \"secret\"
+help = \"A token that may only read.\"
+";
+
+// spec: EXT-456, EXT-104, EXT-232
+#[test]
+fn ext_456_the_form_of_an_add_on_that_never_syncs_has_no_sync_and_no_folder() {
+    let mut w = W::new("never-syncs", with_manifest("acct-never-syncs", "paper", "name = \"PaperBox\"", LINK_ONLY_ACCOUNTS));
+    assert!(w.shows("Accounts of PaperBox") && w.shows("No PaperBox account yet."), "{:?}", w.hl.text);
+    w.click("Add account");
+    for text in ["New account", "Address", "API token", "A token that may only read.", "It is kept in the system keyring"] {
+        assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
+    }
+    for text in ["The folder is below the addons folder", "Sync when Shale starts", "Sync every", "Sync now", "Sync on this computer", "computer syncs"] {
+        assert!(!w.shows(text), "{text:?} is not on the page: {:?}", w.hl.text);
+    }
+    {
+        let f = w.app.addons_app.form_mut().unwrap();
+        f.account.name = "Box".into();
+        f.account.url = "https://box.example.com".into();
+        f.secrets.insert("token".into(), Secret::new("tok-ui-453"));
+    }
+    w.click("Save");
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(model::read(&w.app.cfg.addons, "paper").len(), 1, "{:?}", w.hl.text);
+    assert!(w.shows("Box") && w.shows("Remove"));
+    for text in ["Sync now", "Cancel sync", "Sync on this computer", "computer syncs"] {
+        assert!(!w.shows(text), "{text:?} is not on the page: {:?}", w.hl.text);
+    }
+    let settings = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&w.dir)).unwrap_or_default();
+    assert!(!settings.contains("sync-device"), "nothing is synced, so no computer is the one that syncs: {settings}");
+}

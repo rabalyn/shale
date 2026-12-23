@@ -9,6 +9,7 @@ use crate::keys::Action;
 use crate::layout::paint_named;
 use crate::note_entries::{self, lists, row, row::Columns, Item};
 use crate::thesis_bar::edit::Insertion;
+use eframe::egui::containers::menu::SubMenuButton;
 use eframe::egui::{self, Pos2, Ui};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,8 @@ pub enum What {
     Template(String),
     /// the search list of notes, of people or of a link source at the place (an owner for `open_link_list`)
     LinkList(String),
+    /// the list of the link source of this owner with Download chosen (EXT-445)
+    LinkDownload(String),
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +359,7 @@ fn pick(ui: &mut Ui, at: &Target, env: &Env, (item, columns): (&Item, Columns), 
         note_entries::What::LinkPerson => ask(ui, at, env, (What::LinkList(crate::link_assist::PEOPLE.into()), item, table && at.grid, columns), out),
         note_entries::What::Source(owner) => ask(ui, at, env, (What::LinkList(owner.clone()), item, at.grid, columns), out),
         note_entries::What::Formula => ask(ui, at, env, (What::Formula, item, false, columns), out),
+        note_entries::What::Insert(owner) => ask(ui, at, env, (What::LinkDownload(owner.clone()), item, at.grid, columns), out),
         // the templates are a list of their own
         note_entries::What::Template => {}
     }
@@ -484,7 +488,10 @@ fn insert(ui: &mut Ui, at: &Target, env: &Env, out: &mut Option<What>) {
     lines.extend(lists::insert_menu());
     walk(ui, at, env, &lines, out);
     if env.thesis {
-        ui.menu_button(tr("menu-thesis"), |ui| thesis(ui, at, env, out));
+        let name = tr("menu-thesis");
+        let atoms = row::atoms(ui, name.clone(), "", ("", ""), lists::columns(ui, &lines), true);
+        let response = SubMenuButton::from_button(egui::Button::new(atoms)).ui(ui, |ui| thesis(ui, at, env, out)).0;
+        row::dress(ui, &response, &name, None, &paint_named);
     }
     if out.is_some() {
         ui.close();

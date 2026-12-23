@@ -427,7 +427,8 @@ impl AddonsApp {
         self.form = None;
         let first = model::read(addons, &addon).is_empty();
         model::upsert(addons, &addon, account);
-        if let (true, Some(root)) = (first, vault) {
+        // (no computer syncs what is never synced, EXT-456)
+        if let (true, Some(root), true) = (first, vault, self.syncs_accounts(&addon)) {
             // (a vault whose folder cannot be written keeps no device: the scheduler then runs nothing there until it is claimed)
             let _ = self.claim_if_none(root, &addon, me);
         }
@@ -595,12 +596,26 @@ impl AddonsApp {
         self.begin_sync(id, account, vault, flags, &record, env)
     }
 
+    /// The name of add-on `id` in the texts of its page (EXT-232).
+    pub fn shown_name(&self, id: &str) -> String {
+        crate::addon_settings::shown_name(self.manifest(id).and_then(|m| m.name).as_deref(), id)
+    }
+
+    /// Whether the accounts of add-on `id` have something to sync (EXT-456); one without a manifest has.
+    fn syncs_accounts(&self, id: &str) -> bool {
+        self.manifest(id).is_none_or(|m| m.syncs_accounts())
+    }
+
     /// What a sync needs before anything is started or put in the line: it may run, the account is there (with its login resolved), nothing writes its notes, its
     /// folder is below the addons folder, and the add-on is started.
     fn prepare_sync(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, env: &RunEnv) -> Result<Account, String> {
         // the source folders are being moved, or were moved by a newer Shale: nothing is fetched or written, the next due run goes on (ADDON-028, #1389)
         if self.paused {
             return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
+        }
+        // an add-on that only answers is never asked to sync, whoever asks (EXT-456)
+        if !self.syncs_accounts(id) {
+            return Err(format!("{} has nothing to sync: it only answers when you ask it", self.shown_name(id)));
         }
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // (an account that names a login is told the login's address and name, EXT-194)
@@ -675,7 +690,7 @@ impl AddonsApp {
         self.scheduler.tell_time(now);
         let mut started = self.run_queue(addons, enabled, root, me, waker);
         for id in enabled {
-            if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
+            if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_accounts(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
             // (an account saved before the add-on declared `poll_minutes` has the field's default, EXT-310)
@@ -898,7 +913,8 @@ impl AddonsApp {
                     account,
                 })
                 .collect();
-            let here = vault.map(|root| self.syncs_here(root, &shipped.id, me));
+            // (no computer syncs what is never synced: no "Sync now" and no device line, EXT-456)
+            let here = vault.filter(|_| manifest.syncs_accounts()).map(|root| self.syncs_here(root, &shipped.id, me));
             let chat = !crate::extension::chat::services::features(&shipped.id, Some(&manifest)).is_empty();
             out.push(AddonAccounts { id: shipped.id, manifest, rows, here, chat });
         }
