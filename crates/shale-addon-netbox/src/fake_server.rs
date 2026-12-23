@@ -175,8 +175,12 @@ impl FakeNetbox {
             None => {
                 let q = param("q").map(decoded).unwrap_or_default().to_lowercase();
                 let limit = param("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
-                let found: Vec<Value> = all.iter().filter(|o| o.to_string().to_lowercase().contains(&q)).take(limit).map(|o| self.shown(path, o, param("fields"))).collect();
-                json!({"count": found.len(), "next": null, "previous": null, "results": found})
+                let offset = param("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
+                let matched: Vec<&Value> = all.iter().filter(|o| o.to_string().to_lowercase().contains(&q)).collect();
+                let count = matched.len();
+                let found: Vec<Value> = matched.into_iter().skip(offset).take(limit).map(|o| self.shown(path, o, param("fields"))).collect();
+                let next = (offset + found.len() < count).then(|| format!("{}/api/{path}/?offset={}", self.base, offset + found.len()));
+                json!({"count": count, "next": next, "previous": null, "results": found})
             }
         };
         answer(200, body.to_string().as_bytes())

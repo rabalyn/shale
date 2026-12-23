@@ -7,7 +7,7 @@ use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{HttpRequest, HttpResponse};
 
 fn searched(net: &FakeNetbox, values: serde_json::Value, query: &str) -> Result<LinkSearchAnswer, String> {
-    let answer = run(net, &account(&net.base, values), query, 20)?;
+    let answer = run(net, &account(&net.base, values), query, 20, None)?;
     answer.validate().expect("the answer passes the protocol's checks");
     Ok(answer)
 }
@@ -44,7 +44,7 @@ fn nbx_005_names_that_begin_with_the_text_come_first_then_those_that_hold_it_the
     let answer = searched(&net, json!({}), "ab").unwrap();
     assert_eq!(titles(&answer), ["ab-1", "Abbey", "x-AB", "other"]);
     let account = account(URL, json!({}));
-    assert_eq!(titles(&run(&net, &account, "ab", 2).unwrap()), ["ab-1", "Abbey"]);
+    assert_eq!(titles(&run(&net, &account, "ab", 2, None).unwrap()), ["ab-1", "Abbey"]);
 }
 
 // spec: NBX-004
@@ -172,7 +172,7 @@ fn nbx_008_when_nothing_can_be_searched_the_reason_is_told() {
         (Fault::Host("SSL certificate problem"), "The certificate of the NetBox server is not trusted."),
         (Fault::Host("timed out"), "NetBox cannot be reached."),
     ] {
-        assert_eq!(run(&Broken(fault), &account, "core", 20).unwrap_err(), words);
+        assert_eq!(run(&Broken(fault), &account, "core", 20, None).unwrap_err(), words);
     }
 }
 
@@ -229,4 +229,95 @@ fn nbx_002_several_instances_each_get_their_own_requests() {
         assert!(answer.hits.iter().all(|h| h.url.starts_with(&format!("{}/", net.base))));
         assert!(net.urls().iter().all(|u| u.starts_with(&format!("{}/api/", net.base))));
     }
+}
+
+/// Every page from the first one on: the addresses of each, and the last answer. Panics where the pages do not end.
+fn pages(net: &FakeNetbox, values: serde_json::Value) -> (Vec<Vec<String>>, LinkSearchAnswer) {
+    let account = account(&net.base, values);
+    let (mut cursor, mut all) = (String::new(), Vec::new());
+    for _ in 0..50 {
+        let before = net.urls().len();
+        let answer = run(net, &account, "n", 20, Some(&cursor)).unwrap();
+        answer.validate().expect("the answer passes the protocol's checks");
+        assert!(net.urls().len() - before <= KINDS.len(), "at most one request for a type");
+        all.push(answer.hits.iter().map(|h| h.url.clone()).collect());
+        match &answer.next {
+            Some(next) => cursor = next.clone(),
+            None => return (all, answer),
+        }
+    }
+    panic!("the pages never end");
+}
+
+fn objects(net: &mut FakeNetbox, path: &str, ids: std::ops::RangeInclusive<u32>) {
+    for id in ids {
+        // (every third name begins with the text, so that the pages take unevenly from the types)
+        let name = if id % 3 == 0 { "n" } else { "x-n" };
+        net.put(path, json!({"id": id, "name": name, "address": name, "prefix": name, "cid": name, "description": "n"}));
+    }
+}
+
+// spec: NBX-011
+#[test]
+fn nbx_011_paging_to_the_end_lists_every_hit_of_every_type() {
+    let mut net = FakeNetbox::new(URL);
+    for (n, k) in KINDS.iter().enumerate() {
+        // (the last types have the fewest: what a page cuts off them is all they have)
+        objects(&mut net, k.path, 1..=(3 + 4 * (KINDS.len() - 1 - n) as u32));
+    }
+    let (pages, last) = pages(&net, all_types());
+    assert!(pages.iter().all(|p| p.len() <= 20), "{pages:?}");
+    let listed: Vec<String> = pages.concat();
+    let every: std::collections::BTreeSet<&String> = listed.iter().collect();
+    let total: usize = (0..KINDS.len()).map(|n| 3 + 4 * n).sum();
+    assert_eq!((every.len(), listed.len()), (total, total), "each once");
+    assert!(!last.capped);
+}
+
+// spec: NBX-011
+#[test]
+fn nbx_011_a_type_that_is_done_is_not_asked_again_and_the_rest_goes_on_with_offset() {
+    let mut net = FakeNetbox::new(URL);
+    objects(&mut net, "dcim/devices", 1..=30);
+    let account = account(URL, json!({}));
+    let first = run(&net, &account, "n", 20, Some("")).unwrap();
+    // (every chosen type is asked for five on the first page; only devices have more)
+    assert_eq!(first.hits.len(), 5);
+    let next = first.next.clone().unwrap();
+    let before = net.urls().len();
+    let second = run(&net, &account, "n", 20, Some(&next)).unwrap();
+    let asked = net.urls()[before..].to_vec();
+    assert_eq!(asked, [format!("{URL}/api/dcim/devices/?q=n&limit=20&offset=5&fields={}", KINDS[0].search_fields)]);
+    assert_eq!(second.hits.len(), 20);
+    let third = run(&net, &account, "n", 20, second.next.as_deref()).unwrap();
+    assert_eq!((third.hits.len(), third.next), (5, None));
+}
+
+// spec: NBX-011
+#[test]
+fn nbx_011_a_type_that_failed_keeps_its_place_and_a_count_without_rows_says_that_no_more_is_given() {
+    let mut net = FakeNetbox::new(URL);
+    objects(&mut net, "dcim/devices", 1..=2);
+    objects(&mut net, "dcim/sites", 1..=2);
+    net.faults.insert("dcim/sites/", Fault::Status(500));
+    let first = run(&net, &account(URL, json!({})), "n", 20, Some("")).unwrap();
+    let kept = format!("{}:0", KINDS.iter().position(|k| k.path == "dcim/sites").unwrap());
+    assert_eq!(first.next, Some(kept.clone()));
+    net.faults.clear();
+    assert_eq!(run(&net, &account(URL, json!({})), "n", 20, Some(&kept)).unwrap().hits.len(), 2);
+    net.faults.insert("dcim/devices/", Fault::Body(r#"{"count": 900, "next": "x", "results": []}"#));
+    let capped = run(&net, &account(URL, json!({})), "n", 20, Some("0:5")).unwrap();
+    assert_eq!((capped.hits.len(), capped.next, capped.capped), (0, None, true));
+}
+
+// spec: NBX-011
+#[test]
+fn nbx_011_a_cursor_that_is_not_one_of_the_add_on_is_refused_and_nothing_is_asked() {
+    let net = filled(URL);
+    let account = account(URL, all_types());
+    for bad in ["x", "0", "0:", "0:-1", "0:+1", "10:0", "1:0;0:0", "0:0;0:0", "0:0;", "0:99999999999", "s3cret:1"] {
+        let e = run(&net, &account, "n", 20, Some(bad)).unwrap_err();
+        assert!(!e.contains(bad) || bad.len() < 3, "{e}");
+    }
+    assert!(net.urls().is_empty());
 }

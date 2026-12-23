@@ -16,6 +16,7 @@
 
 use crate::i18n::{tr, tr_args};
 use crate::link_file::{self, Download, Request};
+use crate::link_pages::{self, Rest, Scroll};
 use crate::link_picture::{self, Shown as Picture};
 use crate::media::remake::Choice;
 use crate::theme;
@@ -30,6 +31,8 @@ pub const MAX_ROWS: usize = 8;
 const MAX_LABEL: usize = 200;
 /// The place of the small picture before the words of a row, in points.
 const ROW_PICTURE: egui::Vec2 = egui::vec2(40.0, 30.0);
+/// The width of a list that scrolls, in points.
+const LONG_WIDTH: f32 = 420.0;
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -56,11 +59,25 @@ pub struct Listing {
 
 /// What an add-on gives the `[[x ` completion. It reads what the host holds, on the thread that draws, so it must be quick: it is asked once per typed text.
 pub trait Source: Send + Sync {
-    /// The rows for `typed` (what follows the prefix and its blank, as typed), at most [`MAX_ROWS`].
+    /// The rows for `typed` (what follows the prefix and its blank, as typed), at most [`MAX_ROWS`] for a source whose [`Source::rest`] is
+    /// [`Rest::Unknown`].
     fn list(&self, typed: &str) -> Listing;
 
     /// A number that moves when what [`Source::list`] reads changes: a list that is open is made again then.
     fn revision(&self) -> u64;
+
+    /// What there is after the rows, for a source that lists a server's hits page by page (EXT-461). A change of it moves the revision.
+    fn rest(&self) -> Rest {
+        Rest::Unknown
+    }
+
+    /// The person moved near the end of the rows: the next page is wanted.
+    fn more(&self) {}
+
+    /// Whether the listed rows have small pictures at all: a long list gives its rows the height of one then, before any is drawn.
+    fn pictured(&self) -> bool {
+        false
+    }
 
     /// Whether the rows come from a server while the person types (EXT-435): notes are then listed below them (EXT-436).
     fn asks_server(&self) -> bool {
@@ -371,6 +388,9 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// what there is after the source's rows
+    pub rest: Rest,
+    scroll: Scroll,
     /// the notes below the hits of a source that asks a server (EXT-436), set off by a line; they are picked like rows
     pub notes: Vec<Row>,
     /// the source of the open list, told when it closes
@@ -423,7 +443,13 @@ impl Open {
         // (a note that was on top only for want of hits gives the top to the first hit)
         let on = if same_text && (self.sel > 0 || !self.listing.rows.is_empty()) { self.picked_link() } else { None };
         let mut listing = found.source.list(&found.typed);
-        listing.rows.truncate(MAX_ROWS);
+        self.rest = found.source.rest();
+        if self.rest == Rest::Unknown {
+            listing.rows.truncate(MAX_ROWS);
+        }
+        if !same_text {
+            self.scroll.top();
+        }
         self.listing = listing;
         self.notes = notes();
         self.follow(found);
@@ -442,6 +468,38 @@ impl Open {
         }
         self.download = false;
         self.choice = found.source.start_choice();
+    }
+
+    /// Asks the source for the next page, where that is something to ask for.
+    fn more(&self) {
+        if let Some(source) = self.source.as_ref().filter(|_| self.rest.can_ask()) {
+            source.more();
+        }
+    }
+
+    /// Whether a key has something to do in this list: a row to go to, or a page to ask for.
+    pub fn takes_keys(&self) -> bool {
+        self.rows().next().is_some() || self.rest.can_ask()
+    }
+
+    /// One row down or up, around the ends; not around the end of rows of which more are coming. A step near the end of the source's rows asks for the next
+    /// page (EXT-461).
+    pub fn step(&mut self, down: bool) {
+        let n = self.rows().count();
+        if n > 0 {
+            let coming = matches!(self.rest, Rest::More | Rest::Loading) && self.notes.is_empty();
+            self.sel = match down {
+                true if coming && self.sel + 1 >= n => n - 1,
+                true => (self.sel + 1) % n,
+                false => (self.sel + n - 1) % n,
+            };
+            if self.sel < self.listing.rows.len() {
+                self.scroll.reveal(self.sel);
+            }
+        }
+        if link_pages::near_end(self.sel, self.listing.rows.len()) {
+            self.more();
+        }
     }
 
     /// Whether a row of the list can be downloaded here.
@@ -510,6 +568,8 @@ impl Open {
         self.start = None;
         self.made = None;
         self.listing = Listing::default();
+        self.rest = Rest::Unknown;
+        self.scroll.top();
         self.notes.clear();
         self.download = false;
         if let Some(source) = self.source.take() {
@@ -531,30 +591,82 @@ impl Open {
                 if !self.listing.header.is_empty() {
                     ui.label(RichText::new(&self.listing.header).small().color(p.muted));
                 }
-                let pictures = self.pictures(ui.ctx());
-                for i in 0..self.listing.rows.len() {
-                    clicked = self.draw_row(ui, i, pictures.get(i)).or(clicked);
-                }
+                clicked = self.draw_source_rows(ui);
                 if let Some(hint) = &self.listing.hint {
                     ui.label(RichText::new(hint).small().color(p.muted));
                 }
+                used |= self.draw_rest(ui);
                 if !self.notes.is_empty() {
                     ui.separator();
                 }
                 for i in self.listing.rows.len()..self.listing.rows.len() + self.notes.len() {
-                    clicked = self.draw_row(ui, i, None).or(clicked);
+                    clicked = self.draw_row(ui, i, None, None).or(clicked);
                 }
-                used = self.draw_choice(ui);
+                used |= self.draw_choice(ui);
                 ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
             });
         });
+        // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)
+        let long = self.scrolls();
+        if !long && self.scroll.wheel(ui.ctx(), area.response.rect, self.listing.rows.len(), self.rest.can_ask()) {
+            self.more();
+        }
         Drawn { clicked, used, rect: area.response.rect }
     }
 
-    /// What the source's own rows have before their words: one place for each, or none when no row has a picture or waits for one.
-    fn pictures(&self, ctx: &egui::Context) -> Vec<Picture> {
+    /// Whether the source's rows are more than the list shows at once.
+    fn scrolls(&self) -> bool {
+        self.rest != Rest::Unknown && self.listing.rows.len() > MAX_ROWS
+    }
+
+    /// The source's rows: all of them, or for a long paged list the ones in sight, which are the only ones whose pictures are asked for.
+    fn draw_source_rows(&mut self, ui: &mut Ui) -> Option<Clicked> {
+        let rows = self.listing.rows.len();
+        let mut clicked = None;
+        if !self.scrolls() {
+            let pictures = self.pictures(ui.ctx(), 0..rows);
+            for i in 0..rows {
+                clicked = self.draw_row(ui, i, pictures.get(i), None).or(clicked);
+            }
+            return clicked;
+        }
+        let width = LONG_WIDTH.min(ui.ctx().content_rect().width() - 40.0).max(200.0);
+        ui.set_width(width);
+        let pictured = self.source.as_ref().is_some_and(|s| s.pictured());
+        let height = ui.spacing().interact_size.y.max(if pictured { ROW_PICTURE.y } else { 0.0 });
+        let mut scroll = std::mem::take(&mut self.scroll);
+        let near = scroll.show(ui, (rows, MAX_ROWS, height, self.rest.can_ask()), |ui, range| {
+            let pictures = self.pictures(ui.ctx(), range.clone());
+            for (at, i) in range.enumerate() {
+                clicked = self.draw_row(ui, i, pictures.get(at), Some(height)).or(clicked);
+            }
+        });
+        self.scroll = scroll;
+        if near {
+            self.more();
+        }
+        clicked
+    }
+
+    /// The line about what there is after the rows; the ones that can be asked for are a button. Whether it was used.
+    fn draw_rest(&self, ui: &mut Ui) -> bool {
+        let Some(line) = self.rest.line() else { return false };
+        let words = RichText::new(line).small().color(theme::palette().muted);
+        if !self.rest.can_ask() {
+            ui.label(words);
+            return false;
+        }
+        let asked = ui.add(egui::Button::new(words).frame(false)).clicked();
+        if asked {
+            self.more();
+        }
+        asked
+    }
+
+    /// What the source's rows in `range` have before their words: one place for each, or none when no row has a picture or waits for one.
+    fn pictures(&self, ctx: &egui::Context, range: std::ops::Range<usize>) -> Vec<Picture> {
         let Some(source) = &self.source else { return Vec::new() };
-        let pictures: Vec<Picture> = self.listing.rows.iter().map(|row| source.picture(ctx, row)).collect();
+        let pictures: Vec<Picture> = self.listing.rows[range].iter().map(|row| source.picture(ctx, row)).collect();
         if pictures.iter().all(|p| matches!(p, Picture::Nothing)) {
             return Vec::new();
         }
@@ -562,7 +674,8 @@ impl Open {
     }
 
     /// One row, with its Download button when it has a file; the chosen row of a list on Download says what will be saved.
-    fn draw_row(&self, ui: &mut Ui, i: usize, picture: Option<&Picture>) -> Option<Clicked> {
+    /// `height`: a row of a long list, which has that height and one line.
+    fn draw_row(&self, ui: &mut Ui, i: usize, picture: Option<&Picture>, height: Option<f32>) -> Option<Clicked> {
         let row = self.rows().nth(i)?;
         let selected = i == self.sel;
         let file = row.download.as_ref().filter(|_| self.downloads);
@@ -572,20 +685,41 @@ impl Open {
             shown.detail = if shown.detail.is_empty() { words } else { format!("{} · {words}", shown.detail) };
         }
         let mut clicked = None;
-        ui.horizontal(|ui| {
+        let size = egui::vec2(ui.available_width(), height.unwrap_or_default());
+        let button = |ui: &mut Ui, clicked: &mut Option<Clicked>| {
+            let button = ui.small_button(tr("link-download-button"));
+            let name = tr_args("link-download-button-for", &[("name", &row.label)]);
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+            if button.clicked() {
+                *clicked = Some(Clicked { row: i, download: true });
+            }
+        };
+        let words = |ui: &mut Ui, clicked: &mut Option<Clicked>| {
             let on_picture = picture.is_some_and(|p| picture_box(ui, p));
-            if row_label(ui, &shown, selected) || on_picture {
-                clicked = Some(Clicked { row: i, download: false });
+            if row_label(ui, &shown, selected, height.is_some()) || on_picture {
+                *clicked = Some(Clicked { row: i, download: false });
             }
-            if file.is_some() {
-                let button = ui.small_button(tr("link-download-button"));
-                let name = tr_args("link-download-button-for", &[("name", &row.label)]);
-                button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-                if button.clicked() {
-                    clicked = Some(Clicked { row: i, download: true });
-                }
+        };
+        match height {
+            None => {
+                ui.horizontal(|ui| {
+                    words(ui, &mut clicked);
+                    if file.is_some() {
+                        button(ui, &mut clicked);
+                    }
+                });
             }
-        });
+            // (the button first, from the right, so that the words are cut to what is left)
+            Some(_) => {
+                ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.set_min_size(size);
+                    if file.is_some() {
+                        button(ui, &mut clicked);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| words(ui, &mut clicked));
+                });
+            }
+        }
         clicked
     }
 
@@ -642,7 +776,7 @@ fn picture_box(ui: &mut Ui, picture: &Picture) -> bool {
 }
 
 /// The row's text, drawn; true when it was clicked.
-fn row_label(ui: &mut Ui, row: &Row, selected: bool) -> bool {
+fn row_label(ui: &mut Ui, row: &Row, selected: bool, one_line: bool) -> bool {
     let p = theme::palette();
     let mut job = LayoutJob::default();
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -650,7 +784,8 @@ fn row_label(ui: &mut Ui, row: &Row, selected: bool) -> bool {
     if !row.detail.is_empty() {
         job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
     }
-    let r = ui.selectable_label(selected, job);
+    let button = egui::Button::selectable(selected, job);
+    let r = ui.add(if one_line { button.truncate() } else { button });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, row_words(row)));
     r.clicked()
 }
