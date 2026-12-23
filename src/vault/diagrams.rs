@@ -301,4 +301,4 @@ impl Vault {
 }
 
 #[cfg(test)]
-mod tests;
+mod diagram_tests;

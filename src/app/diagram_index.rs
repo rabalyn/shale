@@ -173,7 +173,7 @@ impl DiagramIndexer {
 
     /// What the first step and the runs have told since the last frame, given to the vault; the cache is written when everything is over.
     fn collect(&mut self, v: &mut Vault) {
-        while let Some(prepared) = self.prepare.as_ref().and_then(Prepare::poll) {
+        while let Some(prepared) = self.prepare.as_mut().and_then(Prepare::poll) {
             match prepared {
                 Prepared::Known(list) => {
                     for (rel, cached) in list {
@@ -224,7 +224,7 @@ impl DiagramIndexer {
     /// The batches the runs finished, kept in the cache and for the files that wait for them; the runs that are over are dropped.
     fn poll_jobs(&mut self) {
         let (mut batches, mut finished) = (Vec::new(), Vec::new());
-        for (i, run) in self.jobs.iter().enumerate() {
+        for (i, run) in self.jobs.iter_mut().enumerate() {
             while let Some(event) = run.job.poll() {
                 match event {
                     IndexEvent::Files(list) => batches.push((run.addon.clone(), run.version.clone(), run.format.clone(), list)),

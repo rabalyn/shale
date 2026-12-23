@@ -121,7 +121,7 @@ impl Rig {
         });
         out.textures_delta.clear();
         let repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-        let labels = out.platform_output.accesskit_update.take().map(|t| t.nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect()).unwrap_or_default();
+        let labels = out.platform_output.accesskit_update.take().map(|t| t.nodes.iter().filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_string)).collect()).unwrap_or_default();
         Done { outs, shapes: out.shapes.len(), repaint, cursor: out.platform_output.cursor_icon, labels }
     }
 
@@ -548,9 +548,11 @@ fn ext_385_nothing_a_person_does_in_the_tab_changes_the_file_of_the_vault() {
     let mut other = rig.tab("sub-b.boxes.txt");
     rig.settled(&mut other);
     assert!(other.meta.as_ref().is_some_and(|m| m.read_only_suffix) && other.read_only().is_some(), "a file of a read-only suffix opens read-only");
+    // (a reload closes the session it had in the helper too)
+    let before = rig.seen.closes.lock().unwrap().len();
     drop(tab);
     drop(other);
-    poll_until("the sessions are closed", || rig.seen.closes.lock().unwrap().len() == 2);
+    poll_until("the sessions are closed", || rig.seen.closes.lock().unwrap().len() == before + 2);
     rig.assert_untouched();
 }
 
@@ -842,7 +844,7 @@ fn ext_345_the_notes_of_a_page_are_shown_apart_from_the_notes_of_the_file_and_fo
     rig.assert_untouched();
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_page_asked_for_by_its_id_is_shown_and_a_page_that_is_gone_leaves_the_first() {
     let script = Script { pages: vec![("p1", "Same"), ("p2", "Same")], ..Script::default() };

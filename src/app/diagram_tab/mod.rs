@@ -122,7 +122,7 @@ impl DiagramTabs {
         self.want_page_ids.retain(|k, _| !k.starts_with(rel));
     }
 
-    /// Every tab is gone (the vault is left): every session ends, and so do the jobs of the embeds (EXT-460).
+    /// Every tab is gone (the vault is left): every session ends, and so do the jobs of the embeds (EXT-470).
     pub(crate) fn clear(&mut self) {
         self.tabs.clear();
         // (a page a link asked for belongs to the vault that was left: a file of the same name in the next one must not jump to it)

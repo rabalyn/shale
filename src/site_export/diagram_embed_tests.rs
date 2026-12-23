@@ -50,6 +50,7 @@ fn ext_393_a_diagram_that_failed_is_a_placeholder_and_a_sentence_and_without_the
     source.set(Mode::Absent);
     let plain = f.export();
     assert!(!paths(&plain).iter().any(|p| p.starts_with("static/media/diagrams/")), "nothing is drawn without the add-on");
-    assert!(text(&plain, "content/n.md").contains("a.fake"), "the link stays its text");
+    let plain_note = text(&plain, "content/n.md");
+    assert!(plain_note.contains("Embedded file not available") && plain_note.contains("after"), "as any embed of a file that the site cannot show: {plain_note}");
     assert_eq!(std::fs::read(f.dir.join("a.fake")).unwrap(), b"abcdef", "the file is as it was");
 }

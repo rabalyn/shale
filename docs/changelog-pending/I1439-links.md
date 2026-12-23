@@ -4,4 +4,4 @@
 
 ### Internal
 
-- New spec rows EXT-461 to EXT-466; `diagram_links` (the plain, bounded lines made of an add-on's texts), `Vault::diagrams` beside the drawings but out of every routine that rewrites links, and the window's `DiagramIndexer`. The rest of EXT-363 (the op `relink` and `diagram/relink`) is still to do.
+- New spec rows EXT-471 to EXT-476; `diagram_links` (the plain, bounded lines made of an add-on's texts), `Vault::diagrams` beside the drawings but out of every routine that rewrites links, and the window's `DiagramIndexer`. The rest of EXT-363 (the op `relink` and `diagram/relink`) is still to do.

@@ -71,7 +71,9 @@ fn ext_392_a_dash_pattern_a_rotation_a_gradient_and_the_opacity_of_an_item_are_k
     assert!(text.contains("rotate(90 50 25)"), "turned about the centre of the bounds: {text}");
     assert!(text.contains("<linearGradient id=\"g1\"") && text.contains("fill=\"url(#g1)\""));
     for name in ["stroke-opacity", "stop-opacity"] {
-        let value: f32 = text.split(&format!("{name}=\"")).nth(1).and_then(|r| r.split('"').next()).and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        // the item's own part of the picture: the page's edge has an opacity of its own
+        let item_text = if name == "stroke-opacity" { &text[text.find("<g transform").expect("the turned item")..] } else { text.as_str() };
+        let value: f32 = item_text.split(&format!("{name}=\"")).nth(1).and_then(|r| r.split('"').next()).and_then(|v| v.parse().ok()).unwrap_or(1.0);
         assert!((value - 0.5).abs() < 0.01, "the opacity of the item is in every colour ({name}): {text}");
     }
 }

@@ -988,14 +988,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - Nothing in the tab writes, renames or deletes the file. Without the add-on a file shows a note with "Enable <add-on>" (or the
   reason it cannot open) and "Open with the system's program"; `Name.format.png` and `.svg` stay pictures. The texts are in
   English and German. This needs an add-on that provides a format; Shale itself reads none.
-- **Embeds and exports** (EXT-388, EXT-389, EXT-460, EXT-391 to EXT-395): `![[x.drawio]]` shows the first page of a diagram file and `![[x.drawio#Page name]]`
+- **Embeds and exports** (EXT-388, EXT-389, EXT-470, EXT-391 to EXT-395): `![[x.drawio]]` shows the first page of a diagram file and `![[x.drawio#Page name]]`
   the first page of that name (an unknown name is said in words), in the editor and the reading view, with the size of every
   embed (`|300`, `|300x200`); a click opens the tab at that page, and so does a link `[[x.drawio#Page name]]`. Pages are read once
   for a file at a version of the add-on (kept in memory only, never in the vault) off the window's thread, and only for an embed
   that is shown (a bounded number are held at once). The built-in PDF, the LaTeX export and the site show the page too (as a picture, a PNG next to the `.tex`,
   an SVG file); a diagram that cannot be had is a sentence in the report of the export, never a hole and never a failed export.
   Without the add-on a file is what it was (an unknown file, or the picture for `Name.x.png`).
-- **The links and texts of these diagrams count** (#1439, EXT-363, EXT-461 to EXT-466): in the background the add-on is asked for the
+- **The links and texts of these diagrams count** (#1439, EXT-363, EXT-471 to EXT-476): in the background the add-on is asked for the
   texts and links of every page, so a `[[note]]` in a diagram (or a link field naming a note or file of the vault) is a backlink of
   that note, an edge of the graph (a missing target a red node) and a line of the Outgoing panel of the open diagram, and the search
   finds a diagram by a text, with the name of its page; a click on such a result or backlink opens the diagram **at that page**. What the add-on answers is kept in Shale's cache folder by the digest of the

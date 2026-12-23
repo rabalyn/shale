@@ -27,7 +27,7 @@ fn snapshot_of(d: &Path, names: &[&str]) -> Vec<(Vec<u8>, Option<FileStamp>)> {
     names.iter().map(|n| (std::fs::read(d.join(n)).unwrap(), FileStamp::of(&d.join(n)))).collect()
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_diagram_is_a_backlink_a_node_with_its_edges_and_the_links_of_its_tab() {
     let (_d, mut v) = vault("diagram-vault-lists");
@@ -46,7 +46,7 @@ fn ext_363_a_diagram_is_a_backlink_a_node_with_its_edges_and_the_links_of_its_ta
     assert!(v.has_diagram(Path::new(CHART)) && !v.has_diagram(Path::new("Plan.md")));
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_the_search_finds_a_diagram_by_a_text_with_the_name_of_its_page() {
     let (_d, mut v) = vault("diagram-vault-search");
@@ -54,12 +54,12 @@ fn ext_363_the_search_finds_a_diagram_by_a_text_with_the_name_of_its_page() {
     let hits = note_hits(&v, &Query::picker("unicornword"));
     assert!(hits.iter().any(|h| h.title == "(Second page) unicornword here" && h.detail.contains("Chart")), "{:?}", hits.iter().map(|h| (&h.title, &h.detail)).collect::<Vec<_>>());
     let snapshot = v.search_snapshot();
-    assert!(snapshot.notes.iter().any(|n| n.file.rel == Path::new(CHART) && n.note.is_some()));
+    assert!(snapshot.notes.iter().any(|n| n.file.rel == Path::new(CHART) && n.diagram.is_some() && n.note.is_none()), "searched, and never as a note");
     v.put_diagrams(vec![found(CHART, "(Second page) unicornword here", false)]);
     assert!(note_hits(&v, &Query::picker("unicornword")).is_empty(), "an add-on that is off: no search");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_an_entry_that_is_off_is_in_no_list_and_a_hostile_text_or_a_file_that_is_no_candidate_is_no_entry() {
     let (_d, mut v) = vault("diagram-vault-off");
@@ -74,7 +74,7 @@ fn ext_363_an_entry_that_is_off_is_in_no_list_and_a_hostile_text_or_a_file_that_
     assert!(v.notes[Path::new("Plan.md")].links.is_empty() && v.drawings.is_empty(), "no note and no drawing was made of it");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_an_unchanged_entry_is_not_made_again_and_a_changed_one_is() {
     let (_d, mut v) = vault("diagram-vault-same");
@@ -88,7 +88,7 @@ fn ext_363_an_unchanged_entry_is_not_made_again_and_a_changed_one_is() {
     assert!(!v.forget_diagrams(&[PathBuf::from(CHART)]));
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_diagram_changed_trashed_or_renamed_on_disk_moves_the_epoch_and_the_entry_follows() {
     let (d, mut v) = vault("diagram-vault-scan");
@@ -117,7 +117,7 @@ fn ext_363_a_diagram_changed_trashed_or_renamed_on_disk_moves_the_epoch_and_the_
     assert!(v.diagram_candidates().is_empty() && !v.has_diagram(Path::new("Moved.boxes")));
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_vault_that_no_format_claims_does_no_work_for_diagrams() {
     let d = test_dir::TestDir::new("diagram-vault-none");
@@ -129,7 +129,7 @@ fn ext_363_a_vault_that_no_format_claims_does_no_work_for_diagrams() {
     assert!(v.diagram_candidates().is_empty() && v.diagram_epoch() == epoch && !v.put_diagrams(vec![found("a.boxes", "(P) x", true)]));
 }
 
-// spec: EXT-363, EXT-465
+// spec: EXT-363, EXT-475
 #[test]
 fn ext_363_a_rename_names_the_diagrams_that_still_point_at_the_old_name_and_writes_none() {
     let (d, mut v) = vault("diagram-vault-rename");
@@ -145,7 +145,7 @@ fn ext_363_a_rename_names_the_diagrams_that_still_point_at_the_old_name_and_writ
     assert!(update.diagrams.is_empty(), "with update links off nothing is promised");
 }
 
-// spec: EXT-363, EXT-465
+// spec: EXT-363, EXT-475
 #[test]
 fn ext_363_a_move_names_a_diagram_whose_path_link_breaks_and_not_one_whose_name_still_resolves() {
     let (d, mut v) = vault("diagram-vault-move");
@@ -164,7 +164,7 @@ fn ext_363_a_move_names_a_diagram_whose_path_link_breaks_and_not_one_whose_name_
     assert_eq!(folder.diagrams, vec![PathBuf::from("Sketch.boxes")], "a folder rename names the diagram whose path link names the old folder");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_diagram_that_is_renamed_or_moved_keeps_its_entry_without_a_new_index() {
     let (d, mut v) = vault("diagram-vault-carry");
@@ -180,7 +180,7 @@ fn ext_363_a_diagram_that_is_renamed_or_moved_keeps_its_entry_without_a_new_inde
     assert_eq!(std::fs::read(d.join("Sub").join("Renamed.boxes")).unwrap(), bytes, "the file is as it was");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_diagram_is_a_note_for_no_lane_block_or_vocabulary_but_the_search_panel_reads_it_and_it_links_like_a_drawing() {
     use crate::search_all::matcher::{Budget, Run};
@@ -207,7 +207,7 @@ fn ext_363_a_diagram_is_a_note_for_no_lane_block_or_vocabulary_but_the_search_pa
     assert_eq!((std::fs::read(d.join(CHART)).unwrap(), FileStamp::of(&d.join(CHART))), before);
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_claimed_longer_suffix_of_a_note_a_drawing_or_a_base_makes_no_candidate_and_its_writers_work() {
     let d = test_dir::TestDir::new("diagram-vault-owned-kinds");
@@ -226,7 +226,9 @@ fn ext_363_a_claimed_longer_suffix_of_a_note_a_drawing_or_a_base_makes_no_candid
     let disk = std::fs::read(d.join("x.plan.md")).unwrap();
     let stamp = crate::vault::Stamp::of_bytes(&disk);
     assert!(v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("x.plan.md"), "# X\nsaved\n", stamp).is_ok());
-    assert_eq!(std::fs::read_to_string(d.join("x.plan.md")).unwrap(), "# X\nsaved\n");
+    let saved = std::fs::read_to_string(d.join("x.plan.md")).unwrap();
+    // (a note that is saved gets its times in the front matter)
+    assert!(saved.ends_with("---\n# X\nsaved\n"), "{saved}");
     std::fs::write(d.join("Linker.md"), "see [[x.plan]]\n").unwrap();
     v.rescan();
     let update = v.rename(crate::git::TreeGuard::shared_test(), Path::new("x.plan.md"), Path::new("w.md"), true).unwrap();
@@ -234,7 +236,7 @@ fn ext_363_a_claimed_longer_suffix_of_a_note_a_drawing_or_a_base_makes_no_candid
     assert!(v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("real.plan"), |_| Some("y".to_string())).is_err(), "a real candidate is still refused");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_an_id_with_a_space_a_zero_width_character_or_the_longest_length_stays_in_the_index_and_comes_back_unchanged() {
     let (_d, mut v) = vault("diagram-vault-ids");

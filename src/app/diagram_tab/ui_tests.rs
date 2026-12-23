@@ -6,7 +6,7 @@ use super::tab::Out;
 use super::tab_tests::{boxed, page_of, script_with};
 use crate::app::{Action, Options, ShaleApp, View};
 use crate::extension::app::testkit::with_manifest;
-use crate::extension::diagram::testkit::{make, Plan, Script, Seen};
+use crate::extension::diagram::testkit::{make, Plan, Script, Seen, ADDON};
 use crate::extension::diagram::Diagrams;
 use crate::i18n::{tr, tr_args};
 use crate::ui_test_support::{poll_until, Headless};
@@ -29,14 +29,14 @@ struct W {
 
 /// A window over a vault of `files` with the add-on `paper` (switched on or off) and the helper that follows `script`.
 fn world(tag: &str, files: &[(&str, &[u8])], on: bool, script: Script) -> W {
-    let f = with_manifest(&format!("{tag}-addon"), "paper", "name = \"Paper\"", FORMAT);
+    let f = with_manifest(&format!("{tag}-addon"), ADDON, "name = \"Paper\"", FORMAT);
     let vault = TestDir::new(&format!("{tag}-vault"));
     for (name, bytes) in files {
         crate::fsutil::write_atomic(&vault.join(name), bytes).unwrap();
     }
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault.to_path_buf()), view: None, keys: None }, false);
     app.addons_app = f.app;
-    app.cfg.enabled_addons = if on { vec!["paper".to_string()] } else { Vec::new() };
+    app.cfg.enabled_addons = if on { vec![ADDON.to_string()] } else { Vec::new() };
     let (seen, plan) = (Arc::new(Seen::default()), Plan::new(&[]));
     app.diagram_tabs.use_diagrams(Diagrams::new(f.dir.join("diagrams"), make(script, &plan, &seen), Arc::new(|| {})));
     let mut hl = Headless::new();
@@ -65,7 +65,7 @@ impl W {
             .iter()
             .filter_map(|(_, n)| {
                 let b = n.bounds()?;
-                Some((n.role(), n.label().unwrap_or_default().to_string(), Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))))
+                Some((n.role(), n.label().or_else(|| n.value()).unwrap_or_default().to_string(), Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))))
             })
             .collect()
     }
@@ -134,12 +134,12 @@ fn ext_365_without_the_add_on_a_plain_suffix_shows_the_note_with_enable_and_a_tw
     w.app.open(Path::new("Plan.boxes"), false);
     assert_eq!(w.view(), View::Diagram("Plan.boxes".into()));
     w.hl.frames(&mut w.app, 3);
-    assert!(w.says(&tr_args("diagram-note-off", &[("name", "Paper")])), "the note names the add-on");
+    assert!(w.says(&tr_args("diagram-note-off", &[("name", "Paper")])), "the note names the add-on: {:?}", w.nodes().iter().map(|n| n.1.clone()).filter(|t| !t.is_empty()).collect::<Vec<_>>());
     assert!(w.says(&tr("diagram-open-program-tip")), "and offers the system's program");
     assert_eq!(w.seen.made.load(Ordering::SeqCst), 0, "no helper is started for a note");
     // Enable switches it on, and the diagram opens by itself
     w.click(&tr("diagram-enable-tip"));
-    assert!(w.app.cfg.enabled_addons.iter().any(|a| a == "paper"));
+    assert!(w.app.cfg.enabled_addons.iter().any(|a| a == ADDON));
     w.until("the diagram opens", |w| w.opens() == 1);
 }
 

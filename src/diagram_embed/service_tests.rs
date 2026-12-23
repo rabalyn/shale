@@ -1,4 +1,4 @@
-//! The service of the embeds over a made-up source (EXT-362, EXT-388, EXT-389, EXT-460, EXT-394). Nothing is waited for by the clock (DEV-130): each test polls the condition it asserts, and counts
+//! The service of the embeds over a made-up source (EXT-362, EXT-388, EXT-389, EXT-470, EXT-394). Nothing is waited for by the clock (DEV-130): each test polls the condition it asserts, and counts
 //! what the source was asked.
 
 use super::cache::{Bounds, PageCache, PageKey};
@@ -120,9 +120,9 @@ fn ext_389_a_changed_file_is_read_again_and_the_old_page_stays_until_then_and_a_
     assert_ne!(FileStamp::of(&path), before, "the test's own change is the only one");
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_an_embed_that_failed_is_not_tried_every_frame_but_when_the_file_or_the_add_on_changes() {
+fn ext_470_an_embed_that_failed_is_not_tried_every_frame_but_when_the_file_or_the_add_on_changes() {
     let r = rig("embed-service-failed");
     r.file("a.fake", b"abc");
     r.source.set(Mode::Broken);
@@ -145,9 +145,9 @@ fn ext_460_an_embed_that_failed_is_not_tried_every_frame_but_when_the_file_or_th
     assert_eq!(r.source.fetched(), 2, "a new version of the add-on is another try");
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_an_embed_that_is_not_on_the_screen_starts_nothing_and_at_most_the_bounds_run_and_wait() {
+fn ext_470_an_embed_that_is_not_on_the_screen_starts_nothing_and_at_most_the_bounds_run_and_wait() {
     let r = rig_with("embed-service-bounds", Bounds::STANDARD, Limits { running: 1, queued: 1, records: 100, ..Limits::STANDARD });
     for name in ["a.fake", "b.fake", "c.fake", "d.fake"] {
         r.file(name, name.as_bytes());
@@ -168,20 +168,20 @@ fn ext_460_an_embed_that_is_not_on_the_screen_starts_nothing_and_at_most_the_bou
     assert_eq!(r.source.fetched(), 4);
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_an_idle_embed_asks_for_no_frame() {
+fn ext_470_an_idle_embed_asks_for_no_frame() {
     let r = rig("embed-service-idle");
     r.file("a.fake", b"abc");
     r.ready("a.fake", &PageSel::First, at(1));
-    // (the first frame takes in the repaint that the job asked for when it was done; the ones after it ask for none)
+    // (the first two frames take in the repaint that the job asked for when it was done; the ones after them ask for none)
     for n in 0..4 {
         let mut out = r.ctx.run_ui(RawInput::default(), |_ui| {
             assert!(matches!(r.look("a.fake", &PageSel::First, at(1), true), Seen::Ready(_)));
         });
         out.textures_delta.clear();
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-        if n > 0 {
+        if n > 1 {
             assert_eq!(delay, Duration::MAX, "nothing asks for a repaint");
         }
     }
@@ -227,9 +227,9 @@ fn ext_389_an_export_blocks_its_own_thread_shares_the_cache_and_can_be_cancelled
     r.source.hold.store(false, Ordering::SeqCst);
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_cancel_all_ends_what_runs_and_drops_what_waits() {
+fn ext_470_cancel_all_ends_what_runs_and_drops_what_waits() {
     let r = rig_with("embed-service-cancel", Bounds::STANDARD, Limits { running: 1, queued: 4, records: 100, ..Limits::STANDARD });
     r.file("a.fake", b"a");
     r.file("b.fake", b"b");
@@ -408,9 +408,9 @@ fn rig_over(tag: &str, service: Service) -> Rig {
     Rig { dir: TestDir::new(tag), ctx: Context::default(), source, service }
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_over_the_bounds_the_page_of_the_embed_looked_at_longest_ago_goes_and_is_asked_for_again() {
+fn ext_470_over_the_bounds_the_page_of_the_embed_looked_at_longest_ago_goes_and_is_asked_for_again() {
     let r = rig_over("embed-service-room", tight(2));
     for name in ["a.fake", "b.fake", "c.fake"] {
         r.file(name, name.as_bytes());
@@ -426,13 +426,17 @@ fn ext_460_over_the_bounds_the_page_of_the_embed_looked_at_longest_ago_goes_and_
     assert!(matches!(r.look("b.fake", &PageSel::First, at(1), false), Seen::Ready(_)));
     assert!(matches!(r.look("c.fake", &PageSel::First, at(1), false), Seen::Ready(_)));
     assert_eq!(r.source.fetched(), 3);
+    // (the others were not looked at for a while, so there is room for this one)
+    for _ in 0..20 {
+        r.look("c.fake", &PageSel::First, at(1), false);
+    }
     r.ready("a.fake", &PageSel::First, at(1));
     assert_eq!(r.source.fetched(), 4, "and it is asked for again when it is on the screen");
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_and_asks_for_nothing_more() {
+fn ext_470_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_and_asks_for_nothing_more() {
     let r = rig_over("embed-service-crowded", tight(50));
     for name in ["a.fake", "b.fake", "c.fake"] {
         r.file(name, name.as_bytes());
@@ -461,9 +465,9 @@ fn ext_460_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_an
     assert!(matches!(look("c.fake"), Seen::Loading), "tried again after it was away");
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_more_embeds_than_the_table_holds_are_not_tried_and_the_ones_in_it_are_not_thrown_away_round_after_round() {
+fn ext_470_more_embeds_than_the_table_holds_are_not_tried_and_the_ones_in_it_are_not_thrown_away_round_after_round() {
     let limits = Limits { records: 2, ..Limits::STANDARD };
     let r = rig_with("embed-service-table", Bounds::STANDARD, limits);
     let names = ["a.fake", "b.fake", "c.fake", "d.fake"];

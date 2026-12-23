@@ -103,17 +103,24 @@ impl IndexRun {
 pub struct IndexJob {
     events: Receiver<IndexEvent>,
     cancel: Cancel,
+    /// [`IndexEvent::Done`] was said: nothing comes after it.
+    over: bool,
 }
 
 impl IndexJob {
-    /// The next event, when there is one. The window calls this once per frame until it is none. A run whose worker has gone (it ended, or the run was cancelled) says
-    /// [`IndexEvent::Done`], so that a window that waits for the end of it is never left waiting.
-    pub fn poll(&self) -> Option<IndexEvent> {
-        match self.events.try_recv() {
-            Ok(event) => Some(event),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(IndexEvent::Done),
+    /// The next event, when there is one. The window calls this once per frame until it is none. A run that is over, or whose worker has gone (it ended, or the run was cancelled), says
+    /// [`IndexEvent::Done`] **once** and then nothing more: a window that waits for the end of it is never left waiting, and one that polls until there is nothing always ends.
+    pub fn poll(&mut self) -> Option<IndexEvent> {
+        if self.over {
+            return None;
         }
+        let got = match self.events.try_recv() {
+            Ok(event) => event,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => IndexEvent::Done,
+        };
+        self.over = matches!(got, IndexEvent::Done);
+        Some(got)
     }
 }
 
@@ -131,6 +138,29 @@ impl Diagrams {
         let cancel = Cancel::default();
         let run = IndexRun { format: format.clone(), files: files.into(), singles: VecDeque::new(), tx, waker: Arc::clone(&self.shared.waker), cancel: cancel.clone() };
         self.send_to_worker(&format.addon, Command::Index(Box::new(run)));
-        IndexJob { events, cancel }
+        IndexJob { events, cancel, over: false }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: EXT-363
+    #[test]
+    fn ext_363_a_run_that_is_over_says_done_once_and_then_nothing() {
+        for said in [true, false] {
+            let (tx, events) = channel();
+            let mut job = IndexJob { events, cancel: Cancel::default(), over: false };
+            assert!(job.poll().is_none(), "at work");
+            if said {
+                tx.send(IndexEvent::Done).unwrap();
+            } else {
+                // a worker that ended without saying so
+                drop(tx);
+            }
+            assert!(matches!(job.poll(), Some(IndexEvent::Done)), "said: {said}");
+            assert!(job.poll().is_none() && job.poll().is_none(), "said: {said}");
+        }
     }
 }

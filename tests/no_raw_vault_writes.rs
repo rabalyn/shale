@@ -261,6 +261,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/extension/chat/migrate.rs", "run_with", "the target is in no vault: Shale's data folder"),
     ("src/extension/chat/migrate.rs", "write_list", "the target is in no vault: Shale's data folder"),
     ("src/extension/diagram/files.rs", "drop", "the target is in no vault: a temporary folder of Shale's own (the run folder of a diagram helper)"),
+    ("src/extension/diagram/worker/index.rs", "put_copies", "the target is in no vault: the copies that a diagram helper reads, in the run folder"),
     ("src/extension/diagram/files.rs", "put_session", "the target is in no vault: the copy that a diagram helper reads, in the run folder"),
     ("src/extension/diagram/files.rs", "sweep", "the target is in no vault: run folders that ended processes left in the data folder"),
     ("src/extension/diagram/index_cache.rs", "flush", "the cache file of the diagram texts, in the data folder of the computer"),

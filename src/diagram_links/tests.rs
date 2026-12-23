@@ -17,7 +17,7 @@ fn file(pages: Vec<(&str, Vec<&str>, Vec<&str>)>) -> IndexedFile {
     IndexedFile { file: "a.boxes".to_string(), pages, error: None }
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_a_text_and_a_link_make_a_line_with_the_name_of_the_page() {
     let text = text_of(&file(vec![("Plan", vec!["see [[Notes]] today", "plain"], vec!["Other note", "https://example.com/x", "data:page/p2,"]), ("Two", vec!["more"], vec![])]));
@@ -25,7 +25,7 @@ fn ext_363_a_text_and_a_link_make_a_line_with_the_name_of_the_page() {
     assert!(check_text(&text));
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_a_text_cannot_make_a_second_line_a_task_a_heading_or_a_link_through_the_page_name() {
     let hostile = file(vec![("- [ ] task\n[[Evil]]", vec!["- [ ] do it\n# heading\n---\ntags: #x", "\u{202e}rtl\u{0}\u{7}control\u{2028}next"], vec!["a]] [[b", "x|y", "ok"])]);
@@ -40,7 +40,7 @@ fn ext_363_a_text_cannot_make_a_second_line_a_task_a_heading_or_a_link_through_t
     assert!(check_text(&text));
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_only_a_name_or_a_path_of_the_vault_is_a_link() {
     for good in ["Note", "Folder/Note.md", "../Up", "Re: plan", "a#Heading", "C:\\x"] {
@@ -51,7 +51,7 @@ fn ext_363_only_a_name_or_a_path_of_the_vault_is_a_link() {
     }
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_the_lines_their_length_and_their_size_are_bounded() {
     let many = file(vec![("P", (0..MAX_LINES * 2).map(|_| "x").collect(), vec![])]);
@@ -69,7 +69,7 @@ fn ext_363_the_lines_their_length_and_their_size_are_bounded() {
     assert!(text_of(&file(vec![("P", texts, vec![])])).len() <= MAX_TEXT_BYTES);
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_a_text_that_was_not_made_here_is_refused() {
     assert!(check_text(""));
@@ -80,7 +80,7 @@ fn ext_363_a_text_that_was_not_made_here_is_refused() {
     }
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_every_line_carries_the_id_of_its_page_also_when_two_pages_share_a_name() {
     let lines = index_text(&file(vec![("Same", vec!["first", "second"], vec!["Note"]), ("Same", vec!["third"], vec![])]));
@@ -98,7 +98,7 @@ fn ext_363_every_line_carries_the_id_of_its_page_also_when_two_pages_share_a_nam
     assert!(check_lines(&PageLines::default()));
 }
 
-// spec: EXT-363, EXT-463
+// spec: EXT-363, EXT-473
 #[test]
 fn ext_363_a_page_id_follows_the_rule_of_the_protocol_and_is_kept_as_it_is() {
     let longest = "i".repeat(256);

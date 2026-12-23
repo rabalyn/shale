@@ -83,8 +83,8 @@ fn ext_370_the_pieces_of_all_curves_of_a_page_are_capped_by_a_coarser_step() {
     // a plain page (and one with a few curves) keeps the full detail
     assert_eq!(page_detail(&page(vec![filled_rect("r", [0.0, 0.0, 5.0, 5.0], rgb(1, 2, 3))])), MAX_CURVE_SEGMENTS);
     assert_eq!(page_detail(&page(vec![item(10)])), MAX_CURVE_SEGMENTS);
-    // with 40,000 curves the cap of points leaves 50 pieces each
+    // with 40,000 curves the cap of points, less the one point of the `Move`, is shared among them
     let many = page_detail(&page(vec![item(40_000)]));
-    assert_eq!(many, MAX_PAGE_POINTS / 40_000);
+    assert_eq!(many, (MAX_PAGE_POINTS - 1) / 40_000);
     assert!((1..MAX_CURVE_SEGMENTS).contains(&many));
 }

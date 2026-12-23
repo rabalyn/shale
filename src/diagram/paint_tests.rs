@@ -325,9 +325,16 @@ fn ext_372_a_curved_edge_gets_a_head_as_big_as_a_straight_one_of_its_length() {
     };
     let curve = vec![proto::PathCmd::Move(10.0, 100.0), proto::PathCmd::Cubic(20.0, 120.0, 30.0, 80.0, 40.0, 100.0)];
     let curved = shapes_of(&page(vec![edge_on(curve, [10.0, 80.0, 30.0, 40.0], None, Some(proto::Head::Triangle))]));
-    let flat = straight(30.0, None, Some(proto::Head::Triangle));
+    // the length of the curve itself, which is longer than the 30 between its ends
+    let at = |t: f64| {
+        let u = 1.0 - t;
+        let bez = |p: [f64; 4]| u * u * u * p[0] + 3.0 * u * u * t * p[1] + 3.0 * u * t * t * p[2] + t * t * t * p[3];
+        (bez([10.0, 20.0, 30.0, 40.0]), bez([100.0, 120.0, 80.0, 100.0]))
+    };
+    let length: f64 = (0..1000).map(|i| (at(f64::from(i) / 1000.0), at(f64::from(i + 1) / 1000.0))).map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1)).sum();
+    let flat = straight(length, None, Some(proto::Head::Triangle));
     let (a, b) = (base_width(&curved), base_width(&flat));
-    assert!(b > 10.0, "the straight head is 45% of 30: {b}");
+    assert!(b > 10.0, "the straight head is 45% of the length: {b}");
     assert!((a - b).abs() < 0.15 * b, "{a} against {b}");
 }
 

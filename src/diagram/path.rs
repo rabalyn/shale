@@ -154,17 +154,24 @@ pub fn flatten(cmds: &[PathCmd], zoom: f32, detail: usize) -> Vec<Part> {
 /// The box that holds every number of the commands (a curve stays within the hull of its control points), or none for no command with a point.
 pub fn cmds_extent(cmds: &[PathCmd]) -> Option<Rect> {
     let mut r = Rect::NOTHING;
+    // a point that is no finite number has no place: it would make the whole page endless
+    let mut add = |x: f64, y: f64| {
+        let p = pt(x, y);
+        if p.x.is_finite() && p.y.is_finite() {
+            r.extend_with(p);
+        }
+    };
     for cmd in cmds {
         match *cmd {
-            PathCmd::Move(x, y) | PathCmd::Line(x, y) => r.extend_with(pt(x, y)),
+            PathCmd::Move(x, y) | PathCmd::Line(x, y) => add(x, y),
             PathCmd::Quad(a, b, c, d) => {
-                r.extend_with(pt(a, b));
-                r.extend_with(pt(c, d));
+                add(a, b);
+                add(c, d);
             }
             PathCmd::Cubic(a, b, c, d, e, f) => {
-                r.extend_with(pt(a, b));
-                r.extend_with(pt(c, d));
-                r.extend_with(pt(e, f));
+                add(a, b);
+                add(c, d);
+                add(e, f);
             }
             PathCmd::Close => {}
         }

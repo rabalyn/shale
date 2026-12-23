@@ -55,7 +55,7 @@ impl Rig {
 }
 
 /// Every event of a run until it is over: the batches (the keys of each) and the outcomes by key.
-fn finish(job: &IndexJob) -> (Vec<Vec<String>>, Vec<(String, IndexOutcome)>) {
+fn finish(job: &mut IndexJob) -> (Vec<Vec<String>>, Vec<(String, IndexOutcome)>) {
     let (mut batches, mut all, mut done) = (Vec::new(), Vec::new(), false);
     poll_until("the run is over", || {
         while let Some(event) = job.poll() {
@@ -64,11 +64,7 @@ fn finish(job: &IndexJob) -> (Vec<Vec<String>>, Vec<(String, IndexOutcome)>) {
                     batches.push(list.iter().map(|(k, _)| k.clone()).collect());
                     all.extend(list);
                 }
-                // a run that is over says so at every further poll
-                IndexEvent::Done => {
-                    done = true;
-                    break;
-                }
+                IndexEvent::Done => done = true,
             }
         }
         done
@@ -87,13 +83,13 @@ fn failed(o: &IndexOutcome) -> &str {
     }
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_the_files_of_a_run_go_in_batches_of_at_most_sixteen_files_and_eight_mebibytes_in_the_order_asked() {
     let rig = rig("diagram-index-batches", Script::default(), &[]);
     let files: Vec<IndexFile> = (0..40).map(|i| rig.file(&format!("f{i:02}.boxes"), format!("text {i}").as_bytes())).collect();
     let keys: Vec<String> = files.iter().map(|f| f.key.clone()).collect();
-    let (batches, all) = finish(&rig.run(files));
+    let (batches, all) = finish(&mut rig.run(files));
     assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [BATCH_FILES, BATCH_FILES, 8]);
     assert_eq!(all.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), keys, "in the order they were asked for: the open diagrams first");
     assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Indexed(_))));
@@ -102,20 +98,20 @@ fn ext_363_the_files_of_a_run_go_in_batches_of_at_most_sixteen_files_and_eight_m
     // the bytes: a file of its own that is large makes a batch of its own, and files together may not pass the limit
     let big = BATCH_BYTES / 2 + 1;
     let files: Vec<IndexFile> = (0..3).map(|i| IndexFile { len: big, ..rig.file(&format!("big{i}.boxes"), b"b") }).collect();
-    let (batches, _) = finish(&rig.run(files));
+    let (batches, _) = finish(&mut rig.run(files));
     assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 1]);
     let files = vec![IndexFile { len: BATCH_BYTES * 2, ..rig.file("huge.boxes", b"h") }, rig.file("small.boxes", b"s")];
-    let (batches, _) = finish(&rig.run(files));
+    let (batches, _) = finish(&mut rig.run(files));
     assert_eq!(batches.len(), 2, "a file over the limit is alone in its batch");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_the_helper_reads_a_copy_in_a_folder_of_the_run_never_the_vault_and_it_is_removed_and_the_helper_ends() {
     let rig = rig("diagram-index-copy", Script::default(), &[]);
     let files = vec![rig.file("a.boxes", b"alpha\nlink:Plan\npage:Second\nbeta"), rig.file("b.boxes", b"BAD")];
     let before = rig.stamps();
-    let (_, all) = finish(&rig.run(files));
+    let (_, all) = finish(&mut rig.run(files));
     let seen = rig.seen.indexes.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].format, "boxes");
@@ -129,12 +125,12 @@ fn ext_363_the_helper_reads_a_copy_in_a_folder_of_the_run_never_the_vault_and_it
     assert_eq!(rig.stamps(), before, "no file of the vault was written, moved or removed");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_file_that_crashes_the_helper_is_tried_alone_once_then_failed_and_the_others_go_on() {
     let rig = rig("diagram-index-crash", Script::default(), &[]);
     let files = vec![rig.file("a.boxes", b"a"), rig.file("bad.boxes", b"CRASH"), rig.file("c.boxes", b"c"), rig.file("d.boxes", b"d")];
-    let (_, all) = finish(&rig.run(files));
+    let (_, all) = finish(&mut rig.run(files));
     assert!(matches!(outcome(&all, "a.boxes"), IndexOutcome::Indexed(_)) && matches!(outcome(&all, "c.boxes"), IndexOutcome::Indexed(_)) && matches!(outcome(&all, "d.boxes"), IndexOutcome::Indexed(_)));
     assert!(failed(outcome(&all, "bad.boxes")).contains("ended"), "{:?}", outcome(&all, "bad.boxes"));
     let asked: Vec<Vec<String>> = rig.seen.indexes.lock().unwrap().iter().map(|s| s.files.iter().map(|(_, b)| String::from_utf8_lossy(b).into_owned()).collect()).collect();
@@ -142,12 +138,12 @@ fn ext_363_a_file_that_crashes_the_helper_is_tried_alone_once_then_failed_and_th
     assert_eq!(all.len(), 4);
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_call_that_does_not_answer_ends_the_helper_and_its_files_are_tried_alone() {
     let rig = rig("diagram-index-hang", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang)]);
     let files = vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b")];
-    let (batches, all) = finish(&rig.run(files));
+    let (batches, all) = finish(&mut rig.run(files));
     assert_eq!(batches, vec![vec!["a.boxes".to_string()], vec!["b.boxes".to_string()]], "the files of a batch that failed are tried one for each step");
     assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Indexed(_))), "{all:?}");
     assert_eq!(rig.plan.left(), 0);
@@ -155,7 +151,7 @@ fn ext_363_a_call_that_does_not_answer_ends_the_helper_and_its_files_are_tried_a
     assert!(rig.seen.launches.load(Ordering::SeqCst) >= 2, "a helper that was ended is started again");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_an_answer_for_a_file_that_was_not_asked_or_with_a_text_too_long_is_refused_and_each_file_fails_alone() {
     let other = serde_json::json!({"files": [{"file": "intruder.boxes", "pages": []}]});
@@ -165,7 +161,7 @@ fn ext_363_an_answer_for_a_file_that_was_not_asked_or_with_a_text_too_long_is_re
     for (name, answer) in [("other", other), ("long", long), ("twice", twice), ("ids", ids)] {
         let rig = rig(&format!("diagram-index-hostile-{name}"), Script { index: IndexOut::Fixed(answer), ..Script::default() }, &[]);
         let files = vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b")];
-        let (_, all) = finish(&rig.run(files));
+        let (_, all) = finish(&mut rig.run(files));
         assert_eq!(all.len(), 2, "{name}");
         for (key, o) in &all {
             assert!(failed(o).contains("not one"), "{name} {key}: {o:?}");
@@ -174,20 +170,20 @@ fn ext_363_an_answer_for_a_file_that_was_not_asked_or_with_a_text_too_long_is_re
     }
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_file_that_is_too_large_is_failed_without_the_helper_and_one_that_changed_is_not_indexed_under_old_bytes() {
     let rig = rig("diagram-index-read", Script::default(), &[]);
     let huge = IndexFile { source: Source::Bytes(vec![0; (1 << 20) + 1]), len: (1 << 20) + 1, ..rig.file("huge.boxes", b"x") };
     let changed = IndexFile { digest: crate::digest::sha256_hex(b"old bytes"), ..rig.file("changed.boxes", b"new bytes") };
-    let (_, all) = finish(&rig.run(vec![huge, changed]));
+    let (_, all) = finish(&mut rig.run(vec![huge, changed]));
     assert!(failed(outcome(&all, "huge.boxes")).contains("limit"));
     assert!(matches!(outcome(&all, "changed.boxes"), IndexOutcome::Unavailable(why) if why.contains("changed")), "a file that changed meanwhile is not the file's doing: it is not kept");
     assert!(rig.seen.indexes.lock().unwrap().is_empty(), "nothing was left for the helper to read");
     assert_eq!(rig.seen.made.load(Ordering::SeqCst), 0, "no helper was started for files that cannot be read");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_dropping_the_job_cancels_the_run_and_the_helper_ends() {
     let rig = rig("diagram-index-cancel", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang)]);
@@ -200,7 +196,7 @@ fn ext_363_dropping_the_job_cancels_the_run_and_the_helper_ends() {
     assert!(rig.seen.indexes.lock().unwrap().len() <= 1, "no batch after the cancel");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_call_of_an_open_diagram_waits_for_one_batch_at_most() {
     let rig = rig("diagram-index-fair", Script::default(), &[]);
@@ -210,10 +206,10 @@ fn ext_363_a_call_of_an_open_diagram_waits_for_one_batch_at_most() {
     let crate::extension::diagram::Opening { session, mut reply } = rig.diagrams.open(found, Source::Path(path));
     poll_until("the diagram is open", || reply.poll().is_some());
     let files: Vec<IndexFile> = (0..(BATCH_FILES * 4)).map(|i| rig.file(&format!("f{i:02}.boxes"), b"x")).collect();
-    let job = rig.run(files);
+    let mut job = rig.run(files);
     let mut page = session.page("p1");
     poll_until("the page", || page.poll().is_some());
-    let (batches, _) = finish(&job);
+    let (batches, _) = finish(&mut job);
     assert_eq!(batches.len(), 4);
     let order = rig.seen.order.lock().unwrap().clone();
     let at = order.iter().position(|c| *c == "page").expect("the page was asked");
@@ -221,13 +217,13 @@ fn ext_363_a_call_of_an_open_diagram_waits_for_one_batch_at_most() {
     assert!(order.iter().filter(|c| **c == "index").count() == 4 && order.iter().rposition(|c| *c == "index").unwrap() > at, "{order:?}: the run went on afterwards");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_helper_that_lacks_the_feature_ends_the_run_at_once_and_every_file_is_unavailable_with_one_start() {
     let script = Script { features: Vec::new(), ..Script::default() };
     let rig = rig("diagram-index-feature", script, &[]);
     let files: Vec<IndexFile> = (0..40).map(|i| rig.file(&format!("f{i:02}.boxes"), b"x")).collect();
-    let (batches, all) = finish(&rig.run(files));
+    let (batches, all) = finish(&mut rig.run(files));
     assert_eq!(all.len(), 40, "{batches:?}");
     assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Unavailable(why) if why.contains("diagrams"))), "not the files' doing, so none is Failed");
     assert_eq!(rig.seen.made.load(Ordering::SeqCst), 1, "one start, not one for each batch or file");
@@ -235,12 +231,12 @@ fn ext_363_a_helper_that_lacks_the_feature_ends_the_run_at_once_and_every_file_i
     assert!(rig.diagrams.disabled().get(super::testkit::ADDON, "1.0.0").is_some(), "the window learns it from the service");
 }
 
-// spec: EXT-363, EXT-461
+// spec: EXT-363, EXT-471
 #[test]
 fn ext_363_a_batch_that_failed_is_tried_one_file_for_each_step_and_a_file_that_timed_out_alone_is_unavailable() {
     let rig = rig("diagram-index-steps", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang), (DIAGRAM_INDEX, Fault::Hang)]);
     let files = vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b"), rig.file("c.boxes", b"c")];
-    let (batches, all) = finish(&rig.run(files));
+    let (batches, all) = finish(&mut rig.run(files));
     assert_eq!(batches, [["a.boxes"], ["b.boxes"], ["c.boxes"]], "the batch told nothing, then one file for each step");
     assert!(matches!(outcome(&all, "a.boxes"), IndexOutcome::Unavailable(_)), "no answer in time is not the file's doing: {all:?}");
     assert!(matches!(outcome(&all, "b.boxes"), IndexOutcome::Indexed(_)) && matches!(outcome(&all, "c.boxes"), IndexOutcome::Indexed(_)));

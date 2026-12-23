@@ -34,7 +34,7 @@ fn old_file(dir: &Path, name: &str, bytes: &[u8]) {
 /// What the first step says over `wants`, until it is done.
 fn prepared(dir: &Path, wants: Vec<Want>, cache: &Shared) -> Vec<Prepared> {
     let keep = wants.iter().map(|w| w.rel.clone()).collect();
-    let step = Prepare::start(PrepareInput { wants, keep, root: dir.to_path_buf() }, cache, Arc::new(|| {}));
+    let mut step = Prepare::start(PrepareInput { wants, keep, root: dir.to_path_buf() }, cache, Arc::new(|| {}));
     let mut all = Vec::new();
     let mut done = false;
     poll_until("the first step is done", || {
@@ -55,7 +55,7 @@ fn known(all: &[Prepared]) -> Vec<(&PathBuf, &Cached)> {
     all.iter().filter_map(|p| if let Prepared::Known(list) = p { Some(list) } else { None }).flatten().map(|(p, c)| (p, c)).collect()
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_362_the_index_is_kept_by_the_digest_the_add_on_and_its_version() {
     let mut cache = Cache::default();
@@ -66,7 +66,7 @@ fn ext_362_the_index_is_kept_by_the_digest_the_add_on_and_its_version() {
     assert_eq!(cache.text(&key("bb", "boxes-addon", "1.0.0")), None, "other bytes ask again");
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_362_a_stamp_is_trusted_when_size_and_time_are_as_they_were_and_the_file_was_not_changed_a_moment_before() {
     let mut cache = Cache::default();
@@ -83,7 +83,7 @@ fn ext_362_a_stamp_is_trusted_when_size_and_time_are_as_they_were_and_the_file_w
     assert_eq!(cache.trusted_digest(Path::new("zero.boxes"), 10, 0), None, "a system that gives no time is no stamp");
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_every_bad_row_on_load() {
     let dir = TestDir::new("diagram-cache-file");
@@ -117,13 +117,13 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     crate::fsutil::write_atomic(&file, hostile.to_string().as_bytes()).unwrap();
     assert_eq!(Cache::load(&file).counts(), (1, 1), "one plain path and one text that passes the checks");
     for other in [br#"{"version": 3, "paths": [], "texts": []}"#.as_slice(), b"not json".as_slice(), b"[]".as_slice()] {
-        std::fs::write(&file, other).unwrap();
+        crate::fsutil::write_atomic(&file, other).unwrap();
         assert_eq!(Cache::load(&file).counts(), (0, 0));
     }
     assert_eq!(Cache::load(&dir.join("missing.json")).counts(), (0, 0));
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_363_the_first_step_asks_for_a_new_file_knows_a_cached_one_and_never_reads_the_files_of_an_add_on_that_is_off() {
     let dir = TestDir::new("diagram-cache-prepare");
@@ -156,11 +156,11 @@ fn ext_363_the_first_step_asks_for_a_new_file_knows_a_cached_one_and_never_reads
     assert!(known(&prepared(&dir, vec![off], &cache)).is_empty());
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_363_the_first_step_fails_a_file_over_the_limit_without_reading_it_and_follows_no_link() {
     let dir = TestDir::new("diagram-cache-limits");
-    std::fs::write(dir.join("big.boxes"), vec![b'x'; 2000]).unwrap();
+    crate::fsutil::write_atomic(&dir.join("big.boxes"), &[b'x'; 2000]).unwrap();
     let cache = new_shared();
     let mut small = want(&dir, "big.boxes", true);
     small.max_bytes = 1000;
@@ -169,14 +169,14 @@ fn ext_363_the_first_step_fails_a_file_over_the_limit_without_reading_it_and_fol
     assert_eq!(lock(&cache).counts().0, 0, "it was not hashed");
     #[cfg(unix)]
     {
-        std::fs::write(dir.join("real.txt"), "x").unwrap();
+        crate::fsutil::write_atomic(&dir.join("real.txt"), b"x").unwrap();
         std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("link.boxes")).unwrap();
         let all = prepared(&dir, vec![want(&dir, "link.boxes", true), want(&dir, "gone.boxes", true)], &cache);
         assert!(runs(&all).is_empty() && known(&all).is_empty(), "a link is no file, and a file that is gone is nothing");
     }
 }
 
-// spec: EXT-362, EXT-363, EXT-462
+// spec: EXT-362, EXT-363, EXT-472
 #[test]
 fn ext_362_what_a_run_learned_is_written_from_a_thread_and_a_second_start_reads_it() {
     let dir = TestDir::new("diagram-cache-flush");
@@ -199,7 +199,7 @@ fn ext_362_what_a_run_learned_is_written_from_a_thread_and_a_second_start_reads_
     assert!(flush(&again));
 }
 
-// spec: EXT-362, EXT-462
+// spec: EXT-362, EXT-472
 #[test]
 fn ext_362_page_ids_the_protocol_allows_survive_the_write_and_the_load_of_the_cache_file() {
     let dir = TestDir::new("diagram-cache-ids");
@@ -210,6 +210,24 @@ fn ext_362_page_ids_the_protocol_allows_survive_the_write_and_the_load_of_the_ca
     let mut cache = Cache::default();
     cache.set_stamp(PathBuf::from("a.boxes"), 3, 5, d.clone());
     cache.set_text(key(&d, "x", "1"), Cached::Text(lines.clone()));
-    std::fs::write(&file, cache.take_bytes().unwrap()).unwrap();
+    crate::fsutil::write_atomic(&file, &cache.take_bytes().unwrap()).unwrap();
     assert_eq!(Cache::load(&file).text(&key(&d, "x", "1")), Some(&Cached::Text(lines)), "not refused at every start");
+}
+
+// spec: EXT-363
+#[test]
+fn ext_363_a_step_that_is_over_says_done_once_and_then_nothing() {
+    for said in [true, false] {
+        let (tx, events) = std::sync::mpsc::channel();
+        let mut step = Prepare { events, cancel: Default::default(), over: false };
+        assert_eq!(step.poll(), None, "at work");
+        if said {
+            tx.send(Prepared::Done).unwrap();
+        } else {
+            // a thread that ended without saying so
+            drop(tx);
+        }
+        assert_eq!(step.poll(), Some(Prepared::Done), "said: {said}");
+        assert_eq!((step.poll(), step.poll()), (None, None), "said: {said}");
+    }
 }

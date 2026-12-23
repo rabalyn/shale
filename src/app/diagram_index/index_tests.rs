@@ -87,7 +87,7 @@ impl Rig {
     }
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_diagram_is_indexed_in_the_background_and_the_lists_of_the_vault_see_it() {
     let mut rig = Rig::new("diagram-index-ui-lists", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]\nlink:Plan\npage:Notes\nunicornword")]);
@@ -101,7 +101,7 @@ fn ext_363_a_diagram_is_indexed_in_the_background_and_the_lists_of_the_vault_see
     assert_eq!(std::fs::read_to_string(rig.dir.join(CHART)).unwrap(), "see [[Plan]]\nlink:Plan\npage:Notes\nunicornword", "the file is as it was");
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_start_of_shale_with_nothing_changed_asks_no_add_on_and_a_changed_file_or_version_asks_again() {
     let mut rig = Rig::new("diagram-index-ui-cache", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]")]);
@@ -129,7 +129,7 @@ fn ext_363_a_start_of_shale_with_nothing_changed_asks_no_add_on_and_a_changed_fi
     assert_eq!(second.text(CHART).unwrap(), "(Page 1) now [[Other]]");
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_an_add_on_that_is_off_or_removed_takes_its_diagrams_out_of_the_lists_and_keeps_them_for_the_rename_message() {
     let mut rig = Rig::new("diagram-index-ui-off", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]")]);
@@ -157,7 +157,7 @@ fn ext_363_an_add_on_that_is_off_or_removed_takes_its_diagrams_out_of_the_lists_
     assert!(!rig.vault.has_diagram(Path::new(CHART)));
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_vault_with_no_diagram_starts_no_thread_no_helper_and_hashes_nothing_and_a_frame_costs_a_comparison() {
     let mut rig = Rig::new("diagram-index-ui-none", &[("A.md", "# A\n"), ("b.png", "x")]);
@@ -169,7 +169,7 @@ fn ext_363_a_vault_with_no_diagram_starts_no_thread_no_helper_and_hashes_nothing
     assert!(!rig.ix.needs_plan(&rig.vault), "a scan that changed no diagram does not ask for a plan");
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_the_diagrams_that_are_open_are_asked_first() {
     let mut rig = Rig::new("diagram-index-ui-open", &[("A.boxes", "first by name"), ("B.boxes", "second by name")]);
@@ -179,7 +179,7 @@ fn ext_363_the_diagrams_that_are_open_are_asked_first() {
     assert_eq!(seen[0].files.iter().map(|(_, b)| String::from_utf8_lossy(b).into_owned()).collect::<Vec<_>>(), ["second by name", "first by name"]);
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_diagram_that_was_renamed_or_moved_keeps_its_entry_and_asks_no_add_on_again() {
     let mut rig = Rig::new("diagram-index-ui-move", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]")]);
@@ -195,7 +195,7 @@ fn ext_363_a_diagram_that_was_renamed_or_moved_keeps_its_entry_and_asks_no_add_o
     assert!(!rig.vault.has_diagram(Path::new("Renamed.boxes")) && rig.vault.backlinks_shown(Path::new("Plan.md")).is_empty());
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_what_a_diagram_says_cannot_make_a_task_a_tag_a_second_line_or_a_link_of_a_drawing() {
     let mut rig = Rig::new("diagram-index-ui-hostile", &[("Plan.md", "# Plan\n"), (CHART, "page:- [ ] task [[Evil]]\n- [ ] do it #tag\n# heading\n---\nlink:a]] [[b\nlink:https://example.com\nlink:Plan")]);
@@ -208,7 +208,7 @@ fn ext_363_what_a_diagram_says_cannot_make_a_task_a_tag_a_second_line_or_a_link_
     assert!(rig.vault.drawings.is_empty());
 }
 
-// spec: EXT-363, EXT-465
+// spec: EXT-363, EXT-475
 #[test]
 fn ext_363_the_message_of_a_rename_lists_a_few_diagrams_and_counts_the_rest() {
     let mut update = LinkUpdate::default();
@@ -221,7 +221,7 @@ fn ext_363_the_message_of_a_rename_lists_a_few_diagrams_and_counts_the_rest() {
     assert!(many.contains("“D4.boxes”") && !many.contains("D5") && many.contains("3 more"), "{many}");
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_the_tick_of_the_window_makes_the_registry_once_does_nothing_for_a_vault_no_format_claims_and_lets_go_of_a_vault_that_is_left() {
     let d = TestDir::new("diagram-index-ui-tick");
@@ -241,7 +241,7 @@ fn ext_363_the_tick_of_the_window_makes_the_registry_once_does_nothing_for_a_vau
     assert!(app.diagram_index.vault.is_none() && app.diagram_index.results.is_empty(), "the vault was left: nothing of it is kept");
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_an_entry_the_vault_carried_with_a_rename_is_there_in_every_step() {
     let mut rig = Rig::new("diagram-index-ui-flicker", &[("Plan.md", "# Plan\n"), (CHART, "see [[Plan]]")]);
@@ -258,7 +258,7 @@ fn ext_363_an_entry_the_vault_carried_with_a_rename_is_there_in_every_step() {
     assert_eq!(rig.asked(), 1);
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_helper_that_lacks_the_feature_leaves_no_entry_keeps_nothing_in_the_cache_and_the_registry_is_made_again_once() {
     let dir = TestDir::new("diagram-index-ui-feature");
@@ -278,7 +278,7 @@ fn ext_363_a_helper_that_lacks_the_feature_leaves_no_entry_keeps_nothing_in_the_
     assert_eq!((rig.ix.registry_id, rig.seen.made.load(std::sync::atomic::Ordering::SeqCst)), (before, 1), "nothing loops");
 }
 
-// spec: EXT-363, EXT-464
+// spec: EXT-363, EXT-474
 #[test]
 fn ext_363_a_diagram_is_never_asked_to_write_by_the_second_wall_of_the_vault_or_the_window() {
     let d = TestDir::new("diagram-index-ui-wall");
@@ -293,7 +293,7 @@ fn ext_363_a_diagram_is_never_asked_to_write_by_the_second_wall_of_the_vault_or_
     assert_eq!((std::fs::read(d.join("x.boxes")).unwrap(), crate::vault::FileStamp::of(&d.join("x.boxes"))), (before, stamp));
 }
 
-// spec: EXT-363, EXT-466
+// spec: EXT-363, EXT-476
 #[test]
 fn ext_363_a_line_of_a_diagram_opens_its_tab_at_the_page_by_id_also_when_two_pages_share_a_name() {
     let d = TestDir::new("diagram-index-ui-goto");

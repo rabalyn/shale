@@ -84,9 +84,9 @@ fn ext_388_what_the_formats_say_of_a_file_is_told_in_the_words_of_the_note_of_th
     assert!(matches!(r.pages.claim(&PathBuf::from("a.boxes")), Claim::Unavailable(ref why) if why.contains("speaks no diagrams")));
 }
 
-// spec: EXT-460
+// spec: EXT-470
 #[test]
-fn ext_460_a_cancel_ends_the_wait_and_a_helper_without_the_feature_makes_the_registry_old() {
+fn ext_470_a_cancel_ends_the_wait_and_a_helper_without_the_feature_makes_the_registry_old() {
     let r = rig("pages-source-cancel", Script::default());
     let said = r.pages.fetch(&ask(PageSel::First), &|| true).err().unwrap();
     assert!(!said.is_empty());

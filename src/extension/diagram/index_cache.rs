@@ -269,8 +269,12 @@ pub fn flush_later(cache: &Shared) {
     });
 }
 
+/// One write of a cache file at a time: a later one waits, so that it never says "written" while an earlier one is still at work, and older bytes never land on newer ones.
+static WRITING: Mutex<()> = Mutex::new(());
+
 /// [`flush_later`] on this thread: returns whether the file is written (or there was nothing to write).
 pub fn flush(cache: &Shared) -> bool {
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (bytes, file) = {
         let mut held = lock(cache);
         (held.take_bytes(), held.file.clone())
@@ -345,6 +349,8 @@ pub enum Prepared {
 pub struct Prepare {
     events: Receiver<Prepared>,
     cancel: Cancel,
+    /// [`Prepared::Done`] was said: nothing comes after it.
+    over: bool,
 }
 
 impl Prepare {
@@ -355,16 +361,22 @@ impl Prepare {
         let (cache, flag) = (Arc::clone(cache), cancel.clone());
         // (a thread that cannot be started drops the sender: the first poll says it is over)
         let _ = std::thread::Builder::new().name("diagram-prepare".into()).spawn(move || go(&input, &cache, &flag, &tx, &waker));
-        Prepare { events, cancel }
+        Prepare { events, cancel, over: false }
     }
 
-    /// The next thing the step found; none while it is at work. A step whose thread has gone says [`Prepared::Done`].
-    pub fn poll(&self) -> Option<Prepared> {
-        match self.events.try_recv() {
-            Ok(p) => Some(p),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Prepared::Done),
+    /// The next thing the step found; none while it is at work. A step that is over, or whose thread has gone, says [`Prepared::Done`] **once** and then nothing more, so a caller that
+    /// polls until there is nothing always ends.
+    pub fn poll(&mut self) -> Option<Prepared> {
+        if self.over {
+            return None;
         }
+        let got = match self.events.try_recv() {
+            Ok(p) => p,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Prepared::Done,
+        };
+        self.over = got == Prepared::Done;
+        Some(got)
     }
 }
 
