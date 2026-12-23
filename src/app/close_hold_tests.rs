@@ -722,3 +722,52 @@ fn frg_187_forge_texts_that_can_be_kept_nowhere_hold_the_close_and_a_copy_elsewh
     pass_until_closed(&mut w);
     assert_eq!((count_holding(&target, EDIT), count_holding(&target, "another text")), (1, 1));
 }
+
+/// A window that was asked to close while a move has the files: the move's gates and the folder of the recovery files.
+fn close_during_a_move(tag: &str) -> (W, super::addons_move::MoveGates, test_dir::TestDir) {
+    let (mut w, _state, recovery) = window(tag);
+    let gates = w.app.addons_move_test_job(Default::default());
+    gates.hold_the_lock();
+    type_settings(&mut w);
+    assert!(held(&pass(&mut w, vec![], true)));
+    (w, gates, recovery)
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_a_close_during_a_move_waits_and_closes_itself_when_the_move_is_done() {
+    let (mut w, gates, recovery) = close_during_a_move("close-moving");
+    assert!(painted(&mut w).contains(&tr("close-hold-moving-title")));
+    // break: the question of the move before `close_check`: the text would be rescued and the window closed
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 0, "nothing was decided about the text yet");
+    assert!(!pass(&mut w, vec![key(egui::Key::Enter)], false).contains(&ViewportCommand::Close), "Enter closes nothing");
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    // break: the `Close` sent when the move is done
+    pass_until_closed(&mut w);
+    assert!(!held(&pass(&mut w, vec![], true)), "the close goes on");
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 1, "the text was checked as for any close");
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_close_now_closes_during_the_move_and_keeps_the_unsaved_text() {
+    let (mut w, gates, recovery) = close_during_a_move("close-moving-now");
+    // break: the button "Close now"
+    assert!(press(&mut w, &tr("close-hold-moving-now")).contains(&ViewportCommand::Close));
+    // break: `move_waived`: the move would hold this close again
+    assert!(!held(&pass(&mut w, vec![], true)));
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 1);
+    drop(gates);
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_cancel_keeps_the_window_open_and_the_next_close_asks_again() {
+    let (mut w, gates, _recovery) = close_during_a_move("close-moving-cancel");
+    let sent = pass(&mut w, vec![key(egui::Key::Escape)], false);
+    assert!(!sent.contains(&ViewportCommand::Close) && !w.app.close_hold.asking());
+    // break: `Hold::Moving` for every close during a move
+    assert!(held(&pass(&mut w, vec![], true)));
+    drop(gates);
+}
