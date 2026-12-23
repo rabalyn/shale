@@ -649,7 +649,7 @@ fn ext_441_a_picture_that_arrives_for_another_vault_than_the_open_one_is_written
     // (the change of the vault forgets what has arrived; it is put back, so that only the look at the vault is between it and the files)
     let arrived = std::mem::take(&mut w.app.link_downloads.arrived);
     w.app.open_vault(&second);
-    assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(crate::known_vaults::canonical(&second)));
+    assert_eq!(w.app.vault.as_ref().map(|v| crate::known_vaults::canonical(&v.root)), Some(crate::known_vaults::canonical(&second)));
     w.app.link_downloads.arrived = arrived;
     drop(held);
     w.finished();
