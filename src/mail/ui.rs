@@ -1731,7 +1731,7 @@ impl MailView {
         self.listings.insert(id, ListingState::Loading);
         let connector = self.lazy_connector(&account, None);
         let (opts, limit) = (self.opts.clone(), self.listing_limit);
-        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &opts), move |r| Event::Listing { folder: id, older: false, result: flatten(r) });
+        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &Default::default(), &opts), move |r| Event::Listing { folder: id, older: false, result: flatten(r) });
     }
 
     fn lazy_connector(&self, account: &MailAccount, typed: Option<crate::secret::Secret>) -> LazyConnector {

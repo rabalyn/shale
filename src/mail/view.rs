@@ -824,7 +824,7 @@ impl MailView {
         }
         ui.add_space(2.0);
         // the last line of a list that has more (MAIL-258, MAIL-260); a key on the last row asks too
-        let older = self.tail_rest() != Rest::Unknown;
+        let older = self.tail_rest() != Rest::Unknown || self.unread_count() > 0;
         if std::mem::take(&mut self.older_wanted) {
             self.load_tail(cfg);
         }
@@ -886,7 +886,7 @@ impl MailView {
             }
             range
         });
-        self.list_offset = out.state.offset.y;
+        self.list_offset = out.state.clamped_offset().y;
         self.visible = out.inner;
         self.list_h = out.inner_rect.height();
         if let Some((i, at)) = menu_at {

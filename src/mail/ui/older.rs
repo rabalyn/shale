@@ -9,10 +9,10 @@
 use crate::config::Config;
 use crate::link_pages::{rest_line, Rest};
 use crate::mail::db::MessageSummary;
-use crate::mail::imap_sync::{self, Listed, NO_PASSWORD};
+use crate::mail::imap_sync::{self, Listed, Unread, NO_PASSWORD};
 use crate::mail::keys::MenuTarget;
-use crate::mail::ui::{flatten, key_account, Event, ListingState, MailState, Retry, SEARCH_LIMIT};
-use eframe::egui::{Rect, Ui};
+use crate::mail::ui::{flatten, key_account, Event, ListingState, MailView, Retry, SEARCH_LIMIT};
+use eframe::egui::{self, Rect, Ui};
 
 /// What a listed folder has beyond the headers that are here.
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub struct Older {
     pub left: usize,
     pub loading: bool,
     failed: bool,
+    /// asked for, and no headers came
+    pub unread: Unread,
 }
 
 impl Older {
@@ -94,7 +96,7 @@ pub(crate) struct Pin {
     menu: Option<Held>,
 }
 
-impl MailState {
+impl MailView {
     /// What the last line of the list of folder `id` says; `Unknown`: there is no line.
     pub(crate) fn older_rest(&self, id: i64) -> Rest {
         match (self.listings.get(&id), self.older.get(&id)) {
@@ -110,12 +112,12 @@ impl MailState {
         }
         let Some(row) = self.folder_row(id).cloned() else { return };
         let (Some(store), Some(account)) = (self.ready_store(), cfg.mail_accounts.iter().find(|a| a.id == row.account).cloned()) else { return };
-        if let Some(o) = self.older.get_mut(&id) {
-            (o.loading, o.failed) = (true, false);
-        }
+        let Some(o) = self.older.get_mut(&id) else { return };
+        (o.loading, o.failed) = (true, false);
+        let skip = o.unread.clone();
         let connector = self.lazy_connector(&account, None);
         let (opts, limit) = (self.opts.clone(), self.listing_limit);
-        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &opts), move |r| Event::Listing { folder: id, older: true, result: flatten(r) });
+        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &skip, &opts), move |r| Event::Listing { folder: id, older: true, result: flatten(r) });
     }
 
     /// A listing, or a further page of one, came.
@@ -125,7 +127,7 @@ impl MailState {
                 if !older {
                     self.listings.insert(folder, ListingState::Done(l.added));
                 }
-                self.older.insert(folder, Older { left: l.left, ..Older::default() });
+                self.older.insert(folder, Older { left: l.left, unread: l.unread, ..Older::default() });
             }
             Err(e) => {
                 if e.contains(NO_PASSWORD) {
@@ -141,6 +143,14 @@ impl MailState {
             }
         }
         self.dirty = true;
+    }
+
+    /// Messages of the shown folder that gave no headers.
+    pub(crate) fn unread_count(&self) -> usize {
+        match (self.folder.and_then(|id| self.older.get(&id)), &self.results) {
+            (Some(o), None) => o.unread.uids.len(),
+            _ => 0,
+        }
     }
 
     /// What the line after the last row of the list says; `Unknown`: there is no line.
@@ -218,12 +228,18 @@ impl MailState {
 
     /// The line after the last row: there are older mails; it asks for them when it comes into sight.
     pub(crate) fn older_line(&mut self, ui: &mut Ui, cfg: &Config, rows: usize, rects: &mut Vec<(String, Rect)>) {
-        let rest = self.tail_rest();
+        let (rest, unread) = (self.tail_rest(), self.unread_count());
         let mut gesture = std::mem::take(&mut self.older_gesture);
         let (at, ask) = ui
             .horizontal(|ui| {
                 ui.add_space(10.0);
-                rest_line(ui, &mut gesture, rest, rows)
+                let line = rest_line(ui, &mut gesture, rest, rows);
+                if unread > 0 {
+                    let text = format!("{unread} message{} could not be read.", if unread == 1 { "" } else { "s" });
+                    let r = ui.label(egui::RichText::new(text).weak());
+                    rects.push(("mail:unread".into(), r.rect));
+                }
+                line
             })
             .inner;
         self.older_gesture = gesture;

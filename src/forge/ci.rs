@@ -72,8 +72,8 @@ impl Paged {
     pub fn rows(&self, by_name: bool) -> Vec<Check> {
         let mut out: Vec<Check> = Vec::new();
         for c in self.pages.iter().flatten() {
-            match out.iter_mut().find(|o| o.name == c.name && (by_name || o.url == c.url)) {
-                Some(o) => *o = c.clone(),
+            match out.iter().position(|o| o.name == c.name && (by_name || o.url == c.url)) {
+                Some(at) => out[at] = c.clone(),
                 None if out.len() < MAX_ALL_CHECKS => out.push(c.clone()),
                 None => break,
             }
@@ -307,6 +307,7 @@ impl CiBook {
     }
 
     /// The checks arrived.
+    #[cfg(test)]
     pub fn arrived(&mut self, k: &ShaKey, state: Ci, checks: Vec<Check>) {
         let _ = self.arrived_paged(k, state, checks, None);
     }

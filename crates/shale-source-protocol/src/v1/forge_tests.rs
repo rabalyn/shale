@@ -337,7 +337,7 @@ fn ext_302_the_read_requests_round_trip_and_leave_out_the_defaults() {
     let statuses = ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abc".into(), page: 0 };
     round_trip(&statuses);
     statuses.validate().unwrap();
-    let statuses_answer = ForgeStatusesAnswer { state: ForgeCiState::Failure, statuses: vec![ForgeCommitStatus { context: "ci".into(), ..ForgeCommitStatus::default() }], stale: false, fetched_at: String::new() };
+    let statuses_answer = ForgeStatusesAnswer { state: ForgeCiState::Failure, statuses: vec![ForgeCommitStatus { context: "ci".into(), ..ForgeCommitStatus::default() }], next_page: None, stale: false, fetched_at: String::new() };
     round_trip(&statuses_answer);
     statuses_answer.validate().unwrap();
     let search = ForgeSearchParams { account: "gh".into(), query: "is:open crash".into(), kind: Some(ForgeItemKind::Issue), page: 1 };

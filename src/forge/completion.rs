@@ -93,6 +93,7 @@ fn row_of(e: &Entry, style: LabelStyle) -> Option<Row> {
 
 /// The first rows for `typed` (at most [`MAX_ROWS`]): only entries with an address are offered. With nothing typed it is the followed repositories, what was viewed lately,
 /// the open ones and the newest.
+#[cfg(test)]
 pub fn rows(snap: &Snapshot, typed: &str, style: LabelStyle, viewed: &[Viewed]) -> Vec<Row> {
     first_rows(snap, typed, style, viewed, MAX_ROWS).0
 }
@@ -117,6 +118,7 @@ fn first_rows(snap: &Snapshot, typed: &str, style: LabelStyle, viewed: &[Viewed]
 }
 
 /// The listing for `typed`: the rows, and the line that says what to do when there are none.
+#[cfg(test)]
 pub fn listing(snap: Option<&Snapshot>, typed: &str, style: LabelStyle, viewed: &[Viewed]) -> Listing {
     listing_of(snap, typed, style, viewed, MAX_ROWS).0
 }
