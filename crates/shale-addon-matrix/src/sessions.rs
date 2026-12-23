@@ -192,12 +192,12 @@ mod tests {
         }
         drop(changes);
         let (saved, told) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-        let (saves, tells, mut answers) = (saved.clone(), told.clone(), answers.iter().copied().collect::<Vec<_>>().into_iter());
+        let (saves, tells, mut answers) = (saved.clone(), told.clone(), answers.iter().copied().collect::<std::collections::VecDeque<_>>());
         let save = move || -> Option<Kept> {
             let mut all = saves.lock().unwrap();
             let number = all.len() + 1;
             all.push(number);
-            let yes = answers.next().unwrap_or(true);
+            let yes = answers.pop_front().unwrap_or(true);
             Some(Box::pin(std::future::ready(if yes { Ok(()) } else { Err(format!("no {number}")) })))
         };
         let pauses = vec![Duration::from_millis(1); pauses];
