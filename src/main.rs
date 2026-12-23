@@ -189,6 +189,8 @@ mod insert_assist;
 mod instance;
 mod job_failure;
 mod jobs;
+#[cfg(test)]
+mod jump_ui_tests;
 mod kept_file;
 mod key_badges;
 mod key_overlay;
@@ -200,6 +202,7 @@ mod keys;
 mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
+mod landing;
 mod latex_engine;
 mod layout;
 mod limits;

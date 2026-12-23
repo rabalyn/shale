@@ -979,6 +979,8 @@ pub struct NoteEditor {
     menu_request: Option<crate::editor::menu::popup::Pick>,
     /// the selection a right press found: the text box moves its cursor to the press and drops it (EDIT-321)
     menu_before: Option<CCursorRange>,
+    /// The landing of a jump that opened a place from elsewhere (EDIT-333).
+    pub landing: crate::landing::Landing,
     /// Put the cursor here (char index) on the next frame and scroll to it.
     pub pending_cursor: Option<usize>,
     /// The key "Paste as Markdown" was pressed: the next frame pastes the clipboard's web page as Markdown (CLIP-056).
@@ -1156,6 +1158,7 @@ impl NoteEditor {
             label_fix: None,
             menu_request: None,
             menu_before: None,
+            landing: Default::default(),
             pending_cursor: None,
             paste_markdown: false,
             pending_mark_end: None,
@@ -2792,7 +2795,8 @@ impl NoteEditor {
                 ui.ctx().request_repaint();
             }
         }
-        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line), base_size);
+        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line, rel), base_size);
+        self.land(ui, &view, rel);
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor

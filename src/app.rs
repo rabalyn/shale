@@ -2776,6 +2776,7 @@ impl ShaleApp {
                 byte -= 1;
             }
             tab.editor.pending_cursor = Some(markdown::byte_to_char(&doc.text, byte));
+            tab.editor.landing.ask();
             tab.reading = false;
         }
     }

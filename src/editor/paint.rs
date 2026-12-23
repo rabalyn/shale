@@ -291,10 +291,17 @@ impl NoteEditor {
         }
     }
 
+    /// One pass of the landing of a jump from elsewhere (EDIT-333), after the text was drawn.
+    pub(super) fn land(&mut self, ui: &Ui, view: &View, rel: &std::path::Path) {
+        let Some((c, _)) = self.landing.target() else { return };
+        let loading = crate::media::look::Looks::of(ui.ctx()).busy();
+        self.landing.step(ui, rel, view.char_rect(c), loading);
+    }
+
     /// The one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041), and the scroll to a place the
     /// editor was asked to jump to. `out` is the response of the text box and its selection in chars of the note, `text` the note.
     /// The marks of a template note's unknown placeholders are painted first, over the same text (EDIT-298).
-    pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line): (&str, Option<usize>), base_size: f32) {
+    pub(super) fn paint_cursor(&mut self, ui: &mut Ui, view: &View, out: (&egui::Response, Option<CCursorRange>), (text, vim_line, rel): (&str, Option<usize>, &std::path::Path), base_size: f32) {
         self.paint_unknown_placeholders(ui, view, text);
         let (resp, cursor_range) = out;
         // the one cursor, in the shape of the mode (EDIT-039, EDIT-040), blinking (EDIT-041)
@@ -344,7 +351,11 @@ impl NoteEditor {
                 let min = std::mem::take(&mut self.held.min_scroll);
                 let keep = self.page_keep.take();
                 (self.pending_cursor, self.vim_scroll, self.jump_tries) = (None, None, 0);
-                if std::mem::take(&mut self.scroll_to_top) {
+                let top = std::mem::take(&mut self.scroll_to_top);
+                if self.landing.take_asked() {
+                    // a jump from elsewhere: it is scrolled to until the heights above it are known (EDIT-333)
+                    self.landing.start(rel, c, if top { egui::Align::TOP } else { egui::Align::Center });
+                } else if top {
                     ui.scroll_to_rect_animation(screen, Some(egui::Align::TOP), animation);
                 } else if min {
                     // a page key: the view moves by as much as the cursor did, so that it stays where it was on the screen (EDIT-294)

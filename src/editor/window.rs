@@ -417,7 +417,8 @@ impl NoteEditor {
     /// place is (the block's top and the share of it that comes before the place, by chars); the window follows the view in the next
     /// frame, and the jump is made exact there (the consumers keep it until the place is in the slice).
     fn scroll_towards_jump(&self, ui: &Ui, win: &Window, top: f32) {
-        let Some(c) = self.pending_cursor.or(self.vim_scroll) else { return };
+        let landing = self.landing.target();
+        let Some(c) = self.pending_cursor.or(self.vim_scroll).or(landing.map(|(c, _)| c)) else { return };
         if win.to_slice_char(c).is_some() {
             return;
         }
@@ -427,7 +428,7 @@ impl NoteEditor {
         let at = ui.clip_rect().min.x;
         let rect = egui::Rect::from_min_size(egui::pos2(at, top + h.y + h.height * inside), egui::vec2(1.0, 16.0));
         // (a key's jump scrolls as little as it takes, as a text box that holds the whole note does after a key, EDIT-260)
-        let (align, grow) = if self.scroll_to_top {
+        let (align, grow) = if self.scroll_to_top || landing.is_some_and(|(_, a)| a == egui::Align::TOP) {
             (Some(egui::Align::TOP), 60.0)
         } else if self.held.min_scroll {
             (None, 0.0)
