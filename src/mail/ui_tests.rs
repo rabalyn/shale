@@ -908,6 +908,51 @@ fn opening_trash_lists_it_on_demand_and_a_message_is_loaded_with_its_button() {
     assert!(w.server.state().verbs().iter().all(|v| !v.starts_with("SELECT") && !v.starts_with("STORE")));
 }
 
+/// Trash with one mail more, the last to arrive there (the highest UID) and the oldest by date; a listing takes `limit` headers.
+fn paged_trash(tag: &str, limit: usize) -> (W, i64) {
+    let mut w = W::new(tag, true);
+    w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
+    w.sync_and_wait();
+    w.app.mail.listing_limit = limit;
+    let trash = w.folder_id("Trash");
+    w.open_folder("Trash");
+    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == limit);
+    (w, trash)
+}
+
+// spec: MAIL-258
+#[test]
+fn mail_258_the_end_of_a_listed_folder_brings_the_next_headers_until_there_are_none() {
+    let (mut w, trash) = paged_trash("older", 1);
+    assert_eq!(w.subjects(), vec!["Moved late"]);
+    w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+    w.click("mail:older");
+    w.until("the second page", move |a| a.mail.total == 2 && !a.mail.older.get(&trash).is_some_and(|o| o.loading));
+    assert_eq!(w.subjects(), vec!["Spam offer", "Moved late"], "each mail takes its place by date");
+    // a key on the last row asks too
+    w.app.mail.move_cursor(1);
+    w.app.mail.move_cursor(1);
+    w.until("the last page", move |a| a.mail.total == 3 && !a.mail.older.get(&trash).is_some_and(|o| o.loading));
+    assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter", "Moved late"]);
+    w.frame(vec![]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
+}
+
+// spec: MAIL-259
+#[test]
+fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
+    let (mut w, trash) = paged_trash("oldermenu", 1);
+    w.until("the row is on screen", |a| a.mail.rects.iter().any(|r| r.0 == "mail:row:0"));
+    w.app.mail.cursor = Some(0);
+    w.app.mail.open_menu_by_key();
+    let cfg = w.app.config.clone();
+    w.app.mail.load_older(&cfg, trash);
+    w.until("the second page", |a| a.mail.total == 2);
+    let target = w.app.mail.kbd.menu.as_ref().map(|m| m.target);
+    assert_eq!(target, Some(crate::mail::keys::MenuTarget::Message(1)), "the menu moved with its mail");
+    assert_eq!(w.subjects()[1], "Moved late");
+}
+
 // spec: MAIL-055
 #[test]
 fn a_message_over_the_size_limit_has_a_load_button() {

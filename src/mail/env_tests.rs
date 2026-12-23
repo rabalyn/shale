@@ -212,7 +212,7 @@ fn mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server(
     assert!(again.errors.is_empty() && again.messages_added == 0, "{again:?}");
     // Trash is listed on request: headers only
     let listed = fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &SyncOptions::default()).unwrap();
-    assert_eq!(listed, 2);
+    assert_eq!((listed.added, listed.left), (2, 0));
     let rows = store.reader().unwrap().folders(Some("alice")).unwrap();
     assert!(messages(&store, &rows, "Trash").iter().all(|m| m.state == STATE_HEADER));
 

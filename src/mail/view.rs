@@ -8,6 +8,7 @@ use crate::app::muted;
 use crate::clickable::CollapsingPointer;
 use crate::config::Config;
 use crate::keys::{Action as KeyAction, Keymap, Scope};
+use crate::link_pages::Rest;
 use crate::mail::compose::Kind;
 use crate::mail::compose_ui::{LocalOut, LocalView};
 use crate::mail::db::{MessageSummary, STATE_FULL, STATE_HEADER, STATE_TOO_LARGE};
@@ -715,23 +716,8 @@ impl MailView {
         }
     }
 
-    fn list_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
-        if self.local_view.is_some() {
-            let mut out = LocalOut::default();
-            self.local_list(ui, crate::time::now(), rects, &mut out);
-            self.apply_local_out(out);
-            return;
-        }
-        let title = match (&self.results, self.folder.and_then(|f| self.folder_row(f))) {
-            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if r.len() >= SEARCH_LIMIT { " (the newest are shown)" } else { "" }),
-            (None, Some(f)) => format!("{}  ·  {} message{}", folder_label(f), self.total, if self.total == 1 { "" } else { "s" }),
-            (None, None) => "Choose a folder".to_string(),
-        };
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            ui.label(RichText::new(title).size(crate::fonts::px(13.0)).color(theme::palette().muted));
-        });
-        // what is going on with a folder that is not synced
+    /// What is going on with a folder that is not synced: loading, the error, the refresh button (MAIL-056).
+    fn listing_status(&mut self, ui: &mut Ui, cfg: &Config, rects: &mut Vec<(String, Rect)>) {
         let load_tip = self.tip("Load the list of this folder from the server", KeyAction::MAIL_LOAD);
         if let (None, Some(id)) = (&self.results, self.folder) {
             let row = self.folder_row(id).cloned();
@@ -776,6 +762,25 @@ impl MailView {
                 }
             }
         }
+    }
+
+    fn list_pane(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
+        if self.local_view.is_some() {
+            let mut out = LocalOut::default();
+            self.local_list(ui, crate::time::now(), rects, &mut out);
+            self.apply_local_out(out);
+            return;
+        }
+        let title = match (&self.results, self.folder.and_then(|f| self.folder_row(f))) {
+            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if r.len() >= SEARCH_LIMIT { " (the newest are shown)" } else { "" }),
+            (None, Some(f)) => format!("{}  ·  {} message{}", folder_label(f), self.total, if self.total == 1 { "" } else { "s" }),
+            (None, None) => "Choose a folder".to_string(),
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new(title).size(crate::fonts::px(13.0)).color(theme::palette().muted));
+        });
+        self.listing_status(ui, cfg, rects);
         if !self.marked.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
@@ -818,7 +823,12 @@ impl MailView {
             }
         }
         ui.add_space(2.0);
-        if self.list_len() == 0 {
+        // the last line of a folder that has more on the server (MAIL-258); a key on the last row asks too
+        let older = self.folder.filter(|id| self.older_rest(*id) != Rest::Unknown);
+        if let (true, Some(id)) = (std::mem::take(&mut self.older_wanted), older) {
+            self.load_older(cfg, id);
+        }
+        if self.list_len() == 0 && older.is_none() {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 let t = if self.results.is_some() {
@@ -835,6 +845,9 @@ impl MailView {
         let n = self.list_len();
         // keep the cursor row on screen when a key moved it
         let mut area = egui::ScrollArea::vertical().id_salt("mail-list").auto_shrink([false, false]);
+        if std::mem::take(&mut self.list_shifted) {
+            area = area.vertical_scroll_offset(self.list_offset);
+        }
         if std::mem::take(&mut self.scroll_to_cursor) {
             if let Some(c) = self.cursor {
                 let vis = self.visible.clone();
@@ -849,7 +862,9 @@ impl MailView {
         let mut menu_at: Option<(usize, Pos2)> = None;
         let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
-        let out = area.show_rows(ui, ROW_H, n, |ui, range| {
+        let out = area.show_rows(ui, ROW_H, n + usize::from(older.is_some()), |ui, range| {
+            let range = range.start.min(n)..range.end.min(n);
+            let last = range.end == n;
             self.ensure_rows(range.clone());
             for i in range.clone() {
                 let Some(m) = self.row(i).cloned() else {
@@ -866,8 +881,12 @@ impl MailView {
                     menu_at = Some((i, ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.rect.center())));
                 }
             }
+            if last && older.is_some() {
+                self.older_line(ui, cfg, n, rects);
+            }
             range
         });
+        self.list_offset = out.state.offset.y;
         self.visible = out.inner;
         self.list_h = out.inner_rect.height();
         if let Some((i, at)) = menu_at {

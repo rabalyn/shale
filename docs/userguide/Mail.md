@@ -37,8 +37,11 @@ The **Notify** box of each folder in the list chooses whose new mail the bell an
 password. The password goes into the system keyring, never into the settings file. **Test
 connection** checks the login. Sign in with **OAuth2** (Google, Microsoft or your own provider)
 with your own client ID; the provider setup steps are in the README. Folders to sync are chosen
-with tick boxes; Trash, Junk and "All Mail" load on demand. New mail is fetched every 10
-minutes (0 = off). "Mark as read when opened" is on, after 2 seconds.
+with tick boxes; Trash, Junk and "All Mail" load on demand: the newest 1000 messages come first,
+and scrolling to the end of the list (or going there with the keys) loads the next ones, until there
+are no more. A message moved there late can be older than the ones above it; it takes its place
+by date. New mail is fetched every 10 minutes (0 = off). "Mark as read when opened" is on, after
+2 seconds.
 
 # Changes made in another program
 
