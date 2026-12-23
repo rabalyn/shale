@@ -7,6 +7,7 @@
 //! - [`Polls`]: the 10 s clock of a running thing: the same request again [`POLL_EVERY`] after its last answer, one in flight, never after [`MAX_FAILS`] failures in a row.
 
 use super::{Check, Ci, ForgeCommand, ForgeRef, Item, ItemKind};
+use crate::link_pages::Rest;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,99 @@ pub const EMPTY_LIMIT: u32 = 3;
 const MAX_KNOWN: usize = 2000;
 /// The most checks it keeps for one commit.
 pub const MAX_CHECKS: usize = 256;
+
+/// The most jobs or checks shown of one run or commit over all its pages: what is held stays bounded.
+pub const MAX_ALL_CHECKS: usize = 2000;
+
+/// The jobs of a run or the checks of a commit as they came, one page at a time (FRG-237). A page asked again replaces itself only, so that the rows of the
+/// other pages stay where they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paged {
+    pages: Vec<Vec<Check>>,
+    next: Option<u32>,
+    asked: Option<u32>,
+    failed: bool,
+}
+
+impl Paged {
+    /// Page `page` (from 1) came. A page that was here already is replaced, and then the one after it that was here is to be asked again (the number is
+    /// returned): what the person has scrolled to stays up to date, and nothing further is fetched.
+    pub fn set(&mut self, page: u32, checks: Vec<Check>, next: Option<u32>) -> Option<u32> {
+        let at = (page.max(1) - 1) as usize;
+        if at > self.pages.len() {
+            return None;
+        }
+        if self.asked == Some(page) {
+            self.asked = None;
+        }
+        self.failed = false;
+        let next = next.filter(|n| *n > page);
+        if at == self.pages.len() {
+            // a page with nothing new ends the list: asking on would bring the same
+            let seen = self.rows(false);
+            let new = checks.iter().any(|c| !seen.iter().any(|s| s.name == c.name && s.url == c.url));
+            self.next = next.filter(|_| new || at == 0);
+            self.pages.push(checks);
+            return None;
+        }
+        self.pages[at] = checks;
+        if next.is_none() || at + 1 == self.pages.len() {
+            self.pages.truncate(at + 1);
+            self.next = next;
+            return None;
+        }
+        Some(page + 1)
+    }
+
+    /// All rows, in the order of the pages. A row that two pages hold (the forge moved its list) is shown once, at its first place, as the later page says
+    /// it: by name for the jobs of a run (a later attempt), by name and address for checks.
+    pub fn rows(&self, by_name: bool) -> Vec<Check> {
+        let mut out: Vec<Check> = Vec::new();
+        for c in self.pages.iter().flatten() {
+            match out.iter_mut().find(|o| o.name == c.name && (by_name || o.url == c.url)) {
+                Some(o) => *o = c.clone(),
+                None if out.len() < MAX_ALL_CHECKS => out.push(c.clone()),
+                None => break,
+            }
+        }
+        out
+    }
+
+    /// The page to ask for now that the person reached the end; none while one is on its way, or when there is none.
+    pub fn ask(&mut self) -> Option<u32> {
+        if self.asked.is_some() || !self.rest().can_ask() {
+            return None;
+        }
+        self.failed = false;
+        self.asked = self.next;
+        self.asked
+    }
+
+    /// The page asked for did not come.
+    pub fn fail(&mut self) {
+        (self.asked, self.failed) = (None, true);
+    }
+
+    /// Whether more than the first page is here.
+    pub fn several(&self) -> bool {
+        self.pages.len() > 1
+    }
+
+    /// What the line after the rows says: nothing for a list that was one page.
+    pub fn rest(&self) -> Rest {
+        if self.failed {
+            Rest::Failed
+        } else if self.asked.is_some() {
+            Rest::Loading
+        } else if self.next.is_some() && self.pages.iter().map(Vec::len).sum::<usize>() >= MAX_ALL_CHECKS {
+            Rest::Full
+        } else if self.next.is_some() {
+            Rest::More
+        } else {
+            Rest::Unknown
+        }
+    }
+}
 
 /// A commit of a repository of an account: what CI is asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,6 +193,9 @@ pub fn duration_words(secs: u64) -> String {
 pub struct Known {
     pub state: Ci,
     pub checks: Vec<Check>,
+    pub paged: Paged,
+    /// The state as the first page says it; with more pages the state is that and theirs.
+    first: Ci,
     /// The answer is of the last time the list was refreshed or the source said nothing changed; false: it is shown but asked for again.
     pub fresh: bool,
     /// The source said it holds a newer answer: asking for it costs the forge no request, so it is not counted against [`ASK_CAP`].
@@ -210,7 +307,12 @@ impl CiBook {
     }
 
     /// The checks arrived.
-    pub fn arrived(&mut self, k: &ShaKey, state: Ci, mut checks: Vec<Check>) {
+    pub fn arrived(&mut self, k: &ShaKey, state: Ci, checks: Vec<Check>) {
+        let _ = self.arrived_paged(k, state, checks, None);
+    }
+
+    /// The first page of the checks arrived. Returns the number of the page to ask again, when more pages were here (FRG-237).
+    pub fn arrived_paged(&mut self, k: &ShaKey, state: Ci, mut checks: Vec<Check>, next: Option<u32>) -> Option<u32> {
         let list = self.in_flight.remove(k).flatten();
         self.failed.remove(k);
         checks.truncate(MAX_CHECKS);
@@ -218,7 +320,11 @@ impl CiBook {
         if self.known.len() >= MAX_KNOWN && !self.known.contains_key(k) {
             self.known.clear();
         }
-        self.known.insert(k.clone(), Known { state, checks, fresh: true, told: false });
+        let mut paged = self.known.remove(k).map(|k| k.paged).unwrap_or_default();
+        let again = paged.set(1, checks, next);
+        let known = Known { state, checks: Vec::new(), paged, first: state, fresh: true, told: false };
+        self.known.insert(k.clone(), known);
+        self.rebuild(k);
         if let Some(list) = list {
             if nothing && self.repo_has_no_run(&k.account, &k.repo) {
                 let n = self.empty.entry(list.clone()).or_default();
@@ -229,6 +335,36 @@ impl CiBook {
             } else {
                 self.empty.remove(&list);
             }
+        }
+        again
+    }
+
+    /// Rows and state of a commit from its pages.
+    fn rebuild(&mut self, k: &ShaKey) {
+        if let Some(known) = self.known.get_mut(k) {
+            known.checks = known.paged.rows(false);
+            if known.paged.several() {
+                known.state = combine(std::iter::once(known.first).chain(known.checks.iter().map(|c| c.ci)));
+            }
+        }
+    }
+
+    /// A further page of the checks arrived; returns the one to ask again after it.
+    pub fn page_arrived(&mut self, k: &ShaKey, page: u32, mut checks: Vec<Check>, next: Option<u32>) -> Option<u32> {
+        checks.truncate(MAX_CHECKS);
+        let again = self.known.get_mut(k).and_then(|known| known.paged.set(page, checks, next));
+        self.rebuild(k);
+        again
+    }
+
+    /// The next page of the checks of a commit to ask for, if there is one and none is on its way.
+    pub fn ask_page(&mut self, k: &ShaKey) -> Option<u32> {
+        self.known.get_mut(k)?.paged.ask()
+    }
+
+    pub fn page_failed(&mut self, k: &ShaKey) {
+        if let Some(known) = self.known.get_mut(k) {
+            known.paged.fail();
         }
     }
 

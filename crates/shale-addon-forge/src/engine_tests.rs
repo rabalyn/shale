@@ -64,7 +64,7 @@ fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_da
     let as_list = r.engine.list(&r.net, list_params(ForgeItemKind::Run, 1)).unwrap();
     as_list.validate().unwrap();
     assert_eq!((as_list.items.len(), as_list.items[0].kind, as_list.items[0].ci), (6, ForgeItemKind::Run, ForgeCiState::Success));
-    let statuses = r.engine.statuses(&r.net, shale_source_protocol::ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() }).unwrap();
+    let statuses = r.engine.statuses(&r.net, shale_source_protocol::ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into(), page: 0 }).unwrap();
     statuses.validate().unwrap();
     let names: Vec<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
     assert_eq!((names, statuses.state), (vec!["lab/build", "lab/lint", "check"], ForgeCiState::Pending), "a pending status keeps the commit pending");
@@ -251,7 +251,7 @@ fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_en
     let run_path = format!("/repos/{REPO}/actions/runs/77");
     // not recorded: a single run is built from the documented field names
     r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
-    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "77".into() };
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "77".into(), page: 0 };
     let first = r.engine.run(&r.net, p.clone()).unwrap();
     first.validate().unwrap();
     assert_eq!((first.run.status, first.stale), (ForgeCiState::Running, false));

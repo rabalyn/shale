@@ -922,6 +922,7 @@ link-pages-more = More results
 link-pages-loading = Loading more
 link-pages-all = These are all results.
 link-pages-capped = The server gives no more results.
+link-pages-full = There are more, but this list holds no more rows.
 link-pages-failed = Loading more failed. Scroll to try again.
 link-card-asking = Asking { $name } …
 link-card-gone = This was deleted, or this key may not see it.

@@ -5,6 +5,7 @@ use super::ci::*;
 use super::state::ForgeState;
 use super::testkit::{Silent, H};
 use super::*;
+use crate::link_pages::Rest;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -246,7 +247,7 @@ fn frg_232_checks_that_were_going_on_are_not_known_after_three_failed_polls_and_
     let _held = crate::ui_test_support::HeldClock::new();
     let (mut st, log, extra) = silent_state();
     let k = key("abcdef0");
-    extra.lock().unwrap().push(ForgeUpdate::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: k.sha.clone(), state: Ci::Running, checks: vec![check("build", Ci::Running)] });
+    extra.lock().unwrap().push(ForgeUpdate::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: k.sha.clone(), state: Ci::Running, checks: vec![check("build", Ci::Running)], next_page: None });
     st.tick();
     for n in 1..=MAX_FAILS {
         assert!(matches!(st.checks_row(&k), DetailRow::Checks { state: Ci::Running, .. }), "before failure {n}");
@@ -453,7 +454,7 @@ fn frg_235_the_drawn_rows_are_asked_one_at_a_time_after_the_runs_and_a_row_that_
     st.tick();
     assert_eq!(checks_sent(&log).len(), 1, "one at a time");
     // the answer says it is going on; the next row is asked after it
-    extra.lock().unwrap().push(ForgeUpdate::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: sha_of(1), state: Ci::Running, checks: vec![check("build", Ci::Running)] });
+    extra.lock().unwrap().push(ForgeUpdate::Checks { account: ACCOUNT.into(), repo: REPO.into(), sha: sha_of(1), state: Ci::Running, checks: vec![check("build", Ci::Running)], next_page: None });
     st.tick();
     draw(&mut st);
     st.tick();
@@ -494,8 +495,55 @@ fn frg_236_the_detail_of_a_pull_request_asks_for_its_checks_once_says_so_while_t
     h.frame(vec![]);
     assert_eq!(asked(&log), 2, "Try again asks");
     let checks = vec![check("build", Ci::Passed), check("lint", Ci::Failed)];
-    h.extra.lock().unwrap().push(ForgeUpdate::Checks { account: r.account.clone(), repo: r.repo.clone(), sha: head.into(), state: Ci::Failed, checks });
+    h.extra.lock().unwrap().push(ForgeUpdate::Checks { account: r.account.clone(), repo: r.repo.clone(), sha: head.into(), state: Ci::Failed, checks, next_page: None });
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has("build · ✓ passed") && h.has("lint · × failed") && !h.has_part("not known"), "{:?}", h.text);
+}
+
+// spec: FRG-237
+#[test]
+fn frg_237_a_further_page_is_added_below_a_page_asked_again_replaces_itself_only_and_one_request_is_out_at_a_time() {
+    let mut p = Paged::default();
+    assert_eq!(p.set(1, vec![check("a", Ci::Passed), check("b", Ci::Running)], Some(2)), None);
+    assert_eq!(p.rest(), Rest::More);
+    assert_eq!(p.ask(), Some(2));
+    assert_eq!((p.ask(), p.rest()), (None, Rest::Loading), "one request at a time");
+    p.fail();
+    assert_eq!((p.rest(), p.ask()), (Rest::Failed, Some(2)), "asked again when the person tries again");
+    assert_eq!(p.set(2, vec![check("c", Ci::Passed)], None), None);
+    assert_eq!((p.rest(), p.several()), (Rest::Unknown, true));
+    let names = |p: &Paged| p.rows(true).into_iter().map(|c| (c.name, c.ci)).collect::<Vec<_>>();
+    // the first page again (a poll): rows keep their places, and the second page is to be asked again
+    assert_eq!(p.set(1, vec![check("a", Ci::Passed), check("b", Ci::Failed)], Some(2)), Some(2));
+    assert_eq!(names(&p), [("a".to_string(), Ci::Passed), ("b".to_string(), Ci::Failed), ("c".to_string(), Ci::Passed)]);
+    // a later attempt of a job that a later page holds replaces it at its place
+    assert_eq!(p.set(2, vec![check("c", Ci::Passed), check("a", Ci::Failed)], None), None);
+    assert_eq!(names(&p)[0], ("a".to_string(), Ci::Failed));
+    // the forge's list got shorter: the pages after its end go
+    assert_eq!(p.set(1, vec![check("a", Ci::Passed)], None), None);
+    assert_eq!((names(&p).len(), p.several()), (1, false));
+    // a page that brings nothing new ends the list
+    assert_eq!(p.set(1, vec![check("a", Ci::Passed)], Some(2)), None);
+    p.set(2, vec![check("a", Ci::Passed)], Some(3));
+    assert_eq!(p.rest(), Rest::Unknown);
+    // what is held is bounded, and the line says so
+    let mut big = Paged::default();
+    for page in 1..=(MAX_ALL_CHECKS / 100 + 1) as u32 {
+        big.set(page, (0..100).map(|i| check(&format!("{page}-{i}"), Ci::Passed)).collect(), Some(page + 1));
+    }
+    assert_eq!((big.rows(true).len(), big.rest(), big.ask()), (MAX_ALL_CHECKS, Rest::Full, None));
+}
+
+// spec: FRG-237
+#[test]
+fn frg_237_the_state_of_a_commit_is_that_of_all_the_pages_that_are_here() {
+    let mut book = settled(&[]);
+    let k = key("abcdef0");
+    book.arrived_paged(&k, Ci::Passed, vec![check("a", Ci::Passed)], Some(2));
+    assert_eq!(book.state(&k), Some(Ci::Passed));
+    assert_eq!(book.ask_page(&k), Some(2));
+    book.page_arrived(&k, 2, vec![check("b", Ci::Failed)], None);
+    assert_eq!(book.state(&k), Some(Ci::Failed), "a failed check on the second page is not hidden by the first");
+    assert_eq!(book.ask_page(&k), None);
 }

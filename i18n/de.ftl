@@ -921,6 +921,7 @@ link-pages-more = Weitere Treffer
 link-pages-loading = Lädt weitere
 link-pages-all = Das sind alle Treffer.
 link-pages-capped = Der Server liefert keine weiteren Treffer.
+link-pages-full = Es gibt noch mehr, aber diese Liste fasst nicht mehr Zeilen.
 link-pages-failed = Weitere laden fehlgeschlagen. Scrolle, um es erneut zu versuchen.
 link-card-asking = { $name } wird gefragt …
 link-card-gone = Das wurde gelöscht, oder dieser Schlüssel darf es nicht sehen.

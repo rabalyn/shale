@@ -57,6 +57,15 @@ fn next_of(reply: &Reply, page: u32, per_page: u32, raw: usize) -> Option<u32> {
     next_page(page, per_page, raw, reply.header("link"), None)
 }
 
+/// The part of a query that names a further page; the first one is asked without it.
+fn page_query(page: u32) -> String {
+    if page > 1 {
+        format!("&page={page}")
+    } else {
+        String::new()
+    }
+}
+
 pub(crate) fn number_id(id: &str) -> Result<&str, ForgeError> {
     if !id.is_empty() && id.len() <= 12 && id.bytes().all(|b| b.is_ascii_digit()) {
         Ok(id)
@@ -304,29 +313,40 @@ impl Backend for Github {
         let repo = cx.account.repo_path(&p.repo);
         let id = number_id(&p.id)?;
         let mut run = map::run(&cx.get(&format!("/repos/{repo}/actions/runs/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
-        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs?per_page=100"), None) {
+        let page = p.page.max(1);
+        let mut next_page = None;
+        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs?per_page=100{}", page_query(page)), None) {
             Ok(reply) => {
                 let v = reply.json()?;
-                run.jobs = map::jobs(v.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]));
+                let list = v.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+                next_page = next_of(&reply, page, 100, list.len());
+                run.jobs = map::jobs(list);
             }
             Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
             Err(e) => return Err(e),
         }
-        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, next_page, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let sha = sha_id(&p.sha)?;
         let mut statuses = Vec::new();
-        let combined = cx.get(&format!("/repos/{repo}/commits/{sha}/status"), None)?.json()?;
+        // half a page of each of the two sources, so that both together are one page of the answer (FRG-237)
+        let page = p.page.max(1);
+        let reply = cx.get(&format!("/repos/{repo}/commits/{sha}/status?per_page=50{}", page_query(page)), None)?;
+        let combined = reply.json()?;
+        let listed = combined.get("statuses").and_then(Value::as_array).map_or(0, Vec::len);
+        let mut next_page = next_of(&reply, page, 50, listed);
         for s in combined.get("statuses").and_then(Value::as_array).into_iter().flatten() {
             statuses.extend(map::status(crate::parse::text(s, "context"), map::ci_of_status(crate::parse::text(s, "state")), crate::parse::text(s, "description"), crate::parse::text(s, "target_url")));
         }
         // a token that cannot read check runs has the statuses alone
-        match cx.get(&format!("/repos/{repo}/commits/{sha}/check-runs?per_page=100"), None) {
+        match cx.get(&format!("/repos/{repo}/commits/{sha}/check-runs?per_page=50{}", page_query(page)), None) {
             Ok(reply) => {
                 let v = reply.json()?;
+                let listed = v.get("check_runs").and_then(Value::as_array).map_or(0, Vec::len);
+                next_page = next_page.or_else(|| next_of(&reply, page, 50, listed));
                 for c in v.get("check_runs").and_then(Value::as_array).into_iter().flatten() {
                     let ci = map::ci_of_run(crate::parse::text(c, "status"), crate::parse::text(c, "conclusion"));
                     statuses.extend(map::status(crate::parse::text(c, "name"), ci, "", crate::parse::text(c, "html_url")));
@@ -337,7 +357,7 @@ impl Backend for Github {
         }
         statuses.truncate(shale_source_protocol::MAX_FORGE_PAGE);
         let state = map::combined(&statuses);
-        Ok(Fetch::Fresh { value: ForgeStatusesAnswer { state, statuses, stale: false, fetched_at: String::new() }, etag: None })
+        Ok(Fetch::Fresh { value: ForgeStatusesAnswer { state, statuses, next_page, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn search(&self, cx: &Cx, p: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
