@@ -311,6 +311,15 @@ fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_no
     assert!(t.shows("Check for personal data before publishing") && t.shows("or Bob at bob@example.org"));
 }
 
+// spec: EDIT-334, SITE-092
+#[test]
+fn edit_334_the_personal_data_dialog_names_the_line_the_editor_shows() {
+    let mut t = T::new("personal-line", ON, &[("Plan.md", "---\nmail: ada@example.org\n---\nMail Bob at bob@example.org\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("e-mail address (properties)") && t.shows("e-mail address (line 1)"), "{:?}", t.hl.text);
+}
+
 // spec: SITE-092, SITE-091
 #[test]
 fn site_092_the_dialog_excludes_a_note_or_a_folder_and_opens_a_note() {

@@ -447,7 +447,7 @@ view. Letters work only while no text field has the keyboard. Every key can be c
 | Esc | Step back: close the message, clear the search, clear the marks, dismiss a message |
 
 With **Vim-style editing** turned on in Settings, a note you go to is in normal mode:
-h j k l, w b, W B, 0 $, gg G move; `:12` goes to line 12; `/text` searches, n / N go to the next /
+h j k l, w b, W B, 0 $, gg G move; `:12` goes to line 12 (counted after the properties); `/text` searches, n / N go to the next /
 previous hit; i a I A o O start typing and Esc stops; x deletes a character; `dd` deletes the line;
 v / V select (the motions extend the selection), then d cuts and y copies to the clipboard; p pastes it;
 `u` undoes and Ctrl+R redoes (an insert session is one step, per note; the history is kept in the vault for 30 days); `gt` follows the link under the cursor like a click; **Shift+K** shows a preview of it (the note, or the title and text of a web page loaded in the background; Shift+K again moves the keyboard into it, Enter opens the link, Ctrl+Enter opens it in a new pane on the right, Esc closes it). The

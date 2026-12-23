@@ -324,7 +324,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
                 let lead = line.len() - line.trim_start().len();
                 let marks = shown_marks(&shown, found.start.saturating_sub(lead)..found.end.saturating_sub(lead));
                 let (rel, col) = (f.rel.clone(), found.start);
-                out.push(Hit::new(NOTES, shown, format!("{name}  ·  line {}", i + 1), Action::GotoMatch { rel, line: i, col }).marked(marks));
+                out.push(Hit::new(NOTES, shown, format!("{name}  ·  {}", markdown::line_numbers::label(markdown::front_matter_lines(&n.text), i)), Action::GotoMatch { rel, line: i, col }).marked(marks));
                 if out.len() >= query.limit || out.len() - before >= query.note_lines {
                     break;
                 }
@@ -426,7 +426,7 @@ fn formula_hits(s: &snapshot::SnapNote, formula: &crate::math::svg::FormulaSvg, 
     for e in s.embedded_by.iter().take(query.note_lines) {
         let shown: String = e.text.chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
         let note = e.rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
-        out.push(Hit::new(NOTES, shown, format!("{note}  ·  line {}", e.line + 1), Action::GotoMatch { rel: e.rel.clone(), line: e.line, col: e.col }));
+        out.push(Hit::new(NOTES, shown, format!("{note}  ·  {}", markdown::line_numbers::label(e.front, e.line)), Action::GotoMatch { rel: e.rel.clone(), line: e.line, col: e.col }));
     }
     Ok(())
 }
@@ -1101,15 +1101,27 @@ mod tests {
         (Vault::open(&dir).unwrap(), dir)
     }
 
+    // spec: EDIT-334
+    #[test]
+    fn edit_334_a_hit_names_the_line_the_gutter_shows_and_a_hit_in_the_front_matter_says_properties() {
+        let (_, dir) = fixture();
+        write_formula(&dir, "Formulas/a.svg", "\\alpha + x^2");
+        std::fs::write(dir.join("Task.md"), "---\nstatus: zebrafish\n---\nzebrafish task\n![[Formulas/a.svg]]\n").unwrap();
+        let v = Vault::open(&dir).unwrap();
+        let row = |t: &str, d: &str| (t.to_string(), d.to_string());
+        assert_eq!(rows(&v, "zebrafish"), [row("status: zebrafish", "Task  ·  properties"), row("zebrafish task", "Task  ·  line 1")]);
+        assert_eq!(rows(&v, "\\alpha")[1], row("![[Formulas/a.svg]]", "Task  ·  line 2"), "an embed of a formula too");
+    }
+
     // spec: QUERY-002, QUERY-004
     #[test]
     fn query_004_fields_select_notes_and_text_terms_find_the_lines_inside_them() {
         let (v, _dir) = properties_fixture();
         let rows = |q: &str| note_hits(&v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail)).collect::<Vec<_>>();
         let row = |t: &str, d: &str| (t.to_string(), d.to_string());
-        assert_eq!(rows("status:doing banana"), [row("banana task", "Task  ·  line 4"), row("more banana", "Task  ·  line 5")], "the lines of the selected note only");
+        assert_eq!(rows("status:doing banana"), [row("banana task", "Task  ·  line 1"), row("more banana", "Task  ·  line 2")], "the lines of the selected note only");
         assert_eq!(rows("status:doing"), [row("Task", "note")], "no text term: the note itself");
-        assert_eq!(rows("banana status:todo"), [row("banana idle", "Idle  ·  line 4")], "the order of the terms does not matter");
+        assert_eq!(rows("banana status:todo"), [row("banana idle", "Idle  ·  line 1")], "the order of the terms does not matter");
         let by_field = note_hits(&v, &Query::picker("status:doing"));
         assert!(matches!(&by_field[0].action, Action::Open { rel, new_tab: false } if rel == std::path::Path::new("Task.md")));
         assert!(by_field[0].marks.is_empty());

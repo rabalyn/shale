@@ -724,6 +724,23 @@ fn edit_303_search_and_colon_jumps_are_recorded() {
     assert_eq!(at(lines5(), 0, "/zzz<cr><c-o>"), 0, "a search with no match is no jump");
 }
 
+// spec: EDIT-334, EDIT-012
+#[test]
+fn edit_334_a_line_number_is_counted_from_the_first_line_after_the_front_matter() {
+    let t = "---\na: x\n---\none\ntwo\nthree";
+    let at_line = |word: &str| t.find(word).unwrap();
+    for keys in [":2<cr>", "2G", "2gg"] {
+        assert_eq!(at(t, 0, keys), at_line("two"), "{keys}");
+    }
+    assert_eq!(at(t, at_line("three"), ":1<cr>"), at_line("one"));
+    assert_eq!(at(t, at_line("three"), "1G"), at_line("one"));
+    assert_eq!(at(t, at_line("three"), ":0<cr>"), at_line("one"), "there is no number for the front matter");
+    assert_eq!(at(t, at_line("three"), "gg"), 0, "without a count gg is the first line of the file");
+    assert_eq!(at(t, 0, "G"), at_line("three"));
+    // a front matter that is not closed is text
+    assert_eq!(at("---\na\nb", 0, ":2<cr>"), 4);
+}
+
 // spec: EDIT-303
 #[test]
 fn edit_303_one_place_per_line_and_at_most_100() {

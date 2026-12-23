@@ -1373,9 +1373,16 @@ impl ShaleApp {
                     }
                     if reading {
                         let text = doc.text.clone();
+                        let jump = tab.reader_line.take();
+                        if let Some(line) = jump {
+                            tab.editor.landing.start(&rel, line, egui::Align::TOP);
+                        }
+                        let (landed, landing) = (std::cell::Cell::new(None), tab.editor.landing.target().map(|(line, _)| line).or(tab.editor.landing.pulsing()));
+                        let pulse_slot = tab.editor.landing.pulsing().map(|_| ui.painter().add(egui::Shape::Noop));
                         let extras = reader::Extras {
                             numbers: reader::Extras::numbers_in(&text, self.cfg.numbered_headings, &thesis),
-                            scroll_to: tab.reader_line.take(),
+                            scroll_to: jump,
+                            landing: landing.map(|line| (line, &landed)),
                             top: Some(&reader_top),
                             properties: self.cfg.properties_in_reader,
                             card_lines: self.cfg.properties_card_lines,
@@ -1387,6 +1394,11 @@ impl ShaleApp {
                         let pass = reader_search.take().map(|(query, current, scroll)| crate::reader_find::ReaderFind::begin(ui.ctx(), query, current, scroll));
                         let shown = crate::fonts::with_area(ui, &fonts.rendered, |ui| reader::show(ui, &text, vault, &rel, &mut reader::Caches { scenes: &mut self.scenes, media: &self.media }, (base, dark), &extras));
                         drop(extras);
+                        tab.editor.landing.step(ui, &rel, landed.get(), crate::media::look::Looks::of(ui.ctx()).busy());
+                        if let Some(slot) = pulse_slot {
+                            let column = ui.min_rect().x_range();
+                            tab.editor.landing.pulse(ui, (&rel, text.len()), slot, |line| (line, line), |_| landed.get().map(|r| egui::Rect::from_x_y_ranges(column, r.y_range())));
+                        }
                         if let Some(pass) = pass {
                             tab.editor.reader_found(ui.ctx(), pass.end(ui.ctx()));
                         }
