@@ -195,10 +195,17 @@ pub(super) fn motion(c: &[char], pos: usize, ch: char, n: Option<usize>, col: us
             }
             (if op { line_end(c, at) } else { last_on_line(c, at) }, Kind::Exclusive)
         }
-        'G' => (line_n(c, n.map_or(usize::MAX, |n| n.saturating_sub(1)).min(c.len())), Kind::Linewise),
-        'g' => (line_n(c, n.map_or(0, |n| n.saturating_sub(1)).min(c.len())), Kind::Linewise),
+        // (a count names the number the gutter shows; without one they go to the last and the first line of the note, EDIT-334)
+        'G' => (line_n(c, n.map_or(usize::MAX, |n| numbered_line(c, n)).min(c.len())), Kind::Linewise),
+        'g' => (line_n(c, n.map_or(0, |n| numbered_line(c, n)).min(c.len())), Kind::Linewise),
         _ => return None,
     })
+}
+
+/// The line of the text (from 0) that the number `number` of the gutter names (EDIT-334).
+fn numbered_line(c: &[char], number: usize) -> usize {
+    let text: String = c.iter().collect();
+    markdown::line_numbers::file_line(markdown::front_matter_lines(&text), number)
 }
 
 /// `j` / `k`, `times` lines, as far as there are lines (an operator needs one line at least).

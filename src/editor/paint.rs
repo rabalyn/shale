@@ -377,19 +377,21 @@ impl NoteEditor {
 }
 
 /// The numbers of the lines in the gutter left of the text (EDIT-018): those of the rows near the screen.
-pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&egui::Response, Option<CCursorRange>), (number_font, quote_room): (&egui::FontId, f32)) {
+pub(super) fn paint_line_numbers(ui: &Ui, view: &View, (resp, cursor_range): (&egui::Response, Option<CCursorRange>), (number_font, quote_room, front): (&egui::FontId, f32, usize)) {
     let (galley, pos, now_text) = (view.galley(), view.pos(), view.text());
     // the numbers are those of the lines of the note
     let cursor_line = cursor_range.filter(|_| resp.has_focus()).and_then(|r| view.to_slice_char(r.primary.index.0)).map(|c| {
         let b = markdown::char_to_byte(now_text, c);
-        view.to_note_line(markdown::line_index::line_of(now_text, b)) + 1
+        view.to_note_line(markdown::line_index::line_of(now_text, b))
     });
     let painter = ui.painter().with_clip_rect(ui.clip_rect());
     let clip = ui.clip_rect();
     // a number far off the screen is not laid out (EDIT-105)
     for (n, at) in gutter_numbers(galley, &(clip.min.y - 60.0 - pos.y..clip.max.y + 60.0 - pos.y)) {
-        let n = view.to_note_line(n - 1) + 1;
-        let colour = if Some(n) == cursor_line { theme::palette().muted } else { theme::palette().faint };
+        let line = view.to_note_line(n - 1);
+        // (the front matter has no numbers, and the first line after it is 1, EDIT-334)
+        let Some(n) = markdown::line_numbers::shown(front, line) else { continue };
+        let colour = if Some(line) == cursor_line { theme::palette().muted } else { theme::palette().faint };
         let g = painter.layout_no_wrap(n.to_string(), number_font.clone(), colour);
         let ascent = g.rows.first().and_then(|r| r.row.glyphs.first()).map(|gl| gl.pos.y).unwrap_or(g.size().y * 0.8);
         let y = match at {

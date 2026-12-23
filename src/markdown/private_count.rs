@@ -14,6 +14,8 @@ use std::ops::Range;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Doubt {
     pub line: usize,
+    /// the lines of the front matter, so that the words name the number the editor shows (EDIT-334)
+    pub front: usize,
     pub sign: Sign,
 }
 
@@ -58,6 +60,7 @@ impl Scan {
 /// The lines of the own versions (and the check line) are written as empty lines before the comments are scanned, so a comment inside a version counts
 /// as part of the version and the line numbers stay those of the file. A marker without a partner blanks nothing and is the doubt (its line).
 fn scan(text: &str) -> Scan {
+    let front = super::front_matter_lines(text);
     let mut out = Scan { versions: vec![], comments: vec![], blanked: None, doubt: None };
     if output::mentions_marker(text) {
         let lines: Vec<&str> = text.split('\n').collect();
@@ -67,7 +70,7 @@ fn scan(text: &str) -> Scan {
                 let private = output::private_lines(text);
                 out.blanked = Some(lines.iter().enumerate().map(|(i, l)| if private.get(i).copied().unwrap_or(false) { "" } else { *l }).collect::<Vec<_>>().join("\n"));
             }
-            Err(e) => out.doubt = Some(Doubt { line: e.line, sign: Sign::Version }),
+            Err(e) => out.doubt = Some(Doubt { line: e.line, sign: Sign::Version, front }),
         }
     }
     let (comments, doubt) = comments::found(out.scanned(text));
@@ -76,7 +79,7 @@ fn scan(text: &str) -> Scan {
         let sign = if sign == "%%" { Sign::Percent } else { Sign::Arrow };
         // the earlier line is the first place to look at
         if out.doubt.is_none_or(|d| line < d.line) {
-            out.doubt = Some(Doubt { line, sign });
+            out.doubt = Some(Doubt { line, sign, front });
         }
     }
     out
@@ -102,6 +105,8 @@ pub struct Part {
     pub kind: Kind,
     pub first: usize,
     pub last: usize,
+    /// the lines of the note's front matter (EDIT-334)
+    pub front: usize,
     pub text: String,
 }
 
@@ -123,12 +128,13 @@ pub struct Parts {
 /// numbers are those of the file. A line ending of the text shown is `\n` (a `\r` is left out).
 pub fn parts(text: &str) -> Parts {
     let s = scan(text);
+    let front = super::front_matter_lines(text);
     let scanned = s.scanned(text);
     let line_of = |at: usize| scanned[..at].matches('\n').count() + 1;
     let shown = |t: &str| t.replace('\r', "");
     let lines: Vec<&str> = text.split('\n').collect();
-    let mut items: Vec<Part> = s.comments.iter().map(|r| Part { kind: Kind::Comment, first: line_of(r.start), last: line_of(r.end), text: shown(&scanned[r.clone()]) }).collect();
-    items.extend(s.versions.iter().map(|&(open, close)| Part { kind: Kind::Version, first: open + 1, last: close + 1, text: shown(&lines[open + 1..close].join("\n")) }));
+    let mut items: Vec<Part> = s.comments.iter().map(|r| Part { kind: Kind::Comment, first: line_of(r.start), last: line_of(r.end), front, text: shown(&scanned[r.clone()]) }).collect();
+    items.extend(s.versions.iter().map(|&(open, close)| Part { kind: Kind::Version, first: open + 1, last: close + 1, front, text: shown(&lines[open + 1..close].join("\n")) }));
     items.sort_by_key(|p| (p.first, p.kind == Kind::Version));
     Parts { items, doubt: s.doubt }
 }
@@ -158,10 +164,12 @@ impl PrivateCount {
             if !words.is_empty() {
                 words.push(' ');
             }
+            // (the number the editor shows, EDIT-334)
+            let at = super::line_numbers::shown(d.front, d.line - 1).map_or_else(|| "A line of the properties".to_string(), |n| format!("Line {n}"));
             words.push_str(&match d.sign {
-                Sign::Percent => format!("Line {} has a “%%” without a clear partner: look at it before you send.", d.line),
-                Sign::Arrow => format!("Line {} has a “<!--” that is not closed or holds another “<!--”: look at it before you send.", d.line),
-                Sign::Version => format!("Line {} has the marker of a version of your own without a partner: look at it before you send.", d.line),
+                Sign::Percent => format!("{at} has a “%%” without a clear partner: look at it before you send."),
+                Sign::Arrow => format!("{at} has a “<!--” that is not closed or holds another “<!--”: look at it before you send."),
+                Sign::Version => format!("{at} has the marker of a version of your own without a partner: look at it before you send."),
             });
         }
         (!words.is_empty()).then_some(words)
@@ -230,7 +238,7 @@ mod tests {
         let text = format!("ok\n%%{SECRET}%%\nb <!-- {SECRET}\nc");
         let c = count(&text);
         assert_eq!(c.comments, 1);
-        assert_eq!(c.doubt, Some(Doubt { line: 3, sign: Sign::Arrow }));
+        assert_eq!(c.doubt, Some(Doubt { line: 3, sign: Sign::Arrow, front: 0 }));
         let words = c.words().unwrap();
         assert!(words.starts_with("This note holds 1 comment. It is sent with the file. Line 3 has a “<!--”"), "{words}");
         assert!(!words.contains(SECRET));
@@ -242,7 +250,7 @@ mod tests {
         assert!(words.contains(&format!("Line {} has a “%%” without a clear partner: look at it before you send.", d.line)) && !words.contains(SECRET), "{words}");
         // a `%%` comment that holds a `<!--` nothing closes inside it (#1485): what follows is text, and the line is said
         let early = count("ok\n%% a <!-- b %% SECRET -->");
-        assert_eq!((early.comments, early.doubt), (1, Some(Doubt { line: 2, sign: Sign::Arrow })));
+        assert_eq!((early.comments, early.doubt), (1, Some(Doubt { line: 2, sign: Sign::Arrow, front: 0 })));
         // a lone `%%` that no closer follows, with no comment at all: the doubt alone
         assert_eq!(count("a\nb %% c").words().unwrap(), "Line 2 has a “%%” without a clear partner: look at it before you send.");
     }
@@ -253,11 +261,11 @@ mod tests {
         let text = format!("a\n<!-- shale: mine -->\n%%{SECRET}%%\nb");
         let c = count(&text);
         assert_eq!((c.versions, c.comments), (0, 1), "nothing is blanked, so the comment is counted");
-        assert_eq!(c.doubt, Some(Doubt { line: 2, sign: Sign::Version }));
+        assert_eq!(c.doubt, Some(Doubt { line: 2, sign: Sign::Version, front: 0 }));
         let words = c.words().unwrap();
         assert!(words.contains("Line 2 has the marker of a version of your own without a partner") && !words.contains(SECRET), "{words}");
         let closing = count("x\ny\n<!-- /shale: mine -->\n");
-        assert_eq!(closing.doubt, Some(Doubt { line: 3, sign: Sign::Version }));
+        assert_eq!(closing.doubt, Some(Doubt { line: 3, sign: Sign::Version, front: 0 }));
     }
 
     // spec: CHAT-525

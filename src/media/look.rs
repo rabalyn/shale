@@ -363,8 +363,7 @@ impl Looks {
         }
     }
 
-    /// Tests: whether a check or a decode is under way or waiting.
-    #[cfg(test)]
+    /// Whether a check or a decode is under way or waiting (a jump is not over while sizes may still change, EDIT-333).
     pub fn busy(&self) -> bool {
         let g = self.lock();
         g.facts.values().any(|e| e.flying) || g.pictures.values().any(|s| s.loading || s.measuring)

@@ -658,6 +658,15 @@ impl NoteEditor {
         Some(self.win.derived.summary(&t.blocks, text).levels)
     }
 
+    /// The lines of the front matter of `text`, found once for each edit (EDIT-334, PERF-071).
+    pub(super) fn front_lines(&mut self, text: &str) -> usize {
+        if self.win.ready() {
+            self.win.summary(text).front
+        } else {
+            markdown::front_matter_lines(text)
+        }
+    }
+
     /// How many lines `text` has, from the block table (the line breaks of the blocks, and one more).
     pub(super) fn line_count(&self, text: &str) -> usize {
         match self.win.table.as_ref().filter(|t| t.blocks.total_bytes() == text.len()) {

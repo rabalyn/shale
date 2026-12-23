@@ -11,7 +11,9 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 - **Tab / Shift+Tab** indent list items, or change heading levels. In a numbered list the items below are renumbered.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
-  a wrapped line keeps one number.
+  a wrapped line keeps one number. They count the text of the note: the properties at the top (the
+  front matter) have no numbers, and the first line after them is 1. `:12` and the line numbers in
+  search results mean the same lines.
 - The **cursor** has a shape of your choice (Settings → Editor → Cursor): a bar before the character at the
   cursor (the default), a bar after it, a block or an underline. With vim-style editing the cursor in
   normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off. A cursor that blinks stands still, shown, after 10 seconds without a key, a click or the window getting the focus, and blinks again with the next one.
