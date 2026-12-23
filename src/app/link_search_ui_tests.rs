@@ -154,9 +154,9 @@ impl W {
         self.script.seen(shale_source_protocol::LINK_PICTURE).iter().filter_map(|p| p.get("url").and_then(Value::as_str).map(str::to_string)).collect()
     }
 
-    /// Where the painted text that holds `what` begins.
+    /// Where the row of the list that holds `what` begins: the list is painted last, after the file tree with the same note.
     fn left_of(&self, what: &str) -> Option<f32> {
-        self.hl.text.iter().find(|(t, _)| t.contains(what)).map(|(_, at)| at.x)
+        self.hl.text.iter().rfind(|(t, _)| t.contains(what)).map(|(_, at)| at.x)
     }
 
     /// Frames until the row that holds `what` has no place for a picture: it begins where the note's row does.
@@ -228,7 +228,8 @@ fn ext_458_each_drawn_row_is_asked_once_and_the_rows_keep_their_words_and_their_
     let files = w.files();
     w.until_asked(3);
     w.hl.frames(&mut w.app, 8);
-    assert!(w.left_of("Thing 1") > w.left_of("qsg rack plan"), "a place before the words");
+    let (thing, note) = (w.left_of("Thing 1").expect("the row"), w.left_of("qsg rack plan").expect("the note's row"));
+    assert!(thing >= note + 40.0, "a place before the words: {thing} {note}");
     w.press(Key::Escape, Modifiers::NONE);
     w.app.open_link_list("search-pictures");
     w.hl.frames(&mut w.app, 4);
@@ -254,7 +255,11 @@ fn ext_458_a_key_that_may_not_ends_the_picture_requests_of_its_account() {
     w.until_text_row("Thing 1");
     let asked = w.pictures_asked().len();
     assert!(asked <= 2, "at most two were out: {asked}");
-    w.type_text("s");
+    w.type_text(" p");
+    wait_for("the second search", || {
+        w.hl.frames(&mut w.app, 1);
+        w.asked().len() == 2
+    });
     w.until("Thing 1");
     w.until_text_row("Thing 1");
     assert_eq!(w.pictures_asked().len(), asked);

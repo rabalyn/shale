@@ -196,7 +196,8 @@ fn imm_012_a_key_without_the_view_permission_gets_the_forbidden_code() {
 #[test]
 fn imm_012_an_empty_or_oversized_body_or_an_unknown_asset_is_refused() {
     let mut f = one("a.jpg", "image/jpeg", "IMAGE");
-    for body in [Vec::new(), vec![0; MAX_LINK_PICTURE + 1]] {
+    // (base64 goes in steps of three bytes; the host checks the exact size)
+    for body in [Vec::new(), vec![0; MAX_LINK_PICTURE + 3]] {
         f.small = body;
         assert_eq!(small(&f).unwrap_err().code, INTERNAL_ERROR);
     }
