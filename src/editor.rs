@@ -1010,6 +1010,8 @@ pub struct NoteEditor {
     base: Base,
     /// the block table of the note and the window of the last frame (EDIT-245)
     win: window::Windowed,
+    /// the region of the last `show` that changed the text (EDIT-283)
+    edit_region: Option<crate::note_blocks::EditRegion>,
     /// the width the text box wrapped at in the last frame (the background pass lays blocks out at it)
     wrap_seen: f32,
     /// what the background pass keeps for itself, so that it does not take the caches of the frame away
@@ -1174,6 +1176,7 @@ impl NoteEditor {
             view: None,
             base: Base::WHOLE,
             win: Default::default(),
+            edit_region: None,
             jump_tries: 0,
             held_edge: (None, None),
             wrap_seen: 0.0,
@@ -2442,6 +2445,8 @@ impl NoteEditor {
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
         self.win.follow_text(rel, text);
+        // the revision of the text this call got: its region is handed out from this one only
+        let from = self.win.rev();
         let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         if focused || !ui.input(|i| i.pointer.any_down()) {
@@ -2544,15 +2549,23 @@ impl NoteEditor {
         }
         self.request_focus = false;
 
-        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size, probe: None };
+        let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size, from, probe: None };
         self.show_text(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre)
+    }
+
+    /// Keeps the region of this call, which got the text of revision `from`, and says whether the call changed the text: the text box did
+    /// (`boxed`), or something that wrote it after the box, past the table of blocks (`late`) (EDIT-283).
+    fn keep_region(&mut self, rel: &Path, text: &str, from: u64, (boxed, late): (bool, bool)) -> bool {
+        let changed = boxed || late;
+        self.edit_region = changed.then(|| self.win.region_of_call(rel, text, from, late)).flatten();
+        changed
     }
 
     /// The second part of a frame: the window, the layout of its text, the text box and everything painted over it. `probe` is the
     /// one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then.
     fn show_text(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, (fonts, ctrl_to_follow): (&EditorFonts, bool), pre: Pre) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
-        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, probe } = pre;
+        let Pre { mut changed, mut action, focused, media_handled, fold, had_cmd, note_top, base_size, from, probe } = pre;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
         // (the table followed the text at the start of the frame; only a writer since, which says so in `changed`, makes it follow again: the whole
         // note is not compared twice in a frame, EDIT-290)
@@ -2780,6 +2793,9 @@ impl NoteEditor {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(TYPING_REST));
             }
         }
+
+        // (what writes the text from here on writes it past the table of blocks: `late`)
+        let boxed = std::mem::take(&mut changed);
 
         // the text box moved the cursor to the press: put the selection back
         let held = self.box_hold.take().filter(|_| ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()));
@@ -3011,9 +3027,7 @@ impl NoteEditor {
                     }
                 } else if resp.clicked() && !box_ticked {
                     if let Some(t) = markdown::find_tasks(text).into_iter().find(|t| byte + 1 >= t.check_offset && byte <= t.check_offset + 1) {
-                        if markdown::toggle_task_at(text, t.check_offset) {
-                            changed = true;
-                        }
+                        changed |= markdown::toggle_task_at(text, t.check_offset);
                     }
                 }
             }
@@ -3042,6 +3056,7 @@ impl NoteEditor {
         if a.is_some() {
             action = a;
         }
+        changed = self.keep_region(rel, text, from, (boxed, changed));
         self.measure_in_background(ui, text, vault, rel, fonts);
         (changed, action)
     }
@@ -3059,6 +3074,8 @@ struct Pre {
     /// where the editor starts on the screen
     note_top: f32,
     base_size: f32,
+    /// the revision of the table at the start of the frame
+    from: u64,
     /// the one block a background pass lays out to learn its height (EDIT-250): nothing is shown or handled then
     probe: Option<usize>,
 }

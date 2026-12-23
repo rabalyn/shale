@@ -361,8 +361,10 @@ pub fn image_widget(ctx: &eframe::egui::Context, abs: &Path, max_w: f32, max_h: 
 
 /// If the cursor sits after an unfinished `[!path`, returns (byte where `[!` starts, typed path).
 pub fn media_query(text: &str, cursor_byte: usize) -> Option<(usize, String)> {
-    let line_start = text[..cursor_byte].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let before = &text[line_start..cursor_byte];
+    // the list keeps its cursor from one frame to the next, and the text may have changed since (#1609)
+    let upto = text.get(..cursor_byte)?;
+    let line_start = upto.rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let before = &upto[line_start..];
     let open = before.rfind("[!")?;
     // in a quote, `[!` starts a callout, and the list of its types opens (EDIT-169)
     if crate::insert_assist::callout_query(text, cursor_byte).is_some() {
@@ -852,6 +854,9 @@ mod tests {
         assert_eq!(media_query("x [!~/Pic", 9), Some((2, "~/Pic".into())));
         assert_eq!(media_query("[!/", 3), Some((0, "/".into())));
         assert_eq!(media_query("[!", 2), Some((0, "".into())));
+        // a place of another text is none: behind the end, or inside a letter
+        assert_eq!(media_query("[!", 7), None);
+        assert_eq!(media_query("[!é", 3), None);
         assert_eq!(media_query("![[a]] [x]", 10), None);
         assert_eq!(media_query("[!/a] after", 11), None);
     }

@@ -2359,6 +2359,18 @@ impl Vault {
         Some(Parsed { links, tasks, tags, tag_counts, resolved, thread })
     }
 
+    /// What the index holds of the note that a new parse of `text` would not make (tests of the incremental index, EDIT-283).
+    #[cfg(test)]
+    pub(crate) fn index_fault(&self, rel: &Path, text: &str) -> Option<String> {
+        let n = self.notes.get(rel)?;
+        if n.text != text {
+            return Some(format!("the index holds another text: {:?} for {text:?}", n.text));
+        }
+        let fresh = self.parse_note(rel)?;
+        let same = (&n.links, &n.tasks, &n.tags, &n.tag_counts, &n.resolved) == (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.tag_counts, &fresh.resolved);
+        (!same).then(|| format!("links {:?}, tasks {:?}, tags {:?}; a new parse: links {:?}, tasks {:?}, tags {:?}; text {text:?}", n.links, n.tasks, n.tags, fresh.links, fresh.tasks, fresh.tags))
+    }
+
     /// Update the index from an editor buffer (the file itself is written separately).
     pub fn set_note_text(&mut self, rel: &Path, text: &str) {
         self.set_note_text_in(rel, text, None, None);
