@@ -18,7 +18,7 @@ features = ["board"]
 
 [[set]]
 name = "Drawing & media"
-features = ["drawing", "diagram_canvas", "media", "svg_safe"]
+features = ["drawing", "diagram", "diagram_canvas", "diagram_embed", "diagram_links", "media", "svg_safe"]
 
 [[set]]
 name = "Vault & files"

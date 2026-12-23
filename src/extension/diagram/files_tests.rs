@@ -33,7 +33,7 @@ fn ext_359_a_session_has_a_copy_in_its_input_folder_and_an_output_folder_and_bot
     let (other_in, _) = space.put_session("s2", "diagram.boxes", b"second").unwrap();
     assert_eq!((input.clone(), output.clone()), (space.session_in("s1"), space.session_out("s1")));
     assert_eq!(std::fs::read(input.join("diagram.boxes")).unwrap(), b"first");
-    assert_eq!(listing(&base), ["in", "in/s1", "in/s1/diagram.boxes", "in/s2", "in/s2/diagram.boxes", "out", "out/s1", "out/s2"]);
+    assert_eq!(listing(&base), ["in", "in/s1", "in/s1/diagram.boxes", "in/s2", "in/s2/diagram.boxes", "lock", "out", "out/s1", "out/s2"]);
     // a session that is put again starts clean: what the helper left in its output is gone, and the copy is the new bytes
     std::fs::write(output.join("left.json"), b"{}").unwrap();
     space.put_session("s1", "diagram.boxes", b"again").unwrap();

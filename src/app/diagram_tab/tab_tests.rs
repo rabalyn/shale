@@ -119,6 +119,7 @@ impl Rig {
                 outs = tab.ui(ui, env, true);
             });
         });
+        out.textures_delta.clear();
         let repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         let labels = out.platform_output.accesskit_update.take().map(|t| t.nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect()).unwrap_or_default();
         Done { outs, shapes: out.shapes.len(), repaint, cursor: out.platform_output.cursor_icon, labels }

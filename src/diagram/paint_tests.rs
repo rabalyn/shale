@@ -267,18 +267,22 @@ fn ext_368_paint_page_adds_the_shapes_to_the_painter() {
     let index = PageIndex::new(&p);
     let ctx = egui::Context::default();
     let (mut before, mut after) = (0usize, 0usize);
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         ui.painter().for_each_shape(|_| before += 1);
         let hidden = no_hidden();
         paint_page(ui.painter(), &PageView { page: &p, index: &index, view: view1(), look: &Look::dark(), hidden_layers: &hidden, pictures: &none });
         ui.painter().for_each_shape(|_| after += 1);
-    });
+    })
+    .textures_delta
+    .clear();
     assert!(after >= before + 3, "the ground, its edge and the item: {before} to {after}");
     let rect_shapes = {
         let mut n = 0;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
             n = page_shapes(ui.painter(), &PageView { page: &p, index: &index, view: view1(), look: &Look::dark(), hidden_layers: &no_hidden(), pictures: &none }, screen()).len();
-        });
+        })
+        .textures_delta
+        .clear();
         n
     };
     assert_eq!(rect_shapes, 3);

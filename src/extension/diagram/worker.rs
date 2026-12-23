@@ -13,7 +13,7 @@
 //! checks, and Cancel are not failures of the helper and are not tried again.
 
 use super::error::{helper_said, DiagramError};
-use super::files::{read_output, Workspace};
+use super::files::{is_plain_name, read_output, Workspace};
 use super::formats::Format;
 use super::index_run::IndexRun;
 use super::service::{Command, Opened, PageRead, Shared, Source};
@@ -257,7 +257,7 @@ impl Worker {
         let dir = self.space.as_ref().ok_or(DiagramError::Closed)?.session_out(session);
         read_output(&dir, file, bytes, MAX_PICTURE_BYTES).map_err(|e| {
             // (a look at the path to tell what the person has to do; it decides nothing about what is read)
-            if std::fs::symlink_metadata(dir.join(file)).is_err() {
+            if is_plain_name(file) && std::fs::symlink_metadata(dir.join(file)).is_err() {
                 return DiagramError::Gone("The picture is no longer there: the add-on was started again or the diagram was opened again. Ask for the page again.".to_string());
             }
             DiagramError::Rejected(format!("The picture was not taken: {}", inert(&e)))

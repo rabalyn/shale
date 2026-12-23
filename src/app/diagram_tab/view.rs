@@ -235,13 +235,13 @@ impl DiagramTab {
         ui.menu_button(tr_args("diagram-notes", &[("count", count.as_str())]), |ui| {
             ui.set_max_width(360.0);
             egui::ScrollArea::vertical().max_height(MENU_HEIGHT).show(ui, |ui| {
-                for (heading, notes) in [("diagram-notes-file", file), ("diagram-notes-page", page)] {
+                for (heading, notes) in [(tr("diagram-notes-file"), file), (tr("diagram-notes-page"), page)] {
                     if notes.is_empty() {
                         continue;
                     }
                     // (a heading only when there are two kinds of notes to tell apart)
                     if !file.is_empty() && !page.is_empty() {
-                        ui.label(egui::RichText::new(tr(heading)).strong());
+                        ui.label(egui::RichText::new(heading.clone()).strong());
                     }
                     for note in notes {
                         ui.label(note.chars().take(MAX_NOTE_CHARS).collect::<String>());

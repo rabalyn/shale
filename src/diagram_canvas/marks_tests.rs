@@ -6,14 +6,16 @@ use eframe::egui::{self, Color32, Painter, Pos2, Rect, Vec2};
 fn shapes_painted(paint: impl Fn(&Painter)) -> usize {
     let ctx = egui::Context::default();
     crate::theme::install_fonts(&ctx);
-    let _ = ctx.run_ui(Default::default(), |_| {});
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
     let mut count = 0;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    ctx.run_ui(Default::default(), |ui| {
         let entries = |ui: &egui::Ui| ui.ctx().graphics(|g| g.get(ui.layer_id()).map_or(0, |l| l.all_entries().count()));
         let before = entries(ui);
         paint(ui.painter());
         count = entries(ui) - before;
-    });
+    })
+    .textures_delta
+    .clear();
     count
 }
 

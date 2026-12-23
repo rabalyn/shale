@@ -1455,10 +1455,7 @@ impl ShaleApp {
             Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),
             None => Default::default(),
         };
-        let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
-            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::time::now()),
-            None => Default::default(),
-        };
+        let (focus, focus_problem) = crate::focus_timer::FocusTimer::restore_saved(persist, crate::time::now());
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
@@ -5043,6 +5040,13 @@ impl ShaleApp {
         self.deliver_left_inserts();
     }
 
+    /// Makes the fonts follow the settings and says what could not be had (CFG-035).
+    fn fonts_tick(&mut self, ctx: &egui::Context) {
+        if let Some(m) = self.fonts.sync(ctx, &self.cfg.fonts) {
+            self.toast(m);
+        }
+    }
+
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
@@ -5074,9 +5078,7 @@ impl ShaleApp {
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
-        if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
-            self.toast(m);
-        }
+        self.fonts_tick(ui.ctx());
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);

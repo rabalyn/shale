@@ -176,9 +176,10 @@ fn ext_460_an_idle_embed_asks_for_no_frame() {
     r.ready("a.fake", &PageSel::First, at(1));
     // (the first frame takes in the repaint that the job asked for when it was done; the ones after it ask for none)
     for n in 0..4 {
-        let out = r.ctx.run_ui(RawInput::default(), |_ui| {
+        let mut out = r.ctx.run_ui(RawInput::default(), |_ui| {
             assert!(matches!(r.look("a.fake", &PageSel::First, at(1), true), Seen::Ready(_)));
         });
+        out.textures_delta.clear();
         let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         if n > 0 {
             assert_eq!(delay, Duration::MAX, "nothing asks for a repaint");
@@ -328,10 +329,11 @@ fn ext_388_an_embed_is_fitted_to_the_width_the_link_can_ask_for_a_size_and_the_p
     assert!((size.x / size.y - natural.x / natural.y).abs() < 0.01, "the aspect of the page is kept");
     let Some(Face::Page(_, asked)) = face(&r.ctx, &place(Path::new("a.fake"), &abs, None, Some(120.0))) else { panic!("a page") };
     assert_eq!(asked.x, 120.0, "|120");
-    let out = r.ctx.run_ui(RawInput::default(), |ui| {
+    let mut out = r.ctx.run_ui(RawInput::default(), |ui| {
         let rect = egui::Rect::from_min_size(egui::Pos2::new(10.0, 10.0), size);
         paint(ui.painter(), ui.ctx(), rect, &held);
     });
+    out.textures_delta.clear();
     assert!(!out.shapes.is_empty(), "the page is painted from its display list");
 }
 

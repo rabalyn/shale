@@ -15,11 +15,13 @@ fn shapes_for(tb: &proto::TextBox, view: View, spin: Spin, opacity: f64) -> Vec<
     let ctx = egui::Context::default();
     crate::theme::install_fonts(&ctx);
     let mut out = Vec::new();
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         let look = Look::dark();
         let env = TextEnv { painter: ui.painter(), view, look: &look, spin, opacity };
         text_shapes(&env, tb, &mut out);
-    });
+    })
+    .textures_delta
+    .clear();
     out
 }
 

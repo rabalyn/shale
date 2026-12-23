@@ -369,4 +369,4 @@ pub(super) fn diagram_problems(u: &LinkUpdate) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+mod index_tests;

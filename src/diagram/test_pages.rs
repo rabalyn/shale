@@ -90,10 +90,12 @@ pub fn shapes_with(page: &proto::DisplayPage, look: &Look, hidden: &HashSet<Stri
     crate::theme::install_fonts(&ctx);
     let index = PageIndex::new(page);
     let mut out = Vec::new();
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         let pv = PageView { page, index: &index, view, look, hidden_layers: hidden, pictures };
         out = page_shapes(ui.painter(), &pv, visible);
-    });
+    })
+    .textures_delta
+    .clear();
     out
 }
 

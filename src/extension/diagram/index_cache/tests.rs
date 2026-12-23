@@ -102,7 +102,7 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     assert_eq!(back.text(&key(&d1, "x", "2")), Some(&Cached::Failed("it is damaged".to_string())));
     // a file that someone edited: nothing of it is believed
     let hostile = serde_json::json!({
-        "version": 1,
+        "version": 2,
         "paths": [["../../etc/passwd", 1, 1, d1, 1], ["ok.boxes", 1, 1, "not a digest", 1], ["fine.boxes", 1, 1, d1, 1]],
         "texts": [
             {"digest": d1, "addon": "x", "version": "1", "text": "no bracket first"},
@@ -116,7 +116,7 @@ fn ext_362_the_file_round_trips_leaves_out_what_no_path_refers_to_and_drops_ever
     });
     std::fs::write(&file, hostile.to_string()).unwrap();
     assert_eq!(Cache::load(&file).counts(), (1, 1), "one plain path and one text that passes the checks");
-    for other in [br#"{"version": 2, "paths": [], "texts": []}"#.as_slice(), b"not json".as_slice(), b"[]".as_slice()] {
+    for other in [br#"{"version": 3, "paths": [], "texts": []}"#.as_slice(), b"not json".as_slice(), b"[]".as_slice()] {
         std::fs::write(&file, other).unwrap();
         assert_eq!(Cache::load(&file).counts(), (0, 0));
     }
