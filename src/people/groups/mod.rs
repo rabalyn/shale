@@ -6,14 +6,16 @@
 //! Everything that decides is a pure function on text and small structs, tested alone: [`model`] (what a group is, who is in
 //! it, the index of the groups of a person), [`block`] (finding and writing the blocks), [`markers`] (the three markers),
 //! [`change`] (what really changed in a save, PPL-044), [`update`] (the blocks of one note after a change, and the run of
-//! many notes), [`insert`] (the text of an inserted group). The window's part is `app/group_update.rs` and
-//! `app/template_people.rs`: the save hook, the background job, the buffers of open notes and the questions.
+//! many notes), [`insert`] (the text of an inserted group), [`seen`] (what this device last knew of each person and group note, so that a
+//! change from a sync, another program or an add-on is found, PPL-047 to PPL-056). The window's part is `app/group_update.rs`,
+//! `app/group_seen.rs` and `app/template_people.rs`: the save hook, the background jobs, the buffers of open notes and the questions.
 
 pub mod block;
 pub mod change;
 pub mod insert;
 pub mod markers;
 pub mod model;
+pub mod seen;
 pub mod update;
 
 pub use change::Change;

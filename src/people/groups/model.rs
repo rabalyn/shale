@@ -31,7 +31,7 @@ pub fn member_targets(text: &str) -> Vec<String> {
 }
 
 /// The target of the first link written in a `members` entry (`[[Anna]]`, `[[People/Anna|Anna B.]]`).
-fn link_target(entry: &str) -> Option<String> {
+pub(super) fn link_target(entry: &str) -> Option<String> {
     markdown::find_links(entry).into_iter().find(|l| !l.embed).map(|l| l.target)
 }
 
@@ -57,6 +57,14 @@ pub fn person_notes(vault: &Vault, books: &[String], group: &Path, text: &str) -
         }
     }
     out
+}
+
+/// The person note the member written as `target` in the group note `group` resolves to; none for a note that was anonymized (ZAM-048), of which
+/// nothing is to be kept.
+pub fn member_person(vault: &Vault, books: &[String], group: &Path, target: &str) -> Option<PathBuf> {
+    let rel = vault.resolve(target, Some(group)).filter(|r| is_person_note(vault, books, r))?;
+    let anonymized = vault.notes.get(&rel).is_some_and(|n| n.text.contains("-anonymized") && markdown::front_matter_values(&n.text).iter().any(|(k, _)| k.ends_with("-anonymized")));
+    (!anonymized).then_some(rel)
 }
 
 /// The groups of the vault and their people, for the card of a person (PPL-040) and for the update after a change of a person.

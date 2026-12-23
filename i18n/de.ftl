@@ -626,6 +626,7 @@ palette-insert-group = Gruppe einfügen…
 group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert ({ $why }). Notizen: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
 group-update-more = und { $n } weitere
 group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
+group-seen-not-saved = Der Stand der Kontaktgruppen konnte nicht gespeichert werden, deshalb wurden die Gruppenlisten in den Notizen nicht aktualisiert: { $why }
 group-leave-still-updating = Die Gruppenlisten in den Notizen werden noch aktualisiert, der Vault wird deshalb nicht verlassen. Versuche es noch einmal, wenn das fertig ist
 dialog-text-leave = Der Dialog „{ $dialog }“ ist mit Text darin offen, der Vault wird deshalb nicht verlassen. Schließe den Dialog zuerst ab oder brich ihn ab
 dialog-text-load = Der Vault wurde gelesen, aber der Dialog „{ $dialog }“ ist mit Text darin offen. Der Vault wird geöffnet, wenn du den Dialog abgeschlossen oder abgebrochen hast

@@ -66,7 +66,8 @@ pub enum Around {
     Plain,
     /// the exact marker Shale writes (with a word it writes for that form, in any language of `i18n/`) (`~~LINK~~ (WORD DATE)`, or `<mark style="background: #c6efce;">LINK … (WORD DATE)</mark>`, also
     /// with #ffeb9c): `range` is all of it and `kept` the text a person typed inside a `<mark` between the link and ` (WORD DATE)`
-    Marker { range: Range<usize>, kept: String },
+    /// `mark` and `date` are what the marker says (PPL-052)
+    Marker { range: Range<usize>, kept: String, mark: Mark, date: String },
     /// the link is wrapped in `~~` or lies in a `<mark …>` that is not Shale's exact form (a person's own, or an edited one): nothing is replaced
     Foreign,
 }
@@ -97,6 +98,11 @@ fn word_date(s: &str, mark: Mark, words: &Words) -> bool {
     date_ok && is_word_of(mark, word, words)
 }
 
+/// The day of `WORD DATE`, checked by [`word_date`] before.
+fn date_of(s: &str) -> String {
+    s.rsplit_once(' ').map_or("", |(_, d)| d).to_string()
+}
+
 /// The byte where ` (WORD DATE)` starts when `s` ends with it.
 fn stamp_start(s: &str, mark: Mark, words: &Words) -> Option<usize> {
     let inner = s.strip_suffix(')')?;
@@ -119,12 +125,13 @@ pub fn around(line: &str, link: Range<usize>, words: &Words) -> Around {
             if kept.contains("<mark") || kept.contains("</mark") {
                 return Around::Foreign;
             }
-            return Around::Marker { range: head.len()..link.end + end + CLOSE.len(), kept: kept.to_string() };
+            let date = date_of(after[typed..end].trim_end_matches(')'));
+            return Around::Marker { range: head.len()..link.end + end + CLOSE.len(), kept: kept.to_string(), mark, date };
         }
     }
     if let (Some(head), Some(rest)) = (before.strip_suffix(STRIKE), after.strip_prefix(STRIKE)) {
         if let Some(inner) = rest.strip_prefix(" (").and_then(|r| r.split_once(')')).map(|(i, _)| i).filter(|i| word_date(i, Mark::Removed, words)) {
-            return Around::Marker { range: head.len()..link.end + STRIKE.len() + 2 + inner.len() + 1, kept: String::new() };
+            return Around::Marker { range: head.len()..link.end + STRIKE.len() + 2 + inner.len() + 1, kept: String::new(), mark: Mark::Removed, date: date_of(inner) };
         }
     }
     let in_mark = before.rfind("<mark") > before.rfind(CLOSE);

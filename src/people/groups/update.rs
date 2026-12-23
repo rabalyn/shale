@@ -3,7 +3,7 @@
 //! reads, changes and writes the notes of a list, once each.
 
 use super::block::{self, Block, Item};
-use super::change::Change;
+use super::change::{Change, Looked};
 use super::markers::{self, Mark, Words};
 use crate::vault::{Vault, NOTE_TRIES};
 use std::collections::{BTreeMap, HashMap};
@@ -39,45 +39,59 @@ fn rank(mark: Mark) -> u8 {
 /// The edit of the line `item` for `mark` (#1466): the bytes of the person's link, or of the marker Shale wrote around it, are replaced by the
 /// new marker followed by the text a person typed inside the old one; every other byte of the line stays. None when the link lies in a `~~`
 /// or `<mark` that is not Shale's exact marker: that line is left as it is.
-fn edit_of(text: &str, item: &Item, mark: Mark, ctx: &Ctx) -> Option<(Range<usize>, String)> {
+fn edit_of(text: &str, item: &Item, mark: Mark, date: &str, looked: Option<&Looked>, ctx: &Ctx) -> Option<(Range<usize>, String)> {
     let start = item.line.start;
     let rel = item.link.start - start..item.link.end - start;
     let (range, kept) = match markers::around(&text[item.line.clone()], rel, ctx.words) {
         markers::Around::Plain => (item.link.clone(), String::new()),
-        markers::Around::Marker { range, kept } => (start + range.start..start + range.end, kept),
+        markers::Around::Marker { range, kept, mark: had, date: day } => {
+            // a later day, or this very state of this very day: nothing to say (PPL-052)
+            if day.as_str() > date || (day == date && had == mark) {
+                return None;
+            }
+            // another device saw the same change in its own copy and marked it (PPL-053)
+            if mark == Mark::Changed && had == Mark::Changed && looked.is_some_and(|l| day >= l.since && l.marked.as_ref() != Some(&day)) {
+                return None;
+            }
+            (start + range.start..start + range.end, kept)
+        }
         markers::Around::Foreign => return None,
     };
-    let content = markers::content(mark, &text[item.link.clone()], ctx.date, ctx.words);
+    let content = markers::content(mark, &text[item.link.clone()], date, ctx.words);
     Some((range, format!("{content}{kept}")))
 }
 
 /// The edits of one block: the marked lines (a person once, whatever the lists they are in) and the line that ends the block with the
 /// added people who have none.
 fn block_edits<'b>(text: &str, b: &'b Block, change: &Change, ctx: &Ctx, eol: &str) -> Vec<(Range<usize>, String)> {
-    let mut chosen: BTreeMap<usize, (&'b Item, Mark)> = BTreeMap::new();
-    let mut pick = |item: &'b Item, mark: Mark| {
-        let entry = chosen.entry(item.link.start).or_insert((item, mark));
+    let date = change.day.as_deref().unwrap_or(ctx.date);
+    let mut chosen: BTreeMap<usize, (&'b Item, Mark, Option<&Looked>)> = BTreeMap::new();
+    let mut pick = |item: &'b Item, mark: Mark, person: &Path| {
+        let new = (item, mark, change.seen.get(person));
+        let entry = chosen.entry(item.link.start).or_insert(new);
         if rank(mark) > rank(entry.1) {
-            *entry = (item, mark);
+            *entry = new;
         }
     };
     for (people, mark) in [(&change.removed, Mark::Removed), (&change.changed, Mark::Changed)] {
-        for item in people.iter().filter_map(|p| line_of(b, p, ctx)) {
-            pick(item, mark);
+        for p in people {
+            if let Some(item) = line_of(b, p, ctx) {
+                pick(item, mark, p);
+            }
         }
     }
     let mut appended = String::new();
     for p in &change.added {
         match line_of(b, p, ctx) {
-            Some(item) => pick(item, Mark::Added),
+            Some(item) => pick(item, Mark::Added, p),
             None => {
                 if let Some(link) = (ctx.link_for)(p) {
-                    appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, ctx.date, ctx.words)));
+                    appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, date, ctx.words)));
                 }
             }
         }
     }
-    let mut edits: Vec<_> = chosen.values().filter_map(|(item, mark)| edit_of(text, item, *mark, ctx)).collect();
+    let mut edits: Vec<_> = chosen.values().filter_map(|(item, mark, looked)| edit_of(text, item, *mark, date, *looked, ctx)).collect();
     if !appended.is_empty() {
         edits.push((b.lines.end..b.lines.end, appended));
     }

@@ -48,6 +48,8 @@ pub struct Report {
     /// Vault-relative files the sync changed in the working tree (merged in from the remote,
     /// conflict copies included).
     pub changed: Vec<PathBuf>,
+    /// The day of the newest incoming commit that changed each file, as the commit records it (PPL-051).
+    pub days: std::collections::BTreeMap<PathBuf, String>,
     /// (file, conflict copy of the local version)
     pub conflicts: Vec<(PathBuf, PathBuf)>,
     /// There is a remote.
@@ -446,6 +448,9 @@ fn integrate_held(tree: &git::TreeGuard, git: &Git, vault: &Path, opts: &Options
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
         None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
     };
+    if let Some(l) = local {
+        report.days.extend(crate::git::history::commit_days(git, vault, l, &new)?);
+    }
     for name in names::paths(&changed.stdout)? {
         if !report.changed.contains(&name) {
             report.changed.push(name);

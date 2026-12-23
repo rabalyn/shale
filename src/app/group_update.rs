@@ -8,7 +8,6 @@ use super::ShaleApp;
 use crate::busy::{self, Key};
 use crate::git::TreeGuard;
 use crate::git::TreeLock;
-use crate::people::groups::change::{self, Lookup};
 use crate::people::groups::markers::Words;
 use crate::people::groups::{model, update, Change};
 use crate::scheduler;
@@ -45,6 +44,8 @@ struct Batch {
     plans: Vec<update::NotePlan>,
     date: String,
     words: Words,
+    /// the run in `groups-seen.json` that ends when this batch does (PPL-050)
+    run: u64,
 }
 
 /// A note that is to get the markers of a group, as told when it was not done: where, which note and the groups whose blocks it holds (#1431).
@@ -95,6 +96,7 @@ struct Running {
     root: PathBuf,
     notes: Vec<Left>,
     gate: Arc<Gate>,
+    run: u64,
 }
 
 /// Why a note was not written when the job was stopped.
@@ -111,6 +113,7 @@ pub(crate) struct Totals {
 /// The state of the group updates of the window: a small sub-state instead of more fields on `ShaleApp`.
 #[derive(Default)]
 pub struct GroupWatch {
+    pub(crate) seen: super::group_seen::Watch,
     saved: Vec<Saved>,
     /// the update changes a buffer itself: that save is no change of a person or a group
     quiet: bool,
@@ -129,6 +132,12 @@ impl GroupWatch {
     /// A job runs or a batch waits for one: the tests wait for it (DEV-041), and leaving the vault waits for it (#1431).
     pub fn running(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
+    }
+
+    /// The update runs, or notes are still to be looked at (DEV-041).
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        self.running() || self.seen.looking()
     }
 }
 
@@ -204,29 +213,31 @@ impl ShaleApp {
         crate::vault::read_note_file(&v.abs(rel)).ok().map(|(text, _)| text)
     }
 
-    /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks.
+    /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks. The comparison is the one of
+    /// a change from elsewhere (PPL-047), so a save and the scan that finds it mark once.
     pub(super) fn groups_saved(&mut self, tree: &TreeGuard) {
         if self.history.groups.saved.is_empty() {
             return;
         }
-        let saved = std::mem::take(&mut self.history.groups.saved);
-        let books = self.vdata.settings.book_folders();
-        let Some(v) = self.vault.as_ref() else { return };
-        model::set_books(&books);
-        let index = std::cell::OnceCell::new();
-        let members = |group: &Path, text: &str| model::person_notes(v, &books, group, text);
-        let groups_of = |person: &Path| index.get_or_init(|| model::of_vault(v)).groups_of(person).to_vec();
-        let look = Lookup { members: &members, groups_of: &groups_of };
-        let changes = change::merged(saved.iter().flat_map(|s| change::detect(&s.rel, &s.before, &s.after, &look)).collect());
-        self.groups_update(tree, &changes);
+        // one look per note: the note before the first save, and as the last one left it
+        let mut saved: Vec<Saved> = vec![];
+        for s in std::mem::take(&mut self.history.groups.saved) {
+            match saved.iter_mut().find(|o| o.rel == s.rel) {
+                Some(o) => o.after = s.after,
+                None => saved.push(s),
+            }
+        }
+        let saved = saved.into_iter().filter(|s| s.before != s.after).map(|s| (s.rel, s.before, s.after)).collect();
+        self.groups_look_saved(tree, saved);
     }
 
     /// Update the blocks for `changes` (PPL-045, PPL-046): the open notes now, in their buffers, the closed ones by the job.
-    pub(crate) fn groups_update(&mut self, tree: &TreeGuard, changes: &[Change]) {
+    pub(super) fn groups_update(&mut self, tree: &TreeGuard, changes: &[Change], run: u64) {
         let Some(v) = self.vault.as_ref() else { return };
         // a note that Shale could not read (an error in Shale) is not written by the update of the lists: its file is not changed (DATA-034)
         let plans: Vec<_> = update::plan(v, changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
         if plans.is_empty() {
+            self.groups_commit(run);
             return;
         }
         let (root, failed) = (v.root.clone(), v.failed_texts());
@@ -235,8 +246,10 @@ impl ShaleApp {
         for plan in &open {
             self.groups_edit_buffer(tree, plan, &date, &words);
         }
-        if !closed.is_empty() {
-            self.history.groups.waiting.push_back(Batch { root, failed, plans: closed, date, words });
+        if closed.is_empty() {
+            self.groups_commit(run);
+        } else {
+            self.history.groups.waiting.push_back(Batch { root, failed, plans: closed, date, words, run });
         }
     }
 
@@ -269,6 +282,7 @@ impl ShaleApp {
     pub(crate) fn groups_tick(&mut self, ctx: &egui::Context) {
         // the card of a person is drawn far from the settings: it learns the address books here (PPL-040)
         model::set_books(&self.vdata.settings.book_folders());
+        self.groups_seen_tick(ctx);
         if !self.groups_collect(ctx) {
             return;
         }
@@ -284,7 +298,7 @@ impl ShaleApp {
         let job_gate = gate.clone();
         let job = self.busy.spawn_quiet(GROUP_UPDATE, "Updating the group lists in the notes…", move || run_batch(&tree, TREE_WAIT, &job_batch, &job_gate, None), move || repaint.request_repaint());
         match job {
-            Some(job) => self.history.groups.job = Some(Running { job, root: batch.root.clone(), notes: batch.left(), gate }),
+            Some(job) => self.history.groups.job = Some(Running { job, root: batch.root.clone(), notes: batch.left(), gate, run: batch.run }),
             None => self.history.groups.waiting.push_front(batch), // the task is still listed: the next frame tries again
         }
     }
@@ -305,7 +319,11 @@ impl ShaleApp {
         match r {
             Ok(done) if self.vault.as_ref().is_some_and(|v| v.root == running.root) => self.groups_finish(done),
             Ok(_) => {}
+            // told, so not tried again (PPL-050)
             Err(e) => self.toast(crate::i18n::tr_args("group-update-failed", &[("why", e.as_str()), ("notes", names(&running.notes).as_str())])),
+        }
+        if self.vault.as_ref().is_some_and(|v| v.root == running.root) {
+            self.groups_commit(running.run);
         }
         true
     }
@@ -358,10 +376,15 @@ impl ShaleApp {
         let open = self.vault.as_ref().map(|v| v.root.clone());
         let mut left = Vec::new();
         if let Some(running) = self.history.groups.job.take() {
+            let run = running.run;
             left.extend(self.groups_finish_job(running, open.as_deref(), end));
+            // what is left is told, and not applied again (PPL-057)
+            self.groups_commit(run);
         }
         while let Some(batch) = self.history.groups.waiting.pop_front() {
+            let run = batch.run;
             left.extend(self.groups_run_here(batch, open.as_deref(), end));
+            self.groups_commit(run);
         }
         left
     }
@@ -457,7 +480,7 @@ mod batch_tests {
         let mut vault = crate::vault::Vault::open(&dir).unwrap();
         assert!(vault.read_failed(Path::new("Bad.md")));
         let plans = ["Bad.md", "Good.md"].map(|rel| update::NotePlan { rel: PathBuf::from(rel), ..update::NotePlan::default() }).to_vec();
-        let batch = Batch { root: dir.to_path_buf(), failed: vault.failed_texts(), plans, date: "2026-01-01".into(), words: Words::current() };
+        let batch = Batch { root: dir.to_path_buf(), failed: vault.failed_texts(), plans, date: "2026-01-01".into(), words: Words::current(), run: 0 };
         let done = run_batch(&TreeLock::default(), TREE_WAIT, &batch, &Gate::default(), None).unwrap();
         assert_eq!(done.read, 1, "the good note was read, the bad one was not");
         assert_eq!(done.failed.len(), 1);

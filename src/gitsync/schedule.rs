@@ -198,6 +198,8 @@ impl ShaleApp {
             self.sync_buffer(tree.as_ref(), root, rel, &mut copies, &mut failures);
         }
         drop(tree);
+        // the changes of the person and group notes are marked with the day their commit records (PPL-051)
+        self.history.groups.seen.incoming(&report.days);
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }

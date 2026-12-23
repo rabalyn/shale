@@ -199,7 +199,9 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 /// `.shale/` (`state.json`, `undo/`, `media-hashes.json`, `personal-scan.json`, `person-colours.json` and a copy of it).
 pub fn skipped(rel: &Path) -> bool {
     let names: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    if names.first().is_some_and(|n| n == ".shale") && names.get(1).is_some_and(|n| n == "undo" || n == "state.json" || n == "media-hashes.json" || n == "personal-scan.json" || n.starts_with("person-colours")) {
+    if names.first().is_some_and(|n| n == ".shale")
+        && names.get(1).is_some_and(|n| n == "undo" || n == "state.json" || n == "media-hashes.json" || n == "personal-scan.json" || n.starts_with("person-colours") || n.starts_with("groups-seen"))
+    {
         return true;
     }
     names.iter().any(|n| skipped_globs().any(|p| glob_match(p, n)))
@@ -282,6 +284,26 @@ impl Repo {
 /// An argument list from anything that is a string or a path.
 macro_rules! osv {
     ($($a:expr),* $(,)?) => { [$(OsString::from($a)),*] };
+}
+
+/// The day of each file that the commits `from..to` changed, as the newest of them that changed it records it: the author's date in the author's own
+/// time zone, so that every computer works out the same day (PPL-051). Merge commits say nothing of their own.
+pub fn commit_days(git: &crate::git::Git, vault: &Path, from: &str, to: &str) -> Result<std::collections::BTreeMap<PathBuf, String>, String> {
+    let range = format!("{from}..{to}");
+    let log = git.ok(vault, &["log", "--no-merges", "--no-renames", "--name-only", "-z", "--date=short", "--format=%x01%ad", range.as_str()].map(OsStr::new))?;
+    let (mut days, mut day) = (std::collections::BTreeMap::new(), String::new());
+    for token in log.stdout.split(|b| *b == 0) {
+        let mut token = token.strip_prefix(b"\n").unwrap_or(token);
+        if let Some(head) = token.strip_prefix(b"\x01") {
+            let end = head.iter().position(|b| *b == b'\n').unwrap_or(head.len());
+            day = String::from_utf8_lossy(&head[..end]).into_owned();
+            token = head.get(end + 1..).unwrap_or_default();
+        }
+        for path in names::paths(token)? {
+            days.entry(path).or_insert_with(|| day.clone());
+        }
+    }
+    Ok(days)
 }
 
 /// The ID of the vault, if it has one.
