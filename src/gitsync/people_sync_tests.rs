@@ -3,6 +3,7 @@
 
 use super::Report;
 use crate::git::tests::{assert_no_markers, read, write, Env};
+use crate::people::waiting::store::{self, Kind};
 use std::path::{Path, PathBuf};
 
 pub(super) const ANNA: &str = "Adressbuch/Anna.md";
@@ -50,6 +51,32 @@ fn told(r: &Report) -> Vec<Vec<String>> {
     r.differing.iter().map(|(_, k)| k.clone()).collect()
 }
 
+/// The keys the report says wait for an answer.
+fn asked(r: &Report) -> Vec<Vec<String>> {
+    r.waiting.iter().map(|(_, k)| k.clone()).collect()
+}
+
+/// What the waiting files of the book say: the note, the field, our value and the server's.
+pub(super) fn waiting(dir: &Path) -> Vec<(String, String, String, String)> {
+    let books = vec!["Adressbuch".to_string()];
+    let read = store::read_all(dir, &books);
+    assert!(read.problems.is_empty(), "{:?}", read.problems);
+    let mut out: Vec<_> = read
+        .stored
+        .into_iter()
+        .filter_map(|s| match s.record.kind {
+            Kind::Field { value, against } => Some((crate::vault::rel_to_string(&s.record.note), s.record.field, value, against)),
+            Kind::Declined { .. } => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+pub(super) fn w(field: &str, ours: &str, theirs: &str) -> (String, String, String, String) {
+    (ANNA.into(), field.into(), ours.into(), theirs.into())
+}
+
 // spec: SYNC-130, SYNC-138
 #[test]
 fn sync_130_two_devices_that_edit_a_person_get_one_note_and_no_copy() {
@@ -91,18 +118,20 @@ fn sync_130_the_address_books_are_the_ones_of_the_settings() {
     assert_eq!(read(&b, "Folk/Anna.md"), person("city: Kiel\nnick: bee\n"));
 }
 
-// spec: SYNC-133
+// spec: SYNC-133, PPL-062
 #[test]
-fn sync_133_a_field_set_differently_keeps_the_servers_value_ours_in_a_copy_and_says_so() {
+fn sync_133_a_field_set_differently_keeps_the_servers_value_ours_waits_and_it_says_so() {
     let base = person("city: Ulm\nnick: a\n");
     let ours = person("city: Bonn\nnick: b\n");
     let (env, remote, a, b) = two("differ", ANNA, &base, &person("city: Kiel\nnick: a\n"), &ours);
     let r = env.sync(&b);
-    assert_eq!(told(&r), [vec!["city".to_string()]], "{r:?}");
-    assert_eq!(r.conflicts.len(), 1, "{r:?}");
-    assert!(r.summary().contains("“Adressbuch/Anna.md”: city differ"), "{}", r.summary());
-    assert_eq!(copies(&b), [ours]);
+    assert_eq!(asked(&r), [vec!["city".to_string()]], "{r:?}");
+    assert!(r.conflicts.is_empty() && r.differing.is_empty(), "{r:?}");
+    assert!(r.summary().contains("“Adressbuch/Anna.md”: city differ between your devices, your values wait"), "{}", r.summary());
+    assert!(copies(&b).is_empty() && ours.contains("Bonn"));
+    assert_eq!(waiting(&b), [w("city", "Bonn", "Kiel")]);
     assert_eq!(agree(&env, &remote, &a, &b), person("city: Kiel\nnick: b\n"));
+    assert_eq!(waiting(&a), waiting(&b), "the question is on both devices");
 }
 
 // spec: SYNC-134
@@ -159,8 +188,9 @@ fn sync_137_a_key_that_git_merged_into_the_note_twice_is_settled_with_a_copy() {
     let at_b = person("a: 1\nb: 1\nc: 1\nd: 1\nnick: bee\ne: 1\n");
     let (env, remote, a, b) = two("twice-key", ANNA, &base, &at_a, &at_b);
     let r = env.sync(&b);
-    assert_eq!(told(&r), [vec!["nick".to_string()]], "{r:?}");
-    assert_eq!(copies(&b), [at_b]);
+    assert_eq!(asked(&r), [vec!["nick".to_string()]], "{r:?}");
+    assert!(copies(&b).is_empty() && at_b.contains("bee"));
+    assert_eq!(waiting(&b), [w("nick", "bee", "ay")]);
     assert_eq!(agree(&env, &remote, &a, &b), at_a);
 }
 
@@ -254,5 +284,113 @@ fn sync_139_a_merge_cut_off_before_its_commit_is_undone_and_done_again() {
         let text = agree(&env, &remote, &a, &b);
         assert_eq!(text.matches("- new").count(), 1, "{written}: {text}");
         assert!(text.matches("- a").count() == 1 && text.matches("- g").count() == 1, "{written}: {text}");
+    }
+}
+
+/// Two changes of `city`: A's `Kiel` is on the server, B holds `Bonn`.
+fn city(tag: &str) -> (Env, PathBuf, PathBuf, PathBuf) {
+    two(tag, ANNA, &person("city: Ulm\nnick: a\n"), &person("city: Kiel\nnick: a\n"), &person("city: Bonn\nnick: a\n"))
+}
+
+/// The waiting files of `dir`'s book, by name.
+fn waiting_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir.join("Adressbuch/.waiting")).into_iter().flatten().map(|e| e.unwrap().path()).collect();
+    out.sort();
+    out
+}
+
+/// "Bonn" lies in the note, a waiting file or a conflict copy.
+fn kept(dir: &Path) -> bool {
+    read(dir, ANNA).contains("Bonn") || copies(dir).iter().any(|c| c.contains("Bonn")) || waiting_files(dir).iter().any(|f| std::fs::read_to_string(f).unwrap().contains("Bonn"))
+}
+
+// spec: PPL-062
+#[test]
+fn ppl_062_a_write_that_fails_at_any_step_loses_no_value_and_leaves_no_waiting_file_of_an_undone_merge() {
+    use shale_fsio::fault::{self, Fault, Step};
+    for step in [Step::OpenTemp, Step::Rename] {
+        let (mut undone, mut copied) = (0, 0);
+        for skip in 0..7 {
+            let (env, remote, a, b) = city(&format!("fault-{step:?}-{skip}"));
+            let armed = fault::arm(step, skip, Fault::Error);
+            let res = env.try_sync(&b);
+            drop(armed);
+            assert!(kept(&b), "{step:?} {skip}: {res:?}");
+            match res {
+                Err(e) => {
+                    undone += 1;
+                    if !b.join(".git/MERGE_HEAD").exists() {
+                        assert!(waiting_files(&b).is_empty(), "{step:?} {skip}: {e}");
+                    }
+                }
+                // the waiting file could not be written: the copy of SYNC-133 keeps our side
+                Ok(r) if !copies(&b).is_empty() => {
+                    copied += 1;
+                    assert!(waiting_files(&b).is_empty() && !r.conflicts.is_empty(), "{step:?} {skip}: {r:?}");
+                }
+                Ok(_) => {}
+            }
+            env.sync(&b);
+            assert!(kept(&b), "{step:?} {skip}");
+            agree(&env, &remote, &a, &b);
+        }
+        assert!(undone + copied > 0, "{step:?}: none of the faults hit");
+    }
+}
+
+// spec: PPL-062, SYNC-133
+#[test]
+fn ppl_062_when_git_would_not_take_the_waiting_file_our_side_is_the_conflict_copy() {
+    let (env, _remote, _a, b) = city("ignored");
+    write(&b, ".gitignore", ".waiting/\n");
+    let r = env.sync(&b);
+    assert_eq!(r.conflicts.len(), 1, "{r:?}");
+    assert!(r.waiting.is_empty() && told(&r) == [vec!["city".to_string()]], "{r:?}");
+    assert!(waiting_files(&b).is_empty());
+    assert_eq!(copies(&b), [person("city: Bonn\nnick: a\n")]);
+}
+
+// spec: PPL-062, SYNC-124
+#[cfg(unix)]
+#[test]
+fn ppl_062_a_commit_that_fails_undoes_the_merge_with_its_waiting_files() {
+    let (env, remote, a, b) = city("commit-fails");
+    // the local edit is committed first, so that the commit refused is the merge's
+    env.git(&b, &["add", "-A"]);
+    env.git(&b, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "local"]);
+    let script = env.folder("scripts").join("git");
+    crate::test_exec::write_script(&script, "#!/bin/sh\ncase \" $* \" in\n  *\" commit --quiet -m \"*) exit 128;;\nesac\nexec git \"$@\"\n");
+    let failing = crate::git::Git { program: script, env: env.git.env.clone() };
+    let e = super::sync(&failing, &b, &env.opts("test"), &crate::git::TreeLock::default()).unwrap_err();
+    assert!(e.contains("undone"), "{e}");
+    assert!(waiting_files(&b).is_empty(), "{e}");
+    assert_eq!(read(&b, ANNA), person("city: Bonn\nnick: a\n"));
+    env.sync(&b);
+    assert_eq!(waiting(&b), [w("city", "Bonn", "Kiel")]);
+    agree(&env, &remote, &a, &b);
+}
+
+// spec: PPL-066
+#[test]
+fn ppl_066_an_answer_beats_a_rename_of_the_same_waiting_file() {
+    for answer_first in [true, false] {
+        let (env, remote, a, b) = city(&format!("answer-rename-{answer_first}"));
+        env.sync(&b);
+        env.sync(&a);
+        let (answers, renames) = if answer_first { (&a, &b) } else { (&b, &a) };
+        std::fs::remove_file(&waiting_files(answers)[0]).unwrap();
+        let tree = crate::git::TreeLock::default();
+        std::fs::rename(renames.join(ANNA), renames.join("Adressbuch/Anne.md")).unwrap();
+        let books = ["Adressbuch".to_string()];
+        store::rename(&tree.hold(), renames, &books, Path::new(ANNA), Path::new("Adressbuch/Anne.md")).unwrap();
+        env.sync(&a);
+        env.sync(&b);
+        env.sync(&a);
+        for d in [&a, &b] {
+            assert!(waiting_files(d).is_empty(), "{answer_first}: {:?}", waiting(d));
+            assert!(d.join("Adressbuch/Anne.md").exists(), "{answer_first}");
+            assert_eq!(env.git(d, &["status", "--porcelain"]), "", "{answer_first}");
+        }
+        assert_eq!(env.git(&a, &["rev-parse", "HEAD"]), env.git(&remote, &["rev-parse", "main"]));
     }
 }

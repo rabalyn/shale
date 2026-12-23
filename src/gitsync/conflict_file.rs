@@ -35,6 +35,8 @@ pub(super) struct Failed {
     pub copies: Vec<PathBuf>,
     /// The copies of our side that an earlier try made and this run used again (`Made::reused`).
     pub reused: Vec<PathBuf>,
+    /// The waiting files made in this run, with their bytes (`Made::waiting`): an undone merge removes them (PPL-062).
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
     /// What the last look before the abort needs (`first_unkept` again, after the copies are out of the index).
     pub recheck: Box<Recheck>,
 }
@@ -53,7 +55,7 @@ impl Failed {
     /// A failure with no conflict behind it (a clean merge whose check or commit failed, #1465): no copy was made and no file holds a text of ours that the undo could replace.
     pub(super) fn plain(vault: &Path, message: String) -> Failed {
         let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![] };
-        Failed { message, unkept: None, copies: vec![], reused: vec![], recheck: Box::new(recheck) }
+        Failed { message, unkept: None, copies: vec![], reused: vec![], waiting: vec![], recheck: Box::new(recheck) }
     }
 }
 
@@ -80,6 +82,8 @@ pub(super) struct Made<'a> {
     pub taken: Vec<PathBuf>,
     /// the copies of our side that an earlier try made and that this run used again (not made in this run, so not in `taken`; they may be in `HEAD` already)
     pub reused: Vec<PathBuf>,
+    /// the waiting files written in this run (PPL-062)
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
     /// the paths git left in conflict in this merge (`merge_fingerprints`): no copy of ours is taken from one of them
     pub conflicted: &'a BTreeMap<PathBuf, Option<u64>>,
     /// per path: the digests of the texts that `git merge --abort` may put the commit's text over, because they are kept: every text that was made a copy (safe
@@ -236,7 +240,7 @@ fn create_again(abs: &Path, want: &[u8]) -> Result<bool, String> {
 }
 
 /// The bytes of the file at `abs`, None when it is not there. Anything but a plain file is an error (a link is never read through).
-fn read_current(abs: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read_current(abs: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::symlink_metadata(abs) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("could not look at “{}”: {e}", abs.display())),
