@@ -158,7 +158,7 @@ fn no_commit_when_the_content_equals_the_history() {
     assert_eq!(h.messages(&repo).len(), 2);
 }
 
-// spec: SYNC-034
+// spec: SYNC-034, PPL-048
 #[test]
 fn skipped_names_and_untracked_kinds_are_never_snapshotted() {
     for name in [
@@ -182,6 +182,8 @@ fn skipped_names_and_untracked_kinds_are_never_snapshotted() {
         ".shale/state.json",
         ".shale/media-hashes.json",
         ".shale/person-colours.json",
+        ".shale/groups-seen.json",
+        ".shale/groups-seen.json.broken-2026-12-14-120000",
         ".shale/person-colours (conflict 2026-12-16 1200).json",
         "sub/.shale-swap-1-2-3-0000000000000000-Note.md",
         ".shale-case-1-2-3-Plan.md",
@@ -517,4 +519,32 @@ fn the_history_settings_default_to_on_load_from_old_files_round_trip_and_stay_in
     assert_eq!(HistoryConfig { coalesce_minutes: 0, idle_seconds: 0, ..d.clone() }.coalesce_secs(), 60);
     assert_eq!(HistoryConfig { coalesce_minutes: 0, idle_seconds: 0, ..d.clone() }.idle_secs(), 5);
     assert_eq!(HistoryConfig { coalesce_minutes: u32::MAX, idle_seconds: u32::MAX, ..d }.coalesce_secs(), 86400);
+}
+
+// spec: PPL-051
+#[test]
+fn ppl_051_the_day_of_a_file_is_that_of_the_newest_commit_that_changed_it_in_the_authors_own_zone() {
+    // the break: use `%cd` or a date in the local zone, or let an older commit win
+    let dir = test_dir::TestDir::new("commit-days");
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_AUTHOR_NAME", "A"), ("GIT_AUTHOR_EMAIL", "a@example.org"), ("GIT_COMMITTER_NAME", "A"), ("GIT_COMMITTER_EMAIL", "a@example.org")];
+    let commit = |date: &str, files: &[&str]| {
+        let mut git = crate::git::Git { program: "git".into(), env: env.iter().map(|(k, v)| (k.into(), v.into())).collect() };
+        git.env.push(("GIT_AUTHOR_DATE".into(), date.into()));
+        for f in files {
+            std::fs::write(dir.join(f), date).unwrap();
+        }
+        git.ok(&dir, &["add", "-A"].map(std::ffi::OsStr::new)).unwrap();
+        git.ok(&dir, &["commit", "--quiet", "-m", date].map(std::ffi::OsStr::new)).unwrap();
+        git
+    };
+    let git = crate::git::Git { program: "git".into(), env: env.iter().map(|(k, v)| (k.into(), v.into())).collect() };
+    git.ok(&dir, &["init", "--quiet"].map(std::ffi::OsStr::new)).unwrap();
+    commit("2026-12-01T12:00:00 +0000", &["start.md"]);
+    let from = String::from_utf8(git.ok(&dir, &["rev-parse", "HEAD"].map(std::ffi::OsStr::new)).unwrap().stdout).unwrap().trim().to_string();
+    commit("2026-12-02T12:00:00 +0000", &["a.md", "b.md"]);
+    commit("2026-12-09T23:30:00 -0800", &["a.md", "with space ä.md"]);
+    commit("2026-12-11T00:30:00 +1400", &["c.md"]);
+    let days = commit_days(&git, &dir, &from, "HEAD").unwrap();
+    let want = [("a.md", "2026-12-09"), ("b.md", "2026-12-02"), ("c.md", "2026-12-11"), ("with space ä.md", "2026-12-09")];
+    assert_eq!(days, want.iter().map(|(f, d)| (std::path::PathBuf::from(f), d.to_string())).collect());
 }

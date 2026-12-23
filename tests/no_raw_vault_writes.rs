@@ -236,6 +236,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/app/clip_dialog.rs", "clip_dialog_tick", "the target is in no vault: a spool of Shale's data folder (the taken clips)"),
     ("src/app/clip_import.rs", "clip_apply_request", "the target is in no vault: a spool of Shale's data folder (the taken clips)"),
     ("src/app/events.rs", "start_input_log", "the target is in no vault: the log file the person named on the command line"),
+    ("src/app/group_seen.rs", "groups_save_record", "not a file of the notes: the record of this computer (`groups-seen.json` in `local_dir`), never committed"),
     ("src/app/screenshot.rs", "save_png", "the target is in no vault: the screenshot file the person named"),
     ("src/app/screenshot.rs", "write_report", "the target is in no vault: the screenshot file the person named"),
     ("src/calendar/store.rs", "keep_copy", "the target is in no vault: Shale's data folder (`.calendar-trash`)"),
