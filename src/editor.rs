@@ -2706,9 +2706,8 @@ impl NoteEditor {
         let find_slot = self.find.open.then(|| ui.painter().add(Shape::Noop));
         let box_slot = (preview.is_some() && fold.blocks.iter().any(|b| b.kind == crate::fold::FoldKind::Code)).then(|| ui.painter().add(Shape::Noop));
         // the tint of the push state behind the front matter goes behind the text too (XWIKI-139)
-        let (front, front_slot) = paint::front_slot(ui, text, rel);
         // and so does the pulse of the line a jump landed on (EDIT-335)
-        let pulse_slot = self.landing.pulsing().map(|_| ui.painter().add(Shape::Noop));
+        let ((front, front_slot), pulse_slot) = paint::back_slots(ui, text, rel, self.landing.pulsing().is_some());
         // egui's text box edits the note's text through `NoteText`, which finds the byte of a char by counting (PERF-075)
         let mut buffer = crate::text_buffer::NoteText::between(text, base.byte, base.end);
         let edit = egui::TextEdit::multiline(&mut buffer)
@@ -2828,8 +2827,7 @@ impl NoteEditor {
         mermaid_ui::paint(ui, &view, &diagrams, base_size, max_w);
         self.embeds.show_full(self.id, ui.ctx(), &self.media, rel);
         if self.line_numbers {
-            let front = self.front_lines(text);
-            paint_line_numbers(ui, &view, (resp, cursor_range), (&number_font, quote_room, front));
+            paint_line_numbers(ui, &view, (resp, cursor_range), (&number_font, quote_room, self.front_lines(text)));
         }
         // when the cursor moved into or out of an image link, lay out again next frame
         if self.inline_images || self.live_preview {
@@ -2839,11 +2837,7 @@ impl NoteEditor {
                 ui.ctx().request_repaint();
             }
         }
-        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line, rel), base_size);
-        self.land(ui, &view, rel);
-        if let Some(slot) = pulse_slot {
-            self.pulse_line(ui, &view, (rel, text), resp.rect.x_range(), slot);
-        }
+        self.paint_cursor(ui, &view, (resp, cursor_range), (text, vim_line, rel), base_size, pulse_slot);
 
         // the cursor never stays in text a fold hides (EDIT-075): what hides it is unfolded, and the
         // next frame scrolls to the cursor

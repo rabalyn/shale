@@ -52,7 +52,7 @@ src/import/dialog.rs | show | 264
 src/import/tb_store.rs | mork_rows | 103
 src/keymap_view/ui.rs | show | 101
 src/keys_ui.rs | show | 157
-src/layout.rs | note_view | 151
+src/layout.rs | note_view | 150
 src/layout.rs | paint_icon | 263
 src/layout.rs | tab_bar | 121
 src/layout.rs | view_header | 142
@@ -89,7 +89,7 @@ src/pdf/write.rs | finish | 147
 src/picker.rs | show | 124
 src/reader.rs | embed | 122
 src/reader.rs | painted | 207
-src/reader.rs | show_blocks | 487
+src/reader.rs | show_blocks | 485
 src/search_form/view.rs | show | 105
 src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105

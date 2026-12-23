@@ -5,6 +5,7 @@
 //! When the place is final its line pulses for a moment (EDIT-335), timed by egui's input time.
 
 use eframe::egui::{self, layers::ShapeIdx, Align, Event, Rect, Ui};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 /// The passes in a row in which nothing moved, after which the place is final.
@@ -45,6 +46,22 @@ struct Follow {
     drawn: Option<u64>,
 }
 
+/// One pass of the reading view (`Landing::reader_begin`, `Landing::reader_end`).
+pub struct ReaderPass {
+    /// the line the reading view is to scroll to in this pass
+    pub jump: Option<usize>,
+    line: Option<usize>,
+    slot: Option<ShapeIdx>,
+    landed: Cell<Option<Rect>>,
+}
+
+impl ReaderPass {
+    /// The line whose place the reader is to tell, and where it tells it (`reader::Extras::landing`).
+    pub fn wanted(&self) -> Option<(usize, &Cell<Option<Rect>>)> {
+        self.line.map(|line| (line, &self.landed))
+    }
+}
+
 /// Whether the person pressed a key or a button, typed or pasted in this pass.
 fn acted(ui: &Ui) -> bool {
     ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::Text(_) | Event::Paste(_) | Event::Cut)))
@@ -61,6 +78,32 @@ impl Landing {
         self.asked = true;
         self.follow = None;
         self.pulse = None;
+    }
+
+    /// Another scroll is asked for (a restored place, a jump that is no landing): the view is theirs, the follow is over.
+    pub fn give_way(&mut self) {
+        self.follow = None;
+    }
+
+    /// Before the reading view of `rel` is drawn: it lands on the line `jump` if there is one, and takes a place behind the
+    /// text for the pulse.
+    pub fn reader_begin(&mut self, ui: &Ui, rel: &Path, jump: Option<usize>) -> ReaderPass {
+        if let Some(line) = jump {
+            self.start(rel, line, Align::TOP);
+        }
+        let line = self.target().map(|(line, _)| line).or(self.pulsing());
+        let slot = self.pulsing().map(|_| ui.painter().add(egui::Shape::Noop));
+        ReaderPass { jump, line, slot, landed: Cell::new(None) }
+    }
+
+    /// After the reading view was drawn (`len` is the length of the note): the pass of the landing and of the pulse.
+    pub fn reader_end(&mut self, ui: &Ui, rel: &Path, len: usize, pass: ReaderPass) {
+        let at = pass.landed.get();
+        self.step(ui, rel, at, crate::media::look::Looks::of(ui.ctx()).busy());
+        if let Some(slot) = pass.slot {
+            let column = ui.min_rect().x_range();
+            self.pulse(ui, (rel, len), slot, |line| (line, line), |_| at.map(|r| Rect::from_x_y_ranges(column, r.y_range())));
+        }
     }
 
     /// Whether a jump was asked for; it is taken.
@@ -100,7 +143,8 @@ impl Landing {
         f.drawn = Some(pass);
         if let Some(at) = at {
             let grow = if f.align == Align::TOP { 0.0 } else { 60.0 };
-            ui.scroll_to_rect_animation(at.expand2(egui::vec2(0.0, grow)), Some(f.align), ui.style().scroll_animation);
+            // (without the smooth scroll: egui goes on with a smooth scroll that was started, over a scroll that is asked for later)
+            ui.scroll_to_rect_animation(at.expand2(egui::vec2(0.0, grow)), Some(f.align), egui::style::ScrollAnimation::none());
             let top = ui.min_rect().min.y;
             let now = [at.min.y - top, at.min.y, ui.min_rect().height()];
             let same = f.seen.is_some_and(|was| was.iter().zip(now).all(|(a, b)| (a - b).abs() < 0.5));

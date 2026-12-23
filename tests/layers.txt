@@ -121,6 +121,7 @@ keymap_view feature
 keys shared
 keys_ui shell
 known_vaults shared
+landing shared
 latex_engine shell
 layout shell
 limits base
@@ -175,6 +176,7 @@ program base
 properties shared
 properties_ui shared
 publish_rules shared
+pulse shared
 push_status shared
 query_block feature
 quick_switch shell

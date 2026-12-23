@@ -134,6 +134,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `pulse` the soft box in the accent colour that beats and fades, to pull the eye to a place (a picked setting, the line a jump landed on); use it for any such highlight.
 - `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
@@ -172,6 +173,7 @@ base and shared, never another feature.
 
 ## The note editor and reading view
 
+- `landing` the landing of a jump from elsewhere (a search hit, a heading link, a task, a backlink): the view scrolls to the place again until the heights above it are known; use it (`Landing`, `start`, `give_way`) for a jump that opens a place in a note, never a single scroll.
 - `editor` the markdown editor text box: colours markdown, shows links, follows clicks, suggests note names; use it to show editable note text. Its `view` layer is the only code that reads the text box's state and galley text and converts between positions of the note and of the box (`Base`, `View`, `Sel`).
 - `editor_cache` what the editor works out from the whole text and keeps (parse, layout, galley, marks), so a blinking cursor does no work.
 - `editor_preview` which lines of the editor's preview stay raw.
