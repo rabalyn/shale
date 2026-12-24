@@ -331,7 +331,7 @@ fn tpl_071_the_chooser_makes_no_examples_and_an_existing_vault_is_untouched() {
     assert!(w.choose(Purpose::Create, w.dir("plain"), false).is_ok());
     assert_eq!(std::fs::read_dir(w.dir("plain")).unwrap().count(), 0, "Create… without the box stays empty");
     assert!(w.choose(Purpose::Create, w.dir("guide"), true).is_ok());
-    assert!(!w.dir("guide").join("templates").join("notes").join("Examples").exists(), "the guide is a vault of its own");
+    assert!(!w.dir("guide").join("templates").join("notes").join("New notes").exists(), "the guide is a vault of its own");
     let listing = |dir: &std::path::Path| {
         let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect();
         all.sort();

@@ -63,7 +63,7 @@ impl NoteEditor {
             }
         }
         // a template's text put into the note (TPL-012)
-        if let Some(req) = self.template_request.take() {
+        if let Some(req) = self.template_request.take().filter(|r| r.rel == rel) {
             if self.apply_template(ui, text, req, undo.of(rel)) {
                 changed = true;
             }

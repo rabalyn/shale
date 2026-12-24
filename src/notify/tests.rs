@@ -480,16 +480,17 @@ fn notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_
 
 // spec: NOTIF-051, NOTIF-052, NOTIF-053, NOTIF-054
 #[test]
-fn notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work() {
+fn notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work() {
     use crate::keys::{Action as K, Binding, Keymap};
     let keys = Keymap::default();
-    for a in [K::NotifyOpenNewest, K::NotifyNext, K::NotifyDismissAll] {
+    assert!(crate::keys::defs().any(|d| d.action == K::NotifyOpenNewest && d.id == "global.notify_open_newest"), "still a command");
+    for a in [K::NotifyNext, K::NotifyDismissAll] {
         let b = keys.bindings(a);
         assert_eq!(b.len(), 1, "{a:?} has a default key");
         assert_eq!(keys.clashes_of(a, &b[0]), Vec::<K>::new(), "{a:?}");
         assert!(crate::keys::defs().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
     }
-    assert_eq!(keys.bindings(K::NotifyOpenNewest), vec![Binding::parse("Ctrl+Shift+N").unwrap()]);
+    assert_eq!(keys.bindings(K::NotifyOpenNewest), Vec::<Binding>::new(), "no default key: Ctrl+Shift+N is the capture menu (#1617)");
     let (mut app, mut hl, _d, _) = window("keys", &[]);
     app.notify_post(inc("Plan", "one", "1"));
     app.notify_post(inc("Plan", "two", "2"));

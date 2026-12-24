@@ -386,6 +386,18 @@ pub enum ForgeCommand {
         key: ItemKey,
         page: u32,
     },
+    /// A further page of the jobs of a run (FRG-237).
+    Jobs {
+        key: ItemKey,
+        page: u32,
+    },
+    /// A further page of the checks of a commit (FRG-237).
+    MoreChecks {
+        account: String,
+        repo: String,
+        sha: String,
+        page: u32,
+    },
     /// The jobs of the runs of a repository (the CI state of the forge tree).
     Runs {
         account: String,
@@ -489,6 +501,24 @@ pub enum ForgeUpdate {
         sha: String,
         state: Ci,
         checks: Vec<Check>,
+        /// The next page of the checks, when the forge has more.
+        next_page: Option<u32>,
+    },
+    /// The answer to [`ForgeCommand::Jobs`].
+    Jobs {
+        key: ItemKey,
+        page: u32,
+        checks: Vec<Check>,
+        next_page: Option<u32>,
+    },
+    /// The answer to [`ForgeCommand::MoreChecks`].
+    MoreChecks {
+        account: String,
+        repo: String,
+        sha: String,
+        page: u32,
+        checks: Vec<Check>,
+        next_page: Option<u32>,
     },
     /// The end of the log of job `job` of the run `key` (FRG-234).
     JobLog {
@@ -658,6 +688,14 @@ pub enum Failed {
     List(ListKey),
     Item(ItemKey),
     Comments(ItemKey),
+    /// A further page of the jobs of a run.
+    Jobs(ItemKey),
+    /// A further page of the checks of a commit.
+    MoreChecks {
+        account: String,
+        repo: String,
+        sha: String,
+    },
     Runs {
         account: String,
         repo: String,

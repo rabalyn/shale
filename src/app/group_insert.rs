@@ -7,6 +7,7 @@ use super::{ShaleApp, View};
 use crate::i18n::tr;
 use crate::palette::{Flow, Step};
 use crate::people::groups::insert::{self, How};
+use crate::templates::InsertAt;
 use std::path::Path;
 
 impl ShaleApp {
@@ -41,6 +42,7 @@ impl ShaleApp {
             self.toast(tr("tpl-merge-closed"));
             return;
         };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let replace = match &self.ctx {
             Some(c) => tab.editor.selection_bytes(c, &doc),
             None => doc.len()..doc.len(),
@@ -55,6 +57,7 @@ impl ShaleApp {
             }
         };
         let cursor = body.len();
-        self.put_template(note, replace, body, cursor, None);
+        let at = InsertAt { root, note: note.to_path_buf(), replace, seen: std::sync::Arc::new(doc.to_string()) };
+        self.put_template(at, body, cursor, None);
     }
 }

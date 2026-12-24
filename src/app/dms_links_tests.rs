@@ -295,7 +295,7 @@ fn ext_447_the_switch_key_reaches_the_open_paperless_list_through_the_whole_wind
     w.hl.frames(&mut w.app, 4);
     let active = w.app.tabbar.active;
     let row = crate::dms::completion::Row { id: 11, title: "Rechnung".into(), detail: String::new() };
-    w.app.tabbar.tabs[active].editor.assist.dms.set_server(BASE, "d", std::sync::Arc::new(move |_| Ok(vec![row.clone()])));
+    w.app.tabbar.tabs[active].editor.assist.dms.set_server(BASE, "d", std::sync::Arc::new(move |_, _| Ok(crate::dms::client::Page { items: vec![row.clone()], more: false })));
     w.hl.frame(&mut w.app, vec![egui::Event::Text("[[d rech".into())]);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while w.app.tabbar.tabs[active].editor.assist.dms.rows.is_empty() {
