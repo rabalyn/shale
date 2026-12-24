@@ -328,12 +328,20 @@ pub struct ForgeRunsAnswer {
     pub fetched_at: String,
 }
 
+/// Whether a page number stands for the first page, which is not written (an older add-on knows none).
+fn is_first_page(page: &u32) -> bool {
+    *page <= 1
+}
+
 /// The params of `forge/run`: one run of a repository by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeRunParams {
     pub account: String,
     pub repo: String,
     pub id: String,
+    /// Which page of the jobs or statuses (FRG-237): 0 and 1 are the first one.
+    #[serde(default, skip_serializing_if = "is_first_page")]
+    pub page: u32,
 }
 
 /// The answer of `forge/run`: the run with its jobs (the latest attempt of each).
@@ -344,6 +352,9 @@ pub struct ForgeRunAnswer {
     pub stale: bool,
     #[serde(default)]
     pub fetched_at: String,
+    /// The next page of the jobs or statuses, when the forge has more (FRG-237).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_page: Option<u32>,
 }
 
 /// The params of `forge/statuses`.
@@ -352,6 +363,9 @@ pub struct ForgeStatusesParams {
     pub account: String,
     pub repo: String,
     pub sha: String,
+    /// Which page of the jobs or statuses (FRG-237): 0 and 1 are the first one.
+    #[serde(default, skip_serializing_if = "is_first_page")]
+    pub page: u32,
 }
 
 /// The answer of `forge/statuses`.
@@ -365,6 +379,9 @@ pub struct ForgeStatusesAnswer {
     pub stale: bool,
     #[serde(default)]
     pub fetched_at: String,
+    /// The next page of the jobs or statuses, when the forge has more (FRG-237).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_page: Option<u32>,
 }
 
 /// The params of `forge/search`: answered with a [`ForgeListAnswer`].

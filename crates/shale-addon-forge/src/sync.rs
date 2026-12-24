@@ -217,7 +217,7 @@ impl Run<'_> {
         if let Some(head) = commits.first().map(|c| c.id.clone()) {
             self.pace()?;
             let cx = Cx { net: self.net, client: self.engine.client(), account: self.config };
-            let params = ForgeStatusesParams { account: self.config.id.clone(), repo: repo.to_string(), sha: head };
+            let params = ForgeStatusesParams { account: self.config.id.clone(), repo: repo.to_string(), sha: head, page: 0 };
             // the CI of HEAD is a nicety: a token that cannot read it, or a forge that has none, leaves the commit without
             match self.backend.statuses(&cx, &params, None) {
                 Ok(Fetch::Fresh { value, .. }) => commits[0].ci = value.state,
