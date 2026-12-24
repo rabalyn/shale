@@ -7,7 +7,7 @@ One copy per kind and size that a point of points.toml stands on (`needed`), eac
 and volumes below the root (`$SHALE_MEMORY_PREFILLED`): `<root>/<name>/{record.json, live/, pristine/}`. Once seeded the containers are stopped (never removed) and
 the folder and the volumes are copied to `pristine/` as reflinks (btrfs: no time, no space). A stage (`stacks.Stacks` with a `Kept`) restores that state,
 starts the copy, counts what is there, measures, stops and restores it: what Shale wrote to a server never reaches the next run. Nothing but `remove NAME` takes a
-kept copy away. `make` fills at most `--jobs` copies of different kinds at once at low priority, and stands still while a test run holds the machine's test lock."""
+kept copy away. `make` fills at most `--jobs` copies of different kinds at once at low priority, and stands still while less than 6 GB of memory is available."""
 import argparse
 import datetime
 import fcntl
@@ -24,6 +24,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import guards  # noqa: E402
 import needs  # noqa: E402
 import runenv  # noqa: E402
 import stacks  # noqa: E402
@@ -33,7 +34,9 @@ MARKER = ".shale-memory-kept"
 ENV_VAR = "SHALE_MEMORY_PREFILLED"
 PORT_SHIFT = 5  # beside the port of a copy that a stage makes itself (+10 per size)
 MAX_DAYS_APART = 4  # the reference date of a copy and of the stage: the calendar window has a margin of 10 days, the post index of 65
-MEM_FREE_MB = 6000
+MEM_FREE_MB = 6000  # below it no filling starts and those that run stand still
+MEM_RESUME_MB = 6500
+TRIES = 3
 SERVER_MEM = "4G"
 FILL_LIMIT_S = 12 * 3600
 FIRST = [("matrix", "very-large"), ("matrix", "large"), ("mastodon", "very-large"), ("mastodon", "large"), ("zammad", "very-large"), ("zammad", "large")]
@@ -375,9 +378,15 @@ def needed_or(a):
     return out
 
 
-def test_run_holds_the_lock():
-    p = subprocess.run([os.path.join(ROOT, "scripts", "test-lock.sh"), "probe"], capture_output=True, text=True, timeout=30)
-    return p.stdout.strip() == "yes"
+def paused_now(paused, available_mb):
+    """Whether the fillings stand still with this much memory available: below `MEM_FREE_MB`, and then until `MEM_RESUME_MB` is there."""
+    return available_mb < (MEM_RESUME_MB if paused else MEM_FREE_MB)
+
+
+def today(now=None):
+    """The reference date of a filling: the UTC day, and the day before in its first 11 minutes (the mastodon seeding refuses a day that is not 10 minutes past)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return (now - datetime.timedelta(minutes=11)).date().isoformat()
 
 
 class Job:
@@ -442,10 +451,10 @@ def make(a, pool, kept):
     paused = False
     try:
         while (todo or jobs) and not ending and not os.path.exists(stop_file):
-            held = test_run_holds_the_lock()
+            held = paused_now(paused, guards.mem_available_mb())
             if held != paused:
                 paused = held
-                say("a test run holds the test lock: standing still" if held else "the test lock is free: going on")
+                say(f"{guards.mem_available_mb()} MB available: standing still" if held else "memory is there again: going on")
             for j in list(jobs):
                 if j.proc.poll() is None:
                     j.pause(held)
@@ -458,12 +467,12 @@ def make(a, pool, kept):
                 kept.stop(pool, j.copy)
                 tries[j.name] = tries.get(j.name, 0) + 1
                 say(f"{j.name} failed (exit {j.proc.returncode}, try {tries[j.name]}); see {kept.folder(j.name, 'fill.log')}")
-                if tries[j.name] < 2:
+                if tries[j.name] < TRIES:
                     todo.append(j.name)
             if not held and len(jobs) < a.jobs:
                 busy = {j.kind for j in jobs}
                 nxt = next((n for n in todo if want[n][0] not in busy), None)
-                if nxt and __import__("guards").mem_available_mb() >= MEM_FREE_MB:
+                if nxt:
                     todo.remove(nxt)
                     say(f"filling {nxt}")
                     jobs.append(Job(a, pool, kept, nxt, want[nxt]))
@@ -484,7 +493,7 @@ def main(argv=None):
     ap.add_argument("--only", action="append", help="the name of one copy (repeatable)")
     ap.add_argument("--size", help="every kind at this size instead of the sizes of the points (a try)")
     ap.add_argument("--jobs", type=int, default=2, choices=[1, 2])
-    ap.add_argument("--now", default=datetime.date.today().isoformat())
+    ap.add_argument("--now", default=today())
     ap.add_argument("--tool", action="append", default=[])
     ap.add_argument("--zammad-upstream")
     a = ap.parse_args(argv)

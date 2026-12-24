@@ -1190,3 +1190,20 @@ def the_matrix_seeding_is_given_the_tool_and_a_mastodon_copy_gets_a_data_folder_
         assert sp.script_env({"kind": "matrix", "env": {}})["SHALE_MATRIX_SEED_BIN"] == "/tools/matrix-seed"
         assert "SHALE_MATRIX_SEED_BIN" not in sp.script_env({"kind": "mail", "env": {}})
         assert stacks.data_dir("mastodon", "/o") == os.path.join("/o", "data")
+
+
+# spec: DEV-228
+@test
+def filling_stands_still_only_when_memory_is_short_and_dates_a_day_that_is_past():
+    """less than 6 GB available: nothing starts and what runs stands still, until 6.5 GB are there; in the first 11 minutes of a UTC day the day before is the reference date; the xwiki seeding gets no project"""
+    import datetime
+
+    import prefill
+
+    assert not prefill.paused_now(False, 6000) and prefill.paused_now(False, 5999) and prefill.paused_now(True, 6400) and not prefill.paused_now(True, 6500)
+    at = lambda h, m: prefill.today(datetime.datetime(2026, 12, 25, h, m, tzinfo=datetime.timezone.utc))
+    assert at(0, 5) == "2026-12-24" and at(0, 20) == "2026-12-25"
+    with Tmp() as tmp:
+        sp, _ = pool(tmp, FakeEngine(), "xwiki")
+        cmd = sp.seed_cmd({"kind": "xwiki", "size": "tiny", "dir": "/d", "project": "shale-xwiki-mem-tiny", "port": 1}, "2026-12-25", [])
+        assert "--project" not in cmd and "--port" not in cmd

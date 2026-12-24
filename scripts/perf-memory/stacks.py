@@ -201,7 +201,7 @@ class Stacks:
 
     def seed_cmd(self, copy, now, extra):
         cmd = [sys.executable, os.path.join(self.root, "scripts", "perf-memory", "seed", "seed.py"), SEED_KIND[copy["kind"]], "--size", copy["size"], "--dir", copy["dir"]]
-        if copy["project"]:
+        if copy["project"] and copy["kind"] != "xwiki":  # the xwiki seeding only writes a vault: it refuses a project and a port
             cmd += ["--project", copy["project"], "--port", str(copy["port"])]
         if copy["kind"] in ("mail", "calendar", "dokuwiki", "mastodon"):
             cmd += ["--now", now]
