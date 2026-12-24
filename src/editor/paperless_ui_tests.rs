@@ -175,7 +175,7 @@ fn ext_444_the_paperless_list_opens_at_a_place_and_the_selection_is_the_label_of
     assert_eq!(text, "see Gas", "nothing is written before the pick");
     let (_, action) = h.frame(&mut ed, &mut text, &v, Path::new(REL), vec![key(Key::Enter)]);
     assert_eq!(text, "see [Gas](https://paperless.example/documents/11/details)");
-    assert!(matches!(action, Some(EditorAction::PaperlessPick { id: 11, ref title, .. }) if title == "Gas"), "the app decides link or download");
+    assert!(matches!(action, Some(EditorAction::PaperlessPick { id: 11, ref title, ref link, .. }) if title == "Gas" && text.contains(link.as_str())), "the app decides link or download");
 }
 
 // spec: NBX-015, DMS-037
@@ -195,7 +195,29 @@ fn nbx_015_selected_words_with_a_bar_still_get_a_broken_bar_in_a_paperless_link(
     }
     let (_, action) = h.frame(&mut ed, &mut text, &v, Path::new(REL), vec![key(Key::Enter)]);
     assert_eq!(text, "see [G¦s](https://paperless.example/documents/11/details)");
-    assert!(matches!(action, Some(EditorAction::PaperlessPick { ref title, .. }) if title == "G¦s"), "the download looks for this link");
+    assert!(matches!(action, Some(EditorAction::PaperlessPick { ref title, ref link, .. }) if title == "G¦s" && text.ends_with(link.as_str())), "the download looks for this link");
+}
+
+// spec: EXT-522, DMS-069
+#[test]
+fn ext_522_paperless_searches_a_typed_bar_and_the_row_keeps_its_cells() {
+    let asked = Arc::new(std::sync::Mutex::new(String::new()));
+    let a = asked.clone();
+    let backend: Backend = Arc::new(move |q, _| {
+        *a.lock().unwrap() = q.to_string();
+        Ok(last(vec![row(11, "Plan A1|22", "")]))
+    });
+    let (mut ed, mut h, v, _d, _) = setup("dms069", Some(backend));
+    let mut text = "| a | b |\n|---|---|\n| x | ".to_string();
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    ed.set_selection(&h.ctx, egui::text::CCursorRange::one(egui::text::CCursor::new(text.chars().count())));
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d A1\\|22", |e| !e.assist.dms.rows.is_empty());
+    assert_eq!(asked.lock().unwrap().as_str(), "A1|22");
+    let (_, action) = h.frame(&mut ed, &mut text, &v, Path::new(REL), vec![key(Key::Enter)]);
+    let link = "[Plan A1\\|22](https://paperless.example/documents/11/details)";
+    assert_eq!(text, format!("| a | b |\n|---|---|\n| x | {link}"));
+    assert!(matches!(action, Some(EditorAction::PaperlessPick { link: ref l, ref title, .. }) if l == link && title == "Plan A1|22"));
 }
 
 // spec: EXT-447, DMS-039

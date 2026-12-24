@@ -1351,7 +1351,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     if text_embed::show(ui, vault, rel, &slide.link, look, &mut out) || transclude::show(ui, vault, rel, &slide.link, caches, look, &mut out) {
                         return;
                     }
-                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
+                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask, slide.link.heading.as_deref()), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
                         crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing)));
@@ -1580,7 +1580,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                             thesis::caption(ui, e, t, base);
                         }
                     };
-                    match block_embed(ui, (vault, rel), (&l.target, l.embed_ask()), caches, (base, dark_canvas), &mut out, before) {
+                    match block_embed(ui, (vault, rel), (&l.target, l.embed_ask(), l.heading.as_deref()), caches, (base, dark_canvas), &mut out, before) {
                         Block::File => {
                             if let Some((t, e)) = figure.filter(|_| !caption_above) {
                                 thesis::caption(ui, e, t, base);
@@ -1946,7 +1946,15 @@ enum Block {
 /// The embed of `target` as a block of its own, the way the reading view shows an embed alone on
 /// its line (EDIT-114) and a slide of a carousel (EDIT-143); `before` draws what goes above a
 /// file (the caption of a figure).
-fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str, crate::markdown::EmbedAsk), caches: &mut Caches, look: (f32, bool), out: &mut Option<ReaderAction>, before: impl FnOnce(&mut Ui)) -> Block {
+fn block_embed(
+    ui: &mut Ui,
+    (vault, rel): (&Vault, &Path),
+    (target, ask, heading): (&str, crate::markdown::EmbedAsk, Option<&str>),
+    caches: &mut Caches,
+    look: (f32, bool),
+    out: &mut Option<ReaderAction>,
+    before: impl FnOnce(&mut Ui),
+) -> Block {
     let width = ask.width;
     let shown = vault.look_media(ui.ctx(), target, Some(rel));
     let outside = matches!(shown, crate::vault::Shown::Outside(_));
@@ -1960,7 +1968,11 @@ fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str,
             }
             ui.add_space(6.0);
         } else {
-            embed(ui, vault, (&file, &abs, outside.then_some(target)), ask, caches, look, out);
+            // a file that a usable format of an add-on claims is a diagram: its page painted from its display list, also `a.x.svg`; the longest suffix decides (EXT-388)
+            match diagram_face(ui, vault, (&file, &abs), (heading, ask), outside) {
+                Some(face) => diagram_block(ui, face, (&file, heading), out),
+                None => embed(ui, vault, (&file, &abs, outside.then_some(target)), ask, caches, look, out),
+            }
         }
         return Block::File;
     }
@@ -2017,6 +2029,70 @@ fn web_image_block(ui: &mut Ui, w: &crate::web_images::Found, out: &mut Option<R
             crate::media::look::Pic::Broken => embed_notice(ui, "This picture can't be shown (unsupported or damaged file)."),
         },
     }
+}
+
+/// What the diagram that the embed of `file` is shows, when a usable format claims the file (EXT-388): none for any other file, for an outside file (it is not in the vault), and not for a
+/// picture, a sound or a text file whose add-on cannot open it now: those stay what they are.
+fn diagram_face(ui: &Ui, vault: &Vault, (file, abs): (&Path, &Path), (heading, ask): (Option<&str>, crate::markdown::EmbedAsk), outside: bool) -> Option<crate::diagram_embed::Face> {
+    use crate::diagram_embed::{face, Face, Place};
+    let kind = vault.file(file).map(|f| f.kind).unwrap_or(FileKind::Other);
+    if outside || !matches!(kind, FileKind::Other | FileKind::Text) {
+        return None;
+    }
+    let max_w = (ui.available_width() - 20.0).max(40.0);
+    // (the top of the embed on the screen: the page of an embed that is scrolled out of sight is not asked for)
+    let visible = ui.is_rect_visible(Rect::from_min_size(ui.next_widget_position(), Vec2::new(max_w, 240.0)));
+    let place = Place { rel: file, abs, stamp: vault.file(file).and_then(|f| f.modified), heading, width: ask.width, height: ask.height, max_w, visible };
+    face(ui.ctx(), &place).filter(|f| !matches!(f, Face::Unavailable(_)) || (kind == FileKind::Other && crate::media::media_kind(file).is_none()))
+}
+
+/// The frame of a diagram embed, like the one of a drawing: the name and "Open" above, the page below, a click on which opens the tab at the page the link names (EXT-388); or the strip
+/// while it is on its way; or the sentence. An add-on that cannot open the file now leaves the file an unknown file, with the reason after it (EXT-365).
+fn diagram_block(ui: &mut Ui, face: crate::diagram_embed::Face, (file, heading): (&Path, Option<&str>), out: &mut Option<ReaderAction>) {
+    use crate::diagram_embed::Face;
+    let name = vault_name(file);
+    let open = || ReaderAction::OpenLink { target: crate::vault::rel_to_string(file), heading: heading.map(str::to_string), new_tab: false, at: None };
+    let frame = egui::Frame::new().fill(theme::palette().bg_secondary).stroke(Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(8)).inner_margin(8);
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(crate::i18n::tr("diagram-embed-open-button")).clicked() {
+                    *out = Some(open());
+                }
+            });
+        });
+        match face {
+            Face::Page(held, size) => {
+                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                crate::diagram_embed::paint(ui.painter(), ui.ctx(), rect, &held);
+                if crate::clickable::pointer(resp).on_hover_text(crate::i18n::tr("diagram-embed-open")).clicked() {
+                    *out = Some(open());
+                }
+            }
+            // (the spinner asks for frames: only a strip that is on the screen has one, and that is an embed whose job has started)
+            Face::Loading => {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, &name));
+                }
+            }
+            Face::Notice(words) => {
+                crate::media::widget::show_notice(ui, &words);
+            }
+            Face::Unavailable(words) => {
+                ui.label(egui::RichText::new("This kind of file can't be shown here yet.").color(theme::palette().muted));
+                crate::media::widget::show_notice(ui, &words);
+            }
+        }
+    });
+    ui.add_space(6.0);
+}
+
+/// The name of a file of the vault for the frame of its embed.
+fn vault_name(file: &Path) -> String {
+    file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The strip that stands in place of an outside file that cannot be shown (MEDIA-016).

@@ -226,6 +226,11 @@ pub mod feature {
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
     pub const ENGINES: &str = "engines";
 
+    /// The manifest's `[[file_formats]]` and the methods `diagram/open`, `diagram/page`, `diagram/index` and `diagram/close` (EXT-340, EXT-343, EXT-344, #1435, ADR-0083).
+    /// Used only when both sides list it; within a major it changes only by adding (`diagram/relink` comes later). Like
+    /// `engines` it has no minor of its own and is not one of [`V1_1`].
+    pub const DIAGRAMS: &str = "diagrams";
+
     /// `version` in an item's envelope (EXT-192, #1023).
     pub const ITEM_VERSIONS: &str = "item-versions";
     /// The actions `put` and `delete` of `invoke`, with `expected_version` and the typed answer `WriteResult` (EXT-192).

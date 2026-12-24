@@ -1,5 +1,5 @@
-use super::{Camera, View};
-use eframe::egui::{Pos2, Rect, Vec2};
+use super::{canvas_background, fit_rect, Camera, View};
+use eframe::egui::{Color32, Pos2, Rect, Vec2};
 
 fn canvas() -> Rect {
     Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(800.0, 600.0))
@@ -79,4 +79,30 @@ fn draw_022_pan_moves_by_screen_pixels() {
     let before = cam.offset;
     cam.pan(Vec2::new(10.0, -4.0));
     assert_eq!(cam.offset - before, Vec2::new(5.0, -2.0));
+}
+
+// spec: DRAW-023
+#[test]
+fn draw_023_the_fitted_view_centres_the_content_and_caps_the_zoom() {
+    let screen = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(400.0, 200.0));
+    // 200 x 100 content with a margin of 20 is 240 x 140: the height decides, 200 / 140
+    let content = Rect::from_min_size(Pos2::new(50.0, 30.0), Vec2::new(200.0, 100.0));
+    let v = fit_rect(content, screen, 20.0, 1.5);
+    assert!((v.zoom - 200.0 / 140.0).abs() < 1e-5, "{}", v.zoom);
+    assert!((v.to_screen(content.center()) - screen.center()).length() < 1e-3, "the content is in the middle");
+    let top_left = v.to_screen(content.min - Vec2::splat(20.0));
+    let bottom_right = v.to_screen(content.max + Vec2::splat(20.0));
+    assert!((top_left.y - screen.min.y).abs() < 1e-3 && (bottom_right.y - screen.max.y).abs() < 1e-3, "the margin fills the height");
+    // a small content is not blown up past the cap
+    let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(10.0, 10.0));
+    let v = fit_rect(small, screen, 20.0, 1.5);
+    assert_eq!(v.zoom, 1.5);
+    assert!((v.to_screen(small.center()) - screen.center()).length() < 1e-3);
+}
+
+// spec: DRAW-023
+#[test]
+fn draw_023_the_canvas_is_white_on_a_light_theme_and_near_black_on_a_dark_one() {
+    assert_eq!(canvas_background(false), Color32::WHITE);
+    assert_eq!(canvas_background(true), Color32::from_rgb(18, 18, 18));
 }

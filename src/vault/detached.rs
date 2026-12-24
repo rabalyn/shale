@@ -48,6 +48,10 @@ impl Vault {
             read_failures: _,
             read_told,
             failed_texts,
+            diagrams,
+            diagram_suffixes,
+            diagram_print,
+            diagram_epoch,
             #[cfg(test)]
                 parses: _,
         } = self;
@@ -90,6 +94,10 @@ impl Vault {
             read_failures: Vec::new(),
             read_told: read_told.clone(),
             failed_texts: failed_texts.clone(),
+            diagrams: diagrams.clone(),
+            diagram_suffixes: diagram_suffixes.clone(),
+            diagram_print: *diagram_print,
+            diagram_epoch: *diagram_epoch,
             #[cfg(test)]
             parses: Default::default(),
         }
@@ -102,6 +110,9 @@ impl Vault {
         debug_assert_eq!(self.uid, done.uid);
         done.libraries.clone_from(&self.libraries);
         done.source_folders.clone_from(&self.source_folders);
+        done.diagram_suffixes.clone_from(&self.diagram_suffixes);
+        // the window looks at its diagrams again (EXT-363)
+        done.diagram_epoch = self.diagram_epoch.max(done.diagram_epoch) + 1;
         done.touched.append(&mut self.touched);
         done.read_failures.append(&mut self.read_failures);
         done.read_told.extend(self.read_told.iter().cloned());

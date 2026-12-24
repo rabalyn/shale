@@ -746,3 +746,23 @@ fn data_031_a_canvas_has_no_text_box_and_no_unsaved_edit() {
     h.type_text(&mut d, "typed");
     assert!(d.editing_text.is_none() && !d.dirty && d.file_text().is_err(), "a canvas is shown, never edited or written");
 }
+
+#[test]
+fn draw_024_ctrl_g_groups_a_click_then_takes_both_and_ctrl_shift_g_takes_the_group_away() {
+    let (mut h, mut d) = setup();
+    let ids: Vec<String> = d.scene.live().filter(|e| container_of(e).is_none()).map(|e| e.id.clone()).collect();
+    d.selection = ids.clone();
+    let at = H::screen(&d, el(&d, "s1").bounds().left_center());
+    // the keys are the canvas's while the pointer is over it
+    h.frame(&mut d, vec![Event::PointerMoved(at)]);
+    h.key(&mut d, egui::Key::G, Modifiers::COMMAND);
+    d.selection.clear();
+    h.settle(&mut d);
+    h.click_at(&mut d, at);
+    assert_eq!(d.selection.len(), ids.len());
+    h.key(&mut d, egui::Key::G, Modifiers::COMMAND | Modifiers::SHIFT);
+    d.selection.clear();
+    h.settle(&mut d);
+    h.click_at(&mut d, at);
+    assert_eq!(d.selection, ["s1"]);
+}

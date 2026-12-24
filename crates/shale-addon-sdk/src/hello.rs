@@ -36,7 +36,7 @@ pub(crate) fn answer_host_hello(ours: Hello, params: Value) -> Result<(Negotiate
 pub fn known_features() -> Vec<&'static str> {
     let mut all: Vec<&'static str> = feature::V1_1.to_vec();
     all.extend(feature::V1_2);
-    all.extend([feature::SINKS, feature::SINK_HELD_BACK, feature::SINK_REVIEW, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]);
+    all.extend([feature::SINKS, feature::SINK_HELD_BACK, feature::SINK_REVIEW, feature::IMPORTERS, feature::ENGINES, feature::DIAGRAMS, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]);
     all
 }
 

@@ -184,6 +184,9 @@ impl ShaleApp {
             _ if unkept.is_empty() => Hold::Idle,
             prev => self.close_hold_begin(ctx, prev, unkept),
         };
+        if matches!(self.close_hold.state, Hold::Idle) {
+            self.close_hold.held_now = self.diagrams_hold_the_close(ctx);
+        }
     }
 
     /// Whether a job is moving files of the vault. A run that has ended is followed here first, so a window that draws no frame sees its end too.
@@ -312,7 +315,7 @@ impl ShaleApp {
                 Hold::Idle
             }
             Some(_) => {
-                self.update.cancel_restart();
+                self.quit_called_off();
                 Hold::Idle
             }
             None => Hold::Moving,
@@ -340,7 +343,7 @@ impl ShaleApp {
             Act::Back => asking.confirm = false,
             Act::Cancel => {
                 // the close that "Restart now" began is over: a later close starts no new Shale
-                self.update.cancel_restart();
+                self.quit_called_off();
                 return Hold::Idle;
             }
             Act::Close => {

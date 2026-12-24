@@ -111,6 +111,11 @@ pub trait Launchers {
         self.launcher(id, helper, caps)
     }
 
+    /// The launcher of a helper that reads the files of a format (the diagram add-ons): [`Launchers::sink_launcher`], and a helper process has a limit on the memory it maps.
+    fn format_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        self.sink_launcher(id, helper, caps, read, write)
+    }
+
     /// A launcher for one run of an importer's helper (EXT-146): like [`Launchers::launcher`], and the helper may also read the
     /// folder `input`, read-only, and write in the run's own folder `output` (EXT-480). The default is for launchers that confine
     /// nothing themselves (an in-process source, a test).

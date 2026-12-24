@@ -222,6 +222,8 @@ const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", 
 /// `(file, function, reason)`: functions that write without showing the lock. The reason says why
 /// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
 const UNLOCKED: &[(&str, &str, &str)] = &[
+    ("src/app/diagram_tab/recover.rs", "mark_done", "the target is in the recovery folder, which is in no vault"),
+    ("src/app/diagram_tab/written.rs", "record", "the target is in the data folder of the app, which is in no vault"),
     ("src/vault/move_journal.rs", "write_record", "writes the journal of a move into the data folder of the computer, never into a vault (VAULT-075)"),
     ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
     ("src/extension/launch.rs", "retire_old_places", "moves and removes the core's own files in the data folder of the computer, never a vault"),
@@ -268,6 +270,12 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/extension/chat/migrate.rs", "move_account", "the target is in no vault: Shale's data folder"),
     ("src/extension/chat/migrate.rs", "run_with", "the target is in no vault: Shale's data folder"),
     ("src/extension/chat/migrate.rs", "write_list", "the target is in no vault: Shale's data folder"),
+    ("src/extension/diagram/files.rs", "drop", "the target is in no vault: a temporary folder of Shale's own (the run folder of a diagram helper)"),
+    ("src/extension/diagram/worker/index.rs", "put_copies", "the target is in no vault: the copies that a diagram helper reads, in the run folder"),
+    ("src/extension/diagram/files.rs", "put_session", "the target is in no vault: the copy that a diagram helper reads, in the run folder"),
+    ("src/extension/diagram/files.rs", "sweep", "the target is in no vault: run folders that ended processes left in the data folder"),
+    ("src/extension/diagram/index_cache.rs", "flush", "the cache file of the diagram texts, in the data folder of the computer"),
+    ("src/extension/diagram/files.rs", "drop_session", "the target is in no vault: a temporary folder of Shale's own (the run folder of a diagram helper)"),
     ("src/extension/engine/folder.rs", "clear", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
     ("src/extension/engine/folder.rs", "drop", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
     ("src/extension/engine/folder.rs", "put_file", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),

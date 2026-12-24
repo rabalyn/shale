@@ -20,6 +20,7 @@ pub(crate) fn of_view(view: &View) -> Text {
         View::Note(_) => Text::Not("the reading view selects the whole note itself; the editor has its own selection and menu"),
         View::Drawing(_) => Text::Not("a drawing: a drag moves its elements"),
         View::Graph(_) => Text::Not("a graph: a drawing whose drag moves it"),
+        View::Diagram(_) => Text::Not("a diagram: a drag moves the page"),
         View::SettingsFile => Text::Not("an editor, with its own selection"),
     }
 }

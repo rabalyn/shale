@@ -819,7 +819,7 @@ impl ShaleApp {
             View::SettingsFile => "Settings file".into(),
             View::ReleaseNotes => "Release notes".into(),
             View::Source(s) => self.source_title(s),
-            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -997,7 +997,7 @@ impl ShaleApp {
             }
             ui.add_space(6.0);
             let crumbs = match &view {
-                View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
+                View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => {
                     let s = rel_to_string(p);
                     let s = s.trim_end_matches(".md").to_string();
                     s.replace('/', "  /  ")
@@ -1167,6 +1167,7 @@ impl ShaleApp {
             }
             View::Base(rel) => self.base_view(ui, rel),
             View::Text(rel) => self.text_view(ui, rel),
+            View::Diagram(rel) => self.diagram_view(ui, rel),
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),
