@@ -198,10 +198,13 @@ impl ShaleApp {
             self.sync_buffer(tree.as_ref(), root, rel, &mut copies, &mut failures);
         }
         drop(tree);
+        // the changes of the person and group notes are marked with the day their commit records (PPL-051)
+        self.history.groups.seen.incoming(&report.days);
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
         self.rescan();
+        self.waiting_after_sync(report.waiting.len());
         let incoming = report.changed.len().saturating_sub(report.conflicts.len());
         let mut msg = vec![];
         if incoming > 0 {
@@ -211,6 +214,7 @@ impl ShaleApp {
         if !all_copies.is_empty() {
             msg.push(format!("both versions kept, see {}", all_copies.join(", ")));
         }
+        msg.extend(report.differing_notes());
         if !msg.is_empty() {
             self.toast(format!("Git sync: {}", msg.join("; ")));
         }

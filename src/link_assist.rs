@@ -300,6 +300,36 @@ impl LinkAssist {
             || self.front.picking()
     }
 
+    /// The keys of the open Paperless list.
+    fn take_dms_keys(&mut self, ui: &mut Ui, switch: &crate::keys::LinkKey) {
+        if !self.dms.open {
+            return;
+        }
+        let n = self.dms.rows.len();
+        // (taken first and acted on after: a step can ask the server for more, which must not happen inside the input's lock)
+        let (down, up, flip, pick, esc) = ui.input_mut(|i| {
+            let any = n > 0;
+            (any && down_key(i), any && up_key(i), any && switch.take(i), any && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)), i.consume_key(Modifiers::NONE, Key::Escape))
+        });
+        if down {
+            self.dms.step(true, ui.ctx());
+        }
+        if up {
+            self.dms.step(false, ui.ctx());
+        }
+        // this pick does the other one of link and download (DMS-039, EXT-447)
+        if flip {
+            self.dms.flip = !self.dms.flip;
+        }
+        if pick {
+            self.dms_pick = Some(self.dms.sel.min(n - 1));
+        }
+        if esc {
+            self.dms.open = false;
+            self.ac_dismissed = self.ac_start;
+        }
+    }
+
     /// Before the text box: take the keys the open popups need.
     pub fn take_keys(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault) -> Keys {
         let mut out = Keys::default();
@@ -324,30 +354,7 @@ impl LinkAssist {
         }
         self.dms_pick = None;
         let switch = crate::keys::link_switch(ui.ctx());
-        if self.dms.open {
-            let n = self.dms.rows.len();
-            ui.input_mut(|i| {
-                if n > 0 {
-                    if down_key(i) {
-                        self.dms.sel = (self.dms.sel + 1) % n;
-                    }
-                    if up_key(i) {
-                        self.dms.sel = (self.dms.sel + n - 1) % n;
-                    }
-                    // this pick does the other one of link and download (DMS-039, EXT-447)
-                    if switch.take(i) {
-                        self.dms.flip = !self.dms.flip;
-                    }
-                    if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                        self.dms_pick = Some(self.dms.sel.min(n - 1));
-                    }
-                }
-                if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    self.dms.open = false;
-                    self.ac_dismissed = self.ac_start;
-                }
-            });
-        }
+        self.take_dms_keys(ui, &switch);
         self.take_list_keys(ui);
         out.picking = self.picking();
 
@@ -725,7 +732,7 @@ impl LinkAssist {
     /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
     fn pressed_on_list(&self, ui: &Ui) -> bool {
         let pressed_on = |name: &str| ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with(name)))).is_some_and(|(p, r)| r.contains(p));
-        (self.ac_active && pressed_on("ac")) || (self.ext.open && pressed_on("ext"))
+        (self.ac_active && pressed_on("ac")) || (self.dms.open && pressed_on("dms")) || (self.ext.open && pressed_on("ext"))
     }
 
     /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.
@@ -736,7 +743,7 @@ impl LinkAssist {
         }
         let n = self.ext.rows().count();
         let (switch, size, location) = (crate::keys::link_switch(ui.ctx()), crate::keys::link_size(ui.ctx()), crate::keys::link_location(ui.ctx()));
-        ui.input_mut(|i| {
+        let (down, up) = ui.input_mut(|i| {
             // (a key that the list has no use for is left to whoever else has it)
             if self.ext.downloadable() && switch.take(i) {
                 self.ext.flip();
@@ -747,16 +754,19 @@ impl LinkAssist {
             if self.ext.downloading() && location.take(i) {
                 self.ext.other_location();
             }
-            if n > 0 {
-                if down_key(i) {
-                    self.ext.sel = (self.ext.sel + 1) % n;
-                }
-                if up_key(i) {
-                    self.ext.sel = (self.ext.sel + n - 1) % n;
-                }
-                if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                    self.ext_pick = self.ext.rows().nth(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
-                }
+            let takes = self.ext.takes_keys();
+            (takes && down_key(i), takes && up_key(i))
+        });
+        // (outside the lock of the input: a step near the end asks the source for more, which wakes the window)
+        if down {
+            self.ext.step(true);
+        }
+        if up {
+            self.ext.step(false);
+        }
+        ui.input_mut(|i| {
+            if n > 0 && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)) {
+                self.ext_pick = self.ext.rows().nth(self.ext.sel.min(n - 1)).map(|r| r.link.clone());
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
                 self.ext.open = false;
@@ -1009,7 +1019,7 @@ impl LinkAssist {
             .files
             .iter()
             .filter(|f| {
-                vault.file(&f.rel).is_some_and(|e| e.kind == crate::vault::FileKind::Note) && {
+                vault.file(&f.rel).is_some_and(|e| e.kind == crate::vault::FileKind::Note) && !crate::people::groups::is_second_copy(vault, &f.rel) && {
                     let rel = crate::vault::rel_to_string(&f.rel).to_lowercase();
                     prefixes.iter().any(|p| rel.starts_with(p))
                 }
@@ -1602,5 +1612,22 @@ mod tests {
         assist.books = vec!["Nowhere".into()];
         assist.fill_suggestions(&vault, "p ann", "");
         assert!(assist.ac_items.iter().all(|(_, exists)| !exists), "no contact in another address book: {:?}", assist.ac_items);
+    }
+
+    // spec: SYNC-133
+    #[test]
+    fn sync_133_the_people_list_offers_no_conflict_copy_of_a_contact() {
+        let dir = test_dir::TestDir::new("test-copy-assist");
+        std::fs::create_dir_all(dir.join("Kontakte")).unwrap();
+        for name in ["Anna.md", "Anna (conflict 2026-11-14 1200).md", "Annika (conflict 2026-11-14 1200).md"] {
+            std::fs::write(dir.join("Kontakte").join(name), "").unwrap();
+        }
+        let vault = Vault::open(&dir).unwrap();
+        let mut assist = LinkAssist::new(egui::Id::unique("copies"));
+        assist.books = vec!["Kontakte".into()];
+        assist.fill_suggestions(&vault, "p ann", "");
+        let found: Vec<&String> = assist.ac_items.iter().filter(|(_, exists)| *exists).map(|(t, _)| t).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|t| !t.contains("Anna (conflict")), "{found:?}");
     }
 }

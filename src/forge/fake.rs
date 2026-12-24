@@ -459,8 +459,10 @@ impl FakeSource {
             ForgeCommand::Runs { account, repo } => vec![ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: all_items(account, repo, ItemKind::Run) }],
             ForgeCommand::Checks { account, repo, sha } => {
                 let (state, checks) = checks_of(account, repo, sha);
-                vec![ForgeUpdate::Checks { account: account.clone(), repo: repo.clone(), sha: sha.clone(), state, checks }]
+                vec![ForgeUpdate::Checks { account: account.clone(), repo: repo.clone(), sha: sha.clone(), state, checks, next_page: None }]
             }
+            // (the demo forge has one page of everything)
+            ForgeCommand::Jobs { .. } | ForgeCommand::MoreChecks { .. } => vec![],
             ForgeCommand::View { .. } => vec![],
             ForgeCommand::Act { .. } | ForgeCommand::ActLookup { .. } if self.plan.lock().unwrap_or_else(|e| e.into_inner()).hold => vec![],
             ForgeCommand::Act { send, account, act } => vec![ForgeUpdate::Acted { send: *send, outcome: self.act_outcome(*send, account, act) }],

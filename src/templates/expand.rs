@@ -426,6 +426,21 @@ fn quote_prefix(line: &str) -> String {
     }
 }
 
+/// A value of several lines in the body: in a callout or a quote every line gets the `> ` of the line it is in (TPL-081, TPL-104).
+fn quoted(value: &str, line: &str, out: &mut String) {
+    if out.is_empty() && value.lines().next().is_some_and(|l| l.trim() == "---") {
+        out.push('\n');
+    }
+    let prefix = quote_prefix(line);
+    for (i, l) in value.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+            out.push_str(if l.is_empty() { prefix.trim_end() } else { prefix.as_str() });
+        }
+        out.push_str(l);
+    }
+}
+
 fn is_heading(line: &str) -> bool {
     let t = line.trim_start_matches(' ');
     let hashes = t.chars().take_while(|c| *c == '#').count();
@@ -575,6 +590,15 @@ impl Expander<'_> {
         }
     }
 
+    /// The text of the selection or the clipboard.
+    fn value_text(&self, ph: &Ph) -> &str {
+        if matches!(ph, Ph::Clipboard) {
+            &self.ctx.clipboard
+        } else {
+            &self.ctx.selection
+        }
+    }
+
     fn all(&self, toks: &[Token<'_>], place: Place, out: &mut String, cursor: &mut Option<usize>) {
         for tok in toks {
             match tok {
@@ -645,27 +669,13 @@ impl Expander<'_> {
                         p => p,
                     };
                     match ph {
-                        Ph::Event(f) if place == Place::Body && (f.multi_line() || self.event_text(f, false).contains('\n')) => self.quoted_event(f, line, out),
+                        Ph::Event(f) if place == Place::Body && (f.multi_line() || self.event_text(f, false).contains('\n')) => quoted(&self.event_text(f, false), line, out),
+                        // every line of the selection or the clipboard stays in the quote that the placeholder is in (TPL-104)
+                        Ph::Selection | Ph::Clipboard if place == Place::Body && !quote_prefix(line).is_empty() => quoted(self.value_text(ph).trim_end_matches('\n'), line, out),
                         _ => self.put(ph, raw, place, out, cursor),
                     }
                 }
             }
-        }
-    }
-
-    /// A value of the event with several lines in the body: in a callout or a quote every line gets the `> ` of the line it is in (TPL-081).
-    fn quoted_event(&self, field: &Field, line: &str, out: &mut String) {
-        let value = self.event_text(field, false);
-        if out.is_empty() && value.lines().next().is_some_and(|l| l.trim() == "---") {
-            out.push('\n');
-        }
-        let prefix = quote_prefix(line);
-        for (i, l) in value.split('\n').enumerate() {
-            if i > 0 {
-                out.push('\n');
-                out.push_str(if l.is_empty() { prefix.trim_end() } else { prefix.as_str() });
-            }
-            out.push_str(l);
         }
     }
 

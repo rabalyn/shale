@@ -250,7 +250,8 @@ pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
         }
         let mut files = Vec::new();
         notes_below(&root.join(folder), 0, &mut files);
-        for p in files {
+        // (a conflict copy of a note that is there is no second person, SYNC-133)
+        for p in files.into_iter().filter(|p| !is_conflict_copy(p)) {
             let Ok(mut file) = crate::fsutil::open_read(&p) else { continue };
             let mut buf = Vec::new();
             if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
@@ -294,6 +295,11 @@ pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String])
             identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
         })
         .collect()
+}
+
+/// Whether a file is a conflict copy (the names `crate::conflict` knows) of a note that is there.
+fn is_conflict_copy(p: &Path) -> bool {
+    p.file_name().and_then(|n| crate::conflict::original_of(&n.to_string_lossy())).is_some_and(|(_, original)| p.with_file_name(original).is_file())
 }
 
 /// Whether a file is a copy of a note by its name (the names `crate::conflict` knows, and `X (my edit …).md`, EXT-098).

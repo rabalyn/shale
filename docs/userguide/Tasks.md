@@ -20,7 +20,7 @@ does the same. Back to [[Start here]].
 These are real tasks, they are in the list of this guide:
 
 - [ ] Tick this task in the task list and watch it change here #userguide
-- [ ] Write a task with a due date of your own 📅 2026-12-24
+- [ ] Write a task with a due date of your own 📅 2099-12-31
 - [x] Read about tasks
 
 Next: [[Graph and backlinks]].

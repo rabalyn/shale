@@ -26,6 +26,7 @@ mod assist_front;
 pub mod capture;
 mod escape;
 pub mod event;
+pub mod example_texts;
 pub mod examples;
 mod expand;
 mod menu;
@@ -56,7 +57,7 @@ mod source_tests;
 #[cfg(test)]
 mod ui_tests;
 
-pub use ask::{Flow, Split, Target};
+pub use ask::{Flow, InsertAt, Split, Target};
 pub(crate) use assist::aid;
 pub use assist::is_template_note;
 pub use escape::plain_name;

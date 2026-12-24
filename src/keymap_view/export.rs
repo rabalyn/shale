@@ -238,6 +238,20 @@ mod tests {
         assert!(page.starts_with("<!doctype html>") && page.trim_end().ends_with("</html>"));
     }
 
+    // spec: KEY-088
+    #[test]
+    fn key_088_the_page_cuts_no_name_on_a_key_without_a_sign() {
+        let page = page();
+        // one chip has two lines and two have one each, every one ending in `…`; no line is squeezed out of the key
+        assert!(page.contains(".cmd { flex: none;") && page.contains("-webkit-line-clamp: 2;") && page.contains(".key .cmd.one, .key .oslbl.one { -webkit-line-clamp: 1;"));
+        assert!(page.contains(".oslbl { flex: none;"));
+        // one action is one chip, and a name of one line is set smaller before it is cut
+        assert!(page.contains("const chips = distinct(list)") && page.contains("fitChips();"));
+        // no word is broken in the middle: two lines break at words only, and a word too wide makes the name one line
+        assert!(page.contains("word-break: normal; overflow-wrap: normal;") && !page.contains("word-break: break-word"));
+        assert!(page.contains(r#"querySelectorAll(".cmd:not(.one), .oslbl")"#));
+    }
+
     // spec: KEY-067, KEY-070
     #[test]
     fn key_067_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {

@@ -10,6 +10,10 @@ use std::path::Path;
 
 /// The folder of the vault's own templates, with `/` (beside `templates/tex/`).
 pub const NOTES_DIR: &str = crate::vault::TEMPLATE_FOLDERS[0];
+/// The folders below `templates/notes/` that say the kind of their templates (TPL-002).
+pub const NEW_NOTES_DIR: &str = "New notes";
+pub const DROP_IN_DIR: &str = "Drop-in";
+pub const CAPTURE_DIR: &str = "Capture";
 /// The most a template file may be: the limit of an add-on's template (EXT-127, TPL-063).
 pub const MAX_BYTES: usize = 256 * 1024;
 /// The most templates one vault is read for, and the deepest folder: a vault from a stranger.
@@ -32,6 +36,12 @@ impl Kind {
             "capture" => Some(Kind::Capture),
             _ => None,
         }
+    }
+
+    /// The kind of a template that says none (TPL-002): the nearest folder of its id named `Drop-in` or `Capture` (in any case) says it,
+    /// else it makes a new note.
+    fn of_folder(id: &str) -> Kind {
+        id.split('/').rev().skip(1).find_map(|f| [(DROP_IN_DIR, Kind::Insert), (CAPTURE_DIR, Kind::Capture)].into_iter().find(|(name, _)| f.eq_ignore_ascii_case(name))).map_or(Kind::NewNote, |(_, kind)| kind)
     }
 }
 
@@ -64,6 +74,11 @@ pub struct Template {
 }
 
 impl Template {
+    /// Is it a drop-in (TPL-103): inserted into the open note, not captured?
+    pub fn is_drop_in(&self) -> bool {
+        self.kinds.contains(&Kind::Insert) && !self.kinds.contains(&Kind::Capture)
+    }
+
     /// Read the template `id` from its file's text. An error is the reason it cannot be used.
     pub fn parse(id: &str, text: &str) -> Result<Template, String> {
         if text.len() > MAX_BYTES {
@@ -115,7 +130,7 @@ impl Template {
         let mut t = Template {
             id: id.to_string(),
             name: meta.name.filter(|n| !n.trim().is_empty()).unwrap_or(stem),
-            kinds: if meta.kinds.is_empty() { vec![Kind::NewNote] } else { meta.kinds },
+            kinds: if meta.kinds.is_empty() { vec![Kind::of_folder(id)] } else { meta.kinds },
             key: meta.key,
             folder: meta.folder,
             own_filename: meta.filename.is_some(),

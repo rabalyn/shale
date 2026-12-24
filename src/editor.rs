@@ -87,6 +87,8 @@ use window::Placed;
 
 /// A template's text for the note and, with a merged front matter, its new front matter (TPL-012, TPL-080).
 struct TemplateEdit {
+    /// the note it was made for: it goes into no other (TPL-100)
+    rel: std::path::PathBuf,
     /// the bytes of the note the text replaces (the selection it was started on)
     replace: Range<usize>,
     text: String,
@@ -860,6 +862,13 @@ fn file_name_of(abs: &std::path::Path) -> String {
     abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The actions of a properties card that the window carries out: the edits of the fields, the contact match and the answers to
+/// values that wait (NAV-085).
+fn edits_the_note(a: &crate::reader::ReaderAction) -> bool {
+    use crate::reader::ReaderAction as R;
+    matches!(a, R::SetProperty { .. } | R::RemoveProperty(_) | R::AddProperty { .. } | R::DeclareType { .. } | R::MatchContact(_) | R::Waiting(..))
+}
+
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
@@ -1566,14 +1575,14 @@ impl NoteEditor {
 
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
     /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
-    pub fn insert_template(&mut self, replace: Range<usize>, text: String, cursor: usize) {
-        self.template_request = Some(TemplateEdit { replace, text, cursor, front: None });
+    pub fn insert_template(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None });
     }
 
     /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
     /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
-    pub fn insert_template_merged(&mut self, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
-        self.template_request = Some(TemplateEdit { replace, text, cursor, front: Some(front) });
+    pub fn insert_template_merged(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front) });
     }
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
@@ -1606,7 +1615,7 @@ impl NoteEditor {
     /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
     fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let TemplateEdit { replace, text: ins, cursor, front } = req;
+        let TemplateEdit { replace, text: ins, cursor, front, rel: _ } = req;
         // the front matter that is replaced is at the top: the text goes behind it
         let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
         let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
@@ -2604,7 +2613,7 @@ impl NoteEditor {
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
         let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
-        let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
+        let card_full = if fold.shows_card(crate::properties_ui::waiting::waits(ui.ctx(), rel)) { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
         let card_limit = crate::properties_ui::clip_height(ui, self.card_lines);
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
@@ -2907,13 +2916,7 @@ impl NoteEditor {
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab, at }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
-            Some(
-                a @ (crate::reader::ReaderAction::SetProperty { .. }
-                | crate::reader::ReaderAction::RemoveProperty(_)
-                | crate::reader::ReaderAction::AddProperty { .. }
-                | crate::reader::ReaderAction::DeclareType { .. }
-                | crate::reader::ReaderAction::MatchContact(_)),
-            ) => action = Some(EditorAction::Property(a)),
+            Some(a) if edits_the_note(&a) => action = Some(EditorAction::Property(a)),
             _ => {}
         }
         // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)

@@ -54,7 +54,7 @@ fn refs(v: &[String]) -> Vec<&str> {
 }
 
 /// The lines of `ours` and `theirs` merged over `base`; None when both changed the same place differently.
-fn merge3(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Vec<String>> {
+pub(crate) fn merge3(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Vec<String>> {
     let (ro, rt) = (regions(base, ours)?, regions(base, theirs)?);
     let mut out: Vec<String> = vec![];
     let mut pos = 0;

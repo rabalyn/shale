@@ -422,7 +422,7 @@ fn case_statuses(f: &Forge) {
     let commits = r.engine.list(&r.dyn_net, list_params(LAB, ForgeItemKind::Commit, ForgeStateFilter::All, 1)).unwrap_or_else(|e| panic!("{}: commits: {e}", f.name));
     let statuses = |index: usize| {
         let sha = commits.items[index].id.clone();
-        r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha }).unwrap_or_else(|e| panic!("{}: statuses of commit {index}: {e}", f.name))
+        r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha, page: 0 }).unwrap_or_else(|e| panic!("{}: statuses of commit {index}: {e}", f.name))
     };
     let newest = statuses(0);
     let contexts = |a: &shale_source_protocol::ForgeStatusesAnswer| a.statuses.iter().map(|s| s.context.clone()).collect::<BTreeSet<_>>();
@@ -456,7 +456,7 @@ fn case_pull_heads(f: &Forge) {
         let want = branch_sha(&r, f, LAB, &head);
         assert_eq!(pull.head_sha.as_deref(), Some(want.as_str()), "{}: the head commit of {head}", f.name);
         let number: u32 = head.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}: {head} is not feature-N", f.name));
-        let answer = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: want }).unwrap_or_else(|e| panic!("{}: statuses of {head}: {e}", f.name));
+        let answer = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: want, page: 0 }).unwrap_or_else(|e| panic!("{}: statuses of {head}: {e}", f.name));
         let ci = if number % 2 == 1 { ForgeCiState::Success } else { ForgeCiState::Failure };
         assert_eq!(answer.statuses.iter().map(|s| (s.context.as_str(), s.ci)).collect::<Vec<_>>(), [("lab/pr", ci)], "{}: the status of {head}", f.name);
         assert_eq!(answer.state, ci, "{}: the combined state of {head}", f.name);
@@ -469,7 +469,7 @@ fn case_pull_heads(f: &Forge) {
 /// dedicated branch has a pipeline with a manual job, which can be listed without a runner. A run is no `forge/item`.
 fn case_run(f: &Forge) {
     let r = rig(f, false, false, &[], Duration::ZERO);
-    let asked = |id: &str| r.engine.run(&r.dyn_net, ForgeRunParams { account: ACCOUNT.into(), repo: LAB.into(), id: id.into() });
+    let asked = |id: &str| r.engine.run(&r.dyn_net, ForgeRunParams { account: ACCOUNT.into(), repo: LAB.into(), id: id.into(), page: 0 });
     let as_item = r.engine.item(&r.dyn_net, item_params(LAB, ForgeItemKind::Run, "1"));
     assert!(matches!(as_item, Err(ForgeError::NotBuilt(_))), "{}: a run is opened with forge/run, not forge/item: {as_item:?}", f.name);
     if r.gitlab() {

@@ -17,6 +17,9 @@ pub mod movein;
 pub mod moveout;
 pub mod names;
 mod own_merge;
+mod people_front;
+mod people_merge;
+mod people_step;
 pub mod schedule;
 pub mod wizard;
 
@@ -72,6 +75,10 @@ mod no_loss_fault_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod non_utf8_names_tests;
 #[cfg(test)]
+mod people_merge_tests;
+#[cfg(test)]
+mod people_sync_tests;
+#[cfg(test)]
 mod purge_blocks_tests;
 #[cfg(all(test, unix))]
 mod purge_earlier_tests;
@@ -87,6 +94,8 @@ mod purge_race_tests;
 mod purge_search_tests;
 #[cfg(test)]
 mod purge_sync_tests;
+#[cfg(test)]
+mod random_people_tests;
 #[cfg(test)]
 mod random_sync_tests;
 #[cfg(all(test, target_os = "linux"))]

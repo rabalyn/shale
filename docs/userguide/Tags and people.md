@@ -57,6 +57,30 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.
 
+# One person on two computers
+
+When the sync includes an address book (the books are left out of git unless you take them in, [[Git sync]]) and a person or a group was changed on two computers, Shale merges the note instead of keeping two:
+
+- Every property is merged on its own: what one computer changed, added or removed is taken. Lists (`emails`, `phones`, `members`, `links`) get what either added and lose what either removed. The text below the properties is merged line by line.
+- **The same property set to two different values**: the value that reached the server first stays in the note, and the sync names the note and the property. Your value of a simple one-line property waits for your answer (see below). For every other kind of value your whole version is kept as a conflict copy next to the note: compare the two and keep what you want. A conflict copy is not a second person: it is not offered in the lists of people and groups and nothing is matched to it.
+- **What a source (such as [[Zammad]]) wrote** is taken from the later run. An identity that was forgotten or anonymized on one computer is never brought back by such an update. When one computer forgot or anonymized a person's identity and the other changed one of your own properties that the first removed or changed, Shale cannot tell which came last: you get the conflict copy.
+- **When Shale is not sure** (a note it cannot read for certain, a group on one computer and a person on the other, two changes of the same lines of text, two new notes of one name), you get the conflict copy as for any note.
+- Older versions in the history of a synced address book still contain the data of a person who was removed, forgotten or anonymized.
+
+# Values that wait for your answer
+
+Some changes are not made on their own: a one-line property of a person that two computers set differently, new data of a source that differs from yours or that you do not have yet, and the lines of a [[Tags and people#Contact groups|group]] marked as added or removed. Nothing of it changes a note until you say so.
+
+![[to-approve.webp]]
+
+- They are listed under **To approve** in [[Unlinked notes]], with the person, the field, the value in the note, the waiting value, where it comes from and its day. The message after a sync leads there. The person's own note shows them at the top of its properties card, marked **not accepted yet**, with the same buttons; the editor shows the card for such a note even where it shows the properties as one line (not in the Raw view).
+- The answers: **Take new value** writes the waiting value into the note; **Keep mine** (or **Leave empty**) leaves the note as it is; for a phone or mail list, **Add as second number** or **address**; for a group, **Update the list** or **Keep as it is**, and **Remove here too** or **Keep this person**. **Take new value** and **Keep mine** speak of the note: after a sync, the value in the note can be the one the other computer sent first, and the waiting one yours, so read both before you click.
+- Tick several rows to answer them at once; only the answers that all of them allow are offered. **Undo** in the message, or Ctrl+Z in the list, takes the last answers back; a note you changed since is left as it is and the value waits again.
+- The [[Search syntax|search]] finds a waiting value too and says that it is not accepted yet. The quick switcher and the matching of people use accepted values only.
+- A renamed or moved note takes its waiting values along. Moving a person to the trash names them in the question, and they are thrown away with the note: restoring the note does not bring them back. A value whose note cannot be found stays in the list with **Discard**, which asks first.
+- A value in a form of property that Shale does not edit can only be kept. A waiting file that cannot be read is named at the top of the list and never deleted.
+- The values are small files in the hidden folder `.waiting` of the address book. They are synced exactly when the book is, and no export, published site or wiki holds them. An **older Shale** on another computer does not show them: it keeps the files and syncs them, and if it renames a person there the value may be listed as belonging to a missing note.
+
 # Contact groups
 
 A **group** is a note in an address book with `type: group` or a `members` list of links to person notes:
@@ -91,8 +115,14 @@ shows a **Groups** line with a link to each group the person is in.
   latest state; the earlier ones are in the file history ([[File history]]). Text you wrote on a person's line (a note after the name, a tick box) stays: Shale replaces only the link and its own marker, and leaves a line alone whose
   `~~` or `<mark>` is not exactly its own. A person you deleted from a block by hand is not written
   again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
-  an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
+  an identity), so saving without an edit changes no note. What a ticket system or a source keeps for itself about a contact (hashes,
+  accounts, ids) does not count either. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
   the other notes are updated in the background.
+- **Changes from elsewhere**: the lists also follow changes that were not saved in this window: from a sync, from another program or from an
+  add-on. Such a change gets the date of the commit that brought it, and the marks are written after the sync, so your other devices get
+  them with the sync after that. A change to a contact of a ticket system that is linked to one of your own contacts marks your contact.
+  To know what changed, Shale keeps a record of hashes (no text of your notes) in `.shale/groups-seen.json`, on this computer only. The
+  first time it sees a note it marks nobody, and when in doubt it leaves your notes alone.
 - **Leaving while it updates**: switching to another vault, closing a vault and going back to the start screen wait for the notes that are
   still being updated, as they wait for a sync. If Shale closes before it could update a note, it writes the notes and what to do into the
   recovery folder (`group-updates.txt`); the next start tells you about it, and the markers are not added later by themselves.

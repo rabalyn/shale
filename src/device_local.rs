@@ -98,7 +98,10 @@ pub fn place(tree: Option<&crate::git::TreeGuard>, root: &Path, synced: bool, ba
     moved.err()
 }
 
-/// Move `state.json` and the undo histories from `from` (`<vault>/.shale`) to `to`. A file that
+/// The record of the contact groups (PPL-048), a file of this folder.
+pub const GROUPS_SEEN_FILE: &str = "groups-seen.json";
+
+/// Move `state.json`, the record of the contact groups and the undo histories from `from` (`<vault>/.shale`) to `to`. A file that
 /// `to` has already stays, and the copy in the vault is dropped; nothing else is touched.
 fn migrate(tree: &crate::git::TreeGuard, root: &Path, to: &Path) -> Result<(), String> {
     tree.covers(root).map_err(|e| e.to_string())?;
@@ -113,6 +116,10 @@ fn migrate(tree: &crate::git::TreeGuard, root: &Path, to: &Path) -> Result<(), S
     let state = from.join(crate::vault_state::STATE_FILE);
     if state.is_file() {
         one(&state, &to.join(crate::vault_state::STATE_FILE));
+    }
+    let seen = from.join(GROUPS_SEEN_FILE);
+    if seen.is_file() {
+        one(&seen, &to.join(GROUPS_SEEN_FILE));
     }
     if let Ok(rd) = std::fs::read_dir(from.join("undo")) {
         for e in rd.flatten() {

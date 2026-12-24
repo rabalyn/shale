@@ -15,6 +15,7 @@ struct W {
     t: f64,
     _dir: test_dir::TestDir,
     texts: Vec<String>,
+    width: f32,
 }
 
 impl W {
@@ -25,7 +26,7 @@ impl W {
         // the tests drive the keys of Linux and Windows, and the keyboard of Linux
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.keymap_view = State::from_view("keymap:linux");
-        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, texts: vec![] };
+        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, texts: vec![], width: 1500.0 };
         crate::theme::apply(&w.ctx);
         w.frame(vec![]);
         w
@@ -33,7 +34,7 @@ impl W {
 
     fn frame(&mut self, events: Vec<Event>) {
         self.t += 0.05;
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 1400.0))), time: Some(self.t), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 1400.0))), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
@@ -115,6 +116,21 @@ impl W {
     fn active_view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
     }
+}
+
+/// The width of a key of the Keymap tab in a window of this width with both sidebars hidden (KEY-088).
+pub fn key_width(ctx: &egui::Context, width: f32) -> f32 {
+    let mut w = W::new("key-width");
+    w.ctx = ctx.clone();
+    crate::theme::apply(&w.ctx);
+    w.width = width;
+    w.app.show_view(View::Keymap, false);
+    w.press(Key::Comma, Modifiers { alt: true, ..Modifiers::NONE });
+    w.press(Key::Period, Modifiers { alt: true, ..Modifiers::NONE });
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    w.rect("key:A").width()
 }
 
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };

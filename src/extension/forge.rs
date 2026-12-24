@@ -144,6 +144,15 @@ enum What {
     Item(ItemKey),
     /// A page of the comments of an item.
     Comments(ItemKey, u32),
+    /// A further page of the jobs of a run (FRG-237).
+    Jobs(ItemKey, u32),
+    /// A further page of the checks of a commit (FRG-237).
+    MoreChecks {
+        account: String,
+        repo: String,
+        sha: String,
+        page: u32,
+    },
     Runs {
         account: String,
         repo: String,
@@ -189,6 +198,8 @@ impl What {
             What::List(k) => Some(format!("list|{k:?}")),
             What::Item(k) => Some(format!("item|{k:?}")),
             What::Comments(k, page) => Some(format!("comments|{k:?}|{page}")),
+            What::Jobs(k, page) => Some(format!("jobs|{k:?}|{page}")),
+            What::MoreChecks { account, repo, sha, page } => Some(format!("more_checks|{account}|{repo}|{sha}|{page}")),
             What::Runs { account, repo } => Some(format!("runs|{account}|{repo}")),
             What::Checks { account, repo, sha } => Some(format!("checks|{account}|{repo}|{sha}")),
             What::JobLog { key, job } => Some(format!("job_log|{key:?}|{job}")),
@@ -321,6 +332,10 @@ fn run_item(r: &ForgeRun) -> Item {
 }
 
 /// The detail of a run: the run as a row, its start, and its jobs as the checks (FRG-231). The jobs' names are one-line text the window cleans again when it takes them in.
+fn check_in(s: &shale_source_protocol::ForgeCommitStatus) -> forge::Check {
+    forge::Check { name: s.context.clone(), ci: ci_in(s.ci), url: s.url.clone(), job: String::new() }
+}
+
 fn run_detail_in(r: &ForgeRun) -> Detail {
     let checks = r.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone(), job: j.id.clone() }).collect();
     Detail { item: run_item(r), body: String::new(), body_truncated: false, created: forge::parse_time(&r.started).unwrap_or(0), milestone: String::new(), message: String::new(), checks, reactions: Vec::new() }
@@ -480,6 +495,8 @@ impl ProtocolForgeSource {
             What::List(k) => Failed::List(k),
             What::Item(k) => Failed::Item(k),
             What::Comments(k, _) => Failed::Comments(k),
+            What::Jobs(k, _) => Failed::Jobs(k),
+            What::MoreChecks { account, repo, sha, .. } => Failed::MoreChecks { account, repo, sha },
             What::Runs { account, repo } => Failed::Runs { account, repo },
             What::Checks { account, repo, sha } => Failed::Checks { account, repo, sha },
             What::JobLog { key, job } => Failed::JobLog { key, job },
@@ -505,9 +522,14 @@ impl ProtocolForgeSource {
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
         let account = match &cmd {
-            ForgeCommand::Branches { account, .. } | ForgeCommand::Repos { account, .. } | ForgeCommand::Favourites { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
+            ForgeCommand::Branches { account, .. }
+            | ForgeCommand::Repos { account, .. }
+            | ForgeCommand::Favourites { account, .. }
+            | ForgeCommand::Runs { account, .. }
+            | ForgeCommand::Checks { account, .. }
+            | ForgeCommand::MoreChecks { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
-            ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } | ForgeCommand::JobLog { key: k, .. } => Some(k.r.account.clone()),
+            ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } | ForgeCommand::Jobs { key: k, .. } | ForgeCommand::JobLog { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
             ForgeCommand::Follow { key, .. } => Some(key.r.account.clone()),
             ForgeCommand::View { .. } => None,
@@ -532,7 +554,7 @@ impl ProtocolForgeSource {
                 self.send(FORGE_LIST, &p, What::List(key));
             }
             ForgeCommand::Item(key) if key.r.kind == ItemKind::Run => {
-                let p = ForgeRunParams { account: key.r.account.clone(), repo: key.r.repo.clone(), id: key.id.clone() };
+                let p = ForgeRunParams { account: key.r.account.clone(), repo: key.r.repo.clone(), id: key.id.clone(), page: 0 };
                 self.send(FORGE_RUN, &p, What::Item(key));
             }
             ForgeCommand::Item(key) => {
@@ -543,12 +565,20 @@ impl ProtocolForgeSource {
                 let p = ForgeCommentsParams { account: key.r.account.clone(), repo: key.r.repo.clone(), kind: kind_out(key.r.kind), id: key.id.clone(), page };
                 self.send(FORGE_COMMENTS, &p, What::Comments(key, page));
             }
+            ForgeCommand::Jobs { key, page } => {
+                let p = ForgeRunParams { account: key.r.account.clone(), repo: key.r.repo.clone(), id: key.id.clone(), page };
+                self.send(FORGE_RUN, &p, What::Jobs(key, page));
+            }
+            ForgeCommand::MoreChecks { account, repo, sha, page } => {
+                let p = ForgeStatusesParams { account: account.clone(), repo: repo.clone(), sha: sha.clone(), page };
+                self.send(FORGE_STATUSES, &p, What::MoreChecks { account, repo, sha, page });
+            }
             ForgeCommand::Runs { account, repo } => {
                 let p = ForgeRunsParams { account: account.clone(), repo: repo.clone(), branch: None, page: 1 };
                 self.send(FORGE_RUNS, &p, What::Runs { account, repo });
             }
             ForgeCommand::Checks { account, repo, sha } => {
-                let p = ForgeStatusesParams { account: account.clone(), repo: repo.clone(), sha: sha.clone() };
+                let p = ForgeStatusesParams { account: account.clone(), repo: repo.clone(), sha: sha.clone(), page: 0 };
                 self.send(FORGE_STATUSES, &p, What::Checks { account, repo, sha });
             }
             ForgeCommand::JobLog { key, job } => {
@@ -723,7 +753,7 @@ impl ProtocolForgeSource {
                 key: key.clone(),
                 detail: Box::new(run_detail_in(&a.run)),
                 comments: Vec::new(),
-                next_page: None,
+                next_page: a.next_page,
                 stale: a.stale,
                 fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
             }),
@@ -742,7 +772,17 @@ impl ProtocolForgeSource {
                 repo: repo.clone(),
                 sha: sha.clone(),
                 state: ci_in(a.state),
-                checks: a.statuses.iter().map(|s| forge::Check { name: s.context.clone(), ci: ci_in(s.ci), url: s.url.clone(), job: String::new() }).collect(),
+                checks: a.statuses.iter().map(check_in).collect(),
+                next_page: a.next_page,
+            }),
+            What::Jobs(key, page) => answer_of::<ForgeRunAnswer>(value).map(|a| ForgeUpdate::Jobs { key: key.clone(), page: *page, checks: run_detail_in(&a.run).checks, next_page: a.next_page }),
+            What::MoreChecks { account, repo, sha, page } => answer_of::<ForgeStatusesAnswer>(value).map(|a| ForgeUpdate::MoreChecks {
+                account: account.clone(),
+                repo: repo.clone(),
+                sha: sha.clone(),
+                page: *page,
+                checks: a.statuses.iter().map(check_in).collect(),
+                next_page: a.next_page,
             }),
             What::JobLog { key, job } => answer_of::<ForgeJobLogAnswer>(value).map(|a| ForgeUpdate::JobLog { key: key.clone(), job: job.clone(), log: forge::JobLog { lines: a.lines, cut: a.cut, bytes: a.bytes } }),
             What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => return,

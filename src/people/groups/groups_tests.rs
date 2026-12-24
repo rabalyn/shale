@@ -2,10 +2,11 @@
 //! text and the run over many notes. The window's part is tested in `app/group_update_tests.rs`, the card in `ui_tests.rs`.
 
 use super::block;
-use super::change::{self, Change, Lookup};
+use super::change::{self, Change};
 use super::insert::{self, How};
 use super::markers::{self, Mark, Words};
 use super::model::{self, is_group, member_targets};
+use super::seen;
 use super::update::{self, NotePlan};
 use crate::import::people::Contacts;
 use crate::vault::Vault;
@@ -285,21 +286,26 @@ fn ppl_043_a_line_keeps_only_its_latest_state_whatever_the_earlier_marker_or_lan
 
 const STAMPED: &str = "---\ntype: person\ncreated: 2026-01-01\nmodified: 2026-01-02T10:00:00Z\nsynced: 2026-01-03\nphone: 123\n---\n\nBody\n";
 
+/// Do two states of a note differ in what counts (PPL-044)?
+fn real_change(before: &str, after: &str) -> bool {
+    change::comparable(before) != change::comparable(after)
+}
+
 // spec: PPL-044
 #[test]
 fn ppl_044_a_stamp_is_no_change_but_a_body_or_another_key_is() {
-    assert!(!change::is_real_change(STAMPED, STAMPED), "saved without edits");
+    assert!(!real_change(STAMPED, STAMPED), "saved without edits");
     let stamps = STAMPED.replace("2026-01-01", "2026-05-05").replace("2026-01-02T10:00:00Z", "2026-12-14T08:00:00Z").replace("2026-01-03", "2026-12-13");
-    assert!(!change::is_real_change(STAMPED, &stamps), "created, modified and synced alone");
-    assert!(!change::is_real_change(STAMPED, &STAMPED.replace("modified: 2026-01-02T10:00:00Z\n", "")), "a stamp that is gone");
-    assert!(!change::is_real_change(&STAMPED.replace("created: 2026-01-01\n", ""), STAMPED), "a stamp that is new");
-    assert!(!change::is_real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 123\nupdated: 2026-12-14")), "updated is a stamp too");
-    assert!(change::is_real_change(STAMPED, &STAMPED.replace("Body", "Body changed")), "the body");
-    assert!(change::is_real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 456")), "another key");
-    assert!(change::is_real_change(STAMPED, &STAMPED.replace("phone: 123\n", "")), "a key that is gone");
+    assert!(!real_change(STAMPED, &stamps), "created, modified and synced alone");
+    assert!(!real_change(STAMPED, &STAMPED.replace("modified: 2026-01-02T10:00:00Z\n", "")), "a stamp that is gone");
+    assert!(!real_change(&STAMPED.replace("created: 2026-01-01\n", ""), STAMPED), "a stamp that is new");
+    assert!(!real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 123\nupdated: 2026-12-14")), "updated is a stamp too");
+    assert!(real_change(STAMPED, &STAMPED.replace("Body", "Body changed")), "the body");
+    assert!(real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 456")), "another key");
+    assert!(real_change(STAMPED, &STAMPED.replace("phone: 123\n", "")), "a key that is gone");
     // the front matter's closing line and the text below stay as they are in the comparison
-    assert_eq!(change::without_stamps(STAMPED), "---\ntype: person\nphone: 123\n---\n\nBody\n");
-    assert_eq!(change::without_stamps("no front matter\n"), "no front matter\n");
+    assert_eq!(change::comparable(STAMPED), "---\ntype: person\nphone: 123\n---\n\nBody");
+    assert_eq!(change::comparable("no front matter\n"), "no front matter");
 }
 
 const IDENTITIES: &str = "---\ntype: person\nidentities:\n  - source: carddav\n    id: abc\n    synced: 2026-01-01T00:00:00Z\n  - source: ldap\n    synced: 2026-01-01T00:00:00Z\n    dn: x\nname: Anna\n---\n";
@@ -308,16 +314,27 @@ const IDENTITIES: &str = "---\ntype: person\nidentities:\n  - source: carddav\n 
 #[test]
 fn ppl_044_the_synced_stamps_inside_identities_are_no_change_but_the_rest_of_an_identity_is() {
     let later = IDENTITIES.replace("2026-01-01T00:00:00Z", "2026-12-14T09:00:00Z");
-    assert!(!change::is_real_change(IDENTITIES, &later));
-    assert!(change::is_real_change(IDENTITIES, &IDENTITIES.replace("id: abc", "id: abd")));
-    assert!(change::is_real_change(IDENTITIES, &IDENTITIES.replace("name: Anna", "name: Anne")), "a key after identities");
+    assert!(!real_change(IDENTITIES, &later));
+    assert!(real_change(IDENTITIES, &IDENTITIES.replace("id: abc", "id: abd")));
+    assert!(real_change(IDENTITIES, &IDENTITIES.replace("name: Anna", "name: Anne")), "a key after identities");
 }
 
-/// What the lookups of the window say for these tests: every member resolves to its note, Anna is in Team A and Team B.
+/// What the window finds for a save, as these tests see it: every member resolves to its note, Anna is in Team A and Team B.
 fn detect(rel: &str, before: &str, after: &str) -> Vec<Change> {
-    let members = |_: &Path, text: &str| member_targets(text).iter().map(|n| p(n)).collect::<Vec<_>>();
+    if before == after {
+        return vec![];
+    }
+    let note = |text: &str| {
+        let state = seen::state_of(text);
+        let people = state.members.iter().flatten().map(|n| Some(p(n))).collect();
+        seen::Note { state, people }
+    };
+    let item = seen::Item { rel: p(rel), now: Some(note(after)), before: Some(note(before)) };
     let groups_of = |person: &Path| if person == p("Anna") { vec![p("Team A"), p("Team B")] } else { vec![] };
-    change::detect(&p(rel), before, after, &Lookup { members: &members, groups_of: &groups_of })
+    let day_of = |_: &Path| DAY.to_string();
+    let file = seen::File::default();
+    let found = seen::look(&file, &[item], &day_of).changes(&file, &groups_of, &day_of);
+    found.into_iter().map(|c| Change { day: None, ..c }).collect()
 }
 
 // spec: PPL-044
@@ -348,7 +365,7 @@ fn ppl_044_the_members_of_a_group_are_compared_as_person_notes_not_as_written() 
     let twice = "---\ntype: group\nmembers:\n  - \"[[Ben]]\"\n  - \"[[Ben]]\"\n  - \"[[Anna]]\"\n---\n";
     assert!(detect("Team A", before, twice).is_empty(), "a person twice is one person");
     let grown = "---\ntype: group\nmembers: [\"[[Anna]]\", \"[[Cara]]\"]\n---\n";
-    assert_eq!(detect("Team A", before, grown), [Change { group: p("Team A"), added: vec![p("Cara")], removed: vec![p("Ben")], changed: vec![] }]);
+    assert_eq!(detect("Team A", before, grown), [Change { group: p("Team A"), added: vec![p("Cara")], removed: vec![p("Ben")], ..Change::default() }]);
     // a note made a group: all are added; a note that stops being one: all are removed
     assert_eq!(detect("Team A", "# plain\n", before)[0].added, [p("Ben"), p("Anna")]);
     assert_eq!(detect("Team A", before, "# plain\n")[0].removed, [p("Ben"), p("Anna")]);
@@ -433,8 +450,8 @@ fn ppl_045_an_added_line_keeps_the_crlf_of_the_note() {
 fn ppl_044_a_change_inside_a_group_block_of_a_person_note_is_no_change() {
     let before = format!("{PERSON}\n{NOTE}");
     let after = before.replace("> - [[Ben]]", REMOVED_ANNA);
-    assert!(!change::is_real_change(&before, &after));
-    assert!(change::is_real_change(&before, &before.replace("After the block.", "After the blocks.")), "text outside a block still counts");
+    assert!(!real_change(&before, &after));
+    assert!(real_change(&before, &before.replace("After the block.", "After the blocks.")), "text outside a block still counts");
     assert!(detect("Anna", &before, &after).is_empty());
 }
 
@@ -530,11 +547,11 @@ fn ppl_045_added_then_changed_then_removed_leaves_the_text_once_and_one_marker()
     let first = block_of(&["> - Chair: [[Anna]] brings it"]);
     let added = anna(&first, Mark::Added);
     let changed = mark_in(&added, Mark::Changed, &["Anna"], &german()).unwrap();
-    let changed2 = mark_in(&changed, Mark::Changed, &["Anna"], &english()).unwrap();
-    let removed = anna(&changed2, Mark::Removed);
+    assert_eq!(mark_in(&changed, Mark::Changed, &["Anna"], &english()), None, "the same meaning of the same day, in another language (PPL-052)");
+    let removed = anna(&changed, Mark::Removed);
     assert_eq!(changed, block_of(&[&format!("> - Chair: {Y_OPEN}[[Anna]] (geändert {DAY}){CLOSE_MARK} brings it")]));
     assert_eq!(removed, block_of(&[&format!("> - Chair: ~~[[Anna]]~~ (removed {DAY}) brings it")]));
-    for text in [&added, &changed, &changed2, &removed] {
+    for text in [&added, &changed, &removed] {
         assert_eq!(text.matches("Chair: ").count(), 1);
         assert_eq!(text.matches(" brings it").count(), 1);
         assert_eq!(text.matches("[[Anna]]").count(), 1);
@@ -741,4 +758,88 @@ fn ppl_045_removing_the_markers_leaves_every_byte_outside_the_link_as_it_was() {
     let out = anna(&prior, Mark::Removed);
     let removed = markers::content(Mark::Removed, "[[Anna]]", DAY, &english());
     assert_eq!(out.replacen(&removed, "", 1), block_of(&["> - Chair:  ä, [[Ben]] tail"]));
+}
+
+/// Anna's line after a change of `mark` that happened on `day`, with what this device knew of her before.
+fn late(line: &str, mark: Mark, day: &str, looked: Option<change::Looked>) -> Option<String> {
+    let anna = p("Anna");
+    let seen = looked.map(|l| (anna.clone(), l)).into_iter().collect();
+    let mut c = Change { day: Some(day.to_string()), seen, ..change("Team A") };
+    match mark {
+        Mark::Removed => c.removed = vec![anna],
+        Mark::Added => c.added = vec![anna],
+        Mark::Changed => c.changed = vec![anna],
+    }
+    apply(&block_of(&[line]), &c, &english())
+}
+
+// spec: PPL-052
+#[test]
+fn ppl_052_a_later_day_and_the_same_state_of_the_same_day_are_left_and_the_latest_state_of_a_day_wins() {
+    // the break: drop the first `return None` of the marker arm of `update::edit_of`
+    let marked = |day: &str| format!("> - {Y_OPEN}[[Anna]] (changed {day}){CLOSE_MARK}");
+    assert_eq!(late(&marked("2026-12-20"), Mark::Removed, "2026-12-14", None), None, "a later day");
+    assert_eq!(late(&marked("2026-12-14"), Mark::Changed, "2026-12-14", None), None, "the same day, the same meaning");
+    let german = format!("> - {Y_OPEN}[[Anna]] (geändert 2026-12-14){CLOSE_MARK}");
+    assert_eq!(late(&german, Mark::Changed, "2026-12-14", None), None, "a marker in the other language is the same meaning");
+    assert_eq!(late(&marked("2026-12-14"), Mark::Removed, "2026-12-14", None), Some(block_of(&["> - ~~[[Anna]]~~ (removed 2026-12-14)"])), "the same day, another meaning");
+    assert_eq!(late(&marked("2026-12-10"), Mark::Changed, "2026-12-14", None), Some(block_of(&[&marked("2026-12-14")])), "an earlier day");
+}
+
+// spec: PPL-053
+#[test]
+fn ppl_053_a_changed_marker_of_another_device_counts_as_the_same_change() {
+    // the break: drop the second `return None` of the marker arm of `update::edit_of`
+    let looked = |since: &str, marked: Option<&str>| Some(change::Looked { since: since.into(), marked: marked.map(Into::into) });
+    let changed = format!("> - {Y_OPEN}[[Anna]] (changed 2026-12-12){CLOSE_MARK}");
+    assert_eq!(late(&changed, Mark::Changed, "2026-12-14", looked("2026-12-10", None)), None, "marked since this device last looked: the first date stays");
+    assert!(late(&changed, Mark::Changed, "2026-12-14", looked("2026-12-13", None)).is_some(), "older than the last look: a new change");
+    assert!(late(&changed, Mark::Changed, "2026-12-14", looked("2026-12-10", Some("2026-12-12"))).is_some(), "a marker this device wrote itself");
+    assert!(late(&changed, Mark::Changed, "2026-12-14", None).is_some(), "a save in this window");
+    for (line, mark) in [("> - ~~[[Anna]]~~ (removed 2026-12-12)".to_string(), Mark::Changed), (changed.clone(), Mark::Removed)] {
+        assert!(late(&line, mark, "2026-12-14", looked("2026-12-10", None)).is_some(), "{line}: removed or added is never taken as the same");
+    }
+}
+
+// spec: PPL-053
+#[test]
+fn ppl_053_a_listed_name_that_resolves_to_no_note_here_is_no_removal() {
+    let text = "---\ntype: group\nmembers:\n  - \"[[Anna]]\"\n  - \"[[Ben]]\"\n---\n\n# Team A\n";
+    let note = |people: Vec<Option<PathBuf>>| seen::Note { state: seen::state_of(text), people };
+    let day = |_: &Path| "2026-12-16".to_string();
+    let look = |file: &seen::File, now: seen::Note| seen::look(file, &[seen::Item { rel: p("Team A"), now: Some(now), before: None }], &day);
+    let mut file = seen::File::default();
+    let first = look(&file, note(vec![Some(p("Anna")), Some(p("Ben"))]));
+    file.apply(first.records);
+    // Anna's note is not on this device: the list still names her
+    let missing = look(&file, note(vec![None, Some(p("Ben"))]));
+    assert!(missing.groups.is_empty(), "{:?}", missing.groups);
+    file.apply(missing.records);
+    // and her note arriving later is no addition
+    let back = look(&file, note(vec![Some(p("Anna")), Some(p("Ben"))]));
+    assert!(back.groups.is_empty(), "{:?}", back.groups);
+}
+
+// spec: SYNC-133
+#[test]
+fn sync_133_a_conflict_copy_of_a_person_or_group_is_no_second_one() {
+    let copy = "Adressbuch/Anna (conflict 2026-11-14 1200).md";
+    let text = "---\ntype: person\nemail: anna@example.org\n---\n";
+    let more = [("Adressbuch/Anna.md", text), (copy, text), ("Adressbuch/Team B (conflict 2026-11-14 1200).md", GROUP_B), ("Adressbuch/Dora (conflict 2026-11-14 1200).md", "---\ntype: person\nemail: dora@example.org\n---\n")];
+    let (vault, _d) = vault("copies", &more);
+    let books = books();
+    assert!(!model::is_person_note(&vault, &books, Path::new(copy)));
+    assert!(!model::is_group_note(&vault, &books, &p("Team B (conflict 2026-11-14 1200)")));
+    // a copy whose original is gone is a person like any other
+    let orphan = p("Dora (conflict 2026-11-14 1200)");
+    assert!(model::is_person_note(&vault, &books, &orphan));
+    let index = model::Index::build(&vault, &books);
+    assert_eq!(index.groups_of(&p("Anna")), [p("Team A"), p("Team B")]);
+    let written = "---\nmembers:\n  - \"[[Anna (conflict 2026-11-14 1200)]]\"\n---\n";
+    assert!(model::person_notes(&vault, &books, &p("Team A"), written).is_empty());
+    // the lists of addresses and of the attendees of an event
+    let people = crate::import::people::people_list(&vault, &books);
+    assert_eq!(people.iter().filter(|(_, e)| e == "anna@example.org").count(), 1, "{people:?}");
+    assert_eq!(people.iter().filter(|(n, _)| n == "Anna").count(), 1, "{people:?}");
+    assert!(people.iter().any(|(_, e)| e == "dora@example.org"), "{people:?}");
 }
