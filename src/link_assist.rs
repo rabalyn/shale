@@ -300,6 +300,36 @@ impl LinkAssist {
             || self.front.picking()
     }
 
+    /// The keys of the open Paperless list.
+    fn take_dms_keys(&mut self, ui: &mut Ui, switch: &crate::keys::LinkKey) {
+        if !self.dms.open {
+            return;
+        }
+        let n = self.dms.rows.len();
+        // (taken first and acted on after: a step can ask the server for more, which must not happen inside the input's lock)
+        let (down, up, flip, pick, esc) = ui.input_mut(|i| {
+            let any = n > 0;
+            (any && down_key(i), any && up_key(i), any && switch.take(i), any && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)), i.consume_key(Modifiers::NONE, Key::Escape))
+        });
+        if down {
+            self.dms.step(true, ui.ctx());
+        }
+        if up {
+            self.dms.step(false, ui.ctx());
+        }
+        // this pick does the other one of link and download (DMS-039, EXT-447)
+        if flip {
+            self.dms.flip = !self.dms.flip;
+        }
+        if pick {
+            self.dms_pick = Some(self.dms.sel.min(n - 1));
+        }
+        if esc {
+            self.dms.open = false;
+            self.ac_dismissed = self.ac_start;
+        }
+    }
+
     /// Before the text box: take the keys the open popups need.
     pub fn take_keys(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault) -> Keys {
         let mut out = Keys::default();
@@ -324,30 +354,7 @@ impl LinkAssist {
         }
         self.dms_pick = None;
         let switch = crate::keys::link_switch(ui.ctx());
-        if self.dms.open {
-            let n = self.dms.rows.len();
-            ui.input_mut(|i| {
-                if n > 0 {
-                    if down_key(i) {
-                        self.dms.sel = (self.dms.sel + 1) % n;
-                    }
-                    if up_key(i) {
-                        self.dms.sel = (self.dms.sel + n - 1) % n;
-                    }
-                    // this pick does the other one of link and download (DMS-039, EXT-447)
-                    if switch.take(i) {
-                        self.dms.flip = !self.dms.flip;
-                    }
-                    if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
-                        self.dms_pick = Some(self.dms.sel.min(n - 1));
-                    }
-                }
-                if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    self.dms.open = false;
-                    self.ac_dismissed = self.ac_start;
-                }
-            });
-        }
+        self.take_dms_keys(ui, &switch);
         self.take_list_keys(ui);
         out.picking = self.picking();
 
@@ -725,7 +732,7 @@ impl LinkAssist {
     /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
     fn pressed_on_list(&self, ui: &Ui) -> bool {
         let pressed_on = |name: &str| ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with(name)))).is_some_and(|(p, r)| r.contains(p));
-        (self.ac_active && pressed_on("ac")) || (self.ext.open && pressed_on("ext"))
+        (self.ac_active && pressed_on("ac")) || (self.dms.open && pressed_on("dms")) || (self.ext.open && pressed_on("ext"))
     }
 
     /// The keys of the open `[[x ` list of an add-on (EXT-024): the arrows move, Enter and Tab pick, Esc closes it for this `[[`.

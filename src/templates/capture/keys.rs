@@ -14,6 +14,8 @@ pub struct Item {
     pub name: String,
     /// `group:` of its `capture:` block: the name of the prefix it sits under
     pub group: Option<String>,
+    /// it goes into the open note, not to a target of its own (TPL-103)
+    pub drop_in: bool,
 }
 
 /// One row of a level of the menu: the next key to press, what it is, and whether it opens a level of its own.
@@ -22,6 +24,8 @@ pub struct Row {
     pub key: char,
     pub label: String,
     pub group: bool,
+    /// every template of this key, or below it, is a drop-in
+    pub drop_in: bool,
 }
 
 /// What a pressed key did.
@@ -45,12 +49,12 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// The keys of `templates` (in the order they are listed in): a template of kind `capture` with a `key` of letters and
+    /// The keys of `templates` (in the order they are listed in): a capture or a drop-in (TPL-103) with a `key` of letters and
     /// digits. A key that is the same as one of an earlier template, a prefix of one, or has one as its prefix is refused for the
     /// later template.
     pub fn build(templates: &[Template]) -> Keys {
         let mut keys = Keys::default();
-        for t in templates.iter().filter(|t| t.kinds.contains(&Kind::Capture)) {
+        for t in templates.iter().filter(|t| t.kinds.contains(&Kind::Capture) || t.is_drop_in()) {
             let Some(raw) = t.key.as_deref().filter(|k| !k.is_empty() && k.chars().all(char::is_alphanumeric)) else { continue };
             let key = raw.to_lowercase();
             let clash = keys.items.iter().find_map(|o| {
@@ -66,7 +70,7 @@ impl Keys {
             });
             match clash {
                 Some(why) => keys.problems.push((t.id.clone(), why)),
-                None => keys.items.push(Item { key, id: t.id.clone(), name: t.name.clone(), group: t.capture.get("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty()) }),
+                None => keys.items.push(Item { key, id: t.id.clone(), name: t.name.clone(), group: t.capture.get("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), drop_in: t.is_drop_in() }),
             }
         }
         keys
@@ -102,9 +106,11 @@ impl Keys {
             let mut chars = rest.chars();
             let Some(c) = chars.next() else { continue };
             if chars.as_str().is_empty() {
-                rows.push(Row { key: c, label: i.name.clone(), group: false });
-            } else if !rows.iter().any(|r| r.key == c) {
-                rows.push(Row { key: c, label: self.group_name(&format!("{prefix}{c}")), group: true });
+                rows.push(Row { key: c, label: i.name.clone(), group: false, drop_in: i.drop_in });
+            } else if let Some(row) = rows.iter_mut().find(|r| r.key == c) {
+                row.drop_in &= i.drop_in;
+            } else {
+                rows.push(Row { key: c, label: self.group_name(&format!("{prefix}{c}")), group: true, drop_in: i.drop_in });
             }
         }
         rows.sort_by_key(|r| r.key);

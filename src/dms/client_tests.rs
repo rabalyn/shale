@@ -40,7 +40,7 @@ fn dms_001_every_request_asks_for_api_version_10_and_a_406_ends_the_calls_in_wor
     let (c, _) = client_for(&fake, &dir);
     assert_eq!(c.check_version(), Err(Error::Unsupported));
     assert!(Error::Unsupported.to_string().contains("not supported"), "in words");
-    assert_eq!(c.search("rechnung", 5), Err(Error::Unsupported), "no further call is made");
+    assert_eq!(c.search("rechnung", 1), Err(Error::Unsupported), "no further call is made");
     let seen = fake.requests();
     assert_eq!(seen.len(), 1, "the 406 was the only request: {seen:?}");
     assert_eq!(seen[0].header("accept"), Some("application/json; version=10"));
@@ -113,12 +113,12 @@ fn dms_014_the_title_search_asks_the_field_list_with_the_query_as_one_encoded_va
     });
     let dir = test_dir::TestDir::new("dms-014");
     let (c, _) = client_for(&fake, &dir);
-    let hits = c.search("a b&c=d/../é", 5).unwrap();
+    let hits = c.search("a b&c=d/../é", 1).unwrap().items;
     assert_eq!(hits.len(), 2, "a hit with a bad id is dropped, the answer is not: {hits:?}");
     assert_eq!(hits[0], Hit { id: 7, title: "Rechnung März 2026".into(), created: "2026-03-05".into(), correspondent: Some(2), document_type: Some(3), tags: vec![1, 4] });
     assert_eq!(hits[1].created, "", "a date that is no date is dropped");
     let q = fake.requests()[0].target.clone();
-    assert_eq!(q, "/api/documents/?title_search=a%20b%26c%3Dd%2F..%2F%C3%A9&fields=id,title,created,correspondent,document_type,tags&page_size=5");
+    assert_eq!(q, "/api/documents/?title_search=a%20b%26c%3Dd%2F..%2F%C3%A9&fields=id,title,created,correspondent,document_type,tags&page_size=20");
 }
 
 // spec: DMS-014
@@ -153,13 +153,13 @@ fn dms_015_an_answer_that_is_too_big_or_no_json_is_an_error_and_the_text_is_one_
     let fake = with_root(|_| Response { status: 200, headers: vec![], body: vec![b' '; 9 << 20] });
     let dir = test_dir::TestDir::new("dms-015");
     let (c, _) = client_for(&fake, &dir);
-    assert!(matches!(c.search("x", 5), Err(Error::Network(_))), "an answer over the cap");
+    assert!(matches!(c.search("x", 1), Err(Error::Network(_))), "an answer over the cap");
     let fake = with_root(|_| Response { status: 200, headers: vec![], body: b"<html>not json</html>".to_vec() });
-    assert_eq!(client_for(&fake, &dir).0.search("x", 5), Err(Error::Parse("not JSON".into())));
+    assert_eq!(client_for(&fake, &dir).0.search("x", 1), Err(Error::Parse("not JSON".into())));
     let fake = with_root(|_| Response { status: 200, headers: vec![], body: format!("{}1{}", "[".repeat(5000), "]".repeat(5000)).into_bytes() });
-    assert!(matches!(client_for(&fake, &dir).0.search("x", 5), Err(Error::Parse(_))), "a nesting that deep is refused by the parser");
+    assert!(matches!(client_for(&fake, &dir).0.search("x", 1), Err(Error::Parse(_))), "a nesting that deep is refused by the parser");
     let fake = with_root(|_| Response::json(400, &json!({"detail": "line one\nline two \u{200b}\u{202e}end"})));
-    assert_eq!(client_for(&fake, &dir).0.search("x", 5), Err(Error::Status { code: 400, message: "line one line two end".into() }));
+    assert_eq!(client_for(&fake, &dir).0.search("x", 1), Err(Error::Status { code: 400, message: "line one line two end".into() }));
 }
 
 // spec: DMS-022
@@ -168,7 +168,7 @@ fn dms_022_each_status_has_its_own_words_and_busy_servers_are_tried_again_with_a
     let dir = test_dir::TestDir::new("dms-022");
     for (code, want) in [(401, Error::Unauthorized), (403, Error::Forbidden), (404, Error::NotFound), (413, Error::TooLarge), (418, Error::Status { code: 418, message: String::new() })] {
         let fake = with_root(move |_| Response::json(code, &json!({})));
-        assert_eq!(client_for(&fake, &dir).0.search("x", 5), Err(want.clone()));
+        assert_eq!(client_for(&fake, &dir).0.search("x", 1), Err(want.clone()));
         assert!(!want.to_string().is_empty());
         assert_eq!(fake.requests().len(), 1, "{code} is not tried again");
     }
@@ -183,23 +183,23 @@ fn dms_022_each_status_has_its_own_words_and_busy_servers_are_tried_again_with_a
         }
     });
     let (c, waits) = client_for(&fake, &dir);
-    assert_eq!(c.search("x", 5), Ok(vec![]));
+    assert_eq!(c.search("x", 1), Ok(Page { items: vec![], more: false }));
     assert_eq!(secs(&waits), [5, 5], "Retry-After is obeyed");
     // 503 for ever: three more tries with 1 s, 2 s, 4 s, then the words of a server problem
     let fake = with_root(|_| Response::json(503, &json!({})));
     let (c, waits) = client_for(&fake, &dir);
-    assert_eq!(c.search("x", 5), Err(Error::Server(503)));
+    assert_eq!(c.search("x", 1), Err(Error::Server(503)));
     assert_eq!(secs(&waits), [1, 2, 4]);
     assert_eq!(fake.requests().len(), 4);
     // a very long Retry-After is cut to a minute
     let fake = with_root(|_| Response::json(429, &json!({})).with_header("Retry-After", "86400"));
     let (c, waits) = client_for(&fake, &dir);
-    assert_eq!(c.search("x", 5), Err(Error::Throttled));
+    assert_eq!(c.search("x", 1), Err(Error::Throttled));
     assert_eq!(secs(&waits), [60, 60, 60]);
     // a server that cannot be reached is named in words
     let port = crate::http_curl::tests::closed_port();
     let c = Client::new(&format!("http://127.0.0.1:{}", port.port), Secret::new(TOKEN)).unwrap().with_pause(|_| {});
-    assert!(matches!(c.search("x", 5), Err(Error::Network(m)) if !m.is_empty()));
+    assert!(matches!(c.search("x", 1), Err(Error::Network(m)) if !m.is_empty()));
 }
 
 // spec: DMS-023
@@ -208,6 +208,66 @@ fn dms_023_no_error_text_holds_the_token_or_the_address() {
     let fake = with_root(|_| Response::json(500, &json!({"detail": "boom"})));
     let dir = test_dir::TestDir::new("dms-023");
     let (c, _) = client_for(&fake, &dir);
-    let shown = format!("{:?} {}", c.search("secret title", 5), c.search("secret title", 5).unwrap_err());
+    let shown = format!("{:?} {}", c.search("secret title", 1), c.search("secret title", 1).unwrap_err());
     assert!(!shown.contains(TOKEN) && !shown.contains("127.0.0.1") && !shown.contains("secret title"), "{shown}");
+}
+
+/// The number of the page a request asks for.
+fn page_of(r: &Request) -> u64 {
+    r.query().split('&').find_map(|p| p.strip_prefix("page=")).map_or(1, |n| n.parse().unwrap())
+}
+
+// spec: DMS-065
+#[test]
+fn dms_065_a_search_asks_one_page_and_says_whether_there_is_another_and_never_follows_the_servers_address() {
+    let fake = with_root(|r| {
+        let n = page_of(r);
+        if n > 2 {
+            return Response::json(404, &json!({"detail": "Invalid page."}));
+        }
+        let next = if n == 1 { json!("http://elsewhere.invalid/api/documents/?page=2") } else { json!(null) };
+        Response::json(200, &json!({"count": 25, "next": next, "results": [{"id": n, "title": "a"}]}))
+    });
+    let dir = test_dir::TestDir::new("dms-065");
+    let (c, _) = client_for(&fake, &dir);
+    let first = c.search("rech", 1).unwrap();
+    assert_eq!((first.items.len(), first.more), (1, true));
+    assert!(!c.search("rech", 2).unwrap().more);
+    assert_eq!(c.search("rech", 3), Ok(Page { items: vec![], more: false }), "a later page that is not there is the end");
+    let seen: Vec<String> = fake.requests().iter().map(|r| r.query().rsplit("tags&").next().unwrap().to_string()).collect();
+    assert_eq!(seen, ["page_size=20", "page_size=20&page=2", "page_size=20&page=3"]);
+    // the first page that is not there is an error, not an empty list
+    let fake = with_root(|_| Response::json(404, &json!({})));
+    assert_eq!(client_for(&fake, &dir).0.search("rech", 1), Err(Error::NotFound));
+}
+
+// spec: DMS-066
+#[test]
+fn dms_066_the_names_are_read_from_every_page() {
+    let fake = with_root(|r| {
+        let n = page_of(r);
+        let next = if n < 3 { json!("x") } else { json!(null) };
+        Response::json(200, &json!({"next": next, "results": [{"id": n, "name": format!("name {n}")}]}))
+    });
+    let dir = test_dir::TestDir::new("dms-066");
+    let (c, _) = client_for(&fake, &dir);
+    assert_eq!(c.names(Names::Tags).unwrap().into_keys().collect::<Vec<_>>(), [1, 2, 3]);
+    let seen: Vec<String> = fake.requests().iter().map(|r| r.target.clone()).collect();
+    assert_eq!(seen, ["/api/tags/?page_size=1000&fields=id,name", "/api/tags/?page_size=1000&fields=id,name&page=2", "/api/tags/?page_size=1000&fields=id,name&page=3"]);
+}
+
+// spec: DMS-066
+#[test]
+fn dms_066_a_name_list_that_shrinks_or_repeats_ends_and_a_failed_later_page_is_an_error() {
+    let dir = test_dir::TestDir::new("dms-066e");
+    let answer = |second: u16| {
+        with_root(move |r| if page_of(r) == 1 { Response::json(200, &json!({"next": "x", "results": [{"id": 1, "name": "one"}]})) } else { Response::json(second, &json!({"next": "x", "results": [{"id": 1, "name": "one"}]})) })
+    };
+    for status in [404, 200] {
+        let fake = answer(status);
+        assert_eq!(client_for(&fake, &dir).0.names(Names::Tags).unwrap().len(), 1, "page 2 answers {status}");
+        assert_eq!(fake.requests().len(), 2);
+    }
+    let fake = answer(400);
+    assert!(client_for(&fake, &dir).0.names(Names::Tags).is_err(), "half a list is not given out");
 }

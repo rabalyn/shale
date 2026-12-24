@@ -49,6 +49,15 @@ fn array(reply: &Reply) -> Result<Vec<Value>, ForgeError> {
 }
 
 /// The next page of an answer: `x-next-page` (empty on the last page), else `Link`, else the short page (FRG-019, FRG-172).
+/// The part of a query that names a further page; the first one is asked without it.
+fn page_query(page: u32) -> String {
+    if page > 1 {
+        format!("&page={page}")
+    } else {
+        String::new()
+    }
+}
+
 fn next_of(reply: &Reply, page: u32, per_page: u32, raw: usize) -> Option<u32> {
     next_page(page, per_page, raw, reply.header("link"), reply.header("x-next-page"))
 }
@@ -407,21 +416,30 @@ impl Backend for Gitlab {
         let repo = project(&p.repo);
         let id = number_id(&p.id)?;
         let mut run = map::run(&cx.get(&format!("/projects/{repo}/pipelines/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
-        match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100"), None) {
-            Ok(reply) => run.jobs = array(&reply)?.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect(),
+        let page = p.page.max(1);
+        let mut next_page = None;
+        match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100{}", page_query(page)), None) {
+            Ok(reply) => {
+                let list = array(&reply)?;
+                next_page = next_of(&reply, page, 100, list.len());
+                run.jobs = list.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect();
+            }
             Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
             Err(e) => return Err(e),
         }
-        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, next_page, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
-        let reply = cx.get(&format!("/projects/{}/repository/commits/{}/statuses?per_page=100", project(&p.repo), sha_id(&p.sha)?), etag)?;
+        let page = p.page.max(1);
+        let reply = cx.get(&format!("/projects/{}/repository/commits/{}/statuses?per_page=100{}", project(&p.repo), sha_id(&p.sha)?, page_query(page)), etag)?;
         fetched(&reply, || {
-            let mut statuses: Vec<_> = array(&reply)?.iter().filter_map(map::status).collect();
+            let list = array(&reply)?;
+            let next_page = next_of(&reply, page, 100, list.len());
+            let mut statuses: Vec<_> = list.iter().filter_map(map::status).collect();
             statuses.truncate(shale_source_protocol::MAX_FORGE_PAGE);
             let state = map::combined(&statuses);
-            Ok(ForgeStatusesAnswer { state, statuses, stale: false, fetched_at: String::new() })
+            Ok(ForgeStatusesAnswer { state, statuses, next_page, stale: false, fetched_at: String::new() })
         })
     }
 

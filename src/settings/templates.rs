@@ -97,7 +97,7 @@ impl ShaleApp {
         changed
     }
 
-    /// "Add the example templates" (TPL-073): the files of `templates/notes/Examples/`, and as a tick each the folder rules and the book.
+    /// "Add the example templates" (TPL-073): the missing example files below `templates/notes/`, and as a tick each the folder rules and the book.
     /// Returns whether the vault's settings changed.
     fn template_examples_ui(&mut self, ui: &mut Ui) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };

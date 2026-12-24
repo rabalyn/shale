@@ -314,3 +314,33 @@ pub fn front_len(text: &str) -> usize {
 pub fn split(text: &str) -> (&str, &str) {
     text.split_at(front_len(text))
 }
+
+/// The body `body` of a template as it goes into `note` at the byte `at` (TPL-101), and where the byte `cursor` of it is now: its
+/// headings are moved so that the highest is one level below the heading of the section at `at` (kept as written above the first
+/// heading, and inside a code block), and a text that starts with a block (a heading, a quote, a table, a list, a fence) starts a line of its own.
+pub fn fit_at(note: &str, at: usize, body: &str, cursor: usize) -> (String, usize) {
+    let at = at.min(note.len());
+    let (mut out, mut cursor) = (body.to_string(), cursor.min(body.len()));
+    let line = note.as_bytes()[..at].iter().filter(|b| **b == b'\n').count();
+    let in_code = crate::markdown::fenced_code_lines(note).get(line).copied().unwrap_or(false);
+    let starts: Vec<usize> = std::iter::once(0).chain(note.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let above = crate::markdown::find_headings(note).into_iter().take_while(|h| starts.get(h.0).is_some_and(|s| *s < at)).last();
+    let heads = crate::markdown::find_headings(body);
+    if let (false, Some((_, level, _)), Some(highest)) = (in_code, above, heads.iter().map(|h| h.1).min()) {
+        let lines: Vec<usize> = std::iter::once(0).chain(body.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        for (li, old, _) in heads.into_iter().rev() {
+            let new = (old + level + 1).saturating_sub(highest).clamp(1, 6);
+            let from = lines[li];
+            out.replace_range(from..from + old, &"#".repeat(new));
+            if cursor > from {
+                cursor = (cursor + new).saturating_sub(old).max(from);
+            }
+        }
+    }
+    let block = ["#", ">", "|", "- ", "* ", "```", "$$"].iter().any(|m| out.starts_with(m));
+    if block && at > 0 && !note[..at].ends_with('\n') {
+        out.insert(0, '\n');
+        cursor += 1;
+    }
+    (out, cursor)
+}

@@ -326,10 +326,10 @@ actions! {
     NextPane => "global.next_pane", "Focus the next pane", Global, ["F6"];
     PrevPane => "global.prev_pane", "Focus the previous pane", Global, ["Shift+F6"];
     ClosePane => "global.close_pane", "Close the pane (with its tabs)", Global, ["Ctrl+Shift+W"];
-    NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, ["Ctrl+Shift+N"];
+    NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, [];
     NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
     NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
-    CaptureOpen => "capture.open", "Capture: the one-key menu of the capture templates (no default key)", Global, [];
+    CaptureOpen => "capture.open", "Capture: the one-key menu of the drop-ins and captures", Global, ["Ctrl+Shift+N"];
     NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
     AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+Tab"];
     // Ctrl+0: the left sidebar, Ctrl+1 to Ctrl+9: the Nth pane in screen order (KEY-075)
@@ -789,6 +789,11 @@ impl Keymap {
         if own != plain && self.custom.iter().any(|(other, bs)| *other != a && bs.iter().any(|b| own.contains(b))) {
             return plain;
         }
+        // Ctrl+Shift+N was the key of another command (KEY-087): a person who gave it away keeps that, and Capture has none
+        let taken = |o: &Binding| self.custom.iter().any(|(other, bs)| *other != a && other.def().scope.overlaps(a.def().scope) && bs.iter().any(|b| b.clashes(o)));
+        if a == Action::CaptureOpen && own.iter().any(taken) {
+            return vec![];
+        }
         own
     }
 
@@ -1128,7 +1133,7 @@ mod tests {
                             | Action::NoteTurnIntoNote
                             | Action::NoteChangeType
                             | Action::NoteCallout
-                            | Action::CaptureOpen
+                            | Action::NotifyOpenNewest
                             | Action::NoteSinkCheck
                             | Action::NoteSinkOpen
                             | Action::NoteSinkCookie
