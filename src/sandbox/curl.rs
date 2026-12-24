@@ -244,13 +244,30 @@ pub fn check_version_text(text: &str) -> Result<(), String> {
     }
 }
 
-/// [`check_version_text`] for the curl of this computer, asked once per run of Shale (confined, no network).
+/// How many characters of curl's error output a message keeps.
+const SAID: usize = 300;
+
+/// [`check_version_text`] of one run of `curl --version` that ended with `status`. A version that cannot be read is told with that
+/// status and the beginning of what curl wrote as its error, on one line.
+pub fn check_version_run(status: &dyn std::fmt::Display, stdout: &[u8], stderr: &[u8]) -> Result<(), String> {
+    let text = String::from_utf8_lossy(stdout);
+    check_version_text(&text).map_err(|e| {
+        if version_of(&text).is_some() {
+            return e;
+        }
+        let said: String = String::from_utf8_lossy(stderr).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(SAID).collect();
+        let said = if said.is_empty() { "wrote no error".to_string() } else { format!("said: {said}") };
+        format!("{e} (curl --version ended with {status} and {said})")
+    })
+}
+
+/// [`check_version_run`] for the curl of this computer, asked once per run of Shale (confined, no network).
 fn installed_version_ok() -> Result<(), String> {
     static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     OK.get_or_init(|| {
         let mut cmd = crate::program::confined("curl", &super::policies::narrow_version_query(Path::new("curl")));
         let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-        check_version_text(&String::from_utf8_lossy(&out.stdout))
+        check_version_run(&out.status, &out.stdout, &out.stderr)
     })
     .clone()
 }
