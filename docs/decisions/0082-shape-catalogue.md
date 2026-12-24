@@ -2,7 +2,8 @@
 
 - **Status**: Accepted (2026-12-15, the owner, on #1354 / #1427), with the points decided while writing: that Shale loads the sets (decision 1), the lists of port kinds and roles and the fit rule (decision 4), the limits (decision 9)
 - **Date**: 2026-12-15
-- **Specs**: SHAPE-001 to SHAPE-028 ([`docs/spec/shapes.md`](../spec/shapes.md)); EXT-127 ([`docs/spec/addon-api.md`](../spec/addon-api.md)) is the precedent; DRAW-001, DRAW-003, DRAW-009 ([`docs/spec/features.md`](../spec/features.md))
+- **Amended**: 2026-12-24 (#1427, #1642), see "Amendment 2026-12-24" at the end; where it differs from the decisions below, it holds
+- **Specs**: SHAPE-001 to SHAPE-064 ([`docs/spec/shapes.md`](../spec/shapes.md)); EXT-127 ([`docs/spec/addon-api.md`](../spec/addon-api.md)) is the precedent; DRAW-001, DRAW-003, DRAW-009 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1427 (this decision), #1354 (the epic), #1426 (groups in the Excalidraw editor), #1356 (the format-neutral drawing canvas), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0068](0068-note-templates-and-capture.md) (templates shipped by an add-on), [ADR-0077](0077-addon-sdk-and-two-classes.md)
 
@@ -181,3 +182,39 @@ checks every shipped set: every file parses, ids, aliases and port ids are uniqu
 - The add-on API for file formats, the display list and the edit operations: a separate ADR, also phase 0.
 - Import of `mxlibrary` files and of libraries from an address (phase 4).
 - Sharing sets between people.
+
+## Amendment 2026-12-24: the panel, typed ports, suggestions, own shapes, replacing
+
+Issues: #1427, #1642. The editor itself (one drawing editor for both file types) is the amendment of ADR-0083 of the same day.
+
+### Decided by the owner
+
+1. **The panel shows no bare icons.** Each shape has its picture, name, one-line description and ports with type and direction. The tree is library, family, shape; every level folds and a whole library can be switched off. Search stays (SHAPE-018, SHAPE-019).
+2. **Ports are drawn on the shape** with label and type. A selected port or device puts the fitting shapes on top ("Fits ..."), across the libraries switched on. The others are greyed but stay usable. Types help and never forbid; no warnings pop up (SHAPE-029, SHAPE-037, SHAPE-038).
+3. **Common IT, audio, DMX and KNX equipment** stands beside Extron as general shapes whose ports can be changed on the placed shape (SHAPE-039, SHAPE-040).
+4. **Suggested cables** only for the selected device, dimmed, inserted by double click, never written, exported or printed (SHAPE-041, SHAPE-042).
+5. **Own shapes and libraries** in the vault: a known icon or a loaded SVG, ports marked where they sit, properties of the shape and of each port (SHAPE-045).
+6. **"Turn into a device"** for ordinary elements and for library shapes (replace), for example an XTP installation upgraded to NAV; afterwards the ports are compared and there are actions for what does not fit (SHAPE-055 to SHAPE-063).
+
+### Proposed by the orchestrator, shown to the owner
+
+- **Ports** (replaces parts of decisions 3 and 4): new kinds `dmx`, `knx`, `hdbaset`; a port may have several modes (some DTP CrossPoint 4K outputs: DTP, XTP or HDBaseT) instead of being entered twice; it may also work with another kind or generation, with a note (DTP3 with DTP up to 4K at 30 Hz); HDMI and DVI fit "with adapter"; Dante and NAV are network ports with a protocol label; DMX runs out to in with thru; KNX is a bus; a port takes one cable or several; a port may have a free position in the picture. A fit means plausible only (SHAPE-009 to SHAPE-011, SHAPE-030 to SHAPE-036).
+- **Suggestions:** none for a taken port unless it takes several; the nearest candidate, the others when the port is selected; "Connect all"; a keyboard way; one undo step (SHAPE-043, SHAPE-044).
+- **Own shapes:** start from a copy of a shipped one; shipped sets stay read-only; ports snap to the edge but may sit anywhere; duplicate a port; description, link, keywords; an unknown type is `other` with a label. A loaded SVG passes the SVG safety of `src/svg_safe.rs` and is embedded in the drawing. Only Shale writes the files, through the safe write, never over an existing one (SHAPE-023, SHAPE-045 to SHAPE-049).
+- **Storage** (replaces decision 5): a label on the device (shape id, article number, set version) and a new one per port (port id, kinds, direction, cables). Excalidraw: `customData` on the elements of one group; cables are the normal bindings to the port elements. draw.io: a device cell with a child cell per port instead of one cell with invisible connection points, the labels as cell properties, cables as normal edges. No Shale data on cables. Detection is by labels only (SHAPE-014, SHAPE-015, SHAPE-050 to SHAPE-054).
+- **Replace:** keeps place, name, text, group and links; one device, the selection, or all of a kind on the board (with a page scope in draw.io); cables move by kind and direction, then label, then order, and are judged after all replacements; nothing is removed by default; a preview first; one undo step (SHAPE-055 to SHAPE-063).
+
+### Added while writing the rows, not yet shown to the owner
+
+- A device is not inserted into an Obsidian `.canvas`, which cannot keep labels and groups (SHAPE-054).
+- What is kept of a loaded SVG is a picture Shale writes anew from what it read, never the file's own bytes: `src/svg_safe.rs` checks what Shale reads and does not clean a text for other programs (SHAPE-048).
+- Changing the ports of a placed general shape is one undo step (SHAPE-040); a suggestion makes no undo step and no unsaved change (SHAPE-042).
+- "Update shapes" treats the cables of ports that are gone as a replacement does (SHAPE-017).
+
+### Round-trip tests
+
+Part of done (SHAPE-064). Proposed way, to be settled in its issue:
+
+- **In the normal tests:** fixtures that each of draw.io, Excalidraw and the Obsidian plugin has saved after a change (made once by hand, with the program version recorded), read by Shale and checked for devices, ports and cables. No program is needed to run them; they prove the past version only.
+- **For new versions:** a separate job with pinned copies that opens, changes and saves a drawing: Excalidraw's and draw.io's web code in a headless browser. The Obsidian plugin needs Obsidian itself and may stay a manual step with a saved fixture. Whether each can be scripted is not yet checked.
+
