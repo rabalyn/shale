@@ -169,6 +169,14 @@ pub struct Scroll {
     gesture: Gesture,
 }
 
+/// The height of every row of a list that scrolls by counting them (EXT-465): the row is drawn at least this high (its button's
+/// `min_size`), and a drawn row is no higher.
+pub(crate) fn row_height(ui: &egui::Ui) -> f32 {
+    let s = ui.spacing();
+    // (in whole points: a font's own height has fractions, which the painted text is rounded up from)
+    s.interact_size.y.max(ui.text_style_height(&egui::TextStyle::Body) + 2.0 * s.button_padding.y).ceil()
+}
+
 impl Scroll {
     /// Another list starts at its first row.
     pub fn top(&mut self) {

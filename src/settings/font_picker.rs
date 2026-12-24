@@ -76,6 +76,11 @@ pub struct Outcome {
     pub highlighted: Option<Option<String>>,
 }
 
+/// From the top of one row of the list to the top of the next: `show_rows` puts the item spacing between them.
+fn row_step(ui: &Ui) -> f32 {
+    crate::link_pages::row_height(ui) + ui.spacing().item_spacing.y
+}
+
 /// The picker for `current` (`None`: Shale's own font). `families` is the list of installed
 /// fonts; `searching` says it is not complete yet.
 pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[String], searching: bool, keymap: &Keymap, fonts: &mut FontState) -> Outcome {
@@ -85,8 +90,7 @@ pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[S
     if button.clicked() {
         // the list opens on the chosen font
         let sel = entries(families, "").iter().position(|e| e.map(str::to_string) == *current).unwrap_or(0);
-        let row = ui.text_style_height(&egui::TextStyle::Button) + ui.spacing().item_spacing.y + ui.spacing().button_padding.y * 2.0;
-        let offset = (sel as f32 * row - LIST_HEIGHT / 2.0).max(0.0);
+        let offset = (sel as f32 * row_step(ui) - LIST_HEIGHT / 2.0).max(0.0);
         ui.data_mut(|d| d.insert_temp(id, State { fresh: true, sel, offset, ..State::default() }));
     }
     let popup_id = Popup::default_response_id(&button);
@@ -124,12 +128,12 @@ pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[S
         if list.is_empty() {
             ui.label(egui::RichText::new("No font matches").small().color(crate::theme::palette().muted));
         }
-        let row_h = ui.text_style_height(&egui::TextStyle::Button) + ui.spacing().item_spacing.y + ui.spacing().button_padding.y * 2.0;
+        let row_h = crate::link_pages::row_height(ui);
         let mut area = egui::ScrollArea::vertical().id_salt(id.with("list")).max_height(LIST_HEIGHT).auto_shrink([false, true]);
         if opened {
             area = area.vertical_scroll_offset(st.offset);
         } else if moved {
-            let top = st.sel as f32 * row_h;
+            let top = st.sel as f32 * row_step(ui);
             if top < st.offset {
                 area = area.vertical_scroll_offset(top);
             } else if top + row_h > st.offset + LIST_HEIGHT {
@@ -152,7 +156,7 @@ pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[S
                     None => ListLook::Fallback,
                 };
                 let text = entry_text(ui, &label, &look);
-                let row = ui.add_sized([ui.available_width(), row_h - ui.spacing().item_spacing.y], egui::Button::selectable(i == st.sel, text));
+                let row = ui.add_sized([ui.available_width(), row_h], egui::Button::selectable(i == st.sel, text));
                 if row.clicked() {
                     *current = list[i].map(str::to_string);
                     picked = true;
@@ -220,5 +224,68 @@ mod tests {
         assert_eq!(job.text, format!("Sym  {}", crate::font_list::SYMBOL_SAMPLE));
         assert_ne!(job.sections[0].format.font_id.family, fam, "the name is in Shale's font");
         assert_eq!(job.sections[1].format.font_id.family, fam, "the sample is in the symbol font");
+    }
+
+    /// Every text and every filled rectangle of a frame, with what it was cut to.
+    fn painted<'a>(shape: &'a egui::Shape, clip: egui::Rect, out: &mut Vec<(&'a egui::Shape, egui::Rect)>) {
+        match shape {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| painted(s, clip, out)),
+            s => out.push((s, clip)),
+        }
+    }
+
+    // spec: EXT-463, EXT-465
+    #[test]
+    fn ext_463_the_highlighted_font_of_a_long_list_stays_in_sight() {
+        const FONTS: usize = 60;
+        let families: Vec<String> = (0..FONTS).map(|i| format!("Font {i:02}")).collect();
+        for zoom in [1.0, 1.6] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            ctx.set_zoom_factor(zoom);
+            let (mut fonts, keymap, mut current) = (FontState::new(), Keymap::default(), None);
+            let mut time = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                time += 0.05;
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 700.0))), time: Some(time), events, ..Default::default() };
+                let mut highlighted = None;
+                let mut out = ctx.run_ui(raw, |ui| highlighted = show(ui, "test", &mut current, &families, false, &keymap, &mut fonts).highlighted);
+                out.textures_delta.clear();
+                (highlighted.flatten(), out.shapes)
+            };
+            frame(vec![]);
+            let shapes = frame(vec![]).1;
+            let mut all = Vec::new();
+            shapes.iter().for_each(|c| painted(&c.shape, c.clip_rect, &mut all));
+            let button = all.iter().find_map(|(s, _)| match s {
+                egui::Shape::Text(t) if t.galley.job.text.starts_with(DEFAULT_ENTRY) => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            });
+            let pos = button.expect("the picker's button");
+            let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![press(true)]);
+            frame(vec![press(false)]);
+            (0..20).for_each(|_| drop(frame(vec![])));
+            for step in 0..FONTS {
+                frame(vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+                let (name, shapes) = frame(vec![]);
+                let name = name.unwrap_or_else(|| panic!("zoom {zoom}, step {step}: a font is highlighted"));
+                let mut all = Vec::new();
+                shapes.iter().for_each(|c| painted(&c.shape, c.clip_rect, &mut all));
+                let words = all.iter().find_map(|(s, _)| match s {
+                    egui::Shape::Text(t) if t.galley.job.text.starts_with(&name) => Some(t.visual_bounding_rect()),
+                    _ => None,
+                });
+                let words = words.unwrap_or_else(|| panic!("zoom {zoom}, step {step}: {name} is not drawn"));
+                let fill = ctx.global_style().visuals.selection.bg_fill;
+                let row = all.iter().find_map(|(s, clip)| match s {
+                    egui::Shape::Rect(r) if r.fill == fill && r.rect.contains(words.center()) => Some((r.rect, *clip)),
+                    _ => None,
+                });
+                let (row, clip) = row.unwrap_or_else(|| panic!("zoom {zoom}, step {step}: {name} is not marked"));
+                assert!(row.top() >= clip.top() - 0.5 && row.bottom() <= clip.bottom() + 0.5, "zoom {zoom}, step {step}: {name} {row:?} is not wholly in the list {clip:?}");
+            }
+        }
     }
 }

@@ -125,18 +125,27 @@ impl ShaleApp {
         }
     }
 
-    /// The keys of the scope Note view (KEY-014, KEY-015). While the file list or the search results have the keyboard, or a list of
-    /// suggestions is open, a key that starts a sequence (Ctrl+K) is not read: Ctrl+K is theirs then (KEY-077).
+    /// The keys of the scope Note view (KEY-014, KEY-015). While the file list or the search results have the keyboard, a key that
+    /// starts a sequence (Ctrl+K) is not read: Ctrl+K is theirs then (KEY-077).
     pub(crate) fn note_view_keys(&mut self, ui: &Ui) {
         if !self.note_keys_active(ui.ctx()) {
             self.keymap.cancel(crate::keys::Scope::NoteView);
             return;
         }
-        let single = self.tree.sel.is_some() || self.search.sel.is_some() || self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_open());
-        let pressed = ui.input_mut(|i| if single { self.keymap.poll_single(i, crate::keys::Scope::NoteView) } else { self.keymap.poll(i, crate::keys::Scope::NoteView) });
-        if let Some(a) = pressed {
+        let single = self.tree.sel.is_some() || self.search.sel.is_some();
+        if let Some(a) = self.poll_beside_list(ui, crate::keys::Scope::NoteView, single) {
             self.note_key(ui.ctx(), a);
         }
+    }
+
+    /// The action of `scope` for the keys of this frame; `single`: no sequence begins. While a list of the note takes keys (KEY-089)
+    /// none begins either and a waiting one is dropped: Ctrl+J and Ctrl+K are the list's.
+    pub(crate) fn poll_beside_list(&mut self, ui: &Ui, scope: crate::keys::Scope, single: bool) -> Option<KeyAction> {
+        let list = self.note_keys_active(ui.ctx()) && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_take_keys());
+        if list {
+            self.keymap.cancel(scope);
+        }
+        ui.input_mut(|i| if list || single { self.keymap.poll_single(i, scope) } else { self.keymap.poll(i, scope) })
     }
 
     /// The keys of the scope Boards (KEY-078): Shift+L / Shift+H (and Alt+Shift+Right / Left) move the selected card.
