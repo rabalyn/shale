@@ -514,7 +514,7 @@ class Servers(Base):
 
 
 class Certificates(unittest.TestCase):
-    """The seeding speaks TLS to the stack from the host, with the stack's own CA."""
+    """The seeding speaks TLS to two stacks from the host, with the stack's own CA."""
 
     def test_dev_199_the_certificates_of_the_matrix_and_feeds_stacks_pass_the_check_of_this_python(self):
         for stack, variable in (("matrix-env", "SHALE_MATRIX_ENV_DIR"), ("feeds-env", "SHALE_FEEDS_ENV_DIR")):
