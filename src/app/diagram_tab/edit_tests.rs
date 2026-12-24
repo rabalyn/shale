@@ -6,7 +6,7 @@ use super::ui_tests::{window_over, world, W};
 use crate::extension::diagram::testkit::{Fault, SaveOut, Script};
 use crate::i18n::{tr, tr_args};
 use crate::ui_test_support::HeldClock;
-use eframe::egui::{Event, Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use shale_fsio::fault::{self, Fault as Disk, Step};
 use shale_source_protocol::{EditOp, DIAGRAM_EDIT, DIAGRAM_SAVE};
 use std::path::Path;
@@ -86,7 +86,7 @@ fn ext_353_a_drag_moves_a_box_undo_and_redo_take_it_back_and_again_and_one_save_
     let _clock = HeldClock::new();
     let mut w = plan_world("diagram-edit-drag", SaveOut::Good);
     let (canvas, view) = (tab(&w).canvas, tab(&w).camera.view(tab(&w).canvas));
-    let from = view.to_screen(eframe::egui::Pos2::new(30.0, 25.0));
+    let from = view.to_screen(Pos2::new(30.0, 25.0));
     assert!(canvas.contains(from));
     let to = from + eframe::egui::vec2(5.0, 7.0) * view.zoom;
     w.hl.press_and_move(&mut w.app, from, &[from + (to - from) * 0.5, to]);
@@ -540,4 +540,122 @@ fn ext_367_quitting_with_a_diagram_that_could_not_be_saved_asks_before_the_windo
     assert!(out.viewport_commands.into_values().flatten().any(|c| c == eframe::egui::ViewportCommand::CancelClose));
     w.hl.frames(&mut w.app, 2);
     assert!(w.says(&tr("diagram-ask-title")));
+}
+
+/// Where the middle of an item of the page shown is on screen.
+fn middle(w: &W, id: &str) -> Pos2 {
+    let t = tab(w);
+    let [x, y, width, height] = t.shown().unwrap().page.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("no item {id}")).bounds.map(|v| v as f32);
+    t.camera.view(t.canvas).to_screen(Pos2::new(x + width / 2.0, y + height / 2.0))
+}
+
+fn pick(w: &mut W, id: &str) {
+    let at = middle(w, id);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+}
+
+fn items(w: &W) -> Vec<String> {
+    tab(w).shown().map_or_else(Vec::new, |s| s.page.items.iter().map(|i| i.id.clone()).collect())
+}
+
+/// Waits for the n-th edit to be made and its page read again.
+fn edited(w: &mut W, n: usize, what: &str, done: impl Fn(&W) -> bool) {
+    w.until(what, |w| w.seen.edits.load(Ordering::SeqCst) == n && tab(w).doc.as_ref().is_some_and(|d| !d.waits()) && done(w));
+}
+
+fn text_of_file(w: &W) -> String {
+    String::from_utf8(on_disk(w)).unwrap()
+}
+
+// spec: EXT-343, EXT-353
+#[test]
+fn ext_353_delete_takes_an_item_away_by_button_or_key_and_undo_brings_the_file_back() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-delete", SaveOut::Good);
+    pick(&mut w, "a");
+    w.click(&tr("diagram-delete-tip"));
+    edited(&mut w, 1, "a is gone", |w| items(w) == ["b"]);
+    save(&mut w);
+    assert_eq!(text_of_file(&w), "boxes\n# kept comment\nb 200 10\npage p2\nc 10 10\n");
+    key(&mut w, Key::Z);
+    // (the first save ran the change and its way back once more, in a session of its own: two calls more, EXT-366)
+    edited(&mut w, 4, "a is back", |w| items(w) == ["a", "b"]);
+    save(&mut w);
+    assert_eq!(on_disk(&w), PLAN);
+    pick(&mut w, "b");
+    let delete = |pressed| Event::Key { key: Key::Delete, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    w.hl.frame(&mut w.app, vec![delete(true)]);
+    w.hl.frame(&mut w.app, vec![delete(false)]);
+    edited(&mut w, 5, "b is gone", |w| items(w) == ["a"]);
+}
+
+// spec: EXT-346, EXT-353
+#[test]
+fn ext_346_a_drag_of_a_corner_resizes_the_item_with_one_op() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-resize", SaveOut::Good);
+    pick(&mut w, "a");
+    let view = tab(&w).camera.view(tab(&w).canvas);
+    let corner = crate::diagram_canvas::resize_corners(eframe::egui::Rect::from_min_size(Pos2::new(10.0, 10.0), eframe::egui::vec2(40.0, 30.0)), view.zoom)[3].0;
+    let from = view.to_screen(corner);
+    let to = from + eframe::egui::vec2(10.0, 20.0) * view.zoom;
+    w.hl.press_and_move(&mut w.app, from, &[from + (to - from) * 0.5, to]);
+    w.hl.release(&mut w.app, to);
+    edited(&mut w, 1, "a is bigger", |w| {
+        let [x, y, width, height] = tab(w).shown().unwrap().page.items.iter().find(|i| i.id == "a").unwrap().bounds;
+        (x, y) == (10.0, 10.0) && (width - 50.0).abs() < 0.01 && (height - 50.0).abs() < 0.01
+    });
+    assert_eq!(tab(&w).camera.view(tab(&w).canvas).offset, view.offset, "the drag of a corner does not pan");
+}
+
+// spec: EXT-343, EXT-346, EXT-353
+#[test]
+fn ext_343_text_style_a_new_shape_and_a_connector_are_one_op_each_and_saved_together() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-controls", SaveOut::Good);
+    pick(&mut w, "a");
+    w.click(&tr("diagram-text-tip"));
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![Event::Text("web".into())]);
+    w.click(&tr("diagram-text-apply"));
+    edited(&mut w, 1, "the text", |w| !tab(w).shown().unwrap().page.items.iter().find(|i| i.id == "a").unwrap().texts.is_empty());
+    w.click(&tr("diagram-style"));
+    w.click(&tr_args("diagram-style-value", &[("name", &tr("diagram-style-fill")), ("value", "#dae8fc")]));
+    edited(&mut w, 2, "the fill", |_| true);
+    w.click(&tr("diagram-insert"));
+    w.click(&tr("diagram-shape-rectangle"));
+    edited(&mut w, 3, "a third shape", |w| items(w).len() == 3);
+    let new = tab(&w).doc.as_ref().unwrap().selected.clone().expect("the new shape is selected");
+    assert!(new.starts_with("shale-"), "{new}");
+    pick(&mut w, "a");
+    w.click(&tr("diagram-connect-tip"));
+    assert!(w.says(&tr("diagram-connect-pick")));
+    pick(&mut w, "b");
+    edited(&mut w, 4, "the connector", |w| items(w).len() == 4);
+    assert_eq!(on_disk(&w), PLAN, "nothing is written by the edits");
+    save(&mut w);
+    let text = text_of_file(&w);
+    assert!(text.contains("\na 10 10 text=web fillColor=#dae8fc\n") || text.contains("\na 10 10 text=web fill=#dae8fc\n"), "{text}");
+    assert!(text.contains(&format!("\n{new} ")) && text.contains("from=a to=b"), "{text}");
+}
+
+// spec: EXT-364, EXT-367
+#[test]
+fn ext_364_a_text_that_is_being_typed_keeps_the_file_from_being_opened_again() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-typing", SaveOut::Good);
+    pick(&mut w, "a");
+    w.click(&tr("diagram-text-tip"));
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![Event::Text("web".into())]);
+    std::fs::write(w.vault.join("Plan.boxes"), THEIRS).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(crate::vault::FileStamp::of(&w.vault.join("Plan.boxes")))).unwrap();
+    let watch = &mut w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().watch;
+    (watch.check, watch.force) = (Some(rx), true);
+    w.hl.frames(&mut w.app, 3);
+    w.until("nothing is on its way", |w| tab(w).watch.reopen.is_none());
+    // break: the `typing` arm of `holds_edits`
+    assert_eq!(w.seen.opens().len(), 1);
+    assert_eq!(tab(&w).doc.as_ref().unwrap().typing.as_ref().map(|t| t.1.as_str()), Some("web"));
 }

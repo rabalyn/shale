@@ -12,7 +12,7 @@ fn entry(data_root: &Path, abs: &Path) -> PathBuf {
 }
 
 pub(in crate::app) fn read(data_root: &Path, abs: &Path) -> Option<Stamp> {
-    Stamp::from_token(&crate::fsutil::read_to_string(&entry(data_root, abs)).ok()?)
+    Stamp::from_token(&crate::fsutil::read_to_string(entry(data_root, abs)).ok()?)
 }
 
 /// Keeps `stamp` for `abs`. A failure is not told: the next write then makes a copy it would not need.

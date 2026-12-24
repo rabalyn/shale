@@ -80,3 +80,18 @@ With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in pla
 - **Word**: a diagram is a **PNG picture** (two pixels for each unit of the diagram, so it stays sharp on a dense screen), on a transparent ground in the light colours, as wide as it is on screen and no wider than the text of the page. Word needs pandoc as before; the picture is made by Shale.
 - A **book** or a folder export does the same for each note of it, with any engine.
 - A diagram that cannot be drawn is the code block in these too, with the line "Not drawn as a diagram: why." under it.
+
+# draw.io files
+
+With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio` or `.dio` file opens in a tab of its own, and you can change it there:
+
+- **Move** a box by dragging it, **resize** it by dragging one of the four corners of the selected one.
+- **Edit text**: double click an item, or select it and press **Edit text**. Ctrl+Enter or a click elsewhere keeps what you typed, Escape drops it. A text with formatting of its own cannot be changed here.
+- **Style**: the fill, line and text colours, the line width, the text size, dashed or solid lines.
+- **Insert shape**: a rectangle, a rounded rectangle, an ellipse, a rhombus or a text, in the middle of what you see.
+- **Connect**: select an item, press **Connect** and click the other one.
+- **Delete** (also the Delete key) removes the selected item. **Undo** and **Redo** work as in a drawing.
+
+Edits are saved after a short rest, or at once with **Save**. Only what you changed is rewritten; the rest of the file stays as it was. When the file holds something Shale did not write, a copy of it goes into the vault's trash before the first change. When another program changed the file meanwhile, its version stays and yours is written next to it as a conflict copy. When a change cannot be saved, the file stays as it was, and closing the tab or quitting asks first; kept changes are offered again the next time you open the diagram.
+
+`.drawio.svg` and `.drawio.png` files are shown, not changed. Links in diagrams are not rewritten when you rename a note: the message of the rename names the diagrams that still point at the old name.

@@ -1,19 +1,51 @@
-//! The files the test helper can edit: lines of the form `id x y` for a box of 40 by 30, `page <id>` for the start of a page (the first is `p1`), and `#` comments that no page shows; the
+//! The files the test helper can edit: lines of the form `id x y` for a box of 40 by 30 (followed by `key=value` words for what an edit changed: `w`, `h`, `text`, `from`, `to` and the style keys), `page <id>` for the start of a page (the first is `p1`), and `#` comments that no page shows; the
 //! first line is `boxes`.
 #![cfg(test)]
 
 use super::testkit::{page_json, SaveOut};
-use shale_source_protocol::{DiagramPageInfo, DisplayItem, DisplayPage, EditOp, ItemKind};
+use shale_source_protocol::{DiagramPageInfo, DisplayItem, DisplayPage, EditOp, ItemKind, Splice};
 
 #[derive(Clone)]
 enum Line {
     Page(String),
-    Item(String, f64, f64),
+    Item(String, f64, f64, Extra),
     Other(String),
 }
 
-/// The items of one page: id, x and y.
-type Items<'a> = Vec<(&'a str, f64, f64)>;
+/// The `key=value` words of a line, in the order they were set.
+type Extra = Vec<(String, String)>;
+
+/// The items of one page: id, x, y and the words.
+type Items<'a> = Vec<(&'a str, f64, f64, &'a Extra)>;
+
+fn set(extra: &mut Extra, key: &str, value: Option<String>) {
+    let at = extra.iter().position(|(k, _)| k == key);
+    match (at, value) {
+        (Some(at), Some(value)) => extra[at].1 = value,
+        (Some(at), None) => drop(extra.remove(at)),
+        (None, Some(value)) => extra.push((key.to_string(), value)),
+        (None, None) => {}
+    }
+}
+
+fn get<'a>(extra: &'a Extra, key: &str) -> Option<&'a str> {
+    extra.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+fn size(extra: &Extra, key: &str, other: f64) -> f64 {
+    get(extra, key).and_then(|v| v.parse().ok()).unwrap_or(other)
+}
+
+/// The item of one line: its text, if it has one, as one run.
+fn item(id: &str, x: f64, y: f64, extra: &Extra) -> DisplayItem {
+    let bounds = [x, y, size(extra, "w", 40.0), size(extra, "h", 30.0)];
+    let mut item = DisplayItem::new(id, "l1", ItemKind::Placeholder, bounds);
+    if let Some(text) = get(extra, "text") {
+        let text = serde_json::json!({"rect": bounds, "align": "center", "valign": "middle", "runs": [{"text": text.replace('+', " "), "size": 12.0}]});
+        item.texts = serde_json::from_value(text).into_iter().collect();
+    }
+    item
+}
 
 pub(super) struct Boxes {
     lines: Vec<Line>,
@@ -28,8 +60,8 @@ impl Boxes {
             let words: Vec<&str> = l.split(' ').collect();
             match words.as_slice() {
                 ["page", id] => Line::Page((*id).to_string()),
-                [id, x, y] => match (x.parse(), y.parse()) {
-                    (Ok(x), Ok(y)) => Line::Item((*id).to_string(), x, y),
+                [id, x, y, rest @ ..] if rest.iter().all(|w| w.contains('=')) => match (x.parse(), y.parse()) {
+                    (Ok(x), Ok(y)) => Line::Item((*id).to_string(), x, y, rest.iter().filter_map(|w| w.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()),
                     _ => Line::Other(l.to_string()),
                 },
                 _ => Line::Other(l.to_string()),
@@ -43,7 +75,7 @@ impl Boxes {
         for line in lines {
             out += match line {
                 Line::Page(id) => format!("page {id}"),
-                Line::Item(id, x, y) => format!("{id} {x} {y}"),
+                Line::Item(id, x, y, extra) => extra.iter().fold(format!("{id} {x} {y}"), |line, (k, v)| format!("{line} {k}={v}")),
                 Line::Other(text) => text.clone(),
             }
             .as_str();
@@ -58,7 +90,7 @@ impl Boxes {
         for line in &self.lines {
             match line {
                 Line::Page(id) => pages.push((id.clone(), Vec::new())),
-                Line::Item(id, x, y) => pages.last_mut().into_iter().for_each(|p| p.1.push((id.as_str(), *x, *y))),
+                Line::Item(id, x, y, extra) => pages.last_mut().into_iter().for_each(|p| p.1.push((id.as_str(), *x, *y, extra))),
                 Line::Other(_) => {}
             }
         }
@@ -73,7 +105,7 @@ impl Boxes {
         let mut shown: DisplayPage = serde_json::from_slice(&page_json(page, 0)).unwrap();
         for (id, items) in self.split() {
             if id == page {
-                shown.items = items.iter().map(|(id, x, y)| DisplayItem::new(id, "l1", ItemKind::Placeholder, [*x, *y, 40.0, 30.0])).collect();
+                shown.items = items.iter().map(|(id, x, y, extra)| item(id, *x, *y, extra)).collect();
             }
         }
         serde_json::to_vec(&shown).unwrap()
@@ -87,23 +119,86 @@ impl Boxes {
         }
     }
 
-    /// `move` only; the answer is the ops that undo these.
-    pub(super) fn apply(&mut self, ops: &[EditOp]) -> Result<Vec<EditOp>, &'static str> {
-        let mut inverse = Vec::new();
-        for op in ops {
-            let EditOp::Move { ids, dx, dy } = op else { return Err("this op is not known") };
-            for wanted in ids {
-                let found = self.lines.iter_mut().find_map(|l| match l {
-                    Line::Item(id, x, y) if id == wanted => Some((x, y)),
-                    _ => None,
-                });
-                let Some((x, y)) = found else { return Err("no such item") };
-                (*x, *y) = (*x + dx, *y + dy);
+    fn find(&mut self, wanted: &str) -> Result<(&mut f64, &mut f64, &mut Extra), &'static str> {
+        let found = self.lines.iter_mut().find_map(|l| match l {
+            Line::Item(id, x, y, extra) if id == wanted => Some((x, y, extra)),
+            _ => None,
+        });
+        found.ok_or("no such item")
+    }
+
+    fn add(&mut self, id: &str, x: f64, y: f64, extra: Extra) -> Result<(), &'static str> {
+        if self.find(id).is_ok() {
+            return Err("the id is taken");
+        }
+        let end = self.lines.iter().position(|l| matches!(l, Line::Page(_))).unwrap_or(self.lines.len());
+        self.lines.insert(end, Line::Item(id.to_string(), x, y, extra));
+        Ok(())
+    }
+
+    fn one(&mut self, op: &EditOp, removed: &mut Vec<String>) -> Result<(), &'static str> {
+        let word = |v: &str| v.replace(' ', "+");
+        match op {
+            EditOp::Move { ids, dx, dy } => {
+                for id in ids {
+                    let (x, y, _) = self.find(id)?;
+                    (*x, *y) = (*x + dx, *y + dy);
+                }
             }
-            inverse.insert(0, EditOp::Move { ids: ids.clone(), dx: -dx, dy: -dy });
+            EditOp::Resize { id, dx, dy, dw, dh } => {
+                let (x, y, extra) = self.find(id)?;
+                (*x, *y) = (*x + dx, *y + dy);
+                let (w, h) = (size(extra, "w", 40.0) + dw, size(extra, "h", 30.0) + dh);
+                set(extra, "w", Some(w.to_string()));
+                set(extra, "h", Some(h.to_string()));
+            }
+            EditOp::SetText { id, text } => set(self.find(id)?.2, "text", Some(word(text))),
+            EditOp::SetStyle { ids, key, value } => {
+                for id in ids {
+                    let key = serde_json::to_value(key).ok().and_then(|v| v.as_str().map(str::to_string)).ok_or("key")?;
+                    set(self.find(id)?.2, &key, value.clone());
+                }
+            }
+            EditOp::Insert { id, x, y, width, height, text, .. } => {
+                let mut extra = vec![("w".to_string(), width.to_string()), ("h".to_string(), height.to_string())];
+                if !text.is_empty() {
+                    set(&mut extra, "text", Some(word(text)));
+                }
+                self.add(id, *x, *y, extra)?;
+            }
+            EditOp::Connect { id, source, target } => {
+                self.find(source)?;
+                self.find(target)?;
+                self.add(id, 0.0, 0.0, vec![("from".to_string(), source.clone()), ("to".to_string(), target.clone())])?;
+            }
+            EditOp::Delete { ids } => {
+                for wanted in ids {
+                    self.find(wanted)?;
+                    self.lines.retain(|l| !matches!(l, Line::Item(id, ..) if id == wanted));
+                    removed.push(wanted.clone());
+                }
+            }
+            EditOp::Restore { .. } => return Err("restore stands alone"),
+        }
+        Ok(())
+    }
+
+    /// The answer is the ops that undo these, and the ids of the items that are gone.
+    pub(super) fn apply(&mut self, ops: &[EditOp]) -> Result<(Vec<EditOp>, Vec<String>), &'static str> {
+        let before = String::from_utf8(Boxes::text(&self.lines)).map_err(|_| "text")?;
+        let mut removed = Vec::new();
+        for op in ops {
+            match op {
+                EditOp::Restore { splices } => {
+                    let was = splices.first().ok_or("no splice")?.was.clone();
+                    self.lines = Boxes::parse(was.as_bytes()).ok_or("splice")?.lines;
+                }
+                op => self.one(op, &mut removed)?,
+            }
         }
         self.revision += 1;
-        Ok(inverse)
+        let now = String::from_utf8(Boxes::text(&self.lines)).map_err(|_| "text")?;
+        Ok((vec![EditOp::Restore { splices: vec![Splice { at: 0, now, was: before }] }], removed))
     }
 
     pub(super) fn save(&self, how: SaveOut, original: Vec<u8>) -> Vec<u8> {

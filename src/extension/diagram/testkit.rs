@@ -492,7 +492,7 @@ fn on_edit(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
     }
     match boxes.apply(&p.ops) {
         Ok(_) if seen.bad_edit_answer.swap(false, Ordering::SeqCst) => peer.answer(r, json!({"bad": true})),
-        Ok(inverse) => peer.answer(r, DiagramEdited { revision: boxes.revision, removed: Vec::new(), inverse }),
+        Ok((inverse, removed)) => peer.answer(r, DiagramEdited { revision: boxes.revision, removed, inverse }),
         Err(why) => peer.refuse(r, why),
     }
 }

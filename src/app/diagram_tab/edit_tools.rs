@@ -1,0 +1,293 @@
+//! The controls that change a diagram beyond moving it (EXT-343, EXT-344, EXT-346): delete, text, style, insert and connect in the toolbar, and the resize of a selected item. Each
+//! control sends one op; the page is read again from the add-on, so what is shown is what is saved.
+
+use super::edit::Doc;
+use super::tab::DiagramTab;
+use crate::i18n::{tr, tr_args};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Ui, Vec2};
+use shale_source_protocol::{DisplayItem, EditOp, NewShape, StyleKey};
+
+/// The colours offered for the fill, the line and the text.
+const COLOURS: [&str; 8] = ["none", "#ffffff", "#000000", "#dae8fc", "#d5e8d4", "#ffe6cc", "#f8cecc", "#e1d5e7"];
+const WIDTHS: [&str; 3] = ["1", "2", "4"];
+const SIZES: [&str; 4] = ["10", "12", "16", "24"];
+/// The size of an inserted shape, in page units.
+const NEW_SIZE: Vec2 = Vec2::new(120.0, 60.0);
+
+/// The text of an item, its lines as they are shown.
+fn label(item: &DisplayItem) -> String {
+    item.texts.iter().map(|t| t.runs.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
+/// The rectangle of an item after its corner `corner` (in the order of `resize_corners`) moved by `by`; never smaller than one unit.
+pub(super) fn resized(r: Rect, corner: usize, by: Vec2) -> Rect {
+    let (left, top) = (corner.is_multiple_of(2), corner < 2);
+    let mut out = r;
+    if left {
+        out.min.x = (r.min.x + by.x).min(r.max.x - 1.0);
+    } else {
+        out.max.x = (r.max.x + by.x).max(r.min.x + 1.0);
+    }
+    if top {
+        out.min.y = (r.min.y + by.y).min(r.max.y - 1.0);
+    } else {
+        out.max.y = (r.max.y + by.y).max(r.min.y + 1.0);
+    }
+    out
+}
+
+/// What a control of the toolbar asks for.
+enum Ask {
+    Delete,
+    Type,
+    Connect,
+    Insert(NewShape),
+    Style(StyleKey, Option<&'static str>),
+    Typed,
+    DropTyped,
+}
+
+fn colour_of(value: &str) -> Color32 {
+    crate::diagram_canvas::parse_color(value).unwrap_or(Color32::TRANSPARENT)
+}
+
+/// One row of swatches of a colour key.
+fn swatches(ui: &mut Ui, key: StyleKey, name: &str, ask: &mut Option<Ask>) {
+    ui.label(name);
+    ui.horizontal(|ui| {
+        for value in COLOURS {
+            let tip = tr_args("diagram-style-value", &[("name", name), ("value", value)]);
+            let text = if value == "none" { "∅" } else { " " };
+            let b = ui.add(egui::Button::new(text).fill(colour_of(value)).min_size(Vec2::splat(18.0)));
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            if b.on_hover_text(&tip).clicked() {
+                *ask = Some(Ask::Style(key, Some(value)));
+                ui.close();
+            }
+        }
+    });
+}
+
+/// One row of numbers of a key.
+fn numbers(ui: &mut Ui, key: StyleKey, name: &str, values: &[&'static str], ask: &mut Option<Ask>) {
+    ui.label(name);
+    ui.horizontal(|ui| {
+        for value in values {
+            let tip = tr_args("diagram-style-value", &[("name", name), ("value", value)]);
+            let b = ui.button(*value);
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            if b.clicked() {
+                *ask = Some(Ask::Style(key, Some(value)));
+                ui.close();
+            }
+        }
+    });
+}
+
+fn style_menu(ui: &mut Ui, ask: &mut Option<Ask>) {
+    ui.menu_button(tr("diagram-style"), |ui| {
+        swatches(ui, StyleKey::Fill, &tr("diagram-style-fill"), ask);
+        swatches(ui, StyleKey::Stroke, &tr("diagram-style-stroke"), ask);
+        swatches(ui, StyleKey::FontColor, &tr("diagram-style-font-colour"), ask);
+        numbers(ui, StyleKey::StrokeWidth, &tr("diagram-style-width"), &WIDTHS, ask);
+        numbers(ui, StyleKey::FontSize, &tr("diagram-style-font-size"), &SIZES, ask);
+        ui.horizontal(|ui| {
+            for (text, value) in [(tr("diagram-style-dashed"), "1"), (tr("diagram-style-solid"), "0")] {
+                if ui.button(text).clicked() {
+                    *ask = Some(Ask::Style(StyleKey::Dashed, Some(value)));
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+fn insert_menu(ui: &mut Ui, ask: &mut Option<Ask>) {
+    let shapes = [
+        (NewShape::Rectangle, tr("diagram-shape-rectangle")),
+        (NewShape::Rounded, tr("diagram-shape-rounded")),
+        (NewShape::Ellipse, tr("diagram-shape-ellipse")),
+        (NewShape::Rhombus, tr("diagram-shape-rhombus")),
+        (NewShape::Text, tr("diagram-shape-text")),
+    ];
+    ui.menu_button(tr("diagram-insert"), |ui| {
+        for (shape, name) in shapes {
+            if ui.button(name).clicked() {
+                *ask = Some(Ask::Insert(shape));
+                ui.close();
+            }
+        }
+    });
+}
+
+impl DiagramTab {
+    /// The item that is selected on the page shown.
+    pub(super) fn selected_item(&self) -> Option<&DisplayItem> {
+        let id = self.doc.as_ref()?.selected.as_ref()?;
+        self.shown()?.page.items.iter().find(|i| i.id == *id)
+    }
+
+    pub(super) fn tools_bar(&mut self, ui: &mut Ui) {
+        if self.doc.is_none() || self.shown().is_none() {
+            return;
+        }
+        let takes = self.takes_edits();
+        let selected = self.selected_item().is_some();
+        let connecting = self.doc.as_ref().is_some_and(|d| d.connecting.is_some());
+        let mut ask = None;
+        ui.add_enabled_ui(takes, |ui| insert_menu(ui, &mut ask));
+        ui.add_enabled_ui(takes && selected, |ui| {
+            style_menu(ui, &mut ask);
+            let tools = [(tr("diagram-text"), tr("diagram-text-tip"), Ask::Type), (tr("diagram-connect"), tr("diagram-connect-tip"), Ask::Connect), (tr("diagram-delete"), tr("diagram-delete-tip"), Ask::Delete)];
+            for (text, tip, what) in tools {
+                let b = ui.button(text);
+                b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+                if b.on_hover_text(&tip).clicked() {
+                    ask = Some(what);
+                }
+            }
+        });
+        if connecting {
+            ui.label(tr("diagram-connect-pick"));
+        }
+        self.typing_field(ui, &mut ask);
+        if let Some(ask) = ask {
+            self.tool(ask);
+        }
+    }
+
+    /// The field of the text of an item while it is typed. Leaving the field keeps what was typed, as Ctrl+Enter does; Escape and the button drop it.
+    fn typing_field(&mut self, ui: &mut Ui, ask: &mut Option<Ask>) {
+        let Some((_, text)) = self.doc.as_mut().and_then(|d| d.typing.as_mut()) else { return };
+        let id = ui.make_persistent_id("diagram-text-field");
+        let had = ui.memory(|m| m.has_focus(id));
+        // (taken before the field, or Ctrl+Enter would become a new line in it)
+        let done = had && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+        let left = had && ui.input(|i| i.key_pressed(Key::Escape));
+        let field = ui.add(egui::TextEdit::multiline(text).id(id).desired_rows(1).desired_width(220.0).hint_text(tr("diagram-text")));
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, tr("diagram-text-field")));
+        if ui.memory(|m| m.focused().is_none()) && !left {
+            field.request_focus();
+        }
+        if done || (field.lost_focus() && !left) || ui.button(tr("diagram-text-apply")).clicked() {
+            *ask = Some(Ask::Typed);
+        }
+        if ui.button(tr("diagram-drop-text")).clicked() || left {
+            *ask = Some(Ask::DropTyped);
+        }
+    }
+
+    fn tool(&mut self, ask: Ask) {
+        match ask {
+            Ask::Delete => self.delete_selected(),
+            Ask::Type => self.start_typing(),
+            Ask::Connect => {
+                if let Some(doc) = self.doc.as_mut() {
+                    doc.connecting = doc.selected.clone();
+                }
+            }
+            Ask::Insert(shape) => self.insert(shape),
+            Ask::Style(key, value) => {
+                if let Some(id) = self.selected_item().map(|i| i.id.clone()) {
+                    self.apply(vec![EditOp::SetStyle { ids: vec![id], key, value: value.map(str::to_string) }]);
+                }
+            }
+            Ask::Typed => {
+                if let Some((id, text)) = self.doc.as_mut().and_then(|d| d.typing.take()) {
+                    self.apply(vec![EditOp::SetText { id, text }]);
+                }
+            }
+            Ask::DropTyped => {
+                if let Some(doc) = self.doc.as_mut() {
+                    doc.typing = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn start_typing(&mut self) {
+        let Some((id, text)) = self.selected_item().map(|i| (i.id.clone(), label(i))) else { return };
+        if let Some(doc) = self.doc.as_mut().filter(|_| self.watch.reopen.is_none()) {
+            doc.typing = Some((id, text));
+        }
+    }
+
+    pub(super) fn delete_selected(&mut self) {
+        let Some(id) = self.selected_item().map(|i| i.id.clone()) else { return };
+        if !self.takes_edits() {
+            return;
+        }
+        if let Some(doc) = self.doc.as_mut() {
+            doc.selected = None;
+            doc.connecting = None;
+            doc.typing = None;
+        }
+        self.apply(vec![EditOp::Delete { ids: vec![id] }]);
+    }
+
+    /// A new plain shape in the middle of what is seen, and selected.
+    fn insert(&mut self, shape: NewShape) {
+        let middle = self.camera.view(self.canvas).to_world(self.canvas.center()) - NEW_SIZE * 0.5;
+        if !self.takes_edits() {
+            return;
+        }
+        let id = self.new_id();
+        if let Some(doc) = self.doc.as_mut() {
+            doc.selected = Some(id.clone());
+        }
+        let (x, y) = (f64::from(middle.x.round()), f64::from(middle.y.round()));
+        // (a text shape without a text would not be seen)
+        let text = if shape == NewShape::Text { tr("diagram-shape-text") } else { String::new() };
+        self.apply(vec![EditOp::Insert { id, shape, x, y, width: f64::from(NEW_SIZE.x), height: f64::from(NEW_SIZE.y), text }]);
+    }
+
+    /// An id no item of the file has: the host gives the ids (EXT-350), made from the time and a count.
+    pub(super) fn new_id(&mut self) -> String {
+        let n = self.doc.as_mut().map_or(0, Doc::next_number);
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        format!("shale-{time:x}-{n}")
+    }
+
+    /// The click that ends a connection: from the item picked before to the one at `to`.
+    pub(super) fn connect_to(&mut self, target: Option<String>) {
+        let Some(source) = self.doc.as_mut().and_then(|d| d.connecting.take()) else { return };
+        let Some(target) = target.filter(|t| *t != source) else { return };
+        let id = self.new_id();
+        self.apply(vec![EditOp::Connect { id, source, target }]);
+    }
+
+    /// Delete removes the selected item, Escape leaves a connection that was started.
+    pub(super) fn tool_keys(&mut self, ui: &Ui) {
+        if self.doc.as_ref().is_none_or(|d| d.typing.is_some()) {
+            return;
+        }
+        let (delete, leave) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace), i.consume_key(Modifiers::NONE, Key::Escape)));
+        if leave {
+            if let Some(doc) = self.doc.as_mut() {
+                doc.connecting = None;
+            }
+        }
+        if delete {
+            self.delete_selected();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::Pos2;
+
+    // spec: EXT-346
+    #[test]
+    fn ext_346_a_corner_moves_its_two_sides_and_the_box_never_turns_inside_out() {
+        let r = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(50.0, 40.0));
+        let at = |c, x, y| resized(r, c, Vec2::new(x, y));
+        assert_eq!(at(0, -5.0, -5.0), Rect::from_min_max(Pos2::new(5.0, 5.0), Pos2::new(50.0, 40.0)));
+        assert_eq!(at(1, 5.0, -5.0), Rect::from_min_max(Pos2::new(10.0, 5.0), Pos2::new(55.0, 40.0)));
+        assert_eq!(at(2, -5.0, 5.0), Rect::from_min_max(Pos2::new(5.0, 10.0), Pos2::new(50.0, 45.0)));
+        assert_eq!(at(3, 5.0, 5.0), Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(55.0, 45.0)));
+        assert_eq!(at(3, -100.0, -100.0).size(), Vec2::splat(1.0));
+        assert_eq!(at(0, 100.0, 100.0).size(), Vec2::splat(1.0));
+    }
+}

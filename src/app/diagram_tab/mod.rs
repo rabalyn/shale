@@ -14,6 +14,7 @@
 //! keep their own suffixes. Every way of opening a file (the tree, a link, the switcher, a search result, a restored tab) passes there.
 
 mod edit;
+mod edit_tools;
 mod edit_view;
 mod links;
 mod pages;
@@ -337,10 +338,8 @@ impl ShaleApp {
     pub(crate) fn diagram_tab_closed(&mut self, view: &View) {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
-                // (edits keep the tab until they are written; a save that did not work is asked about, one that is on its way is not news)
-                if self.diagram_tabs.get(rel).is_some_and(|t| t.dirty()) {
-                    self.ask_about_closed_diagrams();
-                } else {
+                // (edits keep the tab until they are written; `look_at_diagrams` asks about a save that did not work)
+                if !self.diagram_tabs.get(rel).is_some_and(|t| t.dirty()) {
                     self.diagram_tabs.forget(rel);
                 }
             }

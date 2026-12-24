@@ -75,9 +75,22 @@ pub(crate) struct Doc {
     /// The item the person selected, and a drag of it that is under way (its start in page units).
     pub selected: Option<String>,
     pub drag: Option<eframe::egui::Pos2>,
+    /// A corner of the selected item that is dragged (in the order of `resize_corners`) and where the drag started.
+    pub resizing: Option<(usize, eframe::egui::Pos2)>,
+    /// The item a connection starts at, while the other end is not picked.
+    pub connecting: Option<String>,
+    /// The item whose text is being typed, and the text so far.
+    pub typing: Option<(String, String)>,
+    /// How many ids were given.
+    given: u64,
 }
 
 impl Doc {
+    pub(super) fn next_number(&mut self) -> u64 {
+        self.given += 1;
+        self.given
+    }
+
     pub(super) fn new(base: Arc<[u8]>, ours: Option<Stamp>) -> Doc {
         Doc {
             base,
@@ -100,6 +113,10 @@ impl Doc {
             last_edit: crate::scheduler::now(),
             selected: None,
             drag: None,
+            resizing: None,
+            connecting: None,
+            typing: None,
+            given: 0,
         }
     }
 
@@ -345,7 +362,7 @@ impl DiagramTab {
 
     /// The file is not to be opened again: there are edits, or the session is being brought back.
     pub(super) fn holds_edits(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| d.dirty() || !d.in_step())
+        self.doc.as_ref().is_some_and(|d| d.dirty() || !d.in_step() || d.typing.is_some())
     }
 
     /// An edit is accepted: not while the file is on its way to being opened again.
