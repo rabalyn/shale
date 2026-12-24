@@ -29,7 +29,7 @@ TOP = {
 # `servers`: the real memory of the stack copies' containers at the end of an account run (DEV-220, so `[servers_mb]` can be replaced by measured values)
 # `limit`: the hard limit of Shale's group and what the kernel counted there, `servers_ended`: servers it ended (DEV-227)
 # `cap`: the memory cap of a G point and what the kernel said (DEV-217); `kernel_only`: a run without a sampler, only the kernel's peaks at the end (H5, DEV-219)
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool, "servers": dict, "limit": dict, "servers_ended": list, "swap_kb": int, "largest": list, "tries": list}
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool, "servers": dict, "limit": dict, "servers_ended": list, "swap_kb": int, "largest": list, "tries": list, "prefilled": dict}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive

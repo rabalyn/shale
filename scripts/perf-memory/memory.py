@@ -241,6 +241,9 @@ def child_run(spec_path, result_path, limit_s, place="unshare"):
                     pass
 
 
+PREFILLED = "SHALE_MEMORY_PREFILLED"  # prefill.ENV_VAR
+
+
 def make_spec(a, cfg, p, run_no, vault_src, run_dir, build, extra=None):
     return {"point": p, "run_no": run_no, "cfg": cfg, "binary": a.binary, "addons": a.addons, "tools": dict(t.split("=", 1) for t in a.tool), "vault_src": vault_src, "run_dir": run_dir, "build": build, "series_dir": a.series, **(extra or {})}
 
@@ -400,7 +403,8 @@ def safe_append(path, rec):
         memdata.append(path, rec)
     except ValueError as e:
         rec.update({"outcome": "failed", "reason": memdata.scrub(str(e))[:300], "settled": None, "peak": None, "pss_ok": False})
-        rec.pop("phases", None)
+        for extra in ("phases", "largest", "tries", "prefilled", "servers_ended", "notes"):  # what could itself be the reason it was refused
+            rec.pop(extra, None)
         memdata.append(path, rec)
 
 
@@ -469,6 +473,7 @@ class Stage:
             self.cfg["guards"]["extra_paths"] = podman_storage()
         runenv.remove_stale(self.a.run_dir)
         runenv.guard_signals()
+        self.update(prefilled=os.environ.get(PREFILLED, ""))
         final = "crashed: see harness.log"
         try:
             final = self.loop(folders)
@@ -516,6 +521,8 @@ class Stage:
             settled = any(self.outcomes.get((p["id"], k)) in SETTLED_AS for k in range(1, n))
             rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled)
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
+            if "prefilled" in rec[0]:
+                rec[0]["prefilled"] = {k: memdata.scrub(v) for k, v in rec[0]["prefilled"].items()}
             safe_append(a.data, rec[0])
             records.append(rec[0])
             if self.crashes:
@@ -738,6 +745,7 @@ def add_run_args(ap):
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
     ap.add_argument("--run-root", help="a folder on disk for the run folders and all scratch (TMPDIR is <folder>/tmp; default: the run folders below [guards] run_dir of points.toml)")
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
+    ap.add_argument("--prefilled", help=f"the folder of the test servers filled ahead with prefill.py (sets {PREFILLED} for the stage; without either the stage seeds its own copies)")
     ap.add_argument("--zammad-upstream", help="the folder tests/zammad-env/.work/upstream of a checkout: the first start of a Zammad copy clones its compose project from the internet, so it is copied from here (without it the Zammad points are skipped)")
     ap.add_argument("--build-version")
     ap.add_argument("--build-commit")
@@ -791,8 +799,21 @@ def use_run_root(a):
     return root
 
 
+def use_prefilled(a):
+    """`--prefilled DIR` (DEV-231), or else the variable as it is: the folder of the kept copies, which must exist, put into the environment the stage and its service read; "" without."""
+    path = getattr(a, "prefilled", None) or os.environ.get(PREFILLED)
+    if not path:
+        return ""
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        sys.exit(f"memory.py: the folder of the servers filled ahead, {path}, does not exist (--prefilled or {PREFILLED})")
+    os.environ[PREFILLED] = path
+    return path
+
+
 def prepare(a):
     cfg = load_cfg()
+    use_prefilled(a)
     try:
         a.run_dir = use_run_root(a) or a.run_dir or cfg["guards"]["run_dir"]
         runenv.refuse_volatile(a.state_dir)
@@ -985,6 +1006,8 @@ def cmd_status(a):
     unit = service.recorded(sdir)
     if unit:
         print(f"service {unit}: {service.unit_state(unit) or 'state unknown'}")
+    if st and "prefilled" in st:
+        print(f"test servers filled ahead: {st['prefilled']}" if st["prefilled"] else "no test servers filled ahead: the stage seeds its own")
     if st and st.get("crashed_out"):
         print("left out after repeated crashes: " + ", ".join(st["crashed_out"]))
     if a.list and st:

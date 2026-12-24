@@ -7,6 +7,9 @@ import tempfile
 import groups
 import memdata
 import charts
+import contextlib
+import io
+import json
 import guards
 import memory
 import memsample
@@ -228,7 +231,7 @@ def the_record_says_the_limit_what_the_kernel_counted_and_which_server_lost_a_pr
             finally:
                 groups.remove = real_remove
             assert rec["limit"]["mb"] == 300 and rec["limit"]["oom"] == 1 and rec["limit"]["oom_kill"] == 1 and rec["servers_ended"] == ["mail: s1, 2 process(es) ended"] and removed == [spec["group"]], rec
-            memdata.validate(rec)
+            assert memdata.validate(rec, words=[]) == [], memdata.validate(rec, words=[])
             groups.limit = lambda c, p, now: {"mb": None, "available_mb": 100, "servers_need_mb": 0, "swap_max_mb": 0}
             assert "short of memory" in memory.bind_run(a, cfg, a2, {}, os.path.join(tmp, "shale-memory-def"))
             assert memory.bind_run(args_for(tmp), cfg, a2, {}, tmp) is None
@@ -259,7 +262,7 @@ def swapped_memory_of_the_measured_shale_is_read_and_makes_the_run_void():
     rec["swap_kb"] = 30
     memory.judge(rec)
     assert rec["outcome"] == "void" and "swapped" in rec["reason"], rec
-    memdata.validate(rec)
+    assert memdata.validate(rec, words=[]) == [], memdata.validate(rec, words=[])
 
 
 def sampler_results():
@@ -285,7 +288,7 @@ def the_outcome_says_who_ran_out_of_memory():
     r = run_of(limit=hit, outcome="failed", reason="Shale ended")
     memory.judge(r, None)
     assert r["outcome"] == "more-than" and r["reason"].startswith("needs more than 12 GB"), r["reason"]
-    memdata.validate(r)
+    assert memdata.validate(r, words=[]) == [], memdata.validate(r, words=[])
     r = run_of(limit=hit, servers_ended=["mail: x"])
     memory.judge(r)
     assert r["outcome"] == "more-than", "its own limit is Shale's, whatever a server did"
@@ -298,7 +301,7 @@ def the_outcome_says_who_ran_out_of_memory():
     r = run_of(outcome="failed", reason="memory became tight", largest=["big 9000 MB"])
     memory.judge(r, "memory")
     assert r["outcome"] == "void" and "big 9000 MB" in r["reason"], r
-    memdata.validate(r)
+    assert memdata.validate(r, words=[]) == [], memdata.validate(r, words=[])
     r = run_of(outcome="capped", limit=hit, params={"cap_mb": 4096})
     memory.judge(r)
     assert r["outcome"] == "capped"
@@ -352,3 +355,31 @@ def the_largest_programs_are_named_by_size():
             os.makedirs(os.path.join(tmp, str(pid)))
             write(os.path.join(tmp, str(pid)), "status", f"Name:\t{name}\n" + (f"VmRSS:\t{kb} kB\n" if kb else ""))
         assert guards.largest_programs(5, tmp) == ["huge 4096 MB", "small 2 MB"]
+
+
+# spec: DEV-231
+@test
+def the_folder_of_kept_copies_reaches_the_stage_and_is_shown():
+    """--prefilled: sets the variable the service passes on, refuses a folder that is not there, `status` says which it is, and a record with `prefilled` is accepted"""
+    before = os.environ.pop(memory.PREFILLED, None)
+    try:
+        with Tmp() as tmp:
+            assert memory.use_prefilled(args_for(tmp)) == ""
+            assert memory.use_prefilled(args_for(tmp, prefilled=tmp)) == tmp and os.environ[memory.PREFILLED] == tmp
+            assert f"--setenv={memory.PREFILLED}={tmp}" in service.command("u.service", ["x"], "log", "/", tmp, os.environ)
+            try:
+                memory.use_prefilled(args_for(tmp, prefilled=os.path.join(tmp, "absent")))
+                raise AssertionError("an absent folder was accepted")
+            except SystemExit as e:
+                assert "does not exist" in str(e)
+            for prefilled, want in ((tmp, f"test servers filled ahead: {tmp}"), ("", "the stage seeds its own")):
+                state.write_status(tmp, {"stage": "s", "done": 0, "failed": 0, "skipped": 0, "left": 0, "state": "running", "prefilled": prefilled})
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    memory.cmd_status(args_for(tmp, list=False))
+                assert want in out.getvalue(), out.getvalue()
+    finally:
+        os.environ.pop(memory.PREFILLED, None)
+        if before is not None:
+            os.environ[memory.PREFILLED] = before
+    assert memdata.validate(run_of(prefilled={"mail": "yes"}), words=[]) == []

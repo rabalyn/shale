@@ -726,6 +726,13 @@ with its own HOME and XDG folders, no session bus, no ssh-agent and an explicit 
 available less what the point's test servers need less 4 GB, at most 16 GB (part G keeps its caps). The servers are limited too, and when the kernel has to end
 something it takes Shale first, then a server, and only then the desktop's programs. A `run` or `dry-run` by hand starts itself in a scope of its own for this.
 
+**Outcomes (DEV-229, DEV-230).** A run in which Shale reached its own limit is the result "needs more than X GB"
+(an open bar in the charts, never averaged). A run in which a test server lost a process, the machine ran short or
+Shale was swapped is `void`. Both are made once more; void twice is "not measurable on this machine".
+
+**Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
+`prefill.py` made; `status` says whether a stage does.
+
 ### The vaults, the book and the LaTeX template
 
 `make-vault.py --pictures N` writes PNGs of 1600 x 1200 made from four generated base images whose files are about 0.1, 0.3, 0.6 and 1.2 MB (bands of seeded random bytes
