@@ -189,6 +189,22 @@ fn nbx_019_a_whole_number_is_asked_as_it_is_and_no_other_word() {
     assert_eq!(filters(&net, before), Vec::<String>::new());
 }
 
+// spec: NBX-019
+#[test]
+fn nbx_019_a_number_that_netbox_writes_otherwise_is_not_asked() {
+    let mut net = FakeNetbox::new(URL);
+    net.define("seat", "integer", "loose", &["dcim.location"]);
+    room(&mut net, 1, "attic", json!({"seat": 7}));
+    let account = rooms(&["seat"]);
+    for word in ["007", "+7"] {
+        assert!(page(&net, &account, word, "").hits.is_empty(), "{word}");
+    }
+    assert_eq!(filters(&net, 0), Vec::<String>::new());
+    let definitions = asked_since(&net, 0).into_iter().filter(|u| u.starts_with("extras/custom-fields/")).count();
+    assert_eq!(definitions, 1, "what is learned of the field stays");
+    assert_eq!(titles(&page(&net, &account, "7", "")), ["attic"]);
+}
+
 /// The lab for a token that may not view the definitions.
 fn unnamed() -> FakeNetbox {
     let mut net = lab();

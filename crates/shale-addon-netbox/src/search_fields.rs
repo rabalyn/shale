@@ -92,7 +92,11 @@ fn next(search: &Asked, cursor: &mut Cursor, turn: &Turn, stream: Stream) -> Nex
         Known::Ask(want) => Next::Ask(Ask::Fact(want)),
         Known::Is(Form::Contains) => Next::Search(format!("cf_{name}__ic={}", encoded(word)), false),
         Known::Is(Form::Plain) => Next::Search(format!("cf_{name}={}", encoded(word)), false),
-        Known::Is(Form::Number) => word.parse::<i64>().map_or(Next::Done, |n| Next::Search(format!("cf_{name}={n}"), false)),
+        // (only as NetBox writes it: a row with 7 does not hold `007`, which would look like a filter that NetBox ignores)
+        Known::Is(Form::Number) => match word.parse::<i64>() {
+            Ok(n) if n.to_string() == word => Next::Search(format!("cf_{name}={n}"), false),
+            _ => Next::Done,
+        },
         Known::Is(Form::Choices(set)) => {
             let values = search.account.facts().values_holding(set, word);
             among(name, &values, cursor.at(stream).page)

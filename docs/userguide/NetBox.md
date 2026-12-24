@@ -44,7 +44,7 @@ Which values a field can find:
 - **Text and URL**: a part of the text.
 - **Choice and multiple choice**: with the permission `extras.view_customfieldchoiceset`, the label or the stored value. Without it only the stored value: it finds `g1`, not `Gold grade`.
 - **Object and multiple objects** (tenant, rack, site, device and some more): the objects whose name holds the word. This needs the permission `extras.view_customfield`.
-- **Whole numbers**: the exact number. This needs `extras.view_customfield` too.
+- **Whole numbers**: the exact number, written as NetBox writes it (`7`, not `007`). This needs `extras.view_customfield` too.
 - **Not searched**: decimals, dates, yes or no, JSON, and a field whose **filter logic** is "Disabled" in NetBox.
 
 Without `extras.view_customfield` Shale tries each field once with a random word, and uses it only if NetBox really filtered. **Check the account** says for each field where it is searched and why not. Custom fields cost further requests, so results may come on a later page: **More results** asks them. The search of custom fields was tried with NetBox 4.7 only.
