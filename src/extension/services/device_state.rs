@@ -332,7 +332,7 @@ impl DeviceStore {
             Err(e) => return tracing::warn!("could not list {}: {e}", self.dir.display()),
         };
         let notes = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(FORGOTTEN)));
-        for account in notes.filter_map(|e| std::fs::read_to_string(e.path()).ok()) {
+        for account in notes.filter_map(|e| fsutil::read_to_string(e.path()).ok()) {
             if let Err(e) = self.finish_forgetting(&account) {
                 tracing::warn!("the old files of a removed account: {}", e.message);
             }
