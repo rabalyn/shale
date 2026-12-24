@@ -433,24 +433,28 @@ fn vault_076_a_job_that_is_lost_after_the_move_is_followed() {
     typed_text_goes_to_the_new_path(&mut w);
 }
 
-// spec: VAULT-076
+// spec: VAULT-072, VAULT-076
 #[test]
-fn vault_076_a_lost_job_is_followed_while_somebody_else_has_the_lock() {
+fn vault_072_the_window_keeps_the_lock_until_it_has_followed_a_lost_job() {
     let mut w = window("lost-held");
     let open = gate(&mut w);
     w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
     start(&mut w, "Other");
+    let doc = w.app.notes.get_mut(Path::new(TARGET)).unwrap();
+    doc.text.push_str("unsaved-072\n");
+    doc.dirty = true;
     open.send(()).unwrap();
-    let mut other = None;
-    crate::ui_test_support::poll_until("the lost job lets the lock go", || {
-        other = w.app.sync.tree.try_hold();
-        other.is_some()
-    });
+    crate::ui_test_support::poll_until("the job is gone", || w.app.move_job.lock_holders() == 1);
+    // the files have moved, the window has not followed yet: nobody may write, the window included
+    assert!(w.dir.join("Other.md").exists());
+    assert!(w.app.sync.tree.try_hold().is_none());
+    assert!(w.app.flush_all().is_err_and(|unsaved| unsaved.busy));
+    assert!(!w.dir.join(TARGET).exists());
     w.app.finish_move_job();
-    assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
+    assert!(w.app.flush_all().is_ok());
+    assert!(read(&w, "Other.md").contains("unsaved-072"));
+    assert!(!w.dir.join(TARGET).exists());
     index_is_the_disk(&w);
-    drop(other);
-    typed_text_goes_to_the_new_path(&mut w);
 }
 
 // spec: VAULT-076
@@ -582,10 +586,10 @@ fn vault_076_tabs_of_moved_files_are_not_reopened_after_close_now() {
     moved(&w);
 }
 
-/// A lost job with a waiting file that could not be written, while somebody else has the lock: the window does it once the lock is free.
+/// A lost job with a waiting file that could not be written: the window does it while it still has the lock of the move.
 // spec: PPL-067, VAULT-076
 #[test]
-fn ppl_067_a_lost_job_follows_the_waiting_value_once_the_lock_is_free() {
+fn ppl_067_a_lost_job_follows_the_waiting_value_under_the_hold_of_the_move() {
     use crate::people::waiting::store;
     let mut failed_in_the_job = 0;
     for skip in 0..6 {
@@ -604,18 +608,13 @@ fn ppl_067_a_lost_job_follows_the_waiting_value_once_the_lock_is_free() {
             continue;
         }
         w.app.move_job_poll(0.0);
-        let mut other = None;
-        crate::ui_test_support::poll_until("the lost job lets the lock go", || {
-            other = w.app.sync.tree.try_hold();
-            other.is_some()
-        });
+        crate::ui_test_support::poll_until("the job is gone", || w.app.move_job.lock_holders() == 1);
+        let left = named(&w) == Path::new("Adressbuch/Anna.md");
         w.app.finish_move_job();
         if !w.dir.join("Adressbuch/Anne.md").exists() {
             continue;
         }
-        failed_in_the_job += usize::from(named(&w) == Path::new("Adressbuch/Anna.md"));
-        drop(other);
-        w.app.move_job_poll(0.0);
+        failed_in_the_job += usize::from(left);
         assert_eq!(named(&w), Path::new("Adressbuch/Anne.md"), "{skip}");
     }
     assert!(failed_in_the_job > 0, "no fault hit the waiting file");
