@@ -26,7 +26,7 @@ base and shared, never another feature.
 - `conflict` parses the file names of conflict copies of cloud clients and of Shale and finds the original; use it to recognise a conflict copy by name.
 - `unpack` reads a `.zip` or `.tar.gz` archive into a folder with one checked rule for names and kinds of entry; use it for templates and any archive from outside.
 - `limits` the named caps for everything decoded or parsed from outside (bytes, items, pixels, time budgets, image formats); use it for the size or time limit of a decoder, never a number of your own.
-- `xml_limits` parses XML from outside with a depth limit; use it instead of `roxmltree::Document::parse`.
+- `xml_limits` parses XML from outside with limits on the depth, the attributes of an element and the namespaces; use it instead of `roxmltree::Document::parse`. `shale-dav` and the XWiki add-on keep an equal copy of it (a test checks that).
 - `svg_safe` parses SVG from outside (no DTD, no svgz, a depth and size limit) and resolves its pictures only inside the given folder; use it instead of `usvg::Tree::from_data`.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
 - `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.

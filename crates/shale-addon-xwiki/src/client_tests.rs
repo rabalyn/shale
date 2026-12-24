@@ -119,6 +119,21 @@ fn xwiki_013_a_text_over_the_limit_and_an_answer_that_cannot_be_read_are_errors_
     assert!(remote_of(&deep).is_err());
 }
 
+// spec: XWIKI-013, DEV-038
+#[test]
+fn xwiki_013_an_answer_with_too_many_attributes_or_namespaces_is_an_error_of_that_page_in_words() {
+    let attributes: String = (0..257).map(|i| format!(" a{i}=\"1\"")).collect();
+    let e = remote_of(&format!("<page{attributes}><version>1.3</version></page>")).unwrap_err();
+    assert_eq!(e.kind, Kind::Page);
+    assert!(e.message.contains("the XML has an element with too many attributes (more than 256)"), "{e}");
+    let namespaces: String = (0..257).map(|i| format!(" xmlns:p{i}=\"u{i}\"")).collect();
+    let e = remote_of(&format!("<page{namespaces}><version>1.3</version></page>")).unwrap_err();
+    assert!(e.message.contains("the XML declares too many namespaces (more than 256)"), "{e}");
+    // 256 of each are read
+    let fine: String = (0..256).map(|i| format!(" a{i}=\"1\" xmlns:p{i}=\"u{i}\"")).collect();
+    assert_eq!(remote_of(&format!("<page{fine}><version>1.3</version></page>")).unwrap().version, "1.3");
+}
+
 // spec: XWIKI-020, XWIKI-013, EXT-134
 #[test]
 fn xwiki_020_an_attachment_is_sent_by_the_copy_of_the_host_and_no_line_carries_its_bytes() {
