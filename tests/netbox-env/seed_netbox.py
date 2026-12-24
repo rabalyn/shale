@@ -171,6 +171,14 @@ def names_with_a_bar(api, ids):
     api.ensure("/api/dcim/devices/", {"name": "A1|22/224-sw"}, device)
 
 
+def rooms_in_two_sites(api):
+    """A room of one name in two sites: several words find the one of the site named (NBX-017)."""
+    for city in ["berlin", "kiel"]:
+        site = api.ensure("/api/dcim/sites/", {"slug": f"lantern-{city}"}, {"name": f"lantern-site-{city}", "slug": f"lantern-{city}", "status": "active"})
+        slug = f"lantern-{city}-224"
+        api.ensure("/api/dcim/locations/", {"slug": slug}, {"slug": slug, "name": "lantern-room-224", "site": site, "status": "active"})
+
+
 def users_and_tokens(api, path):
     viewer = user(api, "shale-viewer", KINDS)
     partial = user(api, "shale-partial", ["dcim.device", "dcim.site"])
@@ -194,6 +202,7 @@ def main():
     circuits(api, ids)
     spares(api)
     names_with_a_bar(api, ids)
+    rooms_in_two_sites(api)
     users_and_tokens(api, sys.argv[2])
     print(f"seeded NetBox; tokens written to {sys.argv[2]}")
 

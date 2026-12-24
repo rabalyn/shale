@@ -30,6 +30,9 @@ pub struct Kind {
     /// The key that names an object.
     pub name_key: &'static str,
     pub search_fields: &'static str,
+    /// The list takes `site_id` and an object of it says its site (NBX-017). NetBox ignores a filter it does not know, so it is
+    /// sent to no other type.
+    pub in_site: bool,
     pub card_fields: &'static str,
     pub fields: &'static [Field],
 }
@@ -82,7 +85,7 @@ fn first(v: &Value, keys: &[&str]) -> String {
 }
 
 /// The site: its own key, or the scope of a prefix or cluster when that is a site (NetBox 4.2 and later).
-fn site(v: &Value) -> String {
+pub fn site(v: &Value) -> String {
     let own = named(&v["site"]);
     if own.is_empty() && v["scope_type"] == "dcim.site" {
         named(&v["scope"])
@@ -144,6 +147,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site",
+        in_site: true,
         card_fields: "id,display,name,status,role,device_role,device_type,site,location,rack,position,platform,serial,asset_tag,primary_ip4,primary_ip6,cluster,tenant,description,tags,last_updated",
         fields: &[ROLE, TYPE, MANUFACTURER, SITE, LOCATION, RACK, POSITION, PLATFORM, SERIAL, ASSET_TAG, PRIMARY_IP4, PRIMARY_IP6, CLUSTER, TENANT, DESCRIPTION],
     },
@@ -155,6 +159,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site",
+        in_site: true,
         card_fields: "id,display,display_url,name,status,role,site,cluster,platform,serial,primary_ip4,primary_ip6,vcpus,memory,disk,tenant,description,tags,last_updated",
         fields: &[ROLE, SITE, CLUSTER, PLATFORM, SERIAL, PRIMARY_IP4, PRIMARY_IP6, CPU, MEMORY, DISK, TENANT, DESCRIPTION],
     },
@@ -166,6 +171,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "address",
         search_fields: "id,display,display_url,address,status,assigned_object_type,assigned_object",
+        in_site: false,
         card_fields: "id,display,address,status,role,vrf,dns_name,assigned_object_type,assigned_object,tenant,description,tags,last_updated",
         fields: &[ROLE, VRF, DNS_NAME, ASSIGNED, TENANT, DESCRIPTION],
     },
@@ -177,6 +183,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "prefix",
         search_fields: "id,display,display_url,prefix,status,site,scope_type,scope",
+        in_site: true,
         card_fields: "id,display,prefix,status,role,site,scope_type,scope,vrf,vlan,tenant,description,tags,last_updated",
         fields: &[ROLE, SITE, VRF, VLAN, TENANT, DESCRIPTION],
     },
@@ -188,6 +195,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,vid,status,site",
+        in_site: true,
         card_fields: "id,display,name,vid,status,role,site,tenant,description,tags,last_updated",
         fields: &[VLAN_ID, ROLE, SITE, TENANT, DESCRIPTION],
     },
@@ -199,6 +207,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,status",
+        in_site: false,
         card_fields: "id,display,name,status,tenant,description,tags,last_updated",
         fields: &[TENANT, DESCRIPTION],
     },
@@ -211,6 +220,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: true,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site,parent",
+        in_site: true,
         card_fields: "id,display,name,status,site,parent,facility,tenant,description,tags,rack_count,device_count,last_updated",
         fields: &[SITE, PARENT, FACILITY, TENANT, DESCRIPTION, RACK_COUNT, DEVICE_COUNT],
     },
@@ -222,6 +232,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: false,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site",
+        in_site: true,
         card_fields: "id,display,name,status,role,rack_type,type,site,location,serial,asset_tag,tenant,description,tags,last_updated",
         fields: &[ROLE, TYPE, SITE, LOCATION, SERIAL, ASSET_TAG, TENANT, DESCRIPTION],
     },
@@ -233,6 +244,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: false,
         name_key: "cid",
         search_fields: "id,display,display_url,cid,status",
+        in_site: false,
         card_fields: "id,display,cid,status,type,provider,tenant,description,tags,last_updated",
         fields: &[TYPE, PROVIDER, TENANT, DESCRIPTION],
     },
@@ -244,6 +256,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: false,
         name_key: "name",
         search_fields: "id,display,display_url,name,status,site,scope_type,scope",
+        in_site: true,
         card_fields: "id,display,name,status,type,site,scope_type,scope,tenant,description,tags,last_updated",
         fields: &[TYPE, SITE, TENANT, DESCRIPTION],
     },
@@ -255,6 +268,7 @@ pub static KINDS: [Kind; 11] = [
         on_by_default: false,
         name_key: "name",
         search_fields: "id,display,display_url,name",
+        in_site: false,
         card_fields: "id,display,name,description,tags,last_updated",
         fields: &[DESCRIPTION],
     },

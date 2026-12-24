@@ -30,7 +30,9 @@ You can also open the list without typing the prefix: **NetBox** in the toolbar'
 
 The letter **n** is only the default: change it under **Settings → Add-ons → NetBox → Prefix after [[**.
 
-A location is found by its name, slug, facility, description or comments, **not by the name of its site**: type the room, then pick the right site in the list.
+**Several words find what matches all of them**, wherever each one stands: in the name, the type, the status, a field of the card or a tag. `A1 224` finds the room 224 of the site A1, and `switch 224` a switch with 224 in its name. `"floor 1"`, in quotes, counts as one word. A word that is part of a site's name also searches the other words inside that site (not for IP addresses, circuits, tenants or sites themselves). The longest three words are asked from NetBox, and the others only narrow the list; a page can be empty and still offer **More results**, because one page asks NetBox a limited number of times. The limit that remains: two words that both stand only in comments of an object, which Shale does not read, can be missed.
+
+A location is found by its name, slug, facility, description or comments, and by the name of its site only together with another word: `A1 224`, not `A1` alone.
 
 A type your token may not view is left out of the list. If none can be searched, the list says why, for example that NetBox refused the token.
 
@@ -44,4 +46,4 @@ Cards are kept in memory only, never on disk. One that is older than five minute
 
 # What leaves your computer
 
-Only your NetBox is asked: the text you type after `[[n ` and the address of the object whose card you look at. Nothing is stored on disk, and nothing is indexed: without a connection there are no results and no card.
+Only your NetBox is asked: the text you type after `[[n ` (several words one by one) and the address of the object whose card you look at. Nothing is stored on disk, and nothing is indexed: without a connection there are no results and no card.
