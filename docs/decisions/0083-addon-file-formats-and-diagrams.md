@@ -261,6 +261,9 @@ through the check, the trash copy and the way back of decision 5. The reader, th
 - **A copy, never a conversion in place** (DRAW-030). "Make a draw.io copy" writes a new `.drawio` file from an Excalidraw
   drawing. The original is not changed and an existing file is never overwritten.
 
+- **Shapes of the catalogue** (replaces the inline stencil of decision 4): a device cell with one small child cell per port,
+  as the amendment of ADR-0082 of the same day says (SHAPE-014, SHAPE-050, EXT-352).
+
 Order of work (#1642): this amendment and the rows; the Excalidraw editor separated from its format with no visible change and
 no change of the written bytes (DRAW-029); draw.io connected to the editor and the old tab interface removed, with a page bar
 and layers; the edits of decision 4 that are not built (lines with bends, groups, order, duplicate, rotation); the copy
