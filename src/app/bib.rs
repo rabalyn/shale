@@ -150,6 +150,13 @@ impl ShaleApp {
 impl ThesisState {
     /// A key of the text box changed the text of the open note `rel` (`doc`) from the revision `before`: the vault's index follows the bytes it
     /// changed, and a note with nothing for the thesis stays so when those bytes hold nothing for it (EDIT-291, EDIT-292).
+    /// [`Self::after_key`] on the window's index; typing is no change that a move has to scan again for (VAULT-072).
+    pub(crate) fn after_typing(&mut self, vault: &mut crate::vault::watched::Watched<Option<crate::vault::Vault>>, (rel, doc): (&Path, &super::NoteDoc), editor: &mut crate::editor::NoteEditor, before: u64) {
+        if let Some(vault) = vault.for_typing(rel) {
+            self.after_key(vault, (rel, doc), editor, before);
+        }
+    }
+
     pub(crate) fn after_key(&mut self, vault: &mut crate::vault::Vault, (rel, doc): (&Path, &super::NoteDoc), editor: &mut crate::editor::NoteEditor, before: u64) {
         // (a region that does not fit the text is none: the whole note is read again)
         let region = editor.take_edit_region().filter(|r| doc.text.get(r.new.clone()).is_some());

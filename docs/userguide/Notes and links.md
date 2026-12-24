@@ -77,7 +77,8 @@ Back to [[Start here]].
   page in Settings. Type `[[`, the letter, a space and at least 2 characters: a moment after your last key Shale asks the server of each
   account of the add-on and lists up to 8 finds (with several accounts, each row names its account). A pick writes an ordinary web link.
   Below the finds stand up to 3 notes whose names begin with what you typed, letter included, also without a network. Nothing of a search is
-  written to disk. **Insert a link from …** opens the same list at the cursor, without the letter.
+  written to disk. **Insert a link from …** opens the same list at the cursor, without the letter. Beside the list stands the card of
+  the highlighted find (the one a link to it shows), where there is room.
 - **Download instead of link:** a find that is a picture can be saved into your vault: press its **Download** button, or turn the list to
   Download with **Alt+Shift+L** and pick. While it stands on Download, two controls under the list choose the size (original, or at most
   1024, 2048 or 4096 pixels; **Alt+Shift+S**) and whether the place where it was taken is kept or removed (**Alt+Shift+G**); they start
@@ -189,6 +190,9 @@ embeds of notes, pictures, PDFs and other files, Markdown links such as `[x](fol
 file. A note you are editing keeps its unsaved changes while its links are updated. The whole
 rename is one step in the note's history ([[File history]]). The formula SVGs made in a note follow its rename or move (see [[Formulas and the formula builder]]). The setting "Update links in other notes
 when renaming" (on by default) turns this off.
+A rename or move saves your open notes first. While it runs, a box names what is being moved and Shale takes no
+input until it is done; in a large vault that can take some seconds. If a sync is busy with the files, Shale waits
+for it first, and only that wait has **Cancel**.
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).
 

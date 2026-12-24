@@ -313,7 +313,7 @@ impl Limits {
 /// (EXT-482).
 pub(super) fn proposed_bytes(path: &Path, size: u64, sha256: &str) -> Result<Vec<u8>, Stop> {
     let mut bytes = Vec::new();
-    crate::extension::services::spool::open_plain_file(path).and_then(|file| file.take(size.saturating_add(1)).read_to_end(&mut bytes)).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?;
+    crate::fsutil::open_plain_file(path).and_then(|file| file.take(size.saturating_add(1)).read_to_end(&mut bytes)).map_err(|e| failed(format!("a note of the importer cannot be read ({e})")))?;
     if bytes.len() as u64 != size || crate::digest::sha256_hex(&bytes) != sha256 {
         return Err(failed("a note of the importer is not what the importer said it was (size or SHA-256 differ): refused"));
     }

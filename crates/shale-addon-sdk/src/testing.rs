@@ -1,6 +1,6 @@
 //! The one fake host (EXT-251, feature `testing`): the union of what the add-ons' own fake hosts did apart from their pretend servers. It records every
 //! request and notification, the waits and the cancellation; answers a method from a handler the test installs (the pretend server of the add-on goes
-//! in there as a closure); keeps `vault/state` values; refuses what the test wants refused; and cancels a run after a number of calls or at a progress step.
+//! in there as a closure); keeps `vault/state` values and `device/state` documents; refuses what the test wants refused; and cancels a run after a number of calls or at a progress step.
 //! It is a [`Host`] for the add-on's logic, and with [`FakeHost::request_over`] it is the host's side of a real wire to a helper, answering what the helper
 //! asks meanwhile, as the add-ons' fake hosts did.
 
@@ -10,9 +10,12 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
-use shale_source_protocol::{methods, negotiate, wrong_kind, Changes, Hello, HttpChunk, HttpRead, HttpResponse, Kind, LargeBody, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue, MAX_READ_CHUNK};
-use std::collections::HashMap;
+use shale_source_protocol::{methods, negotiate, wrong_kind, Changes, DeviceState, DeviceStateReply, Hello, HttpChunk, HttpRead, HttpResponse, Kind, LargeBody, Negotiated, Notify, TaskProgress, VaultState, VaultStateValue, MAX_READ_CHUNK};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
+
+/// Which document: account, vault and name.
+pub type DocumentKey = (Option<String>, Option<String>, String);
 
 /// An answer for one method, installed by a test.
 pub type Handler = Box<dyn FnMut(Value) -> Result<Value, RpcError> + Send>;
@@ -45,6 +48,12 @@ pub struct FakeHost {
     pub cancel_task: Option<String>,
     /// The values of `vault/state` (feature `vault-state`, EXT-103).
     pub state: HashMap<String, Value>,
+    /// The documents of `device/state` (EXT-485), by account, vault and document. No sizes or declarations: that is the host's.
+    pub documents: HashMap<DocumentKey, BTreeMap<String, Value>>,
+    /// The documents that are a cache, as the manifest would say: what `clear_cache` empties.
+    pub caches: Vec<String>,
+    /// The documents whose writes fail, as on a full disk.
+    pub refused_documents: Vec<String>,
     handlers: HashMap<String, Handler>,
     own_ids: i64,
 }
@@ -103,8 +112,31 @@ impl FakeHost {
                 }
                 VaultState::Unknown => Err(bad(method, "no such op")),
             },
+            methods::DEVICE_STATE => serde_json::to_value(self.device_state_call(serde_json::from_value(params).map_err(|e| bad(method, e))?)?).map_err(|e| bad(method, e)),
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("the fake host has no {other}"))),
         }
+    }
+
+    /// One page is the whole document.
+    fn device_state_call(&mut self, call: DeviceState) -> Result<DeviceStateReply, RpcError> {
+        let mut reply = DeviceStateReply::default();
+        match call {
+            DeviceState::Read { account, vault, document, after } => {
+                let held = self.documents.get(&(account, vault, document));
+                reply.entries = held.into_iter().flatten().filter(|(k, _)| after.as_ref().is_none_or(|a| *k > a)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            }
+            DeviceState::Write { document, .. } if self.refused_documents.contains(&document) => return Err(RpcError::new(INTERNAL_ERROR, format!("{document}: the disk is full"))),
+            DeviceState::Write { account, vault, document, set, remove } => {
+                let held = self.documents.entry((account, vault, document)).or_default();
+                remove.iter().for_each(|k| drop(held.remove(k)));
+                held.extend(set);
+            }
+            DeviceState::Forget { account } => self.documents.retain(|(a, _, _), _| a.as_deref() != Some(account.as_str())),
+            DeviceState::ClearCache => self.documents.retain(|(_, _, d), _| !self.caches.contains(d)),
+            DeviceState::Size => reply.bytes = Some(self.documents.values().flatten().map(|(k, v)| (k.len() + v.to_string().len()) as u64).sum()),
+            DeviceState::Unknown => return Err(bad(methods::DEVICE_STATE, "no such op")),
+        }
+        Ok(reply)
     }
 
     fn take_notification(&mut self, method: &str, params: Value) {
@@ -214,6 +246,27 @@ mod tests {
     }
 
     // spec: EXT-251
+    #[test]
+    fn ext_485_the_fake_host_keeps_documents() {
+        let mut host = FakeHost::new();
+        let write = DeviceState::Write { account: Some("a".into()), vault: None, document: "d".into(), set: [("k".to_string(), json!(1))].into(), remove: vec![] };
+        host.device_state(&write).expect("write");
+        let read = DeviceState::Read { account: Some("a".into()), vault: None, document: "d".into(), after: None };
+        assert_eq!(host.device_state(&read).expect("read").entries.len(), 1);
+        assert!(host.device_state(&DeviceState::Size).expect("size").bytes.is_some_and(|b| b > 0));
+        host.device_state(&DeviceState::ClearCache).expect("clear");
+        assert_eq!(host.device_state(&read).expect("read").entries.len(), 1, "not a cache");
+        host.caches.push("d".into());
+        host.device_state(&DeviceState::ClearCache).expect("clear");
+        assert!(host.device_state(&read).expect("read").entries.is_empty());
+        host.refused_documents.push("d".into());
+        assert!(host.device_state(&write).is_err());
+        host.refused_documents.clear();
+        host.device_state(&write).expect("write");
+        host.device_state(&DeviceState::Forget { account: "a".into() }).expect("forget");
+        assert!(host.device_state(&read).expect("read").entries.is_empty());
+    }
+
     #[test]
     fn ext_251_the_fake_host_keeps_vault_state_and_notifications() {
         let mut host = FakeHost::new();

@@ -274,6 +274,7 @@ fn panel_rename_dialog_renames_shows_errors_and_cancels() {
     p.type_text(Show::Modals, "Thoughts");
     p.key(Show::Modals, Key::Enter);
     assert!(p.app.modal.is_none());
+    p.app.finish_move_job();
     assert!(p.dir.join("Thoughts.md").exists() && !p.dir.join("Notes and links.md").exists());
     // Cancel changes nothing
     p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Thoughts.md"), name: "Other".into(), error: None });

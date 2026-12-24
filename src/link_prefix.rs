@@ -287,8 +287,8 @@ pub fn context(query: &str) -> Option<Found> {
 // ---------------------------------------------------------------- the link a pick writes
 
 /// A label as it may stand in `[…]` of a link: control and invisible characters gone, blanks as one, and the characters that could end the label or begin another
-/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, `|` by a broken bar, a backtick by an apostrophe, `<` and `>` by
-/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
+/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, a backtick by an apostrophe, `<` and `>` by
+/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A `|` stays: it means something only in a table row, where whoever writes the link escapes it (`markdown::fit_to_row`). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
 pub fn label_text(label: &str) -> String {
     let mapped: String = label
         .chars()
@@ -297,7 +297,6 @@ pub fn label_text(label: &str) -> String {
             '[' => '(',
             ']' => ')',
             '\\' => '/',
-            '|' => '¦',
             '`' => '\'',
             '<' => '‹',
             '>' => '›',
@@ -366,7 +365,8 @@ pub fn markdown_link(label: &str, url: &str) -> String {
 /// `link` (made by [`markdown_link`]) with `label` in place of its words: the text that was selected where the list was opened, made safe the same way (EXT-444).
 pub fn with_label(link: &str, label: &str) -> String {
     match link.find("](") {
-        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(label), &link[at..]),
+        // (words selected in a table cell have their bar written `\|`)
+        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(&label.replace("\\|", "|")), &link[at..]),
         _ => link.to_string(),
     }
 }
@@ -388,6 +388,8 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// the widest the open list has been: it does not get narrower while it is open (EXT-468); 0 before it is drawn
+    width: f32,
     /// what there is after the source's rows
     pub rest: Rest,
     scroll: Scroll,
@@ -405,6 +407,8 @@ pub struct Open {
     download: bool,
     /// the size and location of this pick: from the source's settings, gone with the list
     choice: Choice,
+    /// the line being written, set by whoever draws the list: the card beside it keeps off it (EXT-468)
+    pub line: Option<egui::Rect>,
 }
 
 /// What a click in the drawn list asks for.
@@ -570,6 +574,7 @@ impl Open {
         self.listing = Listing::default();
         self.rest = Rest::Unknown;
         self.scroll.top();
+        self.width = 0.0;
         self.notes.clear();
         self.download = false;
         if let Some(source) = self.source.take() {
@@ -580,18 +585,22 @@ impl Open {
     /// Draws the list at `pos`, with a search field for one that was opened at a place: the heading, the rows, the muted line, the choice of a
     /// download and the keys. Only text is drawn: what a forge said never renders as markup. A control that changes the list is applied here.
     pub fn popup(&mut self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> Drawn {
-        let (mut clicked, mut used) = (None, false);
+        let (mut clicked, mut used, mut over) = (None, false, None);
         let p = theme::palette();
+        // (a window that became narrower than the kept width: the list begins with its own again)
+        if self.width > ui.ctx().content_rect().width() - 40.0 {
+            self.width = 0.0;
+        }
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(260.0);
+                ui.set_min_width(self.width.max(260.0));
                 if let Some(query) = search {
                     search_field(ui, id, query);
                 }
                 if !self.listing.header.is_empty() {
                     ui.label(RichText::new(&self.listing.header).small().color(p.muted));
                 }
-                clicked = self.draw_source_rows(ui);
+                clicked = self.draw_source_rows(ui, &mut over);
                 if let Some(hint) = &self.listing.hint {
                     ui.label(RichText::new(hint).small().color(p.muted));
                 }
@@ -600,10 +609,11 @@ impl Open {
                     ui.separator();
                 }
                 for i in self.listing.rows.len()..self.listing.rows.len() + self.notes.len() {
-                    clicked = self.draw_row(ui, i, None, None).or(clicked);
+                    clicked = self.draw_row(ui, i, None, None, &mut over).or(clicked);
                 }
                 used |= self.draw_choice(ui);
                 ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
+                self.width = ui.min_rect().width();
             });
         });
         // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)
@@ -611,7 +621,22 @@ impl Open {
         if !long && self.scroll.wheel(ui.ctx(), area.response.rect, self.listing.rows.len(), self.rest.can_ask()) {
             self.more();
         }
+        self.pointer_and_card(ui.ctx(), over, area.response.rect);
         Drawn { clicked, used, rect: area.response.rect }
+    }
+
+    /// The row that the pointer moved over is the highlighted one (EXT-469; not one that rows slid under, and not while a button or a
+    /// finger is down), and the window is told which row that is, for the card beside the list (EXT-466).
+    fn pointer_and_card(&mut self, ctx: &egui::Context, over: Option<usize>, list: egui::Rect) {
+        let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO && !i.pointer.any_down());
+        if let Some(row) = over.filter(|row| moved && *row != self.sel) {
+            self.sel = row;
+            ctx.request_repaint();
+        }
+        if let Some(line) = self.line {
+            let url = self.rows().nth(self.sel).and_then(|r| crate::link_beside::address(&r.link)).map(str::to_string);
+            crate::link_beside::report(ctx, crate::link_beside::Report { url, list, line });
+        }
     }
 
     /// Whether the source's rows are more than the list shows at once.
@@ -620,25 +645,25 @@ impl Open {
     }
 
     /// The source's rows: all of them, or for a long paged list the ones in sight, which are the only ones whose pictures are asked for.
-    fn draw_source_rows(&mut self, ui: &mut Ui) -> Option<Clicked> {
+    fn draw_source_rows(&mut self, ui: &mut Ui, over: &mut Option<usize>) -> Option<Clicked> {
         let rows = self.listing.rows.len();
         let mut clicked = None;
         if !self.scrolls() {
             let pictures = self.pictures(ui.ctx(), 0..rows);
             for i in 0..rows {
-                clicked = self.draw_row(ui, i, pictures.get(i), None).or(clicked);
+                clicked = self.draw_row(ui, i, pictures.get(i), None, over).or(clicked);
             }
             return clicked;
         }
         let width = LONG_WIDTH.min(ui.ctx().content_rect().width() - 40.0).max(200.0);
         ui.set_width(width);
         let pictured = self.source.as_ref().is_some_and(|s| s.pictured());
-        let height = ui.spacing().interact_size.y.max(if pictured { ROW_PICTURE.y } else { 0.0 });
+        let height = crate::link_pages::row_height(ui).max(if pictured { ROW_PICTURE.y } else { 0.0 });
         let mut scroll = std::mem::take(&mut self.scroll);
         let near = scroll.show(ui, (rows, MAX_ROWS, height, self.rest.can_ask()), |ui, range| {
             let pictures = self.pictures(ui.ctx(), range.clone());
             for (at, i) in range.enumerate() {
-                clicked = self.draw_row(ui, i, pictures.get(at), Some(height)).or(clicked);
+                clicked = self.draw_row(ui, i, pictures.get(at), Some(height), over).or(clicked);
             }
         });
         self.scroll = scroll;
@@ -668,8 +693,8 @@ impl Open {
     }
 
     /// One row, with its Download button when it has a file; the chosen row of a list on Download says what will be saved.
-    /// `height`: a row of a long list, which has that height and one line.
-    fn draw_row(&self, ui: &mut Ui, i: usize, picture: Option<&Picture>, height: Option<f32>) -> Option<Clicked> {
+    /// `height`: a row of a long list, which has that height and one line. `over` becomes this row when the pointer is in it.
+    fn draw_row(&self, ui: &mut Ui, i: usize, picture: Option<&Picture>, height: Option<f32>, over: &mut Option<usize>) -> Option<Clicked> {
         let row = self.rows().nth(i)?;
         let selected = i == self.sel;
         let file = row.download.as_ref().filter(|_| self.downloads);
@@ -694,25 +719,30 @@ impl Open {
                 *clicked = Some(Clicked { row: i, download: false });
             }
         };
-        match height {
+        let drawn = match height {
             None => {
-                ui.horizontal(|ui| {
+                let line = ui.horizontal(|ui| {
                     words(ui, &mut clicked);
                     if file.is_some() {
                         button(ui, &mut clicked);
                     }
                 });
+                line.response.rect
             }
             // (the button first, from the right, so that the words are cut to what is left)
             Some(_) => {
-                ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let line = ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.set_min_size(size);
                     if file.is_some() {
                         button(ui, &mut clicked);
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| words(ui, &mut clicked));
                 });
+                line.response.rect
             }
+        };
+        if ui.rect_contains_pointer(drawn) {
+            *over = Some(i);
         }
         clicked
     }
@@ -779,7 +809,7 @@ fn row_label(ui: &mut Ui, row: &Row, selected: bool, one_line: bool) -> bool {
         job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
     }
     let button = egui::Button::selectable(selected, job);
-    let r = ui.add(if one_line { button.truncate() } else { button });
+    let r = ui.add(if one_line { button.truncate().min_size(egui::vec2(0.0, crate::link_pages::row_height(ui))) } else { button });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, row_words(row)));
     r.clicked()
 }

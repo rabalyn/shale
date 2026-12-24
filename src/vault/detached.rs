@@ -1,5 +1,4 @@
-//! A copy of the index that a job off the window's thread can change on its own (VAULT-072, #1429). Built to be measured first:
-//! nothing but the measurement uses it yet.
+//! A copy of the index that a job off the window's thread can change on its own (VAULT-072, #1429).
 
 use super::Vault;
 
@@ -49,7 +48,8 @@ impl Vault {
             read_failures: _,
             read_told,
             failed_texts,
-            parses: _,
+            #[cfg(test)]
+                parses: _,
         } = self;
         Vault {
             root: root.clone(),
@@ -90,7 +90,32 @@ impl Vault {
             read_failures: Vec::new(),
             read_told: read_told.clone(),
             failed_texts: failed_texts.clone(),
+            #[cfg(test)]
             parses: Default::default(),
         }
+    }
+
+    /// Make `done`, a detached copy that a job changed, the index of the window, and hand back the old one (which the caller drops off the
+    /// window's thread). What belongs to the window stays: the settings of this device, what it has not taken or been told yet. Every counter
+    /// goes on above both, so no list that was made from either index is taken to be current, and a scan under way is stale.
+    pub(crate) fn take_over(&mut self, mut done: Vault) -> Vault {
+        debug_assert_eq!(self.uid, done.uid);
+        done.libraries.clone_from(&self.libraries);
+        done.source_folders.clone_from(&self.source_folders);
+        done.touched.append(&mut self.touched);
+        done.read_failures.append(&mut self.read_failures);
+        done.read_told.extend(self.read_told.iter().cloned());
+        let plain = self.plain_edits.max(done.plain_edits);
+        // the epoch of the index (`generation` without the plain edits) has to move too
+        let epoch = self.index_epoch().max(done.index_epoch()) + 1;
+        done.plain_edits = plain;
+        done.generation = epoch + plain;
+        done.types_epoch = self.types_epoch.max(done.types_epoch) + 1;
+        done.time_changes = self.time_changes.max(done.time_changes) + 1;
+        done.modified_edits = self.modified_edits.max(done.modified_edits) + 1;
+        done.rescan_epoch = self.rescan_epoch.max(done.rescan_epoch) + 1;
+        done.applied_print = None;
+        done.own_run = None;
+        std::mem::replace(self, done)
     }
 }

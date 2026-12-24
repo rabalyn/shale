@@ -9,9 +9,9 @@ Link to the devices, addresses and networks of your [NetBox](https://netbox.dev)
 
 # Set it up
 
-1. In NetBox, make an **API token** for a user that may only view. **A token without write permission is enough**: leave "Write enabled" off. The user needs the permission **view** on each type you want to search: devices (`dcim.view_device`), virtual machines (`virtualization.view_virtualmachine`), IP addresses (`ipam.view_ipaddress`), prefixes (`ipam.view_prefix`), VLANs (`ipam.view_vlan`), sites (`dcim.view_site`) and, if you choose them, racks, circuits, clusters and tenants. Tokens that begin with `nbt_` (NetBox 4.5 and later) and the older kind both work.
+1. In NetBox, make an **API token** for a user that may only view. **A token without write permission is enough**: leave "Write enabled" off. The user needs the permission **view** on each type you want to search: devices (`dcim.view_device`), virtual machines (`virtualization.view_virtualmachine`), IP addresses (`ipam.view_ipaddress`), prefixes (`ipam.view_prefix`), VLANs (`ipam.view_vlan`), sites (`dcim.view_site`), locations (`dcim.view_location`) and, if you choose them, racks, circuits, clusters and tenants. Tokens that begin with `nbt_` (NetBox 4.5 and later) and the older kind both work.
 2. **Settings → Add-ons**: switch **NetBox** on, open its page and add an account: a name, the address of your NetBox (with the path, if it is served below one, for example `https://intranet.example/netbox`) and the token. The address must be `https`. The token goes to the **system keyring**, never to a file.
-3. Choose the **types to search**. Devices, virtual machines, IP addresses, prefixes, VLANs and sites are on; racks, circuits, clusters and tenants are off.
+3. Choose the **types to search**. Devices, virtual machines, IP addresses, prefixes, VLANs, sites and locations (your rooms) are on; racks, circuits, clusters and tenants are off.
 4. **Check the account** says which version of NetBox answers and which of the chosen types the token may view. NetBox older than 4.1 works but is not tested.
 
 ![Settings → Add-ons → NetBox: the page of the add-on with one made-up account opened for editing, its name, address and token, and the switches for the kinds of objects to search](z_media/screenshots/settings-netbox.webp)
@@ -20,19 +20,23 @@ You can have several accounts, one for each NetBox.
 
 # Link to an object
 
-Type `[[n ` and the start of a name, an address or a serial number. The list shows the best matches first, those whose name begins with your text before the rest, eight at a time. **Scroll to see all of them**: with the arrow keys, the wheel, your finger or the scroll bar. More are asked from NetBox only as you come near the end, and the last line says when these are all. A row shows the name, the type, and the status and site (for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
+Type `[[n ` and the start of a name, an address or a serial number. The list shows the best matches first, those whose name begins with your text before the rest, eight at a time. **Scroll to see all of them**: with the arrow keys, the wheel, your finger or the scroll bar. More are asked from NetBox only as you come near the end, and the last line says when these are all. A row shows the name, the type, and the status and site (for a location, also the location it lies in, so that two rooms of one name can be told apart; for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
 
-![A note with "[[n core" typed at its end and the list below it: made-up objects of a NetBox, each with its kind and place](z_media/screenshots/netbox-list.webp)
+**Beside the list** stands the card of the highlighted row (see [[#The card]]), so that you see which object you are about to link. It follows the arrow keys and the pointer as it moves over the rows, and is asked from NetBox only when the highlight rests on a row for a moment. In a window too narrow for it beside the list it is left out.
+
+![A note with "[[n core" typed at its end and the list below it: made-up objects of a NetBox, each with its kind and place, and the card of the highlighted one beside the list](z_media/screenshots/netbox-list.webp)
 
 You can also open the list without typing the prefix: **NetBox** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]).
 
 The letter **n** is only the default: change it under **Settings → Add-ons → NetBox → Prefix after [[**.
 
+A location is found by its name, slug, facility, description or comments, **not by the name of its site**: type the room, then pick the right site in the list.
+
 A type your token may not view is left out of the list. If none can be searched, the list says why, for example that NetBox refused the token.
 
 # The card
 
-Resting the pointer on a link to an object of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, vCPUs, memory and disk, VRF, VLAN, DNS name, what an address is assigned to, provider, tenant, description, tags and when it was last changed, whichever of them the object has. Comments and custom fields are not read. If the card cannot be had, it says whether the object is gone, the token may not view it or was refused, or the server cannot be reached.
+Resting the pointer on a link to an object of one of your accounts shows its card. From the keyboard, put the cursor on the link and press **Shift+K** (with vim-style editing), or run **Preview the link at the cursor** from the command palette; **Enter** then opens the link in the browser. The card shows status, role, type and manufacturer, site, location, rack and position, platform, serial number, asset tag, primary addresses, cluster, vCPUs, memory and disk, VRF, VLAN, DNS name, what an address is assigned to, provider, tenant, description, tags and when it was last changed, whichever of them the object has. The card of a location (a room) shows its site, parent location, facility, tenant, description, tags and the number of racks and devices in it. Comments and custom fields are not read. If the card cannot be had, it says whether the object is gone, the token may not view it or was refused, or the server cannot be reached.
 
 Cards are kept in memory only, never on disk. One that is older than five minutes is shown at once with its time while Shale asks again.
 

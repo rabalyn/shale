@@ -29,6 +29,46 @@ pub struct Spool {
     limit: u64,
 }
 
+/// Renames the folder `dir` aside, and removes it, with what earlier runs renamed, on a thread: the caller waits for nothing but
+/// the rename. False: the folder is there and was not renamed.
+pub fn put_aside(dir: &Path) -> bool {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str())) else { return false };
+    let marked = format!("{name}.old-");
+    let gone = match std::fs::symlink_metadata(dir) {
+        Ok(m) if !crate::fsutil::is_link(&m) && m.is_dir() => {
+            let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let aside = parent.join(format!("{marked}{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+            crate::fsutil::rename_noreplace(dir, &aside).is_ok()
+        }
+        Ok(_) => false,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    };
+    let entries = std::fs::read_dir(parent).into_iter().flatten().flatten();
+    let left: Vec<PathBuf> = entries.filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&marked)) && e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+    remove_on_thread(left);
+    gone
+}
+
+/// Removes folders without the caller waiting. What stays is removed at a later start.
+pub fn remove_on_thread(folders: Vec<PathBuf>) {
+    if folders.is_empty() {
+        return;
+    }
+    let remove = move || {
+        for folder in folders {
+            if let Err(e) = std::fs::remove_dir_all(&folder) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!("an old folder could not be removed: {e}");
+                }
+            }
+        }
+    };
+    if std::thread::Builder::new().name("extension-clean".into()).spawn(remove).is_err() {
+        tracing::warn!("could not start the thread that removes old folders");
+    }
+}
+
 fn io_err(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.into())
 }
@@ -121,7 +161,7 @@ impl Spool {
                 return Err(io_err(format!("the blob is {} bytes, more than the cap of {max}", handle.size)));
             }
             let mut bytes = Vec::new();
-            open_plain_file(&abs)?.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+            crate::fsutil::open_plain_file(&abs)?.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() as u64 != handle.size || crate::digest::sha256_hex(&bytes) != handle.sha256 {
                 return Err(io_err("the blob is not what its handle says"));
             }
@@ -135,7 +175,7 @@ impl Spool {
     /// handle says (its size) or `offset` is past the end.
     pub fn read_range(&self, handle: &BlobHandle, offset: u64, max: usize) -> io::Result<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
-        let mut file = open_plain_file(&self.abs(handle)?)?;
+        let mut file = crate::fsutil::open_plain_file(&self.abs(handle)?)?;
         if file.metadata()?.len() != handle.size || offset > handle.size {
             return Err(io_err("the blob is not what its handle says"));
         }
@@ -174,29 +214,6 @@ pub fn make_folder(dir: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir_all(dir),
         Err(e) => Err(e),
     }
-}
-
-/// Opens a plain file for reading: a link is not followed and nothing but a file is read (a pipe would block), EXT-482.
-pub(crate) fn open_plain_file(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT: the link itself is opened, and it is not a file
-        options.custom_flags(0x0020_0000);
-    }
-    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-    let file = options.open(path).map_err(named)?;
-    if !file.metadata().map_err(named)?.is_file() {
-        return Err(io_err(format!("{} is not a file", path.display())));
-    }
-    Ok(file)
 }
 
 fn files_below(dir: &Path) -> Vec<PathBuf> {

@@ -236,8 +236,8 @@ impl ShaleApp {
         let Some(mut ask) = self.sync.trail.ask.take() else { return };
         let files = matches!(&self.sync.trail.status, Some(Ok(s)) if s.files);
         let mut keep = true;
-        let mut open = true;
-        egui::Window::new("List of private notes").open(&mut open).collapsible(false).resizable(false).default_width(440.0).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+        // (a modal dialog, so that it lies above Settings, where its buttons are)
+        let resp = crate::dialog::Dialog::new("private-trail", "List of private notes").show(ctx, |ui| {
             keep = match &mut ask {
                 Ask::Key { typed } => self.key_dialog(ui, typed, files),
                 Ask::NewKey => self.new_key_dialog(ui),
@@ -246,7 +246,7 @@ impl ShaleApp {
             };
         });
         // (a task that ended in this frame may have opened the next dialog)
-        if keep && open && self.sync.trail.ask.is_none() {
+        if keep && !resp.should_close() && self.sync.trail.ask.is_none() {
             self.sync.trail.ask = Some(ask);
         }
     }
@@ -348,9 +348,8 @@ impl ShaleApp {
 
     fn differing_window(&mut self, ctx: &egui::Context) {
         let Some(found) = &self.sync.trail.differing else { return };
-        let mut open = true;
         let mut go = None;
-        egui::Window::new("Differing private notes").open(&mut open).collapsible(false).default_width(480.0).show(ctx, |ui| match found {
+        let resp = crate::dialog::Dialog::new("private-trail-differing", "Differing private notes").width(480.0).show(ctx, |ui| match found {
             Err(e) => {
                 theme::problem(ui, e.clone());
             }
@@ -361,14 +360,12 @@ impl ShaleApp {
                 if d.notes.is_empty() {
                     ui.label("No private note here is older than, or differs from, what another device has.");
                 }
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for (path, computer, v) in &d.notes {
-                        if ui.link(path.display().to_string()).clicked() {
-                            go = Some(path.clone());
-                        }
-                        theme::hint(ui, verdict(computer, *v));
+                for (path, computer, v) in &d.notes {
+                    if ui.link(path.display().to_string()).clicked() {
+                        go = Some(path.clone());
                     }
-                });
+                    theme::hint(ui, verdict(computer, *v));
+                }
                 if d.elsewhere > 0 {
                     ui.label(format!("Other devices list {} note(s) that are not here; they cannot be named.", d.elsewhere));
                 }
@@ -377,7 +374,7 @@ impl ShaleApp {
         if let Some(rel) = go {
             self.open(&rel, false);
         }
-        if !open {
+        if resp.should_close() {
             self.sync.trail.differing = None;
         }
     }
@@ -441,7 +438,13 @@ mod tests {
             }
         }
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 900.0))), events, ..Default::default() };
-        let mut out = ctx.run_ui(raw, |ui| app.trail_dialog(ui.ctx()));
+        let mut out = ctx.run_ui(raw, |ui| {
+            crate::dialog::Dialog::new("settings", "Settings").width(740.0).show(ui.ctx(), |ui| {
+                ui.allocate_space(egui::vec2(700.0, 800.0));
+            });
+            app.trail_dialog(ui.ctx());
+            app.differing_window(ui.ctx());
+        });
         out.textures_delta.clear();
         let mut texts = Vec::new();
         out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
@@ -472,5 +475,32 @@ mod tests {
         assert!(app.sync.trail.job.is_none(), "no key was made");
         let texts = frame(&mut app, &ctx, vec![]);
         assert!(texts.iter().any(|(t, _)| t.contains("type the new code into each of them")), "{texts:?}");
+    }
+
+    // spec: SYNC-225
+    #[test]
+    fn sync_225_switching_on_says_what_can_be_seen_without_the_key() {
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
+        app.sync.trail.ask = Some(Ask::Key { typed: Zeroizing::default() });
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx, vec![]);
+        let texts = frame(&mut app, &ctx, vec![]);
+        for said in ["how many devices take part", "when a sync found a change", "With a leaked key"] {
+            assert!(texts.iter().any(|(t, _)| t.contains(said)), "{said}: {texts:?}");
+        }
+    }
+
+    // spec: SYNC-223
+    #[test]
+    fn sync_223_the_list_of_differing_notes_lies_above_settings() {
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
+        app.sync.trail.differing = Some(Ok(None));
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let (_, at) = frame(&mut app, &ctx, vec![]).into_iter().find(|(t, _)| t.starts_with("This device does not take part")).expect("the text is drawn");
+        let layer = ctx.layer_id_at(at).expect("a layer is there");
+        assert_eq!(layer.id, egui::Id::unique(("dialog", "private-trail-differing")));
     }
 }

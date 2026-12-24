@@ -52,6 +52,18 @@ fn ext_191_an_answer_nested_too_deeply_is_an_error_in_words() {
     assert!(e.starts_with("the server's answer could not be read (the XML is nested too deeply"), "{e}");
 }
 
+// spec: EXT-191, DEV-038
+#[test]
+fn ext_191_an_answer_with_too_many_attributes_or_namespaces_is_an_error_in_words() {
+    let attributes: String = (0..257).map(|i| format!(" a{i}=\"1\"")).collect();
+    let e = Multistatus::parse(&format!("<d:multistatus xmlns:d=\"DAV:\"{attributes}/>")).unwrap_err();
+    assert!(e.starts_with("the server's answer could not be read (the XML has an element with too many attributes (more than 256)"), "{e}");
+    let namespaces: String = (0..256).map(|i| format!(" xmlns:p{i}=\"u{i}\"")).collect();
+    let e = Multistatus::parse(&format!("<d:multistatus xmlns:d=\"DAV:\"{namespaces}/>")).unwrap_err();
+    assert!(e.starts_with("the server's answer could not be read (the XML declares too many namespaces (more than 256)"), "{e}");
+    assert!(Multistatus::parse(&format!("<d:multistatus xmlns:d=\"DAV:\"{}/>", &namespaces[..namespaces.rfind(" xmlns:p255").unwrap()])).is_ok(), "256 declarations are read");
+}
+
 // spec: EXT-191
 #[test]
 fn ext_191_the_principal_and_the_home_set_are_read_for_both_families() {

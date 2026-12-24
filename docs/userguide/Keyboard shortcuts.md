@@ -25,6 +25,8 @@ Ctrl+Shift, Alt+Shift, Ctrl+Alt, or click the modifier keys of the drawing, or h
 The chips on a key are coloured by the kind of action; **a hatched red key is one the system keeps**
 for itself, a chip with an outline is a key you changed, a paler chip is a fixed key (text editing, vim, drawing), `»` is the
 first key of a sequence such as `Space f f`. The legend switches a kind of action off, the **Where** buttons a place.
+A key with one action gives its name two lines; with two, each has one, in a slightly smaller letter where that makes it fit. A
+name that still does not fit ends in `…`: rest the pointer on the key to read the whole names.
 Click a key to see all its actions on every layer, and **Change** to go to the row of an action in the list.
 
 ![[keymap-linux-ctrl.webp]]

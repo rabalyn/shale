@@ -9,9 +9,9 @@
 
 crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
-crates/shale-addon-zammad/src/sync.rs | run | 125
+crates/shale-addon-zammad/src/sync.rs | run | 124
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
-src/app.rs | build_with | 238
+src/app.rs | build_with | 232
 src/app.rs | run_frame | 113
 src/app.rs | shortcuts | 141
 src/app/drops.rs | handle_drops | 176
@@ -39,7 +39,7 @@ src/drawing.rs | paint_element | 112
 src/drawing.rs | ui | 286
 src/drawing/connect.rs | properties | 246
 src/drawing/layout.rs | layered | 189
-src/editor.rs | show_text | 409
+src/editor.rs | show_text | 403
 src/editor/format.rs | format_chunk | 326
 src/editor/format.rs | highlight_marked | 117
 src/fold_ui.rs | paint | 131
@@ -72,7 +72,7 @@ src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 502
+src/panels.rs | modals | 482
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 168
 src/pdf/book_export.rs | lay_out | 228

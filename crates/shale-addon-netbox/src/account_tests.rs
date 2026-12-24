@@ -61,9 +61,18 @@ fn nbx_006_only_an_address_of_this_server_and_path_is_below_it() {
 
 // spec: NBX-004
 #[test]
-fn nbx_004_the_first_five_types_and_the_sites_are_searched_unless_the_account_says_otherwise() {
+fn nbx_004_an_account_saved_before_locations_searches_them() {
+    // every checkbox of an earlier version as it was saved, devices switched off
+    let saved: serde_json::Map<String, serde_json::Value> = crate::kinds::KINDS.iter().filter(|k| k.path != "dcim/locations").map(|k| (k.setting.to_string(), json!(k.on_by_default && k.path != "dcim/devices"))).collect();
+    let chosen: Vec<&str> = account(URL, serde_json::Value::Object(saved)).kinds.iter().map(|k| k.plural).collect();
+    assert_eq!(chosen, ["virtual machines", "IP addresses", "prefixes", "VLANs", "sites", "locations"]);
+}
+
+// spec: NBX-004
+#[test]
+fn nbx_004_the_first_five_types_sites_and_locations_are_searched_unless_the_account_says_otherwise() {
     let chosen = |values| account(URL, values).kinds.iter().map(|k| k.plural).collect::<Vec<_>>();
-    assert_eq!(chosen(json!({})), ["devices", "virtual machines", "IP addresses", "prefixes", "VLANs", "sites"]);
-    assert_eq!(chosen(json!({"search_devices": false, "search_tenants": true})), ["virtual machines", "IP addresses", "prefixes", "VLANs", "sites", "tenants"]);
+    assert_eq!(chosen(json!({})), ["devices", "virtual machines", "IP addresses", "prefixes", "VLANs", "sites", "locations"]);
+    assert_eq!(chosen(json!({"search_devices": false, "search_tenants": true})), ["virtual machines", "IP addresses", "prefixes", "VLANs", "sites", "locations", "tenants"]);
     assert!(AccountConfig::from_record("x", &record("no address", json!({}))).is_err());
 }

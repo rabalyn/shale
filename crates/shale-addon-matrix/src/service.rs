@@ -9,6 +9,7 @@ use crate::accounts::{self, Layout};
 use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, Tag, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
+use crate::records::HostRecords;
 use crate::server::{request_async, request_now, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
 use crate::wire;
@@ -238,6 +239,8 @@ fn opening(negotiated: Option<Negotiated>, account: String) -> Vec<Command> {
 /// The service: one per helper.
 pub struct Service {
     out: Arc<Outbox>,
+    /// The host's store of the two lists (EXT-485).
+    records: Arc<dyn crate::records::Records>,
     dir: PathBuf,
     /// The exchange place of the files (EXT-481); none when the host named none, then no file can be handed over.
     exchange: Option<PathBuf>,
@@ -290,14 +293,17 @@ impl Service {
         })));
         let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
         let flow_browser = Arc::new(FlowBrowser::default());
-        let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()) };
+        let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()), records: Arc::new(HostRecords(out.clone())) };
         let (wake, woken) = channel::<()>();
-        let handle = MatrixHandle::spawn(config(dir.clone(), services), move || {
+        let config = config(dir.clone(), services);
+        let records = config.services.records.clone();
+        let handle = MatrixHandle::spawn(config, move || {
             let _ = wake.send(());
         })?;
         let service = Arc::new(Service {
             out,
             dir,
+            records,
             exchange,
             handle: Mutex::new(handle),
             sessions,
@@ -542,7 +548,7 @@ impl Service {
     fn account_open(&self, p: &Value) -> Result<Value, RpcError> {
         let open: AccountOpen = params(p)?;
         let local = self.local(&open.account);
-        let layout = Layout::new(self.dir.clone());
+        let layout = Layout::new(self.dir.clone(), self.records.clone());
         if layout.find(&local).map_err(internal)?.is_none() {
             return Err(invalid("this account is not known here: sign in again"));
         }
@@ -775,7 +781,7 @@ impl Service {
 
     /// The sizes of the accounts' stores, one entry each; the media cache is cleared with `usage/clear` of the same id.
     fn usage(&self) -> Result<Value, RpcError> {
-        let layout = Layout::new(self.dir.clone());
+        let layout = Layout::new(self.dir.clone(), self.records.clone());
         let records = layout.accounts().map_err(internal)?;
         let usage: Vec<Usage> = records.iter().map(|r| Usage { id: r.id.clone(), label: format!("Matrix: {}", r.user_id), bytes: dir_bytes(&layout.store_dir(&r.id)), retention: false }).collect();
         serde_json::to_value(usage).map_err(internal)

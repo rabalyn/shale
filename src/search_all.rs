@@ -241,6 +241,12 @@ fn matches_at(pat: &[char], text: &[char], fuel: &mut u64) -> Option<usize> {
 /// already. A pattern without wildcards is the plain search of the sidebar (same offsets). The
 /// characters compared are paid from `fuel`, which is empty (0) when the budget is used up.
 fn find_wild(line: &str, pat: &str, fuel: &mut u64) -> Option<Range<usize>> {
+    // (in a table row a bar is written `\|`: the name is found as it reads, NBX-016)
+    find_as_written(line, pat, fuel).or_else(|| (pat.contains('|') && line.contains("\\|")).then(|| find_as_written(line, &pat.replace('|', "\\|"), fuel)).flatten())
+}
+
+/// [`find_wild`] in the bytes of the line as they are.
+fn find_as_written(line: &str, pat: &str, fuel: &mut u64) -> Option<Range<usize>> {
     if !pat.contains(['*', '?']) {
         *fuel = fuel.saturating_sub(line.len().min(MAX_LINE_CHARS * 4) as u64);
         let start = markdown::find_ci(line, pat)?;
@@ -991,6 +997,16 @@ mod tests {
     fn wildcard_find(line: &str, pat: &str) -> Option<Range<usize>> {
         let mut fuel = u64::MAX;
         find_wild(line, pat, &mut fuel)
+    }
+
+    // spec: NBX-016
+    #[test]
+    fn nbx_016_a_name_with_a_bar_is_found_in_a_table_row_too() {
+        let row = "| [A1\\|22/224](https://netbox.example.test/1/) |";
+        assert_eq!(wildcard_find(row, "a1|22"), Some(3..9));
+        assert_eq!(wildcard_find(row, "a1|2*4"), Some(3..13));
+        assert_eq!(wildcard_find(row, "a1|23"), None);
+        assert_eq!(wildcard_find("A1|22 plain", "a1|22"), Some(0..5));
     }
 
     // spec: NAV-023, NAV-057

@@ -253,12 +253,21 @@ pub fn links() -> Vec<Arc<AddonLink>> {
     lock(registry()).values().cloned().collect()
 }
 
+fn spools() -> &'static Mutex<HashMap<String, Arc<Spool>>> {
+    static SPOOLS: OnceLock<Mutex<HashMap<String, Arc<Spool>>>> = OnceLock::new();
+    SPOOLS.get_or_init(Default::default)
+}
+
+/// Whether the run has its exchange spool of `addon` already.
+pub fn has_spool(addon: &str) -> bool {
+    lock(spools()).contains_key(addon)
+}
+
 /// The exchange spool of add-on `addon` (`<data>/shale/addon-run/<id>/`, EXT-481), one for the whole run: the host's services of the add-on put the files it sends into it and the chat
 /// source reads them from it, so both hold the same one (making another over the folder would clean away what the first one holds). `home` is the folder the first
 /// call names.
 pub fn spool_for(addon: &str, home: &Path) -> io::Result<Arc<Spool>> {
-    static SPOOLS: OnceLock<Mutex<HashMap<String, Arc<Spool>>>> = OnceLock::new();
-    let mut all = lock(SPOOLS.get_or_init(Default::default));
+    let mut all = lock(spools());
     if let Some(spool) = all.get(addon) {
         return Ok(Arc::clone(spool));
     }

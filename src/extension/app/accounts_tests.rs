@@ -767,3 +767,51 @@ fn ext_456_no_sync_of_an_add_on_that_never_syncs_is_started_by_any_way() {
         assert!(f.script.seen(methods::SYNC).is_empty());
     }
 }
+
+/// Old files that cannot be listed.
+#[derive(Debug)]
+struct Unlistable;
+
+impl crate::extension::services::device_state::OldFiles for Unlistable {
+    fn take_over(&self, _: &crate::extension::services::device_state::DeviceStore, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn of_account(&self, _: &str) -> Result<Vec<std::path::PathBuf>, String> {
+        Err("the folder cannot be listed".to_string())
+    }
+    fn caches(&self) -> Result<Vec<std::path::PathBuf>, String> {
+        self.of_account("")
+    }
+    fn all(&self) -> Result<Vec<std::path::PathBuf>, String> {
+        self.of_account("")
+    }
+}
+
+// spec: EXT-489, EXT-104
+#[test]
+fn ext_489_the_person_is_told_when_old_files_of_a_removed_account_stayed() {
+    use crate::extension::services::device_state::DeviceStore;
+    for stayed in [true, false] {
+        let mut f = with_settings("removal-notice", PAPER_ACCOUNTS);
+        let enabled = vec!["paper".to_string()];
+        let mut addons = addons_with("paper", "r1");
+        // (the add-on runs already: with a note there, a start would take the thread's way, which `prepare_tests` covers)
+        f.app.start("paper", &enabled, &waker()).unwrap();
+        if stayed {
+            let store = DeviceStore::new(&f.dir.join("data"), "paper", &[]).with_old_files(std::sync::Arc::new(Unlistable));
+            store.handle(&json!({"op": "forget", "account": "r1"})).unwrap_err();
+        }
+        f.script.refuse(ACCOUNT_REMOVED, &["the folder cannot be listed"]);
+        assert!(f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()));
+        let mut notices = Vec::new();
+        wait_for("the answer to be read", || {
+            notices.extend(f.app.tick(&enabled));
+            f.app.removals.is_empty()
+        });
+        if stayed {
+            assert!(notices.len() == 1 && notices[0].contains("removed account") && notices[0].contains("cannot be listed"), "{notices:?}");
+        } else {
+            assert_eq!(notices, Vec::<String>::new(), "an add-on that only does not know the action is not reported");
+        }
+    }
+}

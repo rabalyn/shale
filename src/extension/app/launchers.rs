@@ -93,8 +93,7 @@ impl Launchers for Mixed {
             })));
         }
         Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
-            let _ = std::fs::create_dir_all(&dir);
-            if let Err(e) = shale_addon_zammad::server::serve(&mut end, &dir) {
+            if let Err(e) = shale_addon_zammad::server::serve(&mut end) {
                 tracing::warn!("the Zammad add-on ended: {e}");
             }
         })))

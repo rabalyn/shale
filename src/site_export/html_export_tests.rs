@@ -208,3 +208,12 @@ fn site_103_html_in_a_note_that_is_closed_is_written_as_it_was() {
     assert!(b.contains("**S**") && b.contains("Inside *em*") && !b.contains("<details>") && !b.contains("<summary>"), "{b}");
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);
 }
+
+// spec: NBX-015
+#[test]
+fn nbx_015_a_link_in_a_table_row_goes_to_the_site_as_it_stands() {
+    let row = "| [A1\\|22](https://netbox.example.test/1/) |";
+    let f = vault("nbx015", &[("N.md", &format!("| a |\n|---|\n{row}\n"))]);
+    let b = body(&page(&f.export(), "n.md"));
+    assert!(b.contains(row), "Hugo reads the escaped bar as a bar: {b}");
+}

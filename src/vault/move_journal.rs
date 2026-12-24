@@ -10,9 +10,10 @@
 //! copies and deletes no file of the vault. A journal that cannot be read, is damaged, is of a newer version or of another vault is
 //! told and left as it is, and a new move never writes over a journal.
 
-use super::{moved_path, rel_to_string, reserved_part, LinkUpdate, Vault};
+use super::{is_relative_link, moved_path, name_key, normalize_path, rel_to_string, reserved_part, FormulaStep, LinkUpdate, Vault};
 use crate::git::TreeGuard;
 use crate::i18n::tr_args;
+use crate::people::waiting::store;
 use crate::vault_path::VaultPath;
 use crate::{fsutil, markdown};
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,32 @@ struct Record {
     /// every file that moves: (where it was, where it goes)
     files: Vec<(String, String)>,
     links: Vec<Link>,
+    /// the formula SVGs that follow their notes (VAULT-049)
+    #[serde(default)]
+    formulas: Vec<Formula>,
+    /// the waiting files of address books that follow (PPL-067)
+    #[serde(default)]
+    waiting: Vec<Waiting>,
+}
+
+/// A waiting file at `file`, at `to_file` afterwards, that names the note `was` and has to name `now`.
+#[derive(Serialize, Deserialize, Debug)]
+struct Waiting {
+    file: String,
+    to_file: String,
+    was: String,
+    now: String,
+    /// a hash of the note's text before the move, when the index had it
+    before: Option<u64>,
+}
+
+/// A formula SVG that is at `at` once its note moved, gets the name `to` and names `new_note` then.
+#[derive(Serialize, Deserialize, Debug)]
+struct Formula {
+    at: String,
+    to: String,
+    old_note: String,
+    new_note: String,
 }
 
 /// A link that has to point to `want` after the move, in the note that was at `was` and goes to `now`.
@@ -60,6 +87,10 @@ pub(crate) enum Notice {
     Split(PathBuf, PathBuf),
     /// a note whose links could not be written, with the reason
     Failed(PathBuf, String),
+    /// a waiting value that could not follow its note: (the note, why)
+    Waiting(PathBuf, String),
+    /// a formula SVG that could not be finished: (the file, why, the journal that is kept)
+    Formula(PathBuf, String, PathBuf),
     /// the journal is left as it is: (the journal file, what is wrong with it)
     Unreadable(PathBuf, String),
     Damaged(PathBuf),
@@ -79,6 +110,8 @@ impl Notice {
             Notice::Two(a, b) => tr_args("move-journal-two", &[("old", rel_to_string(a).as_str()), ("new", rel_to_string(b).as_str())]),
             Notice::Split(a, b) => tr_args("move-journal-split", &[("old", rel_to_string(a).as_str()), ("new", rel_to_string(b).as_str())]),
             Notice::Failed(note, why) => tr_args("move-journal-failed", &[("note", rel_to_string(note).as_str()), ("why", why.as_str())]),
+            Notice::Waiting(note, why) => tr_args("move-journal-waiting", &[("note", rel_to_string(note).as_str()), ("why", why.as_str())]),
+            Notice::Formula(svg, why, journal) => tr_args("move-journal-formula", &[("file", rel_to_string(svg).as_str()), ("why", why.as_str()), ("journal", shown(journal).as_str())]),
             Notice::Unreadable(file, why) => tr_args("move-journal-unreadable", &[("file", shown(file).as_str()), ("why", why.as_str())]),
             Notice::Damaged(file) => tr_args("move-journal-damaged", &[("file", shown(file).as_str())]),
             Notice::Newer(file) => tr_args("move-journal-newer", &[("file", shown(file).as_str())]),
@@ -145,41 +178,109 @@ enum At {
 
 impl Vault {
     /// [`Vault::rename`] with a journal of it below `base` (VAULT-075): written first, removed when the move ended with every link
-    /// written, or when nothing moved. When it cannot be written, nothing is moved.
-    pub(crate) fn rename_journaled(&mut self, tree: &TreeGuard, base: &Path, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+    /// written, every formula SVG followed and every waiting value of the address books `books` following (PPL-067), or when nothing
+    /// moved. When it cannot be written, nothing is moved. What an earlier move left of the waiting values is done first.
+    pub(crate) fn rename_journaled(&mut self, tree: &TreeGuard, base: &Path, books: &[String], from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
         tree.covers(&self.root)?;
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        self.settle_waiting(tree, base);
         let (old, new) = (self.abs(from), self.abs(to));
-        // nothing to write down: only the letter case changes (links are read without it), or the rename refuses anyway
-        if fsutil::is_case_only_rename(&old, &new) || new.exists() || !old.exists() {
+        // the rename refuses anyway
+        let case_only = fsutil::is_case_only_rename(&old, &new);
+        if !case_only && (new.exists() || !old.exists()) {
             return self.rename(tree, from, to, update_links);
         }
-        let record = self.move_record(from, to, update_links);
+        let waiting = self.waiting_record(books, from, to);
+        // only the letter case changes: links are read without it, the path in a waiting file is not
+        if case_only && waiting.is_empty() {
+            return self.rename(tree, from, to, update_links);
+        }
+        let formulas = if case_only { Vec::new() } else { self.formulas_of_rename(from, to, update_links) };
+        let mut record = self.move_record(from, to, update_links && !case_only, &formulas);
+        record.waiting = waiting;
         let journal = write_record(base, &self.root, &record).map_err(|e| io::Error::new(e.kind(), tr_args("move-journal-unwritable", &[("why", e.to_string().as_str())])))?;
-        let done = self.rename(tree, from, to, update_links);
+        let done = if case_only { self.rename(tree, from, to, update_links) } else { self.relocate_with(tree, from, to, update_links, formulas) };
         // a failed rename can still have happened (a broken connection): the journal goes only when the disk shows that it did not
-        let untouched = old.symlink_metadata().is_ok() && new.symlink_metadata().is_err();
-        let finished = done.is_ok() && self.failed_rewrites.is_empty();
+        let untouched = !case_only && old.symlink_metadata().is_ok() && new.symlink_metadata().is_err();
+        let followed = self.follow_waiting(tree, &record).is_empty();
+        let finished = done.as_ref().is_ok_and(|u| u.formula_failures.is_empty()) && self.failed_rewrites.is_empty() && followed;
         if finished || (done.is_err() && untouched) {
             let _ = fs::remove_file(&journal);
         }
         done
     }
 
+    /// The waiting files that follow when `from` becomes `to`.
+    fn waiting_record(&self, books: &[String], from: &Path, to: &Path) -> Vec<Waiting> {
+        store::follows(&self.root, books, from, to)
+            .into_iter()
+            .map(|f| Waiting { before: self.notes.get(&f.was).map(|n| hash(&n.text)), file: rel_to_string(&f.file), to_file: rel_to_string(&f.to_file), was: rel_to_string(&f.was), now: rel_to_string(&f.now) })
+            .collect()
+    }
+
+    /// Let the waiting files of `record` follow the notes that did move, as the disk shows it. The notes whose file failed.
+    fn follow_waiting(&self, tree: &TreeGuard, record: &Record) -> Vec<(PathBuf, String)> {
+        let mut failed = Vec::new();
+        for w in &record.waiting {
+            // a note that was not there (a value of a missing note below a folder): where the folder is
+            let at = match self.at(&w.was, &w.now) {
+                At::Neither => self.at(&record.from, &record.to),
+                at => at,
+            };
+            let moved = match at {
+                At::New => true,
+                // two notes: the values stay with the old path unless that one is another note
+                At::Both => self.is_the_moved_note(w, &w.now) && !self.is_the_moved_note(w, &w.was),
+                At::Old | At::Neither => false,
+            };
+            if moved {
+                let f = store::Follow { file: w.file.clone().into(), to_file: w.to_file.clone().into(), was: w.was.clone().into(), now: w.now.clone().into() };
+                if let Err(e) = store::follow(tree, &self.root, &f) {
+                    failed.push((f.now, e.to_string()));
+                }
+            }
+        }
+        failed
+    }
+
+    /// Whether the note at `rel` is the one the waiting file of `w` is about: the text it had before the move, or one of its identities.
+    fn is_the_moved_note(&self, w: &Waiting, rel: &str) -> bool {
+        let Some(n) = self.notes.get(Path::new(rel)) else { return false };
+        let ids = store::identities_in(&self.root, Path::new(&w.file));
+        w.before == Some(hash(&n.text)) || store::identities(&n.text).iter().any(|i| ids.contains(i))
+    }
+
+    /// Finish what interrupted moves left of the waiting values (PPL-067), and nothing else; the journals stay for [`Vault::recover_moves`].
+    pub(crate) fn settle_waiting(&self, tree: &TreeGuard, base: &Path) {
+        if tree.covers(&self.root).is_err() {
+            return;
+        }
+        for journal in journals(base, &self.root) {
+            if let Ok(record) = self.read_record(&journal) {
+                // (a failure is told by the next start, which has the journal)
+                self.follow_waiting(tree, &record);
+            }
+        }
+    }
+
     /// What the rename of `from` to `to` is going to do, from the index as it is.
-    fn move_record(&self, from: &Path, to: &Path, update_links: bool) -> Record {
+    fn move_record(&self, from: &Path, to: &Path, update_links: bool, formulas: &[FormulaStep]) -> Record {
         let is_dir = self.abs(from).is_dir();
         let moved = |p: &Path| moved_path(p, from, to, is_dir);
         let files = if is_dir { self.files.iter().filter_map(|f| moved(&f.rel).map(|new| (rel_to_string(&f.rel), rel_to_string(&new)))).collect() } else { vec![(rel_to_string(from), rel_to_string(to))] };
         let mut links: Vec<Link> = Vec::new();
         let mut seen: HashSet<Link> = HashSet::new();
+        let renamed: HashMap<&Path, &Path> = formulas.iter().filter(|f| f.to != f.svg).map(|f| (f.svg.as_path(), f.to.as_path())).collect();
         for (src, n) in self.linkers().filter(|_| update_links) {
             let now = moved(src);
             let before = hash(&n.text);
             for (l, r) in n.links.iter().zip(&n.resolved) {
                 let Some(r) = r else { continue };
-                let target = moved(r);
+                let mut target = moved(r);
+                if let Some(to) = renamed.get(target.as_deref().unwrap_or(r)) {
+                    target = Some(to.to_path_buf());
+                }
                 // neither end moves: the link stays right
                 if target.is_none() && now.is_none() {
                     continue;
@@ -190,7 +291,17 @@ impl Vault {
                 }
             }
         }
-        Record { version: VERSION, vault: self.root.to_string_lossy().into_owned(), id: crate::git::history::vault_id(&self.root), from: rel_to_string(from), to: rel_to_string(to), files, links }
+        Record {
+            version: VERSION,
+            vault: self.root.to_string_lossy().into_owned(),
+            id: crate::git::history::vault_id(&self.root),
+            from: rel_to_string(from),
+            to: rel_to_string(to),
+            files,
+            links,
+            formulas: formulas.iter().map(|f| Formula { at: rel_to_string(&f.svg), to: rel_to_string(&f.to), old_note: rel_to_string(&f.old_note), new_note: rel_to_string(&f.new_note) }).collect(),
+            waiting: Vec::new(),
+        }
     }
 
     /// Finish what the interrupted moves of this vault had planned (VAULT-075). The index must be fresh from the disk.
@@ -228,7 +339,10 @@ impl Vault {
         }
         let pairs = record.files.iter().flat_map(|(a, b)| [a, b]);
         let links = record.links.iter().flat_map(|l| [&l.was, &l.now, &l.want]);
-        if [&record.from, &record.to].into_iter().chain(pairs).chain(links).any(|p| !self.stays_inside(p)) {
+        let formulas = record.formulas.iter().flat_map(|f| [&f.at, &f.to, &f.old_note, &f.new_note]);
+        let waiting = record.waiting.iter().flat_map(|w| [&w.file, &w.to_file, &w.was, &w.now]);
+        let no_waiting_file = record.waiting.iter().flat_map(|w| [&w.file, &w.to_file]).any(|f| store::book_of_file(Path::new(f)).is_none());
+        if no_waiting_file || [&record.from, &record.to].into_iter().chain(pairs).chain(links).chain(formulas).chain(waiting).any(|p| !self.stays_inside(p)) {
             return Err(Notice::Damaged(file()));
         }
         Ok(record)
@@ -242,13 +356,25 @@ impl Vault {
     }
 
     fn at(&self, was: &str, now: &str) -> At {
-        let there = |p: &str| self.abs(Path::new(p)).symlink_metadata().is_ok();
+        // where only the letter case differs, a file system that ignores it says yes to both: the names in the folders decide
+        let exact = was != now && name_key(was) == name_key(now);
+        let there = |p: &str| if exact { self.named_so(Path::new(p)) } else { self.abs(Path::new(p)).symlink_metadata().is_ok() };
         match (there(was), there(now)) {
             (true, false) => At::Old,
             (false, true) => At::New,
             (true, true) => At::Both,
             (false, false) => At::Neither,
         }
+    }
+
+    /// Whether `rel` is there with exactly these names.
+    fn named_so(&self, rel: &Path) -> bool {
+        let mut dir = self.root.clone();
+        rel.components().all(|c| {
+            let found = fs::read_dir(&dir).is_ok_and(|d| d.flatten().any(|e| e.file_name() == c.as_os_str()));
+            dir.push(c);
+            found
+        })
     }
 
     /// Finish the links of one interrupted move and remove its journal, unless a choice of the person or a failed write is left.
@@ -267,6 +393,19 @@ impl Vault {
         }
         // no file is where it was or where it was to go (a folder that is not there now): nothing can be told, the journal stays
         keep |= !at.is_empty() && at.values().all(|x| *x == At::Neither);
+        // the formulas first: their links are finished with the others
+        for f in record.formulas.iter().filter(|_| has(At::New)) {
+            let done = match at.get(f.new_note.as_str()) {
+                Some(At::New) => self.finish_formula(tree, f),
+                // that part of a folder did not move, or both notes are there: the formula is left as it is
+                Some(At::Old | At::Both) => continue,
+                _ => Err(crate::i18n::tr("move-journal-formula-no-note")),
+            };
+            if let Err(why) = done {
+                keep = true;
+                out.notices.push(Notice::Formula(f.at.clone().into(), why, journal.to_path_buf()));
+            }
+        }
         // nothing moved: no link is touched
         let links = if has(At::New) { &record.links[..] } else { &[] };
         let mut by_note: BTreeMap<&str, Vec<&Link>> = BTreeMap::new();
@@ -297,9 +436,77 @@ impl Vault {
                 }
             }
         }
+        for (note, why) in self.follow_waiting(tree, record) {
+            keep = true;
+            out.notices.push(Notice::Waiting(note, why));
+        }
         if !keep {
             let _ = fs::remove_file(journal);
         }
+    }
+
+    /// Finish one formula SVG: its name, the links that name it and its `source=`. Nothing is replaced; a file that is not the
+    /// formula of the note is left as it is.
+    fn finish_formula(&mut self, tree: &TreeGuard, f: &Formula) -> Result<(), String> {
+        let (at, to) = (Path::new(&f.at), Path::new(&f.to));
+        let (old, new) = (Path::new(&f.old_note), Path::new(&f.new_note));
+        let there = |v: &Vault, p: &Path| v.abs(p).symlink_metadata().is_ok();
+        let renames = at != to;
+        let here = match (there(self, at), renames && there(self, to)) {
+            (true, true) => return Err(tr_args("move-journal-formula-two", &[("new", f.to.as_str())])),
+            (true, false) => at,
+            (false, true) => to,
+            (false, false) => return Err(crate::i18n::tr("move-journal-formula-gone")),
+        };
+        let source = fsutil::read(self.abs(here)).ok().and_then(|b| crate::math::svg::read(&b)).map(|s| s.source);
+        if source.as_deref() != Some(f.old_note.as_str()) && source.as_deref() != Some(f.new_note.as_str()) {
+            return Err(crate::i18n::tr("move-journal-formula-changed"));
+        }
+        if renames && here == at {
+            self.relocate_files(tree, at, to, true).map_err(|e| e.to_string())?;
+            if !std::mem::take(&mut self.failed_rewrites).is_empty() {
+                return Err(crate::i18n::tr("move-journal-formula-links"));
+            }
+        }
+        if renames {
+            self.link_red_names(tree, at, to).map_err(|e| e.to_string())?;
+        }
+        if source.as_deref() == Some(f.old_note.as_str()) {
+            let (read, bytes) = self.formula_with_source(to, old, new)?;
+            self.write_formula(tree, to, (old, new), read, bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Point the red links that still name `old`, a formula SVG that is at `new` now, to it: by its file name alone, or by its path
+    /// as the repair reads one (the name holds the date and the note's name, so a red link of that name means this file).
+    fn link_red_names(&mut self, tree: &TreeGuard, old: &Path, new: &Path) -> io::Result<()> {
+        let (path, name) = (name_key(&rel_to_string(old)), name_key(&old.file_name().unwrap_or_default().to_string_lossy()));
+        let mut found = Vec::new();
+        for (note, n) in self.linkers() {
+            let dir = note.parent().unwrap_or(Path::new(""));
+            let mut edits = Vec::new();
+            for (l, _) in n.links.iter().zip(&n.resolved).filter(|(_, r)| r.is_none()) {
+                let t = l.target.trim();
+                let names = if t.contains('/') {
+                    let is = |p: Option<String>| p.is_some_and(|p| name_key(&p) == path);
+                    is(normalize_path(Path::new(""), t.trim_start_matches('/'))) || (is_relative_link(t) && is(normalize_path(dir, t)))
+                } else {
+                    name_key(t) == name
+                };
+                if names {
+                    let written = self.link_text_for(&markdown::written_target(&n.text, l), new, note);
+                    edits.push((l.target_range.clone(), markdown::replace_target(&n.text, l, &written), new.to_path_buf()));
+                }
+            }
+            if !edits.is_empty() {
+                found.push((note.clone(), n.text.clone(), edits));
+            }
+        }
+        for (note, text, edits) in found {
+            self.write_link_edits(tree, &note, &text, edits)?;
+        }
+        Ok(())
     }
 
     /// Make the links of `note` that the journal names point where they should, where they do not already. Whether the note changed.
@@ -330,7 +537,8 @@ impl Vault {
 /// The journal of the move `from` to `to` as the move writes it, with nothing moved: a move that is about to be interrupted (tests).
 #[cfg(test)]
 pub(crate) fn plan_for_test(vault: &Vault, base: &Path, from: &str, to: &str) {
-    let record = vault.move_record(Path::new(from), Path::new(to), true);
+    let formulas = vault.formulas_of_rename(Path::new(from), Path::new(to), true);
+    let record = vault.move_record(Path::new(from), Path::new(to), true, &formulas);
     write_record(base, &vault.root, &record).expect("the journal");
 }
 
@@ -346,3 +554,7 @@ pub(crate) fn block_for_test(vault: &Vault, base: &Path) -> PathBuf {
 #[cfg(test)]
 #[path = "move_journal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "move_journal_waiting_tests.rs"]
+mod waiting_tests;

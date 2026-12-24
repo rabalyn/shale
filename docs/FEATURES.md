@@ -736,7 +736,7 @@ modifier keys of the drawing, or hold them: holding Ctrl, Alt, Shift or Cmd show
 or an ISO keyboard can be chosen. Each key shows up to two chips coloured by the kind of action (moving around, notes
 and app, formatting and folding, ribbon and sidebars, mail, text editing, vim, drawing; the legend switches a kind
 off and shows how many actions of it are on this layer), `+n` for more, `»` for the first key of a sequence such as
-`Space f f`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
+`Space f f`; a key with one action gives its name two lines, a name that does not fit ends in `…`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
 tools, the zoom) a paler chip, and a key the system keeps for itself (Cmd+H on a Mac, Alt+Tab, the Super key) is hatched in
 red and says what takes it. The keys are the live ones: a change you make in Settings is on the keyboard at once.
 A click on a key lists everything on it, on this layer and on every other, with scope and binding, and **Change** goes
@@ -1043,7 +1043,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
   job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
-  they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
+  they wait for a sync (SYNC-129: a block line that two computers marked differently is settled by day and meaning, anything else is a
+  conflict copy); what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
 - **Text typed in an open dialog is kept** (DATA-033, #1509): the capture window (also one opened from the answers of a template's questions or a text handed in), a question asked in the command palette (once something is answered or typed), the event dialog, the formula builder, a rename, a new folder, the details of a Paperless upload and the "Lift headings?" question refuse a switch, Close and "back to the start screen" while they hold what you typed (a message names the dialog; a vault that has loaded waits for the dialog), and the end of the program, a close or a logout, writes the text to the recovery folder as `open-dialog.txt`. What is typed in account dialogs (calendars, mail, feeds, add-on sign-in, "Turn on sync") and the import dialog is never written. No other dialog replaces such a dialog (DATA-036, #1519): dropped files, a paste that asks, a click on Settings and F1 are refused with a message that names the open dialog.
 - **A close that would lose text is held** (DATA-037, #1533): when a text can be saved neither to its file nor to the recovery folder (a full disk), closing the window is cancelled and a dialog lists every such text with its reason. **Try again**, **Save a copy elsewhere…** (a new folder in a folder you choose, never into one that is there), **Close without them** (asked twice, naming what is lost) or **Cancel**. The window can always be closed. A text that was put into the recovery folder or a copy is not written a second time at the end. Texts come before the chat's question about held messages. A logout asks nothing; the macOS app menu's Quit cannot be held.
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
@@ -1051,7 +1052,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
   them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
   key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
-  you wrote. An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
+  you wrote. Replies are the exception: after a calendar loads, the reply words on the attendee lines and the group block lines of the note
+  follow an event with a later `LAST-MODIFIED` by themselves, lines you edited stay (TPL-097; it needs a server or program that moves that time
+  when only a reply changes, which Radicale does not do by itself). An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
 - **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
   (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
   one undo step.
@@ -1119,6 +1122,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - The sort button orders by **date changed** (the default, newest first, or oldest first) or by **name** (NAV-073). *Date changed* is the `modified:` property of the note (the day its body was last changed, VAULT-046), else the file's time; a drawing uses the file's time.
 - A click on a name opens the note or the drawing; with none, the view says so. The list is made once per state of the vault and only the rows in view are drawn. The tab comes back after a restart with its switch and sort (NAV-074).
 
+![The To approve list](userguide/z_media/screenshots/to-approve.webp)
+
 ## Linked notes and the graph
 
 ![Graph](userguide/z_media/screenshots/graph.webp)
@@ -1180,6 +1185,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   and macOS…** lists, from a background job, the files and folders of the vault that would break there (forbidden characters, trailing dot or space, device names, names over 200
   bytes, paths over 240 characters, names that differ only in letter case or in Unicode normal form) with the portable name for each; **Rename** does one, **Rename all…** all of them after a question,
   through the usual rename, so links are rewritten, and a name that is taken gets ` 2`, ` 3`. `.git`, `.shale` and `.trash` are skipped.
+- **Renaming and moving off the window's thread** (VAULT-076): the window saves what is unsaved, then names the move in an overlay and takes no input until the files are moved and the links updated. Only the wait for a running sync can be cancelled.
 - **An interrupted rename or move is finished** (VAULT-075): before anything moves, Shale notes in its data folder which files move and which links change (no note text); if that note
   cannot be written, nothing moves. After a crash or a power cut the next start finishes the links and names the notes; nothing is deleted. While source folders are being moved, closing
   waits and then closes by itself ("Close now" beside it), and a vault switch waits, with Cancel (VAULT-074).
@@ -2121,7 +2127,7 @@ The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, 
 
 The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) searches and describes the objects of your NetBox servers. It only reads.
 
-- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
+- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations (rooms, NBX-012) and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
 - **Card** (NBX-007): the fields of the object that have a value, its status and tags; no comments or custom fields.
 - **Accounts** (NBX-002, NBX-003, NBX-009): several servers, also below a path; a token without write permission is enough, both kinds of token; **Check the account** names the version and what may be viewed. The token is in the system keyring, and the add-on never sees it.
 
@@ -2142,6 +2148,7 @@ The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds 
 - **Settings → Add-ons → Paperless** (DMS-003, DMS-025 to DMS-029): one Paperless-ngx 3.x server per vault: its address (`https`; `http` for this computer only; no user name or password in it; a `/api` suffix and a trailing slash are removed), other addresses of the same server, the prefix of the `[[` completion (one to three letters or digits, `d` by default, never one another completion uses), and what a picked document does by default (a link, or a download). They are saved in the vault's settings and travel with it; the token is typed into a password field and kept in the system keyring of this computer only (without a keyring: for this run, with a notice), never in a file of the vault. **Test connection** asks the server with the typed address and token, without saving them, and says that it speaks API version 10, who the token belongs to and how many documents it may read; the errors are in words (refused token, not reachable, a Paperless before 3.x). **Remove the server** forgets the settings and the token; the token goes only after the settings are saved, stays while another vault uses the same server (or cannot be looked at), and the person is told (DMS-064). 
 - **Insert a link from …** (EXT-444, #1584): the command palette has one command for Paperless (when the vault has a server), for the forges and for every add-on that is a link source (NetBox, Immich), opening their list with its own search field at the cursor; the selection becomes the label, and the pick is one step of undo.
 - **Link sources of add-ons** (EXT-431, EXT-435, EXT-436, EXT-448, #1584): an add-on that declares `[link_source]` has a letter of its own after `[[`. Its server is asked 300 ms after the last key, from 2 characters on, at most one request per account at a time; the list shows up to 8 finds, the accounts in turn, and up to 3 notes whose names begin with the typed text below them. A pick writes an ordinary web link; a find outside the account's server is dropped; answers stay in memory for 60 s.
+- **The card beside the list** (EXT-466 to EXT-469, #1625): while the list of a link source is open, the card of the highlighted find stands beside it (right of it, else left, else nowhere), never over the list or the line being written, and takes no focus or click. It is asked for after the highlight rested 300 ms, one request at a time, from the same cache as the card of a link. Moving the pointer over a row highlights it.
 - **Download from a link source** (EXT-441, EXT-447, EXT-449 to EXT-452, #1584): a picture found in the list of a link source can be saved into the media folder instead of linked (Download button, or Alt+Shift+L), in the size (original, 1024, 2048, 4096) and with or without the location chosen (Alt+Shift+S, Alt+Shift+G). The web link stands in the note until the file has arrived, one undo returns to it, the first download of an add-on per vault asks, the file is told by its content, never written over another and reused when the vault has it.
 - **`[[d ` completion** (DMS-031 to DMS-038, DMS-065, DMS-066, #969, #1615): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles of the Paperless server, 250 ms after the last key and from two characters on, on a background worker. The documents found are listed under a "Paperless" header with their created date, correspondent and document type, eight in sight; every hit of the server is reached by scrolling or the arrow keys, 20 loaded at a time near the end, and the last line says how it stands; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
 - **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L (definable); a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
@@ -2600,6 +2607,16 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 ## Git sync
 
 - **List of private notes** (SYNC-215 to SYNC-226, #1444, ADR-0084): for notes that git ignores (address books, private types), an encrypted list in the repository says which computer changed one and on which day; the history panel and the command **Differing private notes** show where another computer has a newer or different version. No note is changed or sent. The key is made once and typed into each computer.
+
+  ![Settings → Add-ons → Sync: the list of private notes, switched on](userguide/z_media/screenshots/settings-trail.webp)
+  ![Settings → Add-ons → Sync: the list of private notes, switched on, light theme](userguide/z_media/screenshots/settings-trail-light.webp)
+  ![Switching the list on: a new key, or the code of the first device](userguide/z_media/screenshots/trail-key.webp)
+  ![Switching the list on: a new key, or the code of the first device, light theme](userguide/z_media/screenshots/trail-key-light.webp)
+  ![The code to type into the other devices (a made-up sample)](userguide/z_media/screenshots/trail-code.webp)
+  ![The code to type into the other devices (a made-up sample), light theme](userguide/z_media/screenshots/trail-code-light.webp)
+  ![Asking before a new key is made](userguide/z_media/screenshots/trail-new-key.webp)
+  ![Stopping on this device](userguide/z_media/screenshots/trail-stop.webp)
+
 - Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Add-ons → Sync) is a short wizard that
   asks how you want to keep your notes safe: **History on this device only** (the file history, outside the vault, no server and
   no account), **My folder is already synced by another app** (Nextcloud, Dropbox, OneDrive, iCloud or a network drive: the files

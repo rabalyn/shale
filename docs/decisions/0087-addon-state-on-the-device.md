@@ -46,6 +46,24 @@ document, reads it back and compares, and only then removes the old file. Interr
 Where both exist and differ, nothing is removed. A package too old to name `device-state` is not started, before anything is
 taken over.
 
+The one exception to "it stays" is Zammad's old sync points, which are a cache: a file that is damaged, of a newer format or
+too large is kept as `.broken-<date>` and the sync starts without it. An old file is read up to twice the size of its
+document, because the older add-on wrote it indented; a `data` file that still does not fit stays, and the message names it.
+
+Only a folder that is not there holds no old files. When the folder of a removed account's files cannot be listed or a file in
+it cannot be removed, the core says so, keeps a note that the account is forgotten, and removes the files later (at the add-on's
+next start, or before a document of that account is used); they are never taken over.
+
+The window waits for none of this. A start that has something of an older version to deal with (in doubt it has) does it on a
+thread, one per add-on, and the add-on is *preparing* until then: nothing is started twice, a stop drops the start, syncs wait
+their turn. An account removed meanwhile is noted on the disk at once and forgotten when the thread is done, so a takeover
+cannot bring it back, also after a quit. A quit does not wait for the thread; every step of it leaves the old or the new whole.
+
+## A known limit
+
+The retention saves the retired ids before it deletes the notes. After a crash between the two, a note that is then kept is not
+updated until the next retention run.
+
 ## Alternatives
 
 - **Whole files over the protocol**: Zammad's people file grows by about 800 bytes a ticket and would pass one message. Rejected.

@@ -277,7 +277,7 @@ fn dev_156_the_ring_is_cleared_when_the_vault_closes_and_when_the_setting_goes_o
     let text = w.app.recent_actions_text().unwrap();
     assert!(text.contains(r#""len":4711"#) && text.contains(r#""len":4710"#), "{text}");
     // another vault, or none: what was kept is gone
-    w.app.vault = None;
+    *w.app.vault = None;
     w.frame(typed_len(4712));
     let text = w.app.recent_actions_text().unwrap();
     assert!(!text.contains(r#""len":4711"#) && !text.contains(r#""len":4710"#) && text.contains(r#""len":4712"#), "{text}");

@@ -3,9 +3,9 @@
 //!
 //! `cargo nextest run --release --features bench --run-ignored only --no-capture -E 'test(vault_072_measure)'`
 //!
-//! `detach` and `scan_input` are the window's work before the job starts; `job` and `look` run on the job's thread;
-//! `plan`, `apply_scan` and `after_move` are the window's follow (step F), which should fit into a frame. `plan` is
-//! measured for every link of the vault: the job will plan the open notes only, so this is the most it can cost.
+//! `detach` is the window's work before the job starts; `job` runs on the job's thread; `swap`, `after_move` and `replay`
+//! (a key typed during the move) are the window's follow, which should fit into a frame. The old index is dropped on a
+//! thread of its own (`drop`), which the window only starts (`hand over`).
 
 use super::*;
 use crate::bench::{alloc, vault_gen};
@@ -24,11 +24,15 @@ impl Took {
         let began = Instant::now();
         let out = f();
         let us = began.elapsed().as_micros();
+        self.add(part, us);
+        out
+    }
+
+    fn add(&mut self, part: &'static str, us: u128) {
         match self.0.iter_mut().find(|(p, _)| *p == part) {
             Some((_, all)) => all.push(us),
             None => self.0.push((part, vec![us])),
         }
-        out
     }
 
     fn print(&mut self, what: &str) {
@@ -63,14 +67,25 @@ fn measure(app: &mut ShaleApp, what: &str, a: &Path, b: &Path) {
         let before = alloc::snapshot().live;
         let mut job = took.of("detach", || v.detached());
         held = alloc::snapshot().live.saturating_sub(before);
-        let input = took.of("scan_input", || v.scan_input());
         let done = took.of("job", || job.rename(&guard, &from, &to, true)).expect("the rename is done");
         rewritten = done.changed.len();
-        let scan = took.of("look", || input.run());
         let v = app.vault.as_mut().expect("the vault is open");
-        took.of("plan", || std::hint::black_box(v.link_snapshot()));
-        let changed = took.of("apply_scan", || v.apply_scan(scan)).expect("the scan is of this index");
-        took.of("after_move", || app.after_move(&from, &to, is_dir, &changed));
+        let old = took.of("swap", || v.take_over(job));
+        took.of("after_move", || app.after_move(&from, &to, is_dir, &done.changed));
+        // a key typed into an open note during the move goes into the new index again
+        let v = app.vault.as_mut().expect("the vault is open");
+        let note = app.notes.keys().next().expect("a note is open").clone();
+        let text = format!("{}x", v.notes.get(&note).map_or("", |n| n.text.as_str()));
+        took.of("replay", || v.set_note_text(&note, &text));
+        // the old index goes to a thread of its own, which the window does not wait for
+        let dropper = took.of("hand over", || {
+            std::thread::spawn(move || {
+                let began = Instant::now();
+                drop(old);
+                began.elapsed().as_micros()
+            })
+        });
+        took.add("drop", dropper.join().expect("the old index is dropped"));
         let v = app.vault.as_ref().expect("the vault is open");
         assert!(v.abs(&to).exists() && !v.abs(&from).exists(), "{what}: moved");
         std::mem::swap(&mut from, &mut to);

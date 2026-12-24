@@ -125,18 +125,39 @@ impl ShaleApp {
         }
     }
 
-    /// The keys of the scope Note view (KEY-014, KEY-015). While the file list or the search results have the keyboard, or a list of
-    /// suggestions is open, a key that starts a sequence (Ctrl+K) is not read: Ctrl+K is theirs then (KEY-077).
+    /// The keys of the scope Note view (KEY-014, KEY-015). While the file list or the search results have the keyboard, a key that
+    /// starts a sequence (Ctrl+K) is not read: Ctrl+K is theirs then (KEY-077).
     pub(crate) fn note_view_keys(&mut self, ui: &Ui) {
         if !self.note_keys_active(ui.ctx()) {
             self.keymap.cancel(crate::keys::Scope::NoteView);
             return;
         }
-        let single = self.tree.sel.is_some() || self.search.sel.is_some() || self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_open());
-        let pressed = ui.input_mut(|i| if single { self.keymap.poll_single(i, crate::keys::Scope::NoteView) } else { self.keymap.poll(i, crate::keys::Scope::NoteView) });
-        if let Some(a) = pressed {
+        let single = self.tree.sel.is_some() || self.search.sel.is_some();
+        if let Some(a) = self.poll_beside_list(ui, crate::keys::Scope::NoteView, single) {
             self.note_key(ui.ctx(), a);
         }
+    }
+
+    /// The action of `scope` for the keys of this frame; `single`: no sequence begins. While a list of the note takes keys (KEY-089)
+    /// none begins either and a waiting one is dropped: Ctrl+J and Ctrl+K are the list's.
+    pub(crate) fn poll_beside_list(&mut self, ui: &Ui, scope: crate::keys::Scope, single: bool) -> Option<KeyAction> {
+        let list = self.note_keys_active(ui.ctx()) && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_take_keys());
+        if list {
+            self.keymap.cancel(scope);
+        }
+        ui.input_mut(|i| if list || single { self.keymap.poll_single(i, scope) } else { self.keymap.poll(i, scope) })
+    }
+
+    /// The action of a button of the chat's input box for this frame's keys (CHAT-522). While a list of that box has rows, Ctrl+J and
+    /// Ctrl+K are the list's (KEY-089): no button takes them.
+    pub(crate) fn chat_box_key(&mut self, ui: &Ui) -> Option<KeyAction> {
+        use crate::keys::{Binding, Chord, Scope};
+        if !std::mem::take(&mut self.chat.composer.list_keys) {
+            return ui.input_mut(|i| self.keymap.poll(i, Scope::CHAT_BOX));
+        }
+        let lists = [egui::Key::J, egui::Key::K].map(|key| Binding(vec![Chord { ctrl: true, alt: false, shift: false, key }]));
+        let buttons = [KeyAction::CHAT_BOLD, KeyAction::CHAT_ITALIC, KeyAction::CHAT_CODE, KeyAction::CHAT_LINK];
+        ui.input_mut(|i| buttons.into_iter().find(|a| !self.keymap.bindings(*a).iter().any(|b| lists.contains(b)) && self.keymap.take(i, *a)))
     }
 
     /// The keys of the scope Boards (KEY-078): Shift+L / Shift+H (and Alt+Shift+Right / Left) move the selected card.

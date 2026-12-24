@@ -125,7 +125,7 @@ impl ShaleApp {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let (keep, today) = (self.vdata.settings.trash_empty_days, time::today());
         let key = (v.root.clone(), today, keep);
         if self.trash_auto.checked.as_ref() == Some(&key) || self.trash_auto.job.is_some() {

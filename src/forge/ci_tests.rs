@@ -501,7 +501,7 @@ fn frg_236_the_detail_of_a_pull_request_asks_for_its_checks_once_says_so_while_t
     assert!(h.has("build · ✓ passed") && h.has("lint · × failed") && !h.has_part("not known"), "{:?}", h.text);
 }
 
-// spec: FRG-237
+// spec: FRG-237, EXT-464
 #[test]
 fn frg_237_a_further_page_is_added_below_a_page_asked_again_replaces_itself_only_and_one_request_is_out_at_a_time() {
     let mut p = Paged::default();
@@ -535,7 +535,7 @@ fn frg_237_a_further_page_is_added_below_a_page_asked_again_replaces_itself_only
     assert_eq!((big.rows(true).len(), big.rest(), big.ask()), (MAX_ALL_CHECKS, Rest::Full, None));
 }
 
-// spec: FRG-237
+// spec: FRG-237, EXT-464
 #[test]
 fn frg_237_the_state_of_a_commit_is_that_of_all_the_pages_that_are_here() {
     let mut book = settled(&[]);

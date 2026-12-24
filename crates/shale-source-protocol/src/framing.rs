@@ -25,6 +25,10 @@ pub const MESSAGE_TOO_LONG: i64 = -32002;
 /// helper's answer, so that an add-on cannot make a failure look like a doubt, or the other way round.
 pub const ANSWER_MISSING: i64 = -32003;
 
+/// `device/state` cannot give or replace a document: its file is damaged or written by a newer version. It is kept; nothing is
+/// read as empty and nothing is overwritten (EXT-488).
+pub const STATE_DAMAGED: i64 = -32004;
+
 /// The id of a request: a number or a string, as in JSON-RPC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Id {

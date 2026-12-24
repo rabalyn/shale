@@ -335,25 +335,85 @@ pub fn restore(tree: &TreeGuard, root: &Path, file: &Path, bytes: &[u8]) -> io::
     }
 }
 
-/// PPL-067: the note `from` is `to` now: every waiting file that names it names `to`, in the folder of `to`'s book. A file of a note that
-/// left every book stays as it is. The new file is written before the old one is removed.
-pub fn rename(tree: &TreeGuard, root: &Path, books: &[String], from: &Path, to: &Path) -> io::Result<()> {
-    let Some(book) = book_of(to, books) else { return Ok(()) };
-    for stored in read_all(root, books).stored {
-        let Ok(rest) = stored.record.note.strip_prefix(from) else { continue };
-        let note = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
-        let mut map: Map<String, Value> = serde_json::from_slice(&stored.bytes)?;
-        let inside = note.strip_prefix(&book).map_err(|_| io::Error::other("the note is not in the address book"))?;
-        map.insert("note".into(), vault::rel_to_string(inside).into());
-        let mut bytes = serde_json::to_vec_pretty(&map)?;
-        bytes.push(b'\n');
-        if stored.book == book {
-            vault::replace_file_bytes(tree, root, &stored.file, &stored.bytes, &bytes)?;
-        } else {
-            let name = stored.file.file_name().ok_or_else(|| io::Error::other("a waiting file without a name"))?;
-            put(root, &book.join(DIR).join(name), &bytes)?;
-            remove(tree, root, &stored.file, &stored.bytes)?;
-        }
+/// A waiting file that has to follow its note (PPL-067): the file, the file it is afterwards (another one when the note goes into another
+/// book), and the note's path before and after, all vault relative.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Follow {
+    pub file: PathBuf,
+    pub to_file: PathBuf,
+    pub was: PathBuf,
+    pub now: PathBuf,
+}
+
+/// The waiting files that have to follow when `from` becomes `to`. A file of a note that leaves every book stays as it is.
+pub fn follows(root: &Path, books: &[String], from: &Path, to: &Path) -> Vec<Follow> {
+    let Some(book) = book_of(to, books) else { return Vec::new() };
+    read_all(root, books)
+        .stored
+        .into_iter()
+        .filter_map(|stored| {
+            let rest = stored.record.note.strip_prefix(from).ok()?;
+            let now = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+            let to_file = if stored.book == book { stored.file.clone() } else { book.join(DIR).join(stored.file.file_name()?) };
+            Some(Follow { file: stored.file, to_file, was: stored.record.note, now })
+        })
+        .collect()
+}
+
+/// The book whose `.waiting/` holds `file`, if it is one.
+pub fn book_of_file(file: &Path) -> Option<&Path> {
+    let dir = file.parent()?;
+    (dir.file_name()? == DIR && file.extension().is_some_and(|e| e == "json")).then(|| dir.parent()).flatten()
+}
+
+/// The `identities` ids in the waiting file `file`; none when it is not there or cannot be read.
+pub fn identities_in(root: &Path, file: &Path) -> Vec<String> {
+    read_stored(root, file).ok().flatten().map_or_else(Vec::new, |s| s.record.identities)
+}
+
+/// The waiting file `file`, read through no link; `None` only when nothing is there. One that is there and cannot be read is an error.
+fn read_stored(root: &Path, file: &Path) -> io::Result<Option<Stored>> {
+    let book = book_of_file(file).ok_or_else(|| io::Error::other("not a waiting file"))?.to_path_buf();
+    let abs = root.join(file);
+    fsutil::ensure_no_links(root, &abs)?;
+    match std::fs::symlink_metadata(&abs) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found?,
+    };
+    let why = |p: Problem| io::Error::other(p.words());
+    let bytes = read_bytes(&abs).map_err(why)?;
+    let record = parse(&bytes, &book).map_err(why)?;
+    Ok(Some(Stored { file: file.to_path_buf(), book, record, bytes }))
+}
+
+/// Make one waiting file follow its note. A file that is gone, or does not name `was` any more, is left alone, so this can be done again
+/// after a stop at any point. The new file is written before the old one is removed.
+pub fn follow(tree: &TreeGuard, root: &Path, f: &Follow) -> io::Result<()> {
+    tree.covers(root)?;
+    let Some(stored) = read_stored(root, &f.file)? else { return Ok(()) };
+    if stored.record.note != f.was {
+        return Ok(());
     }
-    Ok(())
+    let book = book_of_file(&f.to_file).ok_or_else(|| io::Error::other("not a waiting file"))?;
+    let inside = f.now.strip_prefix(book).map_err(|_| io::Error::other("the note is not in the address book"))?;
+    let mut map: Map<String, Value> = serde_json::from_slice(&stored.bytes)?;
+    map.insert("note".into(), vault::rel_to_string(inside).into());
+    let mut bytes = serde_json::to_vec_pretty(&map)?;
+    bytes.push(b'\n');
+    if f.to_file == f.file {
+        return match vault::replace_file_bytes(tree, root, &f.file, &stored.bytes, &bytes)? {
+            vault::BytesWrite::Written => Ok(()),
+            vault::BytesWrite::Changed { .. } => Err(io::Error::other("it was changed by another program meanwhile")),
+        };
+    }
+    match put(root, &f.to_file, &bytes) {
+        Err(e) if !(e.kind() == io::ErrorKind::AlreadyExists && fsutil::read(root.join(&f.to_file)).is_ok_and(|b| b == bytes)) => return Err(e),
+        _ => {}
+    }
+    remove(tree, root, &f.file, &stored.bytes).map(|_| ())
+}
+
+/// PPL-067: the note `from` is `to` now: every waiting file that names it names `to`, in the folder of `to`'s book.
+pub fn rename(tree: &TreeGuard, root: &Path, books: &[String], from: &Path, to: &Path) -> io::Result<()> {
+    follows(root, books, from, to).iter().try_for_each(|f| follow(tree, root, f))
 }

@@ -50,7 +50,7 @@ impl People {
         let file = VaultData::settings_path(vault);
         let rel = file.strip_prefix(vault).map_err(|_| "the settings file is not in the vault")?;
         let committed = git.run(vault, args!["cat-file", "blob", names::rev_path("HEAD", rel)])?;
-        let bytes = if committed.ok { Some(committed.stdout) } else { std::fs::read(&file).ok() };
+        let bytes = if committed.ok { Some(committed.stdout) } else { crate::fsutil::read(&file).ok() };
         let settings = match bytes {
             Some(b) => serde_json::from_slice::<VaultSettings>(&b).ok(),
             None => Some(VaultSettings::default()),
@@ -64,9 +64,14 @@ impl People {
         path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) && crate::people::books::in_books(path, &self.books)
     }
 
+    /// One common version: git's stage 1 is then the real base and no merge of its own (SYNC-129, SYNC-130).
+    pub(super) fn one_base(&self) -> bool {
+        self.bases.len() == 1
+    }
+
     /// Is a conflict at `path` one to merge by property? Not with more than one common version: git's stage is then a merge of its own.
     pub(super) fn merges(&self, path: &Path) -> bool {
-        self.bases.len() == 1 && self.in_book(path)
+        self.one_base() && self.in_book(path)
     }
 
     /// The waiting files for the values of ours that the merged note `bytes` at `path` does not hold (PPL-062); none when not every difference

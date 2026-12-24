@@ -245,10 +245,12 @@ fn zam_010_removing_the_account_tells_the_add_on_to_drop_its_state_and_the_notes
     rig.server(|z| seed(z, 2));
     assert_eq!(rig.sync().outcome, Ran::Done);
     let state_files = |rig: &Rig| -> Vec<String> {
-        let dir = crate::extension::launch::work_dir(&rig.data, "zammad");
-        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Work-")).collect()
+        let kept = std::fs::read_dir(rig.data.join("shale").join("addon-state").join("zammad")).into_iter().flatten().flatten();
+        // (the folder of the account and its lock file stay: its documents go)
+        let mine = kept.filter(|e| e.file_name().to_string_lossy().starts_with("Work"));
+        mine.flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten()).map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| n != ".lock").collect()
     };
-    assert!(!state_files(&rig).is_empty(), "the add-on keeps its state of the account in its data folder");
+    assert!(!state_files(&rig).is_empty(), "Shale keeps the state of the account for the add-on");
     let notes_before = rig.files();
     let (enabled, mut addons) = (rig.enabled.clone(), std::mem::take(&mut rig.addons));
     assert!(rig.app.remove_account(&mut addons, "zammad", ACCOUNT, &enabled, &waker()));

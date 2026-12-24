@@ -43,7 +43,9 @@ impl Setup {
 
     /// The journal of the move `from` to `to`, written as the move writes it; nothing is moved.
     fn planned(&self, from: &str, to: &str) -> PathBuf {
-        let record = self.open().move_record(Path::new(from), Path::new(to), true);
+        let vault = self.open();
+        let formulas = vault.formulas_of_rename(Path::new(from), Path::new(to), true);
+        let record = vault.move_record(Path::new(from), Path::new(to), true, &formulas);
         write_record(&self.base, &self.vault, &record).unwrap()
     }
 
@@ -59,7 +61,7 @@ impl Setup {
 
     fn rename(&self, from: &str, to: &str) -> io::Result<LinkUpdate> {
         let tree = TreeLock::for_vault(&self.vault).hold();
-        self.open().rename_journaled(&tree, &self.base, Path::new(from), Path::new(to), true)
+        self.open().rename_journaled(&tree, &self.base, &[], Path::new(from), Path::new(to), true)
     }
 }
 
@@ -85,7 +87,7 @@ fn vault_075_a_journal_that_cannot_be_written_moves_nothing() {
     let blocked = s.base.join("a-file");
     fs::write(&blocked, "in the way").unwrap();
     let tree = TreeLock::for_vault(&s.vault).hold();
-    let done = s.open().rename_journaled(&tree, &blocked, Path::new("sub/Old.md"), Path::new("sub/New.md"), true);
+    let done = s.open().rename_journaled(&tree, &blocked, &[], Path::new("sub/Old.md"), Path::new("sub/New.md"), true);
     assert!(done.is_err());
     assert!(s.abs("sub/Old.md").exists() && !s.abs("sub/New.md").exists());
     assert_eq!(s.text("a.md"), LINKS);
@@ -149,7 +151,7 @@ fn vault_075_a_damaged_newer_or_foreign_journal_is_told_and_nothing_is_touched()
     fs::create_dir_all(&folder).unwrap();
     let record = |vault: String, to: &str| {
         let link = Link { was: "a.md".into(), now: to.into(), written: "Old".into(), want: "sub/New.md".into(), before: 0 };
-        let r = Record { version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link] };
+        let r = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link], formulas: Vec::new() };
         serde_json::to_string(&r).unwrap()
     };
     let own = s.vault.to_string_lossy().into_owned();
@@ -181,7 +183,7 @@ fn vault_075_in_a_note_that_changed_since_a_link_that_leads_to_a_moved_file_is_l
         let link = |written: &str, want: &str| Link { was: "n.md".into(), now: "n.md".into(), written: written.into(), want: want.into(), before };
         let links = vec![link("f.png", "x/f.png"), link("other", "f.png")];
         let vault = s.vault.to_string_lossy().into_owned();
-        let record = Record { version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links };
+        let record = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links, formulas: Vec::new() };
         write_record(&s.base, &s.vault, &record).unwrap();
         s.recover();
         assert_eq!(s.text("n.md"), want, "{before}");
@@ -240,4 +242,141 @@ fn vault_075_a_journal_whose_files_are_not_found_stays() {
     assert!(done.rewritten.is_empty() && done.notices.is_empty());
     assert_eq!(s.text("a.md"), LINKS);
     assert_eq!(s.journals().len(), 1);
+}
+
+const SVG: &str = "z_media/261125_Old formula 1.svg";
+const SVG_NEW: &str = "z_media/261125_New formula 1.svg";
+/// the two ways a link names the formula: by its name alone and by its path
+const EMBEDS: &str = "![[261125_Old formula 1.svg]] ![x](z_media/261125_Old%20formula%201.svg)\n";
+const EMBEDS_NEW: &str = "![[261125_New formula 1.svg]] ![x](z_media/261125_New%20formula%201.svg)\n";
+
+fn formula(source: &str) -> String {
+    String::from_utf8(crate::math::svg::write("x^2", false, source).unwrap()).unwrap()
+}
+
+/// A vault with the note `Old.md`, its formula and `a.md` that embeds it, and the journal of the rename to `New.md`, the note moved.
+fn interrupted_formula(tag: &str) -> Setup {
+    let s = Setup::new(tag, &[("Old.md", "![[261125_Old formula 1.svg]]\n"), ("a.md", EMBEDS), (SVG, &formula("Old.md"))]);
+    s.planned("Old.md", "New.md");
+    s.moved("Old.md", "New.md");
+    s
+}
+
+fn source_in(s: &Setup, svg: &str) -> String {
+    crate::math::svg::read(&fs::read(s.abs(svg)).unwrap()).unwrap().source
+}
+
+fn assert_finished(s: &Setup) {
+    assert!(!s.abs(SVG).exists(), "the old name is gone");
+    assert_eq!(source_in(s, SVG_NEW), "New.md");
+    assert_eq!(s.text("a.md"), EMBEDS_NEW);
+    assert_eq!(s.text("New.md"), "![[261125_New formula 1.svg]]\n");
+    assert!(s.journals().is_empty());
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_formula_not_yet_renamed_gets_its_name_links_and_source_at_the_next_start() {
+    let s = interrupted_formula("formula-before");
+    let done = s.recover();
+    assert_finished(&s);
+    assert!(done.notices.iter().all(|n| matches!(n, Notice::Finished(_))), "{:?}", done.notices);
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_renamed_formula_gets_its_links_and_source_at_the_next_start() {
+    let s = interrupted_formula("formula-renamed");
+    s.moved(SVG, SVG_NEW);
+    s.recover();
+    assert_finished(&s);
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_renamed_formula_whose_links_are_done_gets_its_source_at_the_next_start() {
+    let s = interrupted_formula("formula-source");
+    s.moved(SVG, SVG_NEW);
+    fs::write(s.abs("a.md"), EMBEDS_NEW).unwrap();
+    fs::write(s.abs("New.md"), "![[261125_New formula 1.svg]]\n").unwrap();
+    s.recover();
+    assert_finished(&s);
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_path_link_that_the_move_of_a_folder_rewrote_follows_the_formula() {
+    // the formula lies in the folder that moved: the first step left a path to its old name in the new folder
+    let s = Setup::new("formula-folder", &[("W/Old.md", "x\n"), ("a.md", "[[W/261125_Old formula 1.svg]]\n"), ("W/261125_Old formula 1.svg", &formula("W/Old.md"))]);
+    let journal = Record {
+        formulas: vec![Formula { at: "J/261125_Old formula 1.svg".into(), to: "J/261125_New formula 1.svg".into(), old_note: "W/Old.md".into(), new_note: "J/Old.md".into() }],
+        ..s.open().move_record(Path::new("W"), Path::new("J"), true, &[])
+    };
+    write_record(&s.base, &s.vault, &journal).unwrap();
+    s.moved("W/Old.md", "J/Old.md");
+    s.moved("W/261125_Old formula 1.svg", "J/261125_New formula 1.svg");
+    fs::write(s.abs("a.md"), "[[J/261125_Old formula 1.svg]]\n").unwrap();
+    s.recover();
+    assert_eq!(s.text("a.md"), "[[J/261125_New formula 1.svg]]\n");
+    assert_eq!(source_in(&s, "J/261125_New formula 1.svg"), "J/Old.md");
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_formula_under_both_names_is_kept_twice_and_told() {
+    let s = interrupted_formula("formula-two");
+    fs::copy(s.abs(SVG), s.abs(SVG_NEW)).unwrap();
+    let done = s.recover();
+    assert!(done.notices.iter().any(|n| matches!(n, Notice::Formula(p, ..) if p == Path::new(SVG))), "{:?}", done.notices);
+    assert_eq!((source_in(&s, SVG), source_in(&s, SVG_NEW)), ("Old.md".into(), "Old.md".into()));
+    assert_eq!(s.journals().len(), 1);
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_formula_changed_meanwhile_is_left_and_told() {
+    let s = interrupted_formula("formula-changed");
+    let other = formula("Somewhere else.md");
+    fs::write(s.abs(SVG), &other).unwrap();
+    let done = s.recover();
+    assert!(done.notices.iter().any(|n| matches!(n, Notice::Formula(..))), "{:?}", done.notices);
+    assert_eq!(s.text(SVG), other);
+    assert!(!s.abs(SVG_NEW).exists());
+    assert_eq!(s.journals().len(), 1);
+}
+
+/// The rename of `Old.md` to `New.md` with `fault` at the `skip`th hit of `step`; then the next start.
+fn formula_rename_with_fault(tag: &str, step: Step, skip: usize, fault: Fault) -> (Setup, Result<LinkUpdate, io::Error>) {
+    let s = Setup::new(tag, &[("Old.md", "![[261125_Old formula 1.svg]]\n"), ("a.md", EMBEDS), (SVG, &formula("Old.md"))]);
+    let armed = fault::arm(step, skip, fault);
+    let done = s.rename("Old.md", "New.md");
+    drop(armed);
+    (s, done)
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_crash_before_the_formula_is_renamed_is_finished_at_the_next_start() {
+    // the renames: the journal's own, the note, then the formula
+    let (s, _) = formula_rename_with_fault("formula-crash", Step::Rename, 2, Fault::Crash);
+    assert!(s.abs("New.md").exists() && s.abs(SVG).exists(), "the note moved, the formula did not");
+    assert_eq!(s.journals().len(), 1);
+    s.recover();
+    assert_finished(&s);
+}
+
+// spec: VAULT-075, VAULT-049
+#[test]
+fn vault_075_a_source_that_cannot_be_written_keeps_the_journal_for_the_next_start() {
+    let s = Setup::new("formula-write", &[("Old.md", "x\n"), (SVG, &formula("Old.md"))]);
+    // with no link there is one file to write: the formula
+    let armed = fault::arm(Step::Write, 1, Fault::NoSpace);
+    let done = s.rename("Old.md", "New.md").unwrap();
+    drop(armed);
+    assert_eq!(done.formula_failures.len(), 1, "{:?}", done.formula_failures);
+    assert_eq!(source_in(&s, SVG_NEW), "Old.md");
+    assert_eq!(s.journals().len(), 1);
+    s.recover();
+    assert_eq!(source_in(&s, SVG_NEW), "New.md");
+    assert!(s.journals().is_empty());
 }

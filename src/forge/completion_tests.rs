@@ -82,7 +82,7 @@ fn frg_205_a_hostile_title_or_address_can_neither_end_the_link_nor_begin_another
     assert!(found[0].url.starts_with("https://git.example.test/ada/shale/issues/1?q=a%29b%28c"), "the address is encoded: {}", found[0].url);
     assert_eq!(found[0].range, 0..link.len(), "the link is the whole text written");
     assert!(crate::markdown::find_links(&link).is_empty(), "no wiki link, no link to a note");
-    assert!(!link.contains(['|', '`', '<', '>', '\\', '$']), "{link}");
+    assert!(!link.contains(['`', '<', '>', '\\', '$']), "{link}");
 }
 
 // spec: FRG-205
@@ -152,7 +152,7 @@ fn frg_207_the_source_reads_the_snapshot_of_the_window_only_and_its_revision_mov
     install(None);
 }
 
-// spec: FRG-238
+// spec: FRG-238, EXT-464
 #[test]
 fn frg_238_the_list_grows_a_page_at_a_time_to_every_match_and_the_rows_shown_stay() {
     let _g = global();

@@ -1,9 +1,8 @@
 //! The rules of the Zammad crate (BUILD-054, BUILD-056, EXT-102, EXT-106, EXT-107, EXT-109): it depends on the protocol crate and
-//! external crates only, it has no path into the vault (the one module that touches a file is `state.rs`, and it only takes the
-//! add-on's own data folder), no network of its own, and its manifest is a valid manifest that says what the specs say.
+//! external crates only, it has no path into the vault and touches no file (Shale keeps its state), no network of its own, and its manifest is a valid manifest that says what the specs say.
 
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, CredentialScheme, FieldKind, Manifest};
+use shale_source_protocol::{feature, CredentialScheme, FieldKind, Manifest, StateKind};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -68,32 +67,17 @@ fn strip_tests(text: &str) -> String {
     out
 }
 
-// spec: EXT-102, ZAM-036, ZAM-122, EXT-106
+// spec: EXT-102, ZAM-036, ZAM-122, EXT-106, EXT-485
 #[test]
-fn ext_102_no_code_of_the_crate_but_its_state_module_touches_a_file_and_it_only_takes_the_data_folder() {
+fn ext_102_no_code_of_the_crate_touches_a_file_or_asks_the_system_for_a_folder() {
     let files = sources();
     assert!(files.len() >= 12, "{:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
-    // what writes, removes, moves or opens a file, or reaches a folder
-    let touches = ["std::fs", "fs::", "File::", "OpenOptions", "remove_file", "remove_dir", "create_dir", "read_dir", "set_permissions", "hard_link", "symlink", "std::os"];
+    // what writes, removes, moves or opens a file, or reaches a folder: the add-on's state is Shale's (`device/state`)
+    let touches = ["std::fs", "fs::", "File::", "OpenOptions", "remove_file", "remove_dir", "create_dir", "read_dir", "set_permissions", "hard_link", "symlink", "std::os", "current_dir", "home_dir", "temp_dir", "var_os", "env::var"];
     for (name, text) in &files {
-        if name == "state.rs" {
-            continue;
-        }
         for t in touches {
-            assert!(!text.contains(t), "{name} uses {t}: only state.rs touches a file (the add-on has no path into the vault; `vault/retire` is the only way it removes anything)");
+            assert!(!text.contains(t), "{name} uses {t}: the add-on touches no file (it has no path into the vault; `vault/retire` is the only way it removes anything)");
         }
-    }
-    // state.rs: every function that touches a file takes the data folder or a path made from it; none builds a path from the vault
-    let state = &files.iter().find(|f| f.0 == "state.rs").unwrap().1;
-    for pub_fn in state.lines().filter(|l| l.trim_start().starts_with("pub fn ")) {
-        assert!(!pub_fn.contains("vault_root") && !pub_fn.contains("root:") && !pub_fn.contains("addons_folder"), "{pub_fn}");
-    }
-    for t in ["current_dir", "home_dir", "temp_dir", "var_os", "env::var", "data_dir()"] {
-        assert!(!state.contains(t), "state.rs asks the system for a folder ({t}): the data folder is given");
-    }
-    // the one place that asks for the working directory is the binary
-    for (name, text) in &files {
-        assert_eq!(text.contains("current_dir"), name == "main.rs", "{name}");
     }
 }
 
@@ -119,6 +103,8 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     assert_eq!(m.protocol.max.to_string(), "1.1", "the add-on uses protocol 1.1");
     assert!(!m.capabilities.network && !m.capabilities.programs && !m.capabilities.oauth, "it reaches Zammad only through the host (EXT-107): {:?}", m.capabilities);
     assert!(m.families.iter().all(|f| f.as_str() == "ticket"));
+    // EXT-486: what Shale keeps for the add-on
+    assert_eq!(m.state.iter().map(|s| (s.id.as_str(), s.kind)).collect::<Vec<_>>(), [("cursors", StateKind::Cache), ("people", StateKind::Data), ("retired", StateKind::Data)]);
     // EXT-094: the token is the host's: the scheme is `Token token=<value>` and no sign-in step asks for a password
     let c = m.credential.as_ref().expect("a credential declaration");
     assert_eq!((c.field.as_str(), &c.scheme), ("token", &CredentialScheme::Token));
@@ -206,7 +192,7 @@ fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
 #[test]
 fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_id_and_version() {
     let h = shale_addon_zammad::server::hello();
-    assert_eq!(h.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
+    assert_eq!(h.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING, &feature::DEVICE_STATE]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1, `sync-pending` (EXT-289) and `device-state` (EXT-485)");
     let e = h.extension.unwrap();
     assert_eq!((e.id.as_str(), e.version.as_str()), (manifest().id.as_str(), manifest().version.as_str()));
     // EXT-004: the hash of the manifest text, which the host compares with the manifest it read

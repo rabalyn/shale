@@ -237,12 +237,13 @@ fn vault_071_a_rename_move_or_trash_while_the_move_has_the_files_is_refused_with
     let gates = app.addons_move_test_job(Report::default());
     gates.hold_the_lock();
     let waits = app.sync.tree.waits();
-    assert!(app.rename(Path::new("N.md"), "M").is_err(), "a rename is refused");
-    assert!(app.move_into(Path::new("N.md"), Path::new("sub")).is_err(), "a move is refused");
+    let said = crate::i18n::tr("files-being-moved");
+    assert_eq!(app.rename(Path::new("N.md"), "M").unwrap_err(), said, "a rename is refused");
+    assert_eq!(app.move_into(Path::new("N.md"), Path::new("sub")).unwrap_err(), said, "a move is refused");
     app.trash(Path::new("N.md"));
     assert_eq!(app.sync.tree.waits(), waits, "the window did not wait for the lock");
-    let said = crate::i18n::tr("files-being-moved");
-    assert_eq!(app.toasts.iter().filter(|(t, _)| *t == said).count(), 3, "each of the three says why: {:?}", app.toasts);
+    // (the callers of a rename and a move show the error they get back)
+    assert_eq!(app.toasts.iter().filter(|(t, _)| *t == said).count(), 1, "the move to the trash says why: {:?}", app.toasts);
     assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "base\n", "the file is as it was");
     assert!(!d.join("M.md").exists() && !d.join("sub").exists() && !d.join(".trash").exists(), "nothing was made");
     let doc = &app.notes[Path::new("N.md")];

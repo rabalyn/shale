@@ -300,6 +300,19 @@ impl LinkAssist {
             || self.front.picking()
     }
 
+    /// Does an open list take keys now, so that Ctrl+J and Ctrl+K are its rows' and no key sequence begins (KEY-089)? A list with no row does not.
+    pub fn takes_keys(&self) -> bool {
+        let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
+        self.ac_active && !self.ac_items.is_empty()
+            || self.media.active && !self.media.items.is_empty()
+            || self.media.asking.is_some()
+            || self.dms.open && !self.dms.rows.is_empty()
+            || self.ext.open && self.ext.takes_keys()
+            || lists.iter().any(|l| l.takes_keys())
+            || self.template.takes_keys()
+            || self.front.takes_keys()
+    }
+
     /// The keys of the open Paperless list.
     fn take_dms_keys(&mut self, ui: &mut Ui, switch: &crate::keys::LinkKey) {
         if !self.dms.open {
@@ -886,6 +899,7 @@ impl LinkAssist {
         if picked.is_none() {
             let c = cursor.unwrap_or(0);
             let pos = out.below(c);
+            self.ext.line = Some(out.line(c));
             let drawn = self.ext.popup(ui, self.id.with("ext"), pos, None);
             if drawn.used || drawn.clicked.is_some() {
                 ui.ctx().memory_mut(|m| m.request_focus(self.id));
@@ -898,14 +912,14 @@ impl LinkAssist {
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        // (a web link of the registry has no bar of its own, so this is also the text a download looks for)
+        // (a name may have a bar, which a table row takes escaped, LINK-085)
         let link = markdown::fit_to_row(text, start, &picked.link).into_owned();
         text.replace_range(start..end, &link);
         self.set_cursor_byte(ui, text, start + link.len());
         self.ext.close();
         ui.ctx().request_repaint();
-        // (the link written is the placeholder of a download)
-        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(d))))
+        // (the link as written is the placeholder of a download: NBX-016)
+        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link, ..d }))))
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,

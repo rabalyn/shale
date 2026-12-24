@@ -22,9 +22,11 @@ You can have several accounts, one for each Immich.
 
 Type `[[i ` and a part of a file name, of a description or what the picture shows. The list shows a small picture, the day taken and the city for each; a video has a small picture too. **Scroll to see every hit**: with the arrow keys, the wheel, your finger or the scroll bar. More are asked from Immich only as you come near the end, one lot at a time, and the last line says when these are all. Picking one writes a normal web link, `[name](https://photos.example/photos/…)`: the description when it is short, else the file name without its ending. It stays a working link without Shale and without the add-on.
 
+**Beside the list** stands the card of the highlighted row (see [[#The card]]), with its small picture. It follows the arrow keys and the pointer as it moves over the rows, and is asked from Immich only when the highlight rests on a row for a moment. In a window too narrow for it beside the list it is left out.
+
 The small pictures are the small copies that your Immich makes. Shale asks for them only once the list has stood still for a moment, so not while you type. They are kept in memory only, never on disk. A key without `asset.view` gives a list and cards with words only.
 
-![A note with "[[i lake" typed at its end and the list below it, turned to Download: each row has a small picture, and each picture says the size and what happens to its location](z_media/screenshots/immich-list.webp)
+![A note with "[[i lake" typed at its end and the list below it, turned to Download: each row has a small picture, and each picture says the size and what happens to its location; the card of the highlighted picture stands beside the list](z_media/screenshots/immich-list.webp)
 
 You can also open the list without typing the prefix: **Immich** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]). The palette command **Insert Picture from Immich (download into the vault)** opens the same list with Download chosen. So does **Picture from Immich** in the toolbar's **Insert** menu and in the right-click **Insert** menu.
 

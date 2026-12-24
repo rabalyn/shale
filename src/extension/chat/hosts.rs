@@ -218,15 +218,13 @@ impl RunHosts {
     }
 }
 
-/// The accounts of the add-on's own `accounts.json` (`<data>/shale/addons/<id>/`, the list the helper opens its accounts from) with the hosts each has from the start:
+/// The accounts of the add-on (the list the helper opens its accounts from, [`accounts_file`](super::accounts_file)) with the hosts each has from the start:
 /// its homeserver and the servers of the account service that it recorded (EXT-173, EXT-181). A file that is not there or cannot be read is no accounts: the helper then
 /// starts with what the person typed at the next sign-in. Only the host reads this file, on the supervisor's thread, and in the worker that ends a sign-in.
 pub fn accounts_hosts(dir: &std::path::Path) -> Vec<(String, Vec<(String, u16)>)> {
-    let Ok(text) = crate::fsutil::read_to_string(dir.join("accounts.json")) else { return Vec::new() };
-    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
     let origin = |url: &str| crate::http_curl::Origin::parse(url).ok().map(|o| (o.host, o.port));
     let mut out = Vec::new();
-    for record in file["accounts"].as_array().into_iter().flatten() {
+    for record in super::accounts_file::values(dir) {
         let Some(id) = record["id"].as_str().filter(|i| !i.is_empty()) else { continue };
         let mut hosts: Vec<(String, u16)> = record["homeserver"].as_str().and_then(origin).into_iter().collect();
         // the account service's servers are `host` or `host:port`

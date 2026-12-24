@@ -26,6 +26,7 @@ pub fn hello() -> Hello {
     let mut features: Vec<&str> = feature::V1_2.to_vec();
     features.push(feature::ACCOUNT_SCHEMA);
     features.push(feature::CHAT_STORED);
+    features.push(feature::DEVICE_STATE);
     features.push(feature::CHAT_HELD);
     hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &manifest_hash(), &V1_2, &features)
 }

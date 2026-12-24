@@ -34,6 +34,8 @@ mod layouter;
 mod link_at_ui_tests;
 #[cfg(test)]
 mod link_prefix_ui_tests;
+#[cfg(test)]
+mod link_rows_ui_tests;
 pub(crate) mod menu;
 mod mermaid_ui;
 mod page_keys;
@@ -862,6 +864,13 @@ fn file_name_of(abs: &std::path::Path) -> String {
     abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The actions of a properties card that the window carries out: the edits of the fields, the contact match and the answers to
+/// values that wait (NAV-085).
+fn edits_the_note(a: &crate::reader::ReaderAction) -> bool {
+    use crate::reader::ReaderAction as R;
+    matches!(a, R::SetProperty { .. } | R::RemoveProperty(_) | R::AddProperty { .. } | R::DeclareType { .. } | R::MatchContact(_) | R::Waiting(..))
+}
+
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
@@ -1476,11 +1485,9 @@ impl NoteEditor {
         !ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.has_focus(self.id)) || self.grid.cell.is_some()
     }
 
-    /// Is a list of suggestions open (links, files, tags, citations, callout types, the `!` menu, Paperless documents)? Ctrl+J / Ctrl+K
-    /// choose in it, so Ctrl+K does not start a key sequence of the note then (KEY-077).
-    pub fn suggestions_open(&self) -> bool {
-        let a = &self.assist;
-        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.template.is_open() || a.dms.open
+    /// Does an open list of suggestions take keys now (KEY-089)?
+    pub fn suggestions_take_keys(&self) -> bool {
+        self.assist.takes_keys()
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
@@ -2606,7 +2613,7 @@ impl NoteEditor {
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
         let slice_fold = if base.is_whole() { fold.clone() } else { self.slice_folds(&fold, &text[base.byte..base.end.min(text.len())], lines.clone()) };
         // a folded front matter drawn as a card: the room its row has to give it (EDIT-081)
-        let card_full = if fold.shows_card() { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
+        let card_full = if fold.shows_card(crate::properties_ui::waiting::waits(ui.ctx(), rel)) { crate::properties_ui::card_height(ui, text, vault, rel, max_w) } else { None };
         // clipped at the line limit, or in full when the user switched to that (EDIT-084)
         let card_limit = crate::properties_ui::clip_height(ui, self.card_lines);
         let card_h = card_full.map(|full| self.fold.card_height(rel, full, card_limit));
@@ -2909,13 +2916,7 @@ impl NoteEditor {
         match self.fold.paint(ui, &fold, &painted) {
             Some(crate::reader::ReaderAction::OpenLink { target, heading, new_tab, at }) => action = Some(EditorAction::OpenLink { target, heading, new_tab, at }),
             Some(crate::reader::ReaderAction::OpenDay(day)) => action = Some(EditorAction::OpenDay(day)),
-            Some(
-                a @ (crate::reader::ReaderAction::SetProperty { .. }
-                | crate::reader::ReaderAction::RemoveProperty(_)
-                | crate::reader::ReaderAction::AddProperty { .. }
-                | crate::reader::ReaderAction::DeclareType { .. }
-                | crate::reader::ReaderAction::MatchContact(_)),
-            ) => action = Some(EditorAction::Property(a)),
+            Some(a) if edits_the_note(&a) => action = Some(EditorAction::Property(a)),
             _ => {}
         }
         // the callouts: bar, tint, icon, chevron and the "…" of a folded body (EDIT-160)
@@ -3362,6 +3363,12 @@ mod tests {
         }
 
         pub(super) fn frame(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, events: Vec<Event>) -> (bool, Option<EditorAction>) {
+            let (changed, action, _) = self.frame_shapes(ed, text, vault, rel, events);
+            (changed, action)
+        }
+
+        /// As [`Self::frame`], with what the frame painted and the parts of the screen it was cut to.
+        pub(super) fn frame_shapes(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, events: Vec<Event>) -> (bool, Option<EditorAction>, Vec<egui::epaint::ClippedShape>) {
             self.time += 0.05;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(self.time), events, ..Default::default() };
             let mut changed = false;
@@ -3384,7 +3391,7 @@ mod tests {
             out.textures_delta.clear();
             self.texts = painted_texts(&out.shapes);
             self.rects = painted_rects(&out.shapes);
-            (changed, action)
+            (changed, action, out.shapes)
         }
 
         /// Press and release the mouse on the text painted last frame as `label` (two frames).

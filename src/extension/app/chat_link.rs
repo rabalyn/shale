@@ -17,6 +17,9 @@ impl AddonsApp {
     /// Serves the link of chat add-on `link.addon()` once a frame, on the window's thread, without waiting.
     pub fn serve_chat(&mut self, link: &AddonLink, enabled: &[String], waker: &Waker) {
         let id = link.addon().to_string();
+        if let Some(why) = self.take_failure(&id) {
+            link.fail(&why, enabled.contains(&id));
+        }
         let wants = link.take_wants();
         if wants.stop {
             // (the request that wait are held back by the link until the new helper is there)

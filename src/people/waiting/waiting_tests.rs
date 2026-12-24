@@ -1,7 +1,7 @@
 //! The store and the list of what waits (PPL-060, PPL-061, PPL-065, PPL-067), without the window.
 
 use super::store::{self, Kind, Problem, Record};
-use super::{declined_hash, list, notes_of, Entry, Listing, What};
+use super::{declined_hash, list, list_for, notes_of, Entry, Listing, What};
 use crate::git::TreeLock;
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,26 @@ fn ppl_060_a_field_of_two_devices_a_source_a_block_and_a_removed_person_are_list
     assert_eq!(found.len(), 6, "{found:?}");
 }
 
+// spec: PPL-060
+#[test]
+fn ppl_060_the_list_for_some_notes_is_the_part_of_the_whole_list_about_them() {
+    let group = "---\ntype: group\nmembers: []\n---\n\n> [!group] [[Team]]\n> - ~~[[Anna]]~~ (removed 2026-12-20)\n";
+    let other = SOURCE.replace("Anna|Anna", "Ben|Ben").replace("49 30 2", "49 30 3");
+    let d = vault("some", &[("Contacts/Anna.md", ANNA), ("Contacts/Ben.md", ANNA), ("Zammad/Anna Z.md", SOURCE), ("Zammad/Ben Z.md", &other), ("Contacts/Team.md", group)]);
+    add(&d, &field("Contacts/Anna.md", "title", "Doctor", "Professor"));
+    add(&d, &field("Contacts/Ben.md", "title", "Doctor", "Professor"));
+    add(&d, &field("Contacts/Gone.md", "title", "Doctor", ""));
+    let v = Vault::open(&d).unwrap();
+    let all = list(&d, &books(), &notes_of(&v)).entries;
+    for some in [&["Contacts/Anna.md"][..], &["Contacts/Team.md", "Contacts/Gone.md"]] {
+        let paths: Vec<PathBuf> = some.iter().map(|p| at(p)).collect();
+        let got = list_for(&d, &books(), &notes_of(&v), &paths.iter().map(PathBuf::as_path).collect());
+        let part: Vec<Entry> = all.iter().filter(|e| paths.contains(&e.note)).cloned().collect();
+        assert!(!part.is_empty() && part.len() < all.len());
+        assert_eq!(got, part, "{some:?}");
+    }
+}
+
 #[test]
 fn ppl_060_a_vault_without_any_gives_an_empty_list_and_the_list_reads_no_note_from_disk() {
     let d = vault("none", &[("Contacts/Anna.md", ANNA)]);
@@ -141,6 +161,13 @@ fn ppl_061_no_link_in_the_waiting_folder_is_followed() {
     assert!(read.stored.is_empty() && matches!(read.problems[..], [(_, Problem::Damaged(_))]), "{read:?}");
     std::fs::remove_dir_all(d.join(at("Contacts/.waiting"))).unwrap();
     std::os::unix::fs::symlink(d.join("Outside"), d.join(at("Contacts/.waiting"))).unwrap();
+    // a readable waiting file behind a linked folder is not read either
+    let other = vault("links-other", &[("Contacts/Anna.md", ANNA)]);
+    let file = add(&other, &field("Contacts/Anna.md", "title", "x", ""));
+    std::fs::copy(other.join(file), d.join("Outside/ok.json")).unwrap();
+    let read = store::read_all(&d, &books());
+    assert!(read.stored.is_empty() && matches!(read.problems[..], [(_, Problem::Damaged(_))]), "{read:?}");
+    std::fs::remove_file(d.join("Outside/ok.json")).unwrap();
     let tree = TreeLock::default();
     assert!(store::add(&tree.hold(), &d, Path::new(BOOK), &field("Contacts/Anna.md", "title", "x", "")).is_err());
     assert_eq!(std::fs::read_dir(d.join("Outside")).unwrap().count(), 1);

@@ -293,13 +293,77 @@ fn zam_048_a_waiting_value_of_an_anonymized_note_is_neither_shown_nor_found() {
 
 // spec: PPL-061
 #[test]
-fn ppl_061_no_export_of_the_vault_holds_a_waiting_value() {
+fn ppl_061_the_website_export_holds_no_waiting_value() {
+    use crate::people::waiting::leak_fixture;
     use crate::site_export::test_support::{everything, Fixture};
-    let f = Fixture::with("waiting-export", "\"all_notes\": true", &[(ANNA, "---\ntype: person\ncity: Kiel\n---\n# Anna\n"), ("Home.md", "[[Anna]]\n")]);
-    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind: store::Kind::Field { value: "Zwickau".into(), against: "Kiel".into() } };
-    store::add(TreeGuard::shared_test(), &f.dir, Path::new("Adressbuch"), &record).unwrap();
+    let f = Fixture::with("waiting-export", "\"all_notes\": true", &[(ANNA, "---\ntype: person\ncity: Kiel\n---\n# Anna\n")]);
+    f.file("Home.md", &leak_fixture::linked(&f.dir));
     let all = everything(&f.export());
-    assert!(all.contains("Anna") && !all.contains("Zwickau") && !all.contains(".waiting"), "{all}");
+    // (the note's own links name the file: its path is text of the person's note, its content is not)
+    assert!(all.contains("Anna") && !all.contains(leak_fixture::VALUE), "{all}");
+}
+
+// spec: PPL-068
+#[test]
+fn ppl_068_an_undo_that_ends_in_an_error_is_kept_for_another_try() {
+    let (mut w, file) = anna("approve-undo-again");
+    let entry = entries(&mut w);
+    w.app.waiting_answer(&entry, Answer::Take);
+    assert!(w.read(ANNA).contains("city: Bonn"));
+    // a file where the folder of the waiting files was: it cannot be written back
+    let folder = w.dir.join("Adressbuch/.waiting");
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
+    w.app.waiting_undo();
+    assert!(w.read(ANNA).contains("city: Bonn") && !there(&w, &file));
+    std::fs::remove_file(&folder).unwrap();
+    w.app.waiting_undo();
+    assert!(w.read(ANNA).contains("city: Kiel") && there(&w, &file));
+}
+
+// spec: NAV-083
+#[test]
+fn nav_083_nothing_to_read_starts_no_job() {
+    let mut w = W::with("approve-nothing", &[(ANNA, &person("Kiel"))]);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.history.waiting.idle(), "no job was started");
+    wait(&w, ANNA, "city", "Bonn");
+    w.app.waiting_changed();
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.app.history.waiting.idle());
+}
+
+// spec: NAV-084, NAV-085
+#[test]
+fn nav_085_discard_at_the_card_asks_first() {
+    let w_tag = "approve-card-discard";
+    let note = "---\ntype: person\ncity: Anonym\ncontact-anonymized: 2026-01-01\n---\n# Anna\n";
+    let mut w = W::with(w_tag, &[(ANNA, note)]);
+    let file = wait(&w, ANNA, "city", "Bonn");
+    w.app.open(Path::new(ANNA), false);
+    w.app.waiting_read();
+    w.hl.frames(&mut w.app, 4);
+    for answer in ["Cancel", "Discard them"] {
+        let at = w.hl.find_label(&mut w.app, "Discard").center();
+        w.hl.click(&mut w.app, at, eframe::egui::PointerButton::Primary);
+        w.hl.frames(&mut w.app, 3);
+        assert!(there(&w, &file), "the click on Discard alone removes nothing");
+        let at = w.hl.find_label(&mut w.app, answer).center();
+        w.hl.click(&mut w.app, at, eframe::egui::PointerButton::Primary);
+        w.hl.frames(&mut w.app, 3);
+        assert_eq!(there(&w, &file), answer == "Cancel");
+    }
+}
+
+// spec: PPL-061, BOOK-011
+#[test]
+fn ppl_061_the_book_of_the_whole_vault_holds_no_waiting_value_even_when_a_note_links_the_file() {
+    use crate::people::waiting::leak_fixture;
+    let w = W::with("approve-book", &[(ANNA, &person("Kiel"))]);
+    std::fs::write(w.dir.join("Home.md"), leak_fixture::linked(&w.dir)).unwrap();
+    let made = crate::pdf::book_export::export_folder_made(&w.dir, Path::new(""), false, None, None).unwrap();
+    let text = crate::script_pdf::page_text(&made.bytes);
+    assert!(text.contains("Anna") && !text.contains(leak_fixture::VALUE), "{text}");
 }
 
 const TEAM: &str = "---\ntype: group\nmembers: []\n---\n\n> [!group] [[Team]]\n> - ~~[[Anna]]~~ (removed 2026-12-20)\n> - <mark style=\"background: #c6efce;\">[[Ben]] (added 2026-12-21)</mark>\n";

@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{
-    methods, AccountSession, Changes, ChatAck, HttpChunk, HttpRead, HttpRequest, HttpResponse, NetAllow, NetAllowAnswer, NetConnect, NetConnected, Notify, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire,
-    VaultRetired, VaultState, VaultStateValue, ACCOUNT_SESSION, NET_ALLOW,
+    methods, AccountSession, Changes, ChatAck, DeviceState, DeviceStateReply, HttpChunk, HttpRead, HttpRequest, HttpResponse, NetAllow, NetAllowAnswer, NetConnect, NetConnected, Notify, TaskProgress, VaultList, VaultListed, VaultPropose,
+    VaultProposed, VaultRetire, VaultRetired, VaultState, VaultStateValue, ACCOUNT_SESSION, NET_ALLOW,
 };
 use std::time::Duration;
 
@@ -91,6 +91,11 @@ pub trait HostCalls: Host {
     /// `vault/state` (feature `vault-state`, EXT-103): `get` and `set` of small per-vault values.
     fn vault_state(&mut self, state: &VaultState) -> Result<VaultStateValue, RpcError> {
         request(self, methods::VAULT_STATE, state)
+    }
+
+    /// `device/state` (feature `device-state`, EXT-485): documents the host keeps on this computer.
+    fn device_state(&mut self, state: &DeviceState) -> Result<DeviceStateReply, RpcError> {
+        request(self, methods::DEVICE_STATE, state)
     }
 
     /// The `progress` notification (EXT-015): the host lists the task as a busy job.

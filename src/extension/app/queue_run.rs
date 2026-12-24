@@ -53,7 +53,7 @@ impl AddonsApp {
                 continue;
             }
             // (a request of an earlier binding that is still open: the add-on's `vault/*` requests are refused until it ends, so what waits goes on waiting, EXT-411)
-            if self.paused || self.scheduler.busy_for(&id) || self.matching.running(&id) || self.earlier_request_open(&id) {
+            if self.paused || self.is_preparing(&id) || self.scheduler.busy_for(&id) || self.matching.running(&id) || self.earlier_request_open(&id) {
                 continue;
             }
             // the add-on died and is started again after a pause, in which the host refuses every request: what waits keeps its place, and the change of the
@@ -113,7 +113,7 @@ impl AddonsApp {
 
     /// An entry that failed to start with `why`: the person's sync (by hand or after a yes) is told like a run that failed; a scheduled one is quiet and is due again
     /// (it never set its start); a retention is answered with the words.
-    fn fail_entry(&mut self, entry: Entry, why: String) {
+    pub(super) fn fail_entry(&mut self, entry: Entry, why: String) {
         match entry.work {
             Work::Sync { confirmed, manual } => {
                 if confirmed || manual {

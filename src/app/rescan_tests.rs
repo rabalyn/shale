@@ -254,7 +254,7 @@ fn net_013_a_result_for_another_vault_is_dropped_and_the_new_vault_is_scanned() 
     app.rescan.due_now();
     frame(&mut app, &egui::Context::default());
     gates.scan_now();
-    app.vault = Some(Vault::open(&other).unwrap());
+    *app.vault = Some(Vault::open(&other).unwrap());
     gates.deliver();
     frames_until(&mut app, "the old scan was not dropped", |a| !a.rescan.in_flight());
     let v = app.vault.as_ref().unwrap();
@@ -262,7 +262,7 @@ fn net_013_a_result_for_another_vault_is_dropped_and_the_new_vault_is_scanned() 
     // closed: nothing to apply to
     app.rescan.due_now();
     frame(&mut app, &egui::Context::default());
-    app.vault = None;
+    *app.vault = None;
     gates.scan_now();
     gates.deliver();
     frames_until(&mut app, "the scan of the closed vault did not end", |a| !a.rescan.in_flight());

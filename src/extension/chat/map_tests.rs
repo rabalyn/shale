@@ -122,7 +122,7 @@ fn outgoing() -> Outgoing {
     Outgoing { body: "hello *there*".into(), html: Some("hello <em>there</em>".into()) }
 }
 
-// spec: EXT-165, EXT-170
+// spec: EXT-165, EXT-170, CHAT-583
 #[test]
 fn ext_165_every_command_of_the_window_that_is_a_chat_command_maps_to_its_typed_command() {
     let wire = wire_timeline(&timeline());

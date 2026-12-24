@@ -14,7 +14,7 @@ fn day(secs: i64) -> String {
 
 impl ShaleApp {
     pub fn unlinked_view(&mut self, ui: &mut Ui) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let approving = self.unlinked.mode == Mode::ToApprove;
         let list = if approving { Default::default() } else { self.unlinked.list(v) };
         self.unlinked.rects.clear();

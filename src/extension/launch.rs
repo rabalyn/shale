@@ -32,6 +32,11 @@ pub fn work_dir(data_root: &Path, id: &str) -> PathBuf {
     data_root.join("shale").join("addons").join(id)
 }
 
+/// The data folder that `dir` is the work folder of add-on `id` in: the other way round of [`work_dir`].
+pub fn data_root_of<'a>(dir: &'a Path, id: &str) -> Option<&'a Path> {
+    dir.ancestors().nth(3).filter(|root| work_dir(root, id) == dir)
+}
+
 /// `<data>/shale/addon-host/<id>/`: the core's own files for an add-on (its index, spool and downloads), in a place that no helper
 /// policy names (EXT-480).
 pub fn host_dir(data_root: &Path, id: &str) -> PathBuf {
@@ -63,10 +68,8 @@ pub fn retire_old_places(data_root: &Path, id: &str) {
         }
     }
     for cache in OLD_CACHES.map(|name| old.join(name)) {
-        if plain_folder(&cache) {
-            if let Err(e) = std::fs::remove_dir_all(&cache) {
-                tracing::warn!("an old folder of the add-on {id} could not be removed: {e}");
-            }
+        if !crate::extension::services::spool::put_aside(&cache) && plain_folder(&cache) {
+            crate::extension::services::spool::remove_on_thread(vec![cache]);
         }
     }
 }

@@ -202,8 +202,10 @@ impl ShaleApp {
     pub(super) fn groups_seen_tick(&mut self, ctx: &egui::Context) {
         self.groups_open_record();
         let books = self.vdata.settings.book_folders();
-        let Some(v) = self.vault.as_mut() else { return };
-        let touched = v.take_touched().into_iter().filter(|rel| in_books(rel, &books));
+        let Some(v) = self.vault.as_ref() else { return };
+        // (borrowed to change it only when there is something: every mutable borrow of the index is counted, VAULT-072)
+        let taken = if v.has_touched() { self.vault.as_mut().map(|v| v.take_touched()).unwrap_or_default() } else { Default::default() };
+        let touched = taken.into_iter().filter(|rel| in_books(rel, &books));
         let watch = &mut self.history.groups.seen;
         watch.queue.extend(touched);
         let notes = &self.notes;

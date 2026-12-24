@@ -110,7 +110,7 @@ impl ShaleApp {
                 self.focus_editor();
             }
         }
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let p = theme::palette();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (k, row) in rows.iter().enumerate() {

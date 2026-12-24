@@ -985,7 +985,7 @@ fn chat_435_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_
     assert!(h.rect_starting("note-hit:").is_none());
 }
 
-// spec: CHAT-582
+// spec: CHAT-582, EXT-464
 #[test]
 fn chat_582_the_search_of_a_room_reaches_every_hit_sixty_at_a_time() {
     use super::archive::search::{NoteHit, LIMIT};

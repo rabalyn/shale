@@ -575,8 +575,9 @@ mod tests {
                 continue;
             }
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            // the tests clean up after themselves; the spool removes the blobs it made (they are no note and no file of the vault)
-            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "zammad_fixture.rs" || name == "spool.rs" {
+            // the tests clean up after themselves; the spool removes the blobs it made (they are no note and no file of the vault); the device
+            // state removes its own documents and the old files it took over, all in Shale's data folder (EXT-487, EXT-489)
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "zammad_fixture.rs" || name == "spool.rs" || name.starts_with("device_state") {
                 continue;
             }
             let text = std::fs::read_to_string(&p).unwrap();

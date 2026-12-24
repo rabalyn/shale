@@ -34,7 +34,7 @@ impl Window {
 
     /// A window over any browser of the crate's seam (the real stack's tests have a headless one).
     pub(super) fn open_with_seam(dir: &TestDir, browser: Arc<dyn super::browser::Browser>, signin_timeout: Duration, sessions: Arc<Handover>) -> Window {
-        let services = Services { sessions: sessions.clone(), browser, net: Network::open(dir.path().to_path_buf()) };
+        let services = Services { sessions: sessions.clone(), browser, net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
         let handle = MatrixHandle::spawn(Config::for_test(dir.path().join("matrix"), signin_timeout, services), || {}).unwrap();
         Window { handle, seen: Vec::new(), sessions }
     }
@@ -73,7 +73,7 @@ impl Window {
 }
 
 pub(super) fn root_of(dir: &TestDir) -> Layout {
-    Layout::new(dir.path().join("matrix"))
+    Layout::new(dir.path().join("matrix"), crate::testkit::records(dir.path()))
 }
 
 /// A sign-in at the pretend server, with the pretend browser approving.
@@ -110,7 +110,7 @@ fn chat_213_a_server_without_an_account_service_signs_in_with_its_own_single_sig
     assert!(layout.store_dir(&account.id).is_dir());
     assert_eq!(window.sessions.load(&account.id).unwrap().tokens.access_token, ACCESS);
     assert!(!window.sessions.load(&account.id).unwrap().store_key.is_empty());
-    let listed = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap();
+    let listed = std::fs::read_to_string(dir.path().join("records-accounts.json")).unwrap();
     assert!(!listed.contains(ACCESS) && !listed.contains(LOGIN_TOKEN), "{listed}");
     // CHAT-005: nothing the window was told holds a token or the passphrase
     let key = window.sessions.load(&account.id).unwrap().store_key;
@@ -307,8 +307,8 @@ impl Sessions for NoKeyring {
 fn chat_230_without_a_keyring_nothing_is_signed_in() {
     let dir = TestDir::new("matrix-nokeyring");
     let (events, seen) = std::sync::mpsc::channel();
-    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()) };
-    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true);
+    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
+    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix"), crate::testkit::records(dir.path())), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(hub.sign_in(None, "example.org", false));
     assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: AccountCommand::SignIn, account: None, message: signin::NO_KEYRING.to_string() });
@@ -367,16 +367,16 @@ fn chat_227_a_store_with_an_open_file_is_noted_for_the_next_start_and_removed_th
     std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
     // read and write shared, delete not: how SQLite opens its files
     let held = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(3).open(layout.store_dir("a1").join("x.sqlite3")).unwrap();
-    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()) };
+    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     let hub = hub::Hub::new(layout.clone(), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, services, WAIT, false);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     let message = runtime.block_on(hub.remove_store("a1")).unwrap_err();
     assert!(message.contains("tries again when it starts next"), "{message}");
-    assert!(layout.store_dir("a1").is_dir() && layout.root().join("a1.remove").exists(), "the store stays, and the removal is noted");
+    assert!(layout.store_dir("a1").is_dir() && noted(&dir), "the store stays, and the removal is noted");
     assert_eq!(layout.finish_pending_removals().len(), 1, "a start while the file is open cannot remove it either, and says so");
     drop(held);
     assert!(layout.finish_pending_removals().is_empty());
-    assert!(!layout.store_dir("a1").exists() && !layout.root().join("a1.remove").exists(), "the next start removes it");
+    assert!(!layout.store_dir("a1").exists() && !noted(&dir), "the next start removes it");
 }
 
 /// Hands over what a [`Handover`] holds and counts how often a session is asked for.
@@ -403,7 +403,7 @@ impl Sessions for Counting {
 /// A hub over the folder of `dir`, in the state a restart finds: the account is signed in on the pretend server and the host holds its session.
 fn restarted_hub(dir: &TestDir, browser: &Arc<Browser>, sessions: Arc<dyn Sessions>) -> (hub::Hub, std::sync::mpsc::Receiver<Event>) {
     let (events, seen) = std::sync::mpsc::channel();
-    let services = Services { sessions, browser: browser.clone(), net: Network::open(dir.path().to_path_buf()) };
+    let services = Services { sessions, browser: browser.clone(), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     (hub::Hub::new(root_of(dir), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true), seen)
 }
 
@@ -489,4 +489,10 @@ fn chat_156_sign_out_and_forget_locally_stop_the_chat_of_the_account_first() {
     rt.block_on(hub.forget_with_chat(&record)).unwrap();
     assert!(!hub.chats.lock().unwrap().contains_key(&account.id));
     assert_eq!(root_of(&dir).accounts().unwrap(), vec![]);
+}
+
+/// Whether the list says that a store is still to be removed.
+#[cfg(windows)]
+fn noted(dir: &TestDir) -> bool {
+    std::fs::read_to_string(dir.path().join("records-accounts.json")).unwrap_or_default().contains("\"remove\":true")
 }
