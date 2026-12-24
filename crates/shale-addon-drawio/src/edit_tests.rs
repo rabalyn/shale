@@ -1,4 +1,4 @@
-//! Editing (EXT-349, EXT-354, EXT-477 to EXT-480): what an edit changes and what it leaves, the way back, and what is refused.
+//! Editing (EXT-349, EXT-354, EXT-477 to EXT-510): what an edit changes and what it leaves, the way back, and what is refused.
 
 use crate::edit::{Applied, Editor};
 use crate::server::{Reader, FORMAT};
@@ -217,7 +217,7 @@ fn random_edits(bytes: &[u8], seed: u64) {
 }
 
 #[test]
-fn ext_480_random_edits_save_read_again_and_go_back_byte_for_byte() {
+fn ext_510_random_edits_save_read_again_and_go_back_byte_for_byte() {
     let compressed = compressed_mxfile(&[("a", model(&(vertex("x", "A") + &vertex("y", "B")))), ("b", model(&vertex("z", "C")))]);
     for seed in 0..6 {
         random_edits(FLOWCHART.as_bytes(), seed);
@@ -227,7 +227,7 @@ fn ext_480_random_edits_save_read_again_and_go_back_byte_for_byte() {
 }
 
 #[test]
-fn ext_480_a_compressed_page_that_was_not_changed_keeps_its_packed_text() {
+fn ext_510_a_compressed_page_that_was_not_changed_keeps_its_packed_text() {
     // (packed with another level than the add-on uses)
     let packed = |m: &str| {
         use base64::Engine;

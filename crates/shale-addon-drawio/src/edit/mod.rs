@@ -1,4 +1,4 @@
-//! Editing a diagram (EXT-349, EXT-354, EXT-477 to EXT-480): the file as text, and each change as a replacement of a part of it. What no op touches is
+//! Editing a diagram (EXT-349, EXT-354, EXT-477 to EXT-510): the file as text, and each change as a replacement of a part of it. What no op touches is
 //! never written again: an unknown element or attribute, a comment, the layout of the file and every other page stay as they are, byte for byte, and a
 //! page whose text did not change is written with the bytes it had, compressed pages too.
 //!
