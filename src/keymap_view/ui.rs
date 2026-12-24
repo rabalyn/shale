@@ -1,16 +1,14 @@
 //! The widget of the keymap view (KEY-056, KEY-057): the layer and system controls, the keyboard with
 //! its chips, the legend with its filters and the panel of the selected key.
 
+use super::chips::{self, cap_size, Face, GAP};
 use super::layout::{self, Cap};
-use super::layouts::{Layout, Reach};
+use super::layouts::Layout;
 use super::model::{chord_text_at, Category, Entry, Filter, Kind, Layer, Model, System, Where};
 use crate::keys::{Action, Keymap};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::collections::BTreeMap;
-
-/// The gap between two caps, as a share of the width of a key.
-const GAP: f32 = 0.07;
 
 /// What the view remembers between frames.
 pub struct State {
@@ -293,9 +291,8 @@ fn board(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) {
             }
             let mut x = x0;
             for cap in row {
-                let w = (cap.width() * u + (cap.width() - 1.0) * g).max(0.0);
-                let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, row_h));
-                x += w + g;
+                let rect = Rect::from_min_size(Pos2::new(x, y), cap_size(cap, u));
+                x += rect.width() + g;
                 let tag = format!("{block}-{i}-{}", rect.min.x as i32);
                 match *cap {
                     Cap::Gap(_) => {}
@@ -384,6 +381,27 @@ impl Paint<'_> {
         }
     }
 
+    /// The chips, the mark, `+n` and the name of what keeps the key (KEY-088).
+    fn face(&self, face: &Face) {
+        let (p, t) = (self.p, self.t);
+        for chip in &face.chips {
+            let (e, rect) = (chip.entry, chip.rect);
+            let cc = colour_of(e.cat);
+            let fill = t.cap.lerp_to_gamma(cc, if e.kind == Kind::Fixed { 0.1 } else { 0.22 });
+            p.rect_filled(rect, CornerRadius::same(2), fill);
+            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), CornerRadius::same(1), cc);
+            if e.kind == Kind::Changed {
+                p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, t.text), StrokeKind::Inside);
+            }
+            p.galley(chip.text_at(), chip.text.clone(), t.text);
+        }
+        for (placed, colour) in [(&face.mark, t.accent), (&face.more, t.muted), (&face.reserved, t.sys)] {
+            if let Some((rect, text)) = placed {
+                p.galley(rect.min, text.clone(), colour);
+            }
+        }
+    }
+
     /// The cap of a key that can have actions: legend, hatch when the system keeps it, chips. True when it was clicked.
     fn key_cap(&self, ui: &mut Ui, st: &mut State, frame: &Frame, cap: &KeyCap) -> bool {
         let (p, u, t) = (self.p, self.u, self.t);
@@ -396,31 +414,7 @@ impl Paint<'_> {
             hatch(p, rect, u, t.sys);
         }
         if cap.chips {
-            let font = FontId::proportional((0.2 * u).max(7.0));
-            let chip_h = 0.27 * u;
-            for (i, e) in shown.iter().take(2).enumerate() {
-                let top = rect.top() + 0.34 * u + i as f32 * (chip_h + 0.03 * u);
-                let chip = Rect::from_min_size(Pos2::new(rect.left() + 0.06 * u, top), Vec2::new(rect.width() - 0.12 * u, chip_h));
-                let cc = colour_of(e.cat);
-                let fill = t.cap.lerp_to_gamma(cc, if e.kind == Kind::Fixed { 0.1 } else { 0.22 });
-                p.rect_filled(chip, CornerRadius::same(2), fill);
-                p.rect_filled(Rect::from_min_size(chip.min, Vec2::new(3.0, chip.height())), CornerRadius::same(1), cc);
-                if e.kind == Kind::Changed {
-                    p.rect_stroke(chip, CornerRadius::same(2), Stroke::new(1.0, t.text), StrokeKind::Inside);
-                }
-                let text = if e.sequence { format!("» {}", e.short) } else { e.short.clone() };
-                p.with_clip_rect(chip.shrink2(Vec2::new(1.0, 0.0))).text(Pos2::new(chip.left() + 6.0, chip.center().y), Align2::LEFT_CENTER, text, font.clone(), t.text);
-            }
-            // a key the layout does not type plainly: a mark in the corner (KEY-065)
-            if let Some(mark) = mark_of(&shown, st.system) {
-                p.text(Pos2::new(rect.right() - 0.06 * u, rect.top() + 0.05 * u), Align2::RIGHT_TOP, mark, FontId::proportional((0.19 * u).max(7.0)), t.accent);
-            }
-            if shown.len() > 2 {
-                p.text(Pos2::new(rect.right() - 0.06 * u, rect.bottom() - 0.04 * u), Align2::RIGHT_BOTTOM, format!("+{}", shown.len() - 2), FontId::monospace((0.17 * u).max(7.0)), t.muted);
-            }
-            if let (Some(label), true) = (reserved, shown.is_empty()) {
-                p.with_clip_rect(rect.shrink(2.0)).text(Pos2::new(rect.left() + 0.08 * u, rect.bottom() - 0.05 * u), Align2::LEFT_BOTTOM, label, FontId::proportional((0.19 * u).max(7.0)), t.sys);
-            }
+            self.face(&chips::face(p, rect, u, &shown, reserved, st.system));
         }
         if st.sel == Some(key) {
             p.rect_stroke(rect.expand(1.0), CornerRadius::same((0.1 * u) as u8), Stroke::new(2.5, t.text), StrokeKind::Outside);
@@ -435,21 +429,6 @@ impl Paint<'_> {
         tip.extend(reserved.map(|r| format!("System: {r}")));
         r.on_hover_text(tip.join("\n")).clicked()
     }
-}
-
-/// The mark in the corner of a key whose actions the layout types with Shift, with AltGr or with a dead key
-/// (KEY-065): `⇧`, `AltGr` (`Option` on a Mac), `dead`, and `✕ AltGr` where Windows cannot press it.
-fn mark_of(shown: &[&Entry], system: System) -> Option<String> {
-    let e = shown.iter().find(|e| e.reach != Reach::Plain || e.dead)?;
-    Some(match e.reach {
-        Reach::Shift => "⇧".to_string(),
-        Reach::AltGr if e.unusable(system) => "✕ AltGr".to_string(),
-        Reach::AltGr if system.is_mac() => "Option".to_string(),
-        Reach::AltGr => "AltGr".to_string(),
-        Reach::AltGrShift if system.is_mac() => "⇧ Option".to_string(),
-        Reach::AltGrShift => "⇧ AltGr".to_string(),
-        Reach::Plain => "dead".to_string(),
-    })
 }
 
 /// Diagonal stripes in the colour of the system, for a key it keeps for itself.

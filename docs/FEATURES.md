@@ -738,7 +738,7 @@ modifier keys of the drawing, or hold them: holding Ctrl, Alt, Shift or Cmd show
 or an ISO keyboard can be chosen. Each key shows up to two chips coloured by the kind of action (moving around, notes
 and app, formatting and folding, ribbon and sidebars, mail, text editing, vim, drawing; the legend switches a kind
 off and shows how many actions of it are on this layer), `+n` for more, `»` for the first key of a sequence such as
-`Space f f`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
+`Space f f`; a key with one action gives its name two lines, a name that does not fit ends in `…`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
 tools, the zoom) a paler chip, and a key the system keeps for itself (Cmd+H on a Mac, Alt+Tab, the Super key) is hatched in
 red and says what takes it. The keys are the live ones: a change you make in Settings is on the keyboard at once.
 A click on a key lists everything on it, on this layer and on every other, with scope and binding, and **Change** goes

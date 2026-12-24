@@ -10,9 +10,11 @@
 //!   types, so a shortcut is drawn on the key that types its letter (KEY-064, KEY-065, rabalyn/shale#896);
 //!   `default_layout`: the layout the view starts with, from the system or the language (KEY-066), and the one the user
 //!   has switched to (KEY-071).
+//! * `chips`: what is written on a key below its legend (KEY-088);
 //! * `ui`: the widget, used by the Keybindings tab of the Settings (List | Keyboard) and by the
 //!   Keymap tab of the main area.
 
+mod chips;
 mod default_layout;
 #[cfg(test)]
 mod export;
@@ -25,6 +27,8 @@ pub mod model;
 pub mod tables;
 mod ui;
 
+#[cfg(test)]
+mod chips_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
