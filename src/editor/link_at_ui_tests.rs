@@ -175,7 +175,7 @@ fn edit_330_the_list_of_notes_writes_nothing_until_the_pick_and_one_undo_takes_i
     link_prefix::unregister("lpat-n");
 }
 
-// spec: EDIT-330
+// spec: EDIT-330, NBX-015
 #[test]
 fn edit_330_selected_words_become_the_words_of_the_link_and_cannot_end_it() {
     for (words, label) in [("a]b", "a)b"), ("a|b", "a¦b"), ("a\nb", "a b"), ("a[[b", "a((b")] {

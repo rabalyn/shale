@@ -31,6 +31,14 @@ fn ppl_020_a_link_to_a_person_is_written_in_the_paper_colour_and_any_other_link_
     assert!(!body(&typst(note, &template::THESIS, None)).contains("#text(fill"));
 }
 
+// spec: NBX-015
+#[test]
+fn nbx_015_a_link_in_a_table_row_is_printed_with_its_bar_and_no_backslash() {
+    let o = typst("| a |\n|---|\n| [A1\\|22](https://netbox.example.test/1/) |\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("[A1|22]") && !b.contains("A1\\|22"), "{b}");
+}
+
 // spec: EDIT-192
 #[test]
 fn edit_192_a_malformed_label_is_printed_as_written_and_a_warning() {

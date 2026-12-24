@@ -912,14 +912,14 @@ impl LinkAssist {
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        // (a web link of the registry has no bar of its own, so this is also the text a download looks for)
+        // (a name may have a bar, which a table row takes escaped, LINK-085)
         let link = markdown::fit_to_row(text, start, &picked.link).into_owned();
         text.replace_range(start..end, &link);
         self.set_cursor_byte(ui, text, start + link.len());
         self.ext.close();
         ui.ctx().request_repaint();
-        // (the link written is the placeholder of a download)
-        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(d))))
+        // (the link as written is the placeholder of a download: NBX-016)
+        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link, ..d }))))
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,

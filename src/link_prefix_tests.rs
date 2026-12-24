@@ -119,7 +119,7 @@ fn frg_205_a_label_and_an_address_from_outside_can_neither_end_the_link_nor_begi
         let found = crate::lists::find_web_links(&link);
         assert_eq!(found.len(), 1, "one link: {link:?}");
         assert_eq!((found[0].url.as_str(), found[0].range.clone()), (url, 0..link.len()), "{link:?}");
-        assert!(!link.contains(['\n', '|', '`', '<', '>', '$', '\u{202e}', '\u{200b}', '\u{7}']), "{link:?}");
+        assert!(!link.contains(['\n', '`', '<', '>', '$', '\u{202e}', '\u{200b}', '\u{7}']), "{link:?}");
         assert!(!link[1..link.len() - url.len() - 3].contains(['[', ']']), "no bracket inside the label: {link:?}");
         assert!(crate::markdown::find_links(&link).is_empty(), "no link of the vault: {link:?}");
     }
@@ -130,6 +130,25 @@ fn frg_205_a_label_and_an_address_from_outside_can_neither_end_the_link_nor_begi
     let found = crate::lists::find_web_links(&link);
     assert_eq!(found.len(), 1, "{link:?}");
     assert_eq!(found[0].url, "https://a.example.test/p%28q%29%20r%22s%5Ct%3Cu%3Ev%7Cw%60z%27%07");
+}
+
+// spec: NBX-015, FRG-205
+#[test]
+fn nbx_015_a_bar_stays_in_the_label_and_a_table_row_gets_it_escaped() {
+    let url = "https://netbox.example.test/dcim/locations/1/";
+    let row = "| a |\n|---|\n| ";
+    for (name, label) in [("A1|22/224", "A1|22/224"), ("A\\|22", "A/|22"), ("|", "|")] {
+        let link = markdown_link(name, url);
+        assert_eq!(link, format!("[{label}]({url})"), "{name}");
+        let written = crate::markdown::fit_to_row(row, row.len(), &link);
+        assert_eq!(written, format!("[{}]({url})", label.replace('|', "\\|")), "{name}");
+        let table = format!("{row}{written} |");
+        assert_eq!(crate::table::split_cells(table.lines().last().unwrap()), std::slice::from_ref(&link), "one cell, which reads as the link");
+        // the table editor writes the cell back the same way
+        assert_eq!(crate::table::set_cell(&table, 1, 0, &link).unwrap(), table, "{name}");
+    }
+    // words selected in a table cell have their bar escaped already
+    assert_eq!(with_label("[x](u)", "A1\\|22"), "[A1|22](u)");
 }
 
 // spec: EXT-024

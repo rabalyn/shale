@@ -287,8 +287,8 @@ pub fn context(query: &str) -> Option<Found> {
 // ---------------------------------------------------------------- the link a pick writes
 
 /// A label as it may stand in `[…]` of a link: control and invisible characters gone, blanks as one, and the characters that could end the label or begin another
-/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, `|` by a broken bar, a backtick by an apostrophe, `<` and `>` by
-/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
+/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, a backtick by an apostrophe, `<` and `>` by
+/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A `|` stays: it means something only in a table row, where whoever writes the link escapes it (`markdown::fit_to_row`). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
 pub fn label_text(label: &str) -> String {
     let mapped: String = label
         .chars()
@@ -297,7 +297,6 @@ pub fn label_text(label: &str) -> String {
             '[' => '(',
             ']' => ')',
             '\\' => '/',
-            '|' => '¦',
             '`' => '\'',
             '<' => '‹',
             '>' => '›',
@@ -366,7 +365,8 @@ pub fn markdown_link(label: &str, url: &str) -> String {
 /// `link` (made by [`markdown_link`]) with `label` in place of its words: the text that was selected where the list was opened, made safe the same way (EXT-444).
 pub fn with_label(link: &str, label: &str) -> String {
     match link.find("](") {
-        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(label), &link[at..]),
+        // (words selected in a table cell have their bar written `\|`)
+        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(&label.replace("\\|", "|")), &link[at..]),
         _ => link.to_string(),
     }
 }

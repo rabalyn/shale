@@ -1370,3 +1370,98 @@ fn ext_452_a_cut_off_picture_of_the_server_is_never_saved() {
         w.nothing_saved("Photo.jpg");
     }
 }
+
+/// A table with its first cell of the second row to be written.
+const ROW: &str = "| a |\n|---|\n| ";
+
+impl W {
+    /// The note reads `text` and the cursor stands at its end.
+    fn start(&mut self, text: &str) {
+        self.app.notes.get_mut(Path::new("A.md")).unwrap().text = text.into();
+        self.hl.frames(&mut self.app, 2);
+        self.cursor_at_end();
+    }
+}
+
+// spec: NBX-015
+#[test]
+fn nbx_015_a_picked_name_with_a_bar_is_written_as_it_reads_and_escaped_in_a_table_row() {
+    let places = [("dl-bar-p", "dwa", "", "|"), ("dl-bar-l", "dwb", "- ", "|"), ("dl-bar-h", "dwc", "## ", "|"), ("dl-bar-t", "dwd", ROW, "\\|")];
+    for (addon, letter, before, bar) in places {
+        let mut w = W::new(addon, letter);
+        w.start(before);
+        w.hit("A1|22/224");
+        w.list("A1|22");
+        w.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.text(), format!("{before}[A1{bar}22/224]({URL})"), "{before:?}");
+    }
+}
+
+// spec: NBX-015
+#[test]
+fn nbx_015_a_link_with_a_bar_reads_without_a_backslash_in_the_note_and_in_the_reading_view() {
+    let mut w = W::new("dl-bar-v", "dwe");
+    w.start(&format!("## [H1|1]({URL})\n\n- [L1|2]({URL})\n\n| a |\n|---|\n| [T1\\|3]({URL}) |\n\nend"));
+    w.app.cfg.live_preview = true;
+    for reading in [false, true] {
+        w.app.tabbar.tabs[w.app.tabbar.active].reading = reading;
+        w.hl.frames(&mut w.app, 8);
+        // (the table cell is drawn on its own; the editor's text below it holds the note as it is written)
+        assert!(w.hl.text.iter().any(|(t, _)| t == "T1|3"), "reading: {reading}: {:?}", w.hl.text);
+        if reading {
+            assert!(w.painted("H1|1") && w.painted("L1|2") && !w.painted("T1\\|3"), "{:?}", w.hl.text);
+        }
+    }
+}
+
+// spec: NBX-016
+#[test]
+fn nbx_016_a_download_in_a_table_row_becomes_the_embed_and_no_other_link_changes() {
+    let mut w = W::new("dl-bar-own", "dwf").consent();
+    // (the same name outside a table, and a name that is the start of it in the next cell)
+    let cells = format!("| a | b |\n|---|---|\n| [A1.jpg]({URL}) | ");
+    w.start(&cells);
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    let (r, fetched) = w.take_arrival("A1|22.jpg");
+    // (written while the download ran: the list would be answered by these words before the pick)
+    let outside = format!("[A1|22.jpg]({URL}) outside\n\n");
+    let edited = format!("{outside}{}", w.text());
+    let doc = w.app.notes.get_mut(Path::new("A.md")).unwrap();
+    doc.text = edited.into();
+    doc.dirty = true;
+    w.app.link_arrived(r, fetched);
+    assert_eq!(w.text(), format!("{outside}{cells}{}", embed_of(&w.vault, &w.saved()[0])));
+}
+
+// spec: NBX-016
+#[test]
+fn nbx_016_a_row_edited_during_a_download_is_not_changed() {
+    let mut w = W::new("dl-bar-edit", "dwg").consent();
+    w.start(ROW);
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    let (r, fetched) = w.take_arrival("A1|22.jpg");
+    let edited = w.text().replace("A1\\|22", "A1\\|23");
+    assert!(edited.contains("A1\\|23"), "{edited}");
+    let doc = w.app.notes.get_mut(Path::new("A.md")).unwrap();
+    doc.text = edited.clone().into();
+    doc.dirty = true;
+    w.app.link_arrived(r, fetched);
+    assert_eq!(w.text(), edited);
+    assert!(w.told("The note keeps its text"), "{:?}", w.app.toasts);
+}
+
+// spec: NBX-016
+#[test]
+fn nbx_016_a_download_picked_in_the_list_at_a_place_in_a_table_row_becomes_its_embed() {
+    let mut w = W::new("dl-bar-at", "dwh").consent();
+    w.start(ROW);
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("A1|22.jpg");
+    w.app.open_link_list(w.addon);
+    w.hl.frames(&mut w.app, 4);
+    w.hl.frame(&mut w.app, vec![Event::Text("find".to_string())]);
+    w.until("A1|22.jpg");
+    w.pick_download();
+    w.finished();
+    assert_eq!(w.text(), format!("{ROW}{}", embed_of(&w.vault, &w.saved()[0])));
+}
