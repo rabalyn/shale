@@ -3155,7 +3155,7 @@ impl ShaleApp {
         let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
-        let failed = self.follow_move(&tree, rel, to, is_dir, &changed.changed, failed);
+        let failed = self.follow_move(Some(&tree), rel, to, is_dir, &changed.changed, failed);
         Ok((changed, failed))
     }
 
