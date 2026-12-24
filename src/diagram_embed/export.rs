@@ -5,12 +5,19 @@
 //! the picture is made from a digest of its text.
 
 use super::embed::fitted;
-use super::service::{service, Seen};
+use super::service::{service, Seen, Service};
 use super::source::PageSel;
 use crate::diagram::{page_layers, page_svg, Layers, Look, SvgOptions, DEFAULT_MAX_BYTES};
 use crate::i18n::{tr, tr_args};
 use eframe::egui::Vec2;
-use std::path::Path;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+/// How many pixels a unit of a page is drawn with.
+const PIXELS_PER_UNIT: f32 = 2.0;
 
 /// A page as a picture for an export.
 pub struct Picture {
@@ -58,12 +65,135 @@ impl Picture {
     }
 }
 
+/// A page as the pixels of a PNG, for an export that puts picture files into its document.
+pub struct Made {
+    /// The size in page units, as [`Picture`] has it.
+    pub width: f32,
+    pub height: f32,
+    pub name: String,
+    pub png: Vec<u8>,
+}
+
+impl Made {
+    /// The size in a column, as [`Picture::size_in`].
+    pub fn size_in(&self, width: Option<f32>, height: Option<f32>, max_w: f32) -> Vec2 {
+        fitted(Vec2::new(self.width, self.height), (width, height), max_w)
+    }
+}
+
+/// What [`drawn`] gives.
+pub enum Drawn {
+    Unclaimed,
+    Made(Arc<Made>),
+    Failed(String),
+}
+
+/// A page that an export needs and does not have yet.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Want {
+    rel: PathBuf,
+    abs: PathBuf,
+    heading: Option<String>,
+}
+
+/// What was fetched of one page, and the file it was made from (when it was modified, and its length).
+struct Fetched {
+    stamp: Option<(SystemTime, u64)>,
+    made: Result<Arc<Made>, String>,
+}
+
+/// The pages of an export that writes its document on the window's thread and so must not wait for the helper: what was fetched, and what is still to be fetched.
+#[derive(Default)]
+pub struct Prepared {
+    pages: HashMap<Want, Fetched>,
+    wanted: Vec<Want>,
+}
+
+thread_local! {
+    static PREPARED: RefCell<Option<Prepared>> = const { RefCell::new(None) };
+}
+
+impl Prepared {
+    /// Runs `write`, in which [`drawn`] on this thread takes pages from here only. A page that is not here, or whose file changed since it was fetched, is noted as wanted: what `write`
+    /// made is then to be thrown away and made again after [`Prepared::fetch`].
+    pub fn during<T>(&mut self, write: impl FnOnce() -> T) -> T {
+        PREPARED.with(|p| *p.borrow_mut() = Some(std::mem::take(self)));
+        let made = write();
+        *self = PREPARED.with(|p| p.borrow_mut().take()).unwrap_or_default();
+        made
+    }
+
+    pub fn wants(&self) -> usize {
+        self.wanted.len()
+    }
+
+    /// Fetches what is wanted, each once. It blocks, so it is for a job; false when `cancelled` said so.
+    pub fn fetch(&mut self, service: &Service, cancelled: &dyn Fn() -> bool) -> bool {
+        for want in std::mem::take(&mut self.wanted) {
+            let stamp = stamp(&want.abs);
+            let made = match made(service, &want.rel, &want.abs, want.heading.as_deref(), cancelled) {
+                Drawn::Made(made) => Ok(made),
+                Drawn::Failed(why) => Err(why),
+                Drawn::Unclaimed => continue,
+            };
+            if cancelled() {
+                return false;
+            }
+            self.pages.insert(want, Fetched { stamp, made });
+        }
+        !cancelled()
+    }
+
+    fn take(&mut self, want: Want) -> Drawn {
+        match self.pages.get(&want).filter(|f| f.stamp == stamp(&want.abs)) {
+            Some(Fetched { made: Ok(made), .. }) => Drawn::Made(Arc::clone(made)),
+            Some(Fetched { made: Err(why), .. }) => Drawn::Failed(why.clone()),
+            None => {
+                if !self.wanted.contains(&want) {
+                    self.wanted.push(want);
+                }
+                Drawn::Failed(String::new())
+            }
+        }
+    }
+}
+
+fn stamp(abs: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(abs).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn made(service: &Service, rel: &Path, abs: &Path, heading: Option<&str>, cancelled: &dyn Fn() -> bool) -> Drawn {
+    match for_export_from(service, rel, abs, heading, Form::Pixels, cancelled) {
+        Exported::Unclaimed => Drawn::Unclaimed,
+        Exported::Failed(why) => Drawn::Failed(why),
+        Exported::Picture(p) => match p.pixels(PIXELS_PER_UNIT, cancelled).and_then(|img| crate::diagram::png(&img)) {
+            Ok(png) => Drawn::Made(Arc::new(Made { width: p.width, height: p.height, name: p.name, png })),
+            Err(why) => Drawn::Failed(why),
+        },
+    }
+}
+
+/// The page as a PNG. Inside [`Prepared::during`] it never waits for the helper; else it blocks as [`for_export`] does.
+pub fn drawn(rel: &Path, abs: &Path, heading: Option<&str>) -> Drawn {
+    PREPARED.with(|p| match p.borrow_mut().as_mut() {
+        None => made(&service(), rel, abs, heading, &|| false),
+        Some(_) if !service().claims(rel) => Drawn::Unclaimed,
+        Some(prepared) => prepared.take(Want { rel: rel.to_path_buf(), abs: abs.to_path_buf(), heading: heading.map(str::to_string) }),
+    })
+}
+
 /// The page of the file `rel` (at `abs`) that the part after `#` of the link names, for an export. `form` says whether the plain web links of items are kept (a site) or pixels are drawn (the PDF and LaTeX exports). Blocks this thread until the page
 /// is there or `cancelled` says so.
 pub fn for_export(rel: &Path, abs: &Path, heading: Option<&str>, form: Form, cancelled: &dyn Fn() -> bool) -> Exported {
+    for_export_from(&service(), rel, abs, heading, form, cancelled)
+}
+
+/// [`for_export`] with the service of the caller: a job of an export takes the one of the thread that started it.
+fn for_export_from(service: &Service, rel: &Path, abs: &Path, heading: Option<&str>, form: Form, cancelled: &dyn Fn() -> bool) -> Exported {
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let failed = |why: &str| Exported::Failed(tr_args("diagram-export-failed", &[("name", name.as_str()), ("why", why)]));
-    let held = match service().get_blocking(rel, abs, &PageSel::of(heading), cancelled) {
+    let held = match service.get_blocking(rel, abs, &PageSel::of(heading), cancelled) {
         Seen::Unclaimed | Seen::Unavailable(_) | Seen::Loading => return Exported::Unclaimed,
         Seen::Failed(why) => return failed(&why),
         Seen::Ready(held) => held,

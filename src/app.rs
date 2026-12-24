@@ -4168,6 +4168,12 @@ impl ShaleApp {
             self.tex.begin_packages(ctx, &self.cfg.tex, names);
             tex.installing = self.tex.task.as_ref().filter(|t| t.kind == crate::pdf::tex::settings_ui::TaskKind::Packages).map(|t| t.handle.progress().text());
         }
+        if tex.diagrams_fetched() {
+            if let Err(why) = self.start_tex_export(d, ctx) {
+                d.error = Some(why);
+            }
+            return None;
+        }
         let made = tex.poll()?;
         let saved = self.save_pdf(&d.path, &made.pdf);
         if saved.is_ok() {
@@ -4206,30 +4212,40 @@ impl ShaleApp {
         if let Some(n) = tex.blocked_by().first() {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
+        // the diagrams are not asked for here, where the window would wait: the document takes those that were fetched and names the others
+        let mut prepared = std::mem::take(&mut tex.prepared);
         let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
         // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
         crate::one_state::Mark::now(&v.root)?;
         let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
         held.own_save();
-        let doc = match &d.book {
-            // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
-            // a board: the board and its cards' notes (BOARD-031)
-            Some(book) if book.board => {
-                let board = crate::board::resolve::resolve(v, &book.folder)?;
-                crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-            Some(book) => {
-                let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
-                let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
-                crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-            None => {
-                let opts = crate::pdf::export::ExportOptions { column, thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
-                crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-        };
+        let written = prepared.during(|| -> Result<crate::pdf::tex::writer::Document, String> {
+            Ok(match &d.book {
+                // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
+                // a board: the board and its cards' notes (BOARD-031)
+                Some(book) if book.board => {
+                    let board = crate::board::resolve::resolve(v, &book.folder)?;
+                    crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+                Some(book) => {
+                    let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
+                    let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
+                    crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+                None => {
+                    let opts = crate::pdf::export::ExportOptions { column, thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
+                    crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+            })
+        });
         drop(held);
+        let doc = written?;
         let ctx = ctx.clone();
+        if prepared.wants() > 0 {
+            // fetched in a job, then the document is written again, as one state of the vault
+            tex.prepared = prepared;
+            return if tex.fetch_diagrams(&busy, move || ctx.request_repaint()) { Ok(()) } else { Err("Another LaTeX export is still running".into()) };
+        }
         if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());
         }

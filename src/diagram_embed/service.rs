@@ -227,6 +227,11 @@ impl Service {
         }
     }
 
+    /// Whether a usable format claims the file, without asking the helper.
+    pub fn claims(&self, rel: &Path) -> bool {
+        self.inner.source().is_some_and(|source| matches!(source.claim(rel), Claim::Usable(_)))
+    }
+
     /// Ends what runs and drops what waits (the vault is left, the window closes): the sessions of the jobs are cancelled and closed. What is cached stays.
     pub fn cancel_all(&self) {
         let mut st = self.inner.lock();

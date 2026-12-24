@@ -374,11 +374,11 @@ impl<'a> Body<'a> {
     /// The page of a diagram that a usable format of an add-on claims (EXT-393) as an `\includegraphics` of a PNG of the work folder, named by a digest of the page (a diagram used twice is one
     /// file). None when no usable format claims the file: it is then what it always was. A diagram that fails is a line in the place of it and a warning of the export.
     fn diagram_picture(&self, link: &LinkSpan, (rel, abs): (&std::path::Path, &std::path::Path), column: f32) -> Option<Result<Vec<String>, String>> {
-        use crate::diagram_embed::{for_export, Exported};
-        let made = match for_export(rel, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| false) {
-            Exported::Unclaimed => return None,
-            Exported::Failed(why) => Err(why),
-            Exported::Picture(p) => p.pixels(2.0, &|| false).and_then(|img| crate::diagram::png(&img)).map(|png| (p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), png)),
+        use crate::diagram_embed::{drawn, Drawn};
+        let made = match drawn(rel, abs, link.heading.as_deref()) {
+            Drawn::Unclaimed => return None,
+            Drawn::Failed(why) => Err(why),
+            Drawn::Made(p) => Ok((p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), p.png.clone())),
         };
         Some(match made {
             Ok((size, name, png)) => {

@@ -18,10 +18,12 @@ mod service_tests;
 #[cfg(test)]
 pub(crate) mod test_source;
 
+#[cfg(test)]
+pub use cache::Bounds;
 pub use embed::{face, paint, Face, Place};
 pub use embedded::Embedded;
-pub use export::{for_export, Exported, Form};
+pub use export::{drawn, for_export, Drawn, Exported, Form, Prepared};
 pub use service::service;
 #[cfg(test)]
-pub use service::{use_service, Service};
+pub use service::{use_service, Limits, Service, UseService};
 pub use source::{Ask, Claim, Fetched, PageSel, PageSource, Usable};

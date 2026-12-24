@@ -83,6 +83,15 @@ impl Drop for ExportJob {
     }
 }
 
+/// The running fetch of the diagrams of a document, before it is written (EXT-393): none when it was cancelled. Dropping it stops the helper's call.
+pub struct DiagramFetch(busy::Job<Option<crate::diagram_embed::Prepared>>);
+
+impl Drop for DiagramFetch {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 /// A running compile of the guided setup's test page. Dropping it stops LuaLaTeX.
 pub struct Job {
     pub(super) rx: Receiver<Result<Result<Made, Box<Failure>>, String>>,
@@ -111,6 +120,9 @@ pub struct TexExport {
     pub values: BTreeMap<String, String>,
     pub status: TexStatus,
     pub job: Option<ExportJob>,
+    /// The diagrams of the document being made: what was fetched of them, and the fetch while one runs.
+    pub prepared: crate::diagram_embed::Prepared,
+    pub fetch: Option<DiagramFetch>,
     pub failure: Option<Failure>,
     /// "Save the .tex" was pressed: the window writes the folder.
     pub save_requested: bool,
@@ -197,6 +209,8 @@ impl TexExport {
             values: BTreeMap::new(),
             status: TexStatus::default(),
             job: None,
+            prepared: Default::default(),
+            fetch: None,
             failure: None,
             save_requested: false,
             setup_requested: None,
@@ -385,13 +399,13 @@ impl TexExport {
     }
 
     pub fn working(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.fetch.is_some()
     }
 
     /// Whether Export can be pressed: a TeX, a kind, no export running (in this dialog or in one
     /// that was closed while its export was still stopping, JOB-005).
     pub fn can_export(&self, busy: &Busy) -> bool {
-        matches!(self.status, TexStatus::Ready(_)) && self.addon.is_none() && self.current_kind().is_some() && self.job.is_none() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
+        matches!(self.status, TexStatus::Ready(_)) && self.addon.is_none() && self.current_kind().is_some() && !self.working() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
     }
 
     /// The packages this document needs that the managed TeX Live lacks: the compile would fail
@@ -421,6 +435,33 @@ impl TexExport {
         let (doc, cancel, progress) = (Arc::new(document), task.cancellable().flag(), task.labeller());
         self.job = Some(ExportJob(task.run(move || compile_job(&engine, &addon, &set, &doc, cancel, Some(progress)), notify)));
         true
+    }
+
+    /// Fetches the wanted diagrams as the first part of the export. False: a LaTeX export already runs.
+    pub fn fetch_diagrams(&mut self, busy: &Busy, notify: impl FnOnce() + Send + 'static) -> bool {
+        let Some(mut task) = busy.begin(TEX_EXPORT, format!("Exporting “{}” to PDF with LaTeX…", self.title)) else { return false };
+        self.failure = None;
+        let (mut prepared, cancel) = (std::mem::take(&mut self.prepared), task.cancellable());
+        let service = crate::diagram_embed::service();
+        self.fetch = Some(DiagramFetch(task.run(move || prepared.fetch(&service, &|| cancel.is_cancelled()).then_some(prepared), notify)));
+        true
+    }
+
+    /// True once, when the diagrams are there and the document is to be written.
+    pub fn diagrams_fetched(&mut self) -> bool {
+        let Some(got) = self.fetch.as_ref().and_then(|f| f.0.try_recv().ok()) else { return false };
+        self.fetch = None;
+        match got {
+            Ok(Some(prepared)) => {
+                self.prepared = prepared;
+                true
+            }
+            Ok(None) => false,
+            Err(crash) => {
+                self.failure = Some(Failure::said(crash));
+                false
+            }
+        }
     }
 
     /// What the finished job made, once; a failure is kept for the dialog to show.
