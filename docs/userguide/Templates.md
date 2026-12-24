@@ -89,36 +89,75 @@ The `template:` and `capture:` blocks of the template are never copied.
 The start screen has two buttons for a new vault next to each other: **Create vault with examples** and **Create empty vault**.
 The first makes the folder (it must be new or empty) with example templates, so you can see how templates, capture and folder
 rules fit together; the second makes an empty vault. The folders and the file names are always English (`Addressbook`,
-`Meetings`, `Journal/Daily`, `Journal/Weekly`, `Inbox`, `templates/notes/Examples/`); the headings and questions inside the
+`Meetings`, `Journal/Daily`, `Journal/Weekly`, `Inbox`, and `New notes`, `Drop-in` and `Capture` below `templates/notes/`); the headings and questions inside the
 files are written in the language of Shale at that moment. They are your own notes from then on: change, rename or delete
 them, Shale never writes them again. A vault that is there is never changed, and neither is the user guide you open with F1.
 
 ![[new-note-examples.webp]]
 
-In `templates/notes/Examples/` (the group **Examples** of **New note from template**) there are:
+There are 24 example templates in three folders below `templates/notes/`. The folder says what kind a template is, unless the
+template says otherwise (see [Drop-ins](#drop-ins)).
 
-- **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
-  the vault's first address book, so Ctrl+N in that folder makes a person.
-- **Meeting** (key `m`): it asks which calendar event the meeting is (`{{event:…}}`, see below) and fills the title, the place
-  and the date as properties, the title as the heading, a callout titled with the time and the place under it, the attendees with their replies, the agenda, the notes
-  (with the description of the event), decisions and action items. It is made in `Meetings`, named by the date and the title of
-  the event; with "No event" the name is the date and "Meeting", the heading and the title property are "Meeting", and the lists are empty.
-- **Daily** (folder `Journal/Daily`, named by the date): Plan, Log and Done. **Journal entry** (key `j`) adds a line with the
-  time to today's entry of the daily note.
-- **Weekly** (folder `Journal/Weekly`, named like `2026-W53` by `{{date:GGGG}}-W{{date:WW}}`): the range of the week under
-  the title, for example 2026-12-07 – 2026-12-13 (`{{week:start}} – {{week:end}}`; the week starts on the day of the setting
-  "Calendar weeks start on Monday"), then Goals, Todos and Review. **Todo this week** (key `t`) adds a task under Todos of this
-  week's note.
-- **Quick note** (key `q`): only the text, a note in `Inbox` named by the date and the time, written in the small capture window.
+**New notes** (`templates/notes/New notes/`, the group **New notes** of **New note from template**):
+
+| Template | What it shows |
+|---|---|
+| **Person** (key `p`) | the properties of a contact, the file named by the title; the folder rule of the address book `Addressbook` makes Ctrl+N there make a person |
+| **Meeting** (key `m`) | a calendar event fills the title, place, date, attendees and description (`{{event:…}}`); made in `Meetings`, with "No event" the name is the date and "Meeting" |
+| **Daily** | the file named by the date, in `Journal/Daily` |
+| **Weekly** | named like `2026-W53` (`{{date:GGGG}}-W{{date:WW}}`), with the range of the week (`{{week:start}} – {{week:end}}`, after the setting "Calendar weeks start on Monday"); in `Journal/Weekly` |
+| **Project** | a choice for the status property, one team member per line (`{{people:…}}`); in `Projects` |
+| **Follow-up** | the file name asks the subject and the heading repeats it (`{{prompt:1}}`), a link to the note you came from (`{{link}}`), the selected text (`{{selection}}`), the end of the week; in `Follow-ups` |
+| **Book or article** | choices and an author in the properties, the clipboard as the source; in `Reading` |
+| **Trip** | a table of the plan, a packing list and the travellers; in `Trips` |
+
+**Drop-in** (`templates/notes/Drop-in/`): they go into the note you are writing.
+
+| Template | What it shows |
+|---|---|
+| **Meeting preparation** (keys `i p`) | a question and headings that follow the level of the place |
+| **Meeting notes** | the date and the time in a heading |
+| **Attendees** | one line per person |
+| **Decision** (keys `i d`) | a choice, people in a list, and a tag that goes into the properties of the note |
+| **Action items** (keys `i a`) | two questions and the date in a task |
+| **Quote** | a `[!quote]` callout of the selected text |
+| **Highlight box** | the kind of the callout is a choice |
+| **Status** | a date format and a choice |
+| **Comparison table** | answers in the cells of a table |
+| **Open tasks** | a query block with the open tasks of the vault ([[Query blocks]]) |
+| **Diagram** | a Mermaid diagram |
+| **Formula** | a formula with the cursor in it |
+
+**Capture** (`templates/notes/Capture/`): you write them without leaving your note.
+
+| Template | What it shows |
+|---|---|
+| **Quick note** (key `q`) | a new note in `Inbox`, named by the date and the time |
+| **Journal entry** (key `j`) | a line with the time in today's entry of the daily note |
+| **Todo this week** (key `t`) | a task under Todos of this week's note |
+| **Save from clipboard** (key `c`) | the clipboard at the top of the heading "Clippings" of `Inbox/Clippings`, made when it is not there |
 
 The vault's settings have the four folder rules (`Addressbook`, `Meetings`, `Journal/Daily`, `Journal/Weekly`) and the address
-book `Addressbook`. To change an example, open its note in `templates/notes/Examples/` as any other note; to turn a rule off,
-remove it in **Settings → Templates → Folder rules**.
+book `Addressbook`. To change an example, open its note below `templates/notes/` as any other note; to turn a rule off, remove it
+in **Settings → Templates → Folder rules**.
 
-A vault you made earlier can have them too: **Settings → Templates → Add the example templates** writes the files into
-`templates/notes/Examples/` and skips every file that is there, so nothing is overwritten. Two ticks next to the button add the folder
+A vault you made earlier can have them too: **Settings → Templates → Add the example templates** writes what is missing and
+skips every file that is there, so nothing is overwritten. A vault made before the three folders keeps its templates in
+`templates/notes/Examples/`: an example that is there is not written a second time. Two ticks next to the button add the folder
 rules (a folder that already has a rule keeps it) and the address book `Addressbook` (after the books you have). A vault with no
 address book setting keeps reading its people from `Adressbuch`; only a new vault names `Addressbook` itself.
+
+# Drop-ins
+
+A **drop-in** is a template that goes into the note you are writing: its text is put at the cursor, or in place of the text you
+selected, and one Ctrl+Z takes it back. It is a template of `kind: insert`; a template in a folder `Drop-in` is one without saying
+so (and one in a folder `Capture` is a capture). Its questions come first and Esc changes nothing. Headings in it move to the
+level of the place where it goes (below a `##` heading they become `###`). If the note is closed, changed or in conflict when the
+answers are done, nothing is written and Shale says so.
+
+Insert one with **Insert template** (the ⋯ menu of the note, the palette), where the drop-ins come first and the templates for new
+notes are in a sub-menu, or give it a `key` and use the capture menu (**Ctrl+Shift+N**): the drop-ins with a key are in the group
+"Into the open note" there. With no note open for editing they are greyed. `shale capture ip` does the same from your desktop.
 
 # Writing a template
 
@@ -238,10 +277,12 @@ placeholders and the block at the top. In any other note none of this appears.
 
 # Capture
 
+The capture menu (**Ctrl+Shift+N**) has two groups: the drop-ins above, and the captures.
+
 A capture is a note that you write in one go and that lands where it belongs, as in org-mode: you press a key, type
 the new text, and are back where you were. Make a template of `kind: capture` with a `key` and say where the text goes in
-its `capture:` block. Then give the action **Capture** a key in
-Settings → Keybindings (it has none by default). A small menu lists the capture templates as "key  name": press the
+its `capture:` block. **Ctrl+Shift+N** (Settings → Keybindings,
+the action **Capture**) opens the capture menu. A small menu lists the capture templates as "key  name": press the
 key, answer the questions the template asks, and a small window shows **only the new text**. **Done** (or Ctrl+Enter)
 writes it and takes you back to the note and the cursor you were in (for a new note the window does not show its
 front matter, the properties; they are written with the text as the template has them); **Cancel** or Esc writes nothing and changes

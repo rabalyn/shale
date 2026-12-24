@@ -105,3 +105,26 @@ fn dev_007_a_missing_webp_encoder_is_said_in_words_before_any_picture_is_made() 
     assert_eq!(run.status.code(), Some(1), "{err}");
     assert!(err.contains("ffmpeg with libwebp is missing"), "{err}");
 }
+
+// spec: DEV-007
+#[test]
+fn dev_007_every_recipe_that_is_named_gives_its_picture_even_when_a_program_reads_its_input() {
+    use std::os::unix::fs::PermissionsExt;
+    if !have_webp_encoder() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (dir, shale) = fake_shale("names", SystemTime::now() + Duration::from_secs(3600));
+    test_picture(false).save(dir.join("made.png")).unwrap();
+    // `shale --screenshot <file> ...`, which reads its input to the end as ffmpeg does
+    std::fs::write(&shale, format!("#!/bin/sh\ncat >/dev/null\ncp '{}' \"$2\"\n", dir.join("made.png").display())).unwrap();
+    std::fs::set_permissions(&shale, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::File::options().write(true).open(&shale).unwrap().set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
+    let out = dir.join("pictures");
+    let names = ["keybindings", "keymap-linux-none", "keymap-linux-ctrl-shift"];
+    let run = Command::new("bash").arg(root.join("docs/screenshots/regen.sh")).args(names).env("SHALE", &shale).env("SHALE_REGEN_DISPLAY", "host").env("OUT", &out).output().expect("bash runs");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    for name in names {
+        assert!(out.join(format!("{name}.webp")).is_file(), "{name} was left out: {}", String::from_utf8_lossy(&run.stdout));
+    }
+}

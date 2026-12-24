@@ -360,7 +360,7 @@ fn frg_167_a_narrowed_list_asks_the_issues_endpoint_and_a_pull_request_there_kee
 fn frg_164_the_state_of_a_commit_is_its_combined_status_and_a_relative_job_address_is_made_whole() {
     for flavour in FLAVOURS {
         let b = bench(flavour);
-        let Fetch::Fresh { value, .. } = Gitea.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() }, None).unwrap() else { panic!("fresh") };
+        let Fetch::Fresh { value, .. } = Gitea.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into(), page: 0 }, None).unwrap() else { panic!("fresh") };
         value.validate().unwrap();
         assert_eq!(value.state, ForgeCiState::Pending, "{flavour:?}");
         let by_context: Vec<(&str, ForgeCiState)> = value.statuses.iter().map(|s| (s.context.as_str(), s.ci)).collect();
@@ -370,7 +370,7 @@ fn frg_164_the_state_of_a_commit_is_its_combined_status_and_a_relative_job_addre
         assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/commits/{HEAD_SHA}/status?limit=50")]);
     }
     let b = bench(Flavour::Gitea127);
-    assert!(Gitea.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: "not a sha".into() }, None).is_err());
+    assert!(Gitea.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: "not a sha".into(), page: 0 }, None).is_err());
     assert_eq!(b.fake.count(), 0);
     // the words of both forges for a state, and an address that is neither a path nor https is no address
     for (status, conclusion, want) in [
@@ -529,7 +529,7 @@ fn frg_008_a_full_read_session_of_every_forge_sends_only_get_and_no_login_and_th
         out.push(format!("{:?}", r.engine.item(net, item_params(ForgeItemKind::Issue, "20"))));
         out.push(format!("{:?}", r.engine.item(net, item_params(ForgeItemKind::Issue, "5"))));
         out.push(format!("{:?}", r.engine.item(net, item_params(ForgeItemKind::Pull, "155"))));
-        out.push(format!("{:?}", r.engine.statuses(net, ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() })));
+        out.push(format!("{:?}", r.engine.statuses(net, ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into(), page: 0 })));
         out.push(format!("{:?}", r.engine.search(net, ForgeSearchParams { account: ACCOUNT.into(), query: "sidebar".into(), kind: None, page: 1 })));
         out.push(format!("{:?}", r.engine.runs(net, ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 })));
         out.push(format!("{:?}", r.engine.check(&**net, ACCOUNT)));
@@ -601,7 +601,7 @@ fn frg_166_the_hostile_items_pass_through_whole_and_inert_on_every_forge() {
 }
 
 fn run_of(b: &Bench, id: &str) -> shale_source_protocol::ForgeRun {
-    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into(), page: 0 };
     match Gitea.run(&b.cx(), &p, None).unwrap() {
         Fetch::Fresh { value, .. } => {
             value.validate().unwrap();
@@ -632,7 +632,7 @@ fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_th
     assert_eq!((r.status, r.duration_s, r.sha.as_str(), r.branch.as_str()), (ForgeCiState::Success, Some(120), HEAD_SHA, "main"));
     let seen: Vec<(&str, ForgeCiState, &str)> = r.jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect();
     assert_eq!(seen, [("build", ForgeCiState::Success, format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/1").as_str()), ("test", ForgeCiState::Running, "")]);
-    assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/actions/runs/11"), format!("GET /repos/{REPO}/actions/runs/11/jobs")]);
+    assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/actions/runs/11"), format!("GET /repos/{REPO}/actions/runs/11/jobs?limit=50")]);
     // (the number of each job, which the log is asked by: FRG-234)
     assert_eq!(r.jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["3", "2"]);
     // Gitea 1.27
@@ -665,7 +665,7 @@ fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_co
     // (the statuses give no number of a job, so that the window has no button for a log: FRG-234)
     assert!(r.jobs.iter().all(|j| j.id.is_empty()));
     let requests = b.fake.requests();
-    assert!(requests[1].ends_with("/actions/runs/11/jobs") && requests[2].contains(&format!("/commits/{HEAD_SHA}/status")), "{requests:?}");
+    assert!(requests[1].ends_with("/actions/runs/11/jobs?limit=50") && requests[2].contains(&format!("/commits/{HEAD_SHA}/status")), "{requests:?}");
     // no sha: no jobs, and a 404 of the jobs address is never an error of the view
     let bare = bench(Flavour::Forgejo15);
     let run = json!({"id": 12, "title": "no sha", "event": "push", "status": "waiting", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/12")});
@@ -673,7 +673,7 @@ fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_co
     assert!(run_of(&bare, "12").jobs.is_empty());
     // a malformed id is refused before a request
     let before = bare.fake.count();
-    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1/../2".into() };
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1/../2".into(), page: 0 };
     assert!(matches!(Gitea.run(&bare.cx(), &p, None), Err(ForgeError::Setup(_))));
     assert_eq!(bare.fake.count(), before);
 }

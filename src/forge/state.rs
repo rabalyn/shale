@@ -5,10 +5,11 @@
 //! twice; what arrived stays and is shown while a refresh is on its way (stale while revalidate, FRG-134). Every one-line field of what comes in is cleaned at the
 //! door ([`text::line`]), so no view has to remember to.
 
-use super::ci::{CiBook, DetailRow, Due, Polls, Row, ShaKey, MAX_CHECKS};
+use super::ci::{CiBook, DetailRow, Due, Paged, Polls, Row, ShaKey, MAX_CHECKS};
 use super::composer::{Applied, Composer};
 use super::text;
 use super::*;
+use crate::link_pages::Rest;
 use eframe::egui;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -101,6 +102,8 @@ pub struct DetailData {
     pub fetched: i64,
     /// A page of comments was asked for and has not come.
     pub more_asked: bool,
+    /// The jobs of a run, page by page (FRG-237).
+    pub jobs: Paged,
 }
 
 /// What one tab remembers: the chips and the page of its list, the text of the filter box, the row the keys are on and the scroll.
@@ -167,6 +170,8 @@ pub struct ForgeState {
     pub book: CiBook,
     /// The clocks of the requests that are polled while they are going on (FRG-232), and the requests the views drew in this frame that are going on: they are sent again when due.
     polls: Polls,
+    /// The person's scrolling towards the end of the jobs or checks shown (FRG-237).
+    pub more: crate::link_pages::Gesture,
     targets: Vec<ForgeCommand>,
     /// The rows of pull requests and commits drawn in this frame.
     drawn_rows: Vec<Row>,
@@ -267,6 +272,7 @@ impl ForgeState {
             ci: HashMap::new(),
             book: CiBook::default(),
             polls: Polls::default(),
+            more: Default::default(),
             targets: Vec::new(),
             drawn_rows: Vec::new(),
             wake_in: None,
@@ -623,6 +629,25 @@ impl ForgeState {
         self.send(ForgeCommand::Comments { key: key.clone(), page });
     }
 
+    /// Asks for the next page of the jobs of a run (FRG-237).
+    pub fn more_jobs(&mut self, key: &ItemKey) {
+        if let Some(page) = self.details.get_mut(key).and_then(|d| d.jobs.ask()) {
+            self.send(ForgeCommand::Jobs { key: key.clone(), page });
+        }
+    }
+
+    /// Asks for the next page of the checks of a commit (FRG-237).
+    pub fn more_checks(&mut self, key: &ShaKey) {
+        if let Some(page) = self.book.ask_page(key) {
+            self.send(ForgeCommand::MoreChecks { account: key.account.clone(), repo: key.repo.clone(), sha: key.sha.clone(), page });
+        }
+    }
+
+    /// What there is after the checks of a commit.
+    pub fn checks_rest(&self, key: &ShaKey) -> Rest {
+        self.book.known(key).map_or(Rest::Unknown, |k| k.paged.rest())
+    }
+
     /// Why a request failed, in words, when it did and nothing newer came.
     pub fn failure(&self, cmd: &ForgeCommand) -> Option<&str> {
         self.failed.get(&req_id(cmd)).map(String::as_str)
@@ -726,6 +751,34 @@ impl ForgeState {
         wake
     }
 
+    /// Keeps the detail of an item. Of a run, the jobs of the pages that were here stay, and the next of them is asked again.
+    fn keep_detail(&mut self, key: ItemKey, mut data: DetailData) {
+        let mut again = None;
+        if key.r.kind == ItemKind::Run {
+            data.jobs = self.details.get(&key).map(|d| d.jobs.clone()).unwrap_or_default();
+            again = data.jobs.set(1, std::mem::take(&mut data.detail.checks), data.next_page.take());
+            data.detail.checks = data.jobs.rows(true);
+        }
+        let again = again.map(|page| ForgeCommand::Jobs { key: key.clone(), page });
+        put_capped(&mut self.details, key, data, MAX_KEPT);
+        if let Some(cmd) = again {
+            self.send(cmd);
+        }
+    }
+
+    /// A further page of the jobs of a run arrived.
+    fn jobs_arrived(&mut self, key: ItemKey, page: u32, mut checks: Vec<Check>, next_page: Option<u32>) {
+        checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
+        let again = self.details.get_mut(&key).and_then(|d| {
+            let again = d.jobs.set(page, checks, next_page);
+            d.detail.checks = d.jobs.rows(true);
+            again
+        });
+        if let Some(page) = again {
+            self.send(ForgeCommand::Jobs { key, page });
+        }
+    }
+
     fn apply(&mut self, update: ForgeUpdate) {
         let now = crate::scheduler::now();
         match update {
@@ -752,7 +805,15 @@ impl ForgeState {
                 detail.checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
                 comments.iter_mut().for_each(clean_comment);
                 comments.truncate(MAX_COMMENTS);
-                put_capped(&mut self.details, key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false }, MAX_KEPT);
+                self.keep_detail(key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false, jobs: Paged::default() });
+            }
+            ForgeUpdate::Jobs { key, page, checks, next_page } => self.jobs_arrived(key, page, checks, next_page),
+            ForgeUpdate::MoreChecks { account, repo, sha, page, mut checks, next_page } => {
+                checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
+                let key = ShaKey::new(&account, &repo, &sha);
+                if let Some(page) = self.book.page_arrived(&key, page, checks, next_page) {
+                    self.send(ForgeCommand::MoreChecks { account, repo, sha, page });
+                }
             }
             ForgeUpdate::Comments { key, comments, next_page } => {
                 self.arrived(&key, &comments);
@@ -777,7 +838,7 @@ impl ForgeState {
                 let state = items.first().map_or(Ci::None, |i| i.ci);
                 self.ci.insert((account, repo), state);
             }
-            ForgeUpdate::Checks { account, repo, sha, state, mut checks } => {
+            ForgeUpdate::Checks { account, repo, sha, state, mut checks, next_page } => {
                 let key = ShaKey::new(&account, &repo, &sha);
                 let id = req_id(&key.command());
                 self.asked.remove(&id);
@@ -787,7 +848,9 @@ impl ForgeState {
                 for c in &mut checks {
                     c.name = text::line(&c.name);
                 }
-                self.book.arrived(&key, state, checks);
+                if let Some(page) = self.book.arrived_paged(&key, state, checks, next_page) {
+                    self.send(ForgeCommand::MoreChecks { account, repo, sha, page });
+                }
             }
             ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
             ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why), false),
@@ -961,6 +1024,16 @@ impl ForgeState {
                 let key = ShaKey::new(&account, &repo, &sha);
                 self.book.failed(&key);
                 key.command()
+            }
+            Failed::Jobs(key) => {
+                if let Some(d) = self.details.get_mut(&key) {
+                    d.jobs.fail();
+                }
+                return;
+            }
+            Failed::MoreChecks { account, repo, sha } => {
+                self.book.page_failed(&ShaKey::new(&account, &repo, &sha));
+                return;
             }
             Failed::Comments(key) => {
                 if let Some(d) = self.details.get_mut(&key) {

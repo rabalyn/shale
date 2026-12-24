@@ -60,7 +60,32 @@ fn templates_of(root: &Path) -> Vec<Template> {
     found.templates
 }
 
-const ENGLISH: [&str; 7] = ["Person", "Meeting", "Daily", "Weekly", "Quick note", "Journal entry", "Todo this week"];
+const ENGLISH: [&str; 24] = [
+    "New notes/Person",
+    "New notes/Meeting",
+    "New notes/Daily",
+    "New notes/Weekly",
+    "New notes/Project",
+    "New notes/Follow-up",
+    "New notes/Book or article",
+    "New notes/Trip",
+    "Drop-in/Meeting preparation",
+    "Drop-in/Meeting notes",
+    "Drop-in/Attendees",
+    "Drop-in/Decision",
+    "Drop-in/Action items",
+    "Drop-in/Quote",
+    "Drop-in/Highlight box",
+    "Drop-in/Status",
+    "Drop-in/Comparison table",
+    "Drop-in/Open tasks",
+    "Drop-in/Diagram",
+    "Drop-in/Formula",
+    "Capture/Quick note",
+    "Capture/Journal entry",
+    "Capture/Todo this week",
+    "Capture/Save from clipboard",
+];
 
 // spec: TPL-071
 #[test]
@@ -68,19 +93,19 @@ fn tpl_071_a_new_vault_has_exactly_these_folders_files_and_settings() {
     let _en = Lang::set("en");
     let d = dir("new");
     create(&d).unwrap();
-    let mut want: Vec<String> = ENGLISH.iter().map(|n| format!("{NOTES_DIR}/Examples/{n}.md")).collect();
+    let mut want: Vec<String> = ENGLISH.iter().map(|n| format!("{NOTES_DIR}/{n}.md")).collect();
     want.push(".shale/settings.json".to_string());
     want.sort();
-    assert_eq!(tree(&d), want, "the seven template files and the settings file, nothing else");
-    for folder in ["Addressbook", "Meetings", "Journal/Daily", "Journal/Weekly", "Inbox", "templates/notes/Examples"] {
+    assert_eq!(tree(&d), want, "the 24 template files and the settings file, nothing else");
+    for folder in ["Addressbook", "Meetings", "Journal/Daily", "Journal/Weekly", "Inbox", "templates/notes/New notes", "templates/notes/Drop-in", "templates/notes/Capture"] {
         assert!(d.join(at(folder)).is_dir(), "{folder}");
     }
     let s = settings(&d);
     assert_eq!(s.address_books, vec![AddressBook { name: "Addressbook".into(), folder: "Addressbook".into(), kind: BookKind::Own, id_property: String::new() }]);
     assert_eq!(s.people_dir, "Addressbook", "an older Shale reads the same folder");
     let rule = |folder: &str, template: &str| FolderRule { folder: folder.into(), template: template.into() };
-    assert_eq!(s.templates.folder_rules, vec![rule("Addressbook", "Examples/Person"), rule("Meetings", "Examples/Meeting"), rule("Journal/Daily", "Examples/Daily"), rule("Journal/Weekly", "Examples/Weekly")]);
-    assert_eq!(templates_of(&d).len(), 7, "the vault's template list reads them all, with no problem");
+    assert_eq!(s.templates.folder_rules, vec![rule("Addressbook", "New notes/Person"), rule("Meetings", "New notes/Meeting"), rule("Journal/Daily", "New notes/Daily"), rule("Journal/Weekly", "New notes/Weekly")]);
+    assert_eq!(templates_of(&d).len(), 24, "the vault's template list reads them all, with no problem");
 }
 
 // spec: TPL-071
@@ -89,12 +114,12 @@ fn tpl_071_the_example_files_are_not_written_again_after_the_person_edits_them()
     let _en = Lang::set("en");
     let d = dir("again");
     create(&d).unwrap();
-    let person = d.join(at("templates/notes/Examples/Person.md"));
+    let person = d.join(at("templates/notes/New notes/Person.md"));
     std::fs::write(&person, "mine\n").unwrap();
-    let daily = d.join(at("templates/notes/Examples/Daily.md"));
+    let daily = d.join(at("templates/notes/New notes/Daily.md"));
     std::fs::remove_file(&daily).unwrap();
     // reading the list of templates writes nothing
-    assert_eq!(read_vault(&d).templates.len(), 6);
+    assert_eq!(read_vault(&d).templates.len(), 23);
     assert_eq!(std::fs::read_to_string(&person).unwrap(), "mine\n");
     assert!(!daily.exists(), "a deleted example stays deleted: only the button of TPL-073 writes it again");
 }
@@ -109,7 +134,13 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
         for f in files() {
             let t = Template::parse(&f.id, &f.text).unwrap();
             assert!(t.warnings.is_empty(), "{tag} {}: {:?}", f.id, t.warnings);
-            let mode = if t.kinds.contains(&Kind::NewNote) { Mode::NewNote } else { Mode::Capture };
+            let mode = if t.kinds.contains(&Kind::NewNote) {
+                Mode::NewNote
+            } else if t.kinds.contains(&Kind::Insert) {
+                Mode::Insert
+            } else {
+                Mode::Capture
+            };
             let answers: Vec<String> = prompts(&t, mode).iter().map(|p| if p.people { "[[Ada]]\nBob".to_string() } else { "x".to_string() }).collect();
             let made = expand(&t, mode, &answers, &ctx);
             let no_event_text = made.text.clone();
@@ -137,23 +168,23 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
 
 // spec: TPL-072, TPL-085, TPL-094
 #[test]
-fn tpl_072_the_examples_name_the_keys_p_m_j_t_q_and_the_capture_help_lists_them() {
+fn tpl_072_the_examples_name_their_keys_and_the_capture_help_lists_them() {
     let _en = Lang::set("en");
     let d = dir("keys");
     create(&d).unwrap();
     let keys = Keys::build(&templates_of(&d));
     assert!(keys.problems.is_empty(), "{:?}", keys.problems);
-    let listing: Vec<(&str, &str)> = ["j", "m", "p", "q", "t"].iter().zip(["Journal entry", "Meeting", "Person", "Quick note", "Todo this week"]).map(|(k, n)| (*k, n)).collect();
+    let listing = [("c", "Save from clipboard"), ("ia", "Action items"), ("id", "Decision"), ("ip", "Meeting preparation"), ("j", "Journal entry"), ("m", "Meeting"), ("p", "Person"), ("q", "Quick note"), ("t", "Todo this week")];
     assert_eq!(keys.listing().iter().map(|(k, n)| (k.as_str(), n.as_str())).collect::<Vec<_>>(), listing, "the keys of the capture help (TPL-038)");
     let all = templates_of(&d);
     let find = |id: &str| all.iter().find(|t| t.id == id).unwrap();
-    assert_eq!(find("Examples/Person").folder.as_deref(), Some("Addressbook"));
-    assert_eq!(find("Examples/Person").filename, "{{title}}", "the file is named by the title, whatever the rule of the address book says");
-    assert_eq!(find("Examples/Meeting").filename, "{{event:date}} {{event:title}}");
-    assert_eq!(find("Examples/Weekly").filename, "{{date:GGGG}}-W{{date:WW}}");
-    assert_eq!(find("Examples/Quick note").capture.get("target").map(String::as_str), Some("new-note"));
-    assert_eq!(find("Examples/Quick note").folder.as_deref(), Some("Inbox"));
-    let meeting = find("Examples/Meeting").text.clone();
+    assert_eq!(find("New notes/Person").folder.as_deref(), Some("Addressbook"));
+    assert_eq!(find("New notes/Person").filename, "{{title}}", "the file is named by the title, whatever the rule of the address book says");
+    assert_eq!(find("New notes/Meeting").filename, "{{event:date}} {{event:title}}");
+    assert_eq!(find("New notes/Weekly").filename, "{{date:GGGG}}-W{{date:WW}}");
+    assert_eq!(find("Capture/Quick note").capture.get("target").map(String::as_str), Some("new-note"));
+    assert_eq!(find("Capture/Quick note").folder.as_deref(), Some("Inbox"));
+    let meeting = find("New notes/Meeting").text.clone();
     assert!(meeting.contains("\n- {{event:attendees}}\n") && !meeting.contains("{{people:"), "the attendees come from the event (TPL-082)");
     assert!(
         meeting.contains("title: {{event:title}}\nlocation: {{event:location}}\ndate: {{event:date}}\n") && meeting.contains("> [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}\n> {{event:location}}\n"),
@@ -161,7 +192,7 @@ fn tpl_072_the_examples_name_the_keys_p_m_j_t_q_and_the_capture_help_lists_them(
     );
     assert!(meeting.contains("\n---\n# {{event:title}}\n\n> [!info]"), "TPL-094: a level 1 heading from the title of the event: {meeting}");
     assert!(meeting.contains("\n## Notes\n\n{{event:description}}\n"), "the description under Notes: {meeting}");
-    let person = find("Examples/Person").text.clone();
+    let person = find("New notes/Person").text.clone();
     let order: Vec<usize> = ["type: person", "created:", "email:", "phone:", "organization:", "role:"].iter().map(|k| person.find(k).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "the keys of a person note, in the order of PERSON_KEYS: {person}");
 }
@@ -177,11 +208,11 @@ fn tpl_072_the_weekly_capture_appends_under_todos_of_this_weeks_note() {
     // the 31st of December 2026 is in week 53, which started on Monday the 28th
     let now = Stamp { year: 2026, month: 12, day: 31, hour: 9, minute: 5, second: 7 };
     let ctx = Context { title: "x".into(), week_monday: true, ..Context::new(now) };
-    let weekly = find("Examples/Weekly");
+    let weekly = find("New notes/Weekly");
     let made = expand(weekly, Mode::NewNote, &[], &ctx);
     assert_eq!(made.file_name, "2026-W53");
     assert!(made.text.contains("# 2026-W53\n\n2026-12-28 – 2027-01-03\n"), "the range under the title: {}", made.text);
-    let capture = find("Examples/Todo this week");
+    let capture = find("Capture/Todo this week");
     let target::Target::Heading { file, heading, prepend } = target::parse(capture).unwrap() else { panic!("a heading target") };
     assert!(!prepend);
     let answers = vec!["Buy milk".to_string()];
@@ -203,35 +234,58 @@ fn tpl_072_the_example_texts_come_from_the_i18n_tables_in_english_and_german() {
         let _lang = Lang::set(tag);
         files().into_iter().map(|f| f.id).collect::<Vec<_>>()
     };
-    let english: Vec<String> = ENGLISH.iter().map(|n| format!("Examples/{n}")).collect();
+    let english: Vec<String> = ENGLISH.iter().map(|n| n.to_string()).collect();
     assert_eq!(ids("en"), english);
     assert_eq!(ids("de"), english, "the paths are English whatever the language is");
     let _de = Lang::set("de");
-    let weekly = files().into_iter().find(|f| f.id == "Examples/Weekly").unwrap().text;
+    let weekly = files().into_iter().find(|f| f.id == "New notes/Weekly").unwrap().text;
     assert!(weekly.contains("## Ziele") && weekly.contains("## To-dos") && weekly.contains("Journal/Weekly"), "{weekly}");
     assert_eq!(address_book().folder, "Addressbook", "the folder of the book is English too");
     assert_eq!(folders()[0], "Addressbook");
-    for rule in folder_rules() {
+    for rule in folder_rules(&dir("rules-de")) {
         assert!(english.contains(&rule.template), "{rule:?}: a rule names a file that is written");
     }
 }
 
 // spec: TPL-073
 #[test]
-fn tpl_073_the_button_writes_the_five_files_and_skips_existing_ones() {
+fn tpl_073_the_button_writes_what_is_missing_and_skips_existing_ones() {
     let _en = Lang::set("en");
     let d = dir("button");
-    let person = d.join(at("templates/notes/Examples/Person.md"));
+    let person = d.join(at("templates/notes/New notes/Person.md"));
     std::fs::create_dir_all(person.parent().unwrap()).unwrap();
     std::fs::write(&person, "my own person template\n").unwrap();
     let mut s = VaultSettings::default();
     let added = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, false, false).unwrap();
-    assert_eq!(added, Added { files: 6, skipped: 1, rules: 0, book: false });
+    assert_eq!(added, Added { files: 23, skipped: 1, rules: 0, book: false });
     assert_eq!(std::fs::read_to_string(&person).unwrap(), "my own person template\n", "nothing is overwritten");
     assert_eq!(s, VaultSettings::default(), "no tick, no setting");
     assert!(!d.join("Meetings").exists(), "and no folder of the rules");
     let again = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, false, false).unwrap();
-    assert_eq!((again.files, again.skipped), (0, 7));
+    assert_eq!((again.files, again.skipped), (0, 24));
+}
+
+// spec: TPL-073
+#[test]
+fn tpl_073_a_vault_with_the_older_examples_keeps_them_and_gets_only_what_is_missing() {
+    let _en = Lang::set("en");
+    let d = dir("older");
+    let old = ["Person", "Meeting", "Daily", "Weekly", "Quick note", "Journal entry", "Todo this week"];
+    for name in old {
+        let file = d.join(at(&format!("templates/notes/Examples/{name}.md")));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("old {name}\n")).unwrap();
+    }
+    let mut s = VaultSettings::default();
+    let added = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, true, false).unwrap();
+    assert_eq!(added, Added { files: 17, skipped: 7, rules: 4, book: false });
+    for name in old {
+        assert_eq!(std::fs::read_to_string(d.join(at(&format!("templates/notes/Examples/{name}.md")))).unwrap(), format!("old {name}\n"), "nothing is changed");
+        assert!(!d.join(at(&format!("templates/notes/New notes/{name}.md"))).exists() && !d.join(at(&format!("templates/notes/Capture/{name}.md"))).exists(), "{name} is not written twice");
+    }
+    assert!(s.templates.folder_rules.iter().all(|r| r.template.starts_with("Examples/")), "the rules name the templates that are there: {:?}", s.templates.folder_rules);
+    let keys = Keys::build(&templates_of(&d));
+    assert!(keys.problems.is_empty(), "no key is claimed twice: {:?}", keys.problems);
 }
 
 // spec: TPL-073
@@ -243,18 +297,18 @@ fn tpl_073_the_ticks_add_the_rules_and_the_book_and_overwrite_nothing() {
     s.templates.folder_rules.push(FolderRule { folder: "Meetings/".into(), template: "Mine".into() });
     s.sync_people_dir();
     let added = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, true, true).unwrap();
-    assert_eq!((added.files, added.rules, added.book), (7, 3, true));
+    assert_eq!((added.files, added.rules, added.book), (24, 3, true));
     let rules = &s.templates.folder_rules;
     assert_eq!(rules[0], FolderRule { folder: "Meetings/".into(), template: "Mine".into() }, "a folder that has a rule keeps it");
     assert_eq!(rules.len(), 4);
-    assert!(rules.iter().any(|r| r.folder == "Addressbook" && r.template == "Examples/Person"));
+    assert!(rules.iter().any(|r| r.folder == "Addressbook" && r.template == "New notes/Person"));
     assert_eq!(s.address_books.iter().map(|b| b.folder.as_str()).collect::<Vec<_>>(), ["Kontakte", "Addressbook"], "after the books that are there");
     assert_eq!(s.people_dir, "Kontakte", "new contacts are still made where they were");
     for folder in ["Addressbook", "Meetings", "Journal/Daily", "Journal/Weekly"] {
         assert!(d.join(at(folder)).is_dir(), "{folder}");
     }
     let again = add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut s, true, true).unwrap();
-    assert_eq!((again.files, again.skipped, again.rules, again.book), (0, 7, 0, false), "a second click changes nothing");
+    assert_eq!((again.files, again.skipped, again.rules, again.book), (0, 24, 0, false), "a second click changes nothing");
     // a vault with no book setting reads its one implicit book first: it stays the first
     let mut old = VaultSettings::default();
     assert!(add_book(&mut old));
@@ -301,4 +355,52 @@ fn tpl_075_the_guide_notes_and_the_screenshot_exist_for_the_examples() {
         let fixture = root.join(at("docs/screenshots/fixtures/examples-vault/templates/notes")).join(format!("{}.md", f.id));
         assert_eq!(std::fs::read_to_string(&fixture).unwrap(), f.text, "{}", fixture.display());
     }
+}
+
+// spec: TPL-072
+#[test]
+fn tpl_072_the_examples_together_use_every_placeholder_and_target() {
+    let _en = Lang::set("en");
+    let all: String = files().into_iter().map(|f| f.text).collect();
+    for needed in [
+        "{{title}}",
+        "{{date}}",
+        "{{date:",
+        "{{time}}",
+        "{{week:start}}",
+        "{{week:end}}",
+        "{{cursor}}",
+        "{{selection}}",
+        "{{clipboard}}",
+        "{{link}}",
+        "{{prompt:",
+        "{{prompt:1}}",
+        "{{people:",
+        "{{event:title}}",
+        "{{event:date}}",
+        "{{event:start:",
+        "{{event:attendees}}",
+        "{{event:location}}",
+        "{{event:description}}",
+        "target: new-note",
+        "target: heading",
+        "target: journal",
+        "position: prepend",
+        "kind: insert",
+        "kind: [new-note, capture]",
+        "group:",
+    ] {
+        assert!(all.contains(needed), "{needed}");
+    }
+}
+
+// spec: TPL-104, TPL-005
+#[test]
+fn tpl_104_every_line_of_the_selection_stays_in_the_quote_of_the_example() {
+    let _en = Lang::set("en");
+    let quote = files().into_iter().find(|f| f.id == "Drop-in/Quote").unwrap();
+    let t = Template::parse(&quote.id, &quote.text).unwrap();
+    let ctx = Context { selection: "one\n\ntwo\n".into(), ..Context::new(Stamp { year: 2026, month: 12, day: 12, hour: 9, minute: 5, second: 7 }) };
+    let made = expand(&t, Mode::Insert, &["Ada".to_string()], &ctx);
+    assert_eq!(made.text, "> [!quote] Ada\n> one\n>\n> two\n");
 }

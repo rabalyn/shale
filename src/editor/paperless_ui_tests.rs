@@ -3,6 +3,7 @@
 
 use super::tests::{vault_for_tests, Harness};
 use super::*;
+use crate::dms::client::Page;
 use crate::dms::completion::{Backend, Row};
 use egui::Event;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,11 +52,16 @@ fn type_and_wait(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut Str
 fn two_rows() -> (Backend, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let c = calls.clone();
-    let backend: Backend = Arc::new(move |_| {
+    let backend: Backend = Arc::new(move |_, _| {
         c.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![row(11, "Rechnung [Strom] <b>**fett**</b>", "2026-03-05 · ACME"), row(12, "Rechnung Gas", "")])
+        Ok(last(vec![row(11, "Rechnung [Strom] <b>**fett**</b>", "2026-03-05 · ACME"), row(12, "Rechnung Gas", "")]))
     });
     (backend, calls)
+}
+
+/// A page with nothing after it.
+fn last(items: Vec<Row>) -> Page<Row> {
+    Page { items, more: false }
 }
 
 fn shown(h: &Harness, what: &str) -> bool {
@@ -139,7 +145,7 @@ fn dms_031_the_plain_list_asks_nothing_and_a_vault_without_a_server_has_no_paper
 // spec: DMS-036
 #[test]
 fn dms_036_an_error_is_one_muted_line_and_typing_goes_on() {
-    let backend: Backend = Arc::new(|_| Err("token refused".into()));
+    let backend: Backend = Arc::new(|_, _| Err("token refused".into()));
     let (mut ed, mut h, v, _d, mut text) = setup("dms36", Some(backend));
     type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d rech", |e| e.assist.dms.status_line().is_some_and(|l| l.contains("token refused")));
     assert!(shown(&h, "Paperless: token refused"), "{:?}", h.texts);
@@ -196,9 +202,9 @@ fn dms_034_a_list_with_no_row_does_not_hold_enter_while_searching_or_with_no_hit
     // still searching: the server does not answer before Enter
     let gate = Arc::new(std::sync::Mutex::new(()));
     let held = gate.clone();
-    let slow: Backend = Arc::new(move |_| {
+    let slow: Backend = Arc::new(move |_, _| {
         drop(held.lock());
-        Ok(vec![row(11, "late", "")])
+        Ok(last(vec![row(11, "late", "")]))
     });
     let (mut ed, mut h, v, _d, mut text) = setup("dms34-wait", Some(slow));
     let guard = gate.lock().unwrap();
@@ -213,9 +219,96 @@ fn dms_034_a_list_with_no_row_does_not_hold_enter_while_searching_or_with_no_hit
     assert_eq!(text, "- see [[d rech\n- ", "an answer that comes late writes nothing");
 
     // no hit
-    let none: Backend = Arc::new(|_| Ok(vec![]));
+    let none: Backend = Arc::new(|_, _| Ok(last(vec![])));
     let (mut ed, mut h, v, _d, mut text) = setup("dms34-none", Some(none));
     type_and_wait(&mut ed, &mut h, &v, &mut text, "- see [[d rech", |e| e.assist.dms.open && e.assist.dms.rows.is_empty());
     frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
     assert_eq!(text, "- see [[d rech\n- ");
+}
+
+/// A library of 30 documents, 20 to a page, and the pages that were asked for.
+fn paged() -> (Backend, Arc<std::sync::Mutex<Vec<u32>>>) {
+    let asked: Arc<std::sync::Mutex<Vec<u32>>> = Arc::default();
+    let a = asked.clone();
+    let backend: Backend = Arc::new(move |_, page| {
+        a.lock().unwrap().push(page);
+        let from = u64::from(page - 1) * 20;
+        let items = (from + 1..=(from + 20).min(30)).map(|i| row(i, &format!("Document {i}"), "")).collect();
+        Ok(Page { items, more: from + 20 < 30 })
+    });
+    (backend, asked)
+}
+
+/// Frames until `done`, with a bound (DEV-130).
+fn wait(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut String, done: impl Fn(&NoteEditor) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done(ed) {
+        assert!(std::time::Instant::now() < end, "it did not come: {:?}", h.texts);
+        frame(ed, h, v, text, vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    frame(ed, h, v, text, vec![]);
+}
+
+/// Where the words `what` were painted in the last frame.
+fn place(h: &Harness, what: &str) -> Pos2 {
+    h.rects.iter().find(|(t, _)| t.starts_with(what)).unwrap_or_else(|| panic!("“{what}” is not on screen: {:?}", h.texts)).1.center()
+}
+
+fn click(at: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+}
+
+// spec: DMS-065, EXT-464
+#[test]
+fn dms_065_the_arrow_keys_scroll_a_long_list_and_bring_the_next_page() {
+    let (backend, asked) = paged();
+    let (mut ed, mut h, v, _d, mut text) = setup("dms65keys", Some(backend));
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d doc", |e| !e.assist.dms.rows.is_empty());
+    assert!(shown(&h, "Document 1") && !shown(&h, "Document 9"), "only the rows in sight are drawn: {:?}", h.texts);
+    assert!(shown(&h, &crate::i18n::tr("link-pages-more")), "{:?}", h.texts);
+    for _ in 0..19 {
+        frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    }
+    wait(&mut ed, &mut h, &v, &mut text, |e| e.assist.dms.rows.len() == 30);
+    assert_eq!(*asked.lock().unwrap(), [1, 2]);
+    assert_eq!(ed.assist.dms.sel, 19, "the chosen row stayed");
+    assert!(shown(&h, "Document 20") && shown(&h, &crate::i18n::tr("link-pages-all")), "it is in sight: {:?}", h.texts);
+    for _ in 0..10 {
+        frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    }
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "[Document 30](https://paperless.example/documents/30/details)");
+}
+
+// spec: DMS-065
+#[test]
+fn dms_065_the_wheel_and_a_press_on_the_last_line_bring_the_next_page_and_the_list_stays_open() {
+    // the wheel over the list
+    let (backend, asked) = paged();
+    let (mut ed, mut h, v, _d, mut text) = setup("dms65wheel", Some(backend));
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d doc", |e| !e.assist.dms.rows.is_empty());
+    let at = place(&h, "Document 3");
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::PointerMoved(at)]);
+    assert_eq!(*asked.lock().unwrap(), [1], "the pointer over the list asks nothing");
+    let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE };
+    // (the wheel is turned on at the end of the rows, as a person does it)
+    for _ in 0..3 {
+        frame(&mut ed, &mut h, &v, &mut text, vec![wheel.clone()]);
+    }
+    wait(&mut ed, &mut h, &v, &mut text, |e| e.assist.dms.rows.len() == 30);
+    assert_eq!(*asked.lock().unwrap(), [1, 2]);
+    assert!(ed.assist.dms.open);
+    // a press on the last line: the list does not close under the pointer
+    let (backend, asked) = paged();
+    let (mut ed, mut h, v, _d, mut text) = setup("dms65press", Some(backend));
+    type_and_wait(&mut ed, &mut h, &v, &mut text, "[[d doc", |e| !e.assist.dms.rows.is_empty());
+    let at = place(&h, &crate::i18n::tr("link-pages-more"));
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::PointerMoved(at)]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![click(at, true)]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![click(at, false)]);
+    wait(&mut ed, &mut h, &v, &mut text, |e| e.assist.dms.rows.len() == 30);
+    assert_eq!(*asked.lock().unwrap(), [1, 2]);
+    assert!(ed.assist.dms.open, "the list stayed open: {:?}", h.texts);
 }

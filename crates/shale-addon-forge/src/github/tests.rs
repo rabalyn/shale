@@ -96,7 +96,7 @@ fn frg_108_commits_have_a_subject_an_author_and_the_combined_state_comes_from_st
     assert_eq!((head.id.as_str(), head.title.as_str(), head.kind), (crate::fake_server::HEAD_SHA, "Change 60: adjust src.txt for measurement", ForgeItemKind::Commit));
     assert!(head.author.is_some() && head.updated == "2026-12-14T15:29:14Z" && head.url.starts_with("https://github.com/"));
     assert_eq!(commits.answer.next_page, Some(2));
-    let Fetch::Fresh { value, .. } = Github.statuses(&b.cx(), &shale_source_protocol::ForgeStatusesParams { account: "gh".into(), repo: REPO.into(), sha: head.id.clone() }, None).unwrap() else { panic!("fresh") };
+    let Fetch::Fresh { value, .. } = Github.statuses(&b.cx(), &shale_source_protocol::ForgeStatusesParams { account: "gh".into(), repo: REPO.into(), sha: head.id.clone(), page: 0 }, None).unwrap() else { panic!("fresh") };
     value.validate().unwrap();
     assert_eq!(value.state, ForgeCiState::Pending);
     let by_context: Vec<(&str, ForgeCiState)> = value.statuses.iter().map(|s| (s.context.as_str(), s.ci)).collect();
@@ -104,7 +104,7 @@ fn frg_108_commits_have_a_subject_an_author_and_the_combined_state_comes_from_st
     assert!(value.statuses[2].url.starts_with("https://github.com/labowner/forge-lab/actions/"));
     // a token that cannot read check runs has the statuses alone
     b.fake.server(|s| s.forbid_check_runs = true);
-    let Fetch::Fresh { value, .. } = Github.statuses(&b.cx(), &shale_source_protocol::ForgeStatusesParams { account: "gh".into(), repo: REPO.into(), sha: head.id.clone() }, None).unwrap() else { panic!("fresh") };
+    let Fetch::Fresh { value, .. } = Github.statuses(&b.cx(), &shale_source_protocol::ForgeStatusesParams { account: "gh".into(), repo: REPO.into(), sha: head.id.clone(), page: 0 }, None).unwrap() else { panic!("fresh") };
     assert_eq!(value.statuses.len(), 2);
 }
 
@@ -270,7 +270,7 @@ fn frg_108_the_check_of_the_account_and_a_write_that_is_not_known_is_refused() {
 const RUN_SHA: &str = "0123456789ABCDEF0123456789abcdef01234567";
 
 fn run_params(id: &str) -> shale_source_protocol::ForgeRunParams {
-    shale_source_protocol::ForgeRunParams { account: "gh".into(), repo: REPO.into(), id: id.into() }
+    shale_source_protocol::ForgeRunParams { account: "gh".into(), repo: REPO.into(), id: id.into(), page: 0 }
 }
 
 fn fresh_run(b: &Bench, id: &str) -> shale_source_protocol::ForgeRunAnswer {
@@ -395,4 +395,42 @@ fn frg_280_a_link_that_does_not_name_the_last_page_leaves_the_number_of_files_un
         assert_eq!(files_of_commit(Some(&bad), &one), None, "{bad}");
     }
     assert_eq!(files_of_commit(None, &json!({})), None, "no list of files");
+}
+
+// spec: FRG-237
+#[test]
+fn frg_237_the_jobs_and_checks_of_a_later_page_are_asked_by_number_and_the_answer_names_the_next() {
+    let b = bench();
+    let run = json!({"id": 79, "name": "ci", "status": "completed", "conclusion": "success"});
+    let many: Vec<_> = (0..100).map(|i| json!({"name": format!("job {i}"), "status": "completed", "conclusion": "success"})).collect();
+    b.fake.server(|s| {
+        s.overrides.insert("/repos/labowner/forge-lab/actions/runs/79".into(), run.to_string());
+        s.overrides.insert("/repos/labowner/forge-lab/actions/runs/79/jobs?per_page=100".into(), json!({"jobs": many}).to_string());
+        s.overrides.insert("/repos/labowner/forge-lab/actions/runs/79/jobs?per_page=100&page=2".into(), json!({"jobs": [{"name": "job 100", "status": "queued"}]}).to_string());
+    });
+    let first = fresh_run(&b, "79");
+    assert_eq!((first.run.jobs.len(), first.next_page), (100, Some(2)), "a full page: there may be more");
+    let p = shale_source_protocol::ForgeRunParams { page: 2, ..run_params("79") };
+    let Fetch::Fresh { value: second, .. } = Github.run(&b.cx(), &p, None).unwrap() else { panic!("fresh") };
+    assert_eq!((second.run.jobs.len(), second.run.jobs[0].name.as_str(), second.next_page), (1, "job 100", None));
+    // the checks: half a page of each of the two sources, the next page while either has one
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let status: Vec<_> = (0..50).map(|i| json!({"context": format!("s{i}"), "state": "success"})).collect();
+    let checks: Vec<_> = (0..50).map(|i| json!({"name": format!("c{i}"), "status": "completed", "conclusion": "success"})).collect();
+    let base = format!("/repos/labowner/forge-lab/commits/{sha}");
+    b.fake.server(|s| {
+        s.overrides.insert(format!("{base}/status?per_page=50"), json!({"statuses": status}).to_string());
+        s.overrides.insert(format!("{base}/check-runs?per_page=50"), json!({"check_runs": checks}).to_string());
+        s.overrides.insert(format!("{base}/status?per_page=50&page=2"), json!({"statuses": []}).to_string());
+        s.overrides.insert(format!("{base}/check-runs?per_page=50&page=2"), json!({"check_runs": [{"name": "late", "status": "completed", "conclusion": "failure"}]}).to_string());
+    });
+    let ask = |page| {
+        let p = shale_source_protocol::ForgeStatusesParams { account: "gh".into(), repo: REPO.into(), sha: sha.into(), page };
+        let Fetch::Fresh { value, .. } = Github.statuses(&b.cx(), &p, None).unwrap() else { panic!("fresh") };
+        value
+    };
+    let first = ask(0);
+    assert_eq!((first.statuses.len(), first.next_page), (100, Some(2)));
+    let second = ask(2);
+    assert_eq!((second.statuses.len(), second.statuses[0].context.as_str(), second.next_page), (1, "late", None));
 }

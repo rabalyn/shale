@@ -334,10 +334,10 @@ fn ext_302_the_read_requests_round_trip_and_leave_out_the_defaults() {
     let runs_answer = ForgeRunsAnswer { runs: vec![run()], next_page: None, stale: false, fetched_at: String::new() };
     round_trip(&runs_answer);
     runs_answer.validate().unwrap();
-    let statuses = ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abc".into() };
+    let statuses = ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abc".into(), page: 0 };
     round_trip(&statuses);
     statuses.validate().unwrap();
-    let statuses_answer = ForgeStatusesAnswer { state: ForgeCiState::Failure, statuses: vec![ForgeCommitStatus { context: "ci".into(), ..ForgeCommitStatus::default() }], stale: false, fetched_at: String::new() };
+    let statuses_answer = ForgeStatusesAnswer { state: ForgeCiState::Failure, statuses: vec![ForgeCommitStatus { context: "ci".into(), ..ForgeCommitStatus::default() }], next_page: None, stale: false, fetched_at: String::new() };
     round_trip(&statuses_answer);
     statuses_answer.validate().unwrap();
     let search = ForgeSearchParams { account: "gh".into(), query: "is:open crash".into(), kind: Some(ForgeItemKind::Issue), page: 1 };
@@ -398,7 +398,7 @@ fn ext_302_a_check_refuses_bad_read_requests_and_answers_over_the_caps() {
     refused(&ForgeItemParams { account: "gh".into(), repo: "o/n".into(), kind: ForgeItemKind::Unknown, id: "1".into() }, "kind");
     refused(&ForgeCommentsParams { account: "gh".into(), repo: "o/n".into(), kind: ForgeItemKind::Pull, id: "1".into(), page: 0 }, "page");
     refused(&ForgeRunsParams { account: "gh".into(), repo: "o/n".into(), branch: Some("b\n".into()), page: 1 }, "branch");
-    refused(&ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: String::new() }, "sha");
+    refused(&ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: String::new(), page: 0 }, "sha");
     refused(&ForgeSearchParams { account: "gh".into(), query: String::new(), kind: None, page: 1 }, "query");
     refused(&ForgeSearchParams { account: "gh".into(), query: "x".into(), kind: Some(ForgeItemKind::Unknown), page: 1 }, "kind");
     let mut run_with_bad_job = run();
@@ -618,12 +618,12 @@ fn ext_321_head_sha_and_run_sha_are_checked_like_a_commit_id_and_may_be_left_out
 // spec: EXT-320
 #[test]
 fn ext_320_forge_run_params_and_answer_validate_and_round_trip() {
-    let p = ForgeRunParams { account: "gh".into(), repo: "rabalyn/shale".into(), id: "77".into() };
+    let p = ForgeRunParams { account: "gh".into(), repo: "rabalyn/shale".into(), id: "77".into(), page: 0 };
     p.validate().unwrap();
     round_trip(&p);
     refused(&ForgeRunParams { id: String::new(), ..p.clone() }, "id");
     refused(&ForgeRunParams { repo: "a b".into(), ..p.clone() }, "repo");
-    let a = ForgeRunAnswer { run: run(), stale: true, fetched_at: "2026-12-14T10:00:00Z".into() };
+    let a = ForgeRunAnswer { run: run(), stale: true, fetched_at: "2026-12-14T10:00:00Z".into(), next_page: None };
     a.validate().unwrap();
     round_trip(&a);
     let mut bad = a.clone();

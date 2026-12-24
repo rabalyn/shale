@@ -1,0 +1,7 @@
+---
+template:
+  kind: insert
+---
+$$
+\sum_{i=1}^{n} x_i {{cursor}}
+$$

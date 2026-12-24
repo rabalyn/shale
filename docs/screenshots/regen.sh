@@ -153,7 +153,9 @@ rm -rf "$fixtures"
 cp -r "$here/fixtures" "$fixtures"
 trap 'rm -rf "$tmp" "$fixtures"' EXIT
 
-while IFS=$'\001' read -r name size view steps vault env; do
+# the recipes come on descriptor 3 and the programs in the loop get an empty input: ffmpeg reads its input and would swallow the
+# recipes that follow (#1603)
+while IFS=$'\001' read -r -u 3 name size view steps vault env; do
     if [ ${#wanted[@]} -gt 0 ] && [[ ! " ${wanted[*]} " == *" $name "* ]]; then
         continue
     fi
@@ -219,7 +221,14 @@ while IFS=$'\001' read -r name size view steps vault env; do
         echo "regen: $name FAILED" >&2
         failed+=("$name")
     fi
-done < <(read_recipes)
+done 3< <(read_recipes) </dev/null
+
+# a name that was asked for and gave neither a picture nor a failure was left out
+asked=$(printf '%s\n' "${wanted[@]}" | sort -u | grep -c . || true)
+if [ "$asked" -gt $((made + ${#failed[@]})) ]; then
+    echo "regen: $asked asked for, only $((made + ${#failed[@]})) tried" >&2
+    exit 1
+fi
 
 echo "$made $kind(s) made${failed:+, failed: ${failed[*]}}"
 [ ${#failed[@]} -eq 0 ]

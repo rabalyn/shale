@@ -32,7 +32,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 
 | Keys | What it does |
 |---|---|
-| `Ctrl+Shift+N` | open the newest unread notification |
+| (no key, set one in Settings → Keybindings) | open the newest unread notification |
 | `Ctrl+Shift+X` | open the next unread one, from the newest to older ones and round again |
 | `Ctrl+Shift+R` | dismiss all: the banners go and every notification is read |
 | `Ctrl+Shift+A` | switch do not disturb on or off |
