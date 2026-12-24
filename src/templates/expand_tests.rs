@@ -95,7 +95,7 @@ fn tpl_004_the_flow_asks_the_name_of_a_new_note_first_only_when_the_template_use
     assert_eq!(flow.expand().file_name, "Standup");
     // no {{title}}: no question about the name; no prompt at all: nothing to ask
     assert!(Flow::new(template("---\ntemplate:\n  filename: \"{{date}} Log\"\n---\n{{date}}\n"), target, ctx()).done());
-    let insert = Flow::new(template("# {{title}}\n"), Target::Insert { note: PathBuf::from("n.md"), replace: 0..0 }, ctx());
+    let insert = Flow::new(template("# {{title}}\n"), Target::Insert(super::ask::InsertAt { root: PathBuf::new(), note: PathBuf::from("n.md"), replace: 0..0, seen: Default::default() }), ctx());
     assert!(insert.done(), "an inserted text takes the title of the note it goes into");
     assert_eq!(insert.expand().text, "# Plan\n");
 }

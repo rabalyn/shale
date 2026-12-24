@@ -178,7 +178,7 @@ fn frg_230_checks_are_asked_with_forge_statuses_and_come_back_as_a_state_with_a_
     source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef0".into() });
     assert_eq!(link.sent(FORGE_STATUSES), [json!({"account": "a1", "repo": "o/n", "sha": "abcdef0"})]);
     let got = polled(&mut source);
-    let [ForgeUpdate::Checks { account, repo, sha, state, checks }] = got.as_slice() else { panic!("{got:?}") };
+    let [ForgeUpdate::Checks { account, repo, sha, state, checks, .. }] = got.as_slice() else { panic!("{got:?}") };
     assert_eq!((account.as_str(), repo.as_str(), sha.as_str(), *state), ("a1", "o/n", "abcdef0", Ci::Failed));
     assert_eq!(checks.iter().map(|c| (c.name.as_str(), c.ci, c.url.as_str())).collect::<Vec<_>>(), [("lint", Ci::Failed, "https://x.test/1"), ("build", Ci::Passed, "")]);
     // a failure is a failure of these checks, in words

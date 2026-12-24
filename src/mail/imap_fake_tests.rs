@@ -60,6 +60,8 @@ pub struct FakeState {
     pub pad_message: Option<(u32, usize)>,
     /// A fetch is answered for every message of the folder, not only for the UIDs that were asked for (a server that misbehaves).
     pub answer_all_uids: bool,
+    /// A fetch of headers says nothing about these UIDs, though a search lists them.
+    pub silent_uids: Vec<u32>,
     /// Folders that answer EXAMINE with NO.
     pub refuse_examine: Vec<String>,
     /// OAuth2 sign-in: the access tokens that are good. None: the server has no OAuth2.
@@ -237,6 +239,7 @@ impl FakeServer {
             max_open_connections: 0,
             pad_message: None,
             answer_all_uids: false,
+            silent_uids: vec![],
             refuse_examine: vec![],
             valid_tokens: None,
             oauth_mechs: vec!["XOAUTH2", "OAUTHBEARER"],
@@ -646,7 +649,14 @@ fn session<S: Read + Write + ReadTimeout>(r: &mut BufReader<S>, st: &Arc<Mutex<F
                         let items = args[set.len()..].to_ascii_uppercase();
                         let since: Option<u64> = items.split("CHANGEDSINCE").nth(1).and_then(|x| x.trim().trim_end_matches(')').trim().parse().ok());
                         let max = f.msgs.iter().map(|m| m.uid).max().unwrap_or(0);
-                        let msgs: Vec<FakeMessage> = f.msgs.iter().filter(|m| g.answer_all_uids || in_set(set, m.uid, max)).filter(|m| since.map(|s| m.modseq > s).unwrap_or(true)).cloned().collect();
+                        let msgs: Vec<FakeMessage> = f
+                            .msgs
+                            .iter()
+                            .filter(|m| g.answer_all_uids || in_set(set, m.uid, max))
+                            .filter(|m| !(items.contains("HEADER") && g.silent_uids.contains(&m.uid)))
+                            .filter(|m| since.map(|s| m.modseq > s).unwrap_or(true))
+                            .cloned()
+                            .collect();
                         let ids: Vec<u32> = f.msgs.iter().map(|m| m.uid).collect();
                         drop(g);
                         if let Some(gate) = gate {

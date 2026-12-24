@@ -2,8 +2,10 @@
 //! "Insert template ▸" in the note's ⋯ menu list the templates grouped by source; this draws the
 //! list and says what was clicked. What a click does is `app/templates.rs`.
 
+use super::model::{Kind, DROP_IN_DIR};
 use super::muted;
 use super::source::{groups, Entry, List, State, VAULT_GROUP};
+use crate::i18n::tr;
 use eframe::egui::{self, Ui};
 
 /// What a click in a menu asked for.
@@ -40,8 +42,13 @@ pub fn insert(ui: &mut Ui, list: &List) -> Option<Pick> {
 /// (`dismissed` are the hints hidden on this computer, `links` the links of the add-ons that make a note of a special kind.)
 fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, (dismissed, links): (&[String], &crate::link_row::Links)) -> Option<Pick> {
     let mut picked = None;
+    // "Insert template" lists the drop-ins first; the templates of new notes are below them, in their own sub-menu (TPL-102)
+    let (drop_ins, new_notes): (Vec<&Entry>, Vec<&Entry>) = entries.iter().copied().partition(|e| !inserting || e.kinds.contains(&Kind::Insert));
+    // the drop-ins of the folder `Drop-in` are listed at once, not one sub-menu further down
+    let drop_ins: Vec<Entry> = drop_ins.into_iter().map(|e| flattened(e, inserting)).collect();
+    let drop_ins: Vec<&Entry> = drop_ins.iter().collect();
     // the vault's group, then LaTeX, then the groups of the sources (TPL-011)
-    let (vault, others): (Vec<_>, Vec<_>) = groups(entries).into_iter().partition(|(g, _)| g == VAULT_GROUP);
+    let (vault, others): (Vec<_>, Vec<_>) = groups(&drop_ins).into_iter().partition(|(g, _)| g == VAULT_GROUP);
     let mut first = true;
     for (group, in_group) in &vault {
         group_head(ui, group, &mut first);
@@ -70,6 +77,19 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, (dismisse
             }
         }
     }
+    if !new_notes.is_empty() {
+        group_head(ui, "", &mut first);
+        let sub = ui.menu_button(tr("tpl-menu-new-notes"), |ui| {
+            let mut picked = None;
+            let mut first = true;
+            for (group, in_group) in &groups(&new_notes) {
+                group_head(ui, group, &mut first);
+                picked = picked.or_else(|| level(ui, in_group, 0, inserting));
+            }
+            picked
+        });
+        picked = picked.or(sub.inner.flatten());
+    }
     if entries.is_empty() && inserting {
         ui.label(muted("No templates for inserting yet"));
     }
@@ -79,6 +99,15 @@ fn menu(ui: &mut Ui, list: &List, entries: &[&Entry], inserting: bool, (dismisse
         ui.label(muted(format!("{} template problem(s): see Settings, Templates", all.len()))).on_hover_text(all.join("\n"));
     }
     picked
+}
+
+/// `e` for the list of "Insert template": without the folder `Drop-in` that it is in.
+fn flattened(e: &Entry, inserting: bool) -> Entry {
+    let mut e = e.clone();
+    if inserting && e.folders.first().is_some_and(|f| f.eq_ignore_ascii_case(DROP_IN_DIR)) {
+        e.folders.remove(0);
+    }
+    e
 }
 
 fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {

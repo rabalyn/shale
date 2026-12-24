@@ -5,6 +5,7 @@ use super::follow::Move;
 use super::keys::{up, Keys, Press};
 use super::plan::Spot;
 use crate::dialog::Dialog;
+use crate::i18n::tr;
 use crate::link_assist::{LinkAssist, Setup};
 use crate::templates::merge::{Decision, Plan};
 use crate::templates::muted;
@@ -16,6 +17,8 @@ use std::path::PathBuf;
 pub struct Menu {
     pub keys: Keys,
     pub prefix: String,
+    /// why the drop-ins cannot be used now (TPL-103): they are greyed
+    pub blocked: Option<String>,
 }
 
 /// What the menu did in a frame.
@@ -29,12 +32,14 @@ pub enum MenuStep {
 }
 
 impl Menu {
-    pub fn new(keys: Keys) -> Menu {
-        Menu { keys, prefix: String::new() }
+    pub fn new(keys: Keys, blocked: Option<String>) -> Menu {
+        Menu { keys, prefix: String::new(), blocked }
     }
 
     fn press(&mut self, c: char) -> Option<MenuStep> {
         match self.keys.press(&self.prefix, c) {
+            // a greyed drop-in does nothing
+            Press::Pick(_) if self.blocked.is_some() && self.keys.item(&format!("{}{c}", self.prefix)).is_some_and(|i| i.drop_in) => None,
             Press::Pick(id) => Some(MenuStep::Pick(id)),
             Press::Enter(prefix) => {
                 self.prefix = prefix;
@@ -61,16 +66,29 @@ impl Menu {
         let mut clicked = None;
         let title = if self.prefix.is_empty() { "Capture".to_string() } else { format!("Capture: {} ({})", self.keys.group_name(&self.prefix), self.prefix) };
         let resp = Dialog::new("capture-menu", title).width(340.0).show(ctx, |ui| {
-            for row in self.keys.rows(&self.prefix) {
-                let text = format!("{}   {}{}", row.key, row.label, if row.group { " ▸" } else { "" });
-                if ui.button(text).clicked() {
-                    clicked = Some(row.key);
+            let (drop_ins, captures): (Vec<_>, Vec<_>) = self.keys.rows(&self.prefix).into_iter().partition(|r| r.drop_in);
+            for (title, rows, greyed) in [(tr("tpl-capture-drop-ins"), drop_ins, self.blocked.as_deref()), (tr("tpl-capture-captures"), captures, None)] {
+                if rows.is_empty() {
+                    continue;
+                }
+                ui.label(muted(title).small());
+                if let Some(why) = greyed {
+                    ui.label(muted(why).small());
+                }
+                for row in rows {
+                    let text = format!("{}   {}{}", row.key, row.label, if row.group { " ▸" } else { "" });
+                    // a level can be opened and looked at; a template of it cannot be picked
+                    if ui.add_enabled(greyed.is_none() || row.group, egui::Button::new(text)).clicked() {
+                        clicked = Some(row.key);
+                    }
                 }
             }
             if !self.keys.problems.is_empty() {
-                let all: Vec<String> = self.keys.problems.iter().map(|(id, why)| format!("{id}: {why}")).collect();
                 ui.separator();
-                ui.label(muted(format!("{} template key problem(s)", all.len()))).on_hover_text(all.join("\n"));
+                ui.label(muted(format!("{} template key problem(s)", self.keys.problems.len())));
+                for (id, why) in &self.keys.problems {
+                    ui.label(muted(format!("{id}: {why}")).small());
+                }
             }
             theme::hint(ui, "Press the key. Esc: back.");
         });

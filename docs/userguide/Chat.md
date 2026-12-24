@@ -468,7 +468,8 @@ already written stay. Nothing is written before the consent.
   (`type:chat-archive room:Development`, `in:Development`, or `room-id:"…"` for exactly one room; see [[Search syntax]]).
   **Search this room's history** in the **⋯** menu of a room (**Ctrl+F** while a room is shown) looks through
   the messages this window has loaded **and** through the notes saved from this room, newest first
-  (nothing is indexed on disk). A click on a loaded message opens the room scrolled to it and marks it for a
+  (nothing is indexed on disk). The first 60 hits are listed; scroll to the end of the list, or click
+  the line there, for the next 60, up to every hit. A click on a loaded message opens the room scrolled to it and marks it for a
   moment (a message further back is loaded first, a few pages at most, else Shale says it is not loaded; a
   reply in a thread opens the thread); a click on a message of a note opens the note on that message.
   The search of everything (Ctrl+Shift+F, Space f g) lists the loaded messages too, as the source **Chat**

@@ -985,6 +985,51 @@ fn chat_435_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_
     assert!(h.rect_starting("note-hit:").is_none());
 }
 
+// spec: CHAT-582, EXT-464
+#[test]
+fn chat_582_the_search_of_a_room_reaches_every_hit_sixty_at_a_time() {
+    use super::archive::search::{NoteHit, LIMIT};
+    let mut h = H::demo("chat-search-pages", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    let chat = h.chat.clone().unwrap();
+    let total = 2 * LIMIT + 10;
+    h.st.archive.note_hits = (0..total)
+        .map(|i| NoteHit {
+            path: std::path::PathBuf::from("Chat").join("Dev.md"),
+            line: i,
+            anchor: format!("m-{i:016x}"),
+            stamp: format!("2001-01-01 {:02}:{:02}", 23 - i / 60, 59 - i % 60),
+            sec: 0,
+            sender: "Carla Ruiz".into(),
+            snippet: format!("zebrafish {i}"),
+        })
+        .collect();
+    (h.st.archive.search_open, h.st.archive.search) = (true, "zebrafish".into());
+    h.st.archive.note_query = Some((chat.clone(), "zebrafish".into()));
+    let shown = |h: &H| h.st.rects.iter().filter(|r| r.0.starts_with("note-hit:")).map(|r| r.0.clone()).collect::<Vec<_>>();
+    h.settle("the first page", |h| h.rect("search-more").is_some());
+    let first = shown(&h);
+    assert_eq!(first.len(), LIMIT);
+    assert!(h.has_part(&format!("{total} found")), "{:?}", h.text);
+    // the wheel over the hits, down to their end, brings the pages that are left
+    for _ in 0..200 {
+        let at = h.rect_starting("note-hit:").map(|_| h.rect("search-box").unwrap().center() + Vec2::new(0.0, 90.0)).unwrap();
+        h.frame(vec![Event::PointerMoved(at), wheel(-40.0)]);
+        if shown(&h).len() == total {
+            break;
+        }
+    }
+    h.frame(vec![]);
+    let all = shown(&h);
+    assert_eq!(all.len(), total);
+    assert_eq!(all[..LIMIT], first[..], "the rows shown stay");
+    // another text starts at the first page again
+    h.st.archive.search = "zebra".into();
+    h.st.archive.note_query = Some((chat.clone(), "zebra".into()));
+    h.frame(vec![]);
+    assert_eq!(shown(&h).len(), LIMIT);
+}
+
 // spec: CHAT-400, CHAT-414
 #[test]
 fn chat_400_the_consent_prompt_asks_for_the_sentence_and_allow_waits_until_it_is_typed() {

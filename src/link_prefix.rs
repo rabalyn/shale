@@ -32,7 +32,7 @@ const MAX_LABEL: usize = 200;
 /// The place of the small picture before the words of a row, in points.
 const ROW_PICTURE: egui::Vec2 = egui::vec2(40.0, 30.0);
 /// The width of a list that scrolls, in points.
-const LONG_WIDTH: f32 = 420.0;
+pub(crate) const LONG_WIDTH: f32 = 420.0;
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -650,13 +650,7 @@ impl Open {
 
     /// The line about what there is after the rows; the ones that can be asked for are a button. Whether it was used.
     fn draw_rest(&self, ui: &mut Ui) -> bool {
-        let Some(line) = self.rest.line() else { return false };
-        let words = RichText::new(line).small().color(theme::palette().muted);
-        if !self.rest.can_ask() {
-            ui.label(words);
-            return false;
-        }
-        let asked = ui.add(egui::Button::new(words).frame(false)).clicked();
+        let asked = self.rest.show(ui);
         if asked {
             self.more();
         }
