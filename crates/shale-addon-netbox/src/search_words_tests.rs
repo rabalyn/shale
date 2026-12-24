@@ -273,22 +273,53 @@ fn nbx_018_a_page_may_be_empty_and_still_go_on_without_asking_a_second_round() {
     assert_eq!(net.urls().len(), 4, "two look-ups and two streams, once");
 }
 
-// spec: NBX-018
+// spec: NBX-017, NBX-018
 #[test]
-fn nbx_018_a_look_up_that_fails_on_a_later_page_lets_no_more_streams_begin_than_the_cursor_holds() {
+fn nbx_017_look_ups_that_fail_on_a_later_page_lose_no_hit_and_the_pages_end() {
     let net = three_sites();
-    let account = account(URL, all_types());
-    let mut cursor = String::new();
-    for turn in 0..40 {
-        *net.lookup_fault.lock().unwrap() = (turn % 2 == 1).then_some(Fault::Status(503));
-        // (a large limit, so that every stream asked begins)
-        let answer = super::super::run(&net, &account, THREE, 10_000, Some(&cursor)).unwrap();
-        match answer.next {
-            Some(next) => cursor = next,
-            None => break,
-        }
-        assert!(Cursor::read(&cursor, 3, 3).unwrap().offsets.len() <= MAX_REQUESTS, "page {turn}");
+    let chosen = all_types();
+    let first = page(&net, &chosen, THREE, "");
+    let mut listed: BTreeSet<String> = first.hits.iter().map(|h| h.url.clone()).collect();
+    let mut next = first.next;
+    *net.lookup_fault.lock().unwrap() = Some(("", Fault::Status(503)));
+    let before = net.urls().len();
+    for _ in 0..2000 {
+        let Some(cursor) = next else { break };
+        let answer = page(&net, &chosen, THREE, &cursor);
+        listed.extend(answer.hits.iter().map(|h| h.url.clone()));
+        next = answer.next;
     }
+    assert_eq!(next, None, "the pages never end");
+    assert_eq!(listed.len(), 30 * KINDS.len());
+    assert!(asked_since(&net, before).iter().all(|u| !u.contains("&site_id=")));
+}
+
+// spec: NBX-017
+#[test]
+fn nbx_017_a_search_inside_sites_ends_when_any_look_up_it_needs_fails() {
+    let net = three_sites();
+    *net.lookup_fault.lock().unwrap() = Some(("bravo", Fault::Status(503)));
+    page(&net, &all_types(), THREE, "");
+    // (`alpha` and `charlie` need the sites of `bravo`; `bravo` itself needs only theirs)
+    let inside: Vec<String> = asked_since(&net, 0).into_iter().filter(|u| u.contains("&site_id=")).collect();
+    assert_eq!(inside.len(), 7, "{inside:?}");
+    assert!(inside.iter().all(|u| u.contains("?q=bravo&")), "{inside:?}");
+}
+
+// spec: NBX-017
+#[test]
+fn nbx_017_netbox_itself_has_to_find_a_word_and_a_word_not_asked_is_only_looked_for_on_the_card() {
+    let mut net = FakeNetbox::new(URL);
+    site(&mut net, 1, "A1");
+    let device = json!({"id": 1, "name": "node", "role": {"name": "Switch"}, "site": {"id": 1, "name": "A1"}});
+    net.put("dcim/devices", device);
+    let chosen = only(&["dcim/devices"]);
+    // `q` searches neither the role nor the site
+    assert!(page(&net, &chosen, "switch A1", "").hits.is_empty());
+    assert_eq!(page(&net, &chosen, "node switch A1", "").hits.len(), 1);
+    // a fourth word is not asked, so a comment that holds it is not seen
+    net.put("dcim/devices", json!({"id": 2, "name": "alpha bravo charlie", "comments": "delta"}));
+    assert!(page(&net, &chosen, "alpha bravo charlie delta", "").hits.is_empty());
 }
 
 // spec: NBX-018
@@ -351,7 +382,7 @@ fn nbx_017_a_look_up_that_fails_gives_no_site_search_and_no_error() {
     for fault in [Fault::Status(403), Fault::Status(500), Fault::Body("<html>"), Fault::Body("{\"results\": [{\"id\": -1, \"name\": \"A1\"}, {\"name\": \"A1\"}, {\"id\": 5, \"name\": \"other\"}, 3, null]}")] {
         let mut net = many_rooms();
         room(&mut net, 1000, "224 A1", (1, "A1"));
-        *net.lookup_fault.lock().unwrap() = Some(fault);
+        *net.lookup_fault.lock().unwrap() = Some(("", fault));
         let answer = page(&net, &only(&["dcim/locations"]), "A1 224", "");
         assert!(net.urls().iter().all(|u| !u.contains("site_id=")), "{:?}", net.urls());
         assert!(answer.hits.iter().any(|h| h.url.ends_with("/dcim/locations/1000/")));

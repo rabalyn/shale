@@ -71,8 +71,8 @@ pub struct FakeNetbox {
     objects: HashMap<String, Vec<Value>>,
     /// By the path below `/api/`, for example `dcim/devices/`.
     pub faults: HashMap<&'static str, Fault>,
-    /// For the look-up of sites alone (`dcim/sites/…&fields=id,name`, NBX-017).
-    pub lookup_fault: Mutex<Option<Fault>>,
+    /// For the look-up of sites alone (`dcim/sites/…&fields=id,name`, NBX-017): of this word, or of every word when it is empty.
+    pub lookup_fault: Mutex<Option<(&'static str, Fault)>>,
     /// Takes `site_id` like a filter it does not know: every site.
     pub ignores_site_id: bool,
     pub log: Mutex<Vec<HttpRequest>>,
@@ -231,7 +231,8 @@ impl Net for FakeNetbox {
         if self.bad_token {
             return Ok(answer(403, br#"{"detail":"Invalid v2 token"}"#));
         }
-        let of_lookup = lookup.then(|| self.lookup_fault.lock().unwrap().clone()).flatten();
+        let fails = |word: &str| lookup && (word.is_empty() || query.starts_with(&format!("q={word}&")));
+        let of_lookup = self.lookup_fault.lock().unwrap().clone().filter(|(word, _)| fails(word)).map(|(_, fault)| fault);
         Ok(match of_lookup.as_ref().or_else(|| self.faults.get(tail)) {
             Some(Fault::Status(status)) => answer(*status, br#"{"detail":"no"}"#),
             Some(Fault::Body(body)) => answer(200, body.as_bytes()),

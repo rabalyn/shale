@@ -195,32 +195,22 @@ impl Asked<'_> {
         all
     }
 
-    /// The streams of this page: the first of the open ones that can be asked, as many as the limit leaves. A stream inside a
-    /// site that no site is known for is finished; while a look-up failed, a later page keeps it.
+    /// The streams of this page: the first of the open ones, as many as the limit leaves. A stream inside a site is finished when
+    /// a look-up that it needs failed, or when no site is known for it: it is only a shortcut, the stream by name of its word and
+    /// type reaches every one of its rows.
     ///
-    /// The streams that have begun stand first in line, and no more than [`MAX_REQUESTS`] ever begin (the cursor's offsets): a
-    /// stream that waited for a look-up must not push them out and begin in their place.
-    fn chosen(&self, cursor: &mut Cursor, sites: &Sites, first: bool, looked: usize) -> Vec<Stream> {
-        let mut askable = Vec::new();
+    /// Streams only ever close and the look-ups of a page are never more than of the page before, so a stream that was asked is
+    /// asked again until it is finished: no more than [`MAX_REQUESTS`] have begun.
+    fn chosen(&self, cursor: &mut Cursor, sites: &Sites, looked: usize) -> Vec<Stream> {
+        let mut todo = Vec::new();
         for stream in cursor.streams().collect::<Vec<_>>() {
-            if stream.in_site() {
-                let failed = sites.iter().enumerate().any(|(i, ids)| i != stream.word() && ids.is_none());
-                if failed && !first {
-                    continue;
-                }
-                if self.inside(stream, sites).is_empty() {
-                    cursor.close(stream);
-                    continue;
-                }
+            let failed = || sites.iter().enumerate().any(|(i, ids)| i != stream.word() && ids.is_none());
+            if stream.in_site() && (failed() || self.inside(stream, sites).is_empty()) {
+                cursor.close(stream);
+            } else if todo.len() < MAX_REQUESTS - looked {
+                todo.push(stream);
             }
-            askable.push(stream);
         }
-        let (mut todo, new): (Vec<Stream>, Vec<Stream>) = askable.into_iter().partition(|s| cursor.offset(*s) > 0);
-        let room = MAX_REQUESTS - looked;
-        todo.truncate(room);
-        let beginning = (room - todo.len()).min(MAX_REQUESTS.saturating_sub(cursor.offsets.len()));
-        todo.extend(new.into_iter().take(beginning));
-        todo.sort_by_key(|s| s.number);
         todo
     }
 
@@ -329,14 +319,13 @@ fn close_forbidden(cursor: &mut Cursor, failed: &[(Stream, Failure)]) {
 /// One page for `words` (two or more): see [`super::run`].
 pub(super) fn run(net: &dyn Net, account: &AccountConfig, words: &[String], limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
     let search = Asked { net, account, words, at: asked_words(words) };
-    let first = paged.unwrap_or_default().is_empty();
     let mut cursor = match paged.filter(|c| !c.is_empty()) {
         Some(text) => Cursor::read(text, words.len(), search.at.len())?,
         None => all_streams(account, search.at.len()),
     };
     keep_chosen(&mut cursor, account);
     let (sites, looked) = search.look_up(&cursor);
-    let todo = search.chosen(&mut cursor, &sites, first, looked);
+    let todo = search.chosen(&mut cursor, &sites, looked);
     let (answers, failed) = asked(&search, &todo, &cursor, &sites)?;
     let mut lists = search.rows(&answers, &sites);
     let lengths: Vec<usize> = lists.iter().map(Vec::len).collect();
