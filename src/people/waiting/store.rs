@@ -368,24 +368,29 @@ pub fn book_of_file(file: &Path) -> Option<&Path> {
 
 /// The `identities` ids in the waiting file `file`; none when it is not there or cannot be read.
 pub fn identities_in(root: &Path, file: &Path) -> Vec<String> {
-    read_stored(root, file).map_or_else(Vec::new, |s| s.record.identities)
+    read_stored(root, file).ok().flatten().map_or_else(Vec::new, |s| s.record.identities)
 }
 
-/// The waiting file `file`, read through no link; `None` when it is not there or is no waiting file.
-fn read_stored(root: &Path, file: &Path) -> Option<Stored> {
-    let book = book_of_file(file)?.to_path_buf();
+/// The waiting file `file`, read through no link; `None` only when nothing is there. One that is there and cannot be read is an error.
+fn read_stored(root: &Path, file: &Path) -> io::Result<Option<Stored>> {
+    let book = book_of_file(file).ok_or_else(|| io::Error::other("not a waiting file"))?.to_path_buf();
     let abs = root.join(file);
-    fsutil::ensure_no_links(root, &abs).ok()?;
-    let bytes = read_bytes(&abs).ok()?;
-    let record = parse(&bytes, &book).ok()?;
-    Some(Stored { file: file.to_path_buf(), book, record, bytes })
+    fsutil::ensure_no_links(root, &abs)?;
+    match std::fs::symlink_metadata(&abs) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found?,
+    };
+    let why = |p: Problem| io::Error::other(p.words());
+    let bytes = read_bytes(&abs).map_err(why)?;
+    let record = parse(&bytes, &book).map_err(why)?;
+    Ok(Some(Stored { file: file.to_path_buf(), book, record, bytes }))
 }
 
 /// Make one waiting file follow its note. A file that is gone, or does not name `was` any more, is left alone, so this can be done again
 /// after a stop at any point. The new file is written before the old one is removed.
 pub fn follow(tree: &TreeGuard, root: &Path, f: &Follow) -> io::Result<()> {
     tree.covers(root)?;
-    let Some(stored) = read_stored(root, &f.file) else { return Ok(()) };
+    let Some(stored) = read_stored(root, &f.file)? else { return Ok(()) };
     if stored.record.note != f.was {
         return Ok(());
     }

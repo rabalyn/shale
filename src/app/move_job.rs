@@ -401,7 +401,6 @@ impl ShaleApp {
         }
     }
 
-    /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
     /// PPL-067: what an interrupted move left of the waiting values is done now; without the lock, as soon as it is free.
     pub(super) fn settle_waiting(&mut self, tree: Option<&TreeGuard>) {
         self.move_job.unsettled = tree.is_none();
@@ -410,6 +409,7 @@ impl ShaleApp {
         self.waiting_changed();
     }
 
+    /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
     pub(super) fn follow_move(&mut self, tree: Option<&TreeGuard>, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf], failed: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
         // (the waiting values first, as they name the note: PPL-067)
         if let Some(tree) = tree {

@@ -143,6 +143,31 @@ fn ppl_067_a_waiting_file_that_cannot_be_written_keeps_the_journal() {
     assert_eq!((s.waiting(), s.journals().len()), (vec![PathBuf::from(NEW)], 0));
 }
 
+// spec: PPL-067, VAULT-075
+#[test]
+fn ppl_067_a_waiting_file_that_cannot_be_read_keeps_the_journal() {
+    let s = Setup::new("unreadable");
+    s.planned(ANNA, NEW);
+    s.moved(ANNA, NEW);
+    let file = s.vault.join(store::read_all(&s.vault, &books()).stored[0].file.clone());
+    let bytes = fs::read(&file).unwrap();
+    let kept = |done: Recovery| assert!(done.notices.iter().any(|n| matches!(n, Notice::Waiting(note, _) if note == Path::new(NEW))), "{:?}", done.notices);
+    fs::write(&file, b"{").unwrap();
+    kept(s.recover());
+    assert_eq!(s.journals().len(), 1);
+    #[cfg(unix)]
+    {
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(s.vault.join("nothing"), &file).unwrap();
+        kept(s.recover());
+        assert_eq!(s.journals().len(), 1);
+        fs::remove_file(&file).unwrap();
+    }
+    fs::write(&file, &bytes).unwrap();
+    s.recover();
+    assert_eq!((s.waiting(), s.journals().len()), (vec![PathBuf::from(NEW)], 0));
+}
+
 // spec: VAULT-075
 #[test]
 fn vault_075_a_journal_written_without_waiting_files_is_still_read() {
