@@ -48,7 +48,7 @@ struct Plan {
 }
 
 /// The links of the open notes, by the path each note has after the move.
-type OpenLinks = Vec<(PathBuf, Wanted)>;
+type OpenLinks = Vec<(PathBuf, Option<Wanted>)>;
 
 /// Where the file of an open buffer is after a move that failed.
 enum Place {
@@ -438,29 +438,74 @@ impl ShaleApp {
         }
     }
 
-    /// Where the links of each open note that is left to the window have to point, asked before the window's index changes.
+    /// Where the links of each open note that is left to the window have to point, asked before the window's index changes. Every one of
+    /// them is listed: one whose buffer is gone is read from the disk, and one whose text cannot be had has `None`.
     fn open_note_links(&self, plan: &Plan) -> OpenLinks {
         let (Some(claims), Some(v)) = (&plan.claims, self.vault.as_ref()) else { return Vec::new() };
-        claims.window_notes().iter().filter_map(|before| Some((claims.after(before), v.links_of_open_note(claims, before, &self.notes.get(before)?.text)))).collect()
+        let links = |before: &PathBuf| {
+            let now = claims.after(before);
+            let text = match self.notes.get(before) {
+                Some(doc) => doc.unreadable.is_none().then(|| doc.text.to_string()),
+                None => crate::fsutil::read_to_string(v.abs(&now)).ok(),
+            };
+            let wanted = text.map(|t| v.links_of_open_note(claims, before, &t));
+            (now, wanted)
+        };
+        claims.window_notes().iter().map(links).collect()
     }
 
-    /// Change the links of the open notes in their buffers, one undo step each, and save them under the hold of the move. The journal that was
-    /// kept for them goes once every one is saved. A note that could not be saved is added to `failed`.
+    /// Change the links of the notes that were left to the window, under the hold of the move: in the buffer where there is one, else in the
+    /// file. The journal that was kept for them goes once every one is done; a note that could not be is added to `failed` and keeps it.
     fn rewrite_open_notes(&mut self, tree: &TreeGuard, claims: Option<&Claims>, open: OpenLinks, changed: &mut Vec<PathBuf>, failed: &mut Vec<(PathBuf, String)>) {
         let failures = failed.len();
         for (rel, wanted) in open {
-            let Some(text) = self.notes.get(&rel).map(|d| d.text.to_string()) else { continue };
-            let Some(new) = self.vault.as_ref().and_then(|v| v.rewritten_links(&rel, &text, &wanted)) else { continue };
-            let done = if self.rewrite_saved_note(tree, &rel, &text, &new) { Ok(()) } else { self.edit_note_text_held(tree, &rel, &text, |_| Some(new.clone())) };
-            let linked = self.notes.get(&rel).is_some_and(|d| !d.dirty && self.vault.as_ref().is_some_and(|v| v.rewritten_links(&rel, &d.text, &wanted).is_none()));
+            let done = match wanted {
+                None => Err(tr("move-job-note-unread")),
+                Some(wanted) if self.notes.contains_key(&rel) => self.relink_buffer(tree, &rel, &wanted),
+                Some(wanted) => self.relink_file(tree, &rel, &wanted),
+            };
             match done {
-                Ok(()) if linked => changed.push(rel),
-                Ok(()) => failed.push((rel, tr("move-job-note-unsaved"))),
+                Ok(true) => changed.push(rel),
+                Ok(false) => {}
                 Err(why) => failed.push((rel, why)),
             }
         }
         if let Some(journal) = claims.and_then(Claims::journal).filter(|_| failed.len() == failures) {
             let _ = std::fs::remove_file(journal);
+        }
+    }
+
+    /// The links of an open note, as one undo step, saved. False: it has the right links already.
+    fn relink_buffer(&mut self, tree: &TreeGuard, rel: &Path, wanted: &Wanted) -> Result<bool, String> {
+        let Some(doc) = self.notes.get(rel) else { return Err(tr("move-job-note-unread")) };
+        if doc.unreadable.is_some() {
+            return Err(tr("move-job-note-unread"));
+        }
+        let text = doc.text.to_string();
+        let Some(new) = self.vault.as_ref().and_then(|v| v.rewritten_links(rel, &text, wanted)) else { return Ok(false) };
+        if !self.rewrite_saved_note(tree, rel, &text, &new) {
+            self.edit_note_text_held(tree, rel, &text, |_| Some(new.clone()))?;
+        }
+        let linked = self.notes.get(rel).is_some_and(|d| !d.dirty && self.vault.as_ref().is_some_and(|v| v.rewritten_links(rel, &d.text, wanted).is_none()));
+        if linked {
+            Ok(true)
+        } else {
+            Err(tr("move-job-note-unsaved"))
+        }
+    }
+
+    /// The links of a note that was left to the window and has no buffer any more: in the file, as it is now. False: it has the right links.
+    fn relink_file(&mut self, tree: &TreeGuard, rel: &Path, wanted: &Wanted) -> Result<bool, String> {
+        let Some(v) = self.vault.as_mut() else { return Err(tr("move-job-note-unread")) };
+        let text = crate::fsutil::read_to_string(v.abs(rel)).map_err(|e| e.to_string())?;
+        let Some(new) = v.rewritten_links(rel, &text, wanted) else { return Ok(false) };
+        match v.edit_note(tree, rel, |disk| (disk == text).then(|| new.clone())) {
+            Ok(true) => {
+                self.history.note_saved(rel);
+                Ok(true)
+            }
+            Ok(false) => Err(tr("move-job-note-unsaved")),
+            Err(e) => Err(e.to_string()),
         }
     }
 

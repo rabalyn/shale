@@ -855,3 +855,59 @@ fn vault_072_a_paperless_upload_that_waits_follows_the_moved_file_and_note() {
     assert_eq!(request.abs, root.join("Second.md"));
     assert_eq!(request.local.as_ref().unwrap().0, PathBuf::from("Other.md"));
 }
+
+fn left(w: &W) -> usize {
+    journals(&default_base(), &w.app.vault.as_ref().unwrap().root).len()
+}
+
+/// The rename of [`TARGET`] with the linking note left to the window, and `between` done while the job is stopped.
+fn rename_without_the_buffer(tag: &str, between: impl FnOnce(&mut W)) -> W {
+    let mut w = with_open_linker(tag);
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    between(&mut w);
+    finish(&mut w, open);
+    w
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_that_has_no_buffer_any_more_is_rewritten_on_disk() {
+    let w = rename_without_the_buffer("no-buffer", |w| {
+        w.app.notes.remove(Path::new(LINKER));
+    });
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(left(&w), 0);
+    index_is_the_disk(&w);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_without_a_buffer_that_cannot_be_written_keeps_the_journal() {
+    let mut w = with_open_linker("no-buffer-fail");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.notes.remove(Path::new(LINKER));
+    open.send(()).unwrap();
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    w.app.finish_move_job();
+    drop(armed);
+    assert_eq!(read(&w, LINKER), "see [[Target]] here\n");
+    assert_eq!(left(&w), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_whose_buffer_could_not_be_read_keeps_the_journal() {
+    let w = rename_without_the_buffer("unreadable-buffer", |w| {
+        let doc = w.app.notes.get_mut(Path::new(LINKER)).unwrap();
+        doc.text = String::new().into();
+        doc.unreadable = Some("no".into());
+    });
+    assert_eq!(left(&w), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
+}
