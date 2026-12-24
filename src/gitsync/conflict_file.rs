@@ -47,19 +47,21 @@ pub(super) struct Recheck {
     safe: BTreeMap<PathBuf, Vec<u64>>,
     seen: BTreeMap<PathBuf, Option<u64>>,
     unmerged: Vec<PathBuf>,
+    /// the waiting files written in this run, which a successful undo removes (PPL-062)
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Failed {
     /// A failure with no conflict behind it (a clean merge whose check or commit failed, #1465): no copy was made and no file holds a text of ours that the undo could replace.
     pub(super) fn plain(vault: &Path, message: String) -> Failed {
-        let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![] };
+        let recheck = Recheck { vault: vault.to_path_buf(), safe: BTreeMap::new(), seen: BTreeMap::new(), unmerged: vec![], waiting: vec![] };
         Failed { message, unkept: None, copies: vec![], reused: vec![], recheck: Box::new(recheck) }
     }
 }
 
 impl Recheck {
     pub(super) fn of(made: &Made, seen: &BTreeMap<PathBuf, Option<u64>>, unmerged: &[PathBuf]) -> Recheck {
-        Recheck { vault: made.vault.to_path_buf(), safe: made.safe.clone(), seen: seen.clone(), unmerged: unmerged.to_vec() }
+        Recheck { vault: made.vault.to_path_buf(), safe: made.safe.clone(), seen: seen.clone(), unmerged: unmerged.to_vec(), waiting: made.waiting.clone() }
     }
 
     /// [`first_unkept`], by looking at the files now.
@@ -87,6 +89,8 @@ pub(super) struct Made<'a> {
     /// text this run wrote at the path (what git left, `seen`, is added by [`first_unkept`])
     pub safe: BTreeMap<PathBuf, Vec<u64>>,
     pub report: &'a mut Report,
+    /// the waiting files written in this run (PPL-062)
+    pub waiting: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Made<'_> {
@@ -236,7 +240,7 @@ fn create_again(abs: &Path, want: &[u8]) -> Result<bool, String> {
 }
 
 /// The bytes of the file at `abs`, None when it is not there. Anything but a plain file is an error (a link is never read through).
-fn read_current(abs: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read_current(abs: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::symlink_metadata(abs) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("could not look at “{}”: {e}", abs.display())),

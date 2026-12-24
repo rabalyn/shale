@@ -736,7 +736,7 @@ modifier keys of the drawing, or hold them: holding Ctrl, Alt, Shift or Cmd show
 or an ISO keyboard can be chosen. Each key shows up to two chips coloured by the kind of action (moving around, notes
 and app, formatting and folding, ribbon and sidebars, mail, text editing, vim, drawing; the legend switches a kind
 off and shows how many actions of it are on this layer), `+n` for more, `»` for the first key of a sequence such as
-`Space f f`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
+`Space f f`; a key with one action gives its name two lines, a name that does not fit ends in `…`; a key you changed has an outline, a fixed key of the program (text editing, vim normal mode, the drawing
 tools, the zoom) a paler chip, and a key the system keeps for itself (Cmd+H on a Mac, Alt+Tab, the Super key) is hatched in
 red and says what takes it. The keys are the live ones: a change you make in Settings is on the keyboard at once.
 A click on a key lists everything on it, on this layer and on every other, with scope and binding, and **Change** goes
@@ -1115,8 +1115,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 ![Unlinked notes](userguide/z_media/screenshots/unlinked.webp)
 
 - The **Unlinked notes** tab (the ribbon icon of two circles with a broken line, after Keymap) lists the notes and drawings that no link connects (NAV-072, #725). A switch shows one group at a time: **Orphans** (no link in or out) and **No backlinks** (nothing links to the file; it may link out). It uses the rule of the search words `orphan` and `no-backlinks` (QUERY-031): a link to itself, a red link and a link to an image, a PDF or another file do not count, a link from a drawing does. Notes and drawings below the vault's **source folders** (the folders that outside sources fill: saved chats, Zammad tickets and contacts, the web clipper's folder and the saved posts; the person's own address book and the Import dialog's folder are not) and the notes imported from a mail or an event (the property `imported`, IMP-076; older notes without it stay) are left out of both groups and of the search words, as are the notes and drawings below the vault's template folders (`templates/notes`, `templates/tex`; #1357; without a count), and a line says how many files the list leaves out (NAV-076, #891).
+- A third entry, **To approve**, lists the values that wait for your answer (a property two computers set differently, new data of a source, marked group lines), with answers one by one or several at once and undo (NAV-083 to NAV-085, PPL-060 to PPL-069, #1499).
 - The sort button orders by **date changed** (the default, newest first, or oldest first) or by **name** (NAV-073). *Date changed* is the `modified:` property of the note (the day its body was last changed, VAULT-046), else the file's time; a drawing uses the file's time.
 - A click on a name opens the note or the drawing; with none, the view says so. The list is made once per state of the vault and only the rows in view are drawn. The tab comes back after a restart with its switch and sort (NAV-074).
+
+![The To approve list](userguide/z_media/screenshots/to-approve.webp)
 
 ## Linked notes and the graph
 

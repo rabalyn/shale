@@ -18,10 +18,19 @@ const LISTS: [&str; 5] = ["emails", "phones", "members", "links", IDENTITIES];
 pub(super) enum Outcome {
     /// No person or group note with properties in all three versions: not this merge's business, the sync does what it did before.
     Other,
-    /// The merged note. `differ` names the keys that both devices set to different single values: the note has the server's, and the caller keeps ours as a copy.
-    Merged { bytes: Vec<u8>, differ: Vec<String> },
+    /// The merged note. `differ` names the keys that both devices set to different single values: the note has the server's, and the caller keeps ours as waiting
+    /// values (PPL-062) when `values` holds them all, else as a copy.
+    Merged { bytes: Vec<u8>, differ: Vec<String>, values: Option<Vec<Differ>> },
     /// Not settled: the sync makes today's copy. `differ` names the keys the person should look at (empty: the note was not clear enough to read).
     Refused { differ: Vec<String> },
+}
+
+/// A key both devices set to different single values, as YAML text: all of ours that the merged note does not hold.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Differ {
+    pub key: String,
+    pub ours: String,
+    pub theirs: String,
 }
 
 /// A value as two versions compare it: the spelling (quotes, spaces, order of a list) is no change.
@@ -368,6 +377,16 @@ fn union<'a>(t: &Three<'a>, key: &str, whole: bool) -> Option<Vec<Item<'a>>> {
 struct Plan<'a> {
     picks: BTreeMap<String, (Pick<'a>, Option<Sem>)>,
     differ: Vec<String>,
+    /// the keys of `differ` whose value of ours is one scalar on its line
+    values: Vec<Differ>,
+}
+
+/// The value of `e` as YAML text, when it is one scalar on the key's line, so that a waiting file holds all of it.
+fn one_line(e: Option<&Entry>) -> Option<String> {
+    let e = e.filter(|e| e.rest.iter().all(|l| bare(l).trim().is_empty()))?;
+    let Value::One(v) = &e.value else { return None };
+    let raw = front::inline(e.head);
+    (crate::markdown::yaml_scalar(raw) == *v).then(|| raw.to_string())
 }
 
 /// The plan of the merge; `Err`: not settled, with the keys to look at.
@@ -403,7 +422,7 @@ fn plan<'a>(t: &Three<'a>) -> Result<Plan<'a>, Vec<String>> {
         }
     }
 
-    let mut out = Plan { picks: BTreeMap::new(), differ: vec![] };
+    let mut out = Plan { picks: BTreeMap::new(), differ: vec![], values: vec![] };
     for k in &keys {
         let (list, whole) = (t.is_list(k), whole_paths(t, k));
         let at = |s: Side| sem(k, list, whole, t.entry(s, k)).ok_or_else(unclear);
@@ -452,6 +471,9 @@ fn plan<'a>(t: &Three<'a>) -> Result<Plan<'a>, Vec<String>> {
         } else if matches!(ours, Some(Sem::Nested(_))) || matches!(theirs, Some(Sem::Nested(_))) {
             return Err(unclear());
         } else {
+            if let (Some(ours), Some(theirs)) = (one_line(t.entry(Side::Ours, k)), one_line(t.entry(Side::Theirs, k))) {
+                out.values.push(Differ { key: name(k), ours, theirs });
+            }
             out.differ.push(name(k));
             of(Side::Theirs)
         };
@@ -667,9 +689,11 @@ pub(super) fn merge(base: &[u8], ours: &[u8], theirs: &[u8]) -> Outcome {
     if comment_lost(&base_head, &our_head, &new_head) {
         differ.push("comments".to_string());
     }
+    // only when every difference is a value that a waiting file can hold is there nothing else to keep
+    let values = (plan.values.len() == differ.len()).then_some(plan.values);
     let Some(below) = body(three.base.body, three.ours.body, three.theirs.body) else { return refused(vec![]) };
     match crate::vault::encode_note(&(text + below.as_str()), ft) {
-        Ok(bytes) => Outcome::Merged { bytes: bytes.into_owned(), differ },
+        Ok(bytes) => Outcome::Merged { bytes: bytes.into_owned(), differ, values },
         Err(_) => refused(vec![]),
     }
 }

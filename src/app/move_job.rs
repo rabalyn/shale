@@ -395,6 +395,10 @@ impl ShaleApp {
 
     /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
     pub(super) fn follow_move(&mut self, tree: Option<&TreeGuard>, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf], failed: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
+        // (the waiting values first, as they name the note: PPL-067)
+        if let Some(tree) = tree {
+            self.waiting_moved(tree, rel, to);
+        }
         self.after_move(rel, to, is_dir, changed);
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
         if let Some(tree) = tree {

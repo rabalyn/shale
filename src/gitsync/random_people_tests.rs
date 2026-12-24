@@ -1,7 +1,7 @@
 //! A randomised check of the merge of person notes (SYNC-138, #1443), in the style of `random_sync_tests`: two, then three devices over one bare remote, a seeded run
 //! of edits of the keys, list entries and text of the notes of an address book, new notes (now and then two of one name) and syncs. After three rounds every device
 //! stands on the remote's commit with the same bytes, no file has conflict markers or a key twice, and every value that anybody wrote is in a file (the note or a
-//! conflict copy) or was removed or replaced on purpose by a device that had it.
+//! conflict copy, or a waiting file of PPL-062) or was removed or replaced on purpose by a device that had it.
 //!
 //! The run is counted, not timed (DEV-130): a failure names the seed, and the same seed replays the same run.
 
@@ -181,12 +181,15 @@ impl Run {
 /// Every file of the address book of `dir`, with its text.
 fn book(dir: &Path) -> Vec<(String, String)> {
     let folder = dir.join("Adressbuch");
-    let mut out: Vec<(String, String)> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).map(|n| (n.clone(), read(&folder, &n))).collect();
+    let names = |f: &Path| -> Vec<String> { std::fs::read_dir(f).into_iter().flatten().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
+    let mut out: Vec<(String, String)> = names(&folder).into_iter().filter(|n| n != ".waiting").map(|n| (n.clone(), read(&folder, &n))).collect();
+    let waiting = folder.join(".waiting");
+    out.extend(names(&waiting).into_iter().map(|n| (format!(".waiting/{n}"), read(&waiting, &n))));
     out.sort();
     out
 }
 
-// spec: SYNC-138
+// spec: SYNC-138, PPL-062
 #[test]
 fn sync_138_random_edits_of_people_on_several_devices_end_the_same_everywhere_and_lose_no_value() {
     for (devices, seed) in RUNS {
@@ -207,7 +210,7 @@ fn sync_138_random_edits_of_people_on_several_devices_end_the_same_everywhere_an
             assert_eq!(run.env.git(d, &["rev-parse", "HEAD"]), head, "{at}");
             assert_eq!(run.env.git(d, &["status", "--porcelain"]), "", "{at}");
         }
-        for (name, text) in &files {
+        for (name, text) in files.iter().filter(|(n, _)| n.ends_with(".md")) {
             let keys: Vec<&str> = text.split("---\n").nth(1).unwrap().lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split(':').next()).collect();
             assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len(), "{at}: a key twice in {name}: {text}");
         }

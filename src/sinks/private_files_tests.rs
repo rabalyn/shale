@@ -288,3 +288,20 @@ fn addon_044_a_private_note_that_is_ticked_counts_as_sent_so_a_file_only_it_link
         assert!(built.plan.held.is_empty() && plan_warnings(&built).is_empty(), "blocks {blocks}: {:?}", built.warnings);
     }
 }
+
+// spec: PPL-061
+#[test]
+fn ppl_061_the_wiki_plan_holds_no_waiting_file_even_when_a_note_links_it() {
+    use crate::people::waiting::leak_fixture;
+    let dir = TestDir::new("sinks-waiting-files");
+    let vault = vault_of(&dir, &[("Adressbuch/Anna.md", "---\ntype: person\ncity: Kiel\n---\n# Anna\n"), ("control.dat", "control")]);
+    std::fs::write(dir.join("Home.md"), format!("{}\n![[control.dat]]\n", leak_fixture::linked(&dir))).unwrap();
+    let vault = Vault::open(&vault.root).unwrap();
+    let sink = rules(|r| r.all_notes = true);
+    for blocks in [true, false] {
+        let built = plan_of(&vault, &sink, json!({}), blocks);
+        // (the control: a file the note embeds does go)
+        assert!(keys(&built).contains(&("control.dat".to_string(), EntryKind::File)), "blocks {blocks}: {:?}", keys(&built));
+        assert!(!keys(&built).iter().any(|(k, _)| k.contains(".waiting")), "blocks {blocks}: {:?}", keys(&built));
+    }
+}

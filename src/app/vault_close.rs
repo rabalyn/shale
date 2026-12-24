@@ -148,6 +148,7 @@ impl ShaleApp {
         self.addons_app.sinks.stop();
         self.addons_app.sinks = Default::default();
         self.history.drop_vault();
+        self.waiting_vault_changed();
         self.sync.drop_vault();
         self.rescan.reset();
         self.state_tick = (crate::scheduler::now(), None, false);

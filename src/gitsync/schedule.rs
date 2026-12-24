@@ -204,6 +204,7 @@ impl ShaleApp {
             v.rescan();
         }
         self.rescan();
+        self.waiting_after_sync(report.waiting.len());
         let incoming = report.changed.len().saturating_sub(report.conflicts.len());
         let mut msg = vec![];
         if incoming > 0 {

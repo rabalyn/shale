@@ -154,6 +154,8 @@ pub struct HistoryState {
     /// The update of the group blocks after a save of a person or a group (PPL-044 to PPL-046): it follows saves like the history does and is
     /// dropped with the vault.
     pub(crate) groups: super::group_update::GroupWatch,
+    /// the values that wait for an answer (#1499), ticked beside the group lists
+    pub(crate) waiting: super::approve::Waiting,
     /// A screenshot run with a made-up history keeps it (HIST-018).
     pub(crate) demo: bool,
     /// Tests: the clock.
@@ -282,6 +284,7 @@ impl ShaleApp {
     pub(crate) fn history_tick(&mut self, ctx: &egui::Context) {
         // the group blocks follow the saves of the vault, as the history does: ticked here so that `run_frame`, a long function, stays as it is
         self.groups_tick(ctx);
+        self.waiting_tick(ctx);
         let now = self.history.now();
         self.history_collect(ctx);
         if !self.history_active() {

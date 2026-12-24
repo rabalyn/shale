@@ -1393,3 +1393,17 @@ change-type-off-synced = Diese Notiz gehört zu einem synchronisierten Adressbuc
 change-type-move = Die Notiz in ein Adressbuch verschieben?
 change-type-move-to = Nach { $name } verschieben ({ $folder })
 change-type-stay = Hier lassen
+
+## Waiting changes (PPL-060, NAV-083)
+waiting-problem-link = Die Wartedatei ist eine Verknüpfung und wird nicht gelesen.
+waiting-problem-content = Die Wartedatei kann nicht gelesen werden.
+waiting-take = Neuen Wert übernehmen
+waiting-keep = Meinen behalten
+waiting-leave-empty = Leer lassen
+waiting-add-number = Als zweite Nummer hinzufügen
+waiting-add-address = Als zweite Adresse hinzufügen
+waiting-update-list = Liste aktualisieren
+waiting-keep-list = So lassen
+waiting-remove-here = Auch hier entfernen
+waiting-keep-person = Person behalten
+waiting-discard = Verwerfen

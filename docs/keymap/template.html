@@ -67,11 +67,14 @@ header p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
 .key.sel { outline: 2.5px solid var(--fg); outline-offset: 1px; z-index: 1; }
 .key.sys { background-image: repeating-linear-gradient(135deg, var(--sys-a) 0 4px, transparent 4px 8px); border-color: var(--sys); }
 .key.dim .cmd { opacity: .25; }
-.cmd { font-family: var(--f-display); font-weight: 600; font-size: calc(var(--u) * .205); line-height: 1.08; padding: 1px 3px 1px 4px; border-radius: 3px; border-left: 3px solid var(--cc); background: color-mix(in oklab, var(--cc) 20%, var(--cap)); color: var(--fg); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.cmd { flex: none; font-family: var(--f-display); font-weight: 600; font-size: calc(var(--u) * .205); line-height: 1.08; padding: 1px 3px 1px 4px; border-radius: 3px; border-left: 3px solid var(--cc); background: color-mix(in oklab, var(--cc) 20%, var(--cap)); color: var(--fg); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: normal; overflow-wrap: normal; }
 .cmd.changed { box-shadow: inset 0 0 0 1px var(--fg); }
 .cmd.fixed { background: color-mix(in oklab, var(--cc) 10%, var(--cap)); }
-.more { font-family: var(--f-mono); font-size: calc(var(--u) * .16); color: var(--muted); margin-top: auto; }
-.oslbl { font-family: var(--f-display); font-weight: 600; font-size: calc(var(--u) * .19); line-height: 1.05; color: var(--sys); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.key .cmd.one, .key .oslbl.one { -webkit-line-clamp: 1; word-break: break-all; }
+.key .cmd.tight, .key .oslbl.tight { font-size: calc(var(--u) * .17); }
+.key .cmd.before-more { margin-right: calc(var(--u) * .3); }
+.more { position: absolute; right: 3px; bottom: 2px; font-family: var(--f-mono); font-size: calc(var(--u) * .16); line-height: 1; color: var(--muted); }
+.oslbl { flex: none; font-family: var(--f-display); font-weight: 600; font-size: calc(var(--u) * .19); line-height: 1.05; color: var(--sys); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: .83rem; }
@@ -359,6 +362,19 @@ function buildIndex() {
 let RES = [];
 function onLayout() { const ids = new Set(); for (const r of [...mainRows(), FROW, ...NAVBLOCK]) for (const k of r) if (k[0] && k[0][0] !== "@") ids.add(k[0]); ids.add("Space"); if (ST.plat !== "m") ids.add("Menu"); return ids; }
 
+/* two keys of one action that sit on one position are one chip (KEY-088) */
+function distinct(list) { return list.filter((e, i) => list.findIndex(x => x.id === e.id && x.label === e.label && x.scope === e.scope) === i); }
+/* a name that does not fit is set a little smaller before it ends in "…"; a word is never broken in the middle:
+   where one is too wide for two lines even then, the name is one line (KEY-088) */
+function fitChips() {
+  for (const c of $("kb").querySelectorAll(".cmd.one")) if (c.scrollHeight > c.clientHeight + 1) c.classList.add("tight");
+  for (const c of $("kb").querySelectorAll(".cmd:not(.one), .oslbl")) {
+    const wide = () => c.scrollWidth > c.clientWidth;
+    if (wide()) c.classList.add("tight");
+    if (wide()) c.classList.add("one");
+  }
+}
+
 function capHTML(k) {
   const [id, leg, w] = k;
   const style = `width: calc(var(--u) * ${w} + var(--u) * .07 * ${w - 1})`;
@@ -370,9 +386,12 @@ function capHTML(k) {
   const sys = sysFor(ST.plat, L, key);
   const mk = markOf(list);
   let inner = `<span class="leg">${esc(leg)}</span>` + (mk ? `<span class="mk${mk.bad ? " bad" : ""}">${mk.text}</span>` : "");
-  const shown = list.slice(0, 2);
-  for (const e of shown) inner += `<span class="cmd ${e.kind}" style="${ccv(e.cat)}">${esc(e.seq ? fmtBinding(e.seq, ST.plat) + " " + e.short : e.short)}</span>`;
-  if (list.length > 2) inner += `<span class="more">+${list.length - 2} more</span>`;
+  const chips = distinct(list), shown = chips.slice(0, 2);
+  shown.forEach((e, i) => {
+    const cls = `cmd ${e.kind}${shown.length > 1 ? " one" : ""}${i === 1 && chips.length > 2 ? " before-more" : ""}`;
+    inner += `<span class="${cls}" style="${ccv(e.cat)}">${esc(e.seq ? fmtBinding(e.seq, ST.plat) + " " + e.short : e.short)}</span>`;
+  });
+  if (chips.length > 2) inner += `<span class="more">+${chips.length - 2}</span>`;
   if (sys && !list.length) inner += `<span class="oslbl">${esc(sys)}</span>`;
   const cls = ["key", sys ? "sys" : "", ST.sel === key ? "sel" : ""].join(" ");
   const tip = [fmtAt(L, key, ST.plat), ...list.map(e => e.label), ...list.map(howText).filter(Boolean), sys ? "System: " + sys : ""].filter(Boolean).join("\n");
@@ -383,6 +402,7 @@ function renderKeyboard() {
   const main = [FROW, ...rows, bottom].map((r, i) => `<div class="krow${i === 0 ? " frow" : ""}">${r.map(capHTML).join("")}</div>`).join("");
   const nav = NAVBLOCK.map((r, i) => r.length ? `<div class="krow${i === 0 ? " frow" : ""}">${r.map(capHTML).join("")}</div>` : `<div class="krow"></div>`).join("");
   $("kb").innerHTML = `<div class="block">${main}</div><div class="block">${nav}</div>`;
+  fitChips();
 }
 $("kb").addEventListener("click", ev => {
   const m = ev.target.closest("[data-m]"); if (m) { toggleMod(m.dataset.m); return; }
