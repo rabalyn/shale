@@ -317,6 +317,7 @@ fn ext_493_harm_in_the_folder_refuses_a_start_and_stops_a_running_add_on_until_t
     let why = f.app.start("paper", &on, &waker()).unwrap_err();
     assert!(why.contains("keys.db should be a database"), "{why}");
     assert!(f.app.status("paper").is_none() && f.app.is_stopped_by_person("paper") && f.app.why_stopped("paper") == why);
+    assert_eq!(f.app.why_held("paper"), why, "a chat that waits is told the reason, not that the person stopped it");
     std::fs::remove_file(&file).unwrap();
     f.app.allow_start("paper");
     f.app.start("paper", &on, &waker()).unwrap();
@@ -329,6 +330,9 @@ fn ext_493_harm_in_the_folder_refuses_a_start_and_stops_a_running_add_on_until_t
     });
     assert!(told.iter().any(|t| t.starts_with("Paper was stopped because keys.db")), "{told:?}");
     assert!(f.app.is_stopped_by_person("paper") && file.exists());
+    f.app.allow_start("paper");
+    f.app.stop_by_person("paper");
+    assert!(f.app.why_held("paper").ends_with("was stopped in Settings → Add-ons: start it there"), "{}", f.app.why_held("paper"));
 }
 
 // ---------------------------------------------------------------- EXT-039: the words

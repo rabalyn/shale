@@ -647,6 +647,11 @@ impl AddonsApp {
         self.halted.get(id).cloned().unwrap_or_else(|| format!("{} was stopped in Settings → Add-ons", page::name_of(id)))
     }
 
+    /// What a chat that wants add-on `id` is told while it is held: the watcher's reason (EXT-493), or where to start it (EXT-283).
+    pub(super) fn why_held(&self, id: &str) -> String {
+        self.halted.get(id).cloned().unwrap_or_else(|| format!("{}: start it there", self.why_stopped(id)))
+    }
+
     /// Looks at the folder of add-on `id` and watches it from now on, when its manifest has `[storage]` (EXT-493). An
     /// error is why it must not be started; it is then held.
     fn watch_folder(&mut self, id: &str, name: &str, waker: &Waker) -> Result<Option<Guard>, String> {
