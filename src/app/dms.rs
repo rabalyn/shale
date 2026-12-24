@@ -14,34 +14,27 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 impl ShaleApp {
-    /// A document is picked into the note `note` (DMS-039): the text for the cursor is the link to it in Paperless, which is also
-    /// the placeholder of a download. The note's `paperless:` key and the vault's default decide between link and download,
-    /// `flip` (Alt+Shift+L) takes the other one. A download needs the person's consent for this vault once (DMS-043): it is
-    /// asked first, and a no leaves the link. `None`: no server is set up (DMS-030).
-    pub(crate) fn dms_pick(&mut self, id: u64, title: &str, note: &Path, flip: bool, ctx: &Context) -> Option<String> {
-        let settings = self.vdata.settings.paperless.clone();
+    /// A document is picked into the note `note` (DMS-039): `link` is the link to it in Paperless as the pick wrote it, which is
+    /// also the placeholder of a download (DMS-069). The note's `paperless:` key and the vault's default decide between link and
+    /// download, `flip` (Alt+Shift+L) takes the other one. A download needs the person's consent for this vault once (DMS-043): it
+    /// is asked first, and a no leaves the link. Nothing without a server (DMS-030).
+    pub(crate) fn dms_pick(&mut self, id: u64, title: &str, note: &Path, link: String, flip: bool, ctx: &Context) {
+        let settings = &self.vdata.settings.paperless;
         if !settings.is_configured() {
-            return None;
+            return;
         }
-        let text = self.notes.get(note).map(|d| d.text.clone()).unwrap_or_default();
-        if pick::effective(&text, settings.pick, flip) == Pick::Download {
-            let given = self.vault.as_ref().is_some_and(|v| consent::given(&v.root));
-            if given {
-                self.dms_start(id, title, note, ctx);
+        let text = self.notes.get(note).map(|d| d.text.as_str()).unwrap_or_default();
+        if pick::effective(text, settings.pick, flip) == Pick::Download {
+            if self.vault.as_ref().is_some_and(|v| consent::given(&v.root)) {
+                self.dms_start_link(id, title, note, link, ctx);
             } else {
-                self.open_modal(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf(), link: None });
+                self.open_modal(Modal::PaperlessConsent { id, title: title.to_string(), note: note.to_path_buf(), link });
             }
         }
-        Some(pick::link(&settings.url, id, title))
-    }
-
-    /// Start the download of a document whose link waits in `note` (DMS-040, DMS-045).
-    pub(crate) fn dms_start(&mut self, id: u64, title: &str, note: &Path, ctx: &Context) {
-        self.dms_start_link(id, title, note, None, ctx);
     }
 
     /// The question before the first Paperless document is saved into this vault (DMS-043); false once it is answered or closed.
-    pub(crate) fn paperless_consent(&mut self, ctx: &Context, id: u64, title: &str, note: &Path, link: Option<&str>) -> bool {
+    pub(crate) fn paperless_consent(&mut self, ctx: &Context, id: u64, title: &str, note: &Path, link: &str) -> bool {
         let mut keep = true;
         let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
@@ -49,7 +42,7 @@ impl ShaleApp {
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new("Allow").strong()).clicked() {
                     match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
-                        Some(Ok(())) => self.dms_start_link(id, title, note, link.map(str::to_string), ctx),
+                        Some(Ok(())) => self.dms_start_link(id, title, note, link.to_string(), ctx),
                         Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
                         None => {}
                     }
@@ -66,9 +59,9 @@ impl ShaleApp {
         keep
     }
 
-    /// [`ShaleApp::dms_start`] for a link that is in the note already (DMS-058): `link` is its text, which the file replaces; none:
-    /// the link a pick writes.
-    pub(crate) fn dms_start_link(&mut self, id: u64, title: &str, note: &Path, link: Option<String>, ctx: &Context) {
+    /// Start the download of a document whose link waits in `note` (DMS-040, DMS-045, DMS-058): `link` is its text, which the file
+    /// replaces.
+    pub(crate) fn dms_start_link(&mut self, id: u64, title: &str, note: &Path, link: String, ctx: &Context) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
@@ -77,7 +70,7 @@ impl ShaleApp {
         };
         let c = ctx.clone();
         match fetch::start(&self.busy, &base, token, id, title, move || c.request_repaint()) {
-            Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link: link.unwrap_or_else(|| pick::link(&base, id, title)), base, job }),
+            Some(job) => self.dms.downloads.push(Running { id, title: title.to_string(), note: note.to_path_buf(), vault: root, link, base, job }),
             None => self.toast("This document is being downloaded already".to_string()),
         }
     }
@@ -154,22 +147,26 @@ impl ShaleApp {
         };
         let replacement = pick::arrived(&crate::media::link_for(&saved.rel), &r.base, r.id, &r.title);
         let seen = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())).unwrap_or_default();
-        let mut replaced = false;
+        let mut found = 0;
         // the file and the change of the note are one hold: the lock is not taken again below it
         let failed = self
             .edit_note_text_held(&tree, &r.note, &seen, |t| {
-                replaced = t.contains(&r.link);
-                replaced.then(|| t.replacen(&r.link, &replacement, 1))
+                // (only when it is there exactly once: of two, the other one may be the one picked, DMS-069)
+                found = t.matches(r.link.as_str()).count();
+                let at = t.find(r.link.as_str()).filter(|_| found == 1)?;
+                let put = crate::markdown::fit_to_row(t, at, &replacement);
+                Some(format!("{}{put}{}", &t[..at], &t[at + r.link.len()..]))
             })
             .err();
         drop(tree);
         let file = crate::vault::rel_to_string(&saved.rel);
-        self.toast(match (failed, saved.reused, replaced) {
+        self.toast(match (failed, saved.reused, found) {
             // the change was made for a text that is gone and was not written: the link is still the placeholder
             (Some(why), _, _) => format!("Paperless: saved “{name}” as {file}; its link in the note was not replaced: {why}"),
-            (None, true, true) => format!("Paperless: “{name}” is in the vault already: {file}"),
-            (None, false, true) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
-            (None, _, false) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
+            (None, true, 1) => format!("Paperless: “{name}” is in the vault already: {file}"),
+            (None, false, 1) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
+            (None, _, 0) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
+            (None, _, _) => format!("Paperless: saved “{name}” as {file}; its link is in the note more than once, so none was changed"),
         });
     }
 }
