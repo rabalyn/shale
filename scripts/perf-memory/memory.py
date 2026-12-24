@@ -507,6 +507,7 @@ class Stage:
         """The seconds the copies of this point took to make and seed (once per copy: a copy kept for the next point counts for the point that made it) go into the record."""
         rec, guard = result
         secs = sum(c.get("seed_s", 0) for c in copies if not c.get("seed_counted"))
+        rec["prefilled"] = {c.get("kind", ""): c.get("prefilled", "no") for c in copies}  # "yes", or why the stage seeded this copy itself (DEV-228)
         for c in copies:
             c["seed_counted"] = True
         if secs:
