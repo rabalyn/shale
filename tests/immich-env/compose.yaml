@@ -36,7 +36,7 @@ services:
       - database
       - redis
     ports:
-      - "127.0.0.1:18130:2283"
+      - "127.0.0.1:18135:2283"
     environment:
       DB_HOSTNAME: database
       DB_USERNAME: postgres

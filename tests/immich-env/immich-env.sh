@@ -12,7 +12,7 @@
 # SHALE_IMMICH_ENV_COMPOSE overrides the compose command, e.g. "docker compose".
 set -eu
 cd "$(dirname "$0")"
-PORT=18130
+PORT=18135
 WORK=.work
 URL="http://127.0.0.1:$PORT"
 

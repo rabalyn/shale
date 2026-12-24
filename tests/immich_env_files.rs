@@ -17,7 +17,7 @@ fn dev_224_the_stack_is_pinned_listens_on_loopback_only_and_takes_the_lock_and_t
     }
     assert_eq!(compose.matches("image:").count(), compose.matches("@sha256:").count(), "every image has a digest");
     // the one published port is on 127.0.0.1 only
-    assert!(compose.contains("\"127.0.0.1:18130:2283\""), "the web port is bound to 127.0.0.1");
+    assert!(compose.contains("\"127.0.0.1:18135:2283\""), "the web port is bound to 127.0.0.1");
     assert_eq!(compose.matches("ports:").count(), 1, "only Immich publishes a port");
     assert!(!compose.contains("immich-machine-learning"), "no machine-learning image");
     let settings = read("tests/immich-env/immich.json");
