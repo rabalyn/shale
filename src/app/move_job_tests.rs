@@ -581,3 +581,42 @@ fn vault_076_tabs_of_moved_files_are_not_reopened_after_close_now() {
     assert!(!w.dir.join(TARGET).exists());
     moved(&w);
 }
+
+/// A lost job with a waiting file that could not be written, while somebody else has the lock: the window does it once the lock is free.
+// spec: PPL-067, VAULT-076
+#[test]
+fn ppl_067_a_lost_job_follows_the_waiting_value_once_the_lock_is_free() {
+    use crate::people::waiting::store;
+    let mut failed_in_the_job = 0;
+    for skip in 0..6 {
+        let mut w = window(&format!("lost-waiting-{skip}"));
+        w.app.vdata.settings.people_dir = "Adressbuch".into();
+        fs::create_dir_all(w.dir.join("Adressbuch")).unwrap();
+        fs::write(w.dir.join("Adressbuch/Anna.md"), "---\ntype: person\n---\n").unwrap();
+        w.app.vault.as_mut().unwrap().rescan();
+        let kind = store::Kind::Field { value: "Bonn".into(), against: "Kiel".into() };
+        let record = store::Record { note: "Adressbuch/Anna.md".into(), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind };
+        store::add(crate::git::TreeGuard::shared_test(), &w.dir, Path::new("Adressbuch"), &record).unwrap();
+        let named = |w: &W| store::read_all(&w.dir, &["Adressbuch".to_string()]).stored.remove(0).record.note;
+        w.app.move_job.hook = Some(Box::new(move || std::mem::forget(fault::arm(Step::Write, skip, Fault::NoSpace))));
+        w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+        if w.app.start_rename(Path::new("Adressbuch/Anna.md"), "Anne").is_err() {
+            continue;
+        }
+        w.app.move_job_poll(0.0);
+        let mut other = None;
+        crate::ui_test_support::poll_until("the lost job lets the lock go", || {
+            other = w.app.sync.tree.try_hold();
+            other.is_some()
+        });
+        w.app.finish_move_job();
+        if !w.dir.join("Adressbuch/Anne.md").exists() {
+            continue;
+        }
+        failed_in_the_job += usize::from(named(&w) == Path::new("Adressbuch/Anna.md"));
+        drop(other);
+        w.app.move_job_poll(0.0);
+        assert_eq!(named(&w), Path::new("Adressbuch/Anne.md"), "{skip}");
+    }
+    assert!(failed_in_the_job > 0, "no fault hit the waiting file");
+}

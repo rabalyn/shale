@@ -300,6 +300,19 @@ impl LinkAssist {
             || self.front.picking()
     }
 
+    /// Does an open list take keys now, so that Ctrl+J and Ctrl+K are its rows' and no key sequence begins (KEY-089)? A list with no row does not.
+    pub fn takes_keys(&self) -> bool {
+        let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
+        self.ac_active && !self.ac_items.is_empty()
+            || self.media.active && !self.media.items.is_empty()
+            || self.media.asking.is_some()
+            || self.dms.open && !self.dms.rows.is_empty()
+            || self.ext.open && self.ext.takes_keys()
+            || lists.iter().any(|l| l.takes_keys())
+            || self.template.takes_keys()
+            || self.front.takes_keys()
+    }
+
     /// The keys of the open Paperless list.
     fn take_dms_keys(&mut self, ui: &mut Ui, switch: &crate::keys::LinkKey) {
         if !self.dms.open {
@@ -886,6 +899,7 @@ impl LinkAssist {
         if picked.is_none() {
             let c = cursor.unwrap_or(0);
             let pos = out.below(c);
+            self.ext.line = Some(out.line(c));
             let drawn = self.ext.popup(ui, self.id.with("ext"), pos, None);
             if drawn.used || drawn.clicked.is_some() {
                 ui.ctx().memory_mut(|m| m.request_focus(self.id));

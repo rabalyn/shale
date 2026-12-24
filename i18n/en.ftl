@@ -1238,6 +1238,7 @@ move-journal-finished = A move had been interrupted. The links in these notes ar
 move-journal-two = A move had been interrupted and left two files: “{ $old }” and “{ $new }”. Both are kept; please compare them and remove one
 move-journal-split = A move had been interrupted: the files are partly in “{ $old }” and partly in “{ $new }”. Nothing was removed
 move-journal-failed = A move had been interrupted, and the links of “{ $note }” could not be finished: { $why }
+move-journal-waiting = A move had been interrupted, and a value that waits for “{ $note }” could not follow it: { $why }
 move-journal-unreadable = The record of an interrupted move could not be read and is left as it is: { $file } ({ $why })
 move-journal-damaged = The record of an interrupted move is damaged and is left as it is: { $file }
 move-journal-formula = The formula picture { $file } could not be finished after the move: { $why }. The record is kept: { $journal }

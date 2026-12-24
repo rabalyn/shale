@@ -210,6 +210,7 @@ mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_beside;
 mod link_card;
 mod link_chip;
 #[cfg(test)]

@@ -1237,6 +1237,7 @@ move-journal-finished = Ein Verschieben war unterbrochen worden. Die Links in di
 move-journal-two = Ein Verschieben war unterbrochen worden und hat zwei Dateien hinterlassen: „{ $old }“ und „{ $new }“. Beide bleiben erhalten; bitte vergleiche sie und entferne eine
 move-journal-split = Ein Verschieben war unterbrochen worden: Die Dateien liegen teils in „{ $old }“, teils in „{ $new }“. Nichts wurde entfernt
 move-journal-failed = Ein Verschieben war unterbrochen worden, und die Links von „{ $note }“ konnten nicht fertiggestellt werden: { $why }
+move-journal-waiting = Ein Verschieben war unterbrochen worden, und ein Wert, der auf „{ $note }“ wartet, konnte nicht folgen: { $why }
 move-journal-unreadable = Die Aufzeichnung eines unterbrochenen Verschiebens ließ sich nicht lesen und bleibt, wie sie ist: { $file } ({ $why })
 move-journal-damaged = Die Aufzeichnung eines unterbrochenen Verschiebens ist beschädigt und bleibt, wie sie ist: { $file }
 move-journal-formula = Das Formelbild { $file } konnte nach dem Verschieben nicht fertig angepasst werden: { $why }. Die Aufzeichnung bleibt: { $journal }

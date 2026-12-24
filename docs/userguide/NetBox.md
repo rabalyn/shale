@@ -22,7 +22,9 @@ You can have several accounts, one for each NetBox.
 
 Type `[[n ` and the start of a name, an address or a serial number. The list shows the best matches first, those whose name begins with your text before the rest, eight at a time. **Scroll to see all of them**: with the arrow keys, the wheel, your finger or the scroll bar. More are asked from NetBox only as you come near the end, and the last line says when these are all. A row shows the name, the type, and the status and site (for a location, also the location it lies in, so that two rooms of one name can be told apart; for a VLAN its ID first; for an IP address, the interface and device it is on). Picking one writes a normal web link, `[name](https://netbox.example/dcim/devices/12/)`. It stays a working link without Shale and without the add-on.
 
-![A note with "[[n core" typed at its end and the list below it: made-up objects of a NetBox, each with its kind and place](z_media/screenshots/netbox-list.webp)
+**Beside the list** stands the card of the highlighted row (see [[#The card]]), so that you see which object you are about to link. It follows the arrow keys and the pointer as it moves over the rows, and is asked from NetBox only when the highlight rests on a row for a moment. In a window too narrow for it beside the list it is left out.
+
+![A note with "[[n core" typed at its end and the list below it: made-up objects of a NetBox, each with its kind and place, and the card of the highlighted one beside the list](z_media/screenshots/netbox-list.webp)
 
 You can also open the list without typing the prefix: **NetBox** in the toolbar's **Link** menu, **Link to** in the right-click menu, or the palette command **Insert a link from …** (see [[Editor]] and [[Notes and links]]).
 

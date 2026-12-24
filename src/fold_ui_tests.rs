@@ -1824,3 +1824,157 @@ fn key_077_z_c_z_o_z_m_z_r_fold_in_vim_normal_mode() {
     assert_eq!(w.hidden(), 0, "z R unfolds all");
     assert_eq!(w.text(), SECTIONS, "nothing was typed");
 }
+
+/// Ctrl as a keyboard sends it here: the keys of an open list ask for Ctrl itself.
+const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+/// Six rows for the `[[x ` list of the tests below.
+struct SixRows;
+
+impl crate::link_prefix::Source for SixRows {
+    fn list(&self, _typed: &str) -> crate::link_prefix::Listing {
+        let rows = (1..=6).map(|i| crate::link_prefix::Row { label: format!("row {i}"), detail: String::new(), link: format!("[row {i}](https://forge.example.test/{i})"), download: None }).collect();
+        crate::link_prefix::Listing { header: "Test rows".into(), rows, hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+/// A source that has no row yet.
+struct NoRows;
+
+impl crate::link_prefix::Source for NoRows {
+    fn list(&self, _typed: &str) -> crate::link_prefix::Listing {
+        crate::link_prefix::Listing { header: "Test empty".into(), rows: vec![], hint: Some("Searching".into()) }
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+fn register_rows(owner: &str, prefix: &str, source: std::sync::Arc<dyn crate::link_prefix::Source>) {
+    crate::link_prefix::register(owner, crate::link_prefix::Shown { name: "Test", icon: "test" }, prefix, None, source);
+}
+
+/// The note with `## Sub` folded and an empty last line to type a list on, the keyboard there.
+fn folded_with_a_line(tag: &str, setup: impl FnOnce(&mut ShaleApp)) -> W {
+    // (a tag, for the list of tags)
+    let note = format!("{SECTIONS} #alpha\n\n");
+    let mut w = W::new_with(tag, &note, false, setup);
+    w.cursor_in("## Sub");
+    w.fold();
+    assert_eq!(w.hidden(), 1);
+    w.app.focus_editor();
+    w.app.tabbar.tabs[w.app.tabbar.active].editor.pending_cursor = Some(note.chars().count());
+    w.hl.frames(&mut w.app, 4);
+    w
+}
+
+impl W {
+    fn typed(&mut self, text: &str) {
+        self.hl.frame(&mut self.app, vec![Event::Text(text.into())]);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// The keys of a sequence that waits, as the status bar shows them.
+    fn waiting(&self) -> Option<String> {
+        let now = self.hl.ctx().input(|i| i.time);
+        self.app.keymap.pending_text(now).map(|(keys, _)| keys)
+    }
+}
+
+// spec: KEY-089, KEY-077, EXT-465
+#[test]
+fn key_089_in_an_open_list_ctrl_k_and_ctrl_j_move_the_row_and_no_sequence_of_the_note_begins() {
+    register_rows("fold-ui-rows", "kkr", std::sync::Arc::new(SixRows));
+    for vim in [false, true] {
+        let mut w = folded_with_a_line(&format!("key089-{vim}"), |app| app.cfg.vim_mode = vim);
+        if vim {
+            let i = Event::Key { key: Key::I, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+            w.hl.frame(&mut w.app, vec![i, Event::Text("i".into())]);
+            w.hl.frames(&mut w.app, 3);
+        }
+        w.typed("[[kkr x");
+        assert!(w.editor().assist.ext.open, "vim {vim}");
+        w.press(Key::J, CTRL);
+        w.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(w.editor().assist.ext.sel, 2, "vim {vim}");
+        // one press is one row up, and nothing waits for a second key
+        w.press(Key::K, CTRL);
+        assert_eq!((w.editor().assist.ext.sel, w.waiting()), (1, None), "vim {vim}");
+        // Ctrl+K then Ctrl+J is one row up and one down, and unfolds nothing
+        w.press(Key::K, CTRL);
+        w.press(Key::J, CTRL);
+        assert_eq!((w.editor().assist.ext.sel, w.hidden()), (1, 1), "vim {vim}: the fold stays");
+        assert!(w.text().ends_with("[[kkr x"), "vim {vim}: {:?}", w.text());
+    }
+    crate::link_prefix::unregister("fold-ui-rows");
+}
+
+// spec: KEY-089
+#[test]
+fn key_089_a_waiting_sequence_is_dropped_when_a_list_opens() {
+    register_rows("fold-ui-wait", "kkw", std::sync::Arc::new(SixRows));
+    let mut w = folded_with_a_line("key089-wait", |_| {});
+    w.press(Key::K, CTRL);
+    assert_eq!(w.waiting().as_deref(), Some("Ctrl+K"), "no list: the sequence waits");
+    w.typed("[[kkw x");
+    assert!(w.editor().assist.ext.open);
+    assert_eq!(w.waiting(), None, "the list dropped it");
+    w.press(Key::J, CTRL);
+    assert_eq!((w.editor().assist.ext.sel, w.hidden()), (1, 1), "Ctrl+J is the list's, not the second key");
+    crate::link_prefix::unregister("fold-ui-wait");
+}
+
+// spec: KEY-089
+#[test]
+fn key_089_without_a_list_and_with_one_without_rows_the_sequences_of_the_note_work() {
+    register_rows("fold-ui-none", "kkn", std::sync::Arc::new(NoRows));
+    let mut w = folded_with_a_line("key089-none", |_| {});
+    w.unfold_all();
+    assert_eq!(w.hidden(), 0, "no list");
+    w.typed("[[kkn x");
+    assert!(w.editor().assist.ext.open && w.editor().assist.ext.rows().count() == 0);
+    w.fold_all();
+    assert!(w.hidden() >= 4, "a list with no row takes no key: {:?}", w.lines_shown());
+    crate::link_prefix::unregister("fold-ui-none");
+}
+
+// spec: KEY-089, KEY-009
+#[test]
+fn key_089_a_persons_own_sequence_that_starts_with_a_list_key_is_the_lists_in_every_scope_of_the_note() {
+    register_rows("fold-ui-own", "kko", std::sync::Arc::new(SixRows));
+    let own = |app: &mut ShaleApp| {
+        app.cfg.keybindings.insert("note.fold_all".into(), vec!["Ctrl+J Ctrl+0".into()]);
+        app.cfg.keybindings.insert("note.link_download".into(), vec!["Ctrl+K Ctrl+L".into()]);
+        app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        for (a, keys) in [(crate::keys::Action::NoteFoldAll, "Ctrl+J Ctrl+0"), (crate::keys::Action::LinkDownload, "Ctrl+K Ctrl+L")] {
+            assert_eq!(app.keymap.display(a), keys);
+        }
+    };
+    let mut w = folded_with_a_line("key089-own", own);
+    w.typed("[[kko x");
+    assert!(w.editor().assist.ext.open);
+    w.press(Key::J, CTRL);
+    assert_eq!((w.editor().assist.ext.sel, w.waiting()), (1, None), "Ctrl+J moves down");
+    w.press(Key::K, CTRL);
+    assert_eq!((w.editor().assist.ext.sel, w.waiting()), (0, None), "Ctrl+K moves up");
+    crate::link_prefix::unregister("fold-ui-own");
+}
+
+// spec: KEY-089
+#[test]
+fn key_089_every_typed_list_of_the_note_keeps_ctrl_k() {
+    register_rows("fold-ui-all", "kka", std::sync::Arc::new(SixRows));
+    for (tag, typed) in [("notes", "[["), ("add-on", "[[kka x"), ("people", "[[p sh"), ("headings", "[[#"), ("tag", "x #al"), ("callout", "> [!"), ("menu", "- !"), ("files", "[!")] {
+        let mut w = folded_with_a_line(&format!("key089-all-{tag}"), |_| {});
+        w.typed(typed);
+        assert!(w.editor().assist.takes_keys(), "{tag}: the list is open and has rows");
+        w.press(Key::K, CTRL);
+        assert_eq!((w.waiting(), w.hidden()), (None, 1), "{tag}");
+    }
+    crate::link_prefix::unregister("fold-ui-all");
+}

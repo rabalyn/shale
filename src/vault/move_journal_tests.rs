@@ -61,7 +61,7 @@ impl Setup {
 
     fn rename(&self, from: &str, to: &str) -> io::Result<LinkUpdate> {
         let tree = TreeLock::for_vault(&self.vault).hold();
-        self.open().rename_journaled(&tree, &self.base, Path::new(from), Path::new(to), true)
+        self.open().rename_journaled(&tree, &self.base, &[], Path::new(from), Path::new(to), true)
     }
 }
 
@@ -87,7 +87,7 @@ fn vault_075_a_journal_that_cannot_be_written_moves_nothing() {
     let blocked = s.base.join("a-file");
     fs::write(&blocked, "in the way").unwrap();
     let tree = TreeLock::for_vault(&s.vault).hold();
-    let done = s.open().rename_journaled(&tree, &blocked, Path::new("sub/Old.md"), Path::new("sub/New.md"), true);
+    let done = s.open().rename_journaled(&tree, &blocked, &[], Path::new("sub/Old.md"), Path::new("sub/New.md"), true);
     assert!(done.is_err());
     assert!(s.abs("sub/Old.md").exists() && !s.abs("sub/New.md").exists());
     assert_eq!(s.text("a.md"), LINKS);
@@ -151,7 +151,7 @@ fn vault_075_a_damaged_newer_or_foreign_journal_is_told_and_nothing_is_touched()
     fs::create_dir_all(&folder).unwrap();
     let record = |vault: String, to: &str| {
         let link = Link { was: "a.md".into(), now: to.into(), written: "Old".into(), want: "sub/New.md".into(), before: 0 };
-        let r = Record { version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link], formulas: Vec::new() };
+        let r = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link], formulas: Vec::new() };
         serde_json::to_string(&r).unwrap()
     };
     let own = s.vault.to_string_lossy().into_owned();
@@ -183,7 +183,7 @@ fn vault_075_in_a_note_that_changed_since_a_link_that_leads_to_a_moved_file_is_l
         let link = |written: &str, want: &str| Link { was: "n.md".into(), now: "n.md".into(), written: written.into(), want: want.into(), before };
         let links = vec![link("f.png", "x/f.png"), link("other", "f.png")];
         let vault = s.vault.to_string_lossy().into_owned();
-        let record = Record { version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links, formulas: Vec::new() };
+        let record = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links, formulas: Vec::new() };
         write_record(&s.base, &s.vault, &record).unwrap();
         s.recover();
         assert_eq!(s.text("n.md"), want, "{before}");
