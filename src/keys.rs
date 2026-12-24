@@ -1118,7 +1118,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438) and the command of the link to the source (EXT-125) have no default key
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438), the command of the link to the source (EXT-125) and the differing private notes (SYNC-223) have no default key
             assert!(
                 !d.defaults.is_empty()
                     || d.action.is_thesis_button()
@@ -1137,6 +1137,7 @@ mod tests {
                             | Action::ThreadOverview
                             | Action::PreviewLink
                             | Action::NoteOpenSource
+                            | Action::DifferingPrivateNotes
                     ),
                 "{} has no default",
                 d.id
@@ -1176,8 +1177,9 @@ mod tests {
         // (+ the preview of the link at the cursor, EXT-438: a 1)
         // (+ Turn selection into note and Change type, EDIT-450, EDIT-460: a 2, no default)
         // (+ note.link_download, EXT-447: a 1)
-        // (+ note.link_size and note.link_location, EXT-450: the last 2)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2);
+        // (+ note.link_size and note.link_location, EXT-450: a 2)
+        // (+ the differing private notes, SYNC-223: the last 1, no default)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

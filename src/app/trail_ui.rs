@@ -473,4 +473,17 @@ mod tests {
         let texts = frame(&mut app, &ctx, vec![]);
         assert!(texts.iter().any(|(t, _)| t.contains("type the new code into each of them")), "{texts:?}");
     }
+
+    // spec: SYNC-225
+    #[test]
+    fn sync_225_switching_on_says_what_can_be_seen_without_the_key() {
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: None, view: None, keys: None }, false);
+        app.sync.trail.ask = Some(Ask::Key { typed: Zeroizing::default() });
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx, vec![]);
+        let texts = frame(&mut app, &ctx, vec![]);
+        for said in ["how many devices take part", "when a sync found a change", "With a leaked key"] {
+            assert!(texts.iter().any(|(t, _)| t.contains(said)), "{said}: {texts:?}");
+        }
+    }
 }
