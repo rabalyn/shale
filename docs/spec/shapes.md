@@ -93,7 +93,7 @@ A shape is a TOML file in a set of shapes that Shale loads, validates, lists and
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| SHAPE-023 | **Save selection as shape, the New device form and Duplicate write a shape file, only into a vault set**, and only Shale writes it, through the vault's safe write (DATA-004), never over an existing file (DATA-013). A person can start from a copy of a shipped shape; shipped sets are read-only. #1354 #1427 #1642 | SHOULD BE | — | — |
+| SHAPE-023 | **Save selection as shape, the New device form and Duplicate write a shape file, only into a vault set**, and only Shale writes it, through the vault's safe write (DATA-004), and a new shape never over an existing file (DATA-013). An own shape can be edited again; when its file changed on disk since it was read, nothing is overwritten and the person is asked. A person can start from a copy of a shipped shape; shipped sets are read-only. #1354 #1427 #1642 | SHOULD BE | — | — |
 | SHAPE-045 | **An own shape is made in Shale**: choose a known icon or load an SVG, mark where each port sits, and set the properties of the shape and of each port. Own shapes and own libraries are kept in the vault (SHAPE-002). #1427 #1642 | SHOULD BE | — | — |
 | SHAPE-046 | **A marked port snaps to the edge of the picture but may sit anywhere**, and a port can be duplicated. #1427 #1642 | SHOULD BE | — | — |
 | SHAPE-047 | **A type that is not in the list is `other` with the person's own label.** It can be connected by hand and is never suggested. #1427 #1642 | SHOULD BE | — | — |
