@@ -48,7 +48,7 @@ fn nbx_007_a_device_card_has_its_fields_and_no_comment_or_custom_field() {
     assert_eq!(net.urls(), [format!("{URL}/api/dcim/devices/1/?fields={}", KINDS[0].card_fields)]);
 }
 
-// spec: NBX-007
+// spec: NBX-007, NBX-012
 #[test]
 fn nbx_007_a_location_card_has_its_fields_and_leaves_out_what_is_empty() {
     let net = filled(URL);

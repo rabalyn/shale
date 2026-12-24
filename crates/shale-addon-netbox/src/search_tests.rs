@@ -133,7 +133,7 @@ fn nbx_005_rooms_of_one_name_are_told_apart_by_site_and_parent() {
     assert_eq!(answer.hits[0].url, format!("{URL}/dcim/locations/1/"));
 }
 
-// spec: NBX-008
+// spec: NBX-008, NBX-012
 #[test]
 fn nbx_008_a_token_that_may_not_view_locations_still_gets_the_other_types() {
     let mut net = filled(URL);
@@ -192,7 +192,7 @@ fn nbx_008_when_nothing_can_be_searched_the_reason_is_told() {
     let account = account(URL, json!({}));
     for (fault, words) in [
         (Fault::Status(401), "NetBox refused the token."),
-        (Fault::Status(403), "This token may not view devices, virtual machines, IP addresses, prefixes, VLANs, sites."),
+        (Fault::Status(403), "This token may not view devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations."),
         (Fault::Status(404), "This address answers, but not as a NetBox."),
         (Fault::Status(429), "NetBox asks to slow down. Try again in a moment."),
         (Fault::Status(502), "NetBox answered with an error (502)."),
@@ -214,7 +214,7 @@ fn nbx_008_a_refused_token_ends_the_search_and_a_missing_permission_does_not_hid
     let mut net = filled(URL);
     net.faults.insert("dcim/devices/", Fault::Status(403));
     net.faults.insert("dcim/sites/", Fault::Status(500));
-    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false});
+    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_locations": false});
     assert_eq!(searched(&net, only, "core").unwrap_err(), "NetBox answered with an error (500).");
 }
 
@@ -224,10 +224,10 @@ fn nbx_008_a_token_netbox_does_not_take_is_told_from_a_missing_permission_with_o
     let mut net = filled(URL);
     net.bad_token = true;
     assert_eq!(searched(&net, json!({}), "core").unwrap_err(), "NetBox refused the token.");
-    assert_eq!(net.urls().len(), 7, "six types and the status");
+    assert_eq!(net.urls().len(), 8, "seven types and the status");
     assert_eq!(net.urls().last(), Some(&format!("{URL}/api/status/")));
 
-    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false});
+    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_locations": false});
     let mut net = filled(URL);
     net.faults.insert("dcim/devices/", Fault::Status(403));
     net.faults.insert("dcim/sites/", Fault::Status(403));
