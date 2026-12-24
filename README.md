@@ -353,7 +353,8 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+O | Go to a heading of the open note: a list window of its headings, found by typing a few letters; Enter jumps to the heading and closes the window, Esc closes it (nothing happens with no note open) |
 | Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Switch between editing and reading view |
-| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off |
+| Ctrl+Shift+N | The capture menu: one key inserts a drop-in template or captures |
+| Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: the next unread one (cycles) / dismiss all / do not disturb on or off |
 | Ctrl+Shift+F | Search notes, mail and posts |
 | Ctrl+0, Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | The keyboard into the left sidebar (Ctrl+0, the file list) or into the Nth pane in screen order (a number without a pane does nothing); F6 / Shift+F6 cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place left / right through the panes and the sidebar, Space w j / Space w k focus the next / previous pane. The two actions "Keyboard one place to the left / right" are still definable and have no default key (Ctrl+H is Find and replace in the editor, Ctrl+L is free) |
 | Ctrl+PageUp / Ctrl+PageDown | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→; Ctrl+Tab is the alternate view, below) |

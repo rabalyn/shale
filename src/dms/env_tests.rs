@@ -120,7 +120,7 @@ fn unique_pdf(text: &str) -> Vec<u8> {
 fn search_until_indexed(c: &Client, query: &str, id: u64) -> Vec<super::client::Hit> {
     let start = std::time::Instant::now();
     loop {
-        let hits = c.search(query, 8).unwrap();
+        let hits = c.search(query, 1).unwrap().items;
         if hits.iter().any(|h| h.id == id) || start.elapsed() > std::time::Duration::from_secs(60) {
             return hits;
         }
@@ -146,12 +146,12 @@ fn dms_013_the_client_checks_the_version_searches_titles_and_lists_names_on_the_
     // Test connection (DMS-028): the version, how many documents the token may read, and who the user is (`/api/ui_settings/`)
     let found = c.check().unwrap();
     assert_eq!((found.user.as_str(), found.documents), ("admin", 14), "{found:?}");
-    let hits = c.search("Caf", 8).unwrap();
+    let hits = c.search("Caf", 1).unwrap().items;
     let cafe = hits.iter().find(|h| h.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{hits:?}"));
     assert_eq!(cafe.created, "2024-05-17");
     assert!(cafe.document_type.is_some(), "the document type id is there");
     // hostile titles come back as one plain line of text, nothing is rendered or dropped
-    let script = c.search("script", 8).unwrap();
+    let script = c.search("script", 1).unwrap().items;
     assert!(script.iter().any(|h| h.title.contains("<script>")), "{script:?}");
     let types = c.names(Names::DocumentTypes).unwrap();
     assert_eq!(types.len(), 5);
@@ -170,7 +170,7 @@ fn dms_016_the_client_downloads_a_pdf_and_finds_its_checksum_and_the_duplicate_p
     crate::env_lock::hold();
     let dir = test_dir::TestDir::new("dms-env-download");
     let c = client(&dir);
-    let hit = c.search("Müller & Söhne März", 8).unwrap().into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    let hit = c.search("Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
     // with the Accept header of version 10, the archived file (with OCR off, the original) is a PDF
     let blob = c.download(hit.id, &hit.title, 10 << 20).unwrap();
     assert_eq!(blob.name, "Rechnung Müller & Söhne März 2024.pdf");
@@ -253,12 +253,12 @@ fn dms_034_the_completion_backend_lists_a_seeded_document_with_its_names_and_nam
     crate::env_lock::hold();
     let token = token();
     let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
-    let rows = backend("Caf").unwrap();
+    let rows = backend("Caf", 1).unwrap().items;
     let cafe = rows.iter().find(|r| r.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{rows:?}"));
     assert!(cafe.detail.starts_with("2024-05-17"), "{}", cafe.detail);
-    assert!(rows.len() <= super::completion::MAX_LIST);
+    assert!(rows.len() <= super::client::PAGE);
     let refused = super::completion::server_backend(server(), || Some(Secret::new("not-a-token")));
-    assert_eq!(refused("Caf"), Err("token refused".to_string()));
+    assert_eq!(refused("Caf", 1), Err("token refused".to_string()));
 }
 
 // spec: DMS-059
@@ -268,7 +268,7 @@ fn dms_059_the_preview_of_a_seeded_document_names_its_correspondent_and_type_on_
     crate::env_lock::hold();
     let dir = test_dir::TestDir::new("dms-env-preview");
     let c = client(&dir);
-    let hit = c.search("Müller & Söhne März", 8).unwrap().into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    let hit = c.search("Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
     let names = super::links::NameLists::default();
     // one read of the document with the fields of the search, then the names of its ids
     let p = super::links::preview_of(&c, &names, hit.id).unwrap();
@@ -279,4 +279,76 @@ fn dms_059_the_preview_of_a_seeded_document_names_its_correspondent_and_type_on_
     assert!(p.detail().starts_with(&p.created), "{p:?}");
     // a document that is not there: no preview, no panic
     assert_eq!(super::links::preview_of(&c, &names, 999_999), Err(Error::NotFound));
+}
+
+/// Documents a test uploaded; removed again when the test ends, also when it fails (the stack stays as seeded).
+#[derive(Default)]
+struct Uploads(Vec<u64>);
+
+impl Drop for Uploads {
+    fn drop(&mut self) {
+        for id in &self.0 {
+            delete_document(*id);
+        }
+    }
+}
+
+/// How many documents of the test below are uploaded: more than one page.
+const MANY: usize = 23;
+
+// spec: DMS-065
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_065_the_completion_backend_reaches_every_hit_page_by_page_on_the_real_server() {
+    crate::env_lock::hold();
+    let dir = test_dir::TestDir::new("dms-env-pages");
+    let mut made = Uploads::default();
+    let cancel = AtomicBool::new(false);
+    // (the server limits how often a token is given out: ask for it once, before the threads)
+    let token = token();
+    // more documents with one word in the title than a page holds
+    let outcomes: Vec<_> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..MANY)
+            .map(|n| {
+                let (dir, cancel) = (&dir, &cancel);
+                s.spawn(move || {
+                    let file = dir.path().join(format!("page {n}.pdf"));
+                    std::fs::write(&file, unique_pdf(&format!("Shale paging {n}"))).unwrap();
+                    let meta = UploadMeta { title: Some(format!("Shalepaging {n}")), ..UploadMeta::default() };
+                    client(dir).upload(&BlobHandle { path: file }, &meta, cancel)
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    made.0.extend(outcomes.iter().filter_map(|o| if let Ok(Uploaded::Done { id }) = o { Some(*id) } else { None }));
+    assert_eq!(made.0.len(), MANY, "{outcomes:?}");
+    let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
+    // the search index follows a little later (#1074): at most 120 tries
+    let mut pages = Vec::new();
+    for _ in 0..120 {
+        pages.clear();
+        let mut number = 1;
+        loop {
+            let page = backend("Shalepaging", number).unwrap();
+            let more = page.more;
+            pages.push(page.items);
+            if !more || number > 5 {
+                break;
+            }
+            number += 1;
+        }
+        if pages.iter().map(Vec::len).sum::<usize>() == MANY {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [super::client::PAGE, MANY - super::client::PAGE]);
+    let mut ids: Vec<u64> = pages.concat().iter().map(|r| r.id).collect();
+    ids.sort_unstable();
+    let mut expected = made.0.clone();
+    expected.sort_unstable();
+    assert_eq!(ids, expected, "every document once");
+    // a page past the end is the end, on the real server too
+    assert_eq!(backend("Shalepaging", 3).unwrap(), super::client::Page { items: vec![], more: false });
 }

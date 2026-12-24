@@ -65,8 +65,8 @@ impl Req {
             Req::Detail(p) => forge_key(&p.account, &p.repo, p.kind, &p.id),
             Req::Comments(p) => format!("{}/comments?p={}", forge_key(&p.account, &p.repo, p.kind, &p.id), p.page),
             Req::Runs(p) => format!("{}?branch={}&p={}", forge_key(&p.account, &p.repo, ForgeItemKind::Run, ""), p.branch.as_deref().unwrap_or(""), p.page),
-            Req::Run(p) => format!("{}/jobs", forge_key(&p.account, &p.repo, ForgeItemKind::Run, &p.id)),
-            Req::Statuses(p) => format!("{}/statuses", forge_key(&p.account, &p.repo, ForgeItemKind::Commit, &p.sha)),
+            Req::Run(p) => format!("{}/jobs{}", forge_key(&p.account, &p.repo, ForgeItemKind::Run, &p.id), page_mark(p.page)),
+            Req::Statuses(p) => format!("{}/statuses{}", forge_key(&p.account, &p.repo, ForgeItemKind::Commit, &p.sha), page_mark(p.page)),
             Req::Search(p) => format!("{}//search?q={}&k={:?}&p={}", p.account, crate::client::encode(&p.query), p.kind, p.page),
             Req::Counts(p) => format!("{}{COUNTS_MARK}{}", p.account, p.repo),
         }
@@ -104,6 +104,15 @@ impl Req {
             Payload::Statuses(a) if live(a.state) => LIVE_TTL_MS,
             _ => self.ttl_ms(),
         }
+    }
+}
+
+/// What a key of a further page of jobs or statuses ends with (FRG-237); the first page has none, so that its key stays as it was.
+fn page_mark(page: u32) -> String {
+    if page > 1 {
+        format!("?p={page}")
+    } else {
+        String::new()
     }
 }
 

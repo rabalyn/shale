@@ -150,14 +150,31 @@ fn tpl_030_without_a_capture_template_the_action_says_so_and_opens_nothing() {
 
 // spec: TPL-030
 #[test]
-fn tpl_030_the_action_capture_open_has_no_default_key_and_a_key_given_to_it_opens_the_menu() {
-    use crate::keys::{Action, Binding};
-    assert!(crate::keys::defs().any(|d| d.action == Action::CaptureOpen && d.id == "capture.open"));
+fn tpl_030_the_key_of_the_action_capture_open_is_ctrl_shift_n_and_opens_the_menu() {
+    use crate::keys::Action;
     let mut w = W::new("menu-key", &[("templates/notes/Todo.md", TODO), ("Host.md", HOST)]);
-    assert!(w.app.keymap.bindings(Action::CaptureOpen).is_empty(), "no default key");
-    w.app.keymap.set(Action::CaptureOpen, Binding::parse("Ctrl+Alt+Shift+K").unwrap()).unwrap();
-    w.key(Key::K, Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT);
+    w.key(Key::N, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(matches!(w.app.modal, Some(Modal::CaptureMenu(_))), "{:?}", w.hl.text);
+    assert!(w.app.keymap.bindings(Action::NotifyOpenNewest).is_empty());
+}
+
+// spec: KEY-087
+#[test]
+fn key_087_a_key_a_person_set_stays_and_the_default_of_capture_gives_way() {
+    use crate::keys::{Action, Binding, Keymap};
+    let saved = |v: &[(&str, &str)]| v.iter().map(|(id, k)| (id.to_string(), vec![k.to_string()])).collect();
+    let n = Binding::parse("Ctrl+Shift+N").unwrap();
+    for mac in [false, true] {
+        assert_eq!(Keymap::from_overrides_for(&saved(&[]), mac).bindings(Action::CaptureOpen), vec![n.clone()]);
+        for id in ["global.notify_open_newest", "global.search", "note.bold"] {
+            let k = Keymap::from_overrides_for(&saved(&[(id, "Ctrl+Shift+N")]), mac);
+            let other = crate::keys::defs().find(|d| d.id == id).unwrap().action;
+            assert_eq!(k.bindings(other), vec![n.clone()], "{id} keeps the key the person set");
+            assert!(k.bindings(Action::CaptureOpen).is_empty(), "{id}");
+        }
+        let own = Keymap::from_overrides_for(&saved(&[("capture.open", "Ctrl+Alt+C")]), mac);
+        assert_eq!(own.bindings(Action::CaptureOpen), vec![Binding::parse("Ctrl+Alt+C").unwrap()]);
+    }
 }
 
 // spec: TPL-031
@@ -818,4 +835,71 @@ fn tpl_093_the_question_of_a_template_is_the_title_of_the_window() {
     assert!(w.asking());
     assert!(w.painted("What"), "the question is the title: {:?}", w.hl.text);
     assert!(!w.painted("Command palette"), "{:?}", w.hl.text);
+}
+
+const PREPARE: &str = "---\ntemplate:\n  name: Preparation\n  kind: insert\n  key: ip\n  capture: {group: Insert}\n---\nPrepared: {{selection}}{{prompt:What}}\n";
+
+// spec: TPL-103
+#[test]
+fn tpl_103_a_drop_in_with_a_key_is_in_its_group_of_the_menu_and_goes_into_the_open_note() {
+    let mut w = W::new("drop-menu", &[("templates/notes/Drop-in/Preparation.md", PREPARE), ("templates/notes/Todo.md", TODO), ("Host.md", HOST)]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    w.app.capture_open();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("Into the open note") && w.painted("Captures") && w.painted("i   Insert ▸") && w.painted("t   Todo"), "{:?}", w.hl.text);
+    let y = |w: &W, t: &str| w.hl.text.iter().find(|(x, _)| x == t).unwrap().1.y;
+    assert!(y(&w, "i   Insert ▸") < y(&w, "t   Todo"), "the drop-ins are above the captures");
+    w.type_text("i");
+    w.type_text("p");
+    assert!(w.asking(), "{:?}", w.hl.text);
+    w.type_text("yes");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert!(!w.editing() && w.app.modal.is_none(), "no capture window");
+    assert!(w.app.notes[Path::new("Host.md")].text.contains("Prepared: yes"), "{:?}", w.app.notes[Path::new("Host.md")].text);
+}
+
+// spec: TPL-103
+#[test]
+fn tpl_103_without_a_note_open_for_editing_the_drop_ins_are_greyed_and_do_nothing() {
+    let twice = "---\ntemplate:\n  name: Other\n  kind: insert\n  key: ip\n---\nx\n";
+    let mut w = W::new("drop-blocked", &[("templates/notes/Drop-in/Preparation.md", PREPARE), ("templates/notes/Drop-in/Z.md", twice), ("templates/notes/Todo.md", TODO), ("Host.md", HOST)]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    // a note that is read, not edited, takes nothing
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+    w.app.capture_open();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("The note is not open for editing, so nothing was written"), "the reason is shown: {:?}", w.hl.text);
+    assert!(w.painted("Drop-in/Preparation: the key “ip” is the key of “Other” already"), "a key claimed twice is named: {:?}", w.hl.text);
+    w.type_text("i");
+    w.type_text("p");
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.app.modal, Some(Modal::CaptureMenu(_))) && !w.asking(), "a greyed drop-in does nothing");
+    w.key(Key::Escape, Modifiers::NONE);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.capture("t", &["milk"]);
+}
+
+// spec: TPL-103
+#[test]
+fn tpl_103_shale_capture_of_a_drop_in_goes_into_the_open_note_and_without_one_writes_nothing() {
+    let mut w = W::new("drop-cli", &[("templates/notes/Drop-in/Quote.md", "---\ntemplate:\n  key: iq\n---\n> {{selection}}\n"), ("Host.md", HOST)]);
+    let data = test_dir::TestDir::new("drop-cli-socket");
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+    let none = send(&mut w, &data, &["iq", "said", "so"], false).unwrap().unwrap_err();
+    assert!(none.message.contains("nothing was written") && w.app.modal.is_none(), "{none:?}");
+    assert_eq!(w.read("Host.md"), HOST);
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = false;
+    let listed = send(&mut w, &data, &[], true).unwrap().unwrap();
+    assert_eq!(listed.text, "iq\tQuote");
+    let done = send(&mut w, &data, &["iq", "said", "so"], false).unwrap().unwrap();
+    w.settle();
+    assert!(done.text.contains("open note"), "{}", done.text);
+    assert!(w.app.modal.is_none(), "no capture window");
+    let text = w.app.notes[Path::new("Host.md")].text.to_string();
+    assert!(text.contains("> said so") && text.contains("body"), "nothing of the note is replaced: {text:?}");
 }

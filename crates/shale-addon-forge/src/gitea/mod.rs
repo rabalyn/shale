@@ -323,24 +323,38 @@ impl Backend for Gitea {
         let repo = cx.account.repo_path(&p.repo);
         let id = number_id(&p.id)?;
         let mut run = map::run(&cx.get(&format!("/repos/{repo}/actions/runs/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
-        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs"), None) {
-            Ok(reply) => run.jobs = map::jobs(&cx.account.url, &reply.json()?),
+        let page = p.page.max(1);
+        let mut next_page = None;
+        let more = if page > 1 { format!("&page={page}") } else { String::new() };
+        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs?limit={INDEX_PAGE_GITEA}{more}"), None) {
+            Ok(reply) => {
+                let answer = reply.json()?;
+                let listed = answer.as_array().or_else(|| answer.get("jobs").and_then(Value::as_array)).map_or(0, Vec::len);
+                next_page = next_of(&reply, page, INDEX_PAGE_GITEA, listed);
+                run.jobs = map::jobs(&cx.account.url, &answer);
+            }
             Err(ForgeError::NotFound(_)) if !run.sha.is_empty() => {
-                let asked = ForgeStatusesParams { account: p.account.clone(), repo: p.repo.clone(), sha: run.sha.clone() };
+                let asked = ForgeStatusesParams { account: p.account.clone(), repo: p.repo.clone(), sha: run.sha.clone(), page: p.page };
                 if let Ok(Fetch::Fresh { value, .. }) = self.statuses(cx, &asked, None) {
+                    next_page = value.next_page;
                     run.jobs = value.statuses.into_iter().take(shale_source_protocol::MAX_FORGE_JOBS).map(|s| ForgeJob { id: String::new(), name: s.context, ci: s.ci, url: s.url }).collect();
                 }
             }
             Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
             Err(e) => return Err(e),
         }
-        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, next_page, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let sha = sha_id(&p.sha)?;
-        let combined = cx.get(&format!("/repos/{repo}/commits/{sha}/status?limit={INDEX_PAGE_GITEA}"), None)?.json()?;
+        let page = p.page.max(1);
+        let more = if page > 1 { format!("&page={page}") } else { String::new() };
+        let reply = cx.get(&format!("/repos/{repo}/commits/{sha}/status?limit={INDEX_PAGE_GITEA}{more}"), None)?;
+        let combined = reply.json()?;
+        let listed = combined.get("statuses").and_then(Value::as_array).map_or(0, Vec::len);
+        let next_page = next_of(&reply, page, INDEX_PAGE_GITEA, listed);
         let mut statuses: Vec<_> = combined
             .get("statuses")
             .and_then(Value::as_array)
@@ -354,7 +368,7 @@ impl Backend for Gitea {
             .collect();
         statuses.truncate(shale_source_protocol::MAX_FORGE_PAGE);
         let state = shared::combined(&statuses);
-        Ok(Fetch::Fresh { value: ForgeStatusesAnswer { state, statuses, stale: false, fetched_at: String::new() }, etag: None })
+        Ok(Fetch::Fresh { value: ForgeStatusesAnswer { state, statuses, next_page, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn search(&self, cx: &Cx, p: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {

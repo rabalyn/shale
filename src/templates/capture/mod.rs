@@ -26,12 +26,14 @@ pub use keys::Keys;
 pub use plan::{insert, Spot};
 pub use window::{Back, Dest, Menu, MenuStep, Outcome, Window};
 
+use super::model::Kind;
 use super::source::{List, Shipped};
 use super::{resolve, Template};
 use std::path::Path;
 
-/// The capture templates of the vault at `root` (the vault's own and the shipped ones), in the order of the menus.
+/// The templates of the capture menu of the vault at `root` (the vault's own and the shipped ones), in the order of the menus: the
+/// captures and the drop-ins (TPL-103).
 pub fn templates(root: &Path, shipped: &[Box<dyn Shipped>]) -> Vec<Template> {
     let list = List::build(root, shipped);
-    list.entries.iter().filter(|e| e.kinds.contains(&super::model::Kind::Capture)).filter_map(|e| resolve(root, shipped, &e.id).ok()).collect()
+    list.entries.iter().filter(|e| e.kinds.iter().any(|k| matches!(k, Kind::Capture | Kind::Insert))).filter_map(|e| resolve(root, shipped, &e.id).ok()).collect()
 }

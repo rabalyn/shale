@@ -982,3 +982,167 @@ fn ppl_041_the_people_answer_is_a_group_block_with_one_line_per_member_in_the_or
     w.settle();
     assert_eq!(w.read("Meetings/Meeting.md"), "## Team\n\n> [!group] [[Team A]]\n> - [[Ada Lovelace]]\n> - [[Bob Stone]]\n\nEnd\n");
 }
+
+const ASK_DROP: &str = "{{prompt:Who}} decided\n";
+
+impl W {
+    /// `Host.md` open with the text [`HOST`], and the question of the drop-in `Drop-in/Ask` asked.
+    fn drop_in_asked(tag: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Drop-in/Ask.md", ASK_DROP), ("Host.md", HOST), ("Other.md", "other\n")]);
+        w.app.open(Path::new("Host.md"), false);
+        w.settle();
+        w.app.insert_template(Path::new("Host.md"), "Drop-in/Ask");
+        w.hl.frames(&mut w.app, 3);
+        assert!(w.asking(), "{:?}", w.hl.text);
+        w
+    }
+
+    fn answer_who(&mut self) {
+        self.type_text("Ada");
+        self.key(Key::Enter, Modifiers::NONE);
+        self.settle();
+    }
+
+    fn toasted(&self, part: &str) -> bool {
+        self.app.toasts.iter().any(|(t, _)| t.contains(part))
+    }
+
+    fn unchanged(&self) {
+        assert_eq!(self.host(), HOST, "the note keeps its text");
+        assert_eq!(self.read("Host.md"), HOST, "and so does its file");
+        assert_eq!(self.read("Other.md"), "other\n");
+        assert_eq!(self.app.notes.get(Path::new("Other.md")).map(|d| (*d.text).clone()).unwrap_or_else(|| "other\n".into()), "other\n");
+    }
+}
+
+// spec: TPL-099
+#[test]
+fn tpl_099_a_template_in_the_drop_in_folder_is_an_insert_one_unless_it_says_otherwise() {
+    let kinds = |id: &str, text: &str| super::Template::parse(id, text).unwrap().kinds;
+    assert_eq!(kinds("Drop-in/Ask", ASK_DROP), [super::Kind::Insert]);
+    assert_eq!(kinds("mine/capture/Note", "x\n"), [super::Kind::Capture]);
+    assert_eq!(kinds("New notes/Person", "x\n"), [super::Kind::NewNote]);
+    assert_eq!(kinds("Drop-in", "x\n"), [super::Kind::NewNote], "the file name is no folder");
+    assert_eq!(kinds("Drop-in/Ask", "---\ntemplate:\n  kind: new-note\n---\nx\n"), [super::Kind::NewNote]);
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_a_cancelled_question_changes_nothing() {
+    let mut w = W::drop_in_asked("drop-cancel");
+    w.type_text("Ada");
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.asking());
+    w.unchanged();
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_a_note_switched_during_the_question_gets_nothing_and_neither_does_the_other() {
+    let mut w = W::drop_in_asked("drop-switch");
+    w.app.open(Path::new("Other.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    w.answer_who();
+    assert!(w.toasted("not open for editing"), "{:?}", w.app.toasts);
+    // back to the note: nothing was kept back for it
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    w.unchanged();
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_a_note_closed_during_the_question_gets_nothing() {
+    let mut w = W::drop_in_asked("drop-closed");
+    for t in w.app.tabbar.tabs.iter_mut() {
+        t.view = crate::app::View::Empty;
+    }
+    w.hl.frames(&mut w.app, 3);
+    w.answer_who();
+    assert!(w.toasted("not open for editing"), "{:?}", w.app.toasts);
+    assert_eq!(w.read("Host.md"), HOST);
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_a_note_whose_text_changed_during_the_question_gets_nothing() {
+    let mut w = W::drop_in_asked("drop-changed");
+    w.app.notes.get_mut(Path::new("Host.md")).unwrap().text = "Somebody else's line\n".to_string().into();
+    w.answer_who();
+    assert!(w.toasted("changed while the template was asked"), "{:?}", w.app.toasts);
+    assert_eq!(w.host(), "Somebody else's line\n");
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_an_unreadable_note_and_one_with_a_conflict_copy_get_nothing() {
+    let mut w = W::drop_in_asked("drop-unreadable");
+    w.app.notes.get_mut(Path::new("Host.md")).unwrap().unreadable = Some("broken".into());
+    w.answer_who();
+    assert!(w.toasted("could not be read"), "{:?}", w.app.toasts);
+    assert_eq!(w.host(), HOST);
+
+    let copy = "Host (conflicted copy 2026-12-03).md";
+    let mut w = W::new("drop-conflict", &[("templates/notes/Drop-in/Ask.md", ASK_DROP), ("Host.md", HOST), (copy, "mine\n")]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    assert!(!w.app.vault.as_ref().unwrap().copies_of(Path::new("Host.md")).is_empty(), "the copy is seen as one");
+    w.app.insert_template(Path::new("Host.md"), "Drop-in/Ask");
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.asking() && w.toasted("conflict copy") && w.host() == HOST, "{:?}", w.app.toasts);
+}
+
+// spec: TPL-100
+#[test]
+fn tpl_100_a_drop_in_replaces_the_selection_and_one_undo_gives_the_exact_old_text_with_its_front_matter() {
+    let drop = "---\nstatus: draft\n---\n## Decision of {{selection}}\n{{cursor}}\n";
+    let old = "---\ntitle: Host\n---\n# Top\n\n## Part\n\nthe budget\n\ntail";
+    let mut w = W::new("drop-undo", &[("templates/notes/Drop-in/Decision.md", drop), ("Host.md", old)]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    let at = old.find("the budget").unwrap();
+    let mut state = eframe::egui::TextEdit::load_state(w.hl.ctx(), w.app.tabbar.tabs[w.app.tabbar.active].editor.id).unwrap_or_default();
+    let (a, b) = (crate::markdown::byte_to_char(old, at), crate::markdown::byte_to_char(old, at + "the budget".len()));
+    state.cursor.set_char_range(Some(eframe::egui::text::CCursorRange::two(eframe::egui::text::CCursor::new(a), eframe::egui::text::CCursor::new(b))));
+    state.store(w.hl.ctx(), w.app.tabbar.tabs[w.app.tabbar.active].editor.id);
+    w.app.insert_template(Path::new("Host.md"), "Drop-in/Decision");
+    w.settle();
+    assert_eq!(w.host(), "---\ntitle: Host\nstatus: draft\n---\n# Top\n\n## Part\n\n### Decision of the budget\n\n\n\ntail");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.host(), old, "one Ctrl+Z gives the exact old text, front matter and all");
+}
+
+// spec: TPL-101
+#[test]
+fn tpl_101_the_headings_of_a_drop_in_follow_the_level_of_the_place_it_goes_to() {
+    use super::merge::fit_at;
+    let body = "## Meeting\n\n### Points\n```\n## in code\n```\n";
+    let fit = |note: &str, at: usize| fit_at(note, at, body, body.len()).0;
+    assert_eq!(fit("plain text\n", 11), body, "above the first heading it is kept as written");
+    assert_eq!(fit("# Note\n\n", 8), body, "below level 1 it is level 2 already");
+    assert_eq!(fit("# a\n## b\n### c\n", 15), "#### Meeting\n\n##### Points\n```\n## in code\n```\n");
+    assert_eq!(fit("###### deep\n", 12), "###### Meeting\n\n###### Points\n```\n## in code\n```\n", "no level below 6");
+    assert_eq!(fit("## b\n# a\n", 9), body, "the nearest heading above says the level");
+    assert_eq!(fit("### c\n```\n\n```\n", 10), body, "inside a code block nothing moves");
+    // a block starts a line of its own, and the cursor goes with the marks that are added
+    assert_eq!(fit_at("# a\n## b\nword", 13, "## X y", 6), ("\n### X y".to_string(), 8));
+    assert_eq!(fit_at("word", 4, "just words", 4), ("just words".to_string(), 4));
+}
+
+// spec: TPL-102
+#[test]
+fn tpl_102_insert_template_lists_the_drop_ins_first_and_the_new_note_templates_in_a_sub_menu() {
+    let mut w = W::new("drop-menu", &[("templates/notes/Drop-in/Decision.md", "## D\n"), ("templates/notes/New notes/Person.md", "# P\n"), ("Host.md", HOST)]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    let more = w.hl.find_label(&mut w.app, "⋯");
+    w.hl.click(&mut w.app, more.center(), PointerButton::Primary);
+    w.click_text("Insert template");
+    assert!(w.painted("Decision") && w.painted("Hello"), "{:?}", w.hl.text);
+    assert!(!w.painted("Drop-in") && !w.painted("Person"), "the drop-ins are listed at once, the others are in the sub-menu: {:?}", w.hl.text);
+    assert!(w.at("Decision").y < w.at("New-note templates").y, "{:?}", w.hl.text);
+    w.click_text("New-note templates");
+    w.click_text("New notes");
+    assert!(w.painted("Person"), "{:?}", w.hl.text);
+}
