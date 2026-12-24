@@ -1,6 +1,5 @@
 use super::*;
 use crate::fake_server::{account, all_types, FakeNetbox, Fault, URL};
-use crate::net::MAX_AT_ONCE;
 use serde_json::json;
 use shale_source_protocol::validate::Validate;
 use std::collections::BTreeSet;
@@ -278,7 +277,9 @@ fn nbx_018_no_more_than_four_requests_are_on_their_way_at_once() {
     let mut net = three_sites();
     net.hold = true;
     page(&net, &all_types(), THREE, "");
-    assert_eq!(net.most_at_once(), MAX_AT_ONCE);
+    // (the number itself: compared with the constant, a raised limit would pass)
+    assert!(net.urls().len() > 4, "more than four wait: {}", net.urls().len());
+    assert_eq!(net.most_at_once(), 4);
 }
 
 // spec: NBX-018
