@@ -920,7 +920,7 @@ fn paged_trash(tag: &str, limit: usize) -> (W, i64) {
     (w, trash)
 }
 
-// spec: MAIL-258
+// spec: MAIL-258, EXT-464
 #[test]
 fn mail_258_the_end_of_a_listed_folder_brings_the_next_headers_until_there_are_none() {
     let (mut w, trash) = paged_trash("older", 1);
@@ -975,7 +975,7 @@ fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
     assert_eq!(w.subjects()[1], "Moved late");
 }
 
-// spec: MAIL-260, MAIL-259
+// spec: MAIL-260, MAIL-259, EXT-464
 #[test]
 fn mail_260_the_end_of_the_hits_of_a_search_brings_the_next_ones_until_there_are_none() {
     let mut w = W::new("morehits", true);
