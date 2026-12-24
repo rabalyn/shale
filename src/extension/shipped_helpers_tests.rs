@@ -70,7 +70,7 @@ fn launcher(id: &str, root: &std::path::Path) -> ProcessLauncher {
     let (helper, manifest) = shipped(id);
     assert!(crate::sandbox::support().files, "this system confines programs: {}", crate::sandbox::support().describe());
     let launcher = ProcessLauncher::new(id, helper, root.to_path_buf()).unwrap();
-    let launcher = launcher.capabilities(manifest.capabilities);
+    let launcher = launcher.capabilities(manifest.granted());
     let cmd = launcher.command().unwrap_or_else(|e| panic!("{id}: the helper is refused: {e}"));
     assert_eq!(cmd.get_program(), "/usr/bin/sandbox-exec", "{id}: the helper runs under its Seatbelt profile, never without it");
     launcher
@@ -213,7 +213,7 @@ fn ext_069_the_caldav_helper_syncs_under_its_macos_profile() {
 fn start_through_the_app(id: &str, root: &Path) -> (Box<dyn Launcher>, super::launch::Link) {
     let (helper, manifest) = shipped(id);
     let launchers = super::app::system_launchers(root);
-    let caps = manifest.capabilities.clone();
+    let caps = manifest.granted();
     let made = if !manifest.engines.is_empty() || !manifest.sinks.is_empty() {
         let (read, write) = (root.join("run-in"), root.join("run-out"));
         std::fs::create_dir_all(&read).unwrap();
@@ -308,7 +308,7 @@ fn ext_269_the_tex_programs_of_the_latex_helper_stay_in_its_macos_profile() {
     // the engine of the shipped manifest, started as the export starts it: a ticket of `LatexSource` with the launchers of the app (EXT-275)
     let (helper, manifest) = shipped("latex");
     let decl = manifest.engines.first().cloned().expect("the LaTeX add-on declares its engine");
-    let engine = Engine { addon: manifest.id.clone(), addon_name: manifest.name.clone().unwrap_or_default(), decl, helper, capabilities: manifest.capabilities.clone(), on: true };
+    let engine = Engine { addon: manifest.id.clone(), addon_name: manifest.name.clone().unwrap_or_default(), decl, helper, capabilities: manifest.granted(), on: true };
     let root = dir.join("data");
     let launch_root = root.clone();
     let make: MakeLauncher = std::sync::Arc::new(move |id, helper, caps, read, write| super::app::system_launchers(&launch_root).sink_launcher(id, helper, caps, read, write));

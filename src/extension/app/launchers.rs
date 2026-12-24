@@ -41,7 +41,7 @@ impl Launchers for Processes {
         // a chat helper has no network of its own: it reaches the account's servers through the connection broker (EXT-173)
         #[cfg(unix)]
         if crate::extension::chat::broker::brokered(id) {
-            return Ok(Box::new(crate::extension::chat::broker::BrokeredLauncher::new(id, helper, self.data_root.clone())));
+            return Ok(Box::new(crate::extension::chat::broker::BrokeredLauncher::new(id, helper, self.data_root.clone()).storage(caps.storage)));
         }
         Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
     }

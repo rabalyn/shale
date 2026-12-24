@@ -15,6 +15,23 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Make every plain file of `dir` readable by its owner only (0600 on Unix); a link is left alone.
+pub fn make_files_private(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
 /// Write `bytes` to `path` so that the file appears whole or not at all, with mode 0600 on Unix: a temporary file next to it, synced, then a rename. This is
 /// the file crate's function, the one implementation the program uses too (DATA-004, #1366): on any error the old file is untouched and no temporary file stays.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -69,5 +86,29 @@ mod tests {
         assert_eq!((a.len(), b.len()), (16, 16));
         assert_ne!(a, b);
         assert_eq!(hex(&[0, 255, 16]), "00ff10");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_tests {
+    use super::make_files_private;
+    use std::os::unix::fs::PermissionsExt;
+
+    // spec: EXT-490
+    #[test]
+    fn ext_490_the_files_of_a_store_are_made_private_and_a_link_is_left_alone() {
+        let dir = test_dir::TestDir::new("matrix-private");
+        let (store, outside) = (dir.join("store"), dir.join("outside"));
+        std::fs::create_dir_all(&store).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for f in [store.join("matrix-sdk-crypto.sqlite3"), store.join("matrix-sdk-state.sqlite3-wal"), outside.clone()] {
+            std::fs::write(&f, b"x").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, store.join("link")).unwrap();
+        make_files_private(&store).unwrap();
+        assert_eq!(mode(&store.join("matrix-sdk-crypto.sqlite3")), 0o600);
+        assert_eq!(mode(&store.join("matrix-sdk-state.sqlite3-wal")), 0o600);
+        assert_eq!(mode(&outside), 0o644, "what a link leads to is not touched");
     }
 }

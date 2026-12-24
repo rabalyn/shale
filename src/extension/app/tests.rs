@@ -5,15 +5,16 @@
 #![cfg(test)]
 
 use super::grant::{revoke, GrantView, WriteGrant};
-use super::page::{capability_words, name_of, Page, Source, State, CAPABILITIES_UNKNOWN};
+use super::page::{capability_words, name_of, permission_words, Page, Source, State, CAPABILITIES_UNKNOWN};
 use super::requires::{needs, notice, record, Fix};
-use super::testkit::{fixture, linux, plain, quick, strings, wait_for, waker, VERSION};
+use super::testkit::{fixture, linux, plain, quick, strings, wait_for, waker, with_manifest, VERSION};
 use super::{shipped_dir, Check};
 use crate::extension::host::Status;
 use crate::extension::package::installer::Kind;
 use crate::extension::supervise::Timing;
 use crate::vault_state::{VaultData, VaultSettings};
 use shale_source_protocol::Capabilities;
+use shale_source_protocol::Manifest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -292,6 +293,42 @@ fn ext_087_the_page_says_why_nothing_is_installed_where_the_build_ships_its_add_
     assert_eq!(capability_words(&Capabilities::default()), "none: it cannot reach the network or start programs");
     assert_eq!(name_of("git-sync"), "Git sync");
     assert_eq!(name_of("zammad"), "Zammad");
+}
+
+// spec: EXT-490
+#[test]
+fn ext_490_the_permissions_of_an_add_on_with_storage_say_that_it_keeps_files_and_how_much() {
+    let manifest = |tail: &str| toml::from_str::<Manifest>(&format!("id = \"x\"\nname = \"X\"\nversion = \"1.0.0\"\nfamilies = [\"chat\"]\nprotocol = {{ min = \"1.0\", max = \"1.0\" }}\n{tail}")).unwrap();
+    let plain = "none: it cannot reach the network or start programs";
+    assert_eq!(permission_words(&manifest("")), plain);
+    assert_eq!(permission_words(&manifest("[storage]\nwhy = \"Keys\"\nmax_size = 1073741824\n[[storage.files]]\nglob = \"*.db\"")), format!("{plain}; keeps files of its own on this computer (up to 1.0 GB): Keys"));
+}
+
+// spec: EXT-493
+#[test]
+fn ext_493_harm_in_the_folder_refuses_a_start_and_stops_a_running_add_on_until_the_person_starts_it() {
+    let storage = "[storage]\nwhy = \"Keys\"\nmax_size = 1073741824\n[[storage.files]]\nglob = \"*.db\"\nkind = \"sqlite\"\n";
+    let mut f = with_manifest("watch", "paper", "", storage);
+    let on = strings(&["paper"]);
+    let folder = crate::extension::launch::work_dir(&f.data, "paper");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("keys.db");
+    std::fs::write(&file, [b'x'; 600]).unwrap();
+    let why = f.app.start("paper", &on, &waker()).unwrap_err();
+    assert!(why.contains("keys.db should be a database"), "{why}");
+    assert!(f.app.status("paper").is_none() && f.app.is_stopped_by_person("paper") && f.app.why_stopped("paper") == why);
+    std::fs::remove_file(&file).unwrap();
+    f.app.allow_start("paper");
+    f.app.start("paper", &on, &waker()).unwrap();
+    wait_for("the add-on to run", || f.app.status("paper") == Some(Status::Running));
+    std::fs::write(&file, [b'x'; 600]).unwrap();
+    let mut told = Vec::new();
+    wait_for("the watcher to stop it", || {
+        told.extend(f.app.tick(&on));
+        f.app.status("paper").is_none()
+    });
+    assert!(told.iter().any(|t| t.starts_with("Paper was stopped because keys.db")), "{told:?}");
+    assert!(f.app.is_stopped_by_person("paper") && file.exists());
 }
 
 // ---------------------------------------------------------------- EXT-039: the words

@@ -353,13 +353,28 @@ impl MatrixHandle {
     }
 }
 
-impl Drop for MatrixHandle {
-    fn drop(&mut self) {
+impl MatrixHandle {
+    /// Ends the thread and waits for it: the runtime ends with it, which lets the SDK's database work finish and closes the stores (EXT-491). Safe to repeat.
+    pub fn stop(&mut self) {
         let _ = self.input.send(Input::Shutdown);
         if let Some(thread) = self.thread.take() {
             // a thread that panicked has nothing more to say; the join only waits for the end
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+impl MatrixHandle {
+    /// Whether the thread has been ended and joined.
+    pub(crate) fn stopped(&self) -> bool {
+        self.thread.is_none()
+    }
+}
+
+impl Drop for MatrixHandle {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
