@@ -1465,3 +1465,17 @@ fn nbx_016_a_download_picked_in_the_list_at_a_place_in_a_table_row_becomes_its_e
     w.finished();
     assert_eq!(w.text(), format!("{ROW}{}", embed_of(&w.vault, &w.saved()[0])));
 }
+
+// spec: NBX-016, EXT-522
+#[test]
+fn ext_522_a_download_after_a_typed_bar_in_a_table_row_becomes_the_embed() {
+    let mut w = W::new("dl-bar-typed", "dwi").consent();
+    w.start(ROW);
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("A1|22.jpg");
+    w.hl.frame(&mut w.app, vec![Event::Text(format!("[[{} A1|2", w.letter))]);
+    w.until("A1|22.jpg");
+    w.pick_download();
+    w.finished();
+    assert_eq!(w.text(), format!("{ROW}{}", embed_of(&w.vault, &w.saved()[0])));
+}
