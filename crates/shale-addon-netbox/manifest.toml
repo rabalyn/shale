@@ -31,6 +31,7 @@ card_paths = [
     "/ipam/prefixes/{id}/",
     "/ipam/vlans/{id}/",
     "/dcim/sites/{id}/",
+    "/dcim/locations/{id}/",
     "/dcim/racks/{id}/",
     "/circuits/circuits/{id}/",
     "/virtualization/clusters/{id}/",
@@ -96,6 +97,13 @@ label = "Search sites"
 kind = "checkbox"
 default = true
 help = "Needs the permission to view sites (dcim.view_site)."
+
+[[account_schema.fields]]
+id = "search_locations"
+label = "Search locations"
+kind = "checkbox"
+default = true
+help = "Needs the permission to view locations (dcim.view_location)."
 
 [[account_schema.fields]]
 id = "search_racks"
