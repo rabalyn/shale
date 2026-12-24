@@ -4,19 +4,17 @@
 
 use super::tab::{DiagramTab, Why};
 use crate::extension::diagram::{Built, DiagramError, Edited, Reply, Session};
+use crate::i18n::tr;
 use crate::scheduler::Retry;
 use crate::vault::Stamp;
 use serde_json::json;
 use shale_source_protocol::EditOp;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The most undo steps (EXT-353).
 const MAX_UNDO: usize = 200;
-
-/// How long a save that the window waits for (a close, a switch of the vault, the end of the program) waits for one answer; each call to the add-on has its own limit, which is shorter.
-const WAIT_FOR_ADDON: Duration = Duration::from_secs(60);
 
 /// Ops of one page.
 #[derive(Clone)]
@@ -32,6 +30,21 @@ enum Kind {
     Redo,
 }
 
+/// Something that happened to the edits, for a message.
+pub(crate) enum Notice {
+    Failed(String),
+    /// An edit was refused; it and what waited behind it, so many changes in all, were not made.
+    Dropped(usize, String),
+}
+
+/// An edit whose outcome is not known to be the same on both sides is mended by opening the session again on `base` and applying `log`: the logs cannot drift.
+enum InStep {
+    Yes,
+    Due,
+    Running(Reply<()>),
+    Failed,
+}
+
 pub(crate) struct Doc {
     /// The bytes the file had when it was opened or last written: what a write is checked against.
     pub base: Arc<[u8]>,
@@ -44,6 +57,14 @@ pub(crate) struct Doc {
     /// What was applied since `base`, in order.
     log: Vec<Step>,
     building: Option<(Reply<Built>, usize)>,
+    /// Whether the add-on's session holds what `log` holds.
+    step: InStep,
+    /// The session was opened again because a built file did not cover the log: a second time is a failure, not a loop.
+    resynced: bool,
+    /// A save was asked for: the file is built without waiting and written when it is there.
+    want_save: bool,
+    /// What the window has to tell the person.
+    pub notices: Vec<Notice>,
     built: Option<Built>,
     /// Why the last save or edit did not work, in words.
     pub error: Option<String>,
@@ -65,6 +86,10 @@ impl Doc {
             flight: None,
             log: Vec::new(),
             building: None,
+            step: InStep::Yes,
+            resynced: false,
+            want_save: false,
+            notices: Vec::new(),
             built: None,
             error: None,
             retry: Retry::default(),
@@ -83,19 +108,36 @@ impl Doc {
         self.log.len() + self.queue.len() + usize::from(self.flight.is_some())
     }
 
-    /// No op is on its way.
+    /// No op is on its way, and the session holds what the window holds.
     fn idle(&self) -> bool {
-        self.flight.is_none() && self.queue.is_empty()
+        self.flight.is_none() && self.queue.is_empty() && self.in_step()
+    }
+
+    pub(crate) fn in_step(&self) -> bool {
+        matches!(self.step, InStep::Yes)
     }
 
     /// A save is on its way or nothing needs one now: the autosave has nothing to do.
     pub(crate) fn waits(&self) -> bool {
-        !self.idle() || self.building.is_some()
+        self.flight.is_some() || !self.queue.is_empty() || self.building.is_some() || matches!(self.step, InStep::Due | InStep::Running(_))
     }
 
     /// The checked file that holds every change.
     pub(crate) fn built(&self) -> Option<&Built> {
         self.built.as_ref().filter(|b| self.idle() && b.covered == self.log.len())
+    }
+
+    /// A save that was asked for is on its way.
+    pub(crate) fn saving(&self) -> bool {
+        self.want_save && self.dirty()
+    }
+
+    pub(crate) fn save_wanted(&self) -> bool {
+        self.want_save
+    }
+
+    pub(crate) fn want_save(&mut self) {
+        self.want_save = self.dirty();
     }
 
     pub(crate) fn base_stamp(&self) -> Stamp {
@@ -127,11 +169,19 @@ impl Doc {
         self.ours = Some(stamp);
         self.log.drain(..built.covered.min(self.log.len()));
         self.built = None;
+        self.want_save = false;
         self.error = None;
         self.retry.clear();
     }
 
+    fn lost(&mut self, why: String) {
+        if self.failed(why.clone()) {
+            self.notices.push(Notice::Failed(why));
+        }
+    }
+
     pub(crate) fn failed(&mut self, why: String) -> bool {
+        self.want_save = false;
         let new = self.error.as_deref() != Some(why.as_str());
         self.error = Some(why);
         self.retry.failed(self.last_edit, crate::scheduler::now());
@@ -139,7 +189,7 @@ impl Doc {
     }
 
     fn send(&mut self, session: &Session) {
-        if self.flight.is_some() {
+        if self.flight.is_some() || !self.in_step() {
             return;
         }
         if let Some((step, kind)) = self.queue.pop_front() {
@@ -170,15 +220,18 @@ impl Doc {
                 Some(page)
             }
             Err(e) => {
-                // (the op did not happen: an undo or redo step stays where it was, and what waited behind it is based on it)
+                let page = step.page.clone();
+                // (whether the add-on made the op is not known: the session is brought back to `log`. An undo or redo step stays where it was, and what waited behind it is based on it)
                 match kind {
                     Kind::Undo => self.undo.push(step),
                     Kind::Redo => self.redo.push(step),
                     Kind::New => {}
                 }
+                self.notices.push(Notice::Dropped(1 + self.queue.len(), e.to_string()));
                 self.queue.clear();
                 self.error = Some(e.to_string());
-                None
+                self.step = InStep::Due;
+                Some(page)
             }
         }
     }
@@ -186,17 +239,36 @@ impl Doc {
     fn built_answered(&mut self, result: Result<Built, DiagramError>) {
         let Some((_, asked)) = self.building.take() else { return };
         match result {
-            Ok(built) if self.idle() && asked == self.log.len() => self.built = Some(built),
+            Ok(built) if self.idle() && asked == self.log.len() => {
+                if built.covered == self.log.len() {
+                    self.resynced = false;
+                    self.built = Some(built);
+                } else if std::mem::replace(&mut self.resynced, true) {
+                    self.lost(tr("diagram-out-of-step"));
+                } else {
+                    self.step = InStep::Due;
+                }
+            }
             // (changed meanwhile: the next save asks again)
             Ok(_) => {}
-            Err(e) => {
-                self.failed(e.to_string());
-            }
+            Err(e) => self.lost(e.to_string()),
         }
     }
 
-    /// Asks for the file when there is something to save and nothing on its way.
+    /// Sends the session what it has to hold, when the two may differ.
+    fn resync(&mut self, session: &Session) {
+        if matches!(self.step, InStep::Due) && self.flight.is_none() {
+            let steps = self.log.iter().map(|s| (s.page.clone(), s.ops.clone())).collect();
+            self.step = InStep::Running(session.rebase(Arc::clone(&self.base), steps));
+        }
+    }
+
+    /// Asks for the file when there is something to save and nothing on its way. A session that could not be brought back is tried again first.
     pub(crate) fn start_build(&mut self, session: &Session) {
+        if matches!(self.step, InStep::Failed) {
+            self.step = InStep::Due;
+            self.resync(session);
+        }
         if self.dirty() && self.idle() && self.building.is_none() && self.built().is_none() {
             self.building = Some((session.build(utc_stamp(crate::time::now()), self.foreign_base()), self.log.len()));
         }
@@ -208,35 +280,22 @@ impl Doc {
         if let Some(result) = self.flight.as_mut().and_then(|f| f.0.poll()) {
             page = self.answered(result);
         }
+        if let InStep::Running(reply) = &mut self.step {
+            match reply.poll() {
+                None => {}
+                Some(Ok(())) => self.step = InStep::Yes,
+                Some(Err(e)) => {
+                    self.step = InStep::Failed;
+                    self.lost(e.to_string());
+                }
+            }
+        }
+        self.resync(session);
         self.send(session);
         if let Some(result) = self.building.as_mut().and_then(|b| b.0.poll()) {
             self.built_answered(result);
         }
         page
-    }
-
-    /// Waits until the checked file holds every change, or it cannot be made.
-    fn settle(&mut self, session: &Session) -> Option<String> {
-        let mut page = None;
-        loop {
-            self.send(session);
-            if let Some(flight) = self.flight.as_mut() {
-                let result = flight.0.wait(&|| false, WAIT_FOR_ADDON);
-                page = self.answered(result).or(page);
-                continue;
-            }
-            if !self.dirty() || self.built().is_some() {
-                return page;
-            }
-            self.start_build(session);
-            let Some(building) = self.building.as_mut() else { return page };
-            let result = building.0.wait(&|| false, WAIT_FOR_ADDON);
-            let failed = result.is_err();
-            self.built_answered(result);
-            if failed {
-                return page;
-            }
-        }
     }
 
     /// What goes to the recovery folder (DATA-011, EXT-367): the checked file when it holds every change, else the bytes the edits are based on and the edits.
@@ -263,15 +322,29 @@ impl DiagramTab {
         self.doc.as_ref().is_some_and(Doc::dirty)
     }
 
+    /// The file is not to be opened again: there are edits, or the session is being brought back.
+    pub(super) fn holds_edits(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.dirty() || !d.in_step())
+    }
+
+    /// An edit is accepted: not while the file is on its way to being opened again.
+    pub(super) fn takes_edits(&self) -> bool {
+        self.watch.reopen.is_none()
+    }
+
     /// The person's change of the page shown.
     pub(super) fn apply(&mut self, ops: Vec<EditOp>) {
+        if !self.takes_edits() {
+            return;
+        }
         let (Some(page), Some(doc)) = (self.current.clone(), self.doc.as_mut()) else { return };
         doc.push(Step { page, ops }, Kind::New);
         self.pump_edits();
     }
 
     pub(super) fn undo(&mut self) {
-        let Some(doc) = self.doc.as_mut().filter(|d| d.can_undo()) else { return };
+        let takes = self.takes_edits();
+        let Some(doc) = self.doc.as_mut().filter(|d| takes && d.can_undo()) else { return };
         if let Some(step) = doc.undo.pop() {
             doc.push(step, Kind::Undo);
         }
@@ -279,7 +352,8 @@ impl DiagramTab {
     }
 
     pub(super) fn redo(&mut self) {
-        let Some(doc) = self.doc.as_mut().filter(|d| d.can_redo()) else { return };
+        let takes = self.takes_edits();
+        let Some(doc) = self.doc.as_mut().filter(|d| takes && d.can_redo()) else { return };
         if let Some(step) = doc.redo.pop() {
             doc.push(step, Kind::Redo);
         }
@@ -290,14 +364,6 @@ impl DiagramTab {
     pub(crate) fn pump_edits(&mut self) {
         let (Some(doc), Some(session)) = (self.doc.as_mut(), self.session.as_ref()) else { return };
         if let Some(page) = doc.pump(session) {
-            self.page_changed(page);
-        }
-    }
-
-    /// [`DiagramTab::pump_edits`] until the file is there, for a save that cannot go on without it.
-    pub(crate) fn settle_edits(&mut self) {
-        let (Some(doc), Some(session)) = (self.doc.as_mut(), self.session.as_ref()) else { return };
-        if let Some(page) = doc.settle(session) {
             self.page_changed(page);
         }
     }

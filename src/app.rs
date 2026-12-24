@@ -2008,6 +2008,7 @@ impl ShaleApp {
         }
         // with nothing unsaved the lock of the vault that is left is not asked for: a job of that vault may hold it (SYNC-146)
         if self.first_dirty_buffer(Path::new("")).is_some() {
+            self.settle_diagrams(diagram_save::LEAVE_LIMIT);
             // (what stays unsaved is looked at below)
             let _ = self.flush_all();
         }

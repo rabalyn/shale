@@ -211,6 +211,10 @@ pub(crate) struct Seen {
     pub pages: Mutex<Vec<(String, String)>>,
     pub closes: Mutex<Vec<String>>,
     pub got_cancel: AtomicUsize,
+    /// While set, `diagram/save` is not answered: a gate, so that a test sees what goes on meanwhile.
+    pub hold_save: AtomicBool,
+    /// The next `diagram/edit` is made and then answered with something that is not an answer.
+    pub bad_edit_answer: AtomicBool,
     /// The calls of `diagram/edit` and of `diagram/save`.
     pub edits: AtomicUsize,
     pub saves: AtomicUsize,
@@ -487,6 +491,7 @@ fn on_edit(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
         boxes.lose_an_item();
     }
     match boxes.apply(&p.ops) {
+        Ok(_) if seen.bad_edit_answer.swap(false, Ordering::SeqCst) => peer.answer(r, json!({"bad": true})),
         Ok(inverse) => peer.answer(r, DiagramEdited { revision: boxes.revision, removed: Vec::new(), inverse }),
         Err(why) => peer.refuse(r, why),
     }
@@ -494,6 +499,9 @@ fn on_edit(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
 
 fn on_save(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Open) {
     seen.saves.fetch_add(1, Ordering::SeqCst);
+    while seen.hold_save.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let Ok(p) = serde_json::from_value::<DiagramSave>(r.params.clone()) else { return peer.refuse(r, "bad params") };
     let Some(session) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
     let Some(boxes) = &session.boxes else { return peer.refuse(r, "not a file of boxes") };

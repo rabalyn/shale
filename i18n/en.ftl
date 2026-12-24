@@ -1393,6 +1393,14 @@ diagram-save-tip = Write the changes to the file now
 diagram-unsaved = Not saved yet
 diagram-save-failed = “{ $name }” was not saved: { $why } The file stays as it was and your changes stay in the tab.
 diagram-save-gone = The file was deleted or renamed.
+diagram-out-of-step = The add-on and Shale do not agree about the changes.
+diagram-dropped = { $name }: { $count ->
+    [one] 1 change was
+   *[other] { $count } changes were
+} not made: { $why }
+diagram-not-checked = { $name }: the changes are not finished or could not be checked, so there is no file to save.
+diagram-leave-saving = Saving the diagrams…
+diagram-leave-still-saving = A diagram is still being saved, so the vault is not left.
 diagram-save-separate = Save my version as a separate file
 diagram-save-separate-tip = Write your version to a new file next to this one
 diagram-saved-separately = Your version is saved as “{ $copy }”.

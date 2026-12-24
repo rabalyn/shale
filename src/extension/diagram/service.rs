@@ -155,6 +155,13 @@ pub(super) enum Command {
         cancel: Cancel,
     },
     /// The file of the edited diagram (EXT-355, EXT-366).
+    Rebase {
+        session: String,
+        base: Arc<[u8]>,
+        steps: Vec<(String, Vec<EditOp>)>,
+        answer: Answer<()>,
+        cancel: Cancel,
+    },
     Build {
         session: String,
         now: String,
@@ -294,6 +301,14 @@ impl Session {
     pub fn reopen(&self, source: Source) -> Reply<Opened> {
         let (answer, reply, cancel) = make_reply(&self.waker);
         self.send(Command::Reopen { session: self.id.clone(), source, answer, cancel });
+        reply
+    }
+
+    /// Brings the session to `base` and `steps` (page and ops), whatever it held: it is opened again in the helper and the steps are applied one by one (EXT-360). Used when the
+    /// window cannot tell whether an edit was made.
+    pub fn rebase(&self, base: Arc<[u8]>, steps: Vec<(String, Vec<EditOp>)>) -> Reply<()> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Rebase { session: self.id.clone(), base, steps, answer, cancel });
         reply
     }
 

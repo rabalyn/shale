@@ -76,12 +76,13 @@ impl DiagramTab {
             return false;
         }
         let view = self.camera.view(canvas);
+        let takes = self.takes_edits();
         if resp.drag_started() || resp.clicked() {
             let at = ui.input(|i| i.pointer.press_origin()).or_else(|| resp.interact_pointer_pos());
             let hit = at.and_then(|pos| self.item_at(pos, view).map(|item| (item.id.clone(), movable(item), view.to_world(pos))));
             if let Some(doc) = self.doc.as_mut() {
                 doc.selected = hit.as_ref().map(|h| h.0.clone());
-                doc.drag = hit.filter(|h| h.1 && resp.drag_started()).map(|h| h.2);
+                doc.drag = hit.filter(|h| takes && h.1 && resp.drag_started()).map(|h| h.2);
             }
         }
         let Some((id, start)) = self.doc.as_ref().and_then(|d| Some((d.selected.clone()?, d.drag?))) else { return false };

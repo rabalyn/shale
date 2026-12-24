@@ -173,6 +173,7 @@ impl Worker {
             Command::Index(run) => self.indexes.push_back(*run),
             Command::Open { session, format, suffix, editing, source, answer, cancel } => answer.send(self.open(session, *format, &suffix, editing, source, &cancel)),
             Command::Edit { session, page, ops, answer, cancel } => answer.send(self.edit(&session, &page, &ops, &cancel)),
+            Command::Rebase { session, base, steps, answer, cancel } => answer.send(self.rebase(&session, &base, &steps, &cancel)),
             Command::Build { session, now, way_back, answer, cancel } => answer.send(self.build(&session, &now, way_back, &cancel)),
             Command::Written { session, bytes, covered } => self.written(&session, &bytes, covered),
             Command::Reopen { session, source, answer, cancel } => answer.send(self.reopen(&session, source, &cancel)),
@@ -205,14 +206,16 @@ impl Worker {
         if cancel.is_cancelled() {
             return Err(DiagramError::Cancelled);
         }
-        let max = self.sessions.get(session).ok_or(DiagramError::Closed)?.format.decl.limits.max_bytes;
+        let state = self.sessions.get(session).ok_or(DiagramError::Closed)?;
+        if !state.log.is_empty() {
+            return Err(DiagramError::Rejected("The diagram has changes that are not saved; it is not opened again.".to_string()));
+        }
+        let max = state.format.decl.limits.max_bytes;
         let bytes = read_source(source, max)?;
         self.close_in_helper(session);
         let old = {
             let state = self.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
             state.open_in = None;
-            // (the tab opens a file again only when it has no edit that is not written)
-            state.log.clear();
             std::mem::replace(&mut state.kept, bytes)
         };
         let result = self.call(session, cancel, |_| Ok(()));

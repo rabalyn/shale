@@ -133,7 +133,7 @@ pub(super) struct Env<'a> {
 }
 
 pub(in crate::app) struct DiagramTab {
-    pub(super) rel: PathBuf,
+    pub(in crate::app) rel: PathBuf,
     pub(super) stage: Stage,
     pub(super) meta: Option<Meta>,
     pub(in crate::app) session: Option<Session>,
@@ -202,7 +202,7 @@ impl DiagramTab {
     /// The add-on of the file changed (switched off, updated, removed, or back): end or start the session.
     fn check_format(&mut self, env: &Env) {
         // (edits that are not written stay with their session, whatever became of the add-on)
-        if self.dirty() {
+        if self.holds_edits() {
             return;
         }
         let found = env.formats.format_for(&self.rel);

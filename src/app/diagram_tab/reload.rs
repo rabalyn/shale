@@ -14,7 +14,7 @@ impl DiagramTab {
         self.poll_check(env);
         self.poll_reopen();
         // (with edits that are not written the file is not opened again: the write finds the change and keeps both)
-        let idle = self.watch.check.is_none() && self.watch.reopen.is_none() && !self.dirty();
+        let idle = self.watch.check.is_none() && self.watch.reopen.is_none() && !self.holds_edits();
         if matches!(self.stage, Stage::Open) && idle && env.indexed != self.watch.seen {
             self.watch.seen = env.indexed;
             self.look_at_file(env);
@@ -23,7 +23,7 @@ impl DiagramTab {
 
     /// The Reload button: the file is opened again whatever it looks like.
     pub(super) fn reload_now(&mut self, env: &Env) {
-        if matches!(self.stage, Stage::Open) && !self.dirty() && self.watch.check.is_none() && self.watch.reopen.is_none() {
+        if matches!(self.stage, Stage::Open) && !self.holds_edits() && self.watch.check.is_none() && self.watch.reopen.is_none() {
             self.watch.force = true;
             self.look_at_file(env);
         }
@@ -58,6 +58,8 @@ impl DiagramTab {
         match verdict {
             Reload::Keep => self.notes.file_gone = false,
             Reload::Gone => self.notes.file_gone = true,
+            // (an edit was made while the file was looked at: it is looked at again when the edits are written)
+            Reload::Reopen if self.holds_edits() => self.watch.seen = None,
             Reload::Reopen => {
                 self.notes.file_gone = false;
                 if let Some(session) = &self.session {
@@ -88,7 +90,7 @@ impl DiagramTab {
         let keep = self.current.clone().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let page = keep.clone().or_else(|| opened.pages.first().map(|p| p.id.clone()));
         let target = self.target.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
-        if !self.dirty() {
+        if !self.holds_edits() {
             self.start_doc(&opened);
         }
         self.opened = Some(opened);

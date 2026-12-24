@@ -37,6 +37,7 @@ use crate::extension::app::AddonsApp;
 use crate::extension::diagram::{DiagramPages, Diagrams, Formats};
 use crate::settings::addons::Action as SettingsAction;
 use crate::vault::FileKind;
+pub(super) use edit::Notice;
 use eframe::egui::{Context, Ui};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -134,13 +135,18 @@ impl DiagramTabs {
         self.tabs.iter().filter(|(_, t)| t.dirty())
     }
 
+    /// The diagrams whose save is on its way.
+    pub(super) fn saving(&self) -> impl Iterator<Item = &PathBuf> {
+        self.tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(edit::Doc::saving)).map(|(r, _)| r)
+    }
+
     pub(super) fn get(&self, rel: &Path) -> Option<&DiagramTab> {
         self.tabs.get(rel)
     }
 
     /// When each diagram that waits for a save is due (not one whose answer is on its way: that wakes the window).
     pub(super) fn due(&self, wait: Duration, limit: Duration) -> impl Iterator<Item = (PathBuf, Instant)> + '_ {
-        self.dirty().filter_map(move |(rel, t)| t.doc.as_ref().filter(|d| !d.waits()).map(|d| (rel.clone(), d.retry.due(d.last_edit, wait, limit))))
+        self.dirty().filter_map(move |(rel, t)| t.doc.as_ref().filter(|d| !d.waits()).map(|d| (rel.clone(), if d.save_wanted() { d.last_edit } else { d.retry.due(d.last_edit, wait, limit) })))
     }
 
     /// The tab of `rel` is made anew with its next frame, from the file on disk.
@@ -318,11 +324,13 @@ impl ShaleApp {
     pub(crate) fn diagram_tab_closed(&mut self, view: &View) {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
-                match self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).filter(|d| d.dirty()).map(edit::Doc::unsaved) {
-                    Some(n) => {
+                // (edits keep the tab until they are written; it is said only when that did not work: a save that is on its way is not news)
+                match self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).filter(|d| d.dirty()).map(|d| (d.error.is_some(), d.unsaved())) {
+                    Some((true, n)) => {
                         let (name, count) = (crate::vault::rel_to_string(rel), n.to_string());
                         self.toast(crate::i18n::tr_args("diagram-closed-unsaved", &[("name", name.as_str()), ("count", count.as_str())]));
                     }
+                    Some((false, _)) => {}
                     None => self.diagram_tabs.forget(rel),
                 }
             }

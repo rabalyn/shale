@@ -170,7 +170,11 @@ impl ShaleApp {
     /// What a close or switch has to wait for: a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
     /// another job holds the lock on the vault's files (SYNC-146).
     fn leave_blocked(&self) -> bool {
-        self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock()
+        self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock() || self.diagrams_saving()
+    }
+
+    fn diagrams_saving(&self) -> bool {
+        self.diagram_tabs.saving().next().is_some()
     }
 
     /// A graph view has a change that waits and another job holds the lock that its write needs.
@@ -198,7 +202,8 @@ impl ShaleApp {
             return false;
         }
         if self.pending_leave.is_none() {
-            let text = leave_wait_text(self.sync.running(), self.groups_pending(), self.archive_waits());
+            let (sync, groups, saves) = (self.sync.running(), self.groups_pending(), self.archive_waits());
+            let text = if self.diagrams_saving() && !(sync || groups || saves) { crate::i18n::tr("diagram-leave-saving") } else { leave_wait_text(sync, groups, saves) };
             if let Some(mut task) = self.busy.begin(LEAVE_WAIT, text) {
                 let cancel = task.cancellable();
                 self.chat.archive.failed = None;
@@ -219,6 +224,8 @@ impl ShaleApp {
         if self.dialog_holds_leave() {
             return false;
         }
+        // (the window keeps painting while the add-ons make the files)
+        self.ask_diagrams_to_save();
         if self.defer_leave(what.clone()) || !self.prepare_vault_switch() {
             return false;
         }
@@ -241,9 +248,13 @@ impl ShaleApp {
             self.pending_leave = None;
             self.toast(format!("A chat save failed ({why}), so the vault is not left."));
         } else if self.leave_blocked() {
-            if now.saturating_duration_since(p.since) >= SYNC_WAIT {
+            let others = self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock();
+            let limit = if others { SYNC_WAIT } else { super::diagram_save::LEAVE_LIMIT };
+            if now.saturating_duration_since(p.since) >= limit {
                 self.pending_leave = None;
-                let why = if self.sync.running() {
+                let why = if !others {
+                    crate::i18n::tr("diagram-leave-still-saving")
+                } else if self.sync.running() {
                     "The sync is still running, so the vault is not left. Try again when it is done".to_string()
                 } else if self.groups_pending() {
                     crate::i18n::tr("group-leave-still-updating")

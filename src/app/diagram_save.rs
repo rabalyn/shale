@@ -2,20 +2,65 @@
 //! diagram was opened with. A file that another program changed stays, and the edits become a conflict copy; a file that is gone is not made again. Edits that could not be written stay in the
 //! tab, and the person can put them into a new file next to the original.
 
-use super::{conflict_message, ShaleApp};
+use super::diagram_tab::Notice;
+use super::{conflict_message, ShaleApp, View};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
+use crate::vault::FileStamp;
 use crate::vault::{rel_to_string, Saved};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// How long leaving the vault or the program waits for the add-ons, for all diagrams together.
+pub(super) const LEAVE_LIMIT: Duration = Duration::from_secs(10);
+const SETTLE_STEP: Duration = Duration::from_millis(5);
+
 impl ShaleApp {
-    /// Save the diagram `rel` now, waiting for the add-on. The caller holds the tree lock.
+    /// Asks for a save of the diagram `rel` without waiting for the add-on: written now when the checked file is there, else by [`ShaleApp::autosave_diagrams`] when it
+    /// is (EXT-356). The caller holds the tree lock.
     pub(crate) fn save_diagram(&mut self, tree: &TreeGuard, rel: &Path) {
         if let Some(tab) = self.diagram_tabs.tab_mut(rel) {
-            tab.settle_edits();
+            if let (Some(doc), Some(session)) = (tab.doc.as_mut(), tab.session.as_ref()) {
+                doc.want_save();
+                doc.start_build(session);
+            }
         }
         self.write_diagram(tree, rel);
+    }
+
+    pub(super) fn ask_diagrams_to_save(&mut self) {
+        for tab in self.diagram_tabs.all_mut() {
+            if let (Some(doc), Some(session)) = (tab.doc.as_mut(), tab.session.as_ref()) {
+                doc.want_save();
+                if doc.save_wanted() {
+                    doc.start_build(session);
+                }
+            }
+        }
+    }
+
+    /// Before the vault is left or the program ends: saves every diagram with edits, for at most `limit` for all of them together. What is not written then stays in
+    /// its tab, and the rules for unsaved text apply. The tree lock is taken only for the writes.
+    pub(crate) fn settle_diagrams(&mut self, limit: Duration) {
+        self.ask_diagrams_to_save();
+        let end = Instant::now() + limit;
+        loop {
+            self.look_at_diagrams();
+            let saving: Vec<PathBuf> = self.diagram_tabs.saving().cloned().collect();
+            if saving.is_empty() || Instant::now() >= end {
+                return;
+            }
+            let ready: Vec<&PathBuf> = saving.iter().filter(|rel| self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some())).collect();
+            if ready.is_empty() {
+                std::thread::sleep(SETTLE_STEP);
+                continue;
+            }
+            let Some(tree) = self.hold_sync_tree_following() else { return };
+            tree.own_save();
+            for rel in ready {
+                self.write_diagram(&tree, rel);
+            }
+        }
     }
 
     /// Writes the checked file of `rel`, when there is one that holds every change.
@@ -39,8 +84,8 @@ impl ShaleApp {
                     if let Some(session) = &tab.session {
                         session.written(&built);
                     }
-                    // (the watch of the file takes this write as what it knows)
-                    tab.watch.opened = crate::vault::FileStamp::of(&abs);
+                    // (the watch of the file takes this write as what it knows; when the file holds something else by now, it looks again)
+                    tab.watch.opened = stamp_if_still(&abs, &built.bytes).or(tab.watch.opened.take());
                     None
                 }
                 Ok((Saved::Conflict { copy, .. }, _)) => {
@@ -50,6 +95,7 @@ impl ShaleApp {
                 Err(e) => Some(e.to_string()),
             }
         };
+        let saved = !doc.dirty();
         let message = problem.and_then(|why| {
             let m = tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]);
             doc.failed(m.clone()).then_some(m)
@@ -68,13 +114,21 @@ impl ShaleApp {
         if let Some(m) = message {
             self.toast(m);
         }
+        // (a tab that was closed waited for its save only)
+        if saved && !self.all_tabs().any(|t| matches!(&t.view, View::Diagram(p) if p == rel)) {
+            self.diagram_tabs.forget(rel);
+        }
     }
 
     /// "Save my version as a separate file" (EXT-367): the checked file under a new name next to the original, which stays as it is; an existing file is never replaced.
     pub(crate) fn save_diagram_separately(&mut self, rel: &Path) {
         let tree = self.hold_sync_tree_following();
         let built = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_ref()).and_then(|d| d.built().cloned());
-        let (Some(tree), Some(built), Some(v)) = (tree, built, self.vault.as_ref()) else {
+        let Some(built) = built else {
+            self.toast(tr_args("diagram-not-checked", &[("name", rel_to_string(rel).as_str())]));
+            return;
+        };
+        let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else {
             self.toast(tr("flush-busy"));
             return;
         };
@@ -92,12 +146,25 @@ impl ShaleApp {
 
     /// Each frame before the autosave: the answers of the add-ons about edits, of every tab, shown or not.
     pub(crate) fn look_at_diagrams(&mut self) {
+        let mut notices = Vec::new();
         for tab in self.diagram_tabs.all_mut() {
             tab.pump_edits();
             let dirty = tab.dirty();
             if let Some(doc) = tab.doc.as_mut() {
                 doc.retry.look(dirty, doc.last_edit);
+                if doc.save_wanted() {
+                    if let Some(session) = tab.session.as_ref() {
+                        doc.start_build(session);
+                    }
+                }
+                notices.extend(doc.notices.drain(..).map(|n| (rel_to_string(&tab.rel), n)));
             }
+        }
+        for (name, notice) in notices {
+            self.toast(match notice {
+                Notice::Failed(why) => tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]),
+                Notice::Dropped(count, why) => tr_args("diagram-dropped", &[("name", name.as_str()), ("count", count.to_string().as_str()), ("why", why.as_str())]),
+            });
         }
     }
 
@@ -107,9 +174,32 @@ impl ShaleApp {
         for rel in due {
             let Some(tab) = self.diagram_tabs.tab_mut(&rel) else { continue };
             if let (Some(doc), Some(session)) = (tab.doc.as_mut(), tab.session.as_ref()) {
+                doc.want_save();
                 doc.start_build(session);
             }
             self.write_diagram(tree, &rel);
         }
+    }
+}
+
+/// The fingerprint of `abs`, only when the file still holds `bytes`: a change another program made after a write is not taken as known.
+fn stamp_if_still(abs: &Path, bytes: &[u8]) -> Option<FileStamp> {
+    let stamp = FileStamp::of(abs)?;
+    (crate::limits::read_capped(abs, bytes.len() as u64).ok()? == bytes).then_some(stamp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: EXT-364, EXT-356
+    #[test]
+    fn ext_364_a_change_made_after_the_write_is_not_taken_as_known() {
+        let dir = test_dir::TestDir::new("diagram-stamp");
+        let file = dir.join("a.boxes");
+        std::fs::write(&file, b"theirs").unwrap();
+        // break: the comparison of the bytes in `stamp_if_still`
+        assert!(stamp_if_still(&file, b"ours").is_none());
+        assert!(stamp_if_still(&file, b"theirs").is_some());
     }
 }

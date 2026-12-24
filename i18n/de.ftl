@@ -1391,6 +1391,14 @@ diagram-save-tip = Die Änderungen jetzt in die Datei schreiben
 diagram-unsaved = Noch nicht gespeichert
 diagram-save-failed = „{ $name }“ wurde nicht gespeichert: { $why } Die Datei bleibt, wie sie war, und deine Änderungen bleiben im Tab.
 diagram-save-gone = Die Datei wurde gelöscht oder umbenannt.
+diagram-out-of-step = Add-on und Shale sind sich über die Änderungen nicht einig.
+diagram-dropped = { $name }: { $count ->
+    [one] 1 Änderung wurde
+   *[other] { $count } Änderungen wurden
+} nicht ausgeführt: { $why }
+diagram-not-checked = { $name }: Die Änderungen sind noch nicht fertig oder konnten nicht geprüft werden, es gibt keine Datei zum Speichern.
+diagram-leave-saving = Diagramme werden gespeichert…
+diagram-leave-still-saving = Ein Diagramm wird noch gespeichert, deshalb wird der Tresor nicht verlassen.
 diagram-save-separate = Meine Fassung als eigene Datei speichern
 diagram-save-separate-tip = Deine Fassung in eine neue Datei neben dieser schreiben
 diagram-saved-separately = Deine Fassung ist als „{ $copy }“ gespeichert.

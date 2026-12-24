@@ -64,6 +64,20 @@ impl Worker {
         })
     }
 
+    /// The session anew from `base` with `steps` applied, whatever the helper and the log held.
+    pub(super) fn rebase(&mut self, session: &str, base: &[u8], steps: &[(String, Vec<EditOp>)], cancel: &Cancel) -> Result<(), DiagramError> {
+        self.close_in_helper(session);
+        let state = self.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
+        state.open_in = None;
+        state.kept = base.to_vec();
+        state.log.clear();
+        self.call(session, cancel, |_| Ok(()))?;
+        for (page, ops) in steps {
+            self.edit(session, page, ops, cancel)?;
+        }
+        Ok(())
+    }
+
     fn edit_once(&mut self, session: &str, page: &str, ops: &[EditOp], cancel: &Cancel) -> Result<DiagramEdited, DiagramError> {
         let revision = self.sessions.get(session).ok_or(DiagramError::Closed)?.revision;
         let params = DiagramEdit { session: session.to_string(), revision, page: page.to_string(), ops: ops.to_vec() };
