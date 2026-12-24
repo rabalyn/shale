@@ -398,7 +398,7 @@ fn assert_hall(rig: &mut Rig, found: &[(&str, &str)]) {
         let (rows, hint) = rig.search_all_or_first(word);
         assert_eq!(hint, None, "{word}: {rows:?}");
         let row = only(&rows, "lantern-hall-a");
-        assert!(row.detail.starts_with(said), "{word}: {row:?}");
+        assert!(row.detail.starts_with(&format!("Location · {said}")), "{word}: {row:?}");
     }
 }
 
