@@ -84,7 +84,7 @@ pub(super) struct ChatRt {
     pub(super) keys: Arc<Notify>,
     /// the IDs of the messages given to the send queue, in the account's own store (EXT-414, #1545)
     pub(super) ids: super::chat_ids::IdBook,
-    /// the gate of the send queues (CHAT-582, `chat_resend`); only for a host that can ask about old messages (EXT-500)
+    /// the gate of the send queues (CHAT-584, `chat_resend`); only for a host that can ask about old messages (EXT-500)
     resend: Option<UnboundedSender<Signal>>,
 }
 
@@ -247,7 +247,7 @@ fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustS
 
 impl ChatRt {
     async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>, asks: bool) -> Result<Arc<ChatRt>, String> {
-        // before anything makes a room's queue: the gate alone switches them on (CHAT-582)
+        // before anything makes a room's queue: the gate alone switches them on (CHAT-584)
         let gate = if asks {
             super::chat_send::hold_queues(&client).await;
             let updates = super::chat_send::queue_updates(&client);
@@ -362,7 +362,7 @@ impl ChatRt {
             }
             let reason = super::diag::last_sync_error().or_else(|| last_service_error.clone());
             let state = sync_state(&service_state, &list.get(), reason.as_deref());
-            // the sync runs again: what waits goes out (CHAT-582)
+            // the sync runs again: what waits goes out (CHAT-584)
             if state == SyncState::Syncing && !syncing {
                 self.signal(Signal::Connected);
             }
@@ -557,7 +557,7 @@ impl ChatRt {
             // the favourite mark (CHAT-543): the answer is the changed list of rooms (the tag is account data, so the sync
             // changes the room's info, which wakes the list), or the failure
             // the answer about messages that waited too long (CHAT-583)
-            ChatCommand::Held { room, send } => rt.signal(Signal::Answer { room, send }),
+            ChatCommand::Held { room, send, set } => rt.signal(Signal::Answer { room, send, set }),
             ChatCommand::SetFavourite { room, on } => {
                 tokio::spawn(async move {
                     if let Err(why) = super::chat_send::set_favourite(&rt.client, &room, on).await {
@@ -876,3 +876,7 @@ impl ChatRt {
         self.tell(ChatUpdate::ArchiveFile { key, result });
     }
 }
+
+#[cfg(test)]
+#[path = "chat_rt_gate_tests.rs"]
+mod gate_tests;

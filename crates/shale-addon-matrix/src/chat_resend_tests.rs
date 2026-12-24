@@ -1,4 +1,4 @@
-//! The gate of the send queues with made-up queues, store and clock (CHAT-582, CHAT-583).
+//! The gate of the send queues with made-up queues, store and clock (CHAT-584, CHAT-583).
 
 use super::*;
 use std::collections::HashMap;
@@ -100,17 +100,28 @@ fn off(room: &str) -> (String, bool) {
     (room.to_string(), false)
 }
 
+/// The questions of a step without the numbers of their sets.
+fn counts(step: &Step) -> Vec<(String, u32)> {
+    step.tell.iter().map(|(room, count, _)| (room.clone(), *count)).collect()
+}
+
 fn told(room: &str, count: u32) -> Vec<(String, u32)> {
     vec![(room.to_string(), count)]
+}
+
+/// The person's answer to the question `step` asked.
+fn answer(step: &Step, send: bool) -> Signal {
+    let (room, _, set) = step.tell.last().expect("a question").clone();
+    Signal::Answer { room, send, set }
 }
 
 fn run<T>(f: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
 }
 
-// spec: CHAT-582
+// spec: CHAT-584
 #[test]
-fn chat_582_what_is_younger_than_a_day_goes_out_when_the_connection_is_back_also_in_rooms_nobody_opened() {
+fn chat_584_what_is_younger_than_a_day_goes_out_when_the_connection_is_back_also_in_rooms_nobody_opened() {
     run(async {
         let fake = Fake::default();
         fake.put("!a", &[written("1", HOUR)]);
@@ -134,15 +145,15 @@ fn chat_583_one_message_older_than_a_day_holds_the_whole_room_and_tells_the_numb
         fake.put("!a", &[written("young", HOUR), written("old", 25 * HOUR)]);
         let (mut g, _) = gate(&fake);
         let step = g.on(Signal::Connected).await;
-        assert_eq!(step.tell, told("!a", 1));
+        assert_eq!(counts(&step), told("!a", 1));
         assert_eq!(fake.switched(), [], "a queue that was never on is not made just to be switched off");
         assert_eq!(g.on(Signal::Connected).await.tell, [], "told once");
         // a new message in that room asks again, and still nothing is sent
         fake.put("!a", &[written("young", HOUR), written("old", 25 * HOUR), written("new", 0)]);
-        assert_eq!(g.on(Signal::Queued("!a".into())).await.tell, told("!a", 1));
+        assert_eq!(counts(&g.on(Signal::Queued("!a".into())).await), told("!a", 1));
         assert_eq!(fake.switched(), []);
         // and a window that comes later asks for the question
-        assert_eq!(g.on(Signal::Retell).await.tell, told("!a", 1));
+        assert_eq!(counts(&g.on(Signal::Retell).await), told("!a", 1));
     });
 }
 
@@ -155,7 +166,7 @@ fn chat_583_an_age_that_is_not_known_holds_and_a_clock_that_was_set_back_a_littl
             fake.put("!a", &[Waiting { key: "1".into(), created, wedged: false, deletion: false }]);
             let (mut g, _) = gate(&fake);
             let step = g.on(Signal::All).await;
-            assert_eq!((step.tell, fake.switched()), if held { (told("!a", 1), vec![]) } else { (vec![], vec![on("!a")]) }, "{created:?}");
+            assert_eq!((counts(&step), fake.switched()), if held { (told("!a", 1), vec![]) } else { (vec![], vec![on("!a")]) }, "{created:?}");
         }
     });
 }
@@ -170,7 +181,7 @@ fn chat_583_a_room_that_was_on_goes_off_when_something_in_it_becomes_too_old() {
         g.on(Signal::Connected).await;
         assert_eq!(fake.switched(), [on("!a")]);
         clock.store(NOW + 24 * HOUR, Ordering::SeqCst);
-        assert_eq!(g.on(Signal::Connected).await.tell, told("!a", 1));
+        assert_eq!(counts(&g.on(Signal::Connected).await), told("!a", 1));
         assert_eq!(fake.switched(), [off("!a")]);
     });
 }
@@ -185,9 +196,9 @@ fn chat_583_a_deletion_is_never_too_old_and_delete_leaves_it() {
         fake.put("!b", &[written("old", 30 * HOUR), deletion("also gone")]);
         let (mut g, _) = gate(&fake);
         let step = g.on(Signal::Connected).await;
-        assert_eq!(step.tell, told("!b", 1));
+        assert_eq!(counts(&step), told("!b", 1));
         assert_eq!(fake.switched(), [on("!a")]);
-        g.on(Signal::Answer { room: "!b".into(), send: false }).await;
+        g.on(answer(&step, false)).await;
         assert_eq!(fake.state().removed, [("!b".to_string(), BTreeSet::from(["old".to_string()]))]);
         assert_eq!(fake.switched(), [on("!b")]);
     });
@@ -201,14 +212,44 @@ fn chat_583_send_allows_what_was_held_and_delete_removes_only_that() {
             let fake = Fake::default();
             fake.put("!a", &[written("old", 25 * HOUR), written("young", HOUR)]);
             let (mut g, _) = gate(&fake);
-            g.on(Signal::Connected).await;
-            let step = g.on(Signal::Answer { room: "!a".into(), send }).await;
-            assert_eq!(step.tell, told("!a", 0), "send {send}");
+            let asked = g.on(Signal::Connected).await;
+            let step = g.on(answer(&asked, send)).await;
+            assert_eq!(counts(&step), told("!a", 0), "send {send}");
             assert_eq!(fake.switched(), [on("!a")], "send {send}");
             let removed = fake.state().removed.clone();
             assert_eq!(removed, if send { vec![] } else { vec![("!a".to_string(), BTreeSet::from(["old".to_string()]))] });
             // an answer for a room without a question does nothing
-            assert_eq!(g.on(Signal::Answer { room: "!b".into(), send: false }).await, Step::default());
+            assert_eq!(g.on(Signal::Answer { room: "!b".into(), send: false, set: 1 }).await, Step::default());
+        }
+    });
+}
+
+// spec: CHAT-583
+#[test]
+fn chat_583_an_answer_for_another_set_than_is_held_now_changes_nothing_and_asks_again() {
+    run(async {
+        for send in [true, false] {
+            let fake = Fake::default();
+            fake.put("!a", &[written("old", 25 * HOUR), written("soon", 23 * HOUR)]);
+            let (mut g, clock) = gate(&fake);
+            let asked = g.on(Signal::Connected).await;
+            assert_eq!(counts(&asked), told("!a", 1));
+            // the second one passes a day while the question is open, and nothing says so
+            clock.store(NOW + 2 * HOUR, Ordering::SeqCst);
+            let step = g.on(answer(&asked, send)).await;
+            assert_eq!(counts(&step), told("!a", 2), "send {send}");
+            assert!(fake.state().removed.is_empty(), "nobody was asked about the second: send {send}");
+            assert_eq!(fake.switched(), [], "send {send}");
+            // the same for an answer with no number or a made-up one: the question comes again, nothing happens
+            for set in [0, 12345] {
+                let again = g.on(Signal::Answer { room: "!a".into(), send, set }).await;
+                assert_eq!(counts(&again), told("!a", 2), "set {set}, send {send}");
+                assert!(fake.state().removed.is_empty() && fake.switched().is_empty(), "set {set}, send {send}");
+            }
+            // the answer for the new question does what it says
+            let done = g.on(answer(&step, send)).await;
+            assert_eq!(counts(&done), told("!a", 0), "send {send}");
+            assert_eq!(fake.state().removed.len(), usize::from(!send));
         }
     });
 }
@@ -221,11 +262,12 @@ fn chat_583_a_removal_that_fails_says_so_and_keeps_the_room_held() {
         fake.put("!a", &[written("old", 25 * HOUR)]);
         fake.state().remove_fails = true;
         let (mut g, _) = gate(&fake);
-        g.on(Signal::Connected).await;
-        let step = g.on(Signal::Answer { room: "!a".into(), send: false }).await;
+        let asked = g.on(Signal::Connected).await;
+        let step = g.on(answer(&asked, false)).await;
         assert!(step.error.as_deref().is_some_and(|e| e.contains("the store is read-only")), "{step:?}");
-        assert_eq!(fake.switched(), []);
-        assert_eq!(g.on(Signal::Retell).await.tell, told("!a", 1));
+        assert_eq!(counts(&step), told("!a", 1), "the question comes again");
+        assert_eq!(fake.switched(), [], "never switched on");
+        assert_eq!(counts(&g.on(Signal::Retell).await), told("!a", 1));
     });
 }
 
@@ -243,7 +285,7 @@ fn chat_583_the_first_seen_time_counts_after_a_restart_and_after_an_upload_dated
         fake.put("!a", &[written("file", -2 * HOUR)]);
         let (mut again, _) = gate(&fake);
         again.now = g.now.clone();
-        assert_eq!(again.on(Signal::Connected).await.tell, told("!a", 1));
+        assert_eq!(counts(&again.on(Signal::Connected).await), told("!a", 1));
     });
 }
 
@@ -254,21 +296,21 @@ fn chat_583_what_the_person_allowed_counts_for_this_run_only() {
         let fake = Fake::default();
         fake.put("!a", &[written("old", 25 * HOUR)]);
         let (mut g, _) = gate(&fake);
-        g.on(Signal::Connected).await;
-        g.on(Signal::Answer { room: "!a".into(), send: true }).await;
+        let asked = g.on(Signal::Connected).await;
+        g.on(answer(&asked, true)).await;
         assert_eq!(fake.switched(), [on("!a")]);
         // still allowed after the connection was lost
         g.on(Signal::Connected).await;
         assert_eq!(fake.switched(), [on("!a")]);
         let (mut restarted, _) = gate(&fake);
-        assert_eq!(restarted.on(Signal::Connected).await.tell, told("!a", 1));
+        assert_eq!(counts(&restarted.on(Signal::Connected).await), told("!a", 1));
         assert_eq!(fake.switched(), []);
     });
 }
 
-// spec: CHAT-582
+// spec: CHAT-584
 #[test]
-fn chat_582_after_a_send_error_that_can_pass_the_wait_doubles_to_five_minutes_and_starts_again_after_a_success() {
+fn chat_584_after_a_send_error_that_can_pass_the_wait_doubles_to_five_minutes_and_starts_again_after_a_success() {
     run(async {
         let fake = Fake::default();
         fake.put("!a", &[written("1", 0)]);
@@ -292,9 +334,9 @@ fn chat_582_after_a_send_error_that_can_pass_the_wait_doubles_to_five_minutes_an
     });
 }
 
-// spec: CHAT-582
+// spec: CHAT-584
 #[test]
-fn chat_582_a_head_that_was_refused_for_good_keeps_its_room_off_and_is_not_asked_about() {
+fn chat_584_a_head_that_was_refused_for_good_keeps_its_room_off_and_is_not_asked_about() {
     run(async {
         let fake = Fake::default();
         fake.put("!a", &[Waiting { wedged: true, ..written("refused", 30 * HOUR) }, written("young", HOUR)]);
@@ -308,9 +350,9 @@ fn chat_582_a_head_that_was_refused_for_good_keeps_its_room_off_and_is_not_asked
     });
 }
 
-// spec: CHAT-582
+// spec: CHAT-584
 #[test]
-fn chat_582_a_queue_that_cannot_be_read_is_not_sent() {
+fn chat_584_a_queue_that_cannot_be_read_is_not_sent() {
     run(async {
         let fake = Fake::default();
         fake.put("!a", &[written("1", 0)]);
@@ -340,9 +382,9 @@ fn chat_583_the_stored_times_are_bounded_and_a_damaged_value_counts_as_none() {
     });
 }
 
-// spec: CHAT-582
+// spec: CHAT-584
 #[test]
-fn chat_582_the_updates_of_the_sdk_are_taken_as_signals() {
+fn chat_584_the_updates_of_the_sdk_are_taken_as_signals() {
     let update = |update| SendQueueUpdate { room_id: "!r:x".try_into().unwrap(), update };
     let cancelled = RoomSendQueueUpdate::CancelledLocalEvent { transaction_id: "t".into() };
     assert_eq!(signal_of(&update(cancelled)), Some(Signal::Look("!r:x".into())));
@@ -367,7 +409,7 @@ fn chat_583_the_loop_tells_the_window_the_question() {
         signals.send(Signal::Connected).unwrap();
         // (only a guard against a hang)
         let update = tokio::time::timeout(Duration::from_secs(60), window.recv()).await.expect("no question came").expect("the loop ended");
-        assert!(matches!(update, ChatUpdate::Held { ref room, count: 1 } if room == "!a"), "{update:?}");
+        assert!(matches!(update, ChatUpdate::Held { ref room, count: 1, set } if room == "!a" && set != 0), "{update:?}");
         running.abort();
     });
 }

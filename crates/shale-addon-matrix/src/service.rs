@@ -228,6 +228,13 @@ struct Flow {
     steps: Receiver<FlowOut>,
 }
 
+/// What opening an account sends to the Matrix thread. Only a host that lists `chat-held` can ask about old messages; for another
+/// nothing changes (EXT-500).
+fn opening(negotiated: Option<Negotiated>, account: String) -> Vec<Command> {
+    let ask = negotiated.is_some_and(|n| n.has(feature::CHAT_HELD)).then_some(Command::AskAboutWaiting);
+    ask.into_iter().chain([Command::ChatStart { account }]).collect()
+}
+
 /// The service: one per helper.
 pub struct Service {
     out: Arc<Outbox>,
@@ -543,11 +550,9 @@ impl Service {
             let tokens = matrix_sdk::SessionTokens { access_token: secret.access_token.expose().to_string(), refresh_token: secret.refresh_token.as_ref().map(|t| t.expose().to_string()) };
             self.sessions.put(&local, Session { tokens, store_key: secret.store_key.expose().to_string() });
         }
-        // only a host that lists `chat-held` can ask about old messages; for another nothing changes (EXT-500)
-        if self.out.negotiated().is_some_and(|n| n.has(feature::CHAT_HELD)) {
-            self.send(Command::AskAboutWaiting);
+        for command in opening(self.out.negotiated(), local) {
+            self.send(command);
         }
-        self.send(Command::ChatStart { account: local });
         Self::ack()
     }
 

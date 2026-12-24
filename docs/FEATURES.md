@@ -2075,7 +2075,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   room, its encryption, the file and its size, and the personal-data check of #835, which also looks for the names and street addresses of your own contacts, #1498). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
-  A message that waits for the connection goes out when it is back, also after a restart and in rooms you do not open (CHAT-582); one
+  A message that waits for the connection goes out when it is back, also after a restart and in rooms you do not open (CHAT-584); one
   that is more than a day old, or of unknown age, holds its room until you choose **Send** or **Delete…** (CHAT-583, #1548).
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
   server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the

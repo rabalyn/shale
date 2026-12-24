@@ -14,7 +14,7 @@
 //! (CHAT-533: `Timeline::edit`), its deletion (CHAT-534: `Timeline::redact`), a file of the vault, given to the send queue
 //! with `Timeline::send_attachment` (CHAT-528), a reply (CHAT-535: `Timeline::send_reply`) and the toggling of an own
 //! reaction (CHAT-537: `Timeline::toggle_reaction`); a message of a thread's box is `Timeline::send` on the thread's
-//! timeline (CHAT-536), and the send queues' switches (CHAT-582: `set_enabled`, the removal of held messages). Each part adds its calls at the
+//! timeline (CHAT-536), and the send queues' switches (CHAT-584: `set_enabled`, the removal of held messages). Each part adds its calls at the
 //! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
@@ -234,7 +234,7 @@ fn info_of(mime: &mime::Mime, size: u64) -> AttachmentInfo {
     }
 }
 
-/// For a host that can ask about old messages (EXT-500, CHAT-582): the SDK starts no room's send queue by itself; `chat_resend` switches each on.
+/// For a host that can ask about old messages (EXT-500, CHAT-584): the SDK starts no room's send queue by itself; `chat_resend` switches each on.
 pub(crate) async fn hold_queues(client: &Client) {
     client.send_queue().set_enabled(false).await;
 }

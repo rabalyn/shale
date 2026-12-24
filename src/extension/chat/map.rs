@@ -346,7 +346,7 @@ pub fn chat_cmd(cmd: &ChatCommand) -> Option<ChatCmd> {
         ChatCommand::MarkRead { room, public } => ChatCmd::MarkRead { room: room.clone(), public: *public },
         ChatCommand::SetNotifyMode { room, mode } => ChatCmd::SetNotifyMode { room: room.clone(), mode: wire_notify(*mode) },
         ChatCommand::SetFavourite { room, on } => ChatCmd::SetFavourite { room: room.clone(), on: *on },
-        ChatCommand::Held { room, send } => ChatCmd::Held { room: room.clone(), send: *send },
+        ChatCommand::Held { room, send, set } => ChatCmd::Held { room: room.clone(), send: *send, set: *set },
         ChatCommand::UploadLimit => ChatCmd::UploadLimit,
         ChatCommand::ResolveIdentity { user, action } => ChatCmd::ResolveIdentity { user: user.clone(), action: wire_identity(*action) },
         ChatCommand::SendFile { .. }
@@ -448,7 +448,7 @@ pub fn notice_updates(notice: &ChatNotice, last: &mut Option<AccountInfo>) -> Ve
         ChatNotice::DeleteFailed { room, item, why } => vec![ChatUpdate::DeleteFailed { room: room.clone(), item: item.clone(), why: why.clone() }],
         ChatNotice::NotifyModeFailed { room, why } => vec![ChatUpdate::NotifyModeFailed { room: room.clone(), why: why.clone() }],
         ChatNotice::FavouriteFailed { room, why } => vec![ChatUpdate::FavouriteFailed { room: room.clone(), why: why.clone() }],
-        ChatNotice::Held { room, count } => vec![ChatUpdate::Held { room: room.clone(), count: *count }],
+        ChatNotice::Held { room, count, set } => vec![ChatUpdate::Held { room: room.clone(), count: *count, set: *set }],
         ChatNotice::KeysArrived { rooms } => vec![ChatUpdate::KeysArrived { rooms: rooms.clone() }],
         ChatNotice::ArchiveTouched { room, events } => vec![ChatUpdate::ArchiveTouched { room: room.clone(), events: events.clone() }],
         ChatNotice::Error { message } => vec![ChatUpdate::Error(message.clone())],
