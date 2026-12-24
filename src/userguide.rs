@@ -277,6 +277,15 @@ pub mod tests {
         assert_eq!(start, fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Start here.md")).unwrap(), "the embedded note is the one of the source tree");
     }
 
+    // spec: DEV-018, NOTIF-071
+    #[test]
+    fn dev_018_no_open_task_of_the_guide_comes_due_so_a_vault_with_the_guide_posts_nothing_of_its_own() {
+        let tasks: Vec<_> = EMBEDDED.iter().filter(|(name, _)| name.ends_with(".md")).flat_map(|(name, bytes)| crate::markdown::find_tasks(std::str::from_utf8(bytes).unwrap()).into_iter().map(move |t| (PathBuf::from(name), t))).collect();
+        assert!(tasks.iter().any(|(_, t)| t.open() && t.due.is_some()), "the guide shows a task with a due date");
+        let items = crate::notify::tasks::items(&tasks, "2090-01-01", |_| true);
+        assert!(items.is_none(), "give the task a date that never comes near: {:?}", items.map(|i| (i.place.name, i.title)));
+    }
+
     // spec: DEV-018, DEV-020, VAULT-021
     #[test]
     fn dev_018_a_sample_vault_has_publishing_off_and_no_site_address() {
