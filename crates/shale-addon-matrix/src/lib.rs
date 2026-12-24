@@ -142,7 +142,7 @@ pub enum Command {
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
-    /// The host can ask the person about messages that waited too long (EXT-500): a chat that starts from now on holds its send queues (CHAT-582).
+    /// The host can ask the person about messages that waited too long (EXT-500): a chat that starts from now on holds its send queues (CHAT-584).
     /// Sent before [`Command::ChatStart`].
     AskAboutWaiting,
 }

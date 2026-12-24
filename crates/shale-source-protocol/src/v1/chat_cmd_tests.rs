@@ -45,7 +45,7 @@ fn every_command() -> Vec<(&'static str, ChatCmd)> {
         ("upload_limit", ChatCmd::UploadLimit),
         ("resolve_identity", ChatCmd::ResolveIdentity { user: "@ben:x".into(), action: ChatIdentityAction::Pin }),
         ("policy", ChatCmd::Policy { exclude_insecure: true, receipts: ChatReceiptMode::Private }),
-        ("held", ChatCmd::Held { room: "!r:x".into(), send: true }),
+        ("held", ChatCmd::Held { room: "!r:x".into(), send: true, set: 7 }),
     ]
 }
 
@@ -374,12 +374,14 @@ fn ext_414_chat_stored_checks_the_count_and_the_form_of_every_id_in_both_directi
 fn ext_500_the_held_notice_and_command_go_over_the_line_and_an_older_side_reads_them_as_other() {
     assert_eq!(feature::CHAT_HELD, "chat-held");
     assert!(!feature::V1_2.contains(&feature::CHAT_HELD), "a feature of its own, no minor of its own");
-    let notice = ChatNotice::Held { room: "!r:x".into(), count: 3 };
-    assert_eq!(serde_json::to_value(&notice).unwrap(), json!({"notice": "held", "room": "!r:x", "count": 3}));
+    let notice = ChatNotice::Held { room: "!r:x".into(), count: 3, set: 7 };
+    assert_eq!(serde_json::to_value(&notice).unwrap(), json!({"notice": "held", "room": "!r:x", "count": 3, "set": 7}));
     notice.validate().unwrap();
-    assert!(ChatNotice::Held { room: "".into(), count: 1 }.validate().is_err());
-    let command = ChatCmd::Held { room: "!r:x".into(), send: false };
-    assert_eq!(serde_json::to_value(&command).unwrap(), json!({"command": "held", "room": "!r:x", "send": false}));
+    assert!(ChatNotice::Held { room: "".into(), count: 1, set: 7 }.validate().is_err());
+    let command = ChatCmd::Held { room: "!r:x".into(), send: false, set: 7 };
+    assert_eq!(serde_json::to_value(&command).unwrap(), json!({"command": "held", "room": "!r:x", "send": false, "set": 7}));
+    // a partner that sends no number of the set names none, which changes nothing at the add-on (CHAT-583)
+    assert_eq!(serde_json::from_value::<ChatCmd>(json!({"command": "held", "room": "!r:x", "send": false})).unwrap(), ChatCmd::Held { room: "!r:x".into(), send: false, set: 0 });
     // a side that does not know a name reads it as `Other`
     assert_eq!(serde_json::from_value::<ChatNotice>(json!({"notice": "held_by_a_newer_side", "room": "!r:x"})).unwrap(), ChatNotice::Other);
 }

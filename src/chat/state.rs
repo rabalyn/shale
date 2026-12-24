@@ -78,7 +78,7 @@ pub struct AccountRt {
     /// connection lowers it: one of an earlier connection arrives as `ChatUpdate::Earlier` and never does (#1532)
     pub(crate) in_flight: usize,
     /// the rooms whose waiting messages ask the person (CHAT-583), with their numbers
-    pub held: std::collections::BTreeMap<String, u32>,
+    pub held: std::collections::BTreeMap<String, held::Question>,
 }
 
 impl AccountRt {
@@ -809,7 +809,7 @@ impl ChatState {
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     // messages of a room that waited too long (CHAT-583)
-                    ChatUpdate::Held { room, count } => self.held.told(&mut a.held, &room, count),
+                    ChatUpdate::Held { room, count, set } => self.held.told(&mut a.held, &room, held::Question { count, set }),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                     // what became of a message, an edit or a file given to the source (CHAT-509, CHAT-510, CHAT-528, CHAT-533), and of an earlier connection's (#1532): after the loop
                     u @ (ChatUpdate::Queued { .. }

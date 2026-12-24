@@ -393,6 +393,8 @@ pub enum ChatCommand {
     Held {
         room: String,
         send: bool,
+        /// the number of the set the notice counted (CHAT-583)
+        set: u64,
     },
     /// start the timeline of a room: the latest items arrive as a `Reset`
     OpenRoom {
@@ -730,6 +732,8 @@ pub enum ChatUpdate {
     Held {
         room: String,
         count: u32,
+        /// the number of the set the notice counted (CHAT-583)
+        set: u64,
     },
 }
 
@@ -778,7 +782,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
             ChatUpdate::Outcome { tag, update } => f.debug_struct("Outcome").field("tag", tag).field("update", update).finish(),
-            ChatUpdate::Held { room, count } => f.debug_struct("Held").field("room", room).field("count", count).finish(),
+            ChatUpdate::Held { room, count, set } => f.debug_struct("Held").field("room", room).field("count", count).field("set", set).finish(),
             ChatUpdate::Stored { request, answer } => f.debug_struct("Stored").field("request", request).field("answer", &answer.as_ref().map(Vec::len)).finish(),
         }
     }

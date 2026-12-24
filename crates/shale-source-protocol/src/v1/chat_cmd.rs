@@ -169,6 +169,9 @@ pub enum ChatCmd {
     Held {
         room: String,
         send: bool,
+        /// The number of the set of messages that was counted; an answer names the set the person saw, and one for another set changes nothing (0: none).
+        #[serde(default)]
+        set: u64,
     },
     #[serde(other)]
     Other,
@@ -382,6 +385,9 @@ pub enum ChatNotice {
     Held {
         room: String,
         count: u32,
+        /// The number of the set of messages that was counted; an answer names the set the person saw, and one for another set changes nothing (0: none).
+        #[serde(default)]
+        set: u64,
     },
     /// Something went wrong that the person should hear about.
     Error {

@@ -261,7 +261,8 @@ that you know who can read it.
   Shale cannot tell how old it is, **nothing of that room is sent** until you answer, so the order stays. This holds for messages,
   replies, edits, reactions and files. A deletion is never asked about, however old: a message you deleted should not stay for others. It
   goes out by itself, or right after your answer when something older holds its room, and **Delete…** leaves it in place. A window **Messages that have waited** names each room with the number:
-  **Send**, **Delete…** (it asks once; only the old entries are removed, and what is younger then goes out), **Show room** and
+  **Send**, **Delete…** (it asks once; only the old entries are removed, and what is younger then goes out. If another entry became old
+  while the question was open, nothing happens and you are asked again with the new number), **Show room** and
   **Later**. While something is held, a line "N messages wait for your answer." with **Show…** stays above the chat. A new
   message in such a room brings the window up again. **Send** counts until Shale is closed: after a restart you are asked again. An older Matrix add-on sends the waiting messages as before and does not ask.
 - **Edit your own message**: right-click a message of yours that is a text (not a file, not one that is still sending) and choose

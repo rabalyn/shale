@@ -1,4 +1,4 @@
-//! What goes out by itself after a lost connection or a restart, and what waits for the person (CHAT-582, CHAT-583, #1548).
+//! What goes out by itself after a lost connection or a restart, and what waits for the person (CHAT-584, CHAT-583, #1548).
 //!
 //! For a host that can ask (EXT-500) the SDK's global send queue stays off (`chat_send::hold_queues`), and a room's queue is
 //! switched on **here**, each time after the age of everything that waits in it was read. A queue is one line: while anything in
@@ -10,6 +10,7 @@
 use super::chat_ids::Kv;
 use crate::model::ChatUpdate;
 use matrix_sdk::send_queue::{RoomSendQueueUpdate, SendQueueUpdate};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 pub(crate) const TOO_OLD_MS: i64 = 24 * 60 * 60 * 1000;
 /// How far a stored time may lie ahead of the clock (a clock that was set back a little); further ahead counts as unknown.
 const CLOCK_SLACK_MS: i64 = 60_000;
-/// The wait before the first new try after a send error that can pass, and the most it grows to (CHAT-582).
+/// The wait before the first new try after a send error that can pass, and the most it grows to (CHAT-584).
 pub(crate) const FIRST_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const MOST_WAIT: Duration = Duration::from_secs(300);
 /// The key of the first-seen times in the account's store.
@@ -71,8 +72,8 @@ pub(crate) enum Signal {
     Connected,
     /// Signals were lost: look at every room.
     All,
-    /// The person's answer to the question (CHAT-583): send what was held, or remove it.
-    Answer { room: String, send: bool },
+    /// The person's answer to the question (CHAT-583): send what was held, or remove it. `set` names what the person saw.
+    Answer { room: String, send: bool, set: u64 },
     /// A window that may not have heard the questions asks for them again.
     Retell,
 }
@@ -92,8 +93,8 @@ pub(crate) fn signal_of(update: &SendQueueUpdate) -> Option<Signal> {
 /// What a signal asks of the caller.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Step {
-    /// Rooms with the number of held messages, for the window (0: the question is over).
-    pub tell: Vec<(String, u32)>,
+    /// Rooms with the number of held messages and the number of that set, for the window (0 messages: the question is over).
+    pub tell: Vec<(String, u32, u64)>,
     /// Look at this room again after this long.
     pub again: Option<(String, Duration)>,
     /// What could not be done, in words.
@@ -155,8 +156,8 @@ impl<Q: Queues> Gate<Q> {
                 self.all(&mut step).await;
             }
             Signal::All => self.all(&mut step).await,
-            Signal::Answer { room, send } => self.answer(&room, send, &mut step).await,
-            Signal::Retell => step.tell = self.held.iter().map(|(room, keys)| (room.clone(), count(keys))).collect(),
+            Signal::Answer { room, send, set } => self.answer(&room, send, set, &mut step).await,
+            Signal::Retell => step.tell = self.held.iter().map(|(room, keys)| (room.clone(), count(keys), set_of(keys))).collect(),
         }
         step
     }
@@ -172,17 +173,34 @@ impl<Q: Queues> Gate<Q> {
         }
     }
 
-    async fn answer(&mut self, room: &str, send: bool, step: &mut Step) {
-        let Some(keys) = self.held.get(room).cloned() else { return };
-        if send {
-            self.allowed.extend(keys);
-        } else {
-            match self.queues.remove(room, &keys).await {
-                Ok(()) => self.forget(&keys).await,
-                Err(why) => step.error = Some(format!("The messages that wait could not be removed: {why}")),
+    /// Acts only on the set the person was asked about: the room is read again first, because a message may have become old (or
+    /// gone) while the question was open. An answer for another set changes nothing and the question comes again.
+    async fn answer(&mut self, room: &str, send: bool, set: u64, step: &mut Step) {
+        if !self.held.contains_key(room) {
+            return;
+        }
+        let keys = match self.queues.waiting(room).await {
+            Ok(waiting) => Some(self.old(&waiting).await),
+            // what cannot be read is neither sent nor removed: `look` says why
+            Err(_) => None,
+        };
+        match keys.filter(|keys| set_of(keys) == set) {
+            Some(keys) if send => self.allowed.extend(keys),
+            Some(keys) => {
+                // off while it is being removed, also when the removal fails half way
+                self.switch(room, false).await;
+                match self.queues.remove(room, &keys).await {
+                    Ok(()) => self.forget(&keys).await,
+                    Err(why) => step.error = Some(format!("The messages that wait could not be removed: {why}")),
+                }
             }
+            None => {}
         }
         self.look(room, false, step).await;
+        // the window dropped its question when it answered: what is still held is asked about again
+        if let Some(held) = self.held.get(room).filter(|_| step.tell.is_empty()) {
+            step.tell.push((room.to_string(), count(held), set_of(held)));
+        }
     }
 
     /// Reads what waits in the room and switches its queue on or off.
@@ -197,15 +215,15 @@ impl<Q: Queues> Gate<Q> {
             }
         };
         let held = self.old(&waiting).await;
-        let before = self.held.get(room).map_or(0, BTreeSet::len);
+        let changed = self.held.get(room).map_or(!held.is_empty(), |before| *before != held);
         // the head of a queue that the server refused for good holds the rest back: when it is discarded or retried, the room is looked at again
         let blocked = waiting.first().is_some_and(|w| w.wedged);
         // an empty queue is left as it is
         if !waiting.is_empty() {
             self.switch(room, held.is_empty() && !blocked).await;
         }
-        if held.len() != before || (new && !held.is_empty()) {
-            step.tell.push((room.to_string(), count(&held)));
+        if changed || (new && !held.is_empty()) {
+            step.tell.push((room.to_string(), count(&held), set_of(&held)));
         }
         if held.is_empty() {
             self.held.remove(room);
@@ -282,6 +300,22 @@ fn count(keys: &BTreeSet<String>) -> u32 {
     u32::try_from(keys.len()).unwrap_or(u32::MAX)
 }
 
+/// The number of a set of held messages: the same set gives the same number, also after a restart, so an answer can only mean
+/// what the person saw. 0 for none.
+pub(crate) fn set_of(keys: &BTreeSet<String>) -> u64 {
+    if keys.is_empty() {
+        return 0;
+    }
+    let mut hash = Sha256::new();
+    for key in keys {
+        hash.update(key.as_bytes());
+        hash.update([0]);
+    }
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&hash.finalize()[..8]);
+    u64::from_le_bytes(first).max(1)
+}
+
 /// The loop of one account's gate, until the chat ends. `again` is the sender of `signals`, for the waits after errors.
 pub(crate) async fn drive<Q: Queues>(mut gate: Gate<Q>, mut signals: UnboundedReceiver<Signal>, again: UnboundedSender<Signal>, tell: impl Fn(ChatUpdate) + Send) {
     while let Some(signal) = signals.recv().await {
@@ -289,8 +323,8 @@ pub(crate) async fn drive<Q: Queues>(mut gate: Gate<Q>, mut signals: UnboundedRe
         if let Some(why) = step.error {
             tell(ChatUpdate::Error(why));
         }
-        for (room, count) in step.tell {
-            tell(ChatUpdate::Held { room, count });
+        for (room, count, set) in step.tell {
+            tell(ChatUpdate::Held { room, count, set });
         }
         if let Some((room, wait)) = step.again {
             let again = again.clone();

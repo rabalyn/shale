@@ -120,11 +120,11 @@ fn ext_165_the_answers_of_the_chat_are_notices_and_the_ones_that_are_not_are_non
 // spec: EXT-500, CHAT-583
 #[test]
 fn chat_583_the_question_about_held_messages_and_its_answer_cross_the_wire() {
-    let n = notice_of(&ChatUpdate::Held { room: "!r:x".into(), count: 3 }).unwrap();
-    assert_eq!(n, ChatNotice::Held { room: "!r:x".into(), count: 3 });
+    let n = notice_of(&ChatUpdate::Held { room: "!r:x".into(), count: 3, set: 7 }).unwrap();
+    assert_eq!(n, ChatNotice::Held { room: "!r:x".into(), count: 3, set: 7 });
     n.validate().unwrap();
     for send in [true, false] {
-        assert_eq!(command_from_proto(&ChatCmd::Held { room: "!r:x".into(), send }, &no_blob).unwrap(), ChatCommand::Held { room: "!r:x".into(), send });
+        assert_eq!(command_from_proto(&ChatCmd::Held { room: "!r:x".into(), send, set: 7 }, &no_blob).unwrap(), ChatCommand::Held { room: "!r:x".into(), send, set: 7 });
     }
 }
 

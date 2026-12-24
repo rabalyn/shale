@@ -536,7 +536,7 @@ pub enum ChatCommand {
     /// sets Matrix's `m.favourite` tag. Answered by the changed list of rooms (CHAT-542), or `FavouriteFailed`
     SetFavourite { room: String, on: bool },
     /// the person's answer about messages of a room that waited too long (CHAT-583): `send` true allows them, false removes them
-    Held { room: String, send: bool },
+    Held { room: String, send: bool, set: u64 },
     /// take back a message that has not reached the server (CHAT-510): `item` is the `event_id` of its local echo
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
@@ -709,6 +709,8 @@ pub enum ChatUpdate {
     Held {
         room: String,
         count: u32,
+        /// the number of the set counted (CHAT-583)
+        set: u64,
     },
     /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
     Queued {
@@ -858,7 +860,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             ChatUpdate::FavouriteFailed { room, why } => f.debug_struct("FavouriteFailed").field("room", room).field("why", why).finish(),
-            ChatUpdate::Held { room, count } => f.debug_struct("Held").field("room", room).field("count", count).finish(),
+            ChatUpdate::Held { room, count, set } => f.debug_struct("Held").field("room", room).field("count", count).field("set", set).finish(),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
             ChatUpdate::NotSentIn { timeline, reply, message, why } => f.debug_struct("NotSentIn").field("timeline", timeline).field("reply", reply).field("message", message).field("why", why).finish(),
