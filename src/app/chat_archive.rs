@@ -549,7 +549,8 @@ impl ShaleApp {
             }
         }
         self.archive_open_deletions(ctx);
-        if let Some(vault) = self.vault.as_mut() {
+        // (it only reads through `io`)
+        if let Some(vault) = self.vault.uncounted().as_mut() {
             let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo, tree: None };
             self.chat.pump_archive_follow(&io);
         }

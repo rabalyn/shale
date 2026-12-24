@@ -42,7 +42,7 @@ impl ShaleApp {
 
     /// What the app knows for the commands to be listed (PAL-005).
     pub fn palette_context(&self, ctx: &egui::Context) -> Context {
-        let Some(vault) = &self.vault else { return Context::default() };
+        let Some(vault) = self.vault.as_ref() else { return Context::default() };
         let tab = self.tabbar.tabs.get(self.tabbar.active);
         let note_open = tab.is_some_and(|t| matches!(t.view, super::View::Note(_)));
         let editor_focused = self.editor_keys_active(ctx);

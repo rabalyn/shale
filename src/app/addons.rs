@@ -138,8 +138,12 @@ impl ShaleApp {
             self.toast(notice);
         }
         self.addons_claims(false);
-        if let Some(vault) = self.vault.as_mut() {
+        // (the index is changed only for what comes back as an outcome: only that is counted, VAULT-072)
+        if let Some(vault) = self.vault.uncounted().as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
+            if !outcomes.is_empty() {
+                self.vault.count();
+            }
             for (addon, outcome) in &outcomes {
                 if let crate::extension::services::propose::Outcome::Refused { account, id, update_only, why } = outcome {
                     if addon.as_str() == crate::forge::ADDON {

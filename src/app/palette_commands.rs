@@ -76,7 +76,7 @@ impl ShaleApp {
     /// The folder the folder step of a new note starts at (PAL-022): the folder of the open note, else the selected
     /// folder of the file list, else the vault root.
     fn new_note_start(&self) -> PathBuf {
-        let Some(vault) = &self.vault else { return PathBuf::new() };
+        let Some(vault) = self.vault.as_ref() else { return PathBuf::new() };
         let open = self.current_path().map(|p| p.parent().map(PathBuf::from).unwrap_or_default());
         let selected = self.tree.sel.as_ref().map(|s| if vault.folders.contains(s) { s.clone() } else { s.parent().map(PathBuf::from).unwrap_or_default() });
         open.or(selected).unwrap_or_default()
@@ -110,7 +110,7 @@ impl ShaleApp {
             return;
         };
         if !name.trim().is_empty() {
-            if let Err(e) = self.rename(&rel, name) {
+            if let Err(e) = self.start_rename(&rel, name) {
                 self.toast(format!("Could not rename: {e}"));
             }
         }

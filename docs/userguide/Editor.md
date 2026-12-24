@@ -218,6 +218,11 @@ leading date prefix `YYMMDD_` (a note called `261117_Plan.md` shows `Plan`). Edi
 note; the prefix stays and links in other notes are updated. Tabs show the name without the prefix
 too; the file list and links keep the full name.
 
+A rename or move that is interrupted (a crash, a power cut) is finished when Shale next opens the vault:
+it completes the links it had not yet updated and names those notes. For that it first notes in its own
+data folder what is about to move (no note text); if it cannot write there, nothing is renamed.
+Nothing is deleted: if two copies of a file were left, Shale keeps both and names them.
+
 A note with a `title:` property (a ticket from a sync, a clipped page) shows **that title** in the title line
 and in its tab instead of the file name. Edit the title line and the property changes (one undo step, saved like
 any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
