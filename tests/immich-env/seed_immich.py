@@ -19,6 +19,7 @@ import uuid
 EMAIL = "admin@example.org"
 PASSWORD = "Shale-Test-Admin-Pw-1"
 DESCRIPTION = "the lantern zeppelinfest on the meadow"
+ACCENTED = "Cr\u00e8me br\u00fbl\u00e9e by the river"
 ALBUM = "Lantern Walk"
 FILES = [
     "lantern-harbour.jpg",
@@ -132,6 +133,7 @@ def main():
         ids[name] = api.upload(os.path.join(fixtures, "lantern-square.jpg"), name, tail=name.encode())
     wait_until_settled(api, ids)
     api.call("PUT", f"/api/assets/{ids['lantern-tower.jpg']}", {"description": DESCRIPTION})
+    api.call("PUT", f"/api/assets/{ids['lantern-river.webp']}", {"description": ACCENTED})
     make_album(api, ids["lantern-square.jpg"])
     api.call("DELETE", "/api/assets", {"ids": [ids["lantern-discarded.jpg"]], "force": False})
     wait_until_settled(api, ids)

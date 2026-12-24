@@ -1,16 +1,17 @@
 //! A pretend Immich for the tests, seen as the helper sees it: the host's `http/request`. It answers the two searches (both text fields
-//! as substrings without case), one asset, its albums, the small pictures and the original (into "the spool"), the version and the
+//! as substrings without case, `_` as any one character), one asset, its albums, the small pictures and the original (into "the spool"), the version and the
 //! key's permissions, checks each permission as Immich does, can answer anything else instead, serves below a path and keeps every
 //! request. An asset that is not there is answered with Immich's 400, not 404.
 
 use crate::account::AccountConfig;
-use crate::net::Net;
+use crate::net::{Net, MAX_AT_ONCE};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{AccountRecord, HttpRequest, HttpResponse};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 pub const ACCOUNT: &str = "home";
 pub const URL: &str = "https://photos.example";
@@ -49,6 +50,14 @@ pub enum Fault {
     Host(&'static str),
 }
 
+/// Holds every request until [`MAX_AT_ONCE`] are inside, or the guard time is over (which only a broken build reaches).
+#[derive(Default)]
+struct Gate {
+    inside: usize,
+    most: usize,
+    open: bool,
+}
+
 pub struct FakeImmich {
     pub base: String,
     pub permissions: Vec<&'static str>,
@@ -64,6 +73,9 @@ pub struct FakeImmich {
     /// The bytes of a small picture that is asked into the answer, not into the spool.
     pub small: Vec<u8>,
     pub log: Mutex<Vec<HttpRequest>>,
+    pub hold: bool,
+    gate: Mutex<Gate>,
+    turned: Condvar,
 }
 
 fn answer(status: u16, body: &[u8]) -> HttpResponse {
@@ -89,7 +101,9 @@ fn spooled(status: u16) -> HttpResponse {
 }
 
 fn holds(value: &Value, wanted: &str) -> bool {
-    value.as_str().is_some_and(|text| text.to_lowercase().contains(&wanted.to_lowercase()))
+    let wanted: Vec<char> = wanted.to_lowercase().chars().collect();
+    let fits = |part: &[char]| part.iter().zip(&wanted).all(|(c, w)| *w == '_' || c == w);
+    value.as_str().is_some_and(|text| text.to_lowercase().chars().collect::<Vec<_>>().windows(wanted.len().max(1)).any(fits))
 }
 
 impl FakeImmich {
@@ -104,7 +118,30 @@ impl FakeImmich {
             faults: HashMap::new(),
             small: b"a small picture".to_vec(),
             log: Mutex::new(Vec::new()),
+            hold: false,
+            gate: Mutex::new(Gate::default()),
+            turned: Condvar::new(),
         }
+    }
+
+    pub fn most_at_once(&self) -> usize {
+        self.gate.lock().unwrap().most
+    }
+
+    fn pass_gate(&self) {
+        let mut gate = self.gate.lock().unwrap();
+        gate.inside += 1;
+        gate.most = gate.most.max(gate.inside);
+        if gate.inside >= MAX_AT_ONCE {
+            gate.open = true;
+            self.turned.notify_all();
+        }
+        if self.hold {
+            // a guard against a hang only: fewer than the limit inside would wait here
+            let (held, _) = self.turned.wait_timeout_while(gate, Duration::from_secs(60), |g| !g.open).unwrap();
+            gate = held;
+        }
+        gate.inside -= 1;
     }
 
     /// The paths below `/api/` asked, with their query, in the order they arrived.
@@ -189,6 +226,7 @@ impl FakeImmich {
 impl Net for FakeImmich {
     fn http(&self, request: &HttpRequest) -> Result<HttpResponse, RpcError> {
         self.log.lock().unwrap().push(request.clone());
+        self.pass_gate();
         let Some(rest) = request.url.strip_prefix(&format!("{}/api/", self.base)) else {
             return Ok(answer(404, b"<html>not here</html>"));
         };

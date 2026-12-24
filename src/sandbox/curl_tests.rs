@@ -287,6 +287,20 @@ fn sec_071_curl_needs_libcurl_7_84_for_a_socks_proxy_on_a_unix_socket() {
     assert!(check_version_text("garbage").unwrap_err().contains("7.84.0"));
 }
 
+// spec: SEC-071
+#[test]
+fn sec_071_a_curl_version_that_cannot_be_read_is_told_with_the_exit_status_and_the_error_of_curl() {
+    let e = check_version_run(&"exit status: 1", b"", b"Auto configuration failed\n  could not open openssl.cnf\n").unwrap_err();
+    assert!(e.contains("7.84.0") && e.ends_with("(curl --version ended with exit status: 1 and said: Auto configuration failed could not open openssl.cnf)"), "{e}");
+    let e = check_version_run(&"signal: 6", b"", b"").unwrap_err();
+    assert!(e.ends_with("(curl --version ended with signal: 6 and wrote no error)"), "{e}");
+    let long = check_version_run(&"exit status: 2", b"", "\u{e4}".repeat(5000).as_bytes()).unwrap_err();
+    assert_eq!(long.matches('\u{e4}').count(), 300, "the beginning only");
+    let old = check_version_run(&"exit status: 0", b"curl 7.1.0 libcurl/7.1.0", b"noise").unwrap_err();
+    assert!(old.contains("too old") && !old.contains("noise"), "{old}");
+    assert_eq!(check_version_run(&"exit status: 0", b"curl 8.5.0 libcurl/8.5.0", b""), Ok(()));
+}
+
 // spec: SEC-071, SEC-075
 #[test]
 fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address() {
