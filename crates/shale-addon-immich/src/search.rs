@@ -1,16 +1,19 @@
 //! `link/search` (IMM-003, IMM-004): Immich's search by file name and by description, and its smart search when the account has it on,
 //! at most eight hits each, all at once; the names that begin with the text first, then those that hold it, the description hits and
 //! the content hits, no picture twice. One search that fails does not hide the others; a refused key ends all. Further pages (`link-more`, IMM-013) take each
-//! search's `page` on from a cursor that holds only numbers.
+//! search's `page` on from a cursor that holds only numbers. A text of several words is searched word by word ([`several`], IMM-014).
 
 use crate::account::AccountConfig;
 use crate::asset::{Asset, Media};
 use crate::clean;
 use crate::net::{at_once, search, Failure, Net};
 use serde_json::{json, Value};
-use shale_source_protocol::{merge_fronts, LinkHit, LinkSearchAnswer, MAX_LINK_HITS, MAX_LINK_LINE};
+use shale_source_protocol::{merge_fronts, words::words, LinkHit, LinkSearchAnswer, MAX_LINK_HITS, MAX_LINK_LINE};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
+
+#[path = "search_words.rs"]
+mod several;
 
 /// The most hits asked of one search.
 const PER_SEARCH: usize = 8;
@@ -46,6 +49,8 @@ const MAX_PAGE: u32 = 1_000_000;
 #[derive(Debug, Clone, Copy)]
 struct Position {
     by: By,
+    /// Which of the asked words it asks (0 for one word, and for the content search, which gets the whole text).
+    word: usize,
     page: u32,
     skip: usize,
 }
@@ -55,20 +60,30 @@ const SEARCHES: [(By, &str); 3] = [(By::Name, "n"), (By::Description, "d"), (By:
 
 const BAD_CURSOR: &str = "the cursor is not one of this add-on";
 
+/// A number of a cursor.
+fn number(text: &str) -> Option<u32> {
+    Some(text).filter(|t| !t.is_empty() && t.len() <= 7 && t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse().ok())
+}
+
+/// `page.skip` of a cursor.
+fn paged_at(text: &str) -> Option<(u32, usize)> {
+    let (page, skip) = text.split_once('.')?;
+    let page = number(page).filter(|p| (1..=MAX_PAGE).contains(p))?;
+    let skip = number(skip).map(|s| s as usize).filter(|s| *s < PER_SEARCH)?;
+    Some((page, skip))
+}
+
 /// The positions of a cursor: empty for the start of every search, else `letter:page.skip` of the searches that are not finished, in the order of [`SEARCHES`].
 fn positions(cursor: &str) -> Result<Vec<Position>, String> {
     if cursor.is_empty() {
-        return Ok(SEARCHES.iter().map(|&(by, _)| Position { by, page: 1, skip: 0 }).collect());
+        return Ok(SEARCHES.iter().map(|&(by, _)| Position { by, word: 0, page: 1, skip: 0 }).collect());
     }
     let mut left = SEARCHES.iter();
-    let number = |text: &str| Some(text).filter(|t| !t.is_empty() && t.len() <= 7 && t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse::<u32>().ok());
     let read = |entry: &str, left: &mut std::slice::Iter<(By, &str)>| {
         let (letter, place) = entry.split_once(':')?;
         let &(by, _) = left.find(|(_, l)| *l == letter)?;
-        let (page, skip) = place.split_once('.')?;
-        let page = number(page).filter(|p| (1..=MAX_PAGE).contains(p))?;
-        let skip = number(skip).map(|s| s as usize).filter(|s| *s < PER_SEARCH)?;
-        Some(Position { by, page, skip })
+        let (page, skip) = paged_at(place)?;
+        Some(Position { by, word: 0, page, skip })
     };
     cursor.split(';').map(|entry| read(entry, &mut left).ok_or_else(|| BAD_CURSOR.to_string())).collect()
 }
@@ -132,18 +147,14 @@ fn rank(by: By, asset: &Asset, query: &str) -> u8 {
     }
 }
 
-/// The rows for `query`. Without `paged` (a host without `link-more`): one page of every search, the best `limit` of them. With it (the cursor, empty for the
-/// first page): one page of every search that is not finished, taken from the front of each, so that what did not fit stands first in the next page (EXT-460).
-pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
-    let query = query.trim();
-    let mut jobs = positions(paged.unwrap_or_default())?;
-    // (an empty text would list the whole library)
-    if query.is_empty() {
-        return Ok(LinkSearchAnswer::default());
-    }
+/// The pages that came, and the searches that stay where they are.
+type Answers = (Vec<(Position, Page)>, Vec<Position>);
+
+/// Asks every search of `jobs` for its text. A content search that the account has not, or the server not, is left out. One that
+/// fails stays where it is and is asked again with the next page; a refused key ends all, and so does a page without any answer.
+fn asked<'a>(net: &dyn Net, account: &AccountConfig, mut jobs: Vec<Position>, text: impl Fn(&Position) -> &'a str + Sync) -> Result<Answers, String> {
     jobs.retain(|p| p.by != By::Content || account.search_content && !account.smart_off.load(Ordering::Relaxed));
-    let answers = at_once(&jobs, |at| found(net, account, *at, query));
-    let lower = query.to_lowercase();
+    let answers = at_once(&jobs, |at| found(net, account, *at, text(at)));
     let (mut pages, mut failures, mut kept, mut answered) = (Vec::new(), Vec::new(), Vec::new(), false);
     for (at, answer) in jobs.iter().zip(answers) {
         match answer {
@@ -153,20 +164,26 @@ pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, pa
             }
             Err(Failure::Refused) => return Err(Failure::Refused.words()),
             Err(Failure::SmartOff) => account.smart_off.store(true, Ordering::Relaxed),
-            // (it stays where it is and is asked again with the next page)
             Err(failure) => {
                 failures.push(failure);
                 kept.push(*at);
             }
         }
     }
-    if let Some(failure) = failures.first().filter(|_| !answered) {
-        return Err(failure.words());
+    match failures.first().filter(|_| !answered) {
+        Some(failure) => Err(failure.words()),
+        None => Ok((pages, kept)),
     }
-    let mut lists: Vec<Vec<Option<(u8, Asset)>>> = pages.iter_mut().map(|(at, page)| std::mem::take(&mut page.items).into_iter().skip(at.skip).map(|a| a.map(|a| (rank(at.by, &a, &lower), a))).collect()).collect();
+}
+
+/// The page made of the answers: `rank` says where an item of a search stands, none that it is no hit. Gives the rows, where the
+/// searches go on, and whether one of them has more than Immich gives.
+fn answer(account: &AccountConfig, limit: usize, paged: bool, (mut pages, kept): Answers, rank: impl Fn(&Position, &Asset) -> Option<u8>) -> (Vec<LinkHit>, Vec<Position>, bool) {
+    let judged = |at: &Position, a: Option<Asset>| a.and_then(|a| rank(at, &a).map(|r| (r, a)));
+    let mut lists: Vec<Vec<Option<(u8, Asset)>>> = pages.iter_mut().map(|(at, page)| std::mem::take(&mut page.items).into_iter().skip(at.skip).map(|a| judged(at, a)).collect()).collect();
     let limit = limit.min(MAX_LINK_HITS);
     let lengths: Vec<usize> = lists.iter().map(Vec::len).collect();
-    let (assets, used) = if paged.is_some() {
+    let (assets, used) = if paged {
         merge_fronts(&mut lists, limit, |a| a.0, |a| a.1.id.clone())
     } else {
         let mut assets: Vec<(u8, Asset)> = lists.into_iter().flatten().flatten().collect();
@@ -189,12 +206,35 @@ pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, pa
             }
         }
     }
-    go_on.sort_by_key(|p| SEARCHES.iter().position(|(by, _)| *by == p.by));
     let hits = assets.iter().map(|(_, asset)| {
         account.remember(&asset.id, &asset.file_name());
         hit(account, asset)
     });
-    let hits = hits.collect();
+    (hits.collect(), go_on, capped)
+}
+
+/// The rows for `query`: a text of several words is searched word by word, one word (or one quoted piece) as it stands.
+pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
+    let words = words(query);
+    match words.as_slice() {
+        [] => one_word(net, account, "", limit, paged),
+        [word] => one_word(net, account, word, limit, paged),
+        _ => several::run(net, account, query.trim(), &words, limit, paged),
+    }
+}
+
+/// The rows for one word. Without `paged` (a host without `link-more`): one page of every search, the best `limit` of them. With it (the cursor, empty for the
+/// first page): one page of every search that is not finished, taken from the front of each, so that what did not fit stands first in the next page (EXT-460).
+fn one_word(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
+    let jobs = positions(paged.unwrap_or_default())?;
+    // (an empty text would list the whole library)
+    if query.is_empty() {
+        return Ok(LinkSearchAnswer::default());
+    }
+    let answers = asked(net, account, jobs, |_| query)?;
+    let lower = query.to_lowercase();
+    let (hits, mut go_on, capped) = answer(account, limit, paged.is_some(), answers, |at, asset| Some(rank(at.by, asset, &lower)));
+    go_on.sort_by_key(|p| SEARCHES.iter().position(|(by, _)| *by == p.by));
     Ok(match paged {
         Some(_) => LinkSearchAnswer { hits, next: cursor(&go_on), capped },
         None => LinkSearchAnswer { hits, ..Default::default() },

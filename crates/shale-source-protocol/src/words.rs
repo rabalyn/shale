@@ -45,6 +45,20 @@ pub fn words(text: &str) -> Vec<String> {
     all
 }
 
+/// For a server that is asked word by word: the places (in `words`) of the words that are asked, those of two characters or more, the
+/// longest first, at most `most`; without one, the first word. All words are still compared.
+pub fn longest(words: &[String], most: usize) -> Vec<usize> {
+    let length = |i: &usize| words[*i].chars().count();
+    let mut long: Vec<usize> = (0..words.len()).filter(|i| length(i) >= 2).collect();
+    // (stable: words of one length stay in the order typed)
+    long.sort_by_key(|i| std::cmp::Reverse(length(i)));
+    long.truncate(most);
+    if long.is_empty() && !words.is_empty() {
+        long.push(0);
+    }
+    long
+}
+
 /// Whether `text` holds `word`, as a part of a word too, ignoring case.
 pub fn matches(word: &str, text: &str) -> bool {
     text.to_lowercase().contains(&word.to_lowercase())
@@ -99,6 +113,16 @@ mod tests {
         assert_eq!(split.len(), MAX_WORDS);
         assert!(split[4].starts_with("w4 w5 ") && split[4].ends_with(" w9999"));
         assert_eq!(words(&"ü".repeat(10_000)).len(), 1);
+    }
+
+    // spec: EXT-520
+    #[test]
+    fn ext_520_the_longest_words_are_the_ones_to_ask() {
+        let of = |text: &str, most| longest(&words(text), most);
+        assert_eq!(of("aa cccc x bb ddd", 3), [1, 4, 0]);
+        assert_eq!(of("x yz", 3), [1]);
+        assert_eq!(of("b a", 3), [0]);
+        assert!(of("", 3).is_empty());
     }
 
     // spec: EXT-520
