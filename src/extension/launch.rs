@@ -32,6 +32,48 @@ pub fn work_dir(data_root: &Path, id: &str) -> PathBuf {
     data_root.join("shale").join("addons").join(id)
 }
 
+/// The data folder that `dir` is the work folder of add-on `id` in: the other way round of [`work_dir`].
+pub fn data_root_of<'a>(dir: &'a Path, id: &str) -> Option<&'a Path> {
+    dir.ancestors().nth(3).filter(|root| work_dir(root, id) == dir)
+}
+
+/// `<data>/shale/addon-host/<id>/`: the core's own files for an add-on (its index, spool and downloads), in a place that no helper
+/// policy names (EXT-480).
+pub fn host_dir(data_root: &Path, id: &str) -> PathBuf {
+    data_root.join("shale").join("addon-host").join(id)
+}
+
+/// `<data>/shale/addon-run/<id>/`: the exchange place of a chat add-on, with `in` and `out` (EXT-481).
+pub fn exchange_dir(data_root: &Path, id: &str) -> PathBuf {
+    data_root.join("shale").join("addon-run").join(id)
+}
+
+/// The folders that the core used to keep in the add-on's own folder and that hold nothing but what it can fetch or make again.
+const OLD_CACHES: [&str; 4] = ["spool", "addon-scratch", "import", "spool-command"];
+
+/// Takes the core's files out of the add-on's folder (EXT-483): the index moves to the core's place, the caches there are
+/// removed. Nothing else is touched, and nothing is moved or removed through a link. Safe to repeat.
+pub fn retire_old_places(data_root: &Path, id: &str) {
+    let plain_folder = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| !crate::fsutil::is_link(&m) && m.is_dir());
+    let old = work_dir(data_root, id);
+    if !plain_folder(&old) {
+        return;
+    }
+    let index = old.join("index.json");
+    if std::fs::symlink_metadata(&index).is_ok_and(|m| !crate::fsutil::is_link(&m) && m.is_file()) {
+        let new = host_dir(data_root, id);
+        let moved = std::fs::create_dir_all(&new).and_then(|()| crate::fsutil::rename_noreplace(&index, &new.join("index.json")));
+        if let Err(e) = moved {
+            tracing::warn!("the index of the add-on {id} stays where it was: {e}");
+        }
+    }
+    for cache in OLD_CACHES.map(|name| old.join(name)) {
+        if !crate::extension::services::spool::put_aside(&cache) && plain_folder(&cache) {
+            crate::extension::services::spool::remove_on_thread(vec![cache]);
+        }
+    }
+}
+
 /// A helper executable `shale-source-<id>`, started with stdio pipes (EXT-001).
 pub struct ProcessLauncher {
     id: String,
@@ -243,3 +285,7 @@ mod in_process {
 
 #[cfg(any(test, windows))]
 pub use in_process::{InProcessLauncher, InProcessPipes};
+
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;

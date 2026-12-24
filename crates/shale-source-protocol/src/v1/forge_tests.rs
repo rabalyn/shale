@@ -147,7 +147,7 @@ fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchang
     }
     assert!(!FORGE_METHODS.contains(&FORGE_CHANGED), "a notification is not a request");
     assert_eq!(FORGE_CHANGED, "forge/changed");
-    assert_eq!(methods::ALL.len(), 26);
+    assert_eq!(methods::ALL.len(), 27);
 }
 
 // spec: EXT-301

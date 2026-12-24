@@ -98,6 +98,31 @@ pub fn replace_nul(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The text an add-on proposes for a note (EXT-492): every control character becomes U+FFFD, a NUL too, except tab, line feed and carriage
+/// return; a form feed (converted documents hold them) becomes a line break. The text itself, not copied, when it has none. A caller whose
+/// text is one line turns a form feed into a blank first ([`one_line_controls`]).
+pub(crate) fn replace_controls(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = |c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r');
+    if text.chars().any(hidden) {
+        std::borrow::Cow::Owned(
+            text.chars()
+                .map(|c| match c {
+                    '\u{c}' => '\n',
+                    c if hidden(c) => '\u{fffd}',
+                    c => c,
+                })
+                .collect(),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// [`replace_controls`] for a text that stays one line (a title, a line of a section's block): a form feed becomes a blank.
+pub(crate) fn one_line_controls(text: &str) -> String {
+    replace_controls(&text.replace('\u{c}', " ")).into_owned()
+}
+
 /// Like [`neutralise`] but raw HTML stays: for the Markdown that pandoc wrote from a Word file, where
 /// every `<` of the file's own text is already escaped and the tags are the ones of the import filter.
 pub(crate) fn neutralise_markdown(text: &str) -> String {

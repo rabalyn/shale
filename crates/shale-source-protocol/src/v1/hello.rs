@@ -186,6 +186,10 @@ pub mod feature {
     /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
     pub const SYNC_PENDING: &str = "sync-pending";
 
+    /// `device/state` and the manifest's `[[state]]` (EXT-485 to EXT-488, #1395). Used only when both sides list it; within a major it changes only by adding. Like
+    /// [`SINKS`] it has no minor of its own.
+    pub const DEVICE_STATE: &str = "device-state";
+
     /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
     /// `forge/act`, `forge/act_lookup` and `forge/job_log`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, EXT-416, #1329, #1335, #1501). Used only when both sides list it.
     pub const FORGE: &str = "forge";

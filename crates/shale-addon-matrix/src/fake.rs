@@ -323,5 +323,5 @@ fn redirect_of_location(location: &str) -> String {
 
 /// The services of a program that tests the crate: the given sessions (what the host keeps stays when a handle ends), the pretend browser and the open network of this computer.
 pub fn test_services(folder: &std::path::Path, browser: &Arc<Browser>, sessions: &Arc<crate::sessions::Handover>) -> crate::Services {
-    crate::Services { sessions: sessions.clone(), browser: browser.clone(), net: crate::net::Network::open(folder.to_path_buf()) }
+    crate::Services { sessions: sessions.clone(), browser: browser.clone(), net: crate::net::Network::open(folder.to_path_buf()), records: Arc::new(crate::records::FolderRecords(folder.to_path_buf())) }
 }

@@ -9,7 +9,7 @@
 
 crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
-crates/shale-addon-zammad/src/sync.rs | run | 125
+crates/shale-addon-zammad/src/sync.rs | run | 124
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/app.rs | build_with | 232
 src/app.rs | run_frame | 113

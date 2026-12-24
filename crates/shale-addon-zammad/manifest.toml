@@ -28,6 +28,23 @@ colour = "orange"
 
 [capabilities]
 
+# What the add-on remembers on this computer, kept by Shale (EXT-485, EXT-486): the points of the sync (a cache), the people of the
+# tickets and the retired tickets.
+[[state]]
+id = "cursors"
+kind = "cache"
+max_size = 16777216
+
+[[state]]
+id = "people"
+kind = "data"
+max_size = 67108864
+
+[[state]]
+id = "retired"
+kind = "data"
+max_size = 16777216
+
 # The secret of the account and how the host presents it: `Authorization: Token token=<value>` (ZAM-003, EXT-094).
 [credential]
 field = "token"

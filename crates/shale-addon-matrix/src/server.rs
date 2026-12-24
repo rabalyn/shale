@@ -26,6 +26,7 @@ pub fn hello() -> Hello {
     let mut features: Vec<&str> = feature::V1_2.to_vec();
     features.push(feature::ACCOUNT_SCHEMA);
     features.push(feature::CHAT_STORED);
+    features.push(feature::DEVICE_STATE);
     features.push(feature::CHAT_HELD);
     hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &manifest_hash(), &V1_2, &features)
 }
@@ -70,26 +71,26 @@ fn route_from_env() -> Route {
 
 /// Serves the host over `reader` and `writer` in the data folder `dir` until it closes the connection.
 pub fn run<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf) -> Result<(), String> {
-    serve(reader, writer, dir, route_from_env())
+    serve(reader, writer, dir, std::env::var_os(crate::net::EXCHANGE_VARIABLE).map(PathBuf::from), route_from_env())
 }
 
 /// [`run`] with the route given (a test gives [`Route::Direct`]).
-pub fn serve<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route) -> Result<(), String> {
-    serve_with(reader, writer, dir, route, Arc::new(crate::net::SystemResolver { local: false }))
+pub fn serve<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, exchange: Option<PathBuf>, route: Route) -> Result<(), String> {
+    serve_with(reader, writer, dir, exchange, route, Arc::new(crate::net::SystemResolver { local: false }))
 }
 
 /// [`serve`] with the resolver of the direct route given (the program that runs the helper in process gives its checked one, EXT-178).
-pub fn serve_with<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
+pub fn serve_with<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, exchange: Option<PathBuf>, route: Route, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
     let out = Arc::new(Outbox::new(writer));
-    let service = Service::start_with(out.clone(), dir, route, resolver)?;
+    let service = Service::start_with(out.clone(), dir, exchange, route, resolver)?;
     serve_started(reader, &out, service)
 }
 
 /// Tests (and the host's tests, feature `fake`): [`serve_with`] for the pretend homeserver of this computer, which speaks `http`.
 #[cfg(any(test, feature = "fake"))]
-pub fn serve_pretend<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
+pub fn serve_pretend<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, exchange: PathBuf, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
     let out = Arc::new(Outbox::new(writer));
-    let service = Service::start_configured(out.clone(), dir, Route::Direct, resolver, |root, services| crate::Config::for_test(root, crate::SIGN_IN_TIMEOUT, services))?;
+    let service = Service::start_configured(out.clone(), dir, Some(exchange), Route::Direct, resolver, |root, services| crate::Config::for_test(root, crate::SIGN_IN_TIMEOUT, services))?;
     serve_started(reader, &out, service)
 }
 

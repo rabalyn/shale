@@ -13,7 +13,7 @@
 //! A tag with an attribute where none is allowed, an unclosed or misnested tag, a script or any other tag is escaped as before, and no
 //! other add-on's text gets the exception.
 
-use crate::remote_text::neutralise;
+use crate::remote_text::{neutralise, replace_controls};
 
 /// The tags that are kept; the index of a name is the kind that stands for it while the rest is neutralised.
 const NAMES: [&str; 11] = ["u", "sub", "sup", "details", "summary", "table", "thead", "tbody", "tr", "td", "th"];
@@ -184,7 +184,7 @@ fn placeholder(tag: &Found, out: &mut String) {
 
 /// `text` for a note: neutralised, with the kept tags of the exception.
 pub fn inert_text(text: &str) -> String {
-    let text: String = text.chars().filter(|c| !is_placeholder(*c)).collect();
+    let text: String = replace_controls(text).chars().filter(|c| !is_placeholder(*c)).collect();
     let mut protected = String::with_capacity(text.len());
     let mut from = 0;
     for f in find_tags(&text) {

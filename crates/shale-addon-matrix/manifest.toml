@@ -18,6 +18,17 @@ oauth = true
 notify = true
 archive = true
 
+# What the add-on keeps on this computer goes through the core (EXT-485, ADR-0087): the accounts (no secret) and the OAuth client ids.
+[[state]]
+id = "accounts"
+kind = "data"
+max_size = 1048576
+
+[[state]]
+id = "clients"
+kind = "cache"
+max_size = 1048576
+
 # The fields of an account besides the host's own (EXT-104, EXT-176): the server or the user ID the person types, and the older single sign-on.
 # No password and no token is here: the browser has the password (CHAT-210) and the host keeps the session in the keyring (EXT-171).
 [account_schema]

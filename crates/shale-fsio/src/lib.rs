@@ -163,6 +163,18 @@ pub fn copy_new_scratch(src: &Path, dest: &Path) -> io::Result<()> {
     copy_new_with(src, dest, false)
 }
 
+/// [`copy_new`] for a file that a helper made (EXT-484): the copy has the mode of a plain new file, whatever the mode of `src` is,
+/// so that nothing a helper marks executable becomes executable.
+pub fn copy_new_plain(src: &Path, dest: &Path) -> io::Result<()> {
+    let mut from = File::open(src).map_err(|e| named(src, e))?;
+    copy_new_plain_from(&mut from, dest)
+}
+
+/// [`copy_new_plain`] of what `from` gives: for a caller that opened the source itself (no link followed) or that bounds what is read.
+pub fn copy_new_plain_from(from: &mut dyn io::Read, dest: &Path) -> io::Result<()> {
+    create_new_with(dest, Perms::Normal, true, None, None, |f| io::copy(from, f).map(|_| ()))
+}
+
 fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {
     let mut from = File::open(src).map_err(|e| named(src, e))?;
     // the mode of the copy is known before a byte is written: the temporary file is owner-only and gets it when it is complete, so a copy
@@ -1503,6 +1515,12 @@ fn is_unsupported(e: &io::Error) -> bool {
         let _ = code;
         false
     }
+}
+
+/// Makes the entries of the folder `dir` durable, such as a folder that was just made in it. Best effort, like the sync after a rename:
+/// a failure is remembered ([`durability_gaps`]).
+pub fn sync_folder(dir: &Path) {
+    sync_dir(dir);
 }
 
 /// Make the rename of a file in `dir` durable. Best effort: the content is already in place and some file systems can't sync a folder, so a

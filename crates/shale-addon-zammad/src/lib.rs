@@ -4,13 +4,13 @@
 //! to the host, which adds the token: the add-on never sees it, EXT-094), the query model, the owned parts of a ticket note and the contact notes of its people as a
 //! **layout proposal** (EXT-095, EXT-096: the keys, the title, the sections with their unconverted bodies, the files as lazy
 //! requests; the merge with the person's note, the fingerprint, the conversion of HTML and the writing of files are the host's),
-//! the sync with its cursors in the add-on's own data folder (EXT-103), the decision half of the retention (EXT-102) and the
+//! the sync with its cursors kept by the host (`device/state`, EXT-485), the decision half of the retention (EXT-102) and the
 //! manifest (`manifest.toml`, shipped next to the helper). The helper binary `shale-source-zammad` only serves the protocol on
 //! stdio (`server::serve`); the host's tests run the same library in process.
 //!
 //! Depends on `shale-source-protocol`, the add-on SDK `shale-addon-sdk` (the request loop and the host trait, EXT-250, EXT-254), the
-//! domain helper crates and external crates only (BUILD-056), and touches no file but its data folder
-//! (`state.rs`, EXT-102: a guard in `tests/crate_rules.rs` reads the source).
+//! domain helper crates and external crates only (BUILD-056), and touches no file at all: its state
+//! is kept by the host (`state.rs`, EXT-102, EXT-485: a guard in `tests/crate_rules.rs` reads the source).
 
 pub mod account;
 pub mod attachments;

@@ -14,7 +14,7 @@ use shale_source_protocol::{methods, wrong_kind, Hello, Kind, Negotiated, TaskCa
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufReader, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -27,18 +27,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn host_closed() -> RpcError {
+    RpcError::new(INTERNAL_ERROR, "the host closed the connection")
+}
+
 /// What the add-on writes to the host: notifications, answers and requests of its own. Shared between threads.
 pub struct Outbox {
     out: Mutex<Box<dyn Write + Send>>,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, Callback>>,
+    /// The host closed: set and read while `pending` is locked, so no request starts to wait after everyone was told.
+    closed: AtomicBool,
     cancelled: Mutex<BTreeSet<String>>,
     negotiated: Mutex<Option<Negotiated>>,
 }
 
 impl Outbox {
     pub fn new(writer: Box<dyn Write + Send>) -> Outbox {
-        Outbox { out: Mutex::new(writer), next_id: AtomicI64::new(1), pending: Mutex::new(HashMap::new()), cancelled: Mutex::new(BTreeSet::new()), negotiated: Mutex::new(None) }
+        Outbox { out: Mutex::new(writer), next_id: AtomicI64::new(1), pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false), cancelled: Mutex::new(BTreeSet::new()), negotiated: Mutex::new(None) }
     }
 
     /// One line to the host. The writer is locked for this write only.
@@ -58,7 +64,8 @@ impl Outbox {
         }
     }
 
-    /// A request to the host; `then` is called with its answer when the reader has routed it back, or with an error when the host closes first.
+    /// A request to the host; `then` is called with its answer when the reader has routed it back, or with an error when the host closes first,
+    /// has closed already or cannot be written to: it never waits for an answer that cannot come.
     pub fn request_with(&self, method: &str, params: impl serde::Serialize, then: impl FnOnce(Answer) + Send + 'static) {
         // a method sent in the wrong kind is never heard (EXT-455): it fails here, at once and in words
         if let Some(why) = wrong_kind(method, Kind::Request) {
@@ -66,13 +73,23 @@ impl Outbox {
             return then(Err(RpcError::new(INTERNAL_ERROR, why)));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        lock(&self.pending).insert(id, Box::new(then));
+        {
+            let mut pending = lock(&self.pending);
+            if self.closed.load(Ordering::SeqCst) {
+                drop(pending);
+                return then(Err(host_closed()));
+            }
+            pending.insert(id, Box::new(then));
+        }
         let request = Message::request(id, method, params);
-        // a request that is too long fails its own callback and leaves nothing in `pending` (EXT-202). The callback is called on this thread, with no lock of the SDK held
-        if let Err(FrameError::TooLong) = self.send(&request) {
+        // a request that was not sent fails its own callback and leaves nothing in `pending` (EXT-202). The callback is called on this thread, with no lock of the SDK held
+        if let Err(e) = self.send(&request) {
             let waiting = lock(&self.pending).remove(&id);
             if let Some(then) = waiting {
-                then(Err(long::request_not_sent(method, &request)));
+                then(Err(match e {
+                    FrameError::TooLong => long::request_not_sent(method, &request),
+                    _ => host_closed(),
+                }));
             }
         }
     }
@@ -83,7 +100,7 @@ impl Outbox {
         self.request_with(method, params, move |answer| {
             let _ = tx.send(answer);
         });
-        rx.recv().unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")))
+        rx.recv().unwrap_or_else(|_| Err(host_closed()))
     }
 
     /// The answer to a request of the host. A handler that answered early ([`Handled::Replied`]) uses it.
@@ -114,9 +131,13 @@ impl Outbox {
 
     /// The host closed: everyone who waits for an answer is told so.
     fn close(&self) {
-        let waiting: Vec<Callback> = lock(&self.pending).drain().map(|(_, then)| then).collect();
+        let waiting: Vec<Callback> = {
+            let mut pending = lock(&self.pending);
+            self.closed.store(true, Ordering::SeqCst);
+            pending.drain().map(|(_, then)| then).collect()
+        };
         for then in waiting {
-            then(Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")));
+            then(Err(host_closed()));
         }
     }
 
@@ -241,3 +262,7 @@ pub fn serve<R: Read, S: Service>(reader: R, out: &Arc<Outbox>, service: &Arc<S>
     }
     out.close();
 }
+
+#[cfg(test)]
+#[path = "threaded_tests.rs"]
+mod tests;

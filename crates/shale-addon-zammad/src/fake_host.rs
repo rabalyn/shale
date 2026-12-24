@@ -12,6 +12,7 @@
 //! here is Zammad: the pretend server, the vault bookkeeping of two families, the spool of a big answer and what a test does to it.
 
 use crate::fake_server::{FakeZammad, TOKEN};
+use crate::state::Document;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::Host;
@@ -19,6 +20,7 @@ use shale_addon_sdk::serve::Wire;
 use shale_addon_sdk::testing::FakeHost as SdkHost;
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{join_entries, split_entry};
 use shale_source_protocol::{
     methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, KeyValue, LargeBody, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire, VaultRetired,
 };
@@ -81,7 +83,11 @@ pub struct FakeHost {
 impl Default for FakeHost {
     fn default() -> FakeHost {
         FakeHost {
-            base: SdkHost::new(),
+            base: {
+                let mut base = SdkHost::new();
+                base.caches = vec!["cursors".into()];
+                base
+            },
             zammad: FakeZammad::new(),
             token: TOKEN.into(),
             sent: Vec::new(),
@@ -135,6 +141,18 @@ fn text_of(v: &KeyValue) -> String {
 impl FakeHost {
     pub fn new() -> FakeHost {
         FakeHost::default()
+    }
+
+    /// What the host holds of a document of `account` in `vault`, as the add-on would read it.
+    pub fn stored<T: Document>(&self, account: &str, vault: &str) -> T {
+        let held = self.base.documents.get(&(Some(account.to_string()), Some(vault.to_string()), T::NAME.to_string())).cloned().unwrap_or_default();
+        T::from_values(join_entries(held).expect("whole entries")).expect("a document of this kind")
+    }
+
+    /// Puts `value` in place of what the host holds.
+    pub fn store<T: Document>(&mut self, account: &str, vault: &str, value: T) {
+        let entries = value.to_values().expect("entries").into_iter().flat_map(|(k, v)| split_entry(&k, v)).collect();
+        self.base.documents.insert((Some(account.to_string()), Some(vault.to_string()), T::NAME.to_string()), entries);
     }
 
     /// The `vault/list` entry of the ticket `id`.

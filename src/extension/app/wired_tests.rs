@@ -7,7 +7,7 @@ use super::testkit::{linux, plain, strings, wait_for, waker, Fixture};
 use super::wired::Post;
 use crate::busy::Busy;
 use crate::data_usage::{self, CacheId, Places};
-use crate::extension::launch::work_dir;
+use crate::extension::launch::host_dir;
 use crate::extension::services::index::Index;
 use crate::notify::sources::Source;
 use crate::notify::{Notifier, Target};
@@ -88,7 +88,7 @@ fn ext_021_the_changes_of_a_running_add_on_are_found_by_the_search_over_everythi
     assert_eq!(found_in(&vault, "ann", "Wirea").len(), 2, "the people count");
     assert!(Selection::all().contains(kind));
     // the index is written to the add-on's data folder, on a thread of its own
-    let file = work_dir(&f.data, "wirea").join("index.json");
+    let file = host_dir(&f.data, "wirea").join("index.json");
     wait_for("the index file", || file.exists());
     assert_eq!(Index::load(&file).unwrap().len(), 2);
     // the helper stops: the items are still found (the index is the host's)
@@ -105,7 +105,7 @@ fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
     ship(&f, "wireb");
     let mut index = Index::new();
     index.apply(&Changes { account: "a".into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], ..Changes::default() });
-    let dir = work_dir(&f.data, "wireb");
+    let dir = host_dir(&f.data, "wireb");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.json"), index.to_bytes().unwrap()).unwrap();
     let vault = TestDir::new("wire-vault-offline");
@@ -486,7 +486,7 @@ fn frg_010_removing_an_account_of_a_wired_add_on_takes_its_rows_and_its_token_ou
     assert!(f.app.remove_account(&mut addons, "wirerm", "a", &enabled, &waker()));
     assert_eq!(handle.with(|i| (i.len(), i.token("a", "queue").is_none())), (0, true), "the rows and the token are gone from the index the views read");
     // the file is saved without the helper's help: nothing of the account is on disk either
-    let file = work_dir(&f.data, "wirerm").join("index.json");
+    let file = host_dir(&f.data, "wirerm").join("index.json");
     wait_for("the index file without the account", || Index::load(&file).is_ok_and(|i| i.len() == 0));
     // a batch of the account that was on its way is ignored
     *f.script.on_invoke.lock().unwrap() = vec![batch(vec![item("t9", "Late item")])];
@@ -503,7 +503,7 @@ fn frg_010_an_account_removed_while_detached_stays_removed_when_the_index_is_rea
     let id = "wiredetached";
     ship(&f, id);
     let enabled = strings(&[id]);
-    let file = work_dir(&f.data, id).join("index.json");
+    let file = host_dir(&f.data, id).join("index.json");
     let mut index = Index::new();
     for account in ["a", "b"] {
         index.apply(&Changes { account: account.into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], new_token: Some(account.into()), ..Changes::default() });

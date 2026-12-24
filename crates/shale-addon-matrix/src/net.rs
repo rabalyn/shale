@@ -29,6 +29,8 @@ use std::time::Duration;
 /// The variable the host sets to the connection broker's endpoint, a unix socket: the one thing the Linux sandbox lets the helper connect to
 /// (the spike of EXT-160 confirmed this route, 2026-12-13).
 pub const BROKER_VARIABLE: &str = "SHALE_BROKER_SOCKET";
+/// The variable in which the host names the exchange folder of the files (EXT-481).
+pub const EXCHANGE_VARIABLE: &str = "SHALE_EXCHANGE";
 
 /// The most hops of redirects that are followed.
 pub const MAX_REDIRECTS: usize = 10;

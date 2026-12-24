@@ -36,8 +36,8 @@ impl Launchers for Processes {
         Ok(Box::new(launcher))
     }
 
-    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
-        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).reads(input.to_path_buf())))
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path, output: &Path) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).reads(input.to_path_buf()).writes(output.to_path_buf())))
     }
 }
 
@@ -73,10 +73,14 @@ impl Launchers for Mixed {
         // direct route (EXT-178): its keyring is the host's `account/session` and `account/open`, so no keyring is linked to it
         if id == shale_addon_matrix::ID {
             crate::extension::chat::hosts::hosts_for(id).set_in_process();
+            let exchange = crate::extension::launch::exchange_dir(&self.processes.data_root, id);
             return Ok(Box::new(crate::extension::launch::InProcessPipes::new(move |reader, writer| {
                 let _ = std::fs::create_dir_all(&dir);
                 let resolver = std::sync::Arc::new(crate::extension::chat::inproc::CheckedResolver::default());
-                if let Err(e) = shale_addon_matrix::server::serve_with(reader, Box::new(writer), dir.clone(), shale_addon_matrix::net::Route::Direct, resolver) {
+                for side in [crate::extension::services::spool::IN, crate::extension::services::spool::OUT] {
+                    let _ = std::fs::create_dir_all(exchange.join(side));
+                }
+                if let Err(e) = shale_addon_matrix::server::serve_with(reader, Box::new(writer), dir.clone(), Some(exchange.clone()), shale_addon_matrix::net::Route::Direct, resolver) {
                     tracing::warn!("the Matrix add-on ended: {e}");
                 }
             })));
@@ -89,8 +93,7 @@ impl Launchers for Mixed {
             })));
         }
         Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
-            let _ = std::fs::create_dir_all(&dir);
-            if let Err(e) = shale_addon_zammad::server::serve(&mut end, &dir) {
+            if let Err(e) = shale_addon_zammad::server::serve(&mut end) {
                 tracing::warn!("the Zammad add-on ended: {e}");
             }
         })))
@@ -131,7 +134,7 @@ impl Launchers for Mixed {
         self.processes.sink_launcher(id, helper, caps, read, write)
     }
 
-    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path, output: &Path) -> io::Result<Box<dyn Launcher>> {
         // the importer of the DokuWiki add-on runs in process too until the sandboxes are verified (EXT-107, #1046)
         if id == shale_addon_dokuwiki::ID {
             return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
@@ -140,7 +143,7 @@ impl Launchers for Mixed {
                 }
             })));
         }
-        self.processes.importer(id, helper, caps, input)
+        self.processes.importer(id, helper, caps, input, output)
     }
 }
 
@@ -207,7 +210,7 @@ mod tests {
     fn ext_107_the_importer_of_the_dokuwiki_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
         let dir = test_dir::TestDir::new("launchers-importer");
         let launchers = system(dir.to_path_buf());
-        let mut launcher = launchers.importer(shale_addon_dokuwiki::ID, PathBuf::from("no-such-helper"), Capabilities::default(), &dir.join("input")).expect("a launcher is made");
+        let mut launcher = launchers.importer(shale_addon_dokuwiki::ID, PathBuf::from("no-such-helper"), Capabilities::default(), &dir.join("input"), &dir.join("output")).expect("a launcher is made");
         let launched = launcher.launch();
         if cfg!(windows) {
             assert!(launched.is_ok_and(|link| link.process.is_none()), "the importer runs on a thread of this process");

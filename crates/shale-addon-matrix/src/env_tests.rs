@@ -388,11 +388,15 @@ fn assert_all_tokens_revoked(homeserver: &str, signed: &Signed, first: &AuthSess
     assert!(accepted.is_empty(), "the server still accepts after the sign-out: {accepted:?}; {refreshes} refresh(es) of the access token happened since the sign-in");
 }
 
-/// The client IDs in `clients.json`, one per account service.
+/// The client IDs of the list, one per account service.
 fn cached_client_ids(layout: &accounts::Layout) -> Vec<String> {
-    let text = std::fs::read_to_string(layout.root().join("clients.json")).unwrap_or_default();
-    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    value["clients"].as_object().map(|m| m.values().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    let text = std::fs::read_to_string(records_file(layout, "clients")).unwrap_or_default();
+    serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).unwrap_or_default().into_values().collect()
+}
+
+/// Where the tests' store of the lists keeps a document.
+fn records_file(layout: &accounts::Layout, document: &str) -> std::path::PathBuf {
+    layout.root().parent().unwrap().join(format!("records-{document}.json"))
 }
 
 /// What the account has on disk and in what the host holds after a sign-out: nothing.
@@ -436,7 +440,7 @@ fn matrix_env_oauth_sign_in_through_the_account_service_and_client_id_reuse() {
     let held = signed.window.sessions.load(&account.id).unwrap();
     let (tokens, key) = (held.tokens, held.store_key);
     assert!(!tokens.access_token.is_empty() && tokens.refresh_token.is_some(), "an access token and a refresh token");
-    let listed = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap() + std::fs::read_to_string(layout.root().join("clients.json")).unwrap().as_str();
+    let listed = std::fs::read_to_string(records_file(&layout, "accounts")).unwrap() + std::fs::read_to_string(records_file(&layout, "clients")).unwrap().as_str();
     assert!(!listed.contains(&tokens.access_token) && !listed.contains(&key), "no secret in a file");
     for event in &signed.window.seen {
         assert!(!event.contains(&tokens.access_token) && !event.contains(&key), "no secret in an event");
@@ -504,7 +508,7 @@ fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
     let layout = root_of(&dir);
     let (events, seen) = std::sync::mpsc::channel();
     let sessions = new_sessions();
-    let services = |sessions: &Arc<Handover>| Services { sessions: sessions.clone(), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()) };
+    let services = |sessions: &Arc<Handover>| Services { sessions: sessions.clone(), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, services(&sessions), SIGN_IN, true);
     let rt = runtime();
     // the sign-in runs on this thread: the headless browser works on threads of its own
@@ -2443,7 +2447,7 @@ fn matrix_env_ext_171_a_start_after_a_renewed_token_is_still_the_same_device() {
     let token = |keyring: &Keyring| keyring.lock().unwrap().get(&alice.id).map(|s| s.tokens.access_token.clone());
     let before = token(&keyring);
     let (events, _seen) = std::sync::mpsc::channel();
-    let services = Services { sessions: run_of(&keyring), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()) };
+    let services = Services { sessions: run_of(&keyring), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, services, SIGN_IN, true);
     let rt = runtime();
     rt.block_on(async {
