@@ -260,7 +260,7 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
         bound = bind_run(a, cfg, p, spec, run_dir)
         if isinstance(bound, str):
             folders.remove(run_dir)
-            return {**runone.skeleton(spec), "outcome": "failed", "reason": bound}, "memory"
+            return {**runone.skeleton(spec), "outcome": "void", "reason": bound, "largest": guards.largest_programs()}, "memory"
         with open(spec_path, "w") as f:
             json.dump(spec, f)
         hung = child_run(spec_path, result_path, limit, drivers.place_of(p))
@@ -279,12 +279,13 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             rec = runone.skeleton(spec)
             rec["reason"] = hung or "the run ended without a result"
             unbind_run(bound, rec)
+            judge(rec)
             return rec, None
         rec = result["record"]
         unbind_run(bound, rec)
-        void_if_unmeasured(rec)
         if hung:
             rec["outcome"], rec["reason"] = "failed", hung
+        judge(rec, result["guard"])
         if not rec["disturbances"] or attempt == g["repeat_on_disturbance"]:
             rec["disturbances"] += notes
             return rec, result["guard"]
@@ -330,10 +331,55 @@ def unbind_run(bound, rec):
         rec["servers_ended"] = [memdata.scrub(x) for x in ended]
 
 
-def void_if_unmeasured(rec):
-    """A run of which the numbers say nothing is `void` (DEV-229): part of the measured Shale was swapped out, so its PSS is too small."""
-    if rec.get("swap_kb", 0) > 0 and rec["outcome"] != "skipped":
-        rec["outcome"], rec["reason"] = "void", f"{rec['swap_kb']} kB of the measured Shale were swapped out, so the numbers are too small" + (f"; before: {rec['reason']}" if rec["reason"] else "")
+def gb_text(mb):
+    """The size of a limit, rounded down, so "needs more than" never says more than was given."""
+    return f"{mb * 10 // 1024 / 10:g} GB"
+
+
+def judge(rec, guard=None):
+    """What a finished run says (DEV-229, DEV-230), from the kernel's counters and the guard that ended it. Numbers of a run that says nothing about Shale are `void`; a run in which
+    Shale reached its own limit is the result `more-than`. A capped point (G) keeps its own outcome: its limit is the thing measured."""
+    if rec["outcome"] == "skipped":
+        return
+    limit, why = rec.get("limit") or {}, None
+    capped = bool(rec["params"].get("cap_mb"))
+    if rec.get("swap_kb", 0) > 0:
+        why = f"{rec['swap_kb']} kB of the measured Shale were swapped out, so the numbers are too small"
+    elif not capped and limit.get("mb") and limit.get("oom") and limit.get("oom_kill"):
+        rec["outcome"], rec["reason"] = "more-than", f"needs more than {gb_text(limit['mb'])}: Shale and its helpers reached the limit of {limit['mb']} MB and the kernel ended a process"
+        return
+    elif guard == "memory":
+        why = "the machine ran short of memory" + (f"; the largest programs: {', '.join(rec['largest'])}" if rec.get("largest") else "")
+    elif rec.get("servers_ended"):
+        why = "a test server lost a process: " + "; ".join(rec["servers_ended"])
+    elif not capped and limit.get("oom_kill"):
+        why = "the kernel ended a process of Shale below its limit, so the machine ran short of memory"
+    if why:
+        rec["outcome"], rec["reason"] = "void", why + (f"; before: {rec['reason']}" if rec["reason"] else "")
+
+
+SETTLED_AS = ("more-than", "not-measurable")
+
+
+def confirm(once, before_again, settled=False):
+    """A run that reached its limit or says nothing is made once more (DEV-230): `once` makes a run, (record, guard kind); `before_again(record)` waits for the memory and takes down a
+    server that was ended; `settled`: an earlier run of the point said already that it reaches its limit or cannot be measured, so nothing is repeated."""
+    first, guard = once()
+    if first["outcome"] not in ("more-than", "void") or settled:
+        return first, guard
+    before_again(first)
+    second, guard = once()
+    tries = [{"outcome": r["outcome"], "reason": r["reason"]} for r in (first, second)]
+    a, b = first["outcome"], second["outcome"]
+    if a == "void" and b == "void":
+        second["outcome"], second["reason"] = "not-measurable", f"not measurable on this machine: void twice; {second['reason']}"
+    elif a == "more-than" and b == "more-than":
+        second["reason"] += "; confirmed by a second run"
+    elif a == "more-than" and b == "void":
+        second, guard = first, guard
+        second["reason"] += "; not confirmed: the second run was void"
+    second["tries"] = tries
+    return second, guard
 
 
 def seed_vault(cfg, folders, vaults, p):
@@ -467,7 +513,8 @@ class Stage:
                 self.crashes.at(p["id"])
             if n == 1 or p["id"] not in self.attempts:
                 self.begin_point(p)
-            rec = self.one(folders, p, n, vaults, build)
+            settled = any(self.outcomes.get((p["id"], k)) in SETTLED_AS for k in range(1, n))
+            rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled)
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
             safe_append(a.data, rec[0])
             records.append(rec[0])
@@ -624,7 +671,7 @@ class Stage:
             return stub, None
         low = guards.during(guards.quick(a.run_dir), cfg["guards"])
         if low and low[0] == "memory":  # the servers are up and the machine is tight: this point is failed, the stage waits and goes on
-            stub.update(outcome="failed", reason=memdata.scrub(low[1]))
+            stub.update(outcome="void", reason=memdata.scrub(low[1]), largest=guards.largest_programs())
             return stub, "memory"
         vault_src = seed_vault(cfg, folders, vaults, p)
         keep, why = self.keep_for(folders, p, n, vault_src, build, copies)
@@ -660,6 +707,13 @@ class Stage:
             stub.update(outcome="failed", reason=memdata.scrub(f"seeding the vault failed: {type(e).__name__}")[:200])
             return stub, None
         return one_record(a, cfg, folders, p, n, vault_src, build)
+
+    def before_again(self, rec):
+        """Before a run is made once more (DEV-230): a stack copy that lost a process is taken down (it is made or started again), and the memory has to be free again."""
+        self.update(note=f"{rec['point']} run {rec['run']} is made once more: {rec['outcome']}")
+        if rec.get("servers_ended"):
+            self.pool.release_all()
+        self.wait_clear()
 
     def wait_clear(self):
         """After a memory guard: wait (up to `clear_wait_s`) until MemAvailable is above the floor again, then go on."""
@@ -864,7 +918,7 @@ def print_dry_summary(path):
     """ok / failed / skipped per workload; a failed, hung, did-not-settle or longer-than run is a failure."""
     bad = 0
     for r in memdata.load(path) if os.path.exists(path) else []:
-        word = {"ok": "ok", "skipped": "skipped", "capped": "capped"}.get(r["outcome"], "failed")  # a capped run is a result, not a failure (DEV-217)
+        word = {"ok": "ok", "skipped": "skipped", "capped": "capped", "more-than": "more-than"}.get(r["outcome"], "failed")  # a capped run and one that reached its limit are results, not failures (DEV-217, DEV-230)
         bad += word == "failed"
         print(f"{word:8} {r['point']:4} {r['title']}" + (f": {r['reason']}" if r["reason"] else ""))
     return 1 if bad else 0

@@ -6,6 +6,8 @@ import tempfile
 
 import groups
 import memdata
+import charts
+import guards
 import memory
 import memsample
 import service
@@ -252,10 +254,10 @@ def swapped_memory_of_the_measured_shale_is_read_and_makes_the_run_void():
     assert st["swap_peak_kb"] == 30, st["swap_peak_kb"]
     rec = sample_record()
     rec["swap_kb"] = 0
-    memory.void_if_unmeasured(rec)
+    memory.judge(rec)
     assert rec["outcome"] == "ok"
     rec["swap_kb"] = 30
-    memory.void_if_unmeasured(rec)
+    memory.judge(rec)
     assert rec["outcome"] == "void" and "swapped" in rec["reason"], rec
     memdata.validate(rec)
 
@@ -267,3 +269,86 @@ def sampler_results():
         s = memsample.Sampler([200], run, P, harness_pid=100, fs=memsample.ProcFS(fp.root), clock=Counter(), orphans_of=100)
         s.step()
         return s.results()
+
+
+def run_of(**kw):
+    rec = sample_record()
+    rec.update(kw)
+    return rec
+
+
+# spec: DEV-230
+@test
+def the_outcome_says_who_ran_out_of_memory():
+    """judge: Shale at its limit is `more-than` (rounded down), a server, the machine or a guard make it `void` with the largest programs, a capped point keeps its own"""
+    hit = {"mb": 12300, "oom": 1, "oom_kill": 1}
+    r = run_of(limit=hit, outcome="failed", reason="Shale ended")
+    memory.judge(r, None)
+    assert r["outcome"] == "more-than" and r["reason"].startswith("needs more than 12 GB"), r["reason"]
+    memdata.validate(r)
+    r = run_of(limit=hit, servers_ended=["mail: x"])
+    memory.judge(r)
+    assert r["outcome"] == "more-than", "its own limit is Shale's, whatever a server did"
+    r = run_of(limit={"mb": 12300, "oom": 0, "oom_kill": 0}, servers_ended=["mail: x"])
+    memory.judge(r)
+    assert r["outcome"] == "void" and "test server" in r["reason"], r
+    r = run_of(limit={"mb": 12300, "oom": 0, "oom_kill": 1})
+    memory.judge(r)
+    assert r["outcome"] == "void" and "below its limit" in r["reason"], r
+    r = run_of(outcome="failed", reason="memory became tight", largest=["big 9000 MB"])
+    memory.judge(r, "memory")
+    assert r["outcome"] == "void" and "big 9000 MB" in r["reason"], r
+    memdata.validate(r)
+    r = run_of(outcome="capped", limit=hit, params={"cap_mb": 4096})
+    memory.judge(r)
+    assert r["outcome"] == "capped"
+    r = run_of()
+    memory.judge(r)
+    assert r["outcome"] == "ok"
+
+
+# spec: DEV-230
+@test
+def a_run_at_the_limit_or_a_void_run_is_made_once_more():
+    """confirm: one repeat; twice more-than is confirmed, twice void is `not-measurable`, a measured second run stands, an unconfirmed limit stays; nothing is repeated once the point is settled"""
+    def go(*outcomes, settled=False):
+        made, waited = list(outcomes), []
+        rec, _ = memory.confirm(lambda: (run_of(outcome=made.pop(0), reason="r"), None), waited.append, settled)
+        return rec, len(outcomes) - len(made), len(waited)
+
+    for args, want, runs in ((("ok",), "ok", 1), (("more-than", "more-than"), "more-than", 2), (("void", "void"), "not-measurable", 2), (("void", "ok"), "ok", 2),
+                             (("more-than", "void"), "more-than", 2), (("more-than", "ok"), "ok", 2), (("failed",), "failed", 1)):
+        rec, made, waited = go(*args)
+        assert (rec["outcome"], made, waited) == (want, runs, runs - 1), (args, rec["outcome"], made, waited)
+    assert "confirmed" in go("more-than", "more-than")[0]["reason"]
+    assert "not confirmed" in go("more-than", "void")[0]["reason"]
+    rec, made, _ = go("void", settled=True)
+    assert (rec["outcome"], made) == ("void", 1)
+
+
+# spec: DEV-230
+@test
+def a_lower_bound_is_drawn_open_and_never_averaged():
+    """charts: `more-than` alone is an open bar and "more than" in the table; beside measured runs it is named and not in the median"""
+    over = run_of(run=2, outcome="more-than", reason="needs more than 3 GB", limit={"mb": 3072}, settled=None, peak=None)
+    point, params = over["point"], over["params"]
+    only = charts.summarize([over], "settled")[point]
+    assert only["more_than"] == 3072 * 1024 and not only["good"], only
+    assert "| more than 3,072 MB |" in charts.table_for({point: only})
+    svg = charts.chart_memory([over], "settled", "n", "t", "w")["n.svg"]
+    assert 'class="op"' in svg and "needs more than 3,072 MB" in svg
+    good = run_of()
+    good["params"] = params
+    both = charts.summarize([good, over], "settled")[point]
+    assert both["total"] == sum(good["settled"]["kinds_kb"].values()) and both["good"] == 1 and "more-than" in both["note"], both
+
+
+# spec: DEV-230
+@test
+def the_largest_programs_are_named_by_size():
+    """guards.largest_programs: name and size from /proc, the largest first, no command line"""
+    with Tmp() as tmp:
+        for pid, name, kb in ((10, "small", 2048), (11, "huge", 4 * 1048576), (12, "kernel", None)):
+            os.makedirs(os.path.join(tmp, str(pid)))
+            write(os.path.join(tmp, str(pid)), "status", f"Name:\t{name}\n" + (f"VmRSS:\t{kb} kB\n" if kb else ""))
+        assert guards.largest_programs(5, tmp) == ["huge 4096 MB", "small 2 MB"]

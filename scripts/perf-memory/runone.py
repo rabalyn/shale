@@ -92,6 +92,8 @@ def tick(env):
             env.rec["disturbances"].append(note)
     stop = guards.during(facts, env.g)
     if stop:
+        if stop[0] == "memory":  # looked at now: what held the memory is gone after the run
+            env.rec["largest"] = guards.largest_programs()
         raise GuardStop(*stop)
 
 
