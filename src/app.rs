@@ -4746,12 +4746,7 @@ impl ShaleApp {
         if is(KeyAction::UserGuide) {
             self.open_user_guide();
         }
-        if is(KeyAction::DifferingPrivateNotes) {
-            self.open_differing_notes();
-        }
-        if is(KeyAction::DataUsage) {
-            self.open_data_usage();
-        }
+        self.report_keys(&is);
         if is(KeyAction::KeymapView) {
             self.show_view(View::Keymap, false);
         }
@@ -5103,7 +5098,6 @@ impl ShaleApp {
         self.vault_leave_tick();
         self.history_tick(&ctx);
         self.trash_tick(&ctx);
-        self.trail_tick(&ctx);
         self.mail_tick(&ctx);
         self.addons_tick(&ctx);
         self.addon_ui_tick(&ctx);

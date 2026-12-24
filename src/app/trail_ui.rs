@@ -30,6 +30,8 @@ pub(crate) enum Ask {
     Key {
         typed: Zeroizing<String>,
     },
+    /// The question before a new key takes the place of one that is in use (SYNC-217).
+    NewKey,
     Show {
         code: Zeroizing<String>,
         kept: Option<Kept>,
@@ -221,7 +223,7 @@ impl ShaleApp {
                     self.open_differing_notes();
                 }
                 if ui.add_enabled(idle, egui::Button::new("New key…")).clicked() {
-                    self.sync.trail.ask = Some(Ask::Key { typed: Zeroizing::default() });
+                    self.sync.trail.ask = Some(Ask::NewKey);
                 }
                 if ui.add_enabled(idle, egui::Button::new("Stop on this device…")).clicked() {
                     self.sync.trail.ask = Some(Ask::Stop { remove_list: false });
@@ -238,6 +240,7 @@ impl ShaleApp {
         egui::Window::new("List of private notes").open(&mut open).collapsible(false).resizable(false).default_width(440.0).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
             keep = match &mut ask {
                 Ask::Key { typed } => self.key_dialog(ui, typed, files),
+                Ask::NewKey => self.new_key_dialog(ui),
                 Ask::Show { code, kept } => show_code(ui, code, *kept),
                 Ask::Stop { remove_list } => self.stop_dialog(ui, remove_list),
             };
@@ -257,13 +260,14 @@ impl ShaleApp {
         }
         ui.add_space(6.0);
         ui.label("On your first device:");
-        if files {
-            theme::hint(ui, "There are lists here already. A new key leaves them unreadable for this device until the others have the new key too.");
-        }
         let idle = self.sync.trail.job.is_none();
         if ui.add_enabled(idle, egui::Button::new("Make a new key")).clicked() {
-            self.sync.trail.message = None;
-            self.trail_job(|root, tree| Done::Created(trail::create(root, tree)));
+            // lists that are here would be left behind: ask first
+            if files || matches!(&self.sync.trail.status, Some(Ok(s)) if s.on) {
+                self.sync.trail.ask = Some(Ask::NewKey);
+            } else {
+                self.make_key();
+            }
             return false;
         }
         ui.add_space(6.0);
@@ -274,6 +278,28 @@ impl ShaleApp {
                 self.sync.trail.message = None;
                 let code = typed.clone();
                 self.trail_job(move |root, tree| Done::Entered(trail::adopt(root, &code, tree)));
+            }
+            !ui.button("Cancel").clicked()
+        })
+        .inner
+    }
+
+    fn make_key(&mut self) {
+        self.sync.trail.message = None;
+        self.trail_job(|root, tree| Done::Created(trail::create(root, tree)));
+    }
+
+    /// SYNC-217: what a new key means, asked before it is made. False: the dialog closes.
+    fn new_key_dialog(&mut self, ui: &mut Ui) -> bool {
+        ui.label(
+            "This device's list is started anew under a new key: what it recorded before is not carried over. Your other devices write nothing more until you type the new code into each of them, and their lists cannot be read here until then.",
+        );
+        ui.label("A new key does not protect old lists in the repository's history from someone who has the old one.");
+        let idle = self.sync.trail.job.is_none();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(idle, egui::Button::new("Make a new key")).clicked() {
+                self.make_key();
+                return false;
             }
             !ui.button("Cancel").clicked()
         })
@@ -295,6 +321,23 @@ impl ShaleApp {
             !ui.button("Cancel").clicked()
         })
         .inner
+    }
+
+    /// The keys of the commands that open a report: what differs, and what was used.
+    pub(crate) fn report_keys(&mut self, is: &impl Fn(crate::keys::Action) -> bool) {
+        use crate::keys::Action as KeyAction;
+        if is(KeyAction::DifferingPrivateNotes) {
+            self.open_differing_notes();
+        }
+        if is(KeyAction::DataUsage) {
+            self.open_data_usage();
+        }
+    }
+
+    /// Settings → Add-ons → Sync: what stays on this device, and what is said about it.
+    pub(crate) fn private_settings_ui(&mut self, ui: &mut Ui) {
+        crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
+        crate::settings::anchor::anchor(ui, "sync.trail", |ui| self.trail_settings_ui(ui));
     }
 
     /// The command "Differing private notes" (SYNC-223).
@@ -345,7 +388,7 @@ impl ShaleApp {
         if self.sync.trail.note.as_ref().is_none_or(|(p, _)| *p != rel) {
             let wanted = rel.clone();
             self.trail_job(move |root, _| {
-                let text = std::fs::read(root.join(&wanted)).ok();
+                let text = crate::fsutil::read(root.join(&wanted)).ok();
                 let view = Reading::open(root).map(|r| r.map(|r| r.view(&wanted, text.as_deref())));
                 Done::Note(wanted, view)
             });
@@ -381,4 +424,53 @@ fn show_code(ui: &mut Ui, code: &str, kept: Option<Kept>) -> bool {
         !ui.button("Done").clicked()
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Options;
+
+    /// One frame of the dialog with `events`: the texts drawn and where.
+    fn frame(app: &mut ShaleApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()).center())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 900.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| app.trail_dialog(ui.ctx()));
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        texts
+    }
+
+    fn click(app: &mut ShaleApp, ctx: &egui::Context, label: &str) {
+        for _ in 0..2 {
+            frame(app, ctx, vec![]);
+        }
+        let at = frame(app, ctx, vec![]).into_iter().find(|(t, _)| t == label).expect("the button is drawn").1;
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(app, ctx, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(app, ctx, vec![button(false)]);
+    }
+
+    // spec: SYNC-217
+    #[test]
+    fn sync_217_a_new_key_over_lists_that_are_there_is_asked_first() {
+        let _keyring = crate::secrets::isolated_keyring();
+        let dir = test_dir::TestDir::new("trail-ui-ask");
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.path().to_path_buf()), view: None, keys: None }, false);
+        app.sync.trail.status = Some(Ok(Status { on: false, newer_key: false, files: true }));
+        app.sync.trail.ask = Some(Ask::Key { typed: Zeroizing::default() });
+        let ctx = egui::Context::default();
+        click(&mut app, &ctx, "Make a new key");
+        assert!(matches!(app.sync.trail.ask, Some(Ask::NewKey)));
+        assert!(app.sync.trail.job.is_none(), "no key was made");
+        let texts = frame(&mut app, &ctx, vec![]);
+        assert!(texts.iter().any(|(t, _)| t.contains("type the new code into each of them")), "{texts:?}");
+    }
 }

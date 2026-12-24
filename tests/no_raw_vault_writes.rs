@@ -39,6 +39,8 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         r#"std::fs::create_dir_all(path).map_err(|e| format!("could not make {}: {e}", path.display()))"#,
         "the folder of a conflict copy (the path went through `vault::write_path` just before) or of the kept text in the git folder; the file itself is made with `create_new` or `write_atomic`",
     ),
+    ("src/gitsync/trail/store.rs", "std::fs::create_dir_all(folder(vault)).map_err(failed)?;", "the `.shale/trail` folder, after `ensure_no_links`; the file itself is written with `create_new` or `replace_if_unchanged_in`"),
+    ("src/gitsync/trail/store.rs", "std::fs::create_dir_all(dir).map_err(failed)?;", "the folder of this device's state, in Shale's own data folder"),
     (
         "src/git/partial.rs",
         "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
@@ -50,6 +52,7 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
 /// Files whose raw calls all work outside the vault (Shale's own folders, the person's `~/.ssh`,
 /// the history store, a private temp folder) or in a path that went through the vault's checks.
 const ALLOWED_FILES: &[(&str, &str)] = &[
+    ("src/gitsync/trail/keep.rs", "the folder of the key on this device, in Shale's own data folder, never the vault"),
     ("src/git/host/hostkey.rs", "`~/.ssh` of the person, not the vault"),
     ("src/git/host/ssh.rs", "the folder of the generated ssh key, not the vault"),
     ("src/git/install.rs", "the download of git-lfs into Shale's own data folder"),
@@ -369,6 +372,10 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/vault_state.rs", "rescue_settings", "the target is in no vault: Shale's data folder (the rescue folder)"),
     ("src/vault_state.rs", "save_as", "writes Shale's own files; a vault's settings are written by their save with the guard, or by `examples::create` under the lock"),
     ("src/vault_state.rs", "set_aside_rescue", "the target is in no vault: Shale's data folder (the rescue folder)"),
+    ("src/gitsync/trail/keep.rs", "into_keyring", "the target is in no vault: the folder of the key on this device"),
+    ("src/gitsync/trail/keep.rs", "remove", "the target is in no vault: the folder of the key on this device"),
+    ("src/gitsync/trail/keep.rs", "save", "the target is in no vault: the folder of the key on this device"),
+    ("src/gitsync/trail/store.rs", "save", "the target is in no vault: the state of this device"),
 ];
 
 fn is_ident(c: u8) -> bool {

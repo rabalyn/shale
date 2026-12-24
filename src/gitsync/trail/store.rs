@@ -140,7 +140,9 @@ pub fn write_own(tree: &TreeGuard, vault: &Path, device: &str, expected: Option<
         None => crate::fsutil::create_new(&path, bytes).map_err(failed),
         Some(old) => match crate::fsutil::replace_if_unchanged_in(vault, &path, Some(old), bytes).map_err(failed)? {
             Replaced::Done => Ok(()),
-            Replaced::Changed { .. } => Err(changed()),
+            Replaced::Changed { kept: None } => Err(changed()),
+            // another program's version is not at its path any more: never a clean write
+            Replaced::Changed { kept: Some(theirs) } | Replaced::Swapped { theirs } => Err(format!("{}; another program's version is kept as {}", changed(), theirs.display())),
         },
     }
 }
@@ -163,6 +165,8 @@ pub fn delete_own(tree: &TreeGuard, vault: &Path, device: &str) -> Result<(), St
 #[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Debug)]
 pub struct Local {
     pub device: String,
+    /// The ID of the key `generation` and `seen` belong to.
+    pub key: Option<KeyId>,
     pub generation: u32,
     pub seen: State,
 }
@@ -187,6 +191,15 @@ impl Local {
         std::fs::create_dir_all(dir).map_err(failed)?;
         let text = serde_json::to_vec(self).map_err(|e| failed(e.into()))?;
         crate::fsutil::write_atomic_private(&dir.join(STATE), &text).map_err(failed)
+    }
+
+    /// The state is that of the key `id` from now on: what another key saw counts for nothing.
+    pub fn take(&mut self, id: KeyId) {
+        if self.key != Some(id) {
+            self.key = Some(id);
+            self.generation = 0;
+            self.seen.clear();
+        }
     }
 
     /// Takes a new device ID.
@@ -243,6 +256,26 @@ mod tests {
         assert_eq!(std::fs::read(own_path(v, DEVICE)).unwrap(), first);
         assert!(matches!(own(v, &keys(2), DEVICE).unwrap(), Own::Closed(Unreadable::Key)));
         assert!(matches!(own(v, &keys(1), DEVICE).unwrap(), Own::Is(..)));
+    }
+
+    // spec: SYNC-218 (DATA-003)
+    #[test]
+    fn sync_218_a_version_that_cannot_be_put_back_is_an_error_that_names_it() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let dir = TestDir::new("trail-swapped");
+        let v = dir.path();
+        let tree = TreeLock::for_vault(v).hold();
+        let first = bytes(1, 1);
+        write_own(&tree, v, DEVICE, None, &first).unwrap();
+        let path = own_path(v, DEVICE);
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || std::fs::write(&path, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::Error);
+        let said = write_own(&tree, v, DEVICE, Some(&first), &bytes(1, 2));
+        drop(armed);
+        let said = said.unwrap_err();
+        let kept: Vec<_> = std::fs::read_dir(folder(v)).unwrap().map(|e| e.unwrap().path()).filter(|p| std::fs::read(p).unwrap() == b"theirs").collect();
+        assert_eq!(kept.len(), 1, "the other version is still there");
+        assert!(said.contains(&kept[0].display().to_string()), "{said}");
     }
 
     // spec: SYNC-218

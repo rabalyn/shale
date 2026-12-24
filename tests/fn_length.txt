@@ -13,7 +13,7 @@ crates/shale-addon-zammad/src/sync.rs | run | 125
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/app.rs | build_with | 238
 src/app.rs | run_frame | 113
-src/app.rs | shortcuts | 143
+src/app.rs | shortcuts | 141
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 120
 src/app/ignore_ui.rs | ignore_settings_ui | 148

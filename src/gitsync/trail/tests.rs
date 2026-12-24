@@ -28,7 +28,7 @@ fn files(v: &Path) -> Vec<String> {
 }
 
 fn view(v: &Path) -> View {
-    let text = std::fs::read(v.join("People").join("Ada.md")).ok();
+    let text = crate::fsutil::read(v.join("People").join("Ada.md")).ok();
     Reading::open(v).unwrap().unwrap().view(Path::new("People/Ada.md"), text.as_deref())
 }
 
@@ -57,6 +57,7 @@ fn sync_220_two_devices_see_each_others_changes_and_no_note_changes() {
     assert_eq!(files(&one).len(), 1);
     // the second computer: the same vault from the remote, the note carried over by hand
     let two = env.vault("two", &remote);
+    sync_trail(&env, &two, "two");
     write(&two, "People/Ada.md", ADA);
     let tree = TreeLock::for_vault(&two);
     assert_eq!(adopt(&two, "nonsense", &tree), Err(Refused::Code(CodeError::Length)));
@@ -90,10 +91,10 @@ fn sync_220_a_sync_with_nothing_new_does_not_write_the_file_again() {
     create(&v, &TreeLock::for_vault(&v)).unwrap();
     sync_trail(&env, &v, "one");
     let name = files(&v).remove(0);
-    let before = std::fs::read(store::folder(&v).join(&name)).unwrap();
+    let before = crate::fsutil::read(store::folder(&v).join(&name)).unwrap();
     let r = sync_trail(&env, &v, "one");
     assert_eq!(r.committed, 0);
-    assert_eq!(std::fs::read(store::folder(&v).join(&name)).unwrap(), before);
+    assert_eq!(crate::fsutil::read(store::folder(&v).join(&name)).unwrap(), before);
 }
 
 // spec: SYNC-217
@@ -168,4 +169,84 @@ fn sync_226_a_trail_that_fails_does_not_stop_the_sync() {
     let r = sync_trail(&env, &v, "one");
     assert!(r.trail_problem.is_some_and(|p| !p.contains("Ada")));
     assert!(r.committed > 0);
+}
+
+// spec: SYNC-217
+#[test]
+fn sync_217_a_key_that_could_not_be_kept_changes_neither_the_file_nor_the_generation() {
+    let _keyring = crate::secrets::isolated_keyring();
+    crate::secrets::pretend_no_keyring(true);
+    let env = Env::new("trail-unkept");
+    let remote = env.bare();
+    let v = vault(&env, "one", &remote);
+    let tree = TreeLock::for_vault(&v);
+    create(&v, &tree).unwrap();
+    sync_trail(&env, &v, "one");
+    let name = files(&v).remove(0);
+    let before = crate::fsutil::read(store::folder(&v).join(&name)).unwrap();
+    // the key file cannot be replaced: a folder is in its place while the new key is kept
+    let key_file = Place::existing(&v).unwrap().keys.join("key");
+    let old = crate::fsutil::read(&key_file).unwrap();
+    // (the state is written first, then the key)
+    let armed = shale_fsio::fault::arm(shale_fsio::fault::Step::Rename, 1, shale_fsio::fault::Fault::Error);
+    let made = create(&v, &tree);
+    drop(armed);
+    assert!(made.is_err());
+    assert_eq!(crate::fsutil::read(&key_file).unwrap(), old);
+    assert_eq!(crate::fsutil::read(store::folder(&v).join(&name)).unwrap(), before, "the file is still under the key that is kept");
+    write(&v, "People/Ada.md", "---\ntype: person\n---\nAda, later\n");
+    let r = sync_trail(&env, &v, "one");
+    assert!(!r.trail_stale && r.trail_problem.is_none(), "{r:?}");
+    assert_eq!(status(&v).unwrap(), Status { on: true, newer_key: false, files: true });
+    assert_eq!(files(&v).len(), 1);
+    let kept = keys_of(code_of(&v).unwrap().unwrap().expose()).ok().unwrap();
+    assert_eq!(store::read(&v, &kept).unwrap().newest(), 1, "the generation did not run ahead of the key");
+    crate::secrets::pretend_no_keyring(false);
+}
+
+// spec: SYNC-217
+#[test]
+fn sync_217_a_new_key_whose_file_was_not_written_heals_at_the_next_sync() {
+    let _keyring = crate::secrets::isolated_keyring();
+    let env = Env::new("trail-half");
+    let remote = env.bare();
+    let v = vault(&env, "one", &remote);
+    let tree = TreeLock::for_vault(&v);
+    create(&v, &tree).unwrap();
+    sync_trail(&env, &v, "one");
+    let name = files(&v).remove(0);
+    let path = store::folder(&v).join(&name);
+    let old = crate::fsutil::read(&path).unwrap();
+    // as if stopped between keeping the new key and writing the file
+    create(&v, &tree).unwrap();
+    crate::fsutil::write_atomic(&path, &old).unwrap();
+    sync_trail(&env, &v, "one");
+    assert_eq!(view(&v).lines.iter().map(|l| l.first).collect::<Vec<_>>(), [true], "listed again under the new key");
+    assert!(!status(&v).unwrap().newer_key);
+}
+
+// spec: SYNC-217
+#[test]
+fn sync_217_an_own_file_that_is_gone_or_damaged_lists_every_note_again() {
+    let _keyring = crate::secrets::isolated_keyring();
+    let env = Env::new("trail-again");
+    let remote = env.bare();
+    let v = vault(&env, "one", &remote);
+    create(&v, &TreeLock::for_vault(&v)).unwrap();
+    sync_trail(&env, &v, "one");
+    for damage in [false, true] {
+        let name = files(&v).into_iter().find(|n| view_of_file(&v, n)).unwrap();
+        let path = store::folder(&v).join(&name);
+        match damage {
+            false => std::fs::remove_file(&path).unwrap(),
+            true => crate::fsutil::write_atomic(&path, b"damaged").unwrap(),
+        }
+        sync_trail(&env, &v, "one");
+        assert_eq!(view(&v).lines.iter().map(|l| l.first).collect::<Vec<_>>(), [true], "damage: {damage}");
+    }
+}
+
+/// The file opens (a damaged one that was left has no shape).
+fn view_of_file(v: &Path, name: &str) -> bool {
+    crate::fsutil::read(store::folder(v).join(name)).is_ok_and(|b| crate::git::trail_file::shaped(&b))
 }

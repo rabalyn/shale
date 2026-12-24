@@ -439,6 +439,7 @@ impl ShaleApp {
         self.redirect_ask_tick(ctx);
         self.purge_tick(ctx);
         self.ignore_tick(ctx);
+        self.trail_tick(ctx);
         self.lfs_pull_tick(ctx);
         if self.lfs_job_done(ctx) || self.lfs_convert_tick(ctx) {
             return;
@@ -576,8 +577,7 @@ impl ShaleApp {
             return changed;
         }
         crate::settings::anchor::anchor(ui, "sync.lfs", |ui| self.lfs_settings_ui(ui));
-        crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
-        crate::settings::anchor::anchor(ui, "sync.trail", |ui| self.trail_settings_ui(ui));
+        self.private_settings_ui(ui);
         let writable = self.vdata.settings_writable();
         let lfs_installed = self.sync.lfs.version.is_some();
         let rects = ui.add_enabled_ui(writable, |ui| {
