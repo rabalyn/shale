@@ -31,6 +31,10 @@ Each add-on has one entry:
   An add-on cannot keep files of its own unless its permissions say so: then they end with "keeps files of its own on this
   computer", how much and what they are. Today that is only Matrix, for the databases of your chat (up to 1 GB, readable by you only). An
   update that asks for this anew, or for more, asks you first.
+  Shale watches that folder. When something there can do harm (a link that leads out, a program, a file that should be a
+  database and is none, a nearly full disk), it stops the add-on and names the file. Nothing is deleted or moved: put it
+  right, then start the add-on again. A file the add-on did not announce, or more data than it announced, only gives a
+  message.
 - **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
   that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**
   (the folder of each account and of each kind of note, such as `addons/Zammad-Tickets` and `addons/Zammad-Kontakte`, with your renames),
