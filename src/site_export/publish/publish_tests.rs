@@ -799,3 +799,19 @@ fn data_040_a_publish_is_refused_while_a_pull_is_not_finished_and_writes_nothing
     st.publish().unwrap();
     assert_ne!(st.remote(&["for-each-ref"]), "");
 }
+
+// spec: PPL-061, SITE-062
+#[test]
+fn ppl_061_publishing_sends_no_waiting_value_even_when_a_note_links_the_file() {
+    use crate::people::waiting::leak_fixture;
+    let Some(stack) = Stack::new("publish-waiting", false, &[("Adressbuch/Anna.md", "---\ntype: person\ncity: Kiel\n---\n# Anna\n")]) else { return };
+    stack.f.file("Home.md", &leak_fixture::linked(&stack.f.dir));
+    stack.publish().unwrap();
+    let files = stack.remote_files();
+    assert!(files.iter().any(|f| f == "content/home.md"), "{files:?}");
+    for file in &files {
+        assert!(!file.contains(".waiting"), "{file}");
+        let text = stack.remote(&["show", &format!("{BRANCH}:{file}")]);
+        assert!(!text.contains(leak_fixture::VALUE), "{file}: {text}");
+    }
+}

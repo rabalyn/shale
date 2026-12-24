@@ -236,6 +236,22 @@ impl Notes for Counted<'_> {
     }
 }
 
+// spec: PPL-068
+#[test]
+fn ppl_068_an_undo_tried_again_accepts_a_note_that_is_as_before_already() {
+    let dir = TestDir::new("answer-undo-twice");
+    let root: &Path = &dir;
+    put(root, ANNA, "---\ncity: Kiel\n---\n");
+    let file = keep(root, "city", "Bonn");
+    let entry = listed(root).remove(0);
+    let undone = give(root, &entry, Answer::Take).unwrap();
+    for _ in 0..2 {
+        assert!(undo(&TreeLock::default().hold(), root, &undone, &mut Disk(root)).unwrap());
+        assert_eq!(read(root, ANNA), "---\ncity: Kiel\n---\n");
+        assert!(root.join(&file).exists());
+    }
+}
+
 // spec: PPL-064, NAV-084
 #[test]
 fn ppl_064_two_values_of_one_field_are_not_both_taken() {

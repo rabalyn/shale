@@ -108,14 +108,41 @@ fn holds_value(now: &[String], waiting: &str) -> bool {
 /// The list of the vault at `root` with the address books `books`, from the notes `notes`. A vault without waiting files, sources and marks
 /// gives an empty list.
 pub fn list(root: &Path, books: &[String], notes: &Notes) -> Listing {
+    listing(root, books, notes, None)
+}
+
+/// The entries of [`list`] that are about the notes `only`, without working out what the other notes ask: for the answer to some
+/// entries, which the window waits for.
+pub fn list_for(root: &Path, books: &[String], notes: &Notes, only: &HashSet<&Path>) -> Vec<Entry> {
+    listing(root, books, notes, Some(only)).entries
+}
+
+/// Whether the note `rel` is one of those a list is asked for.
+fn wanted(only: Option<&HashSet<&Path>>, rel: &Path) -> bool {
+    only.is_none_or(|o| o.contains(rel))
+}
+
+fn listing(root: &Path, books: &[String], notes: &Notes, only: Option<&HashSet<&Path>>) -> Listing {
     let contents = store::read_all(root, books);
     let by_path: HashMap<&Path, &NoteIndex> = notes.iter().map(|(rel, n)| (rel.as_path(), n.as_ref())).collect();
     let mut out = Listing { problems: contents.problems.clone(), ..Listing::default() };
-    of_files(&contents, books, notes, &by_path, &mut out);
-    of_sources(&contents, books, notes, &by_path, &mut out);
-    of_blocks(notes, &mut out);
+    of_files(&contents, books, notes, &by_path, only, &mut out);
+    of_sources(&contents, books, notes, &by_path, only, &mut out);
+    of_blocks(notes, only, &mut out);
     out.entries.sort_by_cached_key(|e| (name_key(&title(&e.note)), e.note.clone()));
     out
+}
+
+/// Whether [`list`] can find anything at all: a book with waiting files, a source's note, or a group block with a mark. A cheap look, so
+/// that a vault without any of them is not read again after every save.
+pub fn anything<'a>(root: &Path, books: &[String], mut texts: impl Iterator<Item = &'a str>) -> bool {
+    let words = markers::Words::current();
+    books.iter().any(|b| root.join(b).join(store::DIR).is_dir()) || texts.any(|t| markdown::front_matter_head(t).contains("own-contact") || marked_group(t, &words))
+}
+
+/// Whether a group block of `text` has one of the marks that ask ([`of_blocks`]).
+fn marked_group(text: &str, words: &markers::Words) -> bool {
+    text.contains("[!") && block::find(text).iter().any(|b| b.items.iter().any(|i| marked(text, i, words).is_some_and(|(mark, ..)| mark != markers::Mark::Changed)))
 }
 
 /// The name of a note: its file name without `.md`.
@@ -190,10 +217,13 @@ fn note_of<'a>(stored: &Stored, books: &[String], notes: &'a Notes, by_path: &Ha
     found.next().map(|(rel, _)| rel.as_path()).filter(|_| found.next().is_none())
 }
 
-fn of_files(contents: &Contents, books: &[String], notes: &Notes, by_path: &HashMap<&Path, &NoteIndex>, out: &mut Listing) {
+fn of_files(contents: &Contents, books: &[String], notes: &Notes, by_path: &HashMap<&Path, &NoteIndex>, only: Option<&HashSet<&Path>>, out: &mut Listing) {
     for stored in &contents.stored {
         let Kind::Field { value, .. } = &stored.record.kind else { continue };
         let note = note_of(stored, books, notes, by_path);
+        if !wanted(only, note.unwrap_or(&stored.record.note)) {
+            continue;
+        }
         let field = stored.record.field.clone();
         let index = note.and_then(|rel| by_path.get(rel));
         let values_now = index.map(|n| values_of(&n.text, &field));
@@ -224,7 +254,7 @@ fn owner<'a>(front: &[(String, Vec<String>)], notes: &HashMap<String, &'a Path>)
     notes.get(&markdown::strip_md_ext(target).to_lowercase()).copied()
 }
 
-fn of_sources(contents: &Contents, books: &[String], notes: &Notes, by_path: &HashMap<&Path, &NoteIndex>, out: &mut Listing) {
+fn of_sources(contents: &Contents, books: &[String], notes: &Notes, by_path: &HashMap<&Path, &NoteIndex>, only: Option<&HashSet<&Path>>, out: &mut Listing) {
     let paths: HashMap<String, PathBuf> = notes.iter().map(|(rel, _)| (markdown::strip_md_ext(&vault::rel_to_string(rel)).to_lowercase(), rel.clone())).collect();
     let paths: HashMap<String, &Path> = paths.iter().map(|(k, v)| (k.clone(), v.as_path())).collect();
     // what a source offers for (person, field), whether it differs or not: a declined file of it is stale when nothing differs
@@ -234,7 +264,7 @@ fn of_sources(contents: &Contents, books: &[String], notes: &Notes, by_path: &Ha
     sources.sort_by(|a, b| a.0.cmp(&b.0));
     for (from, index) in sources {
         let theirs = markdown::front_matter_values(&index.text);
-        let Some(person) = owner(&theirs, &paths).filter(|p| *p != from.as_path() && in_books(p, books)) else { continue };
+        let Some(person) = owner(&theirs, &paths).filter(|p| *p != from.as_path() && in_books(p, books) && wanted(only, p)) else { continue };
         let Some(note) = by_path.get(person) else { continue };
         let mine = markdown::front_matter_values(&note.text);
         if anonymized(&theirs) || anonymized(&mine) || is_group(&note.text) {
@@ -296,9 +326,9 @@ fn own_text(line: &str, range: &std::ops::Range<usize>, kept: &str) -> bool {
     !kept.trim().is_empty() || !matches!(before.trim(), "-" | "*" | "+") || !line.get(range.end..).unwrap_or_default().trim().is_empty()
 }
 
-fn of_blocks(notes: &Notes, out: &mut Listing) {
+fn of_blocks(notes: &Notes, only: Option<&HashSet<&Path>>, out: &mut Listing) {
     let words = markers::Words::current();
-    for (rel, index) in notes.iter().filter(|(_, n)| n.text.contains("[!")) {
+    for (rel, index) in notes.iter().filter(|(rel, n)| wanted(only, rel) && n.text.contains("[!")) {
         for found in block::find(&index.text) {
             let (mut added, mut removed, mut day) = (vec![], vec![], String::new());
             for item in &found.items {
@@ -322,5 +352,7 @@ fn of_blocks(notes: &Notes, out: &mut Listing) {
 
 #[cfg(test)]
 mod answer_tests;
+#[cfg(test)]
+pub(crate) mod leak_fixture;
 #[cfg(test)]
 mod waiting_tests;

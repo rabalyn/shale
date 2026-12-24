@@ -363,6 +363,11 @@ fn holds(root: &Path, note: &Path, after: &str, entry: &Entry, answer: Answer) -
     }
 }
 
+/// A note with its `created:` and `modified:` lines left out: a save writes them, so they differ where nothing else does.
+pub fn unstamped(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|l| !l.starts_with("created:") && !l.starts_with("modified:"))
+}
+
 /// PPL-068: take `undo` back. False when the note changed after the answer: it is not overwritten, and the value waits again.
 pub fn undo(tree: &TreeGuard, root: &Path, undo: &Undo, notes: &mut dyn Notes) -> Result<bool, Refused> {
     let write = |e: std::io::Error| Refused::Write(e.to_string());
@@ -370,8 +375,13 @@ pub fn undo(tree: &TreeGuard, root: &Path, undo: &Undo, notes: &mut dyn Notes) -
         super::store::restore(tree, root, file, bytes).map_err(write)?;
     }
     if let Some((before, after)) = &undo.text {
-        let wrote = notes.change(tree, &undo.note, &|text| (text == after).then(|| before.clone()));
-        if wrote.map_err(Refused::Write)?.is_none() {
+        // (a second try after a failed one may find the note as before already)
+        let done = std::cell::Cell::new(false);
+        let wrote = notes.change(tree, &undo.note, &|text| {
+            done.set(unstamped(text).eq(unstamped(before)));
+            (text == after).then(|| before.clone())
+        });
+        if wrote.map_err(Refused::Write)?.is_none() && !done.get() {
             return Ok(false);
         }
     }

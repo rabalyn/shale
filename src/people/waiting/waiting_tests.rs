@@ -1,7 +1,7 @@
 //! The store and the list of what waits (PPL-060, PPL-061, PPL-065, PPL-067), without the window.
 
 use super::store::{self, Kind, Problem, Record};
-use super::{declined_hash, list, notes_of, Entry, Listing, What};
+use super::{declined_hash, list, list_for, notes_of, Entry, Listing, What};
 use crate::git::TreeLock;
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
@@ -71,6 +71,26 @@ fn ppl_060_a_field_of_two_devices_a_source_a_block_and_a_removed_person_are_list
     let removed: Vec<&What> = found.iter().map(|e| &e.what).filter(|w| matches!(w, What::Removed { .. })).collect();
     assert_eq!(removed, [&What::Removed { group: "Team".into(), person: "Anna".into(), own_text: false }, &What::Removed { group: "Team".into(), person: "Cara".into(), own_text: true }]);
     assert_eq!(found.len(), 6, "{found:?}");
+}
+
+// spec: PPL-060
+#[test]
+fn ppl_060_the_list_for_some_notes_is_the_part_of_the_whole_list_about_them() {
+    let group = "---\ntype: group\nmembers: []\n---\n\n> [!group] [[Team]]\n> - ~~[[Anna]]~~ (removed 2026-12-20)\n";
+    let other = SOURCE.replace("Anna|Anna", "Ben|Ben").replace("49 30 2", "49 30 3");
+    let d = vault("some", &[("Contacts/Anna.md", ANNA), ("Contacts/Ben.md", ANNA), ("Zammad/Anna Z.md", SOURCE), ("Zammad/Ben Z.md", &other), ("Contacts/Team.md", group)]);
+    add(&d, &field("Contacts/Anna.md", "title", "Doctor", "Professor"));
+    add(&d, &field("Contacts/Ben.md", "title", "Doctor", "Professor"));
+    add(&d, &field("Contacts/Gone.md", "title", "Doctor", ""));
+    let v = Vault::open(&d).unwrap();
+    let all = list(&d, &books(), &notes_of(&v)).entries;
+    for some in [&["Contacts/Anna.md"][..], &["Contacts/Team.md", "Contacts/Gone.md"]] {
+        let paths: Vec<PathBuf> = some.iter().map(|p| at(p)).collect();
+        let got = list_for(&d, &books(), &notes_of(&v), &paths.iter().map(PathBuf::as_path).collect());
+        let part: Vec<Entry> = all.iter().filter(|e| paths.contains(&e.note)).cloned().collect();
+        assert!(!part.is_empty() && part.len() < all.len());
+        assert_eq!(got, part, "{some:?}");
+    }
 }
 
 #[test]

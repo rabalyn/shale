@@ -4,7 +4,7 @@
 use crate::app::{Action, ShaleApp, View};
 use crate::busy::{Job, Key};
 use crate::git::TreeGuard;
-use crate::people::waiting::answer::{self, Answer, Notes, Refused, Undo};
+use crate::people::waiting::answer::{self, unstamped, Answer, Notes, Refused, Undo};
 use crate::people::waiting::{self, store, Entry, Listing};
 use crate::unlinked::approve::Act;
 use crate::unlinked::Mode;
@@ -34,9 +34,12 @@ pub struct Waiting {
     pub notice: Option<String>,
 }
 
-/// A note with its `created:` and `modified:` lines left out: a save writes them, so they differ where nothing else does.
-fn unstamped(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|l| !l.starts_with("created:") && !l.starts_with("modified:"))
+#[cfg(test)]
+impl Waiting {
+    /// No reading runs and none was started yet.
+    pub(crate) fn idle(&self) -> bool {
+        self.job.is_none() && self.made_at.is_none()
+    }
 }
 
 impl Notes for ShaleApp {
@@ -121,6 +124,10 @@ impl ShaleApp {
         Some((root.clone(), move || waiting::list(&root, &books, &notes)))
     }
 
+    fn waiting_possible(&self) -> bool {
+        self.vault.as_ref().is_some_and(|v| waiting::anything(&v.root, &self.vdata.settings.book_folders(), v.notes.values().map(|n| n.text.as_str())))
+    }
+
     /// Read now, on this thread (tests, and a moment that needs the answer).
     #[cfg(test)]
     pub(crate) fn waiting_read(&mut self) {
@@ -136,8 +143,9 @@ impl ShaleApp {
             match job.try_recv() {
                 Ok(Ok(listing)) if self.vault.as_ref().is_some_and(|v| v.root == root) => {
                     self.history.waiting.made = Some(state);
-                    self.waiting_take(&root, listing);
-                    ctx.request_repaint();
+                    if self.waiting_take(&root, listing) {
+                        ctx.request_repaint();
+                    }
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => self.history.waiting.job = Some((job, state, root)),
@@ -154,6 +162,11 @@ impl ShaleApp {
         if self.history.waiting.job.is_some() || self.history.waiting.made == Some(state) {
             return;
         }
+        // nothing to read and nothing shown: no job and no frame of its own
+        if self.unlinked.approve.entries.is_empty() && self.unlinked.approve.problems.is_empty() && !self.waiting_possible() {
+            self.history.waiting.made = Some(state);
+            return;
+        }
         if let Some(at) = self.history.waiting.made_at.filter(|at| now.saturating_duration_since(*at) < PAUSE) {
             ctx.request_repaint_after(PAUSE - now.saturating_duration_since(at));
             return;
@@ -167,7 +180,7 @@ impl ShaleApp {
     }
 
     /// A reading of the vault at `root`: kept for the views, and the files that ask nothing any more are removed (PPL-064, PPL-065).
-    fn waiting_take(&mut self, root: &Path, mut listing: Listing) {
+    fn waiting_take(&mut self, root: &Path, mut listing: Listing) -> bool {
         let stale = std::mem::take(&mut listing.stale);
         if !stale.is_empty() {
             // (never waited for on the window's thread: the next reading finds them again)
@@ -179,8 +192,9 @@ impl ShaleApp {
                 }
             }
         }
-        self.unlinked.approve.take(listing);
+        let changed = self.unlinked.approve.take(listing);
         self.search_worker.waiting = self.unlinked.approve.entries.clone();
+        changed
     }
 
     fn waiting_notice(&mut self, ctx: &egui::Context) {
@@ -234,7 +248,8 @@ impl ShaleApp {
         let Some(tree) = self.hold_sync_tree() else { return };
         self.flush_dirty(&tree);
         let books = self.vdata.settings.book_folders();
-        let Some((root, listed)) = self.vault.as_ref().map(|v| (v.root.clone(), waiting::list(&v.root, &books, &waiting::notes_of(v)).entries)) else { return };
+        let only = entries.iter().map(|e| e.note.as_path()).collect();
+        let Some((root, listed)) = self.vault.as_ref().map(|v| (v.root.clone(), waiting::list_for(&v.root, &books, &waiting::notes_of(v), &only))) else { return };
         let out = answer::answer_all(&tree, &root, &books, &listed, entries, answer, self);
         let answered = entries.len() - out.refused.len();
         if !out.done.is_empty() {
@@ -255,13 +270,21 @@ impl ShaleApp {
         let Some(batch) = self.history.waiting.done.pop() else { return };
         self.flush_dirty(&tree);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        let mut problems = vec![];
+        let (mut problems, mut failed) = (vec![], vec![]);
         for undo in batch.iter().rev() {
             match answer::undo(&tree, &root, undo, self) {
                 Ok(true) => {}
                 Ok(false) => problems.push(format!("“{}” changed after the answer and is left as it is; a value it does not hold waits again", rel_to_string(&undo.note))),
-                Err(e) => problems.push(format!("Could not undo in “{}”: {}", rel_to_string(&undo.note), said(&e))),
+                Err(e) => {
+                    problems.push(format!("Could not undo in “{}”: {} Undo again to try once more.", rel_to_string(&undo.note), said(&e)));
+                    failed.push(undo.clone());
+                }
             }
+        }
+        // PPL-068: what could not be taken back is kept, in its order, for another Ctrl+Z
+        if !failed.is_empty() {
+            failed.reverse();
+            self.history.waiting.done.push(failed);
         }
         for p in problems {
             self.toast(p);
