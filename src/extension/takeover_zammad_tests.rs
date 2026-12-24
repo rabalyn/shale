@@ -254,3 +254,47 @@ fn ext_489_the_old_files_count_and_go_with_the_account_and_with_the_cache() {
     store(&d).handle(&json!({"op": "forget", "account": "Work"})).unwrap();
     assert_eq!(left(&d), [other], "another account's file is not this one's");
 }
+
+/// A file in the place of the old folder: it cannot be listed, on every system.
+fn unlistable(d: &TestDir) {
+    std::fs::create_dir_all(old_dir(d).parent().unwrap()).unwrap();
+    std::fs::write(old_dir(d), "not a folder").unwrap();
+}
+
+// spec: EXT-489, EXT-058
+#[test]
+fn ext_489_an_old_folder_that_cannot_be_listed_is_an_error_and_never_an_empty_one() {
+    let d = TestDir::new("takeover-zammad-unlistable");
+    unlistable(&d);
+    for op in [json!({"op": "forget", "account": "Work"}), json!({"op": "clear_cache"}), json!({"op": "size"})] {
+        let e = store(&d).handle(&op).unwrap_err();
+        assert!(e.message.contains("cannot be listed"), "{op}: {e}");
+    }
+    assert!(store(&d).is_forgotten("Work"));
+}
+
+// spec: EXT-489, ZAM-010
+#[test]
+fn ext_489_a_forgotten_account_whose_old_files_stayed_has_them_removed_and_never_taken_over() {
+    for by_start in [true, false] {
+        let d = TestDir::new("takeover-zammad-forgotten");
+        unlistable(&d);
+        store(&d).handle(&json!({"op": "forget", "account": "Work"})).unwrap_err();
+        // (the folder is readable again)
+        std::fs::remove_file(old_dir(&d)).unwrap();
+        std::fs::create_dir_all(old_dir(&d)).unwrap();
+        for (document, file) in DOCUMENTS {
+            std::fs::write(old_dir(&d).join(file), text(document)).unwrap();
+        }
+        if by_start {
+            before_start(&d, "zammad", Some(&manifest())).unwrap();
+            assert_eq!(left(&d), Vec::<String>::new());
+        }
+        for (document, _) in DOCUMENTS {
+            assert_eq!(read(&d, document).unwrap(), json!({}), "{document}, by_start {by_start}");
+            assert!(kept(&d, document).is_none());
+        }
+        assert_eq!(left(&d), Vec::<String>::new());
+        assert!(!store(&d).is_forgotten("Work"));
+    }
+}

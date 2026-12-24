@@ -69,9 +69,23 @@ fn entries_of(what: &str, path: &Path, bytes: &[u8]) -> Result<Entries, String> 
 }
 
 impl ZammadFiles {
-    fn named(&self, of: impl Fn(&str) -> bool) -> Vec<PathBuf> {
-        let Ok(rd) = std::fs::read_dir(&self.0) else { return Vec::new() };
-        rd.flatten().filter(|e| e.file_name().to_str().is_some_and(&of)).map(|e| e.path()).collect()
+    /// The files of the folder that `of` takes. Only a folder that is not there has none.
+    fn named(&self, of: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
+        let fail = |e: &dyn std::fmt::Display| format!("{} cannot be listed: {e}", self.0.display());
+        match std::fs::symlink_metadata(&self.0) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(fail(&"it is not a folder")),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(fail(&e)),
+        }
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&self.0).map_err(|e| fail(&e))? {
+            let entry = entry.map_err(|e| fail(&e))?;
+            if entry.file_name().to_str().is_some_and(&of) {
+                out.push(entry.path());
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -98,15 +112,15 @@ impl OldFiles for ZammadFiles {
         })
     }
 
-    fn of_account(&self, account: &str) -> Vec<PathBuf> {
+    fn of_account(&self, account: &str) -> Result<Vec<PathBuf>, String> {
         self.named(|n| is_state_of(n, account))
     }
 
-    fn caches(&self) -> Vec<PathBuf> {
+    fn caches(&self) -> Result<Vec<PathBuf>, String> {
         self.named(|n| n.ends_with(".json") && !n.ends_with(RETIRED_END) && !n.ends_with(PEOPLE_END))
     }
 
-    fn all(&self) -> Vec<PathBuf> {
+    fn all(&self) -> Result<Vec<PathBuf>, String> {
         self.named(|n| n.ends_with(".json"))
     }
 }

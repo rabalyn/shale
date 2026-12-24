@@ -105,7 +105,14 @@ pub fn before_start(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> 
     match id {
         super::chat::MATRIX => matrix(data_root, manifest),
         // Zammad's files are taken over at the first use of each document: only an older package is turned away here
-        ZAMMAD if work_dir(data_root, ZAMMAD).is_dir() => declares(manifest, &["cursors", "people", "retired"]),
+        ZAMMAD => {
+            with_old_files(data_root, ZAMMAD, DeviceStore::new(data_root, ZAMMAD, manifest.map_or(&[], |m| &m.state))).retry_forgotten();
+            if work_dir(data_root, ZAMMAD).is_dir() {
+                declares(manifest, &["cursors", "people", "retired"])
+            } else {
+                Ok(())
+            }
+        }
         _ => Ok(()),
     }
 }

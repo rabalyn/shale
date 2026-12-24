@@ -24,6 +24,8 @@ const FOLDER: &str = "addon-state";
 /// The tries to take the lock of a folder, and the pause between them.
 const LOCK_TRIES: u32 = 200;
 const LOCK_PAUSE: Duration = Duration::from_millis(25);
+/// The start of the name of the note that an account was forgotten while its old files could not be removed.
+const FORGOTTEN: &str = "forgotten.";
 /// The part of a folder's name for a document that belongs to no account or no vault.
 const NONE: &str = "none";
 
@@ -32,12 +34,12 @@ pub trait OldFiles: std::fmt::Debug + Send + Sync {
     /// Takes the old files of `document` of this account and vault over, when there are any. An error says why the document
     /// must not be used: the old files are as they were, or their content is in the document.
     fn take_over(&self, store: &DeviceStore, account: &str, vault: &str, document: &str) -> Result<(), String>;
-    /// The old files of the account, in every vault.
-    fn of_account(&self, account: &str) -> Vec<PathBuf>;
+    /// The old files of the account, in every vault. An error when they cannot be listed: none is only what is not there.
+    fn of_account(&self, account: &str) -> Result<Vec<PathBuf>, String>;
     /// The old files that were a cache.
-    fn caches(&self) -> Vec<PathBuf>;
+    fn caches(&self) -> Result<Vec<PathBuf>, String>;
     /// Every old file that is still there.
-    fn all(&self) -> Vec<PathBuf>;
+    fn all(&self) -> Result<Vec<PathBuf>, String>;
 }
 
 /// The documents of one add-on.
@@ -83,7 +85,11 @@ impl DeviceStore {
     /// Takes the old files of the document over before it is read or written.
     fn taken_over(&self, account: Option<&str>, vault: Option<&str>, document: &str) -> Result<(), RpcError> {
         match (&self.old, account, vault) {
-            (Some(old), Some(account), Some(vault)) => old.take_over(self, account, vault, document).map_err(|m| RpcError::new(STATE_DAMAGED, m)),
+            (Some(old), Some(account), Some(vault)) => {
+                // a forgotten account's files are removed, never taken over
+                self.finish_forgetting(account).map_err(|e| RpcError::new(STATE_DAMAGED, e.message))?;
+                old.take_over(self, account, vault, document).map_err(|m| RpcError::new(STATE_DAMAGED, m))
+            }
             _ => Ok(()),
         }
     }
@@ -109,7 +115,7 @@ impl DeviceStore {
                 self.clear_cache()?;
                 DeviceStateReply::default()
             }
-            DeviceState::Size => DeviceStateReply { bytes: Some(self.size()), ..DeviceStateReply::default() },
+            DeviceState::Size => DeviceStateReply { bytes: Some(self.size()?), ..DeviceStateReply::default() },
             DeviceState::Unknown => return Err(RpcError::new(METHOD_NOT_FOUND, "not an operation of this protocol version")),
         };
         serde_json::to_value(reply).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))
@@ -231,11 +237,67 @@ impl DeviceStore {
 
     /// Every document of the account, in every vault, with what was kept of damaged ones.
     fn forget(&self, account: &str) -> Result<(), RpcError> {
-        // the old files first: one that stayed would be taken over again
-        self.remove_old(|old| old.of_account(account))?;
+        // the old files first: one that stayed would be taken over again, so it is noted that the account is forgotten
+        let old = self.remove_old(|old| old.of_account(account));
+        match &old {
+            Ok(()) => self.drop_note(account)?,
+            Err(_) => self.note_forgotten(account)?,
+        }
         let start = format!("{}.", part(Some(account)));
         let mine = self.folders()?.into_iter().filter(|(n, _)| n.starts_with(&start)).collect();
-        self.remove_files(mine, |f| f != ".lock")
+        self.remove_files(mine, |f| f != ".lock")?;
+        old
+    }
+
+    fn forgotten_note(&self, account: &str) -> PathBuf {
+        self.dir.join(format!("{FORGOTTEN}{}", part(Some(account))))
+    }
+
+    /// Whether the account was forgotten and some of its old files may still be there.
+    pub fn is_forgotten(&self, account: &str) -> bool {
+        !matches!(std::fs::symlink_metadata(self.forgotten_note(account)), Err(e) if e.kind() == ErrorKind::NotFound)
+    }
+
+    fn note_forgotten(&self, account: &str) -> Result<(), RpcError> {
+        let top = self.data_root.join("shale");
+        for dir in [top.clone(), top.join(FOLDER), self.dir.clone()] {
+            std::fs::create_dir_all(&dir).map_err(|e| internal("could not make", &dir, &e))?;
+        }
+        fsutil::ensure_no_links(&top, &self.dir).map_err(|e| internal("could not use", &self.dir, &e))?;
+        let note = self.forgotten_note(account);
+        fsutil::write_atomic_private(&note, account.as_bytes()).map_err(|e| internal("could not write", &note, &e))
+    }
+
+    fn drop_note(&self, account: &str) -> Result<(), RpcError> {
+        let note = self.forgotten_note(account);
+        match std::fs::remove_file(&note) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(internal("could not remove", &note, &e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Removes the old files of an account that was forgotten while they could not be removed.
+    fn finish_forgetting(&self, account: &str) -> Result<(), RpcError> {
+        if !self.is_forgotten(account) {
+            return Ok(());
+        }
+        self.remove_old(|old| old.of_account(account))?;
+        self.drop_note(account)
+    }
+
+    /// Tries again for every account that was forgotten while its old files stayed; what fails is logged and tried later.
+    pub fn retry_forgotten(&self) {
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == ErrorKind::NotFound => return,
+            Err(e) => return tracing::warn!("could not list {}: {e}", self.dir.display()),
+        };
+        let notes = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(FORGOTTEN)));
+        for account in notes.filter_map(|e| std::fs::read_to_string(e.path()).ok()) {
+            if let Err(e) = self.finish_forgetting(&account) {
+                tracing::warn!("the old files of a removed account: {}", e.message);
+            }
+        }
     }
 
     /// Every `cache` document, with what was kept of damaged ones. `data` stays.
@@ -245,15 +307,15 @@ impl DeviceStore {
         self.remove_files(self.folders()?, |f| caches.iter().any(|c| f == c || f.strip_prefix(c.as_str()).is_some_and(|r| r.starts_with(".broken-"))))
     }
 
-    fn size(&self) -> u64 {
+    fn size(&self) -> Result<u64, RpcError> {
         let folders = self.folders().unwrap_or_default();
         let kept: u64 = folders.iter().filter_map(|(_, d)| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
-        let old = self.old.as_ref().map(|old| old.all()).unwrap_or_default();
-        kept + old.iter().filter_map(|p| std::fs::symlink_metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>()
+        let old = self.old.as_ref().map(|old| old.all()).transpose().map_err(|m| RpcError::new(INTERNAL_ERROR, m))?.unwrap_or_default();
+        Ok(kept + old.iter().filter_map(|p| std::fs::symlink_metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>())
     }
 
-    fn remove_old(&self, of: impl Fn(&dyn OldFiles) -> Vec<PathBuf>) -> Result<(), RpcError> {
-        for path in self.old.as_deref().map(of).unwrap_or_default() {
+    fn remove_old(&self, of: impl Fn(&dyn OldFiles) -> Result<Vec<PathBuf>, String>) -> Result<(), RpcError> {
+        for path in self.old.as_deref().map(of).transpose().map_err(|m| RpcError::new(INTERNAL_ERROR, m))?.unwrap_or_default() {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::NotFound => {}

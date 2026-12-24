@@ -269,6 +269,8 @@ pub struct AddonsApp {
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
     consent_declined: BTreeSet<String>,
+    /// The add-ons that were told of a removed account and have not answered: add-on, account, answer.
+    removals: Vec<(String, String, Pending)>,
     /// The add-ons the person stopped with Stop in Settings → Add-ons: nothing starts them on its own (the chat helper of an add-on with accounts, the scheduled syncs and cleanups) until the person starts them again
     /// ([`AddonsApp::allow_start`]) or Shale restarts (EXT-283).
     stopped_by_person: BTreeSet<String>,
@@ -332,6 +334,7 @@ impl AddonsApp {
             paused: false,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
+            removals: Vec::new(),
             stopped_by_person: BTreeSet::new(),
             claims: claims::Claims::default(),
             writing: BTreeMap::new(),
@@ -716,7 +719,7 @@ impl AddonsApp {
         for id in stale {
             self.stop(&id);
         }
-        let mut notices = Vec::new();
+        let mut notices = self.removal_notices();
         for (id, running) in &mut self.hosts {
             // the answer of a check, if it is there (a wait of no time: the UI thread never waits)
             if let Some(answer) = running.ping.as_ref().and_then(|p| p.wait(Duration::ZERO)) {

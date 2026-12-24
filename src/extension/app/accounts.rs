@@ -14,6 +14,7 @@ use crate::chat::Waker;
 use crate::extension::accounts::form::{secret_fields, Answer, CallSecret, Form, RowState};
 use crate::extension::accounts::login_form::LoginForm;
 use crate::extension::accounts::{self, credential, model, Account};
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::propose::{Grant, Outcome as Written};
 use crate::logins::Login;
 use crate::vault::Vault;
@@ -529,11 +530,27 @@ impl AddonsApp {
         }
         if self.start(id, enabled, waker).is_ok() {
             if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
-                // (the answer is not waited for: an add-on that does not know the action says so and nothing is lost)
-                let _ = r.host.request(methods::INVOKE, params);
+                // (the answer is not waited for: an add-on that does not know the action says so and nothing is lost; [`Self::removal_notices`] reads it later)
+                let answer = r.host.request(methods::INVOKE, params);
+                self.removals.push((id.to_string(), account.to_string(), answer));
             }
         }
         true
+    }
+
+    /// What the person is told about the removed accounts whose old files an add-on could not remove: the store has noted them and tries again.
+    pub(super) fn removal_notices(&mut self) -> Vec<String> {
+        let data_root = &self.env.data_root;
+        let mut notices = Vec::new();
+        self.removals.retain(|(id, account, answer)| match answer.wait(Duration::ZERO) {
+            None => true,
+            Some(Err(e)) if DeviceStore::new(data_root, id, &[]).is_forgotten(account) => {
+                notices.push(format!("{}: some files of the removed account are still on this computer ({}); Shale tries again when the add-on starts", name_of(id), e.message));
+                false
+            }
+            Some(_) => false,
+        });
+        notices
     }
 
     // ---------------------------------------------------------------- the scheduler
