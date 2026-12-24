@@ -4594,7 +4594,7 @@ impl ShaleApp {
         // Ctrl+Shift+E: the file list; all of them are in the key registry (KEY-001)
         // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
         if self.vault.is_some() && self.editor_keys_active(ui.ctx()) {
-            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::Editor)) {
+            if let Some(a) = self.poll_beside_list(ui, Scope::Editor, false) {
                 self.note_key(ui.ctx(), a);
             }
         } else {
