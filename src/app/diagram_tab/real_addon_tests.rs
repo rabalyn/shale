@@ -5,7 +5,7 @@ use super::ui_tests::{window_with, W};
 use crate::extension::app::{shipped_dir, system_launchers};
 use crate::extension::engine::call::MakeLauncher;
 use crate::ui_test_support::HeldClock;
-use shale_source_protocol::EditOp;
+use shale_source_protocol::{EditOp, NewShape, StyleKey};
 use std::path::Path;
 use std::sync::Arc;
 use test_dir::TestDir;
@@ -105,4 +105,31 @@ fn ext_477_the_real_drawio_add_on_opens_a_file_for_editing_and_a_move_is_saved_a
         open(&mut again, id);
         assert_eq!(corner(&again, id), Some([before[0] + 5.0, before[1] + 7.0]), "{name}");
     }
+}
+
+// spec: EXT-477, EXT-343, EXT-355, EXT-366
+#[test]
+fn ext_343_every_change_of_the_window_is_made_by_the_real_drawio_add_on_and_passes_the_check_of_a_save() {
+    let _clock = HeldClock::new();
+    let mut w = world("all-ops", SMALL);
+    open(&mut w, "a");
+    let steps: [(&str, EditOp, &str); 6] = [
+        ("insert", EditOp::Insert { id: "n".into(), shape: NewShape::Rounded, x: 100.0, y: 10.0, width: 40.0, height: 30.0, text: String::new() }, "id=\"n\""),
+        ("text", EditOp::SetText { id: "n".into(), text: "New <text> & more".into() }, "New"),
+        ("style", EditOp::SetStyle { ids: vec!["n".into()], key: StyleKey::Fill, value: Some("#ff0000".into()) }, "fillColor=#ff0000"),
+        ("resize", EditOp::Resize { id: "n".into(), dx: 0.0, dy: 0.0, dw: 17.0, dh: 0.0 }, "width=\"57\""),
+        ("connect", EditOp::Connect { id: "c".into(), source: "a".into(), target: "n".into() }, "target=\"n\""),
+        ("delete", EditOp::Delete { ids: vec!["n".into()] }, "id=\"a\""),
+    ];
+    for (what, op, written) in steps {
+        w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().apply(vec![op]);
+        settled(&mut w);
+        assert!(w.app.diagram_tabs.get(Path::new("Plan.drawio")).unwrap().dirty(), "{what}: made: {}", said(&w));
+        save(&mut w);
+        let file = String::from_utf8(std::fs::read(w.vault.join("Plan.drawio")).unwrap()).unwrap();
+        assert!(!w.app.diagram_tabs.get(Path::new("Plan.drawio")).unwrap().dirty() && file.contains(written), "{what}: written: {}\n{file}", said(&w));
+        assert!(file.contains("<!-- kept -->") && file.contains("custom=\"y\"") && file.contains("extra=\"kept\""), "{what}: what is not known stays");
+    }
+    let file = std::fs::read_to_string(w.vault.join("Plan.drawio")).unwrap();
+    assert!(!file.contains("id=\"n\""), "the deleted box is gone: {file}");
 }
