@@ -3,7 +3,7 @@
 - **Status**: Accepted: option C, with a key entered once on each device (*owner*, 2026-12-16)
 - **Date**: 2026-12-16
 - **Issue**: #1444 (refs #1253, #1404)
-- **Specs**: SYNC-006, SYNC-036, SYNC-084, SYNC-089, SYNC-092, SYNC-095 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md))
+- **Specs**: SYNC-215 to SYNC-226 (the rules of this decision), SYNC-006, SYNC-036, SYNC-084, SYNC-089, SYNC-092, SYNC-095 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md))
 - **Builds on**: [ADR-0003](0003-data-safety.md), [ADR-0008](0008-git-sync.md), [ADR-0011](0011-mail-encryption.md)
 
 ## Context

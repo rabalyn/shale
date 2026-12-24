@@ -839,6 +839,7 @@ pub mod sources;
 pub mod staged;
 pub mod status;
 pub mod taken_in;
+pub mod trail_file;
 mod tree_lock;
 #[cfg(test)]
 pub(crate) use tree_lock::Reading;

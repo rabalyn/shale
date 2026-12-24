@@ -389,6 +389,7 @@ mod script_pace_tests;
 mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
+pub(crate) mod trail_ui;
 mod trash_ui;
 mod typst_engine;
 pub(crate) use outside_copy::OUTSIDE_COPY;
@@ -4730,9 +4731,7 @@ impl ShaleApp {
         if is(KeyAction::UserGuide) {
             self.open_user_guide();
         }
-        if is(KeyAction::DataUsage) {
-            self.open_data_usage();
-        }
+        self.report_keys(&is);
         if is(KeyAction::KeymapView) {
             self.show_view(View::Keymap, false);
         }

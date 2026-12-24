@@ -80,6 +80,12 @@ pub struct Report {
     /// Files this sync sends for the first time whose names not every computer takes (vault-relative, SYNC-202). The sync
     /// sends them; the person is told.
     pub unportable: Vec<PathBuf>,
+    /// Why the trail of private notes was not written; the sync went on (SYNC-226).
+    pub trail_problem: Option<String>,
+    /// This device's key of the trail is older than the newest one: it wrote nothing (SYNC-217).
+    pub trail_stale: bool,
+    /// Private notes the trail does not list because they are too big or too many (SYNC-220).
+    pub trail_left_out: usize,
 }
 
 impl Report {
@@ -129,11 +135,29 @@ impl Report {
         if let Some(left) = &self.purge_left {
             parts.push(left.clone());
         }
+        parts.extend(self.trail_words());
         if parts.is_empty() {
             "nothing to do".into()
         } else {
             parts.join(", ")
         }
+    }
+}
+
+impl Report {
+    /// What the summary says about the trail of private notes.
+    fn trail_words(&self) -> Vec<String> {
+        let mut said = vec![];
+        if let Some(why) = &self.trail_problem {
+            said.push(format!("the list of private notes was not written ({why})"));
+        }
+        if self.trail_stale {
+            said.push("the list of private notes has a newer key: enter it to go on".into());
+        }
+        if self.trail_left_out > 0 {
+            said.push(format!("{} private note(s) are too big or too many to be listed", self.trail_left_out));
+        }
+        said
     }
 }
 
@@ -317,6 +341,10 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
         staged::keep(&tree, git, vault, &[])?;
         same_name::unstage(git, vault, &pair_names)?;
     }
+    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
+    if has_remote {
+        record_trail(git, vault, opts, tree, report);
+    }
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
@@ -324,7 +352,6 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
     // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
-    let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_remote {
         let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
         guard::hold_back(git, vault, &held_back)?;
@@ -338,6 +365,21 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     }
     drop(commit_local);
     Ok((held, has_remote))
+}
+
+/// SYNC-220: the trail of private notes, before the commit that takes it along. It never stops the
+/// sync (SYNC-226).
+fn record_trail(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut Report) {
+    match super::trail::record(git, vault, &opts.host, tree) {
+        Ok(done) => {
+            report.trail_stale = done.stale;
+            report.trail_left_out = done.left_out;
+        }
+        Err(e) => {
+            tracing::warn!("the trail of private notes was not written: {e}");
+            report.trail_problem = Some(e);
+        }
+    }
 }
 
 /// What a rewrite taken in could not clean (CHAT-571): written into the report of the purge on this device (the settings show it until it is dismissed) and said in a line for the

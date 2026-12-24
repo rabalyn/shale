@@ -2596,6 +2596,17 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## Git sync
 
+- **List of private notes** (SYNC-215 to SYNC-226, #1444, ADR-0084): for notes that git ignores (address books, private types), an encrypted list in the repository says which computer changed one and on which day; the history panel and the command **Differing private notes** show where another computer has a newer or different version. No note is changed or sent. The key is made once and typed into each computer.
+
+  ![Settings → Add-ons → Sync: the list of private notes, switched on](userguide/z_media/screenshots/settings-trail.webp)
+  ![Settings → Add-ons → Sync: the list of private notes, switched on, light theme](userguide/z_media/screenshots/settings-trail-light.webp)
+  ![Switching the list on: a new key, or the code of the first device](userguide/z_media/screenshots/trail-key.webp)
+  ![Switching the list on: a new key, or the code of the first device, light theme](userguide/z_media/screenshots/trail-key-light.webp)
+  ![The code to type into the other devices (a made-up sample)](userguide/z_media/screenshots/trail-code.webp)
+  ![The code to type into the other devices (a made-up sample), light theme](userguide/z_media/screenshots/trail-code-light.webp)
+  ![Asking before a new key is made](userguide/z_media/screenshots/trail-new-key.webp)
+  ![Stopping on this device](userguide/z_media/screenshots/trail-stop.webp)
+
 - Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Add-ons → Sync) is a short wizard that
   asks how you want to keep your notes safe: **History on this device only** (the file history, outside the vault, no server and
   no account), **My folder is already synced by another app** (Nextcloud, Dropbox, OneDrive, iCloud or a network drive: the files
