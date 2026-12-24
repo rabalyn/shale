@@ -282,6 +282,7 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             return rec, None
         rec = result["record"]
         unbind_run(bound, rec)
+        void_if_unmeasured(rec)
         if hung:
             rec["outcome"], rec["reason"] = "failed", hung
         if not rec["disturbances"] or attempt == g["repeat_on_disturbance"]:
@@ -327,6 +328,12 @@ def unbind_run(bound, rec):
     rec["limit"] = limit
     if ended:
         rec["servers_ended"] = [memdata.scrub(x) for x in ended]
+
+
+def void_if_unmeasured(rec):
+    """A run of which the numbers say nothing is `void` (DEV-229): part of the measured Shale was swapped out, so its PSS is too small."""
+    if rec.get("swap_kb", 0) > 0 and rec["outcome"] != "skipped":
+        rec["outcome"], rec["reason"] = "void", f"{rec['swap_kb']} kB of the measured Shale were swapped out, so the numbers are too small" + (f"; before: {rec['reason']}" if rec["reason"] else "")
 
 
 def seed_vault(cfg, folders, vaults, p):

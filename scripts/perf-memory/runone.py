@@ -356,6 +356,7 @@ def finish(env, res):
 def fill_results(env, res):
     rec = env.rec
     rec["pss_ok"], rec["peak"], rec["kernel_peaks"], rec["cpu"] = res["pss_ok"], res["peak"], res["kernel_peaks"], res["cpu"]
+    rec["swap_kb"] = res.get("swap_peak_kb", 0)  # SwapPss of Shale and its helpers, the most in any sample: above 0 the run is void (DEV-229)
     kinds = set(res["kernel_peaks"]) | set(res["cpu"])
     rec["roles"] = {k: memsample.role_of(k, env.cfg["roles"]) for k in sorted(kinds)}
     rec["durations"]["run_s"] = round(time.monotonic() - env.t0, 1)

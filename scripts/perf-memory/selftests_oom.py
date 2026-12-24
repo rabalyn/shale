@@ -7,9 +7,10 @@ import tempfile
 import groups
 import memdata
 import memory
+import memsample
 import service
 import state
-from selftests import Tmp, args_for, runone_params, sample_record, test
+from selftests import P, Counter, Tmp, args_for, runone_params, sample_record, test, tree
 
 
 # spec: DEV-225
@@ -236,3 +237,33 @@ def the_record_says_the_limit_what_the_kernel_counted_and_which_server_lost_a_pr
 def write(d, name, text):
     with open(os.path.join(d, name), "w") as f:
         f.write(text)
+
+
+# spec: DEV-229
+@test
+def swapped_memory_of_the_measured_shale_is_read_and_makes_the_run_void():
+    """Sampler: SwapPss per process, the most in any sample in the results; a record with any is `void`, one without stays"""
+    with Tmp() as tmp:
+        root = os.path.join(tmp, "200")
+        os.makedirs(root)
+        write(root, "smaps_rollup", "Rss: 20 kB\nPss: 10 kB\nSwapPss: 3 kB\n")
+        assert memsample.ProcFS(tmp).rollup(200)[0] == {"Pss": 10, "Rss": 20, "SwapPss": 3}
+    st = sampler_results()
+    assert st["swap_peak_kb"] == 30, st["swap_peak_kb"]
+    rec = sample_record()
+    rec["swap_kb"] = 0
+    memory.void_if_unmeasured(rec)
+    assert rec["outcome"] == "ok"
+    rec["swap_kb"] = 30
+    memory.void_if_unmeasured(rec)
+    assert rec["outcome"] == "void" and "swapped" in rec["reason"], rec
+    memdata.validate(rec)
+
+
+def sampler_results():
+    with Tmp() as tmp:
+        fp, run = tree(tmp)
+        write(os.path.join(fp.root, "200"), "smaps_rollup", "Rss: 9 kB\nPss: 9 kB\nSwapPss: 30 kB\n")
+        s = memsample.Sampler([200], run, P, harness_pid=100, fs=memsample.ProcFS(fp.root), clock=Counter(), orphans_of=100)
+        s.step()
+        return s.results()
