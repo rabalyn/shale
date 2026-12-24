@@ -814,3 +814,44 @@ fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place_after_a_move_in_part(
     });
     no_file_is_made_at(&mut w, "V/B.md");
 }
+
+// spec: VAULT-072
+#[test]
+fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
+    let mut w = window("scan");
+    let ctx = egui::Context::default();
+    // a scan that began before the move: its result would bring the old names back
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(w.app.rescan.in_flight());
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    finish(&mut w, open);
+    assert!(!w.app.rescan.in_flight(), "it is dropped");
+    let open = gate(&mut w);
+    w.app.start_rename(Path::new("Other.md"), "Third").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(!w.app.rescan.in_flight(), "none starts");
+    finish(&mut w, open);
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(w.app.rescan.in_flight(), "and afterwards one does");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_paperless_upload_that_waits_follows_the_moved_file_and_note() {
+    use crate::dms::upload_ui::{Ask, Request, Stage};
+    let mut w = window("upload-follows");
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    let request = Request { rel: LINKER.into(), abs: root.join(LINKER), local: Some((TARGET.into(), "the link".into())) };
+    w.app.dms.asks.push(Ask { request, stage: Stage::Consent { details: false } });
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    w.app.rename(Path::new(LINKER), "Second").unwrap();
+    let request = &w.app.dms.asks[0].request;
+    assert_eq!(request.rel, PathBuf::from("Second.md"));
+    assert_eq!(request.abs, root.join("Second.md"));
+    assert_eq!(request.local.as_ref().unwrap().0, PathBuf::from("Other.md"));
+}

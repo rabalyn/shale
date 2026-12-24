@@ -508,6 +508,8 @@ impl ShaleApp {
         let mut failed = if happened { self.follow_move(Some(tree), &rel, &to, is_dir, &changed.changed, failed) } else { failed };
         self.settle_places(happened, places);
         self.settle_waiting(Some(tree));
+        // (a scan that began before the move brings the old paths back)
+        self.rescan.drop_flight();
         // (after the follow: a tab of a moved file has its new path by now)
         self.settle_after_swap();
         self.index_unsaved_notes();
@@ -565,6 +567,15 @@ impl ShaleApp {
         let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else { return };
         v.settle_waiting(tree, &move_journal::default_base());
         self.waiting_changed();
+    }
+
+    /// What waits to be written into a file follows that file (VAULT-072): downloads, uploads and group updates.
+    pub(super) fn follow_waiting_work(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        self.link_downloads.moved(remap);
+        self.history.groups.moved(remap);
+        if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+            self.dms.moved(&root, remap);
+        }
     }
 
     /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.

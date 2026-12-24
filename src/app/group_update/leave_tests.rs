@@ -65,6 +65,17 @@ fn waiting(tag: &str) -> W {
     w
 }
 
+// spec: VAULT-072, PPL-046
+#[test]
+fn vault_072_a_group_update_that_waits_follows_its_renamed_note() {
+    let mut w = waiting("renamed");
+    w.app.rename(Path::new("Meeting.md"), "Minutes").unwrap();
+    frames_until(&mut w, "the group lists are updated", |app| !app.groups_pending());
+    for rel in ["Minutes.md", "Plan.md"] {
+        assert!(w.read(rel).contains(&w.added("Cara")), "{rel}: {}", w.read(rel));
+    }
+}
+
 // spec: PPL-057, VAULT-037
 #[test]
 fn ppl_057_a_switch_waits_for_the_update_and_the_notes_of_the_other_vault_with_the_same_path_stay_as_they_are() {

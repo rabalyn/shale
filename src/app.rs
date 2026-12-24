@@ -3314,6 +3314,7 @@ impl ShaleApp {
         // the automatic colours of the people follow the move (PPL-008)
         self.person_colours.moved(remap);
         self.move_buffers(&remap);
+        self.follow_waiting_work(&remap);
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
