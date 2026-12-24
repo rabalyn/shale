@@ -69,6 +69,8 @@ enum Stage {
 /// The state of the move job of the window.
 #[derive(Default)]
 pub(crate) struct MoveJob {
+    /// a move ended without the lock: the waiting values may still name the old path
+    pub(super) unsettled: bool,
     stage: Option<Stage>,
     /// Where the Cancel button of the overlay was drawn.
     cancel_at: Option<egui::Rect>,
@@ -205,6 +207,10 @@ impl ShaleApp {
 
     /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
     pub(crate) fn move_job_poll(&mut self, now: f64) {
+        if self.move_job.unsettled {
+            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
+            self.settle_waiting(tree.as_ref());
+        }
         let Some(stage) = self.move_job.stage.take() else { return };
         self.move_job.stage = match stage {
             Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
@@ -248,6 +254,7 @@ impl ShaleApp {
         let vault = self.vault.as_ref()?.detached();
         let (rel, to, update_links) = (plan.rel.clone(), plan.to.clone(), plan.update_links);
         let base = move_journal::default_base();
+        let books = self.vdata.settings.book_folders();
         #[cfg(test)]
         let (hook, after) = (self.move_job.hook.take(), self.move_job.after.take());
         let done = self.move_thread((vault, tree), move |(mut vault, tree)| {
@@ -260,7 +267,7 @@ impl ShaleApp {
                 if reread {
                     vault.rescan();
                 }
-                vault.rename_journaled(&tree, &base, &rel, &to, update_links).map_err(|e| e.to_string())
+                vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links).map_err(|e| e.to_string())
             }));
             let result = run.unwrap_or_else(|_| Err(tr("move-job-panicked")));
             match &result {
@@ -374,6 +381,7 @@ impl ShaleApp {
         if happened {
             self.follow_and_tell(tree, (rel, to, is_dir), tell, result, failed);
         }
+        self.settle_waiting(tree);
         // (after the follow: a tab of a moved file has its new path by now)
         self.settle_after_swap();
     }
@@ -394,6 +402,14 @@ impl ShaleApp {
     }
 
     /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
+    /// PPL-067: what an interrupted move left of the waiting values is done now; without the lock, as soon as it is free.
+    pub(super) fn settle_waiting(&mut self, tree: Option<&TreeGuard>) {
+        self.move_job.unsettled = tree.is_none();
+        let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else { return };
+        v.settle_waiting(tree, &move_journal::default_base());
+        self.waiting_changed();
+    }
+
     pub(super) fn follow_move(&mut self, tree: Option<&TreeGuard>, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf], failed: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
         // (the waiting values first, as they name the note: PPL-067)
         if let Some(tree) = tree {

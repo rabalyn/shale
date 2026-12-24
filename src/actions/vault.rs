@@ -74,12 +74,12 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::
         let name = crate::vault_check::free_name(proposed, f.is_dir, |n| taken.contains(&crate::vault::name_key(n)));
         let to = parent.join(&name);
         // with the journal of VAULT-075, as in the window: one that is interrupted has its links finished when the vault is opened next
-        match v.rename_journaled(tree, &crate::vault::move_journal::default_base(), &f.rel, &to, ctx.env.config.update_links_on_rename) {
+        let books = crate::vault_state::VaultData::load(vault).0.settings.book_folders();
+        match v.rename_journaled(tree, &crate::vault::move_journal::default_base(), &books, &f.rel, &to, ctx.env.config.update_links_on_rename) {
             Ok(done) => {
                 // a path that was worked out before is not to be trusted any more (SYNC-145)
                 tree.moved();
-                // PPL-067: the values that wait for it follow
-                let books = crate::vault_state::VaultData::load(vault).0.settings.book_folders();
+                // PPL-067: the move made the values that wait for it follow; one that could not is tried again and told
                 if let Err(e) = crate::people::waiting::moved(tree, vault, &books, &f.rel, &to) {
                     text.push_str(&format!("{shown}: the values that wait for it could not follow: {e}\n"));
                 }
