@@ -28,6 +28,7 @@ nobody has to run the script. They are colour gradients with invented camera dat
 | `lantern-orchard.heic` | 2400 x 1600 with the same data: a format Shale cannot open |
 | `lantern-meadow.png`, `lantern-river.webp`, `lantern-spin.gif` | the other picture types; the GIF has three frames |
 | `lantern-tower.jpg` | gets the description |
+| `lantern-river.webp` (again) | gets a description with accents, searched without them (IMM-014) |
 | `lantern-square.jpg` | goes into the album "Lantern Walk" |
 | `lantern-discarded.jpg` | goes into the trash: no search may find it |
 | `lantern-clip.mp4` | a video: only linked |
