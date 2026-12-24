@@ -319,6 +319,36 @@ fn a_change_on_the_server_meanwhile_is_not_overwritten(mode: Mode) {
 }
 both!(a_change_on_the_server_meanwhile_is_not_overwritten);
 
+// spec: TPL-097, CALENV-002
+fn a_change_of_only_a_reply_moves_no_stamp_by_itself(mode: Mode) {
+    let _env = Env::start();
+    let mut rig = Rig::new(mode, "partstat", SERVER, USER, PASSWORD);
+    let uid = unique_uid("partstat");
+    // the times inside the loaded window, as the host writes them
+    let times: String = new_event(&uid, "Reply").lines().filter(|l| l.starts_with("DTSTART") || l.starts_with("DTEND")).map(|l| format!("{l}\r\n")).collect();
+    // what another program writes: the stamps as it sets them, and one reply
+    let text = |stamps: &str, reply: &str| {
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\n{stamps}{times}SUMMARY:Reply\r\nORGANIZER:mailto:ada@shale.test\r\nATTENDEE;CN=Bob;PARTSTAT={reply}:mailto:bob@shale.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+    };
+    // the lines of the stored resource that start with one of the names
+    let stamps_of = |item: &Item| text_of(item).replace("\r\n ", "").lines().filter(|l| l.starts_with("SEQUENCE") || l.starts_with("LAST-MODIFIED") || l.starts_with("ATTENDEE")).map(str::to_string).collect::<Vec<_>>().join("|");
+    let old = "SEQUENCE:2\r\nLAST-MODIFIED:20251201T080000Z\r\n";
+    let (id, v1) = done(create(&mut rig, "work", &text(old, "NEEDS-ACTION")));
+    let first = stamps_of(&one(&mut rig, "work", &uid));
+    let (_, v2) = done(change(&mut rig, "work", &id, &text(old, "ACCEPTED"), v1.as_deref(), None));
+    let second = stamps_of(&one(&mut rig, "work", &uid));
+    assert!(first.contains("NEEDS-ACTION") && second.contains("PARTSTAT=ACCEPTED"), "{first} / {second}");
+    for stamp in ["SEQUENCE:2", "LAST-MODIFIED:20251201T080000Z"] {
+        assert!(first.contains(stamp) && second.contains(stamp), "Radicale keeps what was written: {second}");
+    }
+    // and it adds none to an event that has none
+    let (_, v3) = done(change(&mut rig, "work", &id, &text("", "DECLINED"), v2.as_deref(), None));
+    let bare = stamps_of(&one(&mut rig, "work", &uid));
+    assert!(bare.contains("PARTSTAT=DECLINED") && !bare.contains("LAST-MODIFIED") && !bare.contains("SEQUENCE"), "{bare}");
+    done(remove(&mut rig, "work", &id, v3.as_deref(), None));
+}
+both!(a_change_of_only_a_reply_moves_no_stamp_by_itself);
+
 fn what_changed_since_the_token_comes_as_changes_and_a_removed_event_is_named(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "changes", SERVER, USER, PASSWORD);

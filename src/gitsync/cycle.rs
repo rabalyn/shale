@@ -4,6 +4,7 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
+use super::block_merge;
 use super::conflict_file::{self, read_current, Failed, Made, Recheck, Wanted};
 use super::copy_undo;
 use super::foreign;
@@ -807,7 +808,11 @@ fn wanted_for(git: &Git, vault: &Path, people: &People, path: &Path, stages: &BT
                 (Some((_, b)), Some(_), Some(_)) if path != Path::new(git::STATE_PATH) => own_merge::resolved(&names::show(path), Some(&git.ok(vault, args!["cat-file", "blob", b])?.stdout), &o, &t),
                 _ => None,
             };
-            // (the group-block markers of SYNC-129 are settled here, before the merge of person and group notes)
+            // two devices that marked one line of a group block differently make one note too (SYNC-129)
+            let merged = match (merged, stages.get(&1), stages.get(&2), stages.get(&3)) {
+                (None, Some((_, b)), Some(_), Some(_)) if path != Path::new(git::STATE_PATH) && people.one_base() => block_merge::resolved(&names::show(path), &git.ok(vault, args!["cat-file", "blob", b])?.stdout, &o, &t),
+                (m, ..) => m,
+            };
             // a person or group note of an address book is merged by its properties (SYNC-130); `told`: the keys to tell about when it is not merged
             let mut told = vec![];
             if let (None, Some((_, b)), Some(_), Some(_)) = (&merged, stages.get(&1), stages.get(&2), stages.get(&3)) {
