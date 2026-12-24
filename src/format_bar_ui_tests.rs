@@ -418,6 +418,8 @@ fn the_current_colours_of_the_split_buttons_are_saved_with_the_vault_and_come_ba
     // a new start of the app on the same vault: the buttons show them and the main part applies them
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(fx.dir.to_path_buf()), view: None, keys: None }, false);
     again.open_vault(&fx.dir);
+    // the Linux/Windows Alt keys, which the tooltips name (KEY-015)
+    again.keymap = crate::keys::Keymap::from_overrides_for(&again.cfg.keybindings, false);
     again.open(Path::new(NOTE), false);
     let mut hl = Headless::new();
     hl.frames(&mut again, 4);

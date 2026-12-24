@@ -2,9 +2,12 @@
 //! host, which adds it to the requests to this account's server only.
 
 use crate::clean;
+use crate::custom::Named;
+use crate::facts::Facts;
 use crate::kinds::{Kind, KINDS};
 use serde_json::Value;
 use shale_source_protocol::AccountRecord;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The longest address of an account, so that every address made below it still fits the protocol.
 const MAX_BASE: usize = 1024;
@@ -107,13 +110,22 @@ pub struct AccountConfig {
     pub base: Base,
     /// The types a search asks, in the order of [`KINDS`].
     pub kinds: Vec<&'static Kind>,
+    /// The custom fields to search (NBX-020).
+    pub custom: Named,
+    /// What was learned of them (NBX-020): in memory only, so it goes with the record.
+    facts: Arc<Mutex<Facts>>,
 }
 
 impl AccountConfig {
     pub fn from_record(id: &str, record: &AccountRecord) -> Result<AccountConfig, String> {
         let base = Base::parse(&record.url)?;
         let chosen = |k: &&Kind| record.values.get(k.setting).and_then(Value::as_bool).unwrap_or(k.on_by_default);
-        Ok(AccountConfig { id: id.to_string(), base, kinds: KINDS.iter().filter(chosen).collect() })
+        let custom = Named::read(record.values.get("custom_fields"));
+        Ok(AccountConfig { id: id.to_string(), base, kinds: KINDS.iter().filter(chosen).collect(), custom, facts: Arc::default() })
+    }
+
+    pub fn facts(&self) -> MutexGuard<'_, Facts> {
+        self.facts.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

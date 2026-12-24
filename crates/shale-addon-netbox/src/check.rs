@@ -1,9 +1,13 @@
-//! "Check the account" (NBX-009): the version of the NetBox, and which of the chosen types the token may view, each asked with one row.
+//! "Check the account" (NBX-009): the version of the NetBox, and which of the chosen types the token may view, each asked with one row; with custom fields set, where each
+//! of them is searched (NBX-020).
 
 use crate::account::AccountConfig;
 use crate::clean;
 use crate::net::{at_once, get, Failure, Net};
 use serde_json::{json, Value};
+
+#[path = "check_fields.rs"]
+mod fields;
 
 /// The longest version text shown.
 const MAX_VERSION: usize = 40;
@@ -52,6 +56,7 @@ pub fn run(net: &dyn Net, account: &AccountConfig) -> Result<Value, String> {
         lines.push(format!("May not view: {}.", may_not.join(", ")));
     }
     lines.extend(unknown);
+    lines.extend(fields::lines(net, account)?);
     Ok(json!({"lines": lines, "summary": lines.join(" ")}))
 }
 

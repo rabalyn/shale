@@ -196,7 +196,7 @@ impl Runner {
         let net = Arc::new(NetService::new());
         net.limit_to_reads(Some(&installed.manifest));
         net.set_built(HashMap::from([(account.id.clone(), credential::run_builder(addon, decl, &told, login, secret))]));
-        let launcher = launch(addon, installed.helper, installed.manifest.capabilities.clone()).map_err(|e| format!("{name} could not be started: {e}"))?;
+        let launcher = launch(addon, installed.helper, installed.manifest.granted()).map_err(|e| format!("{name} could not be started: {e}"))?;
         // an answer over one line of the add-on's request is kept in a folder of this call and read by the add-on in chunks (EXT-110)
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let dir = self.data_root.join("shale").join("runs").join(addon).join(format!("{}-{}", crate::time::now(), NEXT.fetch_add(1, Ordering::Relaxed)));

@@ -234,7 +234,9 @@ mod tests {
         assert_eq!(refuse_git_folder(&[PathBuf::from("a.md"), PathBuf::from("b/.gitignore")]), Ok(()));
         for path in ["git~1/x", "sub/.GIT/config", "sub\\.git", ".git"] {
             let e = refuse_git_folder(&[PathBuf::from("a.md"), PathBuf::from(path)]).unwrap_err();
-            assert!(e.contains(&format!("error: invalid path '{path}'")), "{e}");
+            // written as the code writes it (on Windows a `\\` is shown as `/`)
+            let shown = show(Path::new(path));
+            assert!(e.contains(&format!("error: invalid path '{shown}'")), "{e}");
         }
     }
 

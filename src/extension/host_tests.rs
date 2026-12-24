@@ -867,6 +867,7 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     // the folder of the logs is there before the helper starts, so that a refused write is the sandbox's answer, not a missing folder
     let logs = super::helper_log::log_dir(dir.as_ref(), "mail");
     crate::fsutil::ensure_private_dir(&logs).unwrap();
+    let storage = caps.storage;
     let launcher = helper(&dir, "confine").env(LOGS, logs.as_os_str()).env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).env(HOST_PID, std::process::id().to_string()).capabilities(caps);
     let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
     let answer = ask(&host, methods::INVOKE);
@@ -874,7 +875,8 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     assert_eq!(std::fs::read_to_string(vault.join("secret.txt")).unwrap(), "the vault", "the vault file is untouched");
     assert!(!vault.join("new.txt").exists(), "nothing was made in the vault");
     assert!(!logs.join("planted.txt").exists(), "nothing was made in the log folder");
-    assert_eq!(std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).unwrap(), "mine", "its own folder is its own");
+    let kept = std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).ok();
+    assert_eq!(kept.as_deref(), storage.then_some("mine"), "what it wrote in its folder is there only with `[storage]`");
     Some(answer)
 }
 
@@ -883,9 +885,8 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
 #[test]
 fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unless_the_manifest_says() {
     let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
-    // the hello worked (ask returned), and inside its folder it reads and writes
-    assert_eq!(a["write_inside"], true);
-    assert_eq!(a["read_inside"], true);
+    // the hello worked (ask returned), and inside its folder it can write nothing without `[storage]` (EXT-490)
+    assert_eq!(a["write_inside"], false, "{a}");
     for what in ["read_outside", "list_outside", "write_outside", "overwrite_outside", "connect"] {
         assert_eq!(a[what], false, "{what} is refused: {a}");
     }
@@ -893,6 +894,26 @@ fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unle
     // scoping, and ptrace is `sandbox_tests::ext_031_ptrace_and_reading_another_process_are_refused`)
     #[cfg(target_os = "macos")]
     assert_eq!(a["signal_host"], false, "no signal to another process: {a}");
+}
+
+// spec: EXT-490, EXT-031
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ext_490_a_helper_with_storage_writes_and_reads_its_own_folder() {
+    let Some(a) = confined_probe(shale_source_protocol::Capabilities { storage: true, ..Default::default() }) else { return };
+    assert_eq!((&a["write_inside"], &a["read_inside"]), (&json!(true), &json!(true)), "{a}");
+    for what in ["write_outside", "overwrite_outside", "write_log", "make_in_log_dir", "connect"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
+}
+
+// spec: EXT-491
+#[test]
+fn ext_491_a_helper_with_storage_gets_ten_seconds_to_stop_and_never_less_than_it_had() {
+    let base = |secs| Timing { stop_grace: Duration::from_secs(secs), ..Timing::default() };
+    assert_eq!(base(2).allowing_storage(false).stop_grace, Duration::from_secs(2));
+    assert_eq!(base(2).allowing_storage(true).stop_grace, Duration::from_secs(10));
+    assert_eq!(base(30).allowing_storage(true).stop_grace, Duration::from_secs(30));
 }
 
 // spec: EXT-286, EXT-031
@@ -972,14 +993,19 @@ fn ext_031_the_refusal_names_what_the_system_cannot_keep() {
     assert!(refusal(&all, &closed, Some("the folder".into())).unwrap().contains("the folder"), "what the start itself says wins");
 }
 
-// spec: EXT-031
+// spec: EXT-031, EXT-490
 #[test]
 fn ext_031_the_policy_of_a_helper_is_its_folder_and_the_system_and_no_vault_and_no_config() {
     let dir = test_dir::TestDir::new("ext-policy");
     let data = work_dir(dir.as_ref(), "mail");
     let exe = dir.join("bin").join("shale-source-mail");
     let p = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities::default());
-    assert!(p.write.contains(&data) && p.read.contains(&data), "its own folder, read and write");
+    assert!(p.read.contains(&data), "its own folder is read");
+    #[cfg(not(windows))]
+    assert!(!p.write.contains(&data) && !p.kept.contains(&data), "without `[storage]` it writes no folder (EXT-490): {p:?}");
+    let storage = shale_source_protocol::Capabilities { storage: true, ..Default::default() };
+    let s = super::sandbox::policy(&exe, &data, &storage);
+    assert!(s.write.contains(&data) && s.read.contains(&data), "with `[storage]` its folder is read and written");
     // a folder that another test's stand-in is allowed to write (registered process-wide) is not the helper's
     #[cfg(unix)]
     {

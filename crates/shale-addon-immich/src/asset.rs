@@ -165,6 +165,13 @@ impl Asset {
         line(self.exif("city"), MAX_LINK_LINE)
     }
 
+    /// What a word of a search of several is compared with (IMM-014): the file name, the whole description, the day, the city, the
+    /// country and the kind.
+    pub fn searched(&self) -> [String; 6] {
+        let description = self.exif("description").as_str().unwrap_or_default().to_string();
+        [self.name.clone(), description, self.day(), self.city(), line(self.exif("country"), MAX_LINK_LINE), self.media.word().into()]
+    }
+
     pub fn place(&self) -> String {
         let parts = ["city", "state", "country"].map(|key| line(self.exif(key), MAX_LINK_LINE));
         parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")

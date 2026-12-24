@@ -2156,7 +2156,9 @@ The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, 
 The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) searches and describes the objects of your NetBox servers. It only reads.
 
 - **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations (rooms, NBX-012) and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
-- **Card** (NBX-007): the fields of the object that have a value, its status and tags; no comments or custom fields.
+- **Several words** (NBX-017, NBX-018, EXT-520): the objects that match all of them, each word in another field or in the name of the site (`A1 224`), `"two words"` as one; a page asks NetBox at most 24 times.
+- **Custom fields** (NBX-019, NBX-020): up to five named per account are searched too (text, URL, choice, object, whole number), and the row says which field it was; NetBox 4.7 tried.
+- **Card** (NBX-007): the fields of the object that have a value, its custom fields, its status and tags; no comments.
 - **Accounts** (NBX-002, NBX-003, NBX-009): several servers, also below a path; a token without write permission is enough, both kinds of token; **Check the account** names the version and what may be viewed. The token is in the system keyring, and the add-on never sees it.
 
 ## Immich: pictures of your photo library
@@ -2164,6 +2166,7 @@ The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) search
 The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds the pictures of your Immich servers, links to them, downloads them and describes them. It only reads.
 
 - **`[[i ` search** (IMM-003, IMM-004, IMM-006): by file name, by description and, when the account has it on and the server has smart search, by what is in the picture; a row shows the day taken and the city; every hit is reachable by scrolling, one page at a time (IMM-013, EXT-461). A link is a plain Markdown link to the picture's page. The letter is a default (setting `link_prefix`).
+- **Several words** (IMM-014, IMM-015, EXT-520): the pictures that match all of them, each word in the file name, description, day, city, country or kind, `"two words"` as one; a page asks Immich at most 7 times, and the smart search's hits come last.
 - **Small pictures** (IMM-012, EXT-457 to EXT-459): the rows and the card of a picture or a video have the small copy that Immich makes, asked for once the list stands still, kept in memory only; without `asset.view` there are words only.
 - **Download** (IMM-005, IMM-008, IMM-009): a row of a picture can be saved into the vault instead, in the chosen size and with or without its location (`picture_size`, `picture_location`, EXT-449 to EXT-452); a video is only linked. The palette has **Insert Picture from Immich (download into the vault)**, and both **Insert** menus have **Picture from Immich**.
 - **Card** (IMM-007): file name, date, place, camera, lens, exposure, size, albums, people, tags and description. Coordinates are never shown.
