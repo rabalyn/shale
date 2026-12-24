@@ -1457,7 +1457,7 @@ impl ShaleApp {
             self.set_property(&rel, "title", &crate::properties::Value::Text(title));
         }
         if let Some(name) = rename_to {
-            if let Err(e) = self.rename(&rel, &name) {
+            if let Err(e) = self.start_rename(&rel, &name) {
                 self.toast(e);
                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
                     t.title_for = None;

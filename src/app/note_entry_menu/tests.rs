@@ -287,6 +287,7 @@ fn edit_463_a_person_is_offered_a_move_into_the_address_book() {
     let mut flow = app.palette.flow.clone().expect("where it goes is asked");
     flow.answers.push(Answer::Choice(0));
     answer(&mut app, &flow);
+    app.finish_move_job();
     assert!(disk(&d, "People/Ada.md").unwrap().contains("type: person"));
     assert_eq!(disk(&d, "Ada.md"), None);
 }

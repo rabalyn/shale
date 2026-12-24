@@ -47,6 +47,8 @@ impl Fx {
     /// One frame with these events; then the index and the quiet mark are those of the whole note.
     fn frame(&mut self, events: Vec<Event>, what: &str) {
         self.hl.frame(&mut self.app, events);
+        // a title that was typed renames the note as a job
+        self.app.finish_move_job();
         self.check(what);
     }
 
@@ -131,6 +133,8 @@ const KEYS: &[Key] = &[Key::Enter, Key::Enter, Key::Enter, Key::Backspace, Key::
 const VIM: &[&str] = &["dd", "x", "o", "O", "p", "u", "J", "A", "I", "i", "a", "G", "gg", "cw", "D", ">>", "<<", "~", "yy", "w"];
 
 fn step(fx: &mut Fx, rng: &mut Rng) -> String {
+    // a title that was typed renames the note as a job
+    fx.app.finish_move_job();
     let rel = Path::new(NOTE);
     // (a click on a link or a command may have gone to another note)
     fx.app.open(rel, false);

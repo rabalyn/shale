@@ -97,7 +97,7 @@ enum Act {
 
 impl CloseHold {
     /// The question is open (shortcuts and the keys of the editor are held back).
-    pub(crate) fn asking(&self) -> bool {
+    pub(super) fn asking(&self) -> bool {
         matches!(self.state, Hold::Asking(_) | Hold::Moving)
     }
 
@@ -188,7 +188,13 @@ impl ShaleApp {
 
     /// Whether a job is moving files of the vault. A run that has ended is followed here first, so a window that draws no frame sees its end too.
     fn files_are_moving(&mut self) -> bool {
-        self.addons_move.running() && self.addons_move_poll()
+        // a rename or move that only waits for the lock has changed nothing: the close goes on without it
+        self.cancel_waiting_move();
+        if self.move_job.holds_tree() {
+            // a time of 0: the clock only counts while the move waits for the lock
+            self.move_job_poll(0.0);
+        }
+        self.move_job.running() || (self.addons_move.running() && self.addons_move_poll())
     }
 
     /// How long the check waits for the lock of the vault's files: what a close always waited (the window's 30 seconds), but never after "Close without them", and one

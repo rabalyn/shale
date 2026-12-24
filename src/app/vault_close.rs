@@ -169,7 +169,7 @@ impl ShaleApp {
     /// What a close or switch has to wait for: a move of files (VAULT-074), a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
     /// another job holds the lock on the vault's files (SYNC-146).
     fn leave_blocked(&self) -> bool {
-        self.addons_move.running() || self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock()
+        self.move_job.running() || self.addons_move.running() || self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock()
     }
 
     /// A graph view has a change that waits and another job holds the lock that its write needs.
@@ -197,7 +197,7 @@ impl ShaleApp {
             return false;
         }
         if self.pending_leave.is_none() {
-            let text = if self.addons_move.running() { crate::i18n::tr("vault-leave-moving") } else { leave_wait_text(self.sync.running(), self.groups_pending(), self.archive_waits()) };
+            let text = if self.move_job.running() || self.addons_move.running() { crate::i18n::tr("vault-leave-moving") } else { leave_wait_text(self.sync.running(), self.groups_pending(), self.archive_waits()) };
             if let Some(mut task) = self.busy.begin(LEAVE_WAIT, text) {
                 let cancel = task.cancellable();
                 self.chat.archive.failed = None;

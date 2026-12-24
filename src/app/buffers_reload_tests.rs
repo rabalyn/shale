@@ -56,7 +56,10 @@ fn data_009_a_rename_keeps_the_unsaved_note_whose_links_it_rewrote_and_the_next_
     app.open(Path::new("Clean.md"), false);
     // Ł is not in Windows-1252: this buffer cannot be saved, so the flush of the rename leaves it as it is
     type_note(&mut app, "Old.md", "see [[Target]] café Ł\n");
-    app.rename(Path::new("Target.md"), "Ziel").unwrap();
+    // the window refuses the move (VAULT-076); the rename that does not save first keeps the buffer
+    assert!(app.rename(Path::new("Target.md"), "Ziel").unwrap_err().contains("Old.md"));
+    assert!(d.join("Target.md").exists() && !d.join("Ziel.md").exists());
+    app.rename_path(Path::new("Target.md"), Path::new("Ziel.md")).unwrap();
     assert_eq!(std::fs::read(d.join("Old.md")).unwrap(), cp("see [[Ziel]] café\n"), "the rename rewrote the link in the file, still in Windows-1252");
     assert_eq!(note_state(&app, "Old.md"), ("see [[Target]] café Ł\n".to_string(), true), "the unsaved buffer was not replaced by the file");
     assert_eq!(note_state(&app, "Clean.md"), ("see [[Ziel]]\n".to_string(), false), "a note without edits shows the rewritten file");

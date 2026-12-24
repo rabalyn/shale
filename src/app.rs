@@ -314,6 +314,7 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod move_job;
 #[cfg(all(test, feature = "bench"))]
 mod move_measure_tests;
 mod note_entry_menu;
@@ -1009,6 +1010,8 @@ pub struct ShaleApp {
     pub addons_field: crate::addons::setting::FolderField,
     /// the one-time move of the source folders into the addons folder (ADDON-020)
     pub addons_move: addons_move::MoveState,
+    /// A rename or move that runs off the window's thread (VAULT-072).
+    pub(crate) move_job: move_job::MoveJob,
     /// Settings → Add-ons → Publishing: the publish of the vault as a site and its page (SITE-065).
     pub publishing: crate::site_export::job::PublishState,
     /// The push marks of the file list: worked out for the first sink of an add-on that is on for this vault (EXT-138).
@@ -1419,15 +1422,7 @@ impl ShaleApp {
         // the first start of a new install has no settings file yet (UPD-033)
         let fresh_install = persist && crate::config::config_path().is_some_and(|p| !p.exists());
         let (mut cfg, mut cfg_problem) = if persist || config_kept { Config::load() } else { (Config::default(), None) };
-        // the install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again
-        let mut config_moved = false;
-        if persist {
-            let moved = crate::addons::migrate_zammad::run_config(&mut cfg, crate::userdirs::data_dir().as_deref());
-            config_moved = moved.changed | crate::addons::defaults::apply_system(&mut cfg);
-            if !moved.problems.is_empty() {
-                cfg_problem = Some([cfg_problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
-            }
-        }
+        let config_moved = persist && migrate_config(&mut cfg, &mut cfg_problem);
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         screenshot_overrides(&opts, &mut cfg);
         let vault_path = start_vault_path(&opts, &mut cfg);
@@ -1579,6 +1574,7 @@ impl ShaleApp {
             vault_check: Default::default(),
             addons_field: Default::default(),
             addons_move: Default::default(),
+            move_job: Default::default(),
             publishing: Default::default(),
             sink_marks: Default::default(),
             tex: crate::pdf::tex::settings_ui::TexState::new(persist, &tag),
@@ -3114,24 +3110,6 @@ impl ShaleApp {
         notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).min()
     }
 
-    pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
-        let to = self.renamed_path(rel, new_name)?;
-        if to == rel {
-            return Ok(());
-        }
-        // a typed name that had to change is told (VAULT-027)
-        let notice = to.file_name().and_then(|n| fsutil::portable_notice("Renamed to", new_name, &n.to_string_lossy(), fsutil::TYPED_NAME_MAX));
-        let (changed, failed) = self.rename_path(rel, &to)?;
-        if let Some(m) = rewrite_problems("Renamed", &changed.changed, &failed) {
-            self.toast(format!("{m}{}", formula_problems(&changed)));
-        } else {
-            let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
-            let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
-        }
-        Ok(())
-    }
-
     /// What is told when a move or rename of `rel` to `to` took notes of a source type out of the addons folder: they stay
     /// private by their type (ADDON-025). Empty when nothing of the kind happened.
     fn left_addons_notice(&self, rel: &Path, to: &Path) -> String {
@@ -3177,11 +3155,7 @@ impl ShaleApp {
         let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
-        self.after_move(rel, to, is_dir, &changed.changed);
-        // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
-        self.mark_moved_into_homes(&tree, rel, to, is_dir);
-        let failed = self.rewrite_reasons(failed);
-        self.remember_open_files();
+        let failed = self.follow_move(&tree, rel, to, is_dir, &changed.changed, failed);
         Ok((changed, failed))
     }
 
@@ -3317,49 +3291,9 @@ impl ShaleApp {
         self.history_renamed(rel, &to, changed);
     }
 
-    /// Move a note, drawing, file or folder into another folder (drag and drop in the file list).
-    pub fn move_into(&mut self, rel: &Path, into: &Path) -> Result<PathBuf, String> {
-        if rel.parent().unwrap_or(Path::new("")) == into {
-            return Ok(rel.to_path_buf());
-        }
-        let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
-        self.flush_dirty(&tree);
-        // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
-        let person = self.person_move(rel, into)?;
-        let plain = into.join(rel.file_name().unwrap_or_default());
-        let renamed = person.as_ref().map(|p| p.to.clone()).filter(|to| *to != plain);
-        let v = self.vault.as_mut().ok_or("no vault")?;
-        let is_dir = v.abs(rel).is_dir();
-        let to = match renamed {
-            Some(to) => to,
-            None => v.move_target(rel, into).map_err(|e| e.to_string())?,
-        };
-        let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, &to, true).map_err(|e| e.to_string())?;
-        tree.moved();
-        let failed = v.failed_rewrites.clone();
-        self.after_move(rel, &to, is_dir, &changed.changed);
-        self.mark_moved_into_homes(&tree, rel, &to, is_dir);
-        let failed = self.rewrite_reasons(failed);
-        if let Some(m) = rewrite_problems("Moved", &changed.changed, &failed) {
-            self.toast(format!("{m}{}", formula_problems(&changed)));
-        }
-        if !into.as_os_str().is_empty() {
-            self.tree.expanded.insert(into.to_path_buf());
-        }
-        let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
-        let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
-        self.remember_open_files();
-        // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
-        if let Some(p) = &person {
-            self.make_person_note(&tree, &to, p.created.as_deref());
-        }
-        Ok(to)
-    }
-
     /// A drop of the file list: move `from` into the folder `into`, and say so when it did not work.
     fn move_action(&mut self, from: &Path, into: &Path) {
-        if let Err(e) = self.move_into(from, into) {
+        if let Err(e) = self.start_move(from, into) {
             self.toast(format!("Could not move: {e}"));
         }
     }
@@ -4981,6 +4915,7 @@ impl eframe::App for ShaleApp {
             ctx.request_repaint();
         }
         self.feed_replay(raw);
+        self.hold_input(raw);
         // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
         // all get text without a NUL (#1487)
         if replace_nul_in_input(&mut raw.events) {
@@ -5051,7 +4986,7 @@ impl ShaleApp {
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
-        if self.program_end.ended_by_system() {
+        if self.frame_taken(ui) {
             return;
         }
         self.hand_settings_to_views(ui.ctx());
@@ -5189,6 +5124,16 @@ fn screenshot_overrides(opts: &Options, cfg: &mut Config) {
     if let Ok(name) = std::env::var("SHALE_THEME") {
         cfg.theme.name = name.replace('_', " ");
     }
+}
+
+/// The install of the built-in Zammad moves to the add-on, once (EXT-108); a part that cannot move yet is told and tried again. True: the settings changed.
+fn migrate_config(cfg: &mut Config, problem: &mut Option<String>) -> bool {
+    let moved = crate::addons::migrate_zammad::run_config(cfg, crate::userdirs::data_dir().as_deref());
+    let changed = moved.changed | crate::addons::defaults::apply_system(cfg);
+    if !moved.problems.is_empty() {
+        *problem = Some([problem.take(), Some(moved.problems.join(" "))].into_iter().flatten().collect::<Vec<_>>().join(" "));
+    }
+    changed
 }
 
 /// Which vault to open: --vault, else (normal start) the last one, else a demo for screenshots.

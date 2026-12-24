@@ -1179,6 +1179,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   and macOS…** lists, from a background job, the files and folders of the vault that would break there (forbidden characters, trailing dot or space, device names, names over 200
   bytes, paths over 240 characters, names that differ only in letter case or in Unicode normal form) with the portable name for each; **Rename** does one, **Rename all…** all of them after a question,
   through the usual rename, so links are rewritten, and a name that is taken gets ` 2`, ` 3`. `.git`, `.shale` and `.trash` are skipped.
+- **Renaming and moving off the window's thread** (VAULT-076): the window saves what is unsaved, then names the move in an overlay and takes no input until the files are moved and the links updated. Only the wait for a running sync can be cancelled.
 - **An interrupted rename or move is finished** (VAULT-075): before anything moves, Shale notes in its data folder which files move and which links change (no note text); if that note
   cannot be written, nothing moves. After a crash or a power cut the next start finishes the links and names the notes; nothing is deleted. While source folders are being moved, closing
   waits and then closes by itself ("Close now" beside it), and a vault switch waits, with Cancel (VAULT-074).

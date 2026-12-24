@@ -1009,7 +1009,7 @@ impl ShaleApp {
                         if ui.button("Rename").clicked() || enter {
                             let r2 = rel.clone();
                             let n2 = name.clone();
-                            match self.rename(&r2, &n2) {
+                            match self.start_rename(&r2, &n2) {
                                 Ok(()) => keep = false,
                                 Err(e) => *error = Some(e),
                             }

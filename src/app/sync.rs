@@ -334,6 +334,10 @@ impl ShaleApp {
 
     /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
     pub(super) fn hold_or_follow(&mut self) -> TreeHold {
+        // the move of the window has the lock: waiting for it on the window's thread would be waiting for the window's own next frame (VAULT-072)
+        if self.move_job.holds_tree() && !self.program_end.ending() {
+            return TreeHold::Busy;
+        }
         // a wait for the lock ends when the system asks the program to end (DATA-038), unless it is the work of the end itself that waits
         let give_up = self.program_end.give_up_waiting();
         let Some(g) = self.sync.tree.hold_for_until(self.sync.tree_wait.unwrap_or(self.tree_wait), give_up) else {
@@ -360,6 +364,10 @@ impl ShaleApp {
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
         // VAULT-071: the job of the move took the lock and somebody holds it. This call could only wait and then be refused (a job that has
         // taken the lock is never followed by a `Held`), so it is refused at once. The work of the program's end keeps its wait.
+        if self.move_job.holds_tree() && !self.program_end.ending() {
+            self.toast(self.move_busy_message());
+            return None;
+        }
         if self.addons_move.ended_unfollowed() && self.sync.tree.is_held() && !self.program_end.ending() {
             self.toast(crate::i18n::tr("files-being-moved"));
             return None;

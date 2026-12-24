@@ -1,5 +1,4 @@
-//! A copy of the index that a job off the window's thread can change on its own (VAULT-072, #1429). Built to be measured first:
-//! nothing but the measurement uses it yet.
+//! A copy of the index that a job off the window's thread can change on its own (VAULT-072, #1429).
 
 use super::Vault;
 
@@ -49,7 +48,8 @@ impl Vault {
             read_failures: _,
             read_told,
             failed_texts,
-            parses: _,
+            #[cfg(test)]
+                parses: _,
         } = self;
         Vault {
             root: root.clone(),
@@ -90,6 +90,7 @@ impl Vault {
             read_failures: Vec::new(),
             read_told: read_told.clone(),
             failed_texts: failed_texts.clone(),
+            #[cfg(test)]
             parses: Default::default(),
         }
     }

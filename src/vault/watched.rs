@@ -23,8 +23,6 @@ impl<T> Watched<T> {
     }
 
     /// How many times the value could have changed, not counting typing. Compared for equality only.
-    // the job of a move (VAULT-072) is its first user outside the tests
-    #[cfg(test)]
     pub fn changes(&self) -> u64 {
         self.changes
     }

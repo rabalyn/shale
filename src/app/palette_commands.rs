@@ -110,7 +110,7 @@ impl ShaleApp {
             return;
         };
         if !name.trim().is_empty() {
-            if let Err(e) = self.rename(&rel, name) {
+            if let Err(e) = self.start_rename(&rel, name) {
                 self.toast(format!("Could not rename: {e}"));
             }
         }

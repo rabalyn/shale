@@ -850,8 +850,7 @@ pub struct Vault {
     pub(crate) parses: std::sync::atomic::AtomicUsize,
 }
 
-/// The copy of the index for a job (VAULT-072): measured first, so only the measurement builds it.
-#[cfg(all(test, feature = "bench"))]
+/// The copy of the index for a job (VAULT-072).
 mod detached;
 
 /// The window's index with a count of its changes (VAULT-072).
