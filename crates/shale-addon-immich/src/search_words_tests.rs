@@ -163,11 +163,15 @@ fn every(f: &FakeImmich, account: &AccountConfig, query: &str) -> (BTreeSet<Stri
     panic!("the pages never end");
 }
 
-/// 40 names with "lamp" and descriptions with "meadow", 30 pictures that hold only one of the two, 11 content hits.
+/// 40 names with "lamp" and descriptions with "meadow", 20 the other way round, 30 pictures that hold only one of the two, 11 content
+/// hits: more on one page than it holds.
 fn many() -> (FakeImmich, BTreeSet<String>) {
     let mut assets = Vec::new();
     for n in 0..40 {
         assets.push(picture(n, &format!("lamp-{n:02}.jpg"), "the meadow"));
+    }
+    for n in 0..20 {
+        assets.push(picture(300 + n, &format!("meadow-{n:02}.jpg"), "the lamp"));
     }
     for n in 0..30 {
         assets.push(picture(100 + n, &format!("lamp-only-{n:02}.jpg"), ""));
@@ -177,7 +181,7 @@ fn many() -> (FakeImmich, BTreeSet<String>) {
         content["smart"] = json!("lamp meadow");
         assets.push(content);
     }
-    let expected = (0..40).chain(200..211).map(|n| format!("{URL}/photos/{}", id(n))).collect();
+    let expected = (0..40).chain(200..211).chain(300..320).map(|n| format!("{URL}/photos/{}", id(n))).collect();
     (immich(assets), expected)
 }
 
