@@ -76,6 +76,21 @@ fn vault_072_a_group_update_that_waits_follows_its_renamed_note() {
     }
 }
 
+// spec: VAULT-072, PPL-046
+#[test]
+fn vault_072_no_group_update_starts_while_a_move_holds_the_files() {
+    let mut w = waiting("held");
+    w.app.start_rename(Path::new("Meeting.md"), "Minutes").unwrap();
+    w.app.groups_tick(&egui::Context::default());
+    assert_eq!(w.app.history.groups.waiting.len(), 1, "the batch stays until the files are where they will be");
+    assert_not_marked(&w);
+    w.app.finish_move_job();
+    frames_until(&mut w, "the group lists are updated", |app| !app.groups_pending());
+    for rel in ["Minutes.md", "Plan.md"] {
+        assert!(w.read(rel).contains(&w.added("Cara")), "{rel}: {}", w.read(rel));
+    }
+}
+
 // spec: PPL-057, VAULT-037
 #[test]
 fn ppl_057_a_switch_waits_for_the_update_and_the_notes_of_the_other_vault_with_the_same_path_stay_as_they_are() {
