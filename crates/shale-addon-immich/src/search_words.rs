@@ -10,7 +10,7 @@ use super::{answer, asked, number, paged_at, By, Position, BAD_CURSOR};
 use crate::account::AccountConfig;
 use crate::asset::Asset;
 use crate::net::Net;
-use shale_source_protocol::words::{holds_all, longest, matches};
+use shale_source_protocol::words::{begins, holds_all, longest, matches};
 use shale_source_protocol::LinkSearchAnswer;
 use std::collections::HashMap;
 
@@ -71,8 +71,7 @@ fn positions(cursor: &str, words: usize, asked: usize) -> Result<Vec<Position>, 
 
 /// 0 for a name that begins with a word, 1 for one that holds all words, 2 for the rest.
 fn rank(name: &str, words: &[String]) -> u8 {
-    let lower = name.to_lowercase();
-    if words.iter().any(|w| lower.starts_with(&w.to_lowercase())) {
+    if words.iter().any(|w| begins(w, name)) {
         0
     } else if words.iter().all(|w| matches(w, name)) {
         1

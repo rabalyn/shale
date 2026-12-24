@@ -99,6 +99,15 @@ fn imm_014_the_words_of_a_hit_may_stand_in_different_fields_in_any_order() {
 
 // spec: IMM-014
 #[test]
+fn imm_014_an_accent_in_a_text_of_the_picture_does_not_hide_it() {
+    // (only the request for `lamp` brings these: this server, unlike Immich, looks for the letters as they are)
+    let f = immich([picture(1, "big-lamp.jpg", "Cr\u{e8}me br\u{fb}l\u{e9}e"), picture(2, "Cr\u{e8}me.jpg", "a lamp")]);
+    let order: Vec<String> = page(&f, &no_content(), "lamp creme", "").hits.into_iter().map(|h| h.url).collect();
+    assert_eq!(order, [2, 1].map(|n| format!("{URL}/photos/{}", id(n))), "a name that begins with a word comes first, with its accent too");
+}
+
+// spec: IMM-014
+#[test]
 fn imm_014_quoted_words_are_one_piece_among_others() {
     let f = immich([picture(1, "lamp.jpg", "the old town at night"), picture(2, "lamp-2.jpg", "the town is old")]);
     assert_eq!(titles(&f, "\"old town\" lamp"), ["the old town at night"]);

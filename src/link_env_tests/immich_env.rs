@@ -81,6 +81,10 @@ fn imm_014_several_words_find_pictures_by_name_and_description_together() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     found(&rows, "lantern-tower.jpg");
     found(&rows, "lantern-meadow.png");
+    // (typed without the accents of its description)
+    let (rows, _) = rig.search("river creme");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    found(&rows, "lantern-river.webp");
     let (rows, _) = rig.search("harbour zeppelinfest");
     assert!(rows.is_empty(), "{rows:?}");
 }
