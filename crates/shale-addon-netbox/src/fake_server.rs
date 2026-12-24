@@ -1,6 +1,7 @@
 //! A pretend NetBox for the tests, seen as the helper sees it: the host's `http/request`. It answers lists (`?q=`, `limit`,
 //! `fields=`, `site_id=`; `q` is looked for in an object's own texts, not in the names of what it points to, as NetBox does),
-//! single objects and `status/`, can refuse types and paths, serves below a path, speaks as a version before 4.1 (no `display_url`),
+//! single objects and `status/`, filters by custom fields as 4.7 was measured to (a filter it does not know is ignored), has their
+//! definitions and choice sets, can refuse types and paths, serves below a path, speaks as a version before 4.1 (no `display_url`),
 //! and keeps every request. The login the host would add is made from the manifest, so both kinds of token are seen as the host sends them.
 
 use crate::account::AccountConfig;
@@ -11,6 +12,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{AccountRecord, HttpRequest, HttpResponse, Manifest};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -75,6 +77,8 @@ pub struct FakeNetbox {
     pub lookup_fault: Mutex<Option<(&'static str, Fault)>>,
     /// Takes `site_id` like a filter it does not know: every site.
     pub ignores_site_id: bool,
+    /// Takes every filter of a custom field like one it does not know.
+    pub ignores_fields: AtomicBool,
     pub log: Mutex<Vec<HttpRequest>>,
     pub logins: Mutex<Vec<String>>,
     pub hold: bool,
@@ -110,6 +114,7 @@ impl FakeNetbox {
             faults: HashMap::new(),
             lookup_fault: Mutex::new(None),
             ignores_site_id: false,
+            ignores_fields: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             logins: Mutex::new(Vec::new()),
             hold: false,
@@ -120,6 +125,60 @@ impl FakeNetbox {
 
     pub fn put(&mut self, path: &str, object: Value) {
         self.objects.entry(path.to_string()).or_default().push(object);
+    }
+
+    /// A custom field: its name, type, filter logic and the object types that have it.
+    pub fn define(&mut self, name: &str, kind: &str, logic: &str, models: &[&str]) {
+        self.define_with(name, kind, logic, models, json!({}));
+    }
+
+    /// The same, with more of the definition: a choice set or the related type. A field defined again replaces the one before.
+    pub fn define_with(&mut self, name: &str, kind: &str, logic: &str, models: &[&str], more: Value) {
+        let mut field = json!({"name": name, "label": "", "type": {"value": kind}, "filter_logic": {"value": logic}, "object_types": models});
+        for (key, value) in more.as_object().expect("an object") {
+            field[key.as_str()] = value.clone();
+        }
+        let all = self.objects.entry("extras/custom-fields".to_string()).or_default();
+        all.retain(|f| f["name"] != name);
+        all.push(field);
+    }
+
+    /// Whether the object passes the custom field filters of a query, as NetBox 4.7 was measured to filter; an error where NetBox
+    /// answers 400. Several values of one filter are one of them.
+    fn passes(&self, path: &str, query: &str, object: &Value) -> Result<bool, ()> {
+        let model = KINDS.iter().find(|k| k.path == path).map_or("", |k| k.model);
+        let mut wanted: HashMap<(String, bool), Vec<String>> = HashMap::new();
+        for (key, value) in query.split('&').filter_map(|p| p.strip_prefix("cf_")?.split_once('=')) {
+            let (name, contains) = key.strip_suffix("__ic").map_or((key, false), |name| (name, true));
+            wanted.entry((name.to_string(), contains)).or_default().push(decoded(value).to_lowercase());
+        }
+        let defined = self.objects.get("extras/custom-fields").map(Vec::as_slice).unwrap_or_default();
+        let mut all = true;
+        for ((name, contains), values) in wanted {
+            let of_model = |f: &&Value| f["name"] == *name && f["object_types"].as_array().is_some_and(|t| t.iter().any(|t| t == model));
+            let Some(field) = defined.iter().find(of_model) else { continue };
+            let (kind, logic) = (field["type"]["value"].as_str().unwrap_or_default(), field["filter_logic"]["value"].as_str().unwrap_or_default());
+            if logic == "disabled" || self.ignores_fields.load(Ordering::SeqCst) {
+                continue;
+            }
+            let stored = &object["custom_fields"][&name];
+            let texts: Vec<String> = stored.as_array().map_or_else(|| vec![stored], |a| a.iter().collect()).iter().filter_map(|v| v["value"].as_str().or_else(|| v.as_str()).map(str::to_lowercase)).collect();
+            let holds = |part: bool| values.iter().any(|w| texts.iter().any(|t| if part { t.contains(w) } else { t == w }));
+            let numbers = |of: &dyn Fn(&Value) -> Option<i64>| -> Result<bool, ()> {
+                let asked: Vec<i64> = values.iter().map(|v| v.parse().map_err(|_| ())).collect::<Result<_, _>>()?;
+                let items = stored.as_array().map_or_else(|| vec![stored], |a| a.iter().collect());
+                Ok(items.into_iter().filter_map(of).any(|n| asked.contains(&n)))
+            };
+            all &= match (kind, contains) {
+                ("text" | "url", false) => holds(logic == "loose"),
+                ("text" | "url", true) if logic == "exact" => holds(true),
+                ("select" | "multiselect", contains) => holds(contains),
+                ("object" | "multiobject", false) => numbers(&|v| v["id"].as_i64())?,
+                ("integer", false) => numbers(&Value::as_i64)?,
+                _ => continue,
+            };
+        }
+        Ok(all)
     }
 
     /// The addresses asked, in the order they arrived.
@@ -199,12 +258,25 @@ impl FakeNetbox {
                 if sites.iter().any(|id| !known.iter().any(|s| s["id"] == *id)) {
                     return answer(400, br#"{"site_id":["Select a valid choice."]}"#);
                 }
-                let own = |o: &Value| o.as_object().is_some_and(|map| map.iter().filter(|(k, _)| *k != "last_updated").filter_map(|(_, v)| v.as_str()).any(|t| t.to_lowercase().contains(&q)));
+                let own = |o: &Value| q.is_empty() || o.as_object().is_some_and(|map| map.iter().filter(|(k, _)| *k != "last_updated").filter_map(|(_, v)| v.as_str()).any(|t| t.to_lowercase().contains(&q)));
                 let there = |o: &&Value| {
                     let site = if o["scope_type"] == "dcim.site" { &o["scope"] } else { &o["site"] };
                     sites.is_empty() || site["id"].as_u64().is_some_and(|id| sites.contains(&id))
                 };
-                let matched: Vec<&Value> = all.iter().filter(|o| own(o)).filter(there).collect();
+                // (the lists of definitions and choice sets take a name or a number)
+                let named: Vec<&str> = query.split('&').filter_map(|p| p.strip_prefix("name=")).collect();
+                let meant = |o: &&Value| {
+                    let by_name = path != "extras/custom-fields" || named.is_empty() || named.iter().any(|n| o["name"] == *n);
+                    by_name && (path != "extras/custom-field-choice-sets" || param("id").is_none_or(|id| o["id"].as_u64() == id.parse().ok()))
+                };
+                let mut matched: Vec<&Value> = Vec::new();
+                for object in all.iter().filter(|o| own(o)).filter(there).filter(meant) {
+                    match self.passes(path, query, object) {
+                        Ok(true) => matched.push(object),
+                        Ok(false) => {}
+                        Err(()) => return answer(400, br#"{"cf":["Enter a whole number."]}"#),
+                    }
+                }
                 let count = matched.len();
                 let found: Vec<Value> = matched.into_iter().skip(offset).take(limit).map(|o| self.shown(path, o, param("fields"))).collect();
                 let next = (offset + found.len() < count).then(|| format!("{}/api/{path}/?offset={}", self.base, offset + found.len()));

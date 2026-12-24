@@ -6,6 +6,8 @@ pub mod account;
 pub mod card;
 pub mod check;
 pub mod clean;
+pub mod custom;
+pub mod facts;
 pub mod kinds;
 pub mod net;
 pub mod search;
