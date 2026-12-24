@@ -141,6 +141,13 @@ fn ppl_061_no_link_in_the_waiting_folder_is_followed() {
     assert!(read.stored.is_empty() && matches!(read.problems[..], [(_, Problem::Damaged(_))]), "{read:?}");
     std::fs::remove_dir_all(d.join(at("Contacts/.waiting"))).unwrap();
     std::os::unix::fs::symlink(d.join("Outside"), d.join(at("Contacts/.waiting"))).unwrap();
+    // a readable waiting file behind a linked folder is not read either
+    let other = vault("links-other", &[("Contacts/Anna.md", ANNA)]);
+    let file = add(&other, &field("Contacts/Anna.md", "title", "x", ""));
+    std::fs::copy(other.join(file), d.join("Outside/ok.json")).unwrap();
+    let read = store::read_all(&d, &books());
+    assert!(read.stored.is_empty() && matches!(read.problems[..], [(_, Problem::Damaged(_))]), "{read:?}");
+    std::fs::remove_file(d.join("Outside/ok.json")).unwrap();
     let tree = TreeLock::default();
     assert!(store::add(&tree.hold(), &d, Path::new(BOOK), &field("Contacts/Anna.md", "title", "x", "")).is_err());
     assert_eq!(std::fs::read_dir(d.join("Outside")).unwrap().count(), 1);

@@ -5,7 +5,7 @@ use super::{Mode, Sort, Unlinked};
 use crate::app::{muted, Action, ShaleApp};
 use crate::people::waiting::answer::{label, offered, Answer};
 use crate::people::waiting::{title, Entry, Listing};
-use crate::properties_ui::waiting::{buttons, describe, why_less};
+use crate::properties_ui::waiting::{buttons, describe, origin, why_less};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Role, Ui, WidgetInfo};
@@ -165,7 +165,7 @@ fn row(ui: &mut Ui, col: f32, e: &Entry, approve: &mut Approve, rects: &mut Vec<
             actions.push(Action::Open { rel: e.note.clone(), new_tab: false });
         }
         ui.label(format!("{field}: {change}"));
-        ui.label(muted(format!("from {} · {}", e.source, e.day)).size(12.0));
+        ui.label(muted(format!("from {}", origin(e))).size(12.0));
         if let Some(a) = buttons(ui, e) {
             approve.choose(vec![e.clone()], a, actions);
         }

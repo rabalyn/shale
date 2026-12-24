@@ -236,6 +236,21 @@ impl Notes for Counted<'_> {
     }
 }
 
+// spec: PPL-064, NAV-084
+#[test]
+fn ppl_064_two_values_of_one_field_are_not_both_taken() {
+    let dir = TestDir::new("answer-twice");
+    let root: &Path = &dir;
+    put(root, ANNA, "---\ncity: Kiel\n---\n");
+    keep(root, "city", "Bonn");
+    keep(root, "city", "Ulm");
+    let all = listed(root);
+    assert_eq!(all.len(), 2);
+    let done = answer_all(&TreeLock::default().hold(), root, &books(), &all, &all, Answer::Take, &mut Disk(root));
+    assert_eq!(done.refused.iter().map(|(_, why)| why.clone()).collect::<Vec<_>>(), [Refused::Another]);
+    assert_eq!(listed(root).len(), 1, "the value that was not taken still waits");
+}
+
 // spec: NAV-084
 #[test]
 fn nav_084_ten_answers_of_three_notes_write_each_note_once_and_a_failing_note_keeps_its_rows() {

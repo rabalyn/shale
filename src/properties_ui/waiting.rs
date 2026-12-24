@@ -21,6 +21,11 @@ pub fn publish(ctx: &egui::Context, entries: Arc<Vec<Entry>>) {
     ctx.data_mut(|d| d.insert_temp(key(), entries));
 }
 
+/// Whether a value waits for the note `rel`: its card is then drawn also where the editor shows one line (NAV-085).
+pub fn waits(ctx: &egui::Context, rel: &Path) -> bool {
+    ctx.data(|d| d.get_temp::<Arc<Vec<Entry>>>(key())).is_some_and(|all| all.iter().any(|e| e.note == rel))
+}
+
 /// What the entry asks about, and the two values (or what would change).
 pub fn describe(e: &Entry) -> (String, String) {
     let empty = |v: &str| if v.is_empty() { "(empty)".to_string() } else { v.to_string() };
@@ -44,6 +49,15 @@ pub fn describe(e: &Entry) -> (String, String) {
     }
 }
 
+/// Where the value comes from and of which day; a source gives none.
+pub fn origin(e: &Entry) -> String {
+    if e.day.is_empty() {
+        e.source.clone()
+    } else {
+        format!("{} · {}", e.source, e.day)
+    }
+}
+
 /// Why the entry offers less than the others of its kind, if it does.
 pub fn why_less(e: &Entry) -> Option<&'static str> {
     match &e.what {
@@ -64,14 +78,14 @@ pub fn buttons(ui: &mut Ui, e: &Entry) -> Option<Answer> {
     clicked
 }
 
-/// The waiting values of the note `rel` below its properties.
+/// The waiting values of the note `rel`, at the top of its properties.
 pub(super) fn rows(ui: &mut Ui, rel: &Path, out: &mut Option<ReaderAction>) {
     let Some(all) = ui.ctx().data(|d| d.get_temp::<Arc<Vec<Entry>>>(key())) else { return };
     for e in all.iter().filter(|e| e.note == rel) {
         let (field, change) = describe(e);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("not accepted yet").small().strong().color(theme::palette().link_missing));
-            super::muted(ui, &format!("{field}: {change} ({} {})", e.source, e.day));
+            super::muted(ui, &format!("{field}: {change} ({})", origin(e)));
             if let Some(a) = buttons(ui, e) {
                 *out = Some(ReaderAction::Waiting(Box::new(e.clone()), a));
             }

@@ -71,9 +71,9 @@ When the sync includes an address book (the books are left out of git unless you
 
 Some changes are not made on their own: a one-line property of a person that two computers set differently, new data of a source that differs from yours or that you do not have yet, and the lines of a [[Tags and people#Contact groups|group]] marked as added or removed. Nothing of it changes a note until you say so.
 
-![The To approve list](z_media/screenshots/to-approve.webp)
+![[to-approve.webp]]
 
-- They are listed under **To approve** in [[Unlinked notes]], with the person, the field, the value in the note, the waiting value, where it comes from and its day. The message after a sync leads there. The person's own note shows them below its properties, marked **not accepted yet**, with the same buttons.
+- They are listed under **To approve** in [[Unlinked notes]], with the person, the field, the value in the note, the waiting value, where it comes from and its day. The message after a sync leads there. The person's own note shows them at the top of its properties card, marked **not accepted yet**, with the same buttons; the editor shows the card for such a note even where it shows the properties as one line (not in the Raw view).
 - The answers: **Take new value** writes the waiting value into the note; **Keep mine** (or **Leave empty**) leaves the note as it is; for a phone or mail list, **Add as second number** or **address**; for a group, **Update the list** or **Keep as it is**, and **Remove here too** or **Keep this person**. **Take new value** and **Keep mine** speak of the note: after a sync, the value in the note can be the one the other computer sent first, and the waiting one yours, so read both before you click.
 - Tick several rows to answer them at once; only the answers that all of them allow are offered. **Undo** in the message, or Ctrl+Z in the list, takes the last answers back; a note you changed since is left as it is and the value waits again.
 - The [[Search syntax|search]] finds a waiting value too and says that it is not accepted yet. The quick switcher and the matching of people use accepted values only.

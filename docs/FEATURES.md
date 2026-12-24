@@ -1113,6 +1113,8 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 - The sort button orders by **date changed** (the default, newest first, or oldest first) or by **name** (NAV-073). *Date changed* is the `modified:` property of the note (the day its body was last changed, VAULT-046), else the file's time; a drawing uses the file's time.
 - A click on a name opens the note or the drawing; with none, the view says so. The list is made once per state of the vault and only the rows in view are drawn. The tab comes back after a restart with its switch and sort (NAV-074).
 
+![The To approve list](userguide/z_media/screenshots/to-approve.webp)
+
 ## Linked notes and the graph
 
 ![Graph](userguide/z_media/screenshots/graph.webp)

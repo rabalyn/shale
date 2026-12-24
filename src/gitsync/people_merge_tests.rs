@@ -260,6 +260,20 @@ fn sync_135_no_comment_is_lost_without_a_copy() {
     assert_eq!(refused(&base, &person("city: Kiel\nx: 1\n"), &person("city: Ulm # theirs\nx: 1\n")), Vec::<String>::new());
 }
 
+// spec: PPL-062, SYNC-135
+#[test]
+fn ppl_062_values_only_stand_for_our_side_when_they_hold_every_difference() {
+    let base = person("city: Ulm\nx: 1\n");
+    let theirs = person("city: Bonn\nx: 2\n");
+    let values = |ours: &str| match run(&base, &person(ours), &theirs) {
+        Outcome::Merged { values, differ, .. } => (values.map(|v| v.len()), differ),
+        other => panic!("not merged: {other:?}"),
+    };
+    assert_eq!(values("city: Kiel\nx: 1\n"), (Some(1), vec!["city".to_string()]));
+    // our comment has no place in the merged note: the waiting value alone would lose it, so the copy is made
+    assert_eq!(values("city: Kiel\nx: 1 # ours\n"), (None, vec!["city".to_string(), "comments".to_string()]));
+}
+
 // spec: SYNC-135
 #[test]
 fn sync_135_anything_that_is_not_clear_is_not_merged() {
