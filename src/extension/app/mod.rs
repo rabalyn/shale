@@ -33,6 +33,7 @@ mod launchers;
 pub mod links;
 pub(crate) mod matching;
 pub mod page;
+mod prepare;
 pub mod queue;
 mod queue_run;
 pub mod requires;
@@ -49,6 +50,8 @@ pub mod settings;
 
 #[cfg(test)]
 mod accounts_tests;
+#[cfg(test)]
+mod prepare_tests;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
@@ -271,6 +274,15 @@ pub struct AddonsApp {
     consent_declined: BTreeSet<String>,
     /// The add-ons that were told of a removed account and have not answered: add-on, account, answer.
     removals: Vec<(String, String, Pending)>,
+    /// The add-ons whose start waits for a thread (EXT-489).
+    preparing: BTreeMap<String, prepare::Preparing>,
+    /// The failed start of an add-on that the person was told, not to be told again until they ask.
+    told: BTreeMap<String, String>,
+    /// The failed starts the chat link has not taken yet.
+    failed: BTreeMap<String, String>,
+    /// Holds the thread of a start until the test lets it go.
+    #[cfg(test)]
+    pub(crate) gate: Option<Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>>,
     /// The add-ons the person stopped with Stop in Settings → Add-ons: nothing starts them on its own (the chat helper of an add-on with accounts, the scheduled syncs and cleanups) until the person starts them again
     /// ([`AddonsApp::allow_start`]) or Shale restarts (EXT-283).
     stopped_by_person: BTreeSet<String>,
@@ -335,6 +347,11 @@ impl AddonsApp {
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
             removals: Vec::new(),
+            preparing: BTreeMap::new(),
+            told: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            #[cfg(test)]
+            gate: None,
             stopped_by_person: BTreeSet::new(),
             claims: claims::Claims::default(),
             writing: BTreeMap::new(),
@@ -513,13 +530,17 @@ impl AddonsApp {
             running.host.ensure_started();
             return Ok(());
         }
-        let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
         // a layout that collides with another installed add-on's would take its notes for its own (EXT-095)
         if let Some(why) = self.layout_collision(id) {
             return Err(format!("{name} is not started: {why}"));
         }
-        // what an older version of the add-on wrote itself moves to the core's store before the new one starts (EXT-489)
-        super::takeover::before_start(&self.env.data_root, id, self.env.installer.manifest(id).as_ref()).map_err(|e| format!("{name} is not started: {e}"))?;
+        self.start_new(id, waker)
+    }
+
+    /// Makes the host of add-on `id` and starts it: the part of [`AddonsApp::start`] that waits for nothing.
+    fn launch(&mut self, id: &str, waker: &Waker, spool: Arc<Spool>) -> Result<(), String> {
+        let name = page::name_of(id);
+        let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
         let caps = self.capabilities(id).unwrap_or_default();
         let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
         let mut config = Config::new(id, waker.clone());
@@ -529,11 +550,6 @@ impl AddonsApp {
         // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());
         let manifest = self.env.installer.manifest(id);
-        let chat = super::chat::services::features(id, manifest.as_ref());
-        super::launch::retire_old_places(&self.env.data_root, id);
-        // a chat add-on's spool is the exchange folder its source reads the files from (EXT-167, EXT-481): one for the run, which a start again does not clean away
-        let spool = if chat.is_empty() { Spool::new(&self.spool_dir(id)).map(Arc::new) } else { super::chat::link::spool_for(id, &super::launch::exchange_dir(&self.env.data_root, id)) };
-        let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         services.set_tree(self.tree.clone());
         services.set_device_state(&self.env.data_root, manifest.as_ref());
@@ -546,7 +562,7 @@ impl AddonsApp {
             services.bind(Some(root), addons_folder);
         }
         // a chat add-on gets the chat features (EXT-162), and the session secret when it is the add-on that is handed its own (EXT-171)
-        let is_chat = !chat.is_empty();
+        let is_chat = !super::chat::services::features(id, manifest.as_ref()).is_empty();
         if is_chat {
             services.set_chat(super::chat::services::ChatServices::new(id));
         }
@@ -571,6 +587,9 @@ impl AddonsApp {
     /// Asks a started add-on to answer a ping (the Start button of the page): it is started first when it is not running, and
     /// the answer, or why there is none, comes to [`AddonsApp::check_of`] by a later `tick` (nothing waits).
     pub fn check(&mut self, id: &str) {
+        if let Some(wish) = self.preparing.get_mut(id).and_then(|p| p.wish.as_mut()) {
+            wish.ping = true;
+        }
         if let Some(r) = self.hosts.get_mut(id) {
             r.ping = Some(r.host.request(methods::PING, json!({})));
             r.check = Some(Check::Waiting);
@@ -579,11 +598,15 @@ impl AddonsApp {
 
     /// What the last check of add-on `id` found, none before one was made.
     pub fn check_of(&self, id: &str) -> Option<Check> {
+        if self.preparing.get(id).and_then(|p| p.wish.as_ref()).is_some_and(|w| w.ping) {
+            return Some(Check::Waiting);
+        }
         self.hosts.get(id).and_then(|r| r.check.clone())
     }
 
     /// Stops add-on `id` (dropping its host ends the helper) and forgets it; the next `start` begins again.
     pub fn stop(&mut self, id: &str) {
+        self.drop_wish(id);
         if let Some(r) = self.hosts.remove(id) {
             release(r.host);
         }
@@ -598,6 +621,7 @@ impl AddonsApp {
     /// The person starts add-on `id` again (the Start button, or switching it on): what [`AddonsApp::stop_by_person`] marked is lifted (EXT-283).
     pub fn allow_start(&mut self, id: &str) {
         self.stopped_by_person.remove(id);
+        self.told.remove(id);
     }
 
     /// Whether the person stopped add-on `id` and has not started it since (EXT-283).
@@ -709,7 +733,7 @@ impl AddonsApp {
     /// words for each add-on that has just fallen into a crash loop, once per crash loop (EXT-002).
     pub fn tick(&mut self, enabled: &[String]) -> Vec<String> {
         self.refresh_runs(enabled);
-        let off: Vec<String> = self.hosts.keys().filter(|id| !enabled.contains(id)).cloned().collect();
+        let off: Vec<String> = self.hosts.keys().chain(self.preparing.keys()).filter(|id| !enabled.contains(id)).cloned().collect();
         for id in off {
             self.stop(&id);
         }
@@ -720,6 +744,7 @@ impl AddonsApp {
             self.stop(&id);
         }
         let mut notices = self.removal_notices();
+        notices.extend(self.finish_preparing(enabled));
         for (id, running) in &mut self.hosts {
             // the answer of a check, if it is there (a wait of no time: the UI thread never waits)
             if let Some(answer) = running.ping.as_ref().and_then(|p| p.wait(Duration::ZERO)) {

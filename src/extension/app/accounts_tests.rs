@@ -795,6 +795,8 @@ fn ext_489_the_person_is_told_when_old_files_of_a_removed_account_stayed() {
         let mut f = with_settings("removal-notice", PAPER_ACCOUNTS);
         let enabled = vec!["paper".to_string()];
         let mut addons = addons_with("paper", "r1");
+        // (the add-on runs already: with a note there, a start would take the thread's way, which `prepare_tests` covers)
+        f.app.start("paper", &enabled, &waker()).unwrap();
         if stayed {
             let store = DeviceStore::new(&f.dir.join("data"), "paper", &[]).with_old_files(std::sync::Arc::new(Unlistable));
             store.handle(&json!({"op": "forget", "account": "r1"})).unwrap_err();

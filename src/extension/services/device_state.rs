@@ -26,6 +26,8 @@ const LOCK_TRIES: u32 = 200;
 const LOCK_PAUSE: Duration = Duration::from_millis(25);
 /// The start of the name of the note that an account was forgotten while its old files could not be removed.
 const FORGOTTEN: &str = "forgotten.";
+/// The account was removed while its add-on could not be told: its documents go too.
+const REMOVED: &str = "removed.";
 /// The part of a folder's name for a document that belongs to no account or no vault.
 const NONE: &str = "none";
 
@@ -279,36 +281,59 @@ impl DeviceStore {
         // the old files first: one that stayed would be taken over again, so it is noted that the account is forgotten
         let old = self.remove_old(|old| old.of_account(account));
         match &old {
-            Ok(()) => self.drop_note(account)?,
-            Err(_) => self.note_forgotten(account)?,
+            Ok(()) => self.drop_mark(FORGOTTEN, account)?,
+            Err(_) => self.note(FORGOTTEN, account)?,
         }
         let start = format!("{}.", part(Some(account)));
         let mine = self.folders()?.into_iter().filter(|(n, _)| n.starts_with(&start)).collect();
         self.remove_files(mine, |f| f != ".lock")?;
+        self.drop_mark(REMOVED, account)?;
         old
     }
 
-    fn forgotten_note(&self, account: &str) -> PathBuf {
-        self.dir.join(format!("{FORGOTTEN}{}", part(Some(account))))
+    fn mark(&self, kind: &str, account: &str) -> PathBuf {
+        self.dir.join(format!("{kind}{}", part(Some(account))))
+    }
+
+    fn marked(&self, kind: &str, account: &str) -> bool {
+        !matches!(std::fs::symlink_metadata(self.mark(kind, account)), Err(e) if e.kind() == ErrorKind::NotFound)
+    }
+
+    /// Whether the account is noted as removed and not yet forgotten.
+    pub fn is_removed(&self, account: &str) -> bool {
+        self.marked(REMOVED, account)
+    }
+
+    /// Notes a removed account that is forgotten later (EXT-489). It takes no lock.
+    pub fn note_removed(&self, account: &str) -> Result<(), RpcError> {
+        self.note(REMOVED, account)
+    }
+
+    /// Whether some account waits to be forgotten. In doubt one does.
+    pub fn has_notes(&self) -> bool {
+        match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries.into_iter().any(|e| e.map_or(true, |e| e.file_name().to_str().is_none_or(|n| n.starts_with(FORGOTTEN) || n.starts_with(REMOVED)))),
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        }
     }
 
     /// Whether the account was forgotten and some of its old files may still be there.
     pub fn is_forgotten(&self, account: &str) -> bool {
-        !matches!(std::fs::symlink_metadata(self.forgotten_note(account)), Err(e) if e.kind() == ErrorKind::NotFound)
+        self.marked(FORGOTTEN, account)
     }
 
-    fn note_forgotten(&self, account: &str) -> Result<(), RpcError> {
+    fn note(&self, kind: &str, account: &str) -> Result<(), RpcError> {
         let top = self.data_root.join("shale");
         for dir in [top.clone(), top.join(FOLDER), self.dir.clone()] {
             std::fs::create_dir_all(&dir).map_err(|e| internal("could not make", &dir, &e))?;
         }
         fsutil::ensure_no_links(&top, &self.dir).map_err(|e| internal("could not use", &self.dir, &e))?;
-        let note = self.forgotten_note(account);
+        let note = self.mark(kind, account);
         fsutil::write_atomic_private(&note, account.as_bytes()).map_err(|e| internal("could not write", &note, &e))
     }
 
-    fn drop_note(&self, account: &str) -> Result<(), RpcError> {
-        let note = self.forgotten_note(account);
+    fn drop_mark(&self, kind: &str, account: &str) -> Result<(), RpcError> {
+        let note = self.mark(kind, account);
         match std::fs::remove_file(&note) {
             Err(e) if e.kind() != ErrorKind::NotFound => Err(internal("could not remove", &note, &e)),
             _ => Ok(()),
@@ -317,11 +342,14 @@ impl DeviceStore {
 
     /// Removes the old files of an account that was forgotten while they could not be removed.
     fn finish_forgetting(&self, account: &str) -> Result<(), RpcError> {
+        if self.is_removed(account) {
+            return self.forget(account);
+        }
         if !self.is_forgotten(account) {
             return Ok(());
         }
         self.remove_old(|old| old.of_account(account))?;
-        self.drop_note(account)
+        self.drop_mark(FORGOTTEN, account)
     }
 
     /// Tries again for every account that was forgotten while its old files stayed; what fails is logged and tried later.
@@ -331,7 +359,7 @@ impl DeviceStore {
             Err(e) if e.kind() == ErrorKind::NotFound => return,
             Err(e) => return tracing::warn!("could not list {}: {e}", self.dir.display()),
         };
-        let notes = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(FORGOTTEN)));
+        let notes = rd.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(FORGOTTEN) || n.starts_with(REMOVED)));
         for account in notes.filter_map(|e| fsutil::read_to_string(e.path()).ok()) {
             if let Err(e) = self.finish_forgetting(&account) {
                 tracing::warn!("the old files of a removed account: {}", e.message);

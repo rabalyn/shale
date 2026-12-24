@@ -60,3 +60,4 @@ src/instance.rs | "pid": std::process::id(), "started": run_started() | producti
 src/instance/start_tests.rs | Who::Old(std::process::id()) | test data: the process ID of this program as the holder of the lock, not a path
 src/instance/start_tests.rs | assert_eq!(step, Step::StillRunning(Old::Crashed(Some(crashed_run)), Some(std::process::id()))) | test data: the process ID the lock's holder answers with, not a path
 src/instance/start_tests.rs | assert_eq!(step, Step::StillRunning(Old::Updated(Some(old_run)), Some(std::process::id()))) | test data: the process ID the lock's holder answers with, not a path
+src/extension/services/spool.rs | let aside = parent.join(format!("{marked}{}-{nanos}-{}" | production: a unique name for a spool that is renamed aside and removed

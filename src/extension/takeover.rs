@@ -100,21 +100,46 @@ pub fn with_old_files(data_root: &Path, id: &str, store: DeviceStore) -> DeviceS
     }
 }
 
-/// Takes over what add-on `id` wrote itself. Add-ons that never wrote files have nothing to take over.
-pub fn before_start(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> Result<(), String> {
+/// Whether add-on `id` may have something that an older version left, or an account that waits to be forgotten. In doubt it has.
+pub fn something_old(data_root: &Path, id: &str) -> bool {
+    if DeviceStore::new(data_root, id, &[]).has_notes() {
+        return true;
+    }
+    let dir = work_dir(data_root, id);
+    let linked = |p: &&Path| std::fs::symlink_metadata(p).is_ok_and(|m| crate::fsutil::is_link(&m) || !m.is_dir());
+    if dir.ancestors().take(3).any(|p| linked(&p)) {
+        return true;
+    }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    // the Zammad add-on writes nothing of its own any more; Matrix keeps its stores here
+    let old = |name: &str| id == ZAMMAD || ["accounts.json", "clients.json"].contains(&name) || name.ends_with(".remove");
+    entries.into_iter().any(|e| e.map_or(true, |e| e.file_name().to_str().is_none_or(old)))
+}
+
+/// Refuses an installed package that is older than this Shale, without touching a file.
+pub fn refusal(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> Result<(), String> {
     match id {
-        super::chat::MATRIX => matrix(data_root, manifest),
-        // Zammad's files are taken over at the first use of each document: only an older package is turned away here
-        ZAMMAD => {
-            with_old_files(data_root, ZAMMAD, DeviceStore::new(data_root, ZAMMAD, manifest.map_or(&[], |m| &m.state))).retry_forgotten();
-            if work_dir(data_root, ZAMMAD).is_dir() {
-                declares(manifest, &["cursors", "people", "retired"])
-            } else {
-                Ok(())
-            }
-        }
+        super::chat::MATRIX => declares(manifest, &["accounts", "clients"]),
+        ZAMMAD if work_dir(data_root, ZAMMAD).is_dir() => declares(manifest, &["cursors", "people", "retired"]),
         _ => Ok(()),
     }
+}
+
+/// Takes over what add-on `id` wrote itself. Add-ons that never wrote files have nothing to take over.
+pub fn before_start(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> Result<(), String> {
+    let store = with_old_files(data_root, id, DeviceStore::new(data_root, id, manifest.map_or(&[], |m| &m.state)));
+    // removed accounts are forgotten before the takeover, and again after it, whatever it did
+    store.retry_forgotten();
+    let taken = match id {
+        super::chat::MATRIX => matrix(data_root, manifest),
+        // Zammad's files are taken over at the first use of each document: only an older package is turned away here
+        _ => refusal(data_root, id, manifest),
+    };
+    store.retry_forgotten();
+    taken
 }
 
 #[cfg(test)]

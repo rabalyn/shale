@@ -528,14 +528,22 @@ impl AddonsApp {
                 super::wired::Wired::forget_detached_account(id, &file, account);
             }
         }
-        if self.start(id, enabled, waker).is_ok() {
-            if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
-                // (the answer is not waited for: an add-on that does not know the action says so and nothing is lost; [`Self::removal_notices`] reads it later)
-                let answer = r.host.request(methods::INVOKE, params);
-                self.removals.push((id.to_string(), account.to_string(), answer));
-            }
+        let started = self.start(id, enabled, waker).is_ok();
+        if self.is_preparing(id) {
+            self.remember_removed(id, account);
+        } else if started {
+            self.tell_removed(id, account);
         }
         true
+    }
+
+    /// Tells the running add-on that the account was removed. The answer is not waited for: an add-on that does not know the action
+    /// says so and nothing is lost; [`Self::removal_notices`] reads it later.
+    pub(super) fn tell_removed(&mut self, id: &str, account: &str) {
+        if let (Some(r), Ok(params)) = (self.hosts.get(id), serde_json::to_value(InvokeParams { account: account.to_string(), action: methods::ACCOUNT_REMOVED.to_string(), items: vec![], params: json!({}), record: None })) {
+            let answer = r.host.request(methods::INVOKE, params);
+            self.removals.push((id.to_string(), account.to_string(), answer));
+        }
     }
 
     /// What the person is told about the removed accounts whose old files an add-on could not remove: the store has noted them and tries again.
@@ -654,7 +662,7 @@ impl AddonsApp {
     /// The add-on has a run or a retention going, something waits for it, or a request that was sent under an earlier binding of the services to a vault is still
     /// open: what is asked for now waits behind it (EXT-412).
     pub(super) fn waits_for_others(&self, id: &str) -> bool {
-        self.scheduler.busy_for(id) || self.queue.has_any(id) || self.earlier_request_open(id)
+        self.is_preparing(id) || self.scheduler.busy_for(id) || self.queue.has_any(id) || self.earlier_request_open(id)
     }
 
     /// A request of add-on `id` that was sent under an earlier binding of its services than the bound one has not ended (EXT-411, EXT-412): its `vault/*` requests of
@@ -815,7 +823,7 @@ impl AddonsApp {
     /// The retention of one account: it begins now, or it waits for the add-on to be free (EXT-412), or it is refused with the words.
     fn prune_account(&mut self, account: &Account, job: &Prune, vault: &Path, start_error: Option<&str>, waker: &Waker) -> Result<(), String> {
         let id = job.addon;
-        if !self.hosts.contains_key(id) {
+        if !self.hosts.contains_key(id) && !self.is_preparing(id) {
             return Err(start_error.map_or_else(|| format!("{} is not running", name_of(id)), str::to_string));
         }
         if let Some(why) = self.scheduler.prune_refusal(id, &account.id) {

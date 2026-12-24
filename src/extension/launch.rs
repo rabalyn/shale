@@ -68,10 +68,8 @@ pub fn retire_old_places(data_root: &Path, id: &str) {
         }
     }
     for cache in OLD_CACHES.map(|name| old.join(name)) {
-        if plain_folder(&cache) {
-            if let Err(e) = std::fs::remove_dir_all(&cache) {
-                tracing::warn!("an old folder of the add-on {id} could not be removed: {e}");
-            }
+        if !crate::extension::services::spool::put_aside(&cache) && plain_folder(&cache) {
+            crate::extension::services::spool::remove_on_thread(vec![cache]);
         }
     }
 }

@@ -54,6 +54,11 @@ Only a folder that is not there holds no old files. When the folder of a removed
 it cannot be removed, the core says so, keeps a note that the account is forgotten, and removes the files later (at the add-on's
 next start, or before a document of that account is used); they are never taken over.
 
+The window waits for none of this. A start that has something of an older version to deal with (in doubt it has) does it on a
+thread, one per add-on, and the add-on is *preparing* until then: nothing is started twice, a stop drops the start, syncs wait
+their turn. An account removed meanwhile is noted on the disk at once and forgotten when the thread is done, so a takeover
+cannot bring it back, also after a quit. A quit does not wait for the thread; every step of it leaves the old or the new whole.
+
 ## A known limit
 
 The retention saves the retired ids before it deletes the notes. After a crash between the two, a note that is then kept is not
