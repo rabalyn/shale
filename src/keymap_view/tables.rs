@@ -57,6 +57,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.save", "Save"),
     ("global.settings", "Settings"),
     ("global.data_usage", "Data usage"),
+    ("global.differing_private_notes", "Differing private"),
     ("global.keymap", "Keymap"),
     ("global.notify_open_newest", "Newest notification"),
     ("global.notify_next", "Next notification"),

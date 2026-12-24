@@ -6,3 +6,4 @@ pub mod addresses;
 pub mod books;
 pub mod colour;
 pub mod groups;
+pub mod waiting;

@@ -12,6 +12,7 @@
 //! the same path (#1476, [`unpushed`]); anything else stays.
 
 use super::names;
+use super::trail_file;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -35,6 +36,8 @@ pub enum Why {
     /// A note of an address book cannot be read (#1544), so its names and addresses were not looked for in this file, which has no other reason to be held; carries
     /// the path of the (first) such note. Not given to the sync's own files ([`of_the_sync`]).
     ContactUnread(String),
+    /// It lies below the folder of the trail of private notes and is no file of it (SYNC-226). It cannot be approved.
+    NotATrail,
 }
 
 impl Why {
@@ -50,6 +53,7 @@ impl Why {
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
             Why::LinkedUnknown(note) => format!("the private note “{note}” cannot be read, so Shale cannot tell whether it links this file"),
             Why::ContactUnread(note) => format!("the contact note “{note}” cannot be read, so Shale cannot tell whether this file holds that person's name or address"),
+            Why::NotATrail => "below the folder of the list of private notes and no file of that list; move it out of the folder".to_string(),
         }
     }
 }
@@ -99,7 +103,7 @@ impl Checked {
 /// May "Exclude them" write an ignore rule for this file (SYNC-092)? A folder rule works when the folder's name is text, which it always is here; a rule for the file
 /// itself needs its name as text: `.gitignore` is text, and a `?` in the place of a byte could exclude another note. Such a file stays held (rename it, or push anyway).
 pub fn excludable(f: &Finding) -> bool {
-    matches!(f.why, Why::Folder(_)) || f.at.to_str().is_some()
+    matches!(f.why, Why::Folder(_)) || (f.why != Why::NotATrail && f.at.to_str().is_some())
 }
 
 /// "Push anyway (I checked)": remember these versions of these files (SYNC-095).
@@ -171,7 +175,7 @@ fn list_reason(known: &LazyKnown, p: &Path) -> Option<Why> {
 }
 
 /// The private type of a note (one of [`KINDS`]) that its text names (the front matter only; the text is the decoded note, #1487).
-fn private_type(text: &str) -> Option<String> {
+pub(crate) fn private_type(text: &str) -> Option<String> {
     crate::note_types::type_value(text).filter(|t| KINDS.contains(&t.as_str()))
 }
 
@@ -346,21 +350,28 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], 
     };
     files
         .iter()
-        .filter(|(p, b, _)| !checked.has(p, b))
+        // (an approval does not count below the trail's folder, SYNC-226)
+        .filter(|(p, b, _)| trail_file::below(p) || !checked.has(p, b))
         // the list of the checked files is the sync's own and is rewritten by every approval, so it could never be checked itself: it holds the paths of files that were
         // approved to go, a known contact's name in one of them is no news (the file is pushed with that name), and holding it would hold every later push for ever
         .filter(|(p, _, _)| p.as_path() != Path::new(CHECKED))
         .filter_map(|(p, b, new)| {
             let shown = names::show(p);
-            classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).or_else(|| list_reason(&known, p)).map(|why| Finding {
-                path: shown,
-                at: p.clone(),
-                blob: b.clone(),
-                why,
-                committed,
-            })
+            // a file of the trail is judged by its shape alone: it is cipher text (SYNC-226)
+            let why = if trail_file::below(p) {
+                trail_reason(git, vault, p, b)
+            } else {
+                classify(&judge, &addons_folder(), &shown, p, b, committed).or_else(|| linked(p).then_some(Why::Linked)).or_else(|| maybe_linked(p, *new)).or_else(|| list_reason(&known, p))
+            };
+            why.map(|why| Finding { path: shown, at: p.clone(), blob: b.clone(), why, committed })
         })
         .collect()
+}
+
+/// Why a file below the trail's folder is held: it is not a file of the trail, or cannot be read.
+fn trail_reason(git: &Git, vault: &Path, path: &Path, blob: &str) -> Option<Why> {
+    let one = git.ok(vault, args!["cat-file", "blob", blob]).is_ok_and(|o| trail_file::is_one(path, &o.stdout));
+    (!one).then_some(Why::NotATrail)
 }
 
 /// Take staged files out of the next commit again (they stay in the working tree).

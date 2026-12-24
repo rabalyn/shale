@@ -8,6 +8,7 @@ use crate::app::{Action, Options, ShaleApp, View};
 use crate::extension::app::testkit::with_manifest;
 use crate::extension::diagram::testkit::{make, Plan, Script, Seen, ADDON};
 use crate::extension::diagram::Diagrams;
+use crate::extension::engine::call::MakeLauncher;
 use crate::i18n::{tr, tr_args};
 use crate::ui_test_support::{poll_until, Headless};
 use crate::vault::FileKind;
@@ -39,16 +40,22 @@ pub(super) fn world(tag: &str, files: &[(&str, &[u8])], on: bool, script: Script
 
 /// [`world`] over the folder `over` when there is one (a second window of the same vault), else over `vault`.
 pub(super) fn window_over(tag: &str, vault: TestDir, over: Option<&Path>, on: bool, script: Script) -> W {
-    let f = with_manifest(&format!("{tag}-addon"), ADDON, "name = \"Paper\"", FORMAT);
+    let (seen, plan) = (Arc::new(Seen::default()), Plan::new(&[]));
+    let w = window_with(tag, vault, over, on, (ADDON, "name = \"Paper\"", FORMAT), make(script, &plan, &seen));
+    W { seen, plan, ..w }
+}
+
+/// [`window_over`] with the add-on of this id, manifest head and tail, whose helpers `launch` makes.
+pub(super) fn window_with(tag: &str, vault: TestDir, over: Option<&Path>, on: bool, (addon, head, tail): (&str, &str, &str), launch: MakeLauncher) -> W {
+    let f = with_manifest(&format!("{tag}-addon"), addon, head, tail);
     let folder = over.unwrap_or(&vault).to_path_buf();
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(folder), view: None, keys: None }, false);
     app.addons_app = f.app;
-    app.cfg.enabled_addons = if on { vec![ADDON.to_string()] } else { Vec::new() };
-    let (seen, plan) = (Arc::new(Seen::default()), Plan::new(&[]));
-    app.diagram_tabs.use_diagrams(Diagrams::new(f.dir.join("diagrams"), make(script, &plan, &seen), Arc::new(|| {})));
+    app.cfg.enabled_addons = if on { vec![addon.to_string()] } else { Vec::new() };
+    app.diagram_tabs.use_diagrams(Diagrams::new(f.dir.join("diagrams"), launch, Arc::new(|| {})));
     let mut hl = Headless::new();
     hl.frames(&mut app, 3);
-    W { app, hl, seen, plan, vault, _fixture: f.dir }
+    W { app, hl, seen: Arc::default(), plan: Plan::new(&[]), vault, _fixture: f.dir }
 }
 
 impl W {

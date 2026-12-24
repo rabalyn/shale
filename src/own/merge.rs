@@ -55,15 +55,45 @@ fn refs(v: &[String]) -> Vec<&str> {
 
 /// The lines of `ours` and `theirs` merged over `base`; None when both changed the same place differently.
 pub(crate) fn merge3(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Vec<String>> {
+    merge3_with(base, ours, theirs, &mut |_, _, _, _| None)
+}
+
+/// A region where both sides changed `base` differently, as [`merge3_with`] hands it to `settle`: where it starts in `ours`, its lines of ours, where it
+/// starts in `theirs`, its lines of theirs. The answer is the lines to put there, or None when it is not settled.
+pub(crate) type Settle<'a> = dyn FnMut(usize, &[&str], usize, &[&str]) -> Option<Vec<String>> + 'a;
+
+/// One region of a side: `base[start..end]` is replaced by the lines.
+type Region = (usize, usize, Vec<String>);
+
+/// `base[from..to]` with the regions `of` (all inside it) applied: the text of one side there.
+fn side_text<'a>(base: &[&'a str], of: &'a [Region], from: usize, to: usize) -> Vec<&'a str> {
+    let (mut out, mut pos) = (vec![], from);
+    for r in of {
+        out.extend_from_slice(&base[pos..r.0]);
+        out.extend(r.2.iter().map(String::as_str));
+        pos = r.1;
+    }
+    out.extend_from_slice(&base[pos..to]);
+    out
+}
+
+/// Where line `at` of `base` starts in a side whose regions before `at` are `before`.
+fn side_start(before: &[Region], at: usize) -> usize {
+    before.iter().fold(at, |n, r| n + r.2.len() - (r.1 - r.0))
+}
+
+/// [`merge3`] that asks `settle` about a region that both sides changed differently (SYNC-129).
+pub(crate) fn merge3_with(base: &[&str], ours: &[&str], theirs: &[&str], settle: &mut Settle) -> Option<Vec<String>> {
     let (ro, rt) = (regions(base, ours)?, regions(base, theirs)?);
     let mut out: Vec<String> = vec![];
     let mut pos = 0;
     let (mut a, mut b) = (0, 0);
-    let apply = |r: &(usize, usize, Vec<String>), out: &mut Vec<String>, pos: &mut usize| {
+    let apply = |r: &Region, out: &mut Vec<String>, pos: &mut usize| {
         out.extend(base[*pos..r.0].iter().map(|l| (*l).to_string()));
         out.extend(r.2.iter().cloned());
         *pos = r.1;
     };
+    let touch = |r: &Region, from: usize, to: usize| r.0 <= to && from <= r.1;
     loop {
         match (ro.get(a), rt.get(b)) {
             (None, None) => break,
@@ -76,14 +106,35 @@ pub(crate) fn merge3(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Ve
                 b += 1;
             }
             (Some(r), Some(s)) => {
-                if r.0 <= s.1 && s.0 <= r.1 {
-                    // the same place: only when both made the same change
-                    if r != s {
-                        return None;
+                if touch(r, s.0, s.1) {
+                    if r == s {
+                        apply(r, &mut out, &mut pos);
+                        a += 1;
+                        b += 1;
+                        continue;
                     }
-                    apply(r, &mut out, &mut pos);
-                    a += 1;
-                    b += 1;
+                    // the whole run of regions of both sides that touch one another
+                    let (from, mut to) = (r.0.min(s.0), r.1.max(s.1));
+                    let (first_a, first_b) = (a, b);
+                    let (mut a2, mut b2) = (a + 1, b + 1);
+                    loop {
+                        if let Some(n) = ro.get(a2).filter(|n| touch(n, from, to)) {
+                            to = to.max(n.1);
+                            a2 += 1;
+                        } else if let Some(n) = rt.get(b2).filter(|n| touch(n, from, to)) {
+                            to = to.max(n.1);
+                            b2 += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let (mine, other) = (side_text(base, &ro[first_a..a2], from, to), side_text(base, &rt[first_b..b2], from, to));
+                    let lines = settle(side_start(&ro[..first_a], from), &mine, side_start(&rt[..first_b], from), &other)?;
+                    out.extend(base[pos..from].iter().map(|l| (*l).to_string()));
+                    out.extend(lines);
+                    pos = to;
+                    a = a2;
+                    b = b2;
                 } else if r.0 < s.0 {
                     apply(r, &mut out, &mut pos);
                     a += 1;

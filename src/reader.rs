@@ -80,6 +80,8 @@ pub enum ReaderAction {
     CopyOutside(String),
     /// Confirm or Reject on the possible matches of a Zammad contact with the own address book (ZAM-064, ZAM-066)
     MatchContact(crate::contacts::matching::Decision),
+    /// an answer to a value that waits, at its note (NAV-085)
+    Waiting(Box<crate::people::waiting::Entry>, crate::people::waiting::answer::Answer),
 }
 
 mod details;

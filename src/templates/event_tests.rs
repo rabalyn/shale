@@ -1,9 +1,10 @@
 //! `{{event:…}}`, the keys a note keeps of its event and what Update works out from them (TPL-081 to TPL-083, TPL-086, #1215): the
 //! expander and the pure functions of `event`, without a window or a calendar.
 
-use super::event::{self, Change, EventValues, Field, Invitee};
+use super::event::{self, reply_stamp_is_later, value_of, with_replies, Change, EventValues, Field, Invitee, DATA, REPLY_STAMP, STAMP};
 use super::expand::*;
 use super::model::Template;
+use crate::properties::{self, Value};
 
 fn template(text: &str) -> Template {
     Template::parse("x", text).unwrap()
@@ -177,4 +178,42 @@ fn tpl_088_the_people_are_compared_with_the_snapshot_and_never_with_the_text_of_
     let refreshed = event::refreshed(&note, &later);
     assert_eq!(event::read_snapshot(&refreshed).people, later.people, "refreshed after an update");
     assert_eq!(event::people_changes("---\ntitle: x\n---\n", &later), event::PeopleChange::default(), "a note with no snapshot has nothing to compare");
+}
+
+// spec: TPL-097
+#[test]
+fn tpl_097_only_a_later_readable_stamp_counts_by_the_time_first_and_then_the_number() {
+    let note = |made: &str, answered: &str| format!("---\nevent: u\nevent-stamp: {made}\n{}---\n", if answered.is_empty() { String::new() } else { format!("event-reply-stamp: {answered}\n") });
+    let made = note("2/20261201T080000Z", "");
+    assert!(reply_stamp_is_later(&made, "2/20261201T080001Z"), "a later time");
+    assert!(reply_stamp_is_later(&made, "3/20261201T080000Z"), "the same time, a larger number");
+    assert!(reply_stamp_is_later(&made, "1/20261202T080000Z"), "the time comes first");
+    for no in ["2/20261201T080000Z", "1/20261201T080000Z", "9/20261130T080000Z", "3/", "/", "", "3/2026-12-02", "3/20261202T0800Z", "x/20261202T080000Z"] {
+        assert!(!reply_stamp_is_later(&made, no), "{no:?}");
+    }
+    assert!(reply_stamp_is_later(&made, "/20261202T080000Z"), "no number is 0");
+    // the later of the two stamps of the note counts
+    let answered = note("2/20261201T080000Z", "2/20261205T080000Z");
+    assert!(!reply_stamp_is_later(&answered, "2/20261204T080000Z"));
+    assert!(reply_stamp_is_later(&answered, "2/20261206T080000Z"));
+    // no stamp that reads in the note: nothing is ever later
+    for note in [note("2/", ""), "---\nevent: u\n---\n".to_string(), note("junk", "junk")] {
+        assert!(!reply_stamp_is_later(&note, "9/20261206T080000Z"), "{note}");
+    }
+}
+
+// spec: TPL-097
+#[test]
+fn tpl_097_the_replies_change_in_the_snapshot_and_the_reply_stamp_and_nothing_else() {
+    let data = r#"{"keys":{"room":["location","Room 4"]},"people":[["jane","[[Jane]]","Jane","none"],["bob","Bob","Bob","declined"]],"later":true}"#;
+    let note = properties::write("---\nevent: u\nevent-stamp: 1/20261201T080000Z\nroom: Room 4\n---\nBody\n", DATA, &Value::Text(data.into()));
+    let new = with_replies(&note, &[("jane".into(), "accepted".into())], "1/20261202T080000Z");
+    assert_eq!(value_of(&new, STAMP).as_deref(), Some("1/20261201T080000Z"), "{new}");
+    assert_eq!(value_of(&new, REPLY_STAMP).as_deref(), Some("1/20261202T080000Z"), "{new}");
+    let written: serde_json::Value = serde_json::from_str(&value_of(&new, DATA).unwrap()).unwrap();
+    let mut want: serde_json::Value = serde_json::from_str(data).unwrap();
+    want["people"][0][3] = "accepted".into();
+    assert_eq!(written, want, "also what this build does not know");
+    assert!(new.contains("room: Room 4\n") && new.ends_with("Body\n"), "{new}");
+    assert_eq!(with_replies("no snapshot\n", &[("jane".into(), "accepted".into())], "1/20261202T080000Z"), "no snapshot\n");
 }

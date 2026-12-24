@@ -24,7 +24,7 @@ use std::path::PathBuf;
 pub const CANCELLED: &str = "The call was cancelled.";
 
 /// The reason a file is read-only when the host did not ask to edit it.
-pub const READ_ONLY: &str = "The draw.io add-on shows diagrams only; editing them is not available yet.";
+pub const READ_ONLY: &str = "The draw.io add-on shows this file without changing it.";
 
 /// A picture written to the output folder.
 struct Written {

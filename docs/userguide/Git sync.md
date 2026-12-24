@@ -276,6 +276,39 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
 - **Conflicts.** The conflict copy of a file stored in LFS is stored in LFS too.
 - **SSH and HTTPS** remotes both work with your normal git credentials. Which key to make and how the connection stands against a future quantum computer: [[Connection security and keys]].
 
+## List of private notes
+
+Notes that git ignores, such as your address books and private notes, do not travel between your computers. The list of
+private notes tells you **which computer changed one, and on which day**, so that you can carry the change over yourself.
+It holds no text and no names of notes, it is encrypted, and it never changes, copies or moves a note. It is off until you
+switch it on, and it needs sync with a server.
+
+- **Switch it on** (Settings → Add-ons → Sync → **List of private notes**): on your first computer, **Make a new key**.
+  Shale shows a code of 56 characters. Type or paste it once into each of your other computers (**Use this key**).
+  **Show the code** shows it again. The key is kept in the system keyring; without any keyring it is kept in a file that
+  only you can read.
+  Two copies of one vault on one computer share this key.
+
+  ![[settings-trail.webp]]
+  ![[settings-trail-light.webp]]
+  ![[trail-key.webp]]
+  ![[trail-key-light.webp]]
+  ![[trail-code.webp]]
+  ![[trail-code-light.webp]]
+- **What is listed:** `.md` files that git ignores and that lie in an address book or are of a private type (an e-mail, an
+  event, a post, a person, a Zammad ticket). No chats, no attachments, nothing that is synced.
+- **Where you see it:** the file history panel of a listed note has a part **On your devices** with each change and whether
+  another computer has a newer or a different version. The command **Differing private notes** lists all such notes.
+- **What others can see:** anyone who can read the repository sees how many computers take part, when a sync found a
+  change, the rough size of each list and a key number. If your key leaks, they can also test guesses of note names and
+  texts. **New key** makes the older lists unreadable for a computer until it has the new key.
+
+  ![[trail-new-key.webp]]
+- **Stop on this device** forgets the key. You can have this computer's list removed too; its old versions stay in the
+  history of the repository.
+
+  ![[trail-stop.webp]]
+
 ## Forgejo
 
 Forgejo has LFS switched on by default (`[server] LFS_START_SERVER = true`). To keep the LFS files

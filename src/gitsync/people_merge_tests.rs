@@ -18,7 +18,7 @@ fn run(base: &str, ours: &str, theirs: &str) -> Outcome {
 /// The merged text and the keys that differ; panics on anything else.
 fn merged(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
     match run(base, ours, theirs) {
-        Outcome::Merged { bytes, differ } => (String::from_utf8(bytes).unwrap(), differ),
+        Outcome::Merged { bytes, differ, .. } => (String::from_utf8(bytes).unwrap(), differ),
         other => panic!("not merged: {other:?}\n{ours}\n{theirs}"),
     }
 }
@@ -258,6 +258,20 @@ fn sync_135_no_comment_is_lost_without_a_copy() {
     assert_eq!((text, differ), (person("city: Ulm\nx: 2\n"), vec!["comments".to_string()]));
     // the server's comment on a key that ours changed would go: not merged
     assert_eq!(refused(&base, &person("city: Kiel\nx: 1\n"), &person("city: Ulm # theirs\nx: 1\n")), Vec::<String>::new());
+}
+
+// spec: PPL-062, SYNC-135
+#[test]
+fn ppl_062_values_only_stand_for_our_side_when_they_hold_every_difference() {
+    let base = person("city: Ulm\nx: 1\n");
+    let theirs = person("city: Bonn\nx: 2\n");
+    let values = |ours: &str| match run(&base, &person(ours), &theirs) {
+        Outcome::Merged { values, differ, .. } => (values.map(|v| v.len()), differ),
+        other => panic!("not merged: {other:?}"),
+    };
+    assert_eq!(values("city: Kiel\nx: 1\n"), (Some(1), vec!["city".to_string()]));
+    // our comment has no place in the merged note: the waiting value alone would lose it, so the copy is made
+    assert_eq!(values("city: Kiel\nx: 1 # ours\n"), (None, vec!["city".to_string(), "comments".to_string()]));
 }
 
 // spec: SYNC-135

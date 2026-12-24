@@ -206,7 +206,7 @@ fn dio_095_the_manifest_is_a_valid_manifest_with_one_view_only_file_format_and_a
     let f = &m.file_formats[0];
     assert_eq!((f.id.as_str(), f.name.as_str()), (FORMAT, "draw.io"));
     assert_eq!(f.suffixes, [".drawio", ".dio", ".drawio.svg", ".drawio.png"]);
-    assert_eq!(f.read_only_suffixes, f.suffixes, "view only: every suffix opens read-only, and there is no new file and no menu entry");
+    assert_eq!(f.read_only_suffixes, [".drawio.svg", ".drawio.png"], "the two picture forms open read-only, and there is no new file and no menu entry");
     assert!(f.new_suffix.is_none() && f.menu_label.is_none());
     assert_eq!(f.external_name.as_deref(), Some("draw.io"));
     // the limits are the ones the reader runs with (DIO-010, EXT-360)
@@ -220,7 +220,7 @@ fn dio_095_the_longest_suffix_wins_and_the_plain_svg_and_png_stay_shales() {
     let f = &m.file_formats[0];
     for (name, suffix) in [("Plan.drawio", ".drawio"), ("Plan.DIO", ".dio"), ("Plan.drawio.svg", ".drawio.svg"), ("plan.DrawIO.PNG", ".drawio.png")] {
         assert_eq!(f.suffix_of(name), Some(suffix), "{name}");
-        assert!(f.is_read_only(suffix));
+        assert_eq!(f.is_read_only(suffix), [".drawio.svg", ".drawio.png"].contains(&suffix), "{name}");
     }
     for name in ["Plan.svg", "Plan.png", "Plan.md", "drawio", ".drawio"] {
         assert_eq!(f.suffix_of(name), None, "{name}");

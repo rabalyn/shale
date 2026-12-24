@@ -469,3 +469,17 @@ fn build_070_the_dist_profile_trades_no_speed_for_size() {
         assert!(!line.trim_start().starts_with("opt-level"), "[profile.dist] sets no opt-level (a smaller program must not be a slower one): {line}");
     }
 }
+
+#[test]
+fn forge_039_every_nextest_profile_ends_a_hanging_test_after_30_minutes() {
+    let text = read(".config/nextest.toml");
+    let number = |line: &str, key: &str| -> u32 {
+        let rest = line.split(key).nth(1).unwrap_or_else(|| panic!("{key} in {line}"));
+        rest.trim_start_matches([' ', '=', '"']).chars().take_while(char::is_ascii_digit).collect::<String>().parse().expect("a number")
+    };
+    for profile in ["default", "land", "github"] {
+        let part = text.split(&format!("\n[profile.{profile}]\n")).nth(1).unwrap_or_else(|| panic!("no profile {profile}"));
+        let line = part.lines().take_while(|l| !l.starts_with('[')).find(|l| l.starts_with("slow-timeout")).expect("a limit");
+        assert_eq!(number(line, "period") * number(line, "terminate-after"), 30 * 60, "{profile}: {line}");
+    }
+}

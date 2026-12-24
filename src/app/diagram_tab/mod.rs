@@ -19,6 +19,8 @@ mod edit_view;
 mod links;
 mod pages;
 mod pictures;
+#[cfg(test)]
+mod real_addon_tests;
 pub(super) mod recover;
 mod reload;
 mod tab;

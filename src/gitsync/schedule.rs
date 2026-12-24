@@ -166,6 +166,7 @@ impl ShaleApp {
             self.toast(warning);
         }
         self.sync.last_report = Some(report.clone());
+        self.sync.trail.forget();
         if newly_blocked {
             self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
         }
@@ -204,6 +205,7 @@ impl ShaleApp {
             v.rescan();
         }
         self.rescan();
+        self.waiting_after_sync(report.waiting.len());
         let incoming = report.changed.len().saturating_sub(report.conflicts.len());
         let mut msg = vec![];
         if incoming > 0 {
