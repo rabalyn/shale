@@ -18,7 +18,7 @@ pub(super) struct Entry {
 
 impl State {
     pub(super) fn new(format: Format, file: String, kept: Vec<u8>, editing: bool) -> State {
-        State { format, file, kept, opened: None, open_in: None, editing, revision: 0, log: Vec::new() }
+        State { format, file, kept, opened: None, open_in: None, editing, revision: 0, log: Vec::new(), outputs: 0 }
     }
 }
 
@@ -155,6 +155,9 @@ impl Worker {
         }
         let dir = self.space.as_ref().ok_or(DiagramError::Closed)?.session_out(session);
         let bytes = read_output(&dir, &saved.file, saved.bytes, max).map_err(|e| refused(&inert(&e)))?;
+        if let Some(state) = self.sessions.get_mut(session) {
+            state.outputs = state.outputs.saturating_add(saved.bytes);
+        }
         if bytes.is_empty() {
             return Err(refused("it is empty."));
         }

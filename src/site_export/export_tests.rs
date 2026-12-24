@@ -1147,3 +1147,37 @@ fn site_002_a_vault_whose_chosen_notes_are_all_unreadable_gives_an_empty_site_th
     // (removing `refused` from the `empty_site` call in `plan::build_with` drops the words)
     assert_eq!(e.warnings.iter().filter(|w| w.contains("“Bad.md”")).count(), 1, "{:?}", e.warnings);
 }
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_publish_that_is_stopped_does_not_wait_for_a_diagram() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::Ordering;
+    let f = Fixture::with("s393stop", "\"all_notes\": true", &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n")]);
+    let source = FakeSource::new();
+    source.hold.store(true, Ordering::SeqCst);
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let (hold, done) = (source.clone(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let finished = done.clone();
+    // (lets a fetch go that nothing ends, so that the test fails instead of hanging: counted turns, no time)
+    let watcher = std::thread::spawn(move || {
+        let mut turns = 0;
+        while !finished.load(Ordering::SeqCst) && turns < 2_000_000 {
+            if hold.fetched() > 0 {
+                turns += 1;
+            }
+            std::thread::yield_now();
+        }
+        hold.hold.store(false, Ordering::SeqCst);
+    });
+    let export = super::plan::build_with(&f.vault(), false, &cancel);
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert!(export.is_ok());
+    // break: `env.cancel` in `diagram_target`
+    assert!(source.fetched() == 0 || source.saw_cancel.load(Ordering::SeqCst) == 1, "the fetch was not told to stop: {}", source.fetched());
+}

@@ -6,6 +6,7 @@ use super::ui_tests::W;
 use crate::extension::diagram::testkit::SaveOut;
 use crate::i18n::tr;
 use crate::ui_test_support::HeldClock;
+use shale_source_protocol::EditOp;
 use std::path::Path;
 use test_dir::TestDir;
 
@@ -112,6 +113,28 @@ fn ext_367_after_a_refused_text_and_more_changes_everything_is_offered_at_the_ne
     assert!(w.says(WHY));
 }
 
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_a_text_that_is_not_sent_yet_is_kept_beside_the_other_edits_when_the_program_ends() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-refused-unsent", SaveOut::Good);
+    let recovery = TestDir::new("diagram-refused-unsent-kept");
+    w.app.recovery.root = recovery.to_path_buf();
+    let diagram = w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap();
+    diagram.apply(vec![EditOp::SetText { id: "a".into(), text: long() }]);
+    diagram.apply(vec![EditOp::Move { ids: vec!["a".into()], dx: 5.0, dy: 7.0 }]);
+    // (no frame in between: both steps still wait for their answers)
+    let (_, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    open(&mut w);
+    assert!(w.says(&tr("diagram-recovered")));
+    w.click(&tr("diagram-recovered-apply-tip"));
+    // break: every waiting step among the edits of `rescue`, valid or not
+    w.until("saved", |w| text_on_disk(w).contains("a 15 17"));
+    assert_eq!(typing_of(&w).map(str::len), Some(10_001), "the text is shown again");
+}
+
 /// Edits in the recovery folder with `bad` between a move of `a` and one of `b`; the diagram is opened again and they are applied.
 fn offered_with(tag: &str, bad: serde_json::Value) -> (W, TestDir) {
     let mut w = plan_world(tag, SaveOut::Good);
@@ -164,4 +187,18 @@ fn ext_367_a_refused_text_of_a_diagram_that_became_a_conflict_copy_is_kept_in_th
     let kept = w.app.recovery.root.join(crate::today::today_string()).join("Plan.boxes.unsaved-text.txt");
     assert_eq!(std::fs::read_to_string(&kept).unwrap_or_default(), long(), "{said}");
     assert!(said.contains(&kept.display().to_string()), "{said}");
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_deleting_another_item_keeps_the_refused_text() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-refused-delete", SaveOut::Good);
+    refuse_a_text(&mut w);
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().doc.as_mut().unwrap().selected = Some("b".into());
+    w.hl.frames(&mut w.app, 2);
+    w.click(&tr("diagram-delete-tip"));
+    w.until("deleted", |w| tab(w).doc.as_ref().is_some_and(|d| d.in_step() && d.can_undo()));
+    // break: the condition of `doc.typing = None` in `delete_selected`
+    assert_eq!(typing_of(&w).map(str::len), Some(10_001));
 }

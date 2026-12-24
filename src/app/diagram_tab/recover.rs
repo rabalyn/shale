@@ -64,6 +64,8 @@ pub(crate) struct Offer {
     pub(super) why: String,
     pub(super) texts: Vec<Typing>,
     pub(super) long_texts: usize,
+    /// The file the edits were made in, when it is not the one that is open: that one is gone, and this one holds its bytes.
+    pub(super) was: Option<PathBuf>,
 }
 
 /// The name a file has in the JSON.
@@ -142,9 +144,14 @@ fn renamed(recovery: &Path, disk: &[u8]) -> Option<Found> {
     candidates.sort();
     for json in candidates.iter().rev().take(MAX_CANDIDATES) {
         let Read::Saved(saved) = read(json) else { continue };
-        if saved.base == token && !Path::new(&saved.file).exists() && !done(json).exists() {
-            let (folder, name) = (json.parent()?, Path::new(&saved.file).file_name()?.to_string_lossy().into_owned());
-            return offer(saved, json, folder, &name, disk);
+        let was = PathBuf::from(&saved.file);
+        // (a folder that is not there says nothing about the file: its drive may only not be connected)
+        if saved.base == token && !was.exists() && was.parent().is_some_and(Path::is_dir) && !done(json).exists() {
+            let (folder, name) = (json.parent()?, was.file_name()?.to_string_lossy().into_owned());
+            return match offer(saved, json, folder, &name, disk) {
+                Some(Found::Offer(found)) => Some(Found::Offer(Offer { was: Some(was), ..found })),
+                other => other,
+            };
         }
     }
     None
@@ -177,7 +184,7 @@ fn offer(saved: Saved, json: &Path, folder: &Path, name: &str, disk: &[u8]) -> O
     let bad = steps.iter().enumerate().find_map(|(at, s)| if s.ops.is_empty() { Some((at, String::new())) } else { s.ops.iter().find_map(|o| o.validate().err()).map(|e| (at, e.to_string())) });
     let (rest, why) = bad.map_or_else(|| (Vec::new(), String::new()), |(at, why)| (steps.split_off(at), why));
     let texts = saved.texts.into_iter().map(|t| Typing { page: t.page, id: t.id, original: None, text: t.text, refused: t.refused }).collect();
-    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps, rest, why, texts, long_texts: saved.long_texts }))
+    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps, rest, why, texts, long_texts: saved.long_texts, was: None }))
 }
 
 /// The copy of the bytes with the fingerprint `token` among the recovery files of the diagram `name`.

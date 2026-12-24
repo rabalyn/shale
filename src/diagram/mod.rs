@@ -51,7 +51,6 @@ pub use fill::solid_polygon;
 pub use hit::hit_test;
 pub use index::{fit_page, PageIndex};
 #[cfg(test)]
-#[cfg(test)]
 pub use paint::page_shapes;
 pub use paint::{paint_page, PageView};
 pub use pictures::{decode_picture, PictureState};

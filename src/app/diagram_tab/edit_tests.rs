@@ -894,3 +894,40 @@ fn ext_367_kept_changes_that_are_too_large_are_named_and_those_of_a_renamed_file
     w.until("named", |w| toasts(w).contains(&json.display().to_string()));
     assert!(!w.says(&tr("diagram-recovered")));
 }
+
+// spec: EXT-367, VAULT-076
+#[test]
+fn ext_367_a_rename_asked_for_during_a_sync_saves_the_diagram_edits_and_then_moves() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-rename-sync", SaveOut::Good);
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    move_a(&mut w);
+    w.app.start_rename(Path::new("Plan.boxes"), "Other.boxes").expect("it waits for the sync");
+    // break: `ask_diagrams_to_save` in `start_move_job` and `write_built_diagrams` in `move_wait`
+    drop(held);
+    w.until("moved", |w| !w.app.move_job.running());
+    assert!(!w.vault.join("Plan.boxes").exists(), "{:?}", toasts(&w));
+    assert_eq!(std::fs::read(w.vault.join("Other.boxes")).unwrap(), MOVED);
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_not_taken_for_a_renamed_file() {
+    let _clock = HeldClock::new();
+    let mut w = unsaveable("diagram-edit-unmounted");
+    let (placed, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    let json = placed.iter().find(|p| p.to_string_lossy().ends_with(".json")).expect("the edits").clone();
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    let other = w.vault.join("Other.boxes");
+    std::fs::rename(w.vault.join("Plan.boxes"), &other).unwrap();
+    let find = |w: &W| super::recover::find(&w.app.recovery.root, Path::new("Other.boxes"), &other, PLAN);
+    let Some(super::recover::Found::Offer(offer)) = find(&w) else { panic!("offered as renamed") };
+    let was = offer.was.expect("the original is named");
+    assert!(was.ends_with("Plan.boxes"), "{}", was.display());
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    saved["file"] = was.parent().unwrap().join("Gone").join("Plan.boxes").to_string_lossy().into_owned().into();
+    std::fs::write(&json, serde_json::to_vec(&saved).unwrap()).unwrap();
+    // break: the `is_dir` of the folder in `renamed`
+    assert!(find(&w).is_none());
+}

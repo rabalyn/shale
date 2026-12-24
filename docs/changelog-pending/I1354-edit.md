@@ -4,3 +4,5 @@
 - When changes of a diagram cannot be saved, closing it or quitting asks first; kept changes are offered again the next time the diagram is opened. (#1354)
 - In a draw.io file you can also resize items, change their text and style, insert plain shapes, connect items and delete them. (#1354)
 - Very large draw.io pages have limits on their text and pictures; the page says when something is not shown. Locked cells and layers stay as they are. (#1354)
+- A text a draw.io file cannot take stays in its field with the reason and no longer holds back saving your other changes. (#1354)
+- A LaTeX export reads its diagrams in the background and can be cancelled; a stopped publish no longer waits for a diagram. (#1354)

@@ -13,7 +13,7 @@ use shale_source_protocol::{Run, TextAlign, TextBox, VerticalAlign, MAX_ITEM_PAR
 use std::borrow::Cow;
 use std::cell::Cell as Counter;
 
-/// The most `%name%` lookups of one page, on the cell itself or its parents: a hostile file cannot make this more than linear.
+/// At most this many `%name%` lookups per page, on the cell itself or its parents.
 const MAX_LOOKUPS: usize = 100_000;
 
 /// Where a label finds the values of its placeholders.

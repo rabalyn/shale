@@ -36,6 +36,8 @@ pub struct Env<'a> {
     pub outside_media: bool,
     /// the files that a private note links to which is not published (ADDON-036, SITE-056): never copied to the site
     pub private_files: &'a BTreeSet<PathBuf>,
+    /// the publish was stopped: what takes long ends
+    pub cancel: &'a crate::busy::Cancel,
 }
 
 /// What the conversions of all pages collect.
@@ -258,7 +260,7 @@ fn claimed(rel: &Path) -> bool {
 fn diagram_target(env: &Env, st: &mut State, from: &Path, rel: &Path, l: &LinkSpan) -> Target {
     use crate::diagram_embed::{for_export, Exported};
     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    match for_export(rel, &env.vault.abs(rel), l.heading.as_deref(), crate::diagram_embed::Form::Site, &|| false) {
+    match for_export(rel, &env.vault.abs(rel), l.heading.as_deref(), crate::diagram_embed::Form::Site, &|| env.cancel.is_cancelled()) {
         Exported::Unclaimed => Target::Plain,
         Exported::Failed(why) => {
             let w = format!("{}: {why}", crate::vault::rel_to_string(from));

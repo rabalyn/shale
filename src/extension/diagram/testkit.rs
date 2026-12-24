@@ -268,7 +268,7 @@ impl Clock for Ticks {
 pub(crate) fn clock(seen: &Arc<Seen>) -> (ClockMaker, Rules) {
     let seen = Arc::clone(seen);
     let maker: ClockMaker = Arc::new(move || Box::new(Ticks { seen: Arc::clone(&seen), n: AtomicU64::new(0) }) as Box<dyn Clock>);
-    (maker, Rules { call: Duration::from_secs(10), cancel_grace: Duration::from_millis(500) })
+    (maker, Rules { call: Duration::from_secs(10), cancel_grace: Duration::from_millis(500), superseded: u64::MAX })
 }
 
 /// A page of `n` items for the page `id`.

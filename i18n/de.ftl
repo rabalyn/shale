@@ -1474,6 +1474,7 @@ diagram-ask-stay = Bleiben
 diagram-ask-close = Schließen und behalten
 diagram-closed-kept = „{ $name }“: Die Änderungen liegen im Wiederherstellungsordner.
 diagram-recovered = Nicht gespeicherte Änderungen wurden aufbewahrt.
+diagram-recovered-renamed = Änderungen an { $file }, die es nicht mehr gibt, wurden aufbewahrt.
 diagram-recovered-apply = Ausführen
 diagram-recovered-apply-tip = Die aufbewahrten Änderungen in diesem Diagramm ausführen und speichern
 diagram-recovered-later = Jetzt nicht

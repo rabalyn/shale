@@ -5,9 +5,10 @@
 use super::error::DiagramError;
 use super::formats::Formats;
 use super::service::{Command, Diagrams, Opened, Opening, Reply, Source};
-use super::testkit::{clock, format, make, page_json, Fault, OpenSeen, PageOut, Plan, Script, Seen, ADDON, MAX_ITEMS};
+use super::testkit::{clock, format, make, page_json, Fault, OpenSeen, PageOut, Plan, SaveOut, Script, Seen, ADDON, MAX_ITEMS};
 use crate::ui_test_support::poll_until;
 use crate::vault::FileStamp;
+use shale_source_protocol::EditOp;
 use shale_source_protocol::MAX_DISPLAY_LIST_BYTES;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -519,5 +520,31 @@ fn ext_345_the_notes_of_a_page_come_with_it_inert_and_the_page_reads_as_its_disp
     assert_eq!((read.id.as_str(), read.items.len()), ("p1", 1), "it reads as its display list");
     assert_eq!(read.notes.len(), 1);
     assert!(read.notes[0].contains("\\[[Private note]]"), "every text of the add-on is made inert (EXT-361): {}", read.notes[0]);
+    rig.assert_vault_untouched();
+}
+
+// spec: EXT-359
+#[test]
+fn ext_359_a_session_that_wrote_more_than_the_limit_is_opened_anew_and_keeps_its_edits() {
+    let rig = build("diagram-superseded", Script { save: SaveOut::Good, ..Script::default() }, &[], |r| r.superseded = 1);
+    let bytes = b"boxes\na 10 10\nb 200 10\n".to_vec();
+    let path = rig.file("a.boxes", &bytes);
+    let found = rig.formats.format_for(&path).expect("a file of the format");
+    let Opening { session, reply } = rig.diagrams.open_for_editing(found, Source::Path(path.clone()));
+    wait("open", reply).expect("opened");
+    let inverse = wait("edit", session.edit("p1", vec![EditOp::Move { ids: vec!["a".into()], dx: 5.0, dy: 7.0 }])).expect("the edit").inverse;
+    let mut pages = 0;
+    // break: `renew_when_full` in `call`
+    while rig.seen.opens.lock().unwrap().len() < 2 {
+        assert!(pages < 50, "{pages} pages and the session was not opened anew");
+        wait("page", session.page("p1")).expect("the page");
+        pages += 1;
+    }
+    let after = wait("page", session.page("p1")).expect("the page");
+    assert_eq!(after.page.items.len(), 2);
+    let built = wait("build", session.build("2026-01-01T00:00:00Z".to_string(), true)).expect("built");
+    assert_eq!(String::from_utf8_lossy(&built.bytes), "boxes\na 15 17\nb 200 10\n");
+    assert!(built.refused.is_none());
+    wait("undo", session.edit("p1", inverse)).expect("the way back");
     rig.assert_vault_untouched();
 }

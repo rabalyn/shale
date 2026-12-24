@@ -66,6 +66,8 @@ struct State {
     revision: u64,
     /// The edits since `kept`, which a restart applies again (EXT-360).
     log: Vec<edit::Entry>,
+    /// The bytes of the pages and saved files taken since the session was opened in the helper.
+    outputs: u64,
 }
 
 /// What the wait of one answer came to, once the borrow of the helper is over.
@@ -250,6 +252,9 @@ impl Worker {
         file.validate().map_err(|e| rejected_answer(&e.to_string()))?;
         let dir = self.space.as_ref().ok_or(DiagramError::Closed)?.session_out(session);
         let bytes = read_output(&dir, &file.file, file.bytes, MAX_DISPLAY_LIST_BYTES).map_err(|e| DiagramError::Rejected(format!("The add-on's page was not taken: {}", inert(&e))))?;
+        if let Some(state) = self.sessions.get_mut(session) {
+            state.outputs = state.outputs.saturating_add(file.bytes);
+        }
         // (the file is **not** removed here: the host never deletes, writes or creates a file by a path below `out/`, which the helper may write to and swap for a link; the file goes with the session)
         let parsed = DisplayPage::parse(&bytes).map_err(|e| DiagramError::Rejected(format!("The add-on's page is not a display list: {}", inert(&e.to_string()))))?;
         let max_items = self.sessions.get(session).map_or(0, |s| s.format.decl.limits.max_items);
@@ -314,8 +319,21 @@ impl Worker {
         }
     }
 
+    /// The helper keeps every page and saved file it wrote, and the host deletes none of them by its path: a session that wrote more than the limit is closed, so that the next
+    /// call opens it anew, with empty folders and the edits applied again. A save is one command of the worker, so none is under way here.
+    fn renew_when_full(&mut self, session: &str) {
+        let full = self.sessions.get(session).is_some_and(|s| s.outputs > self.shared.rules.superseded.max(4 * s.kept.len() as u64));
+        if full {
+            self.close_in_helper(session);
+            if let Some(state) = self.sessions.get_mut(session) {
+                state.open_in = None;
+            }
+        }
+    }
+
     /// A call with the restart rule (see the top of this file): `op` runs once the helper is up and the session is open in it.
     fn call<T>(&mut self, session: &str, cancel: &Cancel, mut op: impl FnMut(&mut Worker) -> Result<T, DiagramError>) -> Result<T, DiagramError> {
+        self.renew_when_full(session);
         match self.attempt(session, cancel, &mut op) {
             Err(first) if first.helper_failed() => {
                 tracing::warn!("a diagram helper failed ({first}); it is started again once");
@@ -397,6 +415,7 @@ impl Worker {
         state.revision = opened.revision;
         state.opened = Some(opened);
         state.open_in = Some(generation);
+        state.outputs = 0;
         self.replay(session, cancel)
     }
 

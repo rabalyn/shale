@@ -162,8 +162,13 @@ impl ShaleApp {
             return Err(tr("move-job-copying"));
         }
         // a diagram is written by its add-on, which takes a moment: its edits are saved before the lock is taken (EXT-367)
-        if self.diagram_tabs.dirty().next().is_some() && self.sync.tree.try_hold().is_some() {
-            self.settle_diagrams(super::diagram_save::LEAVE_LIMIT);
+        if self.diagram_tabs.dirty().next().is_some() {
+            if self.sync.tree.try_hold().is_some() {
+                self.settle_diagrams(super::diagram_save::LEAVE_LIMIT);
+            } else {
+                // (asked for while the sync has the lock; written when the wait has got it, see `move_wait`)
+                self.ask_diagrams_to_save();
+            }
         }
         self.move_job.stage = Some(match self.try_hold_sync_tree() {
             Some(tree) => {
@@ -231,6 +236,8 @@ impl ShaleApp {
     }
 
     fn move_wait(&mut self, ask: Ask, since: f64, now: f64) -> Option<Stage> {
+        // (the frame is the move's, so nothing else takes in what the add-on answers for a diagram with edits)
+        self.look_at_diagrams();
         let Some(tree) = self.try_hold_sync_tree() else {
             if now - since >= super::sync::TREE_WAIT.as_secs_f64() {
                 self.toast("The sync is still changing files in the vault; try again in a moment".to_string());
@@ -238,6 +245,11 @@ impl ShaleApp {
             }
             return Some(Stage::Waiting { ask, since: Some(since) });
         };
+        self.write_built_diagrams(&tree);
+        // (the add-on has not answered yet: the move waits for it as it did for the lock)
+        if self.diagram_tabs.saving().next().is_some() && now - since < super::sync::TREE_WAIT.as_secs_f64() {
+            return Some(Stage::Waiting { ask, since: Some(since) });
+        }
         match self.plan_move(ask, &tree) {
             // the holder of the lock may have changed files that the window has not read yet: the job reads the folder first
             Ok(plan) => Some(Stage::Ready { plan, tree, reread: true }),

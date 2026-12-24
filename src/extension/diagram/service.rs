@@ -38,11 +38,13 @@ pub struct Rules {
     pub call: Duration,
     /// How long a helper has after Cancel before it is ended.
     pub cancel_grace: Duration,
+    /// How many bytes of pages and saved files one start of a session may write before it is opened anew, which removes them (at least four times the file).
+    pub superseded: u64,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { call: Duration::from_secs(CALL_SECONDS), cancel_grace: Duration::from_secs(2) }
+        Rules { call: Duration::from_secs(CALL_SECONDS), cancel_grace: Duration::from_secs(2), superseded: 64 << 20 }
     }
 }
 

@@ -52,16 +52,24 @@ impl ShaleApp {
             if saving.is_empty() || Instant::now() >= end {
                 return;
             }
-            let ready: Vec<&PathBuf> = saving.iter().filter(|rel| self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some())).collect();
-            if ready.is_empty() {
+            if !saving.iter().any(|rel| self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some())) {
                 std::thread::sleep(SETTLE_STEP);
                 continue;
             }
             let Some(tree) = self.hold_sync_tree_following() else { return };
-            tree.own_save();
-            for rel in ready {
-                self.write_diagram(&tree, rel);
-            }
+            self.write_built_diagrams(&tree);
+        }
+    }
+
+    /// Writes every diagram whose save was asked for and whose file is there.
+    pub(super) fn write_built_diagrams(&mut self, tree: &TreeGuard) {
+        let saving: Vec<PathBuf> = self.diagram_tabs.saving().cloned().collect();
+        if saving.is_empty() {
+            return;
+        }
+        tree.own_save();
+        for rel in saving {
+            self.write_diagram(tree, &rel);
         }
     }
 

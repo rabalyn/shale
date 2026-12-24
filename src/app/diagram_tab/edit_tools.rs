@@ -269,7 +269,10 @@ impl DiagramTab {
         if let Some(doc) = self.doc.as_mut() {
             doc.selected = None;
             doc.connecting = None;
-            doc.typing = None;
+            // (a text typed for another item, which stays when it was refused, is not dropped with this one)
+            if doc.typing.as_ref().is_some_and(|t| t.id == id && Some(&t.page) == self.current.as_ref()) {
+                doc.typing = None;
+            }
         }
         self.apply(vec![EditOp::Delete { ids: vec![id] }]);
     }
