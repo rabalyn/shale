@@ -7,9 +7,14 @@ use serde_json::Value;
 use shale_addon_sdk::threaded::Outbox;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
 use shale_source_protocol::{methods, BlobHandle, Header, HttpRequest, HttpResponse, MAX_LINK_PICTURE};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// The longest name of a permission shown.
 const MAX_PERMISSION: usize = 40;
+
+/// The most requests of one search that are on their way at once (IMM-015).
+pub const MAX_AT_ONCE: usize = 4;
 
 pub trait Net: Sync {
     /// `http/request`: the host sends it with the credentials of the account and answers.
@@ -173,11 +178,21 @@ pub fn picture(net: &dyn Net, account: &str, url: String, permission: &str) -> R
     }
 }
 
-/// `work` for every job, all at once (a search has at most three); the results in the order of the jobs.
+/// `work` for every job, at most [`MAX_AT_ONCE`] at a time; the results in the order of the jobs.
 pub fn at_once<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
-    let work = &work;
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        let running: Vec<_> = jobs.iter().map(|job| scope.spawn(move || work(job))).collect();
-        running.into_iter().map(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
-    })
+        for _ in 0..jobs.len().min(MAX_AT_ONCE) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some(job) = jobs.get(i) else { break };
+                let result = work(job);
+                done.lock().unwrap_or_else(|e| e.into_inner()).push((i, result));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, result)| result).collect()
 }
