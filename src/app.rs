@@ -362,6 +362,7 @@ mod include_books;
 mod include_books_tests;
 mod latex_engine;
 mod lfs_convert;
+mod link_beside;
 mod link_card;
 mod link_download;
 mod link_preview;

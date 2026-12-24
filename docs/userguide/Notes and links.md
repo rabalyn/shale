@@ -77,7 +77,8 @@ Back to [[Start here]].
   page in Settings. Type `[[`, the letter, a space and at least 2 characters: a moment after your last key Shale asks the server of each
   account of the add-on and lists up to 8 finds (with several accounts, each row names its account). A pick writes an ordinary web link.
   Below the finds stand up to 3 notes whose names begin with what you typed, letter included, also without a network. Nothing of a search is
-  written to disk. **Insert a link from …** opens the same list at the cursor, without the letter.
+  written to disk. **Insert a link from …** opens the same list at the cursor, without the letter. Beside the list stands the card of
+  the highlighted find (the one a link to it shows), where there is room.
 - **Download instead of link:** a find that is a picture can be saved into your vault: press its **Download** button, or turn the list to
   Download with **Alt+Shift+L** and pick. While it stands on Download, two controls under the list choose the size (original, or at most
   1024, 2048 or 4096 pixels; **Alt+Shift+S**) and whether the place where it was taken is kept or removed (**Alt+Shift+G**); they start

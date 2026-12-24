@@ -120,6 +120,7 @@ impl LinkAssist {
             }
         };
         let (id, pos, before) = (self.id.with("at"), out.below(place.ch), at.query.clone());
+        self.ext.line = Some(out.line(place.ch));
         let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
             self.at_documents(ui, id, pos, &mut at.query)
         } else if at.owner == NOTES || at.owner == PEOPLE {
