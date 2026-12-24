@@ -274,6 +274,7 @@ pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
 mod crash_note;
+mod diagram_ask;
 mod diagram_index;
 mod diagram_save;
 mod diagram_tab;

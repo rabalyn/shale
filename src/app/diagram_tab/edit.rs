@@ -7,7 +7,6 @@ use crate::extension::diagram::{Built, DiagramError, Edited, Reply, Session};
 use crate::i18n::tr;
 use crate::scheduler::Retry;
 use crate::vault::Stamp;
-use serde_json::json;
 use shale_source_protocol::EditOp;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -66,6 +65,9 @@ pub(crate) struct Doc {
     /// What the window has to tell the person.
     pub notices: Vec<Notice>,
     built: Option<Built>,
+    /// Pages to read again once the session holds edits taken from the recovery folder, and the file they came from.
+    reread: Vec<String>,
+    pub recovered: Option<std::path::PathBuf>,
     /// Why the last save or edit did not work, in words.
     pub error: Option<String>,
     pub retry: Retry,
@@ -76,10 +78,10 @@ pub(crate) struct Doc {
 }
 
 impl Doc {
-    pub(super) fn new(base: Arc<[u8]>) -> Doc {
+    pub(super) fn new(base: Arc<[u8]>, ours: Option<Stamp>) -> Doc {
         Doc {
             base,
-            ours: None,
+            ours,
             undo: Vec::new(),
             redo: Vec::new(),
             queue: VecDeque::new(),
@@ -91,6 +93,8 @@ impl Doc {
             want_save: false,
             notices: Vec::new(),
             built: None,
+            reread: Vec::new(),
+            recovered: None,
             error: None,
             retry: Retry::default(),
             last_edit: crate::scheduler::now(),
@@ -298,15 +302,32 @@ impl Doc {
         page
     }
 
-    /// What goes to the recovery folder (DATA-011, EXT-367): the checked file when it holds every change, else the bytes the edits are based on and the edits.
-    pub(crate) fn rescue(&self) -> Vec<(&'static str, Vec<u8>)> {
-        if let Some(built) = self.built() {
-            return vec![("", built.bytes.to_vec())];
-        }
+    /// What goes to the recovery folder (DATA-011, EXT-367): the checked file when it holds every change, else the bytes the edits are based on; and the edits, with those bytes
+    /// beside them when the first file is not them.
+    pub(crate) fn rescue(&self, abs: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
         let waiting = self.flight.iter().map(|f| &f.1).chain(self.queue.iter().map(|q| &q.0));
-        let edits: Vec<_> = self.log.iter().chain(waiting).map(|s| json!({"page": s.page, "ops": s.ops})).collect();
-        let text = json!({"version": 1, "edits": edits}).to_string();
-        vec![("", self.base.to_vec()), (".unsaved-edits.json", text.into_bytes())]
+        let edits = super::recover::text(abs, &self.base, self.log.iter().chain(waiting));
+        let mut out = vec![("", self.built().map_or_else(|| self.base.to_vec(), |b| b.bytes.to_vec()))];
+        if self.built().is_some() {
+            out.push((super::recover::BASE, self.base.to_vec()));
+        }
+        out.push((super::recover::EDITS, edits));
+        out
+    }
+
+    /// Takes the edits found in the recovery folder: the session is opened on the bytes they start from and they are applied again, then the diagram is saved. When the file
+    /// holds other bytes by now, the save makes a conflict copy (EXT-356).
+    pub(super) fn restore(&mut self, offer: super::recover::Offer) {
+        self.base = offer.base;
+        self.reread = offer.steps.iter().map(|s| s.page.clone()).collect();
+        self.log = offer.steps;
+        self.recovered = Some(offer.json);
+        self.undo.clear();
+        self.redo.clear();
+        self.built = None;
+        self.step = InStep::Due;
+        self.want_save = true;
+        self.last_edit = crate::scheduler::now();
     }
 }
 
@@ -363,7 +384,11 @@ impl DiagramTab {
     /// Takes in what the add-on answered about the edits; a page that changed is read again.
     pub(crate) fn pump_edits(&mut self) {
         let (Some(doc), Some(session)) = (self.doc.as_mut(), self.session.as_ref()) else { return };
-        if let Some(page) = doc.pump(session) {
+        let changed = doc.pump(session);
+        let mut pages = if doc.in_step() { std::mem::take(&mut doc.reread) } else { Vec::new() };
+        pages.extend(changed);
+        pages.dedup();
+        for page in pages {
             self.page_changed(page);
         }
     }

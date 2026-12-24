@@ -111,6 +111,22 @@ impl DiagramTab {
         }
     }
 
+    /// Edits that are in the recovery folder and can be applied again (EXT-367).
+    fn offer_bar(&mut self, ui: &mut Ui) {
+        if self.offer.is_none() || self.dirty() {
+            return;
+        }
+        ui.label(RichText::new(tr("diagram-recovered")).color(theme::palette().accent));
+        if tool(ui, tr("diagram-recovered-apply"), &tr("diagram-recovered-apply-tip")).clicked() && self.takes_edits() {
+            if let (Some(offer), Some(doc)) = (self.offer.take(), self.doc.as_mut()) {
+                doc.restore(offer);
+            }
+        }
+        if tool(ui, tr("diagram-recovered-later"), &tr("diagram-recovered-later-tip")).clicked() {
+            self.offer = None;
+        }
+    }
+
     /// The row over the canvas.
     fn toolbar(&mut self, ui: &mut Ui, env: &Env, out: &mut Vec<Out>) {
         ui.horizontal_wrapped(|ui| {
@@ -137,6 +153,7 @@ impl DiagramTab {
                 self.reload_now(env);
             }
             self.status_notes(ui);
+            self.offer_bar(ui);
         });
     }
 

@@ -232,6 +232,17 @@ impl Stamp {
     pub fn of(text: &str) -> Stamp {
         Stamp::of_bytes(text.as_bytes())
     }
+
+    /// The fingerprint as a short text, to keep it in a file; no character a file name forbids.
+    pub(crate) fn token(&self) -> String {
+        format!("{}-{:016x}", self.len, self.hash)
+    }
+
+    /// What [`Stamp::token`] made.
+    pub(crate) fn from_token(token: &str) -> Option<Stamp> {
+        let (len, hash) = token.trim().split_once('-')?;
+        Some(Stamp { len: len.parse().ok()?, hash: u64::from_str_radix(hash, 16).ok()? })
+    }
 }
 
 /// What [`settle_hidden`] did.

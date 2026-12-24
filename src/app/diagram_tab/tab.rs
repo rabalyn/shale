@@ -126,6 +126,10 @@ pub(super) enum Out {
 pub(super) struct Env<'a> {
     pub formats: &'a Formats,
     pub diagrams: &'a Diagrams,
+    /// The app's data folder, where the fingerprints of what Shale wrote are kept.
+    pub data: &'a Path,
+    /// The recovery folder, where edits that could not be saved are.
+    pub recovery: &'a Path,
     pub abs: &'a Path,
     /// What the vault's index says the file's modification time is now: a change of it is what makes the tab look at the file (no polling of its own).
     pub indexed: Option<SystemTime>,
@@ -152,6 +156,8 @@ pub(in crate::app) struct DiagramTab {
     /// The person's choice of a layer, by page and layer: the layers start as the page says (`visible`) and this wins.
     pub(super) layer_choice: HashMap<(String, String), bool>,
     pub(in crate::app) watch: Watch,
+    /// Edits found in the recovery folder for this diagram, while the person has not said what to do with them.
+    pub(super) offer: Option<super::recover::Offer>,
     pub(super) notes: Notes,
     /// The page that was shown before the diagram was started again (an add-on that was updated).
     pub(super) resume: Option<String>,
@@ -185,6 +191,7 @@ impl DiagramTab {
             want_page: None,
             want_page_id: None,
             doc: None,
+            offer: None,
         }
     }
 
@@ -281,7 +288,7 @@ impl DiagramTab {
             Stage::Opening(reply) => match reply.poll() {
                 None => false,
                 Some(Ok(opened)) => {
-                    self.opened_with(opened);
+                    self.opened_with(opened, env);
                     false
                 }
                 Some(Err(e)) => {
@@ -303,22 +310,23 @@ impl DiagramTab {
     }
 
     /// `diagram/open` answered: the first page (the one that was shown before when it is still there) is asked for.
-    fn opened_with(&mut self, opened: Opened) {
+    fn opened_with(&mut self, opened: Opened, env: &Env) {
         let wanted = self.resume.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let Some(first) = wanted.or_else(|| opened.pages.first().map(|p| p.id.clone())) else {
             self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages"));
             return;
         };
-        self.start_doc(&opened);
+        self.start_doc(&opened, env);
         self.opened = Some(opened);
         self.stage = Stage::Open;
         self.request_page(first, Why::Switch);
     }
 
     /// The edits start from the bytes that were opened.
-    pub(super) fn start_doc(&mut self, opened: &Opened) {
+    pub(super) fn start_doc(&mut self, opened: &Opened, env: &Env) {
         let editable = opened.read_only.is_none() && self.meta.as_ref().is_some_and(|m| !m.read_only_suffix);
-        self.doc = editable.then(|| super::edit::Doc::new(std::sync::Arc::clone(&opened.base)));
+        self.doc = editable.then(|| super::edit::Doc::new(std::sync::Arc::clone(&opened.base), super::written::read(env.data, env.abs)));
+        self.offer = self.doc.as_ref().and_then(|_| super::recover::find(env.recovery, &self.rel, env.abs, &opened.base));
     }
 
     /// Why the diagram is read-only, when it is.

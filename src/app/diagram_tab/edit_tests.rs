@@ -407,3 +407,137 @@ fn ext_367_leaving_the_vault_waits_for_the_save_without_stopping_the_window() {
     w.until("left", |w| w.app.vault.is_none());
     assert_eq!(std::fs::read(w.vault.join("Plan.boxes")).unwrap(), MOVED);
 }
+
+/// The bytes of every file in the vault's trash.
+fn trashed(folder: &Path) -> Vec<Vec<u8>> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    entries.map(|e| e.unwrap().path()).flat_map(|p| if p.is_dir() { trashed(&p) } else { vec![std::fs::read(p).unwrap()] }).collect()
+}
+
+// spec: EXT-357
+#[test]
+fn ext_357_only_bytes_shale_did_not_write_get_a_copy_in_the_trash_also_after_the_diagram_was_opened_again() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-ours", SaveOut::Good);
+    let trash = w.vault.join(".trash");
+    move_a(&mut w);
+    save(&mut w);
+    assert_eq!(trashed(&trash), [PLAN.to_vec()], "the file as another program left it");
+    // the tab is gone and the file opened again: what Shale wrote is known from the app data
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    open(&mut w);
+    move_a(&mut w);
+    save(&mut w);
+    // break: `super::written::read(…)` in `start_doc`, and `written::record` in `write_diagram`
+    assert_eq!(trashed(&trash), [PLAN.to_vec()], "no copy of Shale's own bytes");
+    crate::fsutil::write_atomic(&w.vault.join("Plan.boxes"), THEIRS).unwrap();
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    open(&mut w);
+    move_a(&mut w);
+    save(&mut w);
+    let mut copies = trashed(&trash);
+    copies.sort();
+    let mut want = vec![PLAN.to_vec(), THEIRS.to_vec()];
+    want.sort();
+    assert_eq!(copies, want, "another program's bytes are kept");
+}
+
+// spec: EXT-357
+#[test]
+fn ext_357_nothing_is_written_when_the_copy_in_the_trash_cannot_be_made() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-notrash", SaveOut::Good);
+    crate::fsutil::write_atomic(&w.vault.join(".trash"), b"a file where the folder would be").unwrap();
+    move_a(&mut w);
+    save(&mut w);
+    // break: `keep` in `write_diagram` is `None`
+    assert_eq!(on_disk(&w), PLAN);
+    assert!(tab(&w).dirty(), "the edits stay");
+}
+
+/// The plan with a box moved whose save failed on a full disk.
+fn unsaveable(tag: &str) -> W {
+    let mut w = plan_world(tag, SaveOut::Good);
+    move_a(&mut w);
+    let _armed = fault::arm(Step::Write, 0, Disk::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Disk::NoSpace);
+    }
+    save(&mut w);
+    w
+}
+
+fn close(w: &mut W) {
+    let at = w.app.tabbar.active;
+    w.app.close_tab(at);
+    w.hl.frames(&mut w.app, 2);
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_closing_a_diagram_that_could_not_be_saved_asks_and_the_kept_changes_are_offered_and_applied_at_the_next_opening() {
+    let _clock = HeldClock::new();
+    let mut w = unsaveable("diagram-edit-ask");
+    {
+        let _armed = fault::arm(Step::Write, 0, Disk::NoSpace);
+        for hit in 1..64 {
+            fault::also(Step::Write, hit, Disk::NoSpace);
+        }
+        close(&mut w);
+    }
+    assert!(w.says(&tr("diagram-ask-title")));
+    // break: `stay_with_diagrams` not opening the tab
+    w.click(&tr("diagram-ask-stay"));
+    w.until("shown again", |w| matches!(w.view(), crate::app::View::Diagram(_)));
+    let _armed = fault::arm(Step::Write, 0, Disk::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Disk::NoSpace);
+    }
+    close(&mut w);
+    drop(_armed);
+    w.click(&tr("diagram-ask-close"));
+    w.until("kept and forgotten", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_none());
+    assert_eq!(on_disk(&w), PLAN);
+    open(&mut w);
+    assert!(w.says(&tr("diagram-recovered")));
+    // break: `recover::find` in `start_doc`
+    w.click(&tr("diagram-recovered-apply-tip"));
+    w.until("applied and saved", |w| on_disk(w) == MOVED && !tab(w).dirty());
+    // break: `mark_done` in `write_diagram`
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    open(&mut w);
+    assert!(!w.says(&tr("diagram-recovered")));
+}
+
+// spec: EXT-367, EXT-356
+#[test]
+fn ext_367_kept_changes_of_a_file_that_is_another_by_now_become_a_conflict_copy() {
+    let _clock = HeldClock::new();
+    let mut w = unsaveable("diagram-edit-ask-conflict");
+    let (_, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    crate::fsutil::write_atomic(&w.vault.join("Plan.boxes"), THEIRS).unwrap();
+    open(&mut w);
+    w.click(&tr("diagram-recovered-apply-tip"));
+    w.until("a copy", |w| files(&w.vault).len() == 2);
+    assert_eq!(on_disk(&w), THEIRS);
+    let copy = files(&w.vault).into_iter().find(|n| n != "Plan.boxes").unwrap();
+    assert_eq!(std::fs::read(w.vault.join(copy)).unwrap(), MOVED);
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_quitting_with_a_diagram_that_could_not_be_saved_asks_before_the_window_closes() {
+    let _clock = HeldClock::new();
+    let mut w = unsaveable("diagram-edit-ask-quit");
+    // (the next save is refused too, while the recovery folder can be written)
+    std::fs::remove_file(w.vault.join("Plan.boxes")).unwrap();
+    let mut raw = eframe::egui::RawInput::default();
+    raw.viewports.entry(raw.viewport_id).or_default().events.push(eframe::egui::ViewportEvent::Close);
+    // break: `self.diagrams_hold_the_close(ctx)` in `close_hold_tick`
+    let out = w.hl.ctx().run_logic(&raw, |ctx| eframe::App::logic(&mut w.app, ctx, &mut eframe::Frame::_new_kittest()));
+    assert!(out.viewport_commands.into_values().flatten().any(|c| c == eframe::egui::ViewportCommand::CancelClose));
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.says(&tr("diagram-ask-title")));
+}

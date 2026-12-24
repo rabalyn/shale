@@ -242,7 +242,8 @@ impl ShaleApp {
                 BufferKind::Text => out.extend(self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).map(|d| (r.clone(), d.rescue_bytes())))),
                 BufferKind::Diagram => {
                     for (r, tab) in self.diagram_tabs.dirty() {
-                        for (end, bytes) in tab.doc.iter().flat_map(|d| d.rescue()) {
+                        let abs = self.vault.as_ref().map(|v| v.abs(r)).unwrap_or_default();
+                        for (end, bytes) in tab.doc.iter().flat_map(|d| d.rescue(&abs)) {
                             let mut name = r.as_os_str().to_os_string();
                             name.push(end);
                             out.push((PathBuf::from(name), bytes));

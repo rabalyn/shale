@@ -81,6 +81,8 @@ impl ShaleApp {
                 Ok((Saved::Written(stamp), in_trash)) => {
                     kept = in_trash;
                     doc.written(&built, stamp);
+                    doc.recovered.take().iter().for_each(|json| crate::app::diagram_tab::recover::mark_done(json));
+                    crate::app::diagram_tab::written::record(self.addons_app.data_root(), &abs, stamp);
                     if let Some(session) = &tab.session {
                         session.written(&built);
                     }
@@ -89,6 +91,7 @@ impl ShaleApp {
                     None
                 }
                 Ok((Saved::Conflict { copy, .. }, _)) => {
+                    doc.recovered.take().iter().for_each(|json| crate::app::diagram_tab::recover::mark_done(json));
                     conflict = Some(copy);
                     None
                 }
@@ -166,6 +169,7 @@ impl ShaleApp {
                 Notice::Dropped(count, why) => tr_args("diagram-dropped", &[("name", name.as_str()), ("count", count.to_string().as_str()), ("why", why.as_str())]),
             });
         }
+        self.ask_about_closed_diagrams();
     }
 
     /// The diagrams whose edits have rested: the file is asked for, and written once it is there.
@@ -197,9 +201,9 @@ mod tests {
     fn ext_364_a_change_made_after_the_write_is_not_taken_as_known() {
         let dir = test_dir::TestDir::new("diagram-stamp");
         let file = dir.join("a.boxes");
-        std::fs::write(&file, b"theirs").unwrap();
-        // break: the comparison of the bytes in `stamp_if_still`
+        std::fs::write(&file, b"them").unwrap();
+        // break: the comparison of the bytes in `stamp_if_still` (the other program's bytes are as long as Shale's)
         assert!(stamp_if_still(&file, b"ours").is_none());
-        assert!(stamp_if_still(&file, b"theirs").is_some());
+        assert!(stamp_if_still(&file, b"them").is_some());
     }
 }

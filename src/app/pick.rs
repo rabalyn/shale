@@ -18,6 +18,9 @@ impl ShaleApp {
         self.vault_pick_tick();
         // after the picker, so that the question of a close that would lose text is not drawn over the folder that it asked for (DATA-037)
         self.close_hold_ui(ctx);
+        if !self.close_hold.asking() {
+            self.diagram_question_ui(ctx);
+        }
     }
 }
 

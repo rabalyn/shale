@@ -18,9 +18,11 @@ mod edit_view;
 mod links;
 mod pages;
 mod pictures;
+pub(super) mod recover;
 mod reload;
 mod tab;
 mod view;
+pub(super) mod written;
 
 #[cfg(test)]
 mod edit_tests;
@@ -54,10 +56,21 @@ struct Registry {
     formats: Arc<Formats>,
 }
 
+/// The question about diagrams whose edits could not be saved (EXT-367).
+#[derive(Clone)]
+pub(super) struct Question {
+    pub rels: Vec<PathBuf>,
+    /// Shale is to end, not one tab.
+    pub quit: bool,
+}
+
 /// The diagram tabs of the window (a sub-state of `ShaleApp`, not more fields on it).
 #[derive(Default)]
 pub struct DiagramTabs {
     tabs: HashMap<PathBuf, DiagramTab>,
+    pub(super) question: Option<Question>,
+    /// The person chose to end Shale and keep the edits for recovery.
+    pub(super) quit_answered: bool,
     /// The sessions' service, made with the first frame of the window (it needs the window's context to wake it); the tabs, the embeds and the exports share it, so one helper per add-on.
     diagrams: Option<Arc<Diagrams>>,
     registry: Option<Registry>,
@@ -284,7 +297,7 @@ impl ShaleApp {
         if let Some(id) = tabs.want_page_ids.remove(&rel) {
             tab.want_page_id = Some(id);
         }
-        let env = Env { formats: &formats, diagrams, abs: &abs, indexed, ctx: &ctx };
+        let env = Env { formats: &formats, diagrams, data: self.addons_app.data_root(), recovery: &self.recovery.root, abs: &abs, indexed, ctx: &ctx };
         let stale = tab.tick(&env);
         let outs = tab.ui(ui, &env, keys_ok);
         if stale {
@@ -324,14 +337,11 @@ impl ShaleApp {
     pub(crate) fn diagram_tab_closed(&mut self, view: &View) {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
-                // (edits keep the tab until they are written; it is said only when that did not work: a save that is on its way is not news)
-                match self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).filter(|d| d.dirty()).map(|d| (d.error.is_some(), d.unsaved())) {
-                    Some((true, n)) => {
-                        let (name, count) = (crate::vault::rel_to_string(rel), n.to_string());
-                        self.toast(crate::i18n::tr_args("diagram-closed-unsaved", &[("name", name.as_str()), ("count", count.as_str())]));
-                    }
-                    Some((false, _)) => {}
-                    None => self.diagram_tabs.forget(rel),
+                // (edits keep the tab until they are written; a save that did not work is asked about, one that is on its way is not news)
+                if self.diagram_tabs.get(rel).is_some_and(|t| t.dirty()) {
+                    self.ask_about_closed_diagrams();
+                } else {
+                    self.diagram_tabs.forget(rel);
                 }
             }
         }

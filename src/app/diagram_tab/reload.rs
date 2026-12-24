@@ -12,7 +12,7 @@ impl DiagramTab {
     /// Takes in the answers of the checks of the file and of a reopen, and starts a check when the index says the file changed.
     pub(super) fn poll_watch(&mut self, env: &Env) {
         self.poll_check(env);
-        self.poll_reopen();
+        self.poll_reopen(env);
         // (with edits that are not written the file is not opened again: the write finds the change and keeps both)
         let idle = self.watch.check.is_none() && self.watch.reopen.is_none() && !self.holds_edits();
         if matches!(self.stage, Stage::Open) && idle && env.indexed != self.watch.seen {
@@ -69,7 +69,7 @@ impl DiagramTab {
         }
     }
 
-    fn poll_reopen(&mut self) {
+    fn poll_reopen(&mut self, env: &Env) {
         let Some((reply, _)) = &mut self.watch.reopen else { return };
         let Some(result) = reply.poll() else { return };
         let Some((_, stamp)) = self.watch.reopen.take() else { return };
@@ -77,7 +77,7 @@ impl DiagramTab {
             Ok(opened) => {
                 self.watch.opened = stamp;
                 self.notes.reload_error = None;
-                self.reopened(opened);
+                self.reopened(opened, env);
             }
             Err(e) => self.notes.reload_error = Some(e.to_string()),
         }
@@ -86,12 +86,12 @@ impl DiagramTab {
     /// The file was opened again: the page shown stays when it still exists (else the first), the other pages are read again when they are shown, and the pictures of the page are
     /// asked for anew while the ones on screen stay until the new ones are there. A switch of the person to another page that is still on its way is not lost: that page is asked for
     /// (when it still exists, else the switch is dropped), and the page shown stays, marked old, until it arrives.
-    pub(super) fn reopened(&mut self, opened: crate::extension::diagram::Opened) {
+    pub(super) fn reopened(&mut self, opened: crate::extension::diagram::Opened, env: &Env) {
         let keep = self.current.clone().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let page = keep.clone().or_else(|| opened.pages.first().map(|p| p.id.clone()));
         let target = self.target.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         if !self.holds_edits() {
-            self.start_doc(&opened);
+            self.start_doc(&opened, env);
         }
         self.opened = Some(opened);
         self.notes.picture_gone = false;

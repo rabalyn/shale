@@ -154,6 +154,9 @@ impl ShaleApp {
             _ if unkept.is_empty() => Hold::Idle,
             prev => self.close_hold_begin(ctx, prev, unkept),
         };
+        if matches!(self.close_hold.state, Hold::Idle) {
+            self.close_hold.held_now = self.diagrams_hold_the_close(ctx);
+        }
     }
 
     /// How long the check waits for the lock of the vault's files: what a close always waited (the window's 30 seconds), but never after "Close without them", and one

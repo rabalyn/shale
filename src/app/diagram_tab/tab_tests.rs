@@ -104,7 +104,7 @@ impl Rig {
     fn env_for<R>(&self, rel: &Path, f: impl FnOnce(&Env) -> R) -> R {
         let abs = self.vault.join(rel);
         let formats = self.formats.borrow();
-        f(&Env { formats: &formats, diagrams: &self.diagrams, abs: &abs, indexed: self.indexed.get(), ctx: &self.ctx })
+        f(&Env { formats: &formats, diagrams: &self.diagrams, data: &abs.with_extension("no-data"), recovery: &abs.with_extension("no-recovery"), abs: &abs, indexed: self.indexed.get(), ctx: &self.ctx })
     }
 
     /// One frame of 800 x 600 points with these events.
@@ -707,7 +707,7 @@ fn ext_382_a_reopen_while_the_person_is_switching_asks_for_the_page_the_person_c
     tab.goto("p2");
     assert_eq!(tab.target.as_deref(), Some("p2"));
     let opened = tab.opened.clone().unwrap();
-    tab.reopened(opened);
+    rig.env_for(Path::new("a.boxes"), |env| tab.reopened(opened, env));
     assert_eq!(tab.target.as_deref(), Some("p2"), "the switch of the person is not cancelled");
     let want = tab.want.as_ref().expect("a page is on its way");
     assert_eq!((want.id.as_str(), want.why), ("p2", Why::Switch));
@@ -728,7 +728,7 @@ fn ext_382_a_reopen_without_the_page_the_person_chose_drops_the_switch_and_reloa
     tab.goto("p2");
     let mut opened = tab.opened.clone().unwrap();
     opened.pages.retain(|p| p.id == "p1");
-    tab.reopened(opened);
+    rig.env_for(Path::new("a.boxes"), |env| tab.reopened(opened, env));
     assert!(tab.target.is_none(), "the page is gone: nobody waits for it");
     let want = tab.want.as_ref().expect("the page shown is read again");
     assert_eq!((want.id.as_str(), want.why), ("p1", Why::Reload));
