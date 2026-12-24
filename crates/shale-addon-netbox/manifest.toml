@@ -133,6 +133,20 @@ kind = "checkbox"
 default = false
 help = "Needs the permission to view tenants (tenancy.view_tenant)."
 
+# The custom fields a search looks into too (NBX-019, NBX-020): their names in NetBox.
+[[account_schema.fields]]
+id = "custom_fields"
+label = "Custom fields to search"
+kind = "list"
+max_records = 5
+help = "The names of up to 5 custom fields of NetBox, for example room_code. A choice field is searched by its stored value: it finds g1, not Gold grade; to search the labels, the key needs the permission extras.view_customfieldchoiceset. Object fields and whole numbers need extras.view_customfield. \"Check the account\" says which are searched."
+
+[[account_schema.fields.fields]]
+id = "name"
+label = "Field name"
+kind = "text"
+required = true
+
 # The settings of the add-on that are not of an account (EXT-089), drawn on its own page below Settings, Add-ons (NBX-010).
 [settings_schema]
 type = "object"

@@ -1,7 +1,7 @@
 //! `link/search` (NBX-004 to NBX-006, NBX-008): one `GET /api/<app>/<type>/?q=…` for each chosen type, at most four at once; the rows
 //! of all of them, those whose name begins with the text first. A type that fails does not hide the others; a refused token ends all
 //! (when every type answers 403, `status/` says whether it is the token). Further pages (`link-more`, NBX-011) go on with `offset`, from a cursor that holds
-//! only numbers. A text of several words is searched word by word ([`several`], NBX-017).
+//! only numbers. A text of several words is searched word by word ([`several`], NBX-017), as is one word with custom fields set.
 
 use crate::account::AccountConfig;
 use crate::clean;
@@ -126,12 +126,14 @@ fn token_said_no(net: &dyn Net, account: &AccountConfig, failures: &[Failure]) -
     failures.iter().all(|f| *f == Failure::Forbidden) && token_refused(net, &account.id, account.base.api("status/"))
 }
 
-/// The rows for `query`: a text of several words is searched word by word, one word (or one quoted piece) as it stands.
+/// The rows for `query`: a text of several words, or any with custom fields set, is searched word by word; else one word (or one
+/// quoted piece) as it stands.
 pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
     let words = words(query);
     match words.as_slice() {
         [] => one_word(net, account, "", limit, paged),
-        [word] => one_word(net, account, word, limit, paged),
+        // (with custom fields set, one word is asked of them too, NBX-019)
+        [word] if account.custom.names.is_empty() => one_word(net, account, word, limit, paged),
         _ => several::run(net, account, &words, limit, paged),
     }
 }

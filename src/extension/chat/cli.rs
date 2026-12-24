@@ -140,9 +140,11 @@ fn real_env() -> Result<Env, String> {
     crate::extension::takeover::before_start(&data, super::MATRIX, manifest.as_ref()).map_err(|e| format!("The Matrix add-on is not started: {e}"))?;
     let services = ChatServices::new(super::MATRIX);
     services.keep_state(DeviceStore::new(&data, super::MATRIX, manifest.as_ref().map_or(&[], |m| &m.state)));
-    let caps = manifest.map(|m| m.capabilities).unwrap_or_default();
+    let caps = manifest.map(|m| m.granted()).unwrap_or_default();
+    let storage = caps.storage;
     let launcher = crate::extension::app::system_launchers(&data).launcher(super::MATRIX, helper, caps).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let mut config = crate::extension::host::Config::new(super::MATRIX, Arc::new(|| {}));
+    config.timing = config.timing.allowing_storage(storage);
     config.features = feature::V1_2.iter().chain([&feature::DEVICE_STATE]).map(|f| (*f).to_string()).collect();
     config.services = Some(services as Arc<dyn ServiceHandler>);
     let host = Host::new(config, launcher).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;

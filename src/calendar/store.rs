@@ -1564,11 +1564,13 @@ pub(crate) mod tests {
         }
         std::fs::write(&file, calendar_text(&["a"])).unwrap();
         // the event is not what was loaded any more: the second run refuses, as the backends do
-        let armed = their_moments(&file, &[Some(calendar_text(&["a", "t"]).into_bytes())], false, 0);
+        // (made once: a `DTSTAMP` of another second is another text)
+        let changed = calendar_text(&["a", "t"]);
+        let armed = their_moments(&file, &[Some(changed.clone().into_bytes())], false, 0);
         let err = local_update(&file, None, &crate::git::TreeLock::default(), None, "Home", |evs| if evs.iter().any(|e| e.uid == "t") { Err(CHANGED_IN_FILE.to_string()) } else { Ok(Some(evs)) }).unwrap_err();
         drop(armed);
         assert_eq!(err, CHANGED_IN_FILE);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), calendar_text(&["a", "t"]), "their version is whole");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed, "their version is whole");
         // saved at every try
         let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| Some(calendar_text(&["a", &format!("s{i}")]).into_bytes())).collect();
         // the break: in `local_update` read `for _ in 0..1`, or end the function with `Ok(())` after the loop

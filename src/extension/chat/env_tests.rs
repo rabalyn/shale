@@ -59,8 +59,8 @@ struct Brokered {
 }
 
 impl Launchers for Brokered {
-    fn launcher(&self, id: &str, helper: PathBuf, _caps: shale_source_protocol::Capabilities) -> std::io::Result<Box<dyn Launcher>> {
-        Ok(Box::new(BrokeredLauncher::new(id, helper, self.data_root.clone())))
+    fn launcher(&self, id: &str, helper: PathBuf, caps: shale_source_protocol::Capabilities) -> std::io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(BrokeredLauncher::new(id, helper, self.data_root.clone()).storage(caps.storage)))
     }
 }
 
@@ -312,6 +312,10 @@ impl Signed {
 
     /// Sign an account out (as the test's subject) and wait for the answer.
     fn sign_out(&mut self, account: &str) {
+        // the watcher of the folder has nothing against what a real library keeps there (EXT-493)
+        let manifest: shale_source_protocol::Manifest = toml::from_str(include_str!("../../../crates/shale-addon-matrix/manifest.toml")).expect("the manifest");
+        let found = crate::extension::watch::findings(&work_dir(data_root(), super::MATRIX), &manifest.storage.expect("[storage]"));
+        assert_eq!(found, (None, Vec::new()), "what the watcher finds in the folder of a signed-in account");
         self.backend.account(AccountCmd::SignOut { account: account.to_string() });
         let deadline = Instant::now() + SIGN_IN;
         while Instant::now() < deadline {

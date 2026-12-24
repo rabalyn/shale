@@ -811,7 +811,7 @@ impl AddonsApp {
             return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it".to_string()))).collect();
         }
         // a failed start is told with each account below, in place of the bare "is not running"
-        let start_error = if self.is_stopped_by_person(id) { Some(format!("{} was stopped in Settings → Add-ons", name_of(id))) } else { self.start(id, enabled, waker).err() };
+        let start_error = if self.is_stopped_by_person(id) { Some(self.why_stopped(id)) } else { self.start(id, enabled, waker).err() };
         let mut out = Vec::new();
         for account in model::read(addons, id) {
             let started = self.prune_account(&account, job, vault, start_error.as_deref(), waker);
