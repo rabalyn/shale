@@ -483,7 +483,7 @@ fn on_edit(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
     if boxes.revision != p.revision {
         return peer.refuse(r, "another revision");
     }
-    if script.save == SaveOut::EditLosesItem {
+    if script.save == SaveOut::EditLosesItem && boxes.revision == 1 {
         boxes.lose_an_item();
     }
     match boxes.apply(&p.ops) {

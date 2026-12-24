@@ -90,13 +90,13 @@ fn ext_353_a_drag_moves_a_box_undo_and_redo_take_it_back_and_again_and_one_save_
     key(&mut w, Key::Y);
     w.until("done again", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_undo() && !d.waits()));
     assert_eq!(w.seen.saves.load(Ordering::SeqCst), 0, "no file is asked for at a step");
-    w.click(&tr("diagram-save"));
+    w.click(&tr("diagram-save-tip"));
     let written = on_disk(&w);
     let text = String::from_utf8(written).unwrap();
     assert!(text.starts_with("boxes\n# kept comment\na ") && text.ends_with("b 200 10\npage p2\nc 10 10\n"), "only the line of the box changed: {text}");
     assert_ne!(text.as_bytes(), PLAN);
     assert!(!tab(&w).dirty());
-    assert_eq!(w.seen.saves.load(Ordering::SeqCst), 1);
+    assert_eq!(w.seen.saves.load(Ordering::SeqCst), 2, "the file, and the way back to the original before its first change (EXT-366)");
     assert!(toasts(&w).contains("original"), "a file Shale did not write is kept in the trash before its first change");
 }
 
@@ -188,7 +188,7 @@ fn ext_367_a_full_disk_leaves_the_file_as_it_was_and_the_edits_in_the_tab_until_
     assert_eq!(files(&w.vault), ["Plan.boxes"]);
     assert!(tab(&w).dirty());
     assert!(toasts(&w).contains("Plan.boxes"), "{}", toasts(&w));
-    assert!(w.says(&tr("diagram-save-separate")));
+    assert!(w.says(&tr("diagram-save-separate-tip")));
     save(&mut w);
     assert_eq!(on_disk(&w), MOVED);
 }
@@ -216,7 +216,7 @@ fn ext_355_a_returned_file_that_is_damaged_empty_too_big_or_has_lost_something_i
         assert!(tab(&w).dirty(), "{name}");
         assert!(tab(&w).doc.as_ref().is_some_and(|d| d.error.is_some()), "{name}");
         // only a file that passed the first check may become a separate file
-        assert_eq!(w.says(&tr("diagram-save-separate")), how == SaveOut::LostComment, "{name}");
+        assert_eq!(w.says(&tr("diagram-save-separate-tip")), how == SaveOut::LostComment, "{name}");
     }
 }
 

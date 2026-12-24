@@ -70,7 +70,7 @@ impl Boxes {
         let mut shown: DisplayPage = serde_json::from_slice(&page_json(page, 0)).unwrap();
         for (id, items) in self.split() {
             if id == page {
-                shown.items = items.iter().map(|(id, x, y)| DisplayItem::new(id, "l1", ItemKind::Shape, [*x, *y, 40.0, 30.0])).collect();
+                shown.items = items.iter().map(|(id, x, y)| DisplayItem::new(id, "l1", ItemKind::Placeholder, [*x, *y, 40.0, 30.0])).collect();
             }
         }
         serde_json::to_vec(&shown).unwrap()
