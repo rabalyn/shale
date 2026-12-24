@@ -29,9 +29,9 @@ impl AddonsApp {
             link.publish(None);
             let on = enabled.contains(&id);
             if self.is_stopped_by_person(&id) {
-                // (a stop by the person sticks until they start it again, EXT-283: the requests that wait are answered, nothing is started)
+                // (a stop by the person, or by the watcher of its folder, sticks until they start it again, EXT-283, EXT-493: the requests that wait are answered, nothing is started)
                 if wants.start {
-                    link.refuse(&format!("{} was stopped in Settings → Add-ons: start it there", super::page::name_of(&id)));
+                    link.refuse(&self.why_held(&id));
                 }
             } else if wants.start || link.serving(on) {
                 if let Err(why) = self.start(&id, enabled, waker) {

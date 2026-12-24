@@ -164,7 +164,7 @@ pub struct Network {
 }
 
 impl Network {
-    /// A network in the folder `folder` (the add-on's data folder: the forwarder's socket is made there).
+    /// A network whose forwarder's socket is made in `folder` (the helper's `out` of the exchange folder).
     pub fn new(route: Route, grants: Arc<dyn Grants>, resolver: Arc<dyn Resolver>, folder: PathBuf) -> Network {
         #[cfg(not(unix))]
         let _ = folder;

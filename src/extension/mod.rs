@@ -16,6 +16,7 @@
 //! * [`engine`]: the engines of the installed add-ons, a compile service (EXT-220 to EXT-229, #1026).
 //! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
+//! * [`watch`]: the folder of an add-on with `[storage]` is looked at while it runs (EXT-493).
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
 //!   proposals, the sign-in steps, notifications, tasks, usage, panels and actions, the crash-loop banner.
 //! * [`app`]: what the window keeps (EXT-086 to EXT-088, #992): the add-ons that are installed, shipped or enabled, the hosts
@@ -48,6 +49,7 @@ pub mod sink;
 pub mod supervise;
 pub mod takeover;
 mod takeover_zammad;
+pub mod watch;
 
 #[cfg(test)]
 mod helper_log_tests;

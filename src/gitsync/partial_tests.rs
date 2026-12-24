@@ -206,7 +206,8 @@ fn sync_200_a_pull_that_shale_did_not_live_to_see_is_put_right_by_the_next_sync_
 }
 
 // spec: SYNC-200
-#[cfg(unix)]
+// (not on macOS: its sandbox lets the filter signal only itself, so it cannot end git)
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn sync_200_git_ended_in_the_middle_of_writing_leaves_no_deletion() {
     let mut t = two("partial-kill", "m.md", false);
