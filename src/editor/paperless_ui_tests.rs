@@ -354,3 +354,53 @@ fn dms_065_the_wheel_and_a_press_on_the_last_line_bring_the_next_page_and_the_li
     assert_eq!(*asked.lock().unwrap(), [1, 2]);
     assert!(ed.assist.dms.open, "the list stayed open: {:?}", h.texts);
 }
+
+/// A server whose first page has no row (`more`: and says there is another one), and the pages asked for.
+fn none_at_first(more: bool) -> (Backend, Arc<std::sync::Mutex<Vec<u32>>>) {
+    let pages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = pages.clone();
+    let backend: Backend = Arc::new(move |_, page| {
+        log.lock().unwrap().push(page);
+        Ok(match page {
+            1 => Page { items: vec![], more },
+            _ => last(vec![row(12, "Rechnung Gas", "")]),
+        })
+    });
+    (backend, pages)
+}
+
+/// A line to type in with another line below it, the cursor at the end of the first.
+fn above_a_line(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut String) {
+    for events in [vec![Event::Text("a\nbelow".into())], vec![key(Key::ArrowUp)], vec![key(Key::End)]] {
+        frame(ed, h, v, text, events);
+    }
+}
+
+// spec: DMS-067
+#[test]
+fn dms_067_with_no_row_and_more_to_look_at_the_down_key_asks_the_next_page() {
+    let (backend, pages) = none_at_first(true);
+    let (mut ed, mut h, v, _d, mut text) = setup("dms67more", Some(backend));
+    above_a_line(&mut ed, &mut h, &v, &mut text);
+    type_and_wait(&mut ed, &mut h, &v, &mut text, " [[d rech", |e| e.assist.dms.status_line().as_deref() == Some("Paperless: none found yet"));
+    assert!(ed.assist.takes_keys());
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    wait(&mut ed, &mut h, &v, &mut text, |e| !e.assist.dms.rows.is_empty());
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::Enter)]);
+    assert_eq!(text, "a [Rechnung Gas](https://paperless.example/documents/12/details)\nbelow");
+    assert_eq!(*pages.lock().unwrap(), [1, 2]);
+}
+
+// spec: DMS-067
+#[test]
+fn dms_067_with_no_row_and_nothing_more_the_down_key_is_the_editors() {
+    let (backend, pages) = none_at_first(false);
+    let (mut ed, mut h, v, _d, mut text) = setup("dms67none", Some(backend));
+    above_a_line(&mut ed, &mut h, &v, &mut text);
+    type_and_wait(&mut ed, &mut h, &v, &mut text, " [[d rech", |e| e.assist.dms.status_line().as_deref() == Some("Paperless: no document found"));
+    assert!(!ed.assist.takes_keys());
+    frame(&mut ed, &mut h, &v, &mut text, vec![key(Key::ArrowDown)]);
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("!".into())]);
+    assert_eq!(text, "a [[d rech\nbelow!");
+    assert_eq!(*pages.lock().unwrap(), [1]);
+}

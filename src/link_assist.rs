@@ -306,7 +306,7 @@ impl LinkAssist {
         self.ac_active && !self.ac_items.is_empty()
             || self.media.active && !self.media.items.is_empty()
             || self.media.asking.is_some()
-            || self.dms.open && !self.dms.rows.is_empty()
+            || self.dms.open && (!self.dms.rows.is_empty() || self.dms.rest().can_ask())
             || self.ext.open && self.ext.takes_keys()
             || lists.iter().any(|l| l.takes_keys())
             || self.template.takes_keys()
@@ -320,9 +320,10 @@ impl LinkAssist {
         }
         let n = self.dms.rows.len();
         // (taken first and acted on after: a step can ask the server for more, which must not happen inside the input's lock)
+        let further = self.dms.rest().can_ask();
         let (down, up, flip, pick, esc) = ui.input_mut(|i| {
             let any = n > 0;
-            (any && down_key(i), any && up_key(i), any && switch.take(i), any && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)), i.consume_key(Modifiers::NONE, Key::Escape))
+            ((any || further) && down_key(i), any && up_key(i), any && switch.take(i), any && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)), i.consume_key(Modifiers::NONE, Key::Escape))
         });
         if down {
             self.dms.step(true, ui.ctx());
