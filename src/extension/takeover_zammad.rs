@@ -81,7 +81,8 @@ impl ZammadFiles {
         let mut out = Vec::new();
         for entry in std::fs::read_dir(&self.0).map_err(|e| fail(&e))? {
             let entry = entry.map_err(|e| fail(&e))?;
-            if entry.file_name().to_str().is_some_and(&of) {
+            // (what was set aside goes with the file it was)
+            if entry.file_name().to_str().is_some_and(|n| of(n.find(".json.broken-").map_or(n, |at| &n[..at + ".json".len()]))) {
                 out.push(entry.path());
             }
         }
@@ -106,6 +107,10 @@ impl OldFiles for ZammadFiles {
             "retired" => self.0.join(format!("{name}{RETIRED_END}")),
             _ => return Ok(()),
         };
+        // the cursors are a cache: a file that cannot be used holds nothing up
+        if document == "cursors" {
+            store.set_aside_old_cache(document, &file, |bytes| entries_of(document, &file, bytes))?;
+        }
         store.take_over(&TakeOver { account: Some(account), vault: Some(vault), document, old: &[file] }, |found| match found.first() {
             Some((path, bytes)) => entries_of(document, path, bytes),
             None => Ok(Entries::new()),

@@ -133,14 +133,7 @@ fn ext_489_a_full_disk_leaves_the_zammad_file_and_answers_no_empty_document() {
 // spec: EXT-489, EXT-488, EXT-288
 #[test]
 fn ext_489_a_damaged_zammad_file_stays_and_refuses_the_read_and_the_write() {
-    let bad = [
-        ("cursors", "{ not json"),
-        ("cursors", r#"{"version":2,"queries":{}}"#),
-        ("people", r#"{"version":1,"tickets":[1]}"#),
-        ("people", r#"{"version":"1","tickets":{}}"#),
-        ("retired", r#"{"version":1,"ids":{"3":true}}"#),
-        ("retired", r#"{"version":1,"ids":[3,"nine"]}"#),
-    ];
+    let bad = [("people", r#"{"version":1,"tickets":[1]}"#), ("people", r#"{"version":"1","tickets":{}}"#), ("retired", r#"{"version":1,"ids":{"3":true}}"#), ("retired", r#"{"version":1,"ids":[3,"nine"]}"#)];
     for (document, content) in bad {
         let d = fixture("takeover-zammad-damaged");
         let file = DOCUMENTS.iter().find(|x| x.0 == document).map(|x| x.1).unwrap();
@@ -297,4 +290,75 @@ fn ext_489_a_forgotten_account_whose_old_files_stayed_has_them_removed_and_never
         assert_eq!(left(&d), Vec::<String>::new());
         assert!(!store(&d).is_forgotten("Work"));
     }
+}
+
+/// The store with `document` declared at no more than `max_size` bytes.
+fn small_store(d: &TestDir, document: &str, max_size: u64) -> DeviceStore {
+    let mut decls = manifest().state;
+    decls.iter_mut().find(|x| x.id == document).unwrap().max_size = max_size;
+    with_old_files(d, "zammad", DeviceStore::new(d, "zammad", &decls))
+}
+
+/// The files of the old folder that start with `file` and were set aside.
+fn set_aside(d: &TestDir, file: &str) -> Vec<String> {
+    left(d).into_iter().filter(|n| n.starts_with(&format!("{file}.broken-"))).collect()
+}
+
+// spec: EXT-489, EXT-488
+#[test]
+fn ext_489_a_cursors_file_that_cannot_be_used_is_set_aside_and_the_sync_starts_without_it() {
+    let large = format!(r#"{{"version":1,"queries":{{"all":{{"text":"{}"}}}}}}"#, "x".repeat(300));
+    let huge = format!(r#"{{"version":1,"queries":{{"all":{{"text":"{}"}}}}}}"#, "x".repeat(900));
+    for content in ["{ not json", r#"{"version":2,"queries":{}}"#, large.as_str(), huge.as_str()] {
+        let d = fixture("takeover-zammad-cursors-unusable");
+        std::fs::write(old_dir(&d).join(CURSORS), content).unwrap();
+        let store = small_store(&d, "cursors", 200);
+        let reply = store.handle(&json!({"op": "read", "account": "Work", "vault": VAULT, "document": "cursors"})).unwrap();
+        assert!(reply.get("entries").is_none_or(|e| e == &json!({})), "{content}: {reply}");
+        store.handle(&json!({"op": "write", "account": "Work", "vault": VAULT, "document": "cursors", "set": {"a": 1}})).unwrap();
+        let kept = set_aside(&d, CURSORS);
+        assert_eq!(kept.len(), 1, "{content}: {:?}", left(&d));
+        assert_eq!(std::fs::read_to_string(old_dir(&d).join(&kept[0])).unwrap(), content);
+        assert!(!old_dir(&d).join(CURSORS).exists());
+    }
+}
+
+// spec: EXT-489, EXT-058
+#[test]
+fn ext_489_what_was_set_aside_goes_with_the_account_and_with_the_cache() {
+    let d = fixture("takeover-zammad-aside-drop");
+    for file in [CURSORS, PEOPLE] {
+        std::fs::write(old_dir(&d).join(format!("{file}.broken-1700000000")), "x").unwrap();
+    }
+    store(&d).handle(&json!({"op": "clear_cache"})).unwrap();
+    assert_eq!(set_aside(&d, CURSORS), Vec::<String>::new());
+    assert_eq!(set_aside(&d, PEOPLE).len(), 1, "what was data is not the cache");
+    store(&d).handle(&json!({"op": "forget", "account": "Work"})).unwrap();
+    assert_eq!(left(&d), Vec::<String>::new());
+}
+
+// spec: EXT-489
+#[test]
+fn ext_489_data_that_is_too_large_stays_with_words_and_nothing_is_lost() {
+    let many = (0..40).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    let retired = format!(r#"{{"version":1,"ids":[{many}]}}"#);
+    // (past what is read at all; read, but too large as a document)
+    for max_size in [50, retired.len() as u64 - 1] {
+        let d = fixture("takeover-zammad-too-large");
+        std::fs::write(old_dir(&d).join(RETIRED), &retired).unwrap();
+        for _ in 0..2 {
+            let e = small_store(&d, "retired", max_size).handle(&json!({"op": "read", "account": "Work", "vault": VAULT, "document": "retired"})).unwrap_err();
+            assert!(e.code == STATE_DAMAGED && e.message.contains(RETIRED) && e.message.contains("stays"), "{max_size}: {e}");
+        }
+        assert_eq!(std::fs::read_to_string(old_dir(&d).join(RETIRED)).unwrap(), retired);
+        assert!(kept(&d, "retired").is_none());
+        assert_eq!(read(&d, "retired").unwrap().as_object().unwrap().len(), 40, "with room for it, all of it is taken over");
+    }
+    // indented as the older add-on wrote it, a file may be larger than its document
+    let d = fixture("takeover-zammad-indented");
+    let indented = format!("{{\n  \"version\": 1,\n  \"ids\": [\n{}\n  ]\n}}", (0..40).map(|n| format!("                {n}")).collect::<Vec<_>>().join(",\n"));
+    std::fs::write(old_dir(&d).join(RETIRED), &indented).unwrap();
+    let max_size = indented.len() as u64 - 1;
+    small_store(&d, "retired", max_size).handle(&json!({"op": "read", "account": "Work", "vault": VAULT, "document": "retired"})).unwrap();
+    assert!(!old_dir(&d).join(RETIRED).exists());
 }
