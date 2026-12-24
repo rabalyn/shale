@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// (file, how many calls outside its test code, class, why)
-const CALLERS: [(&str, usize, &str, &str); 14] = [
+const CALLERS: [(&str, usize, &str, &str); 15] = [
     ("src/addons/migrate.rs", 1, "host-rewrite", "the move of an add-on's folders rewrites the links of the notes that name them (ADDON-022): the check line is rebased by note_rules::rewritten (OWN-013)"),
     ("src/addons/retire.rs", 1, "rule", "the anonymising of a layout note (EXT-102): the parts are merged and the person's blocks are made anonymous too (OWN-016)"),
     ("src/app.rs", 1, "person", "the person's own change of a note that is not open in a tab (a property, a task), applied only when the disk is what the index showed"),
@@ -18,6 +18,7 @@ const CALLERS: [(&str, usize, &str, &str); 14] = [
     ("src/app/capture.rs", 1, "person", "a capture the person made is written into the note they chose"),
     ("src/app/chat_archive.rs", 1, "rule", "the window's way of writing a chat note (CHAT-411): every writer of the archive goes through it, after owned::edit"),
     ("src/app/drops.rs", 1, "person", "text the person dropped into a note"),
+    ("src/app/move_job.rs", 1, "host-rewrite", "the links of a note that is open while what it links to moves (VAULT-072): the text is made by Vault::rewritten_links, which ends in note_rules::rewritten (OWN-013)"),
     ("src/app/person_link.rs", 1, "person", "a person note the person made from a link (PPL-023)"),
     ("src/app/person_note.rs", 1, "person", "a note the person moved into an address book becomes a person note (PPL-024)"),
     ("src/chat/archive/mod.rs", 1, "rule", "the vault as the archive's NoteIo in the tests"),

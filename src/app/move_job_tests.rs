@@ -619,3 +619,114 @@ fn ppl_067_a_lost_job_follows_the_waiting_value_under_the_hold_of_the_move() {
     }
     assert!(failed_in_the_job > 0, "no fault hit the waiting file");
 }
+
+/// [`window`] with the linking note open as well.
+fn with_open_linker(tag: &str) -> W {
+    let mut w = window(tag);
+    w.app.open(Path::new(LINKER), true);
+    w.quiet();
+    w
+}
+
+fn buffer(w: &W, rel: &str) -> String {
+    w.app.notes[Path::new(rel)].text.to_string()
+}
+
+fn type_into(w: &mut W, rel: &str, what: &str) {
+    let doc = w.app.notes.get_mut(Path::new(rel)).unwrap();
+    doc.text.push_str(what);
+    doc.dirty = true;
+}
+
+fn notes_on_disk(w: &W) -> usize {
+    fs::read_dir(&w.dir).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "md")).count()
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_linking_note_is_rewritten_in_its_buffer_as_one_undo_step() {
+    let mut w = with_open_linker("buffer");
+    let files = notes_on_disk(&w);
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    moved(&w);
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(notes_on_disk(&w), files, "no copy of a conflict");
+    index_is_the_disk(&w);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 file")), "{:?}", w.app.toasts);
+    let mut text = buffer(&w, LINKER);
+    assert!(w.app.undo.of(Path::new(LINKER)).undo(&mut text).is_some());
+    assert_eq!(text, "see [[Target]] here\n");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_link_typed_during_the_move_points_to_the_new_name() {
+    let mut w = with_open_linker("typed-link");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    type_into(&mut w, LINKER, "and [[Target#part|there]]\n");
+    finish(&mut w, open);
+    let want = "see [[Other]] here\nand [[Other#part|there]]\n";
+    assert_eq!(buffer(&w, LINKER), read(&w, LINKER));
+    assert_eq!(crate::note_props::unstamped(&buffer(&w, LINKER)), want);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_text_typed_during_the_move_is_in_the_index_the_window_takes() {
+    let mut w = window("typed-index");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    type_into(&mut w, TARGET, "typed-072\n");
+    finish(&mut w, open);
+    let v = w.app.vault.as_ref().unwrap();
+    assert!(v.notes[Path::new("Other.md")].text.contains("typed-072"));
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_lost_job_still_has_the_open_note_rewritten() {
+    let mut w = with_open_linker("lost-buffer");
+    let open = gate(&mut w);
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    start(&mut w, "Other");
+    finish(&mut w, open);
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    // the journal that was kept for this note went with its save
+    assert!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).is_empty());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_note_that_cannot_be_saved_keeps_its_new_link_and_the_journal() {
+    let mut w = with_open_linker("unsaved-buffer");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    open.send(()).unwrap();
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    w.app.finish_move_job();
+    drop(armed);
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(read(&w, LINKER), "see [[Target]] here\n");
+    assert!(w.app.notes[Path::new(LINKER)].dirty);
+    assert_eq!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).len(), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("not saved yet")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_note_changed_by_another_program_is_rewritten_from_its_new_text() {
+    let mut w = with_open_linker("changed-buffer");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    fs::write(w.dir.join(LINKER), "see [[Target]] here\nby somebody else\n").unwrap();
+    let files = notes_on_disk(&w);
+    w.app.vault.count();
+    finish(&mut w, open);
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\nby somebody else\n");
+    assert_eq!(notes_on_disk(&w), files);
+}

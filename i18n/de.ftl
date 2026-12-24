@@ -1165,6 +1165,7 @@ move-job-gone = „{$name}“ ist nicht mehr da, deshalb wurde nichts verschoben
 move-job-unsaved = „{$name}“ hat Änderungen, die nicht gespeichert werden konnten, deshalb wurde nichts verschoben
 move-job-cancelled = Das Verschieben wurde abgebrochen. Es wurde nichts geändert
 move-job-failed = „{$name}“ konnte nicht verschoben werden: {$why}
+move-job-note-unsaved = die neuen Links stehen in der offenen Notiz, sind aber noch nicht gespeichert
 move-job-panicked = ein interner Fehler hat es gestoppt; was fehlt, wird beim nächsten Start nachgeholt
 close-hold-moving-title = Dateien werden verschoben
 close-hold-moving-body = Shale schließt von selbst, wenn das Verschieben fertig ist. Wenn du jetzt schließt, bleibt das Verschieben stehen und geht beim nächsten Start weiter.

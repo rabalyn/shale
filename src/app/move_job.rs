@@ -11,7 +11,8 @@ use super::{diagram_index, formula_problems, links_message, rewrite_problems, Sh
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
-use crate::vault::{move_journal, rel_to_string, LinkUpdate, Vault};
+use crate::vault::move_claims::{Claims, Wanted};
+use crate::vault::{move_journal, rel_to_string, LinkUpdate, Stamp, Vault};
 use eframe::egui;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -42,7 +43,12 @@ struct Plan {
     is_dir: bool,
     update_links: bool,
     tell: Tell,
+    /// the open notes the job leaves to the window, from its start on
+    claims: Option<Claims>,
 }
+
+/// The links of the open notes, by the path each note has after the move.
+type OpenLinks = Vec<(PathBuf, Wanted)>;
 
 /// What the person is told when it is done.
 enum Tell {
@@ -216,7 +222,7 @@ impl ShaleApp {
             return Err(tr_args("move-job-gone", &[("name", rel_to_string(&rel).as_str())]));
         }
         let is_dir = v.abs(&rel).is_dir();
-        Ok(Plan { rel, to, is_dir, update_links, tell })
+        Ok(Plan { rel, to, is_dir, update_links, tell, claims: None })
     }
 
     pub(crate) fn move_busy_message(&self) -> String {
@@ -270,14 +276,18 @@ impl ShaleApp {
         }
     }
 
-    fn move_spawn(&mut self, plan: Plan, tree: Arc<TreeGuard>, reread: bool) -> Option<Stage> {
+    fn move_spawn(&mut self, mut plan: Plan, tree: Arc<TreeGuard>, reread: bool) -> Option<Stage> {
         // what the rest of the frame that asked for the move may have typed
         if let Err(why) = self.save_all_for_move(&tree) {
             self.toast(why);
             return None;
         }
         let seen = self.vault.changes();
-        let vault = self.vault.as_ref()?.detached();
+        let mut vault = self.vault.as_ref()?.detached();
+        // the open notes are the window's: the job does not write them
+        let open = self.notes.iter().filter(|(_, d)| d.unreadable.is_none()).map(|(rel, _)| rel.clone());
+        vault.claims = plan.update_links.then(|| Claims::new(&plan.rel, &plan.to, plan.is_dir, open));
+        plan.claims.clone_from(&vault.claims);
         let (rel, to, update_links) = (plan.rel.clone(), plan.to.clone(), plan.update_links);
         let base = move_journal::default_base();
         let books = self.vdata.settings.book_folders();
@@ -353,10 +363,13 @@ impl ShaleApp {
         }
         let Done { vault, mut result, mut failed } = done;
         let now = self.vault.changes();
-        if now == seen {
+        // (asked of the index from before the move: it is taken over or read again below)
+        let open = if now == seen {
+            let open = self.open_note_links(&plan);
             let old = self.vault.as_mut()?.take_over(*vault);
             // (without a thread the old index is dropped here, with the closure)
             let _ = std::thread::Builder::new().spawn(move || drop(old));
+            open
         } else {
             if tries < REREADS {
                 #[cfg(test)]
@@ -373,19 +386,22 @@ impl ShaleApp {
                     Err((_, (_, kept_result, kept_failed))) => (result, failed) = (kept_result, kept_failed),
                 }
             }
+            let open = self.open_note_links(&plan);
             self.vault.as_mut()?.rescan();
-        }
-        self.move_finish(plan, &tree, result, failed);
+            open
+        };
+        self.move_finish(plan, &tree, result, failed, open);
         None
     }
 
     /// The job is gone without a word: the window reads the folder itself and follows what the disk says moved, under its own hold of the lock.
     fn move_lost(&mut self, plan: Plan, tree: &TreeGuard) {
         tree.moved();
+        let open = self.open_note_links(&plan);
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
-        self.move_finish(plan, tree, Err(tr("move-job-panicked")), Vec::new());
+        self.move_finish(plan, tree, Err(tr("move-job-panicked")), Vec::new(), open);
     }
 
     fn forget_typed_titles(&mut self) {
@@ -394,31 +410,91 @@ impl ShaleApp {
         }
     }
 
-    fn move_finish(&mut self, plan: Plan, tree: &TreeGuard, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
-        let Plan { rel, to, is_dir, tell, .. } = plan;
+    /// Where the links of each open note that is left to the window have to point, asked before the window's index changes.
+    fn open_note_links(&self, plan: &Plan) -> OpenLinks {
+        let (Some(claims), Some(v)) = (&plan.claims, self.vault.as_ref()) else { return Vec::new() };
+        claims.window_notes().iter().filter_map(|before| Some((claims.after(before), v.links_of_open_note(claims, before, &self.notes.get(before)?.text)))).collect()
+    }
+
+    /// Change the links of the open notes in their buffers, one undo step each, and save them under the hold of the move. The journal that was
+    /// kept for them goes once every one is saved. A note that could not be saved is added to `failed`.
+    fn rewrite_open_notes(&mut self, tree: &TreeGuard, claims: Option<&Claims>, open: OpenLinks, changed: &mut Vec<PathBuf>, failed: &mut Vec<(PathBuf, String)>) {
+        let failures = failed.len();
+        for (rel, wanted) in open {
+            let Some(text) = self.notes.get(&rel).map(|d| d.text.to_string()) else { continue };
+            let Some(new) = self.vault.as_ref().and_then(|v| v.rewritten_links(&rel, &text, &wanted)) else { continue };
+            let done = if self.rewrite_saved_note(tree, &rel, &text, &new) { Ok(()) } else { self.edit_note_text_held(tree, &rel, &text, |_| Some(new.clone())) };
+            let linked = self.notes.get(&rel).is_some_and(|d| !d.dirty && self.vault.as_ref().is_some_and(|v| v.rewritten_links(&rel, &d.text, &wanted).is_none()));
+            match done {
+                Ok(()) if linked => changed.push(rel),
+                Ok(()) => failed.push((rel, tr("move-job-note-unsaved"))),
+                Err(why) => failed.push((rel, why)),
+            }
+        }
+        if let Some(journal) = claims.and_then(Claims::journal).filter(|_| failed.len() == failures) {
+            let _ = std::fs::remove_file(journal);
+        }
+    }
+
+    /// A buffer without edits holds what the file holds: the file gets the new links as the rewrite of a closed note does, with no `modified:`
+    /// for what the person did not type, and the buffer takes them as one undo step. False: not written (edited, or the write failed).
+    fn rewrite_saved_note(&mut self, tree: &TreeGuard, rel: &Path, text: &str, new: &str) -> bool {
+        if self.notes.get(rel).is_none_or(|d| d.dirty) {
+            return false;
+        }
+        let Some(v) = self.vault.as_mut() else { return false };
+        if !matches!(v.edit_note(tree, rel, |disk| (disk == text).then(|| new.to_string())), Ok(true)) {
+            return false;
+        }
+        if let Some(doc) = self.notes.get_mut(rel) {
+            self.undo.of(rel).checkpoint(&doc.text);
+            doc.text = new.to_string().into();
+            doc.base = Stamp::of(new);
+            self.undo.of(rel).checkpoint(new);
+        }
+        self.editors_follow(rel, text, new);
+        self.history.note_saved(rel);
+        true
+    }
+
+    /// The new index holds what is on disk; what is typed and not saved yet is put into it again.
+    fn index_unsaved_notes(&mut self) {
+        let unsaved: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(rel, _)| rel.clone()).collect();
+        for rel in unsaved {
+            if let (Some(doc), Some(v)) = (self.notes.get(&rel), self.vault.as_mut()) {
+                v.set_note_text(&rel, &doc.text);
+            }
+        }
+    }
+
+    fn move_finish(&mut self, plan: Plan, tree: &TreeGuard, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, open: OpenLinks) {
+        let Plan { rel, to, is_dir, tell, claims, .. } = plan;
         // an error can come after the files moved (a lost connection): the disk says
         let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
         if let Err(why) = &result {
             self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]));
             self.forget_typed_titles();
         }
-        if happened {
-            self.follow_and_tell(Some(tree), (rel, to, is_dir), tell, result, failed);
-        }
+        let mut changed = result.unwrap_or_default();
+        let mut failed = if happened { self.follow_move(Some(tree), &rel, &to, is_dir, &changed.changed, failed) } else { failed };
         self.settle_waiting(Some(tree));
         // (after the follow: a tab of a moved file has its new path by now)
         self.settle_after_swap();
+        self.index_unsaved_notes();
+        if happened {
+            // (after the reload above: the buffers without edits hold what the disk holds)
+            self.rewrite_open_notes(tree, claims.as_ref(), open, &mut changed.changed, &mut failed);
+            self.tell_done(tree, (rel, to), tell, &changed, &failed);
+        }
     }
 
-    fn follow_and_tell(&mut self, tree: Option<&TreeGuard>, (rel, to, is_dir): (PathBuf, PathBuf, bool), tell: Tell, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
-        let changed = result.unwrap_or_default();
-        let failed = self.follow_move(tree, &rel, &to, is_dir, &changed.changed, failed);
+    fn tell_done(&mut self, tree: &TreeGuard, (rel, to): (PathBuf, PathBuf), tell: Tell, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         match tell {
-            Tell::Renamed { notice } => self.tell_renamed(&rel, &to, notice, &changed, &failed),
+            Tell::Renamed { notice } => self.tell_renamed(&rel, &to, notice, changed, failed),
             Tell::Moved { into, person } => {
-                self.tell_moved(&rel, &to, &into, &changed, &failed);
+                self.tell_moved(&rel, &to, &into, changed, failed);
                 // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
-                if let (Some(p), Some(tree)) = (&person, tree) {
+                if let Some(p) = &person {
                     self.make_person_note(tree, &to, p.created.as_deref());
                 }
             }

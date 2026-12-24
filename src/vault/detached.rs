@@ -41,6 +41,7 @@ impl Vault {
             rescan_epoch,
             applied_print,
             failed_rewrites: _,
+            claims: _,
             prop_types,
             libraries,
             source_folders,
@@ -87,6 +88,7 @@ impl Vault {
             rescan_epoch: *rescan_epoch,
             applied_print: *applied_print,
             failed_rewrites: Vec::new(),
+            claims: None,
             prop_types: prop_types.clone(),
             libraries: libraries.clone(),
             source_folders: source_folders.clone(),
@@ -108,6 +110,7 @@ impl Vault {
     /// goes on above both, so no list that was made from either index is taken to be current, and a scan under way is stale.
     pub(crate) fn take_over(&mut self, mut done: Vault) -> Vault {
         debug_assert_eq!(self.uid, done.uid);
+        done.claims = None;
         done.libraries.clone_from(&self.libraries);
         done.source_folders.clone_from(&self.source_folders);
         done.diagram_suffixes.clone_from(&self.diagram_suffixes);

@@ -843,6 +843,8 @@ pub struct Vault {
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
+    /// The notes a move job leaves to the window (VAULT-072), set on the job's copy of the index only.
+    pub(crate) claims: Option<move_claims::Claims>,
     /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
     pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
@@ -880,6 +882,8 @@ pub mod watched;
 
 /// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
 pub(crate) mod move_journal;
+
+pub(crate) mod move_claims;
 
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
@@ -3551,6 +3555,9 @@ impl Vault {
                                 done.changed.push(c);
                             }
                         }
+                        if let Some(claims) = &self.claims {
+                            claims.renamed(&svg, &target);
+                        }
                         at = target;
                     }
                     Err(e) => done.formula_failures.push((svg.clone(), format!("could not be renamed: {e}"))),
@@ -3830,19 +3837,8 @@ impl Vault {
                 self.failed_rewrites.push((src, "it was changed by another program meanwhile".into()));
                 continue;
             }
-            let edits: Vec<_> = links
-                .iter()
-                .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
-                .map(|(l, want)| {
-                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
-                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
-                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
-                    };
-                    (range, new, want.clone())
-                })
-                .collect();
-            if edits.is_empty() {
+            let edits = self.link_edits(&src, &text, links.iter().map(|(l, want)| (l, want.as_path())), copied);
+            if edits.is_empty() || (!is_drawing && self.is_the_windows(&src, &text, &links)) {
                 continue;
             }
             if is_drawing {
@@ -3892,6 +3888,28 @@ impl Vault {
             }
         }
         done
+    }
+
+    /// The new text of each link of `text`, a note or drawing at `src`, that does not reach the file named beside it: (range, new text, that
+    /// file). With `copied` (a file and its copy) a link to the copy keeps the old file's name as its text.
+    fn link_edits<'a>(&self, src: &Path, text: &str, links: impl Iterator<Item = (&'a LinkSpan, &'a Path)>, copied: Option<(&Path, &Path)>) -> Vec<(std::ops::Range<usize>, String, PathBuf)> {
+        links
+            .filter(|(l, want)| self.resolve(&l.target, Some(src)).as_deref() != Some(*want))
+            .map(|(l, want)| {
+                let written = self.link_text_for(&markdown::written_target(text, l), want, src);
+                let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                    Some(name) => markdown::replace_target_showing(text, l, &written, &name.to_string_lossy()),
+                    None => (l.target_range.clone(), markdown::replace_target(text, l, &written)),
+                };
+                (range, new, want.to_path_buf())
+            })
+            .collect()
+    }
+
+    /// Whether the window holds the note `src`, so that a move job does not write it (VAULT-072): what its links have to reach is told then.
+    fn is_the_windows(&self, src: &Path, text: &str, links: &[(LinkSpan, PathBuf)]) -> bool {
+        let wanted = || links.iter().map(|(l, want)| (markdown::written_target(text, l), want.clone())).collect();
+        self.claims.as_ref().is_some_and(|c| !c.job_takes(src, wanted))
     }
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of

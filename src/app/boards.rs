@@ -435,7 +435,7 @@ impl ShaleApp {
     }
 
     /// The cursor of every editor that shows the note `rel` stays at its place in the text when the app changes it from `old` to `new`.
-    fn editors_follow(&mut self, rel: &Path, old: &str, new: &str) {
+    pub(super) fn editors_follow(&mut self, rel: &Path, old: &str, new: &str) {
         let Some(ctx) = self.ctx.clone() else { return };
         for tab in self.all_tabs_mut().filter(|t| matches!(&t.view, View::Note(p) if p == rel)) {
             tab.editor.follow_change(&ctx, old, new);
