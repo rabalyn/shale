@@ -66,10 +66,10 @@ Sounds and do not disturb (#807) and system notifications (#806) are at the end.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
-| NOTIF-051 | A global shortcut opens the newest unread notification and marks it read; with none unread nothing happens. | IS NOW | `ShaleApp::notify_keys` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+| NOTIF-051 | A command (with no default key, KEY-087) opens the newest unread notification and marks it read; with none unread nothing happens. | IS NOW | `ShaleApp::notify_keys` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work` |
 | NOTIF-052 | A global shortcut cycles to the next unread notification, from the newest to older ones, then back to the newest. | IS NOW | `Notifier::next_unread` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all` |
-| NOTIF-053 | A global shortcut dismisses every banner and marks every entry read. | IS NOW | `Notifier::dismiss_all` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
-| NOTIF-054 | The three shortcuts are rebindable commands, listed in the keymap, and clash with no other binding. | IS NOW | `keys::Action::NotifyOpenNewest`, `NotifyNext`, `NotifyDismissAll` | `notify/tests.rs::notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+| NOTIF-053 | A global shortcut dismisses every banner and marks every entry read. | IS NOW | `Notifier::dismiss_all` | `notify/tests.rs::notif_051_the_newest_unread_the_cycle_and_dismiss_all`, `notify/tests.rs::notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work` |
+| NOTIF-054 | The three notification commands are rebindable, listed in the keymap, and their default keys (the newest has none, KEY-087) clash with no other binding. | IS NOW | `keys::Action::NotifyOpenNewest`, `NotifyNext`, `NotifyDismissAll` | `notify/tests.rs::notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work` |
 
 ## Settings (NOTIF)
 

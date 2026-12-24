@@ -5,6 +5,7 @@ use super::completion::*;
 use super::index::*;
 use super::index_tests::{account, global, raw};
 use super::{ItemState, Kind};
+use crate::link_pages::Rest;
 use crate::link_prefix::Source;
 use std::sync::Arc;
 
@@ -130,7 +131,7 @@ fn frg_204_an_empty_index_and_a_text_that_finds_nothing_say_what_to_do() {
 #[test]
 fn frg_207_the_source_reads_the_snapshot_of_the_window_only_and_its_revision_moves_with_the_snapshot_the_views_and_the_style() {
     let _g = global();
-    let source: Arc<dyn Source> = Arc::new(Links);
+    let source: Arc<dyn Source> = Arc::new(Links::default());
     install(None);
     set_style(LabelStyle::Short);
     assert!(source.list("alpha").rows.is_empty(), "no snapshot: nothing is listed and nothing is asked of anybody");
@@ -148,5 +149,34 @@ fn frg_207_the_source_reads_the_snapshot_of_the_window_only_and_its_revision_mov
     let before = source.revision();
     viewed(&r, "1234567");
     assert_ne!(source.revision(), before, "a view moves it too");
+    install(None);
+}
+
+// spec: FRG-238, EXT-464
+#[test]
+fn frg_238_the_list_grows_a_page_at_a_time_to_every_match_and_the_rows_shown_stay() {
+    let _g = global();
+    let source = Links::default();
+    let many: Vec<Raw> = (1..=100).map(|i| issue("ada/shale", &i.to_string(), "same", i, ItemState::Open)).collect();
+    install(Some(Arc::new(snap(&many))));
+    let mut shown = source.list("same").rows;
+    assert_eq!((shown.len(), source.rest()), (crate::link_prefix::MAX_ROWS, Rest::More));
+    for _ in 0..10 {
+        if source.rest() != Rest::More {
+            break;
+        }
+        let before = source.revision();
+        source.more();
+        source.more();
+        assert_ne!(source.revision(), before, "an open list is made again");
+        let next = source.list("same").rows;
+        assert_eq!(next[..shown.len()], shown[..], "the rows shown stay where they are");
+        assert!(next.len() <= shown.len() + PAGE, "one page for one step, also when asked twice");
+        shown = next;
+    }
+    assert_eq!((shown.len(), source.rest()), (100, Rest::All));
+    assert_eq!(source.list("shale#7").rows[0].label.split(' ').next(), Some("shale#7"), "another text starts again");
+    source.closed();
+    assert_eq!(source.list("same").rows.len(), crate::link_prefix::MAX_ROWS, "a list opened again starts at its first rows");
     install(None);
 }

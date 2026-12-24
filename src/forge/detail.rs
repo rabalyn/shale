@@ -190,6 +190,7 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
     if shown.is_empty() {
         return;
     }
+    let count = shown.len();
     ui.horizontal_wrapped(|ui| {
         crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-ci")).strong().size(12.5)));
         for c in &shown {
@@ -205,6 +206,25 @@ fn checks(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, as
         }
     });
     super::job_log::show(ui, st, key);
+    more_rows(ui, st, key, sha.as_ref(), data, count);
+}
+
+/// The line after the jobs of a run or the checks of a commit that have more pages (FRG-237): scrolling to it, or a click, asks for the next one.
+fn more_rows(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, sha: Option<&ShaKey>, data: &DetailData, rows: usize) {
+    let rest = match sha {
+        Some(k) => st.checks_rest(k),
+        None => data.jobs.rest(),
+    };
+    let (rect, ask) = crate::link_pages::rest_line(ui, &mut st.more, rest, rows);
+    if let Some(rect) = rect {
+        st.rects.push(("forge:more-checks".into(), rect));
+    }
+    if ask {
+        match sha {
+            Some(k) => st.more_checks(k),
+            None => st.more_jobs(key),
+        }
+    }
 }
 
 fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
@@ -268,6 +288,10 @@ fn follow_button(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec
 
 /// The comment timeline: the comments that arrived, then the button for the next page (FRG-136).
 fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
+    // (a run has no comments; its further pages are of its jobs)
+    if key.r.kind == ItemKind::Run {
+        return;
+    }
     // the comments this window posted that no page has brought yet are drawn after the others, once each (FRG-185)
     let posted = st.posted_of(key, &data.comments);
     if data.comments.is_empty() && data.next_page.is_none() && posted.is_empty() {

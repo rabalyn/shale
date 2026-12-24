@@ -44,7 +44,7 @@ impl People {
         let file = VaultData::settings_path(vault);
         let rel = file.strip_prefix(vault).map_err(|_| "the settings file is not in the vault")?;
         let committed = git.run(vault, args!["cat-file", "blob", names::rev_path("HEAD", rel)])?;
-        let bytes = if committed.ok { Some(committed.stdout) } else { std::fs::read(&file).ok() };
+        let bytes = if committed.ok { Some(committed.stdout) } else { crate::fsutil::read(&file).ok() };
         let settings = match bytes {
             Some(b) => serde_json::from_slice::<VaultSettings>(&b).ok(),
             None => Some(VaultSettings::default()),

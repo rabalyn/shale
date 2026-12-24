@@ -171,7 +171,7 @@ fn read_the_lab(l: &Live) {
     let newest = ForgeListParams { account: ACCOUNT.into(), repo: LAB.into(), kind: ForgeItemKind::Commit, filter: ForgeListFilter::default(), page: 1, per_page: 30 };
     let commits = l.engine.list(&l.dyn_net, newest).unwrap_or_else(|e| panic!("commits: {e}"));
     let sha = commits.items.first().map(|c| c.id.clone()).expect("a commit in the lab repository");
-    l.engine.statuses(&l.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha }).unwrap_or_else(|e| panic!("statuses: {e}"));
+    l.engine.statuses(&l.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha, page: 0 }).unwrap_or_else(|e| panic!("statuses: {e}"));
     l.engine.runs(&l.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("runs: {e}"));
 }
 
