@@ -77,6 +77,13 @@ impl NoteEditor {
                 if let Some(a) = Self::paint_caption(ui, &link, rect, (base_size, max_w), id.with("caption"), found, numbered.as_deref()) {
                     *action = Some(a);
                 }
+                // a click on a diagram opens its tab at the page the link names (EXT-388; click and drag, as the caption: the text box under it would take a plain click)
+                if matches!(art, Art::Diagram(_)) {
+                    let resp = crate::clickable::pointer(ui.interact(rect, id.with("diagram-open"), egui::Sense::click_and_drag()));
+                    if resp.on_hover_text(crate::i18n::tr("diagram-embed-open")).clicked() {
+                        *action = Some(EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false, at: Some(link.range.start) });
+                    }
+                }
             }
             // the buttons, the position and the dots of a carousel below its image; ← and → while the pointer is over it and the text has no keyboard (EDIT-144)
             if let Some(&(_, k)) = bars.iter().find(|(i, _)| *i == idx) {
@@ -170,6 +177,7 @@ impl NoteEditor {
                 let pics = crate::drawing::pictures::textures(ui.ctx(), scene, vault, at);
                 crate::drawing::paint_thumbnail(painter, scene, rect.shrink(4.0), self.dark_canvas, &pics);
             }
+            Art::Diagram(held) => crate::diagram_embed::paint(painter, ui.ctx(), rect, held),
             Art::Audio(abs) => {
                 // the player is worked with the mouse alone: the keyboard stays with the text (MEDIA-004)
                 crate::media::widget::paint(ui, rect, &self.media, abs, rel, id, crate::media::widget::Keyboard::Leaves);

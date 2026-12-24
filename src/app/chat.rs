@@ -169,7 +169,7 @@ impl ShaleApp {
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
         if asked && self.chat.quit == crate::chat::composer::hold::Quit::No {
             // Cancel: the close that "Restart now" began is over, and a later close starts no new Shale
-            self.update.cancel_restart();
+            self.quit_called_off();
         }
         // the windows of messages that wait for their account, and the question before an act that ends an account deletes them (CHAT-575)
         if let Some(removal) = crate::chat::waiting_ui::dialogs(ctx, &mut self.chat) {

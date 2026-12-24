@@ -45,6 +45,8 @@ pub enum View {
     Base(PathBuf),
     /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
     Text(PathBuf),
+    /// a diagram whose file format an add-on provides, shown and, where the add-on can, edited (EXT-378, EXT-477); its state is `ShaleApp::diagram_tabs`
+    Diagram(PathBuf),
     Tasks,
     /// a graph view with its id (LINK-070): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`
     Graph(crate::graph::GraphId),
@@ -73,7 +75,7 @@ impl View {
 
     pub fn path(&self) -> Option<&Path> {
         match self {
-            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => Some(p),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => Some(p),
             _ => None,
         }
     }
@@ -277,6 +279,10 @@ pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
 mod crash_note;
+mod diagram_ask;
+mod diagram_index;
+mod diagram_save;
+mod diagram_tab;
 pub(crate) mod dialog_text;
 #[cfg(test)]
 mod dialog_text_tests;
@@ -926,6 +932,10 @@ pub struct ShaleApp {
     pub base_tabs: HashMap<PathBuf, crate::bases::tab::BaseTab>,
     /// What the tabs of text files remember: the line to scroll to (EDIT-202, LINK-026)
     pub text_tabs: HashMap<PathBuf, crate::text_view::ui::TextTab>,
+    /// The diagram tabs: their sessions with the add-ons' helpers, the pages read, the view and the layers shown (EXT-378)
+    pub diagram_tabs: diagram_tab::DiagramTabs,
+    /// The index of the diagrams of the add-ons' file formats for the links, the graph and the search (EXT-363)
+    pub diagram_index: diagram_index::DiagramIndexer,
     /// The icons of the ribbon and the right sidebar, and a drag of one of them (LAY-001).
     pub side: crate::sidebar_ui::SideState,
     /// the file list: the open folders and the row the keyboard is on
@@ -1119,6 +1129,9 @@ pub struct ShaleApp {
 
 /// How often the session state is looked at (NAV-041).
 const STATE_EVERY: Duration = Duration::from_secs(5);
+
+/// How often a LaTeX export fetches its diagrams before it gives up on a file that keeps changing (EXT-393).
+const MAX_DIAGRAM_ROUNDS: u8 = 3;
 
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
@@ -1462,10 +1475,7 @@ impl ShaleApp {
             Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),
             None => Default::default(),
         };
-        let (focus, focus_problem) = match persist.then(crate::focus_timer::state_path).flatten() {
-            Some(path) => crate::focus_timer::FocusTimer::restore(path, crate::time::now()),
-            None => Default::default(),
-        };
+        let (focus, focus_problem) = crate::focus_timer::FocusTimer::restore_saved(persist, crate::time::now());
         let mut app = ShaleApp {
             keymap: crate::keys::Keymap::from_overrides(&cfg.keybindings),
             cfg: cfg.clone(),
@@ -1490,6 +1500,8 @@ impl ShaleApp {
             drawings: HashMap::new(),
             base_tabs: HashMap::new(),
             text_tabs: HashMap::new(),
+            diagram_tabs: Default::default(),
+            diagram_index: Default::default(),
             side: crate::sidebar_ui::SideState::new(crate::sidebar::Layout::from_config(&cfg)),
             tree: FileTree::default(),
             search: SearchBox::default(),
@@ -2019,6 +2031,7 @@ impl ShaleApp {
         }
         // with nothing unsaved the lock of the vault that is left is not asked for: a job of that vault may hold it (SYNC-146)
         if self.first_dirty_buffer(Path::new("")).is_some() {
+            self.settle_diagrams(diagram_save::LEAVE_LIMIT);
             // (what stays unsaved is looked at below)
             let _ = self.flush_all();
         }
@@ -2026,6 +2039,7 @@ impl ShaleApp {
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             let bad = rel_to_string(&bad);
             self.toast(format!("“{bad}” has changes that could not be saved, so the vault is not switched"));
+            self.ask_about_unsaved_diagrams();
             return false;
         }
         true
@@ -2135,6 +2149,9 @@ impl ShaleApp {
                 // a canvas tab comes back as it was left: read-only, without the question
                 if crate::drawing::canvas::is_canvas_path(&rel) {
                     self.open_canvas_read_only(&rel, new_tab);
+                } else if self.vault.as_ref().and_then(|v| v.file(&rel)).is_some_and(|f| f.kind == FileKind::Other) {
+                    // (only a diagram tab is saved with a file of this kind: it comes back as one, and never starts a program, EXT-378)
+                    self.reopen_diagram(&rel, new_tab);
                 } else {
                     self.open(&rel, new_tab);
                 }
@@ -2288,6 +2305,9 @@ impl ShaleApp {
     }
 
     pub fn open(&mut self, rel: &Path, new_tab: bool) {
+        // a file that an add-on's format claims opens in the diagram tab (EXT-378); `kind_of` is not asked and the built-in kinds keep their suffixes
+        let kind = self.vault.as_ref().and_then(|v| v.file(rel)).map(|f| f.kind);
+        let diagram = matches!(kind, Some(FileKind::Text | FileKind::Other)) && kind.is_some_and(|k| self.diagram_claims(rel, k));
         let Some(v) = self.vault.as_ref() else { return };
         let Some(f) = v.file(rel) else {
             self.toast(format!("“{}” no longer exists", rel_to_string(rel)));
@@ -2301,6 +2321,11 @@ impl ShaleApp {
             }
             self.tree.expanded.insert(dir.to_path_buf());
             p = dir.parent();
+        }
+        if diagram {
+            self.show_view(View::Diagram(rel.to_path_buf()), new_tab);
+            self.remember_open_files();
+            return;
         }
         match f.kind {
             FileKind::Note => {
@@ -2515,6 +2540,10 @@ impl ShaleApp {
         if let Some(rel) = v.resolve(target, from.as_deref()) {
             self.open(&rel, new_tab);
             if let Some(h) = heading.filter(|h| !h.trim().is_empty()) {
+                // a page of a diagram file an add-on opens (`[[x.drawio#Page]]`, EXT-388): its tab shows it
+                if self.diagram_goto(&rel, &h) {
+                    return;
+                }
                 // a line of a text file (`[[file.rs#L10]]`, LINK-026): its tab scrolls there; another part is ignored
                 if self.vault.as_ref().and_then(|v| v.file(&rel)).is_some_and(|f| f.kind == FileKind::Text) {
                     if let Some(r) = crate::text_view::range::LineRange::parse(&h) {
@@ -2804,6 +2833,9 @@ impl ShaleApp {
     /// in the editor.
     pub fn goto_match(&mut self, rel: &Path, line: usize, col: usize) {
         self.open(rel, false);
+        if self.ask_diagram_page(rel, line) {
+            return;
+        }
         if let (Some(doc), Some(tab)) = (self.notes.get(rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
             let start = markdown::line_start_byte(&doc.text, line);
             let line_len = doc.text[start..].find('\n').unwrap_or(doc.text.len() - start);
@@ -3101,6 +3133,7 @@ impl ShaleApp {
             self.save_drawing(&tree, &rel);
         }
         self.autosave_texts(&tree, now, wait, limit);
+        self.autosave_diagrams(&tree, now, wait, limit);
     }
 
     /// Every open note, drawing and text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
@@ -3112,6 +3145,7 @@ impl ShaleApp {
             d.retry.look(d.dirty, d.last_edit);
         }
         self.look_at_texts();
+        self.look_at_diagrams();
     }
 
     /// When the first buffer that is not saved is due: `autosave_wait()` after its last edit, or at the latest `autosave_limit()` after the first
@@ -3119,7 +3153,8 @@ impl ShaleApp {
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let (wait, limit) = (autosave_wait(), autosave_limit());
         let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).min()
+        let diagrams = self.diagram_tabs.due(wait, limit).map(|(_, at)| at);
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).chain(diagrams).min()
     }
 
     /// What is told when a move or rename of `rel` to `to` took notes of a source type out of the addons folder: they stay
@@ -3282,7 +3317,7 @@ impl ShaleApp {
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
-                    View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
+                    View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => {
                         if let Some(np) = remap(p) {
                             *p = np;
                         }
@@ -4140,6 +4175,12 @@ impl ShaleApp {
             self.tex.begin_packages(ctx, &self.cfg.tex, names);
             tex.installing = self.tex.task.as_ref().filter(|t| t.kind == crate::pdf::tex::settings_ui::TaskKind::Packages).map(|t| t.handle.progress().text());
         }
+        if tex.diagrams_fetched() {
+            if let Err(why) = self.start_tex_export(d, ctx) {
+                d.error = Some(why);
+            }
+            return None;
+        }
         let made = tex.poll()?;
         let saved = self.save_pdf(&d.path, &made.pdf);
         if saved.is_ok() {
@@ -4153,6 +4194,14 @@ impl ShaleApp {
             self.toast(if notes.is_empty() { "Exported through LaTeX".to_string() } else { format!("Exported through LaTeX ({})", notes.join("; ")) });
         }
         Some(saved)
+    }
+
+    /// The Export button: a new export, so the rounds of fetching diagrams start again.
+    pub(crate) fn press_tex_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
+        if let Some(tex) = d.tex.as_mut() {
+            tex.fetch_rounds = 0;
+        }
+        self.start_tex_export(d, ctx)
     }
 
     /// Export through LaTeX: write the note as the chosen kind now, compile it as a job.
@@ -4178,30 +4227,46 @@ impl ShaleApp {
         if let Some(n) = tex.blocked_by().first() {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
-        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        // the diagrams are not asked for here, where the window would wait: the document takes those that were fetched and names the others
+        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?.clone(), tex.current_kind().ok_or("Choose a kind of document")?.clone());
+        let (set, kind) = (&set, &kind);
         // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
         crate::one_state::Mark::now(&v.root)?;
         let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
         held.own_save();
-        let doc = match &d.book {
-            // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
-            // a board: the board and its cards' notes (BOARD-031)
-            Some(book) if book.board => {
-                let board = crate::board::resolve::resolve(v, &book.folder)?;
-                crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-            Some(book) => {
-                let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
-                let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
-                crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-            None => {
-                let opts = crate::pdf::export::ExportOptions { column, thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
-                crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
-            }
-        };
+        // taken only now: with the files busy, what was fetched is kept for the next try
+        let mut prepared = std::mem::take(&mut tex.prepared);
+        let written = prepared.during(|| -> Result<crate::pdf::tex::writer::Document, String> {
+            Ok(match &d.book {
+                // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
+                // a board: the board and its cards' notes (BOARD-031)
+                Some(book) if book.board => {
+                    let board = crate::board::resolve::resolve(v, &book.folder)?;
+                    crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+                Some(book) => {
+                    let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
+                    let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
+                    crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+                None => {
+                    let opts = crate::pdf::export::ExportOptions { column, thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
+                    crate::pdf::tex::writer::write(&crate::pdf::tex::writer::Request { vault: v, rel: &d.rel, text: &text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
+                }
+            })
+        });
         drop(held);
+        let doc = written?;
         let ctx = ctx.clone();
+        if prepared.wants() > 0 {
+            if tex.fetch_rounds >= MAX_DIAGRAM_ROUNDS {
+                tex.fetch_rounds = 0;
+                return Err(crate::i18n::tr_args("diagram-export-changing", &[("name", &prepared.first_wanted())]));
+            }
+            // fetched in a job, then the document is written again, as one state of the vault
+            tex.prepared = prepared;
+            return if tex.fetch_diagrams(&busy, move || ctx.request_repaint()) { Ok(()) } else { Err("Another LaTeX export is still running".into()) };
+        }
         if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());
         }
@@ -4244,6 +4309,8 @@ impl ShaleApp {
             }
             // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
             self.graph_tab_closed(&closed.view);
+            // the last tab of a diagram: its session ends (EXT-384)
+            self.diagram_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
             if let View::Note(rel) | View::Drawing(rel) | View::Text(rel) = &closed.view {
                 if !self.all_tabs().any(|t| t.view == closed.view) {
@@ -4285,7 +4352,7 @@ impl ShaleApp {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx),
-            View::Drawing(_) => false,
+            View::Drawing(_) | View::Diagram(_) => false,
             // the view of a source may keep the keys of normal mode for itself (Space and f are mail keys, MAIL-061, MAIL-110)
             View::Source(s) if !s.descriptor().vim_normal => false,
             // the editor of the peek of a card has the keyboard in normal mode (BOARD-013)
@@ -4305,7 +4372,7 @@ impl ShaleApp {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
             View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx) || ctx.memory(|m| m.focused().is_none()),
-            View::Drawing(_) => false,
+            View::Drawing(_) | View::Diagram(_) => false,
             View::Boards if self.boards.peek.as_ref().is_some_and(|p| p.editor.vim_normal_keys(ctx)) => true,
             // a view of a source says when the keys are read in it (the compose window of mail keeps them)
             View::Source(s) => match s.descriptor().main_keys {
@@ -4998,6 +5065,13 @@ impl ShaleApp {
         self.deliver_left_inserts();
     }
 
+    /// Makes the fonts follow the settings and says what could not be had (CFG-035).
+    fn fonts_tick(&mut self, ctx: &egui::Context) {
+        if let Some(m) = self.fonts.sync(ctx, &self.cfg.fonts) {
+            self.toast(m);
+        }
+    }
+
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
     pub(crate) fn run_frame(&mut self, ui: &mut Ui) {
         // the end of a session saved everything and holds the vault's files until the process ends: nothing is drawn or saved any more (DATA-038)
@@ -5029,9 +5103,7 @@ impl ShaleApp {
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
-        if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
-            self.toast(m);
-        }
+        self.fonts_tick(ui.ctx());
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);
@@ -5041,6 +5113,7 @@ impl ShaleApp {
         self.media_tick(&ctx);
         self.file_copies_tick();
         self.media_index_tick(&ctx);
+        self.diagram_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
         self.tex_tick(&ctx);

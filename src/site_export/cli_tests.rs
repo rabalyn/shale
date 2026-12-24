@@ -187,3 +187,54 @@ fn data_040_a_folder_export_while_a_holder_replaces_files_reads_again_and_remove
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(tree(&f.out()), before, "the page of B is still in the export");
 }
+
+// spec: EXT-393, SITE-014
+#[test]
+fn ext_393_an_export_stopped_during_a_diagram_leaves_the_earlier_site_as_it_was() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::Ordering;
+    let f = Fixture::with("s393keep", "\"all_notes\": true", &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n"), ("Two.md", "two\n")]);
+    let source = FakeSource::new();
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    run(&args(&f, false)).0.unwrap();
+    let earlier = snapshot(&f.out());
+    let names = || {
+        let mut n: Vec<_> = std::fs::read_dir(f.out().parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        n.sort();
+        n
+    };
+    let before_names = names();
+    f.file("Plan.fake", "page, changed");
+    source.hold.store(true, Ordering::SeqCst);
+    let cancel = crate::busy::Cancel::default();
+    let (stop, hold, before) = (cancel.clone(), source.clone(), source.fetched());
+    let watcher = std::thread::spawn(move || {
+        crate::ui_test_support::poll_until("the diagram is asked for", || hold.fetched() > before);
+        stop.cancel();
+        // (the fetch ends by seeing the stop, so the hold is never let go)
+    });
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // break: no `refuse_stopped` in `build_with` or before `move_in`
+    let got = export(&args(&f, false), &[], false, &cancel, &mut out, &mut err);
+    watcher.join().unwrap();
+    assert!(got.is_err() && out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
+    assert_eq!(snapshot(&f.out()), earlier, "byte for byte and time for time");
+    assert_eq!(names(), before_names, "no staged files are left");
+}
+
+// spec: SITE-014
+#[test]
+fn site_014_a_stopped_export_of_a_site_without_notes_replaces_nothing() {
+    let f = Fixture::with("s014stopped", "\"all_notes\": true", &[("Note.md", "one\n")]);
+    run(&args(&f, false)).0.unwrap();
+    let earlier = snapshot(&f.out());
+    f.file(".shale/settings.json", "{\"version\": 1, \"publish\": {\"enabled\": false}}");
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // break: no `refuse_stopped` before `move_in` (the site of a vault with publishing off is made without a look at the stop)
+    assert!(export(&args(&f, false), &[], false, &cancel, &mut out, &mut err).is_err());
+    assert_eq!(snapshot(&f.out()), earlier);
+}

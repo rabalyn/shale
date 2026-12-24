@@ -86,6 +86,7 @@ pub struct ProcessLauncher {
     reads: Vec<PathBuf>,
     /// Folders the helper may also read and write (the output folder of a sink run, EXT-136)
     writes: Vec<PathBuf>,
+    address_space: Option<u64>,
     /// What the system can confine, when a test says (else [`crate::sandbox::support`]).
     #[cfg(test)]
     support: Option<crate::sandbox::Support>,
@@ -109,6 +110,7 @@ impl ProcessLauncher {
             caps: Capabilities::default(),
             reads: Vec::new(),
             writes: Vec::new(),
+            address_space: None,
             #[cfg(test)]
             support: None,
         })
@@ -135,6 +137,12 @@ impl ProcessLauncher {
         self
     }
 
+    /// The memory the helper may map, in bytes; none set unless asked for (the helpers that read file formats).
+    pub fn address_space(mut self, bytes: u64) -> ProcessLauncher {
+        self.address_space = Some(bytes);
+        self
+    }
+
     /// A folder the helper may also read and not write (an importer's input folder, EXT-146): added to the read rules of the policy.
     pub fn reads(mut self, dir: PathBuf) -> ProcessLauncher {
         self.reads.push(dir);
@@ -152,6 +160,7 @@ impl ProcessLauncher {
         let mut policy = super::sandbox::policy(&self.exe, dir, &self.caps);
         policy.read.extend(self.reads.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())));
         policy.write.extend(self.writes.iter().map(|w| std::path::absolute(w).unwrap_or_else(|_| w.clone())));
+        policy.budget.address_space = self.address_space.or(policy.budget.address_space);
         policy
     }
 

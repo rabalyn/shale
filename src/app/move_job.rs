@@ -7,7 +7,7 @@
 //! index changed meanwhile, the folder is read again off the window's thread first. No elapsed time decides anything but the wait for the lock.
 
 use super::person_note::PersonMove;
-use super::{formula_problems, links_message, rewrite_problems, ShaleApp};
+use super::{diagram_index, formula_problems, links_message, rewrite_problems, ShaleApp};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
@@ -161,6 +161,15 @@ impl ShaleApp {
         if !self.drag.paste.running.is_empty() || self.outside_copy.is_some() {
             return Err(tr("move-job-copying"));
         }
+        // a diagram is written by its add-on, which takes a moment: its edits are saved before the lock is taken (EXT-367)
+        if self.diagram_tabs.dirty().next().is_some() {
+            if self.sync.tree.try_hold().is_some() {
+                self.settle_diagrams(super::diagram_save::LEAVE_LIMIT);
+            } else {
+                // (asked for while the sync has the lock; written when the wait has got it, see `move_wait`)
+                self.ask_diagrams_to_save();
+            }
+        }
         self.move_job.stage = Some(match self.try_hold_sync_tree() {
             Some(tree) => {
                 let plan = self.plan_move(ask, &tree)?;
@@ -227,6 +236,8 @@ impl ShaleApp {
     }
 
     fn move_wait(&mut self, ask: Ask, since: f64, now: f64) -> Option<Stage> {
+        // (the frame is the move's, so nothing else takes in what the add-on answers for a diagram with edits)
+        self.look_at_diagrams();
         let Some(tree) = self.try_hold_sync_tree() else {
             if now - since >= super::sync::TREE_WAIT.as_secs_f64() {
                 self.toast("The sync is still changing files in the vault; try again in a moment".to_string());
@@ -234,6 +245,11 @@ impl ShaleApp {
             }
             return Some(Stage::Waiting { ask, since: Some(since) });
         };
+        self.write_built_diagrams(&tree);
+        // (the add-on has not answered yet: the move waits for it as it did for the lock)
+        if self.diagram_tabs.saving().next().is_some() && now - since < super::sync::TREE_WAIT.as_secs_f64() {
+            return Some(Stage::Waiting { ask, since: Some(since) });
+        }
         match self.plan_move(ask, &tree) {
             // the holder of the lock may have changed files that the window has not read yet: the job reads the folder first
             Ok(plan) => Some(Stage::Ready { plan, tree, reread: true }),
@@ -427,24 +443,24 @@ impl ShaleApp {
 
     pub(super) fn tell_renamed(&mut self, rel: &Path, to: &Path, notice: Option<String>, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, failed) {
-            self.toast(format!("{m}{}", formula_problems(changed)));
+            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}{}", links_message(changed), formula_problems(changed), self.left_addons_notice(rel, to)));
+            self.toast(format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
         }
     }
 
     pub(super) fn tell_moved(&mut self, rel: &Path, to: &Path, into: &Path, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         if let Some(m) = rewrite_problems("Moved", &changed.changed, failed) {
-            self.toast(format!("{m}{}", formula_problems(changed)));
+            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
         }
         if !into.as_os_str().is_empty() {
             self.tree.expanded.insert(into.to_path_buf());
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(changed), formula_problems(changed), self.left_addons_notice(rel, to)));
+        self.toast(format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
     }
 
     /// Drop the move that only waits for the lock: nothing was changed.
