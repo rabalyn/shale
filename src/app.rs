@@ -239,6 +239,9 @@ mod addons_move;
 mod addons_move_tests;
 #[cfg(test)]
 mod addons_tests;
+mod approve;
+#[cfg(test)]
+mod approve_tests;
 pub(crate) mod bib;
 mod boards;
 mod buffers;
@@ -748,6 +751,8 @@ pub enum Action {
         key: String,
         value: crate::properties::Value,
     },
+    /// an answer to a value that waits, or its undo (#1499)
+    Waiting(Box<crate::unlinked::approve::Act>),
     /// Confirm or Reject on the possible matches of the Zammad contact `rel` (ZAM-064): write the person's decision into it.
     MatchContact {
         rel: PathBuf,
@@ -3170,6 +3175,7 @@ impl ShaleApp {
         let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
+        self.waiting_moved(&tree, rel, to);
         self.after_move(rel, to, is_dir, &changed.changed);
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
         self.mark_moved_into_homes(&tree, rel, to, is_dir);
@@ -3330,6 +3336,7 @@ impl ShaleApp {
         let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, &to, true).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
+        self.waiting_moved(&tree, rel, &to);
         self.after_move(rel, &to, is_dir, &changed.changed);
         self.mark_moved_into_homes(&tree, rel, &to, is_dir);
         let failed = self.rewrite_reasons(failed);
@@ -4489,6 +4496,7 @@ impl ShaleApp {
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
                 Action::MatchContact { rel, decision } => self.match_contact(&rel, &decision),
+                Action::Waiting(act) => self.waiting_act(*act),
                 Action::RemoveProperty { rel, key } => self.remove_property(&rel, &key),
                 Action::AddProperty { rel, key, ty } => self.add_property(&rel, &key, ty),
                 Action::DeclareType { rel, key, ty } => self.set_property_type(&rel, &key, ty),
@@ -5283,6 +5291,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
         ReaderAction::MatchContact(decision) => app_actions.push(Action::MatchContact { rel: from.to_path_buf(), decision }),
+        ReaderAction::Waiting(entry, answer) => app_actions.push(Action::Waiting(Box::new(crate::unlinked::approve::Act::Answer(vec![*entry], answer)))),
         ReaderAction::RemoveProperty(key) => app_actions.push(Action::RemoveProperty { rel: from.to_path_buf(), key }),
         ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),

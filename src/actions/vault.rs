@@ -78,6 +78,11 @@ fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::
             Ok(done) => {
                 // a path that was worked out before is not to be trusted any more (SYNC-145)
                 tree.moved();
+                // PPL-067: the values that wait for it follow
+                let books = crate::vault_state::VaultData::load(vault).0.settings.book_folders();
+                if let Err(e) = crate::people::waiting::moved(tree, vault, &books, &f.rel, &to) {
+                    text.push_str(&format!("{shown}: the values that wait for it could not follow: {e}\n"));
+                }
                 links += done.changed.len();
                 text.push_str(&format!("{shown} -> {}\n", rel(&to)));
                 renamed.push(json!({ "from": shown, "to": rel(&to) }));

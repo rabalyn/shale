@@ -2,8 +2,9 @@
 
 use super::conflict_file::Wanted;
 use super::cycle::Report;
-use super::people_merge::{self, Outcome};
+use super::people_merge::{self, Differ, Outcome};
 use crate::git::{names, Git};
+use crate::people::waiting::store::{self, Kind, Record};
 use crate::vault_state::{VaultData, VaultSettings};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -20,12 +21,17 @@ pub(super) struct Change {
     pub wanted: Wanted,
     /// The keys to tell the person about (SYNC-133).
     pub differ: Vec<String>,
+    /// Our values of those keys, to be kept as waiting files before the path is written (PPL-062); `wanted.ours_copy` is then none.
+    pub waiting: Vec<Record>,
+    /// Our side, to be kept as a conflict copy when the waiting files cannot be written.
+    pub fallback: Option<Vec<u8>>,
 }
 
 impl Change {
     pub(super) fn tell(&self, report: &mut Report) {
-        if !self.differ.is_empty() && !report.differing.iter().any(|(p, _)| *p == self.path) {
-            report.differing.push((self.path.clone(), self.differ.clone()));
+        let list = if self.waiting.is_empty() { &mut report.differing } else { &mut report.waiting };
+        if !self.differ.is_empty() && !list.iter().any(|(p, _)| *p == self.path) {
+            list.push((self.path.clone(), self.differ.clone()));
         }
     }
 }
@@ -63,9 +69,29 @@ impl People {
         self.bases.len() == 1 && self.in_book(path)
     }
 
+    /// The waiting files for the values of ours that the merged note `bytes` at `path` does not hold (PPL-062); none when not every difference
+    /// is one value, then the copy keeps them.
+    pub(super) fn waiting(&self, path: &Path, bytes: &[u8], values: Option<Vec<Differ>>, device: &str) -> Vec<Record> {
+        let Some(values) = values else { return vec![] };
+        let identities = crate::vault::decode_note(bytes.to_vec()).map(|(text, _)| store::identities(&text)).unwrap_or_default();
+        let day = crate::today::today_string();
+        let source: String = device.chars().filter(|c| !c.is_control()).take(100).collect();
+        values.into_iter().map(|d| Record { note: path.to_path_buf(), identities: identities.clone(), field: d.key, source: source.clone(), day: day.clone(), kind: Kind::Field { value: d.ours, against: d.theirs } }).collect()
+    }
+
+    /// The address book of the waiting file or note `path`.
+    pub(super) fn book_of(&self, path: &Path) -> Option<PathBuf> {
+        store::book_of(path, &self.books)
+    }
+
+    /// Whether `path` is a waiting file of an address book.
+    pub(super) fn is_waiting_file(&self, path: &Path) -> bool {
+        self.book_of(path).is_some_and(|book| path.parent() == Some(&book.join(store::DIR)))
+    }
+
     /// The notes that git merged cleanly and that hold something else than the merge of their properties (SYNC-137): only notes both sides changed, and of those only
     /// the ones whose properties both changed (when one side left them alone, git's text is the other side's).
-    pub(super) fn clean_merge(&self, git: &Git, vault: &Path) -> Result<Vec<Change>, String> {
+    pub(super) fn clean_merge(&self, git: &Git, vault: &Path, device: &str) -> Result<Vec<Change>, String> {
         if self.books.is_empty() {
             return Ok(vec![]);
         }
@@ -87,27 +113,29 @@ impl People {
                 }
                 // (an empty revision is the index)
                 let (Some(b), Some(o), Some(t), Some(written)) = (blob(base, path)?, blob("HEAD", path)?, blob("MERGE_HEAD", path)?, blob("", path)?) else { continue };
-                let (bytes, keep_ours, differ) = if self.bases.len() > 1 {
+                let (bytes, keep_ours, differ, waiting) = if self.bases.len() > 1 {
                     if !matches!(people_merge::merge(&b, &o, &t), Outcome::Merged { .. } | Outcome::Refused { .. }) || people_merge::reads_clearly(&written) {
                         continue;
                     }
-                    (t.clone(), true, vec![])
+                    (t.clone(), true, vec![], vec![])
                 } else {
                     if !(people_merge::properties_changed(&b, &o) && people_merge::properties_changed(&b, &t)) {
                         continue;
                     }
                     match people_merge::merge(&b, &o, &t) {
                         Outcome::Other => continue,
-                        Outcome::Merged { bytes, differ } if differ.is_empty() && bytes == written => continue,
-                        Outcome::Merged { bytes, differ } => {
+                        Outcome::Merged { bytes, differ, .. } if differ.is_empty() && bytes == written => continue,
+                        Outcome::Merged { bytes, differ, values } => {
                             let keep = !differ.is_empty();
-                            (bytes, keep, differ)
+                            let waiting = self.waiting(path, &bytes, values, device);
+                            (bytes, keep, differ, waiting)
                         }
-                        Outcome::Refused { differ } => (t.clone(), true, differ),
+                        Outcome::Refused { differ } => (t.clone(), true, differ, vec![]),
                     }
                 };
-                let ours_copy = (keep_ours && o != bytes).then(|| o.clone());
-                out.push(Change { path: path.clone(), wanted: Wanted { bytes: Some(bytes), ours_copy }, differ });
+                let fallback = (keep_ours && o != bytes).then(|| o.clone());
+                let ours_copy = fallback.clone().filter(|_| waiting.is_empty());
+                out.push(Change { path: path.clone(), wanted: Wanted { bytes: Some(bytes), ours_copy }, differ, waiting, fallback });
             }
         }
         Ok(out)

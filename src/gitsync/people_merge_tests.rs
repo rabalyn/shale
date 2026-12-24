@@ -18,7 +18,7 @@ fn run(base: &str, ours: &str, theirs: &str) -> Outcome {
 /// The merged text and the keys that differ; panics on anything else.
 fn merged(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
     match run(base, ours, theirs) {
-        Outcome::Merged { bytes, differ } => (String::from_utf8(bytes).unwrap(), differ),
+        Outcome::Merged { bytes, differ, .. } => (String::from_utf8(bytes).unwrap(), differ),
         other => panic!("not merged: {other:?}\n{ours}\n{theirs}"),
     }
 }
