@@ -24,7 +24,7 @@ impl ShaleApp {
     pub(crate) fn global_key(&mut self, ui: &Ui) -> Option<KeyAction> {
         // while a sequence of the note view waits for its second chord (Ctrl+K Ctrl+0, KEY-077) that chord is not a Global key
         let waiting = ui.input(|i| self.keymap.is_waiting(crate::keys::Scope::NoteView, i.time));
-        let pressed = if waiting { None } else { ui.input_mut(|i| self.keymap.poll(i, crate::keys::Scope::Global)) };
+        let pressed = if waiting { None } else { self.poll_beside_list(ui, crate::keys::Scope::Global, false) };
         pressed.or_else(|| self.palette.take_action())
     }
 

@@ -633,7 +633,7 @@ impl Open {
         let width = LONG_WIDTH.min(ui.ctx().content_rect().width() - 40.0).max(200.0);
         ui.set_width(width);
         let pictured = self.source.as_ref().is_some_and(|s| s.pictured());
-        let height = ui.spacing().interact_size.y.max(if pictured { ROW_PICTURE.y } else { 0.0 });
+        let height = crate::link_pages::row_height(ui).max(if pictured { ROW_PICTURE.y } else { 0.0 });
         let mut scroll = std::mem::take(&mut self.scroll);
         let near = scroll.show(ui, (rows, MAX_ROWS, height, self.rest.can_ask()), |ui, range| {
             let pictures = self.pictures(ui.ctx(), range.clone());
@@ -779,7 +779,7 @@ fn row_label(ui: &mut Ui, row: &Row, selected: bool, one_line: bool) -> bool {
         job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
     }
     let button = egui::Button::selectable(selected, job);
-    let r = ui.add(if one_line { button.truncate() } else { button });
+    let r = ui.add(if one_line { button.truncate().min_size(egui::vec2(0.0, crate::link_pages::row_height(ui))) } else { button });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, row_words(row)));
     r.clicked()
 }
