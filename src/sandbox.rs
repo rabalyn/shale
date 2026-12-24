@@ -67,6 +67,10 @@ pub struct Policy {
     /// keeps the folders by Landlock and the seccomp filter lets the agent make its socket); empty for every other program
     #[cfg(any(target_os = "macos", test))]
     pub listen_sockets: Vec<PathBuf>,
+    /// write folders that the program may write in but never remove or rename (EXT-482): a helper could else put a link in the
+    /// place of its exchange folder. Only the macOS profile needs them named; on Linux Landlock gives no right in the folder above
+    #[cfg(any(target_os = "macos", test))]
+    pub pinned: Vec<PathBuf>,
     /// how much of the computer it may use up (Unix; no limit by default)
     pub budget: Budget,
     /// which of Shale's environment variables it gets
@@ -699,6 +703,10 @@ pub mod sbpl {
         if !writable.is_empty() {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
+        // after the rule above, so that it wins
+        for folder in policy.pinned.iter().filter(|p| names_a_place(p)) {
+            text.push_str(&format!("(deny file-write-unlink (literal {}))\n", literal(folder)?));
+        }
         if policy.macos_helper && policy.network {
             // outbound only (EXT-079): a helper connects to a host, it never listens; no UDP, as the resolver is reached through its unix socket (checked on a Mac: a bind or a UDP send is refused, a name still resolves)
             if policy.ports.is_empty() {
@@ -791,7 +799,7 @@ mod imp {
             return Launch { program, ..plain };
         }
         let both = |paths: &[PathBuf]| -> Vec<PathBuf> { paths.iter().flat_map(|p| sbpl::with_real(p)).collect() };
-        let real = Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), ..policy.clone() };
+        let real = Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), pinned: both(&policy.pinned), ..policy.clone() };
         let Some(profile) = sbpl::profile(&real) else {
             tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
             return plain;

@@ -33,6 +33,7 @@ pub mod adapter;
 pub mod banner;
 pub mod binding;
 pub mod clicks;
+pub mod device_state;
 pub mod folders;
 pub mod index;
 pub mod ledger;

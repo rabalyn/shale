@@ -169,13 +169,17 @@ impl ShaleApp {
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
         if asked && self.chat.quit == crate::chat::composer::hold::Quit::No {
             // Cancel: the close that "Restart now" began is over, and a later close starts no new Shale
-            self.update.cancel_restart();
+            self.quit_called_off();
         }
         // the windows of messages that wait for their account, and the question before an act that ends an account deletes them (CHAT-575)
         if let Some(removal) = crate::chat::waiting_ui::dialogs(ctx, &mut self.chat) {
             if self.chat_account_action(crate::chat::accounts_ui::action_of(&removal), true) {
                 self.save_config();
             }
+        }
+        // the question about messages that waited more than a day (CHAT-583)
+        if let Some(room) = crate::chat::held_ui::dialogs(ctx, &mut self.chat) {
+            self.open_chat_room(room, false);
         }
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline

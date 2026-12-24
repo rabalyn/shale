@@ -274,6 +274,7 @@ fn panel_rename_dialog_renames_shows_errors_and_cancels() {
     p.type_text(Show::Modals, "Thoughts");
     p.key(Show::Modals, Key::Enter);
     assert!(p.app.modal.is_none());
+    p.app.finish_move_job();
     assert!(p.dir.join("Thoughts.md").exists() && !p.dir.join("Notes and links.md").exists());
     // Cancel changes nothing
     p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Thoughts.md"), name: "Other".into(), error: None });
@@ -1677,16 +1678,17 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     let note = std::path::Path::new("Inbox.md");
     p.app.open(note, false);
     let ctx = p.ctx.clone();
-    // no server: nothing to insert (DMS-030)
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), None);
+    // no server: nothing is done (DMS-030)
+    p.app.dms_pick(7, "Rechnung", note, String::new(), true, &ctx);
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
     p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl"));
     let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
     // the vault's default is a link: no question, no download
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), Some(link.clone()));
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), false, &ctx);
     assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
     // Alt+Shift+L takes the other one: a download, which asks first (DMS-043)
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()), "the link is the placeholder");
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
     assert!(matches!(p.app.modal, Some(Modal::PaperlessConsent { id: 7, .. })));
     assert!(p.app.dms.downloads.is_empty(), "nothing is fetched before the yes");
     // the placeholder is in the note
@@ -1721,7 +1723,7 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-dl"));
     // the answer is kept: the next download of this vault asks no more (DMS-043)
     assert!(crate::dms::consent::given(&root));
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
     assert!(p.app.modal.is_none());
     assert_eq!(p.app.dms.downloads.len(), 1);
     p.app.vdata.settings.paperless.pick = Pick::Download;
@@ -1736,7 +1738,7 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
         p.app.dms_tick(&ctx);
     }
     let before = std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0);
-    assert!(p.app.dms_pick(8, "Brief", note, false, &ctx).is_some());
+    p.app.dms_pick(8, "Brief", note, format!("[Brief]({}/documents/8/details)", fake.address()), false, &ctx);
     assert!(p.app.dms.downloads.is_empty(), "the note's key wins over the vault's default");
     assert_eq!(std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0), before);
 }
@@ -1755,7 +1757,7 @@ fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written
     p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl-busy"));
     let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
     let seen = p.app.notes.get(note).unwrap().text.clone();
     p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
     p.click(Show::Modals, "Allow");
@@ -1800,11 +1802,12 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     assert!(crate::secrets::paperless_secret(&fake.address()).is_none());
     let root = p.app.vault.as_ref().unwrap().root.clone();
     crate::dms::consent::give(&root).unwrap();
-    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    let link = format!("[Brief]({}/documents/3/details)", fake.address());
+    p.app.dms_pick(3, "Brief", note, link.clone(), false, &ctx);
     assert!(p.app.dms.downloads.is_empty());
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok"));
     let before = p.app.notes.get(note).unwrap().text.clone();
-    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    p.app.dms_pick(3, "Brief", note, link, false, &ctx);
     for _ in 0..400 {
         if p.app.dms.downloads.is_empty() {
             break;
@@ -1816,6 +1819,118 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     assert_eq!(p.app.notes.get(note).unwrap().text, before, "the note is untouched");
     let (y, m, _) = crate::media::local_date();
     assert!(crate::dms::origin::load(&root).is_empty() && !root.join(format!("z_media/{y}/{m:02}")).exists(), "nothing was saved");
+}
+
+/// A window with a Paperless server that answers a download, the vault set to download, and `Inbox.md` holding `text`.
+#[cfg(unix)]
+fn paperless_download(tag: &str, text: &str) -> (P, crate::dms::fake_server::FakePaperless, String) {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let url = format!("{}/documents/7/details", fake.address());
+    let text = text.replace("URL", &url);
+    let mut p = P::new(tag, &[("Inbox.md", &text)]);
+    p.app.open(std::path::Path::new("Inbox.md"), false);
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), pick: Pick::Download, ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-bar"));
+    (p, fake, url)
+}
+
+#[cfg(unix)]
+fn paperless_done(p: &mut P) {
+    let ctx = p.ctx.clone();
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+}
+
+/// What the one file saved makes of the placeholder of a document with `title`, as it stands outside a table.
+#[cfg(unix)]
+fn paperless_arrived(p: &P, title: &str) -> String {
+    let record = crate::dms::origin::load(&p.app.vault.as_ref().unwrap().root);
+    assert_eq!(record.len(), 1, "the file is saved and recorded");
+    let base = p.app.vdata.settings.paperless.url.clone();
+    crate::dms::pick::arrived(&crate::media::link_for(std::path::Path::new(&record[0].file)), &base, 7, title)
+}
+
+// spec: DMS-069, DMS-043
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_in_a_table_row_becomes_the_file_in_its_cell_and_consent_is_asked_first() {
+    const ROW: &str = "| a | b |\n|---|---|\n| [Plan A1\\|22](URL) | x |\n";
+    let (mut p, fake, url) = paperless_download("dms-bar-row", ROW);
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    let link = format!("[Plan A1\\|22]({url})");
+    p.app.dms_pick(7, "Plan A1|22", note, link.clone(), false, &ctx);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { link: l, .. }) if *l == link), "asked first, with the link as written");
+    assert!(fake.requests().is_empty() && p.app.dms.downloads.is_empty());
+    p.click(Show::Modals, "Allow");
+    paperless_done(&mut p);
+    let put = crate::markdown::escape_bars(&paperless_arrived(&p, "Plan A1|22"));
+    let text = crate::note_props::unstamped(&p.app.notes[note].text);
+    assert_eq!(text, ROW.replace("URL", &url).replace(&link, &put));
+    let row = text.lines().nth(2).unwrap();
+    assert_eq!(crate::table::split_cells(row).len(), 2, "{row}");
+}
+
+// spec: DMS-069
+#[cfg(unix)]
+#[test]
+fn dms_069_a_title_with_a_bar_outside_a_table_gets_no_backslash() {
+    let (mut p, _fake, url) = paperless_download("dms-bar-out", "See [Plan A1|22](URL) now.\n");
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    crate::dms::consent::give(&p.app.vault.as_ref().unwrap().root).unwrap();
+    p.app.dms_pick(7, "Plan A1|22", note, format!("[Plan A1|22]({url})"), false, &ctx);
+    paperless_done(&mut p);
+    let put = paperless_arrived(&p, "Plan A1|22");
+    assert!(!put.contains('\\'), "{put}");
+    assert_eq!(crate::note_props::unstamped(&p.app.notes[note].text), format!("See {put} now.\n"));
+}
+
+// spec: DMS-069
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_that_is_edited_or_there_twice_leaves_the_note_as_it_is_and_the_file_is_saved() {
+    let cases = [("dms-bar-edit", "| a |\n|---|\n| [Plan A1\\|23](URL) |\n", "is not in the note any more"), ("dms-bar-twice", "| a |\n|---|\n| [Plan A1\\|22](URL) |\n| [Plan A1\\|22](URL) |\n", "is in the note more than once")];
+    for (tag, before, says) in cases {
+        let (mut p, _fake, url) = paperless_download(tag, before);
+        let note = std::path::Path::new("Inbox.md");
+        let ctx = p.ctx.clone();
+        let root = p.app.vault.as_ref().unwrap().root.clone();
+        crate::dms::consent::give(&root).unwrap();
+        let (text, disk) = (p.app.notes[note].text.to_string(), std::fs::read(root.join(note)).unwrap());
+        p.app.dms_pick(7, "Plan A1|22", note, format!("[Plan A1\\|22]({url})"), false, &ctx);
+        paperless_done(&mut p);
+        paperless_arrived(&p, "Plan A1|22");
+        assert_eq!(p.app.notes[note].text.to_string(), text, "{tag}");
+        assert!(!p.app.notes[note].dirty, "{tag}");
+        assert_eq!(std::fs::read(root.join(note)).unwrap(), disk, "{tag}");
+        assert!(p.app.toasts.iter().any(|(t, _)| t.contains(says)), "{tag}: {:?}", p.app.toasts);
+    }
+}
+
+// spec: DMS-069, DMS-058
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_already_in_a_table_row_is_downloaded_into_its_cell() {
+    const ROW: &str = "| a |\n|---|\n| [Plan A1\\|22](URL) |\n";
+    let (mut p, _fake, url) = paperless_download("dms-bar-menu", ROW);
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    p.app.dms_download_link(note, &url, &ctx);
+    // (the document is named as it is read, not as the row writes it)
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { title, .. }) if title == "Plan A1|22"));
+    p.click(Show::Modals, "Allow");
+    paperless_done(&mut p);
+    let put = crate::markdown::escape_bars(&paperless_arrived(&p, "Plan A1|22"));
+    assert_eq!(crate::note_props::unstamped(&p.app.notes[note].text), format!("| a |\n|---|\n| {put} |\n"));
 }
 
 // spec: DMS-058, DMS-040, DMS-043, DMS-061
@@ -1858,7 +1973,7 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
     // Download asks for the consent of the vault first, with the link that stands in the note as the placeholder (DMS-043)
     let download = pick(&p.app, Choice::Download);
     p.app.dms_link_pick(download, &ctx);
-    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: Some(l), .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: l, .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
     p.click(Show::Modals, "Allow");
     assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
     let mut ticks = 0;

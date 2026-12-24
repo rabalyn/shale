@@ -320,7 +320,26 @@ impl ShaleApp {
                 }
             }
         }
-        // tabs pointing at files that vanished
+        self.empty_vanished_tabs();
+    }
+
+    /// The index was swapped or read during a move, so the next scan finds nothing new: every open buffer without unsaved edits takes
+    /// what the disk holds now (DATA-002), and a tab of a file that is gone is emptied.
+    pub(super) fn settle_after_swap(&mut self) {
+        let Some(v) = self.vault.as_ref() else { return };
+        let differs = |rel: &PathBuf, d: &crate::app::NoteDoc| v.notes.get(rel).is_some_and(|n| !d.holds_failed_text(n) && (d.text.as_str() != n.text.as_str() || d.unreadable != n.unreadable));
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(rel, d)| !d.dirty && differs(rel, d)).map(|(rel, _)| rel.clone()).collect();
+        let changed_drawing = |rel: &PathBuf, d: &DrawingDoc| crate::fsutil::read_to_string(v.abs(rel)).is_ok_and(|t| Stamp::of(&t) != d.base);
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(rel, d)| !d.dirty && changed_drawing(rel, d)).map(|(rel, _)| rel.clone()).collect();
+        let texts: Vec<PathBuf> = self.text_tabs.keys().cloned().collect();
+        for rel in notes.iter().chain(&drawings).chain(&texts) {
+            self.reload_buffer(rel);
+        }
+        self.empty_vanished_tabs();
+    }
+
+    fn empty_vanished_tabs(&mut self) {
+        let Some(v) = self.vault.as_ref() else { return };
         let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).collect();
         for t in self.all_tabs_mut() {
             if let Some(p) = t.view.path() {

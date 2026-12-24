@@ -7,20 +7,26 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
 use crate::diagram_canvas::{
-    blocker, box_scale, dist_to_segment, far_corner, marquee_rect, min_scale, paint_grid, panel_frame, point_in_poly, resize_corners, rotate_about, selection_box, with_opacity, zoom_controls, Camera, History, UiRects, CORNER_HIT_PX,
+    add_to_selection, blocker, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head,
+    paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, with_opacity, zoom_controls, Camera, History,
+    UiRects, ACCENT, CORNER_HIT_PX, HEADS, STROKE_STYLES,
 };
 pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
+#[cfg(test)]
+mod group_tests;
+mod groups;
+mod keys;
 use connect::*;
 use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
 mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
-mod layout;
 mod links;
 pub(crate) mod pictures;
 mod text_box;
@@ -272,7 +278,6 @@ pub fn new_id(rng: &mut Rng) -> String {
 
 pub const STROKE_COLORS: [&str; 6] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#9c36b5"];
 pub const BG_COLORS: [&str; 6] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#eebefa"];
-const ACCENT: Color32 = Color32::from_rgb(105, 101, 219);
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
@@ -383,17 +388,6 @@ fn hatch_lines(poly: &[Pos2], gap: f32, angle: f32) -> Vec<[Pos2; 2]> {
     out
 }
 
-fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<Shape>) {
-    match style {
-        "dashed" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 4.0 + 4.0, stroke.width * 3.0 + 3.0)),
-        "dotted" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 2.5 + 3.0, stroke.width * 0.6 + 0.5)),
-        "sparsedots" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 5.0 + 8.0, stroke.width * 0.7 + 0.6)),
-        "longdash" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 8.0 + 14.0, stroke.width * 3.0 + 6.0)),
-        "dashdot" => out.extend(Shape::dashed_line_with_offset(&points, stroke, &[stroke.width * 5.0 + 10.0, stroke.width * 0.6 + 0.8], &[stroke.width * 2.0 + 4.0, stroke.width * 2.0 + 4.0], 0.0)),
-        _ => out.push(Shape::line(points, stroke)),
-    }
-}
-
 /// Paint all elements. `dark` turns colours into their dark-canvas variants.
 pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bool, skip_id: Option<&str>, pics: &crate::drawing::pictures::Pictures) {
     let mut shapes = Vec::new();
@@ -447,7 +441,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             if is_closed_line(e) {
                 if let Some(bg) = col(&e.background_color) {
-                    out.push(Shape::convex_polygon(to_s(pts.clone()), bg, Stroke::NONE));
+                    crate::diagram::solid_polygon(to_s(pts.clone()), bg, out);
                 }
             }
             let passes = if rough > 0.0 { 2 } else { 1 };
@@ -455,21 +449,6 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
                 let r = roughen(&pts, false, rough * 0.8, &mut rng);
                 stroke_shapes(to_s(r), stroke, &e.stroke_style, out);
             }
-            let head = |tip: Pos2, from: Pos2, out: &mut Vec<Shape>| {
-                let d = tip - from;
-                let len = d.length();
-                if len < 0.1 {
-                    return;
-                }
-                let size = (len * 0.4).min(24.0 + e.stroke_width as f32 * 2.0);
-                let dir = d / len;
-                for a in [0.45f32, -0.45] {
-                    let (s, c) = a.sin_cos();
-                    let back = Vec2::new(-dir.x * c + dir.y * s, -dir.x * s - dir.y * c) * size;
-                    out.push(Shape::line_segment([view.to_screen(tip), view.to_screen(tip + back)], stroke));
-                }
-            };
-            let _ = &head;
             let solid = Stroke::new(width, stroke_col);
             if let Some(k) = e.arrowhead("endArrowhead") {
                 paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.stroke_width as f32, solid, view, out);
@@ -526,11 +505,7 @@ pub fn paint_thumbnail(painter: &egui::Painter, scene: &Scene, rect: Rect, dark:
         painter.text(rect.center(), Align2::CENTER_CENTER, "Empty drawing", FontId::proportional(13.0), Color32::GRAY);
         return;
     };
-    let b = b.expand(20.0);
-    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(1.5);
-    let content = b.size() * zoom;
-    let origin = rect.center() - content / 2.0;
-    let view = View { origin, offset: -b.min.to_vec2(), zoom };
+    let view = fit_rect(b, rect, 20.0, 1.5);
     paint_scene(&painter.with_clip_rect(rect), scene, &view, dark, None, pics);
 }
 
@@ -541,15 +516,9 @@ pub fn hit(e: &Element, p: Pos2, tol: f32) -> bool {
     match e.kind.as_str() {
         "rectangle" | "diamond" | "ellipse" => {
             let poly = outline(e);
-            point_in_poly(p, &poly) || (0..poly.len()).any(|i| dist_to_segment(p, poly[i], poly[(i + 1) % poly.len()]) < tol)
+            hit_outline(p, &poly, tol)
         }
-        "line" | "arrow" | "freedraw" => {
-            let pts = linear_points(e);
-            if pts.len() == 1 {
-                return (pts[0] - p).length() < tol;
-            }
-            pts.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) < tol + e.stroke_width as f32)
-        }
+        "line" | "arrow" | "freedraw" => hit_path(p, &linear_points(e), tol, e.stroke_width as f32),
         _ => e.bounds().expand(tol * 0.5).contains(p),
     }
 }
@@ -708,6 +677,8 @@ pub struct DrawingDoc {
     pub tool: Tool,
     pub tool_locked: bool,
     pub selection: Vec<String>,
+    /// the group a double-click has gone into (DRAW-024); never saved
+    entered: Option<String>,
     pub style: Style,
     drag: Drag,
     editing_text: Option<String>,
@@ -768,6 +739,7 @@ impl DrawingDoc {
             tool: Tool::Select,
             tool_locked: false,
             selection: vec![],
+            entered: None,
             style: Style::default(),
             drag: Drag::None,
             editing_text: None,
@@ -1006,6 +978,7 @@ impl DrawingDoc {
                 }
             }
         }
+        self.regroup_copies(&new_sel);
         self.selection = new_sel;
         self.changed();
     }
@@ -1058,86 +1031,14 @@ impl DrawingDoc {
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.ui_rects.push("canvas", rect);
-        let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
+        let bg = canvas_background(dark);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
         self.camera.fit_once(rect, || self.scene.bounds());
 
-        // ---- keyboard
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && (resp.contains_pointer() || resp.has_focus()) {
-            let mut undo = false;
-            let mut redo = false;
-            let mut dup = false;
-            let mut all = false;
-            let mut tool = None;
-            ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z) || i.consume_key(egui::Modifiers::COMMAND, Key::Y) {
-                    redo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::Z) {
-                    undo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::D) {
-                    dup = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::A) {
-                    all = true;
-                } else if !i.modifiers.command && !i.modifiers.alt {
-                    let keys = [
-                        (Key::Num1, Tool::Hand),
-                        (Key::H, Tool::Hand),
-                        (Key::Num2, Tool::Select),
-                        (Key::V, Tool::Select),
-                        (Key::Num3, Tool::Rectangle),
-                        (Key::R, Tool::Rectangle),
-                        (Key::Num4, Tool::Diamond),
-                        (Key::D, Tool::Diamond),
-                        (Key::Num5, Tool::Ellipse),
-                        (Key::O, Tool::Ellipse),
-                        (Key::Num6, Tool::Arrow),
-                        (Key::A, Tool::Arrow),
-                        (Key::Num7, Tool::Line),
-                        (Key::L, Tool::Line),
-                        (Key::Num8, Tool::Draw),
-                        (Key::P, Tool::Draw),
-                        (Key::Num9, Tool::Text),
-                        (Key::T, Tool::Text),
-                        (Key::Num0, Tool::Eraser),
-                        (Key::E, Tool::Eraser),
-                    ];
-                    for (k, t) in keys {
-                        if i.key_pressed(k) {
-                            tool = Some(t);
-                        }
-                    }
-                }
-            });
-            if undo {
-                self.undo();
-            }
-            if redo {
-                self.redo();
-            }
-            if dup {
-                self.duplicate_selection();
-            }
-            if all {
-                self.selection = self.scene.live().map(|e| e.id.clone()).collect();
-            }
-            if let Some(t) = tool {
-                self.tool = t;
-            }
-            if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace)) {
-                self.delete_selection();
-            }
-            if self.selection.len() == 1 && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let id = self.selection[0].clone();
-                if self.scene.live().any(|e| e.id == id && is_labelable(e)) {
-                    self.edit_label(&id);
-                }
-            }
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.selection.clear();
-                self.tool = Tool::Select;
-            }
+            self.keyboard(ui);
         }
 
         self.camera.wheel(ui, rect, &resp);
@@ -1275,28 +1176,22 @@ impl DrawingDoc {
         if !self.selection.is_empty() && self.editing_text.is_none() {
             for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
                 let b = selection_box(e.bounds(), self.camera.zoom);
-                let r = Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max));
-                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
             }
             let single_line = if self.selection.len() == 1 { self.scene.live().find(|e| e.id == self.selection[0] && e.is_linear() && e.kind != "freedraw" && e.points.len() >= 2).cloned() } else { None };
             if let Some(l) = &single_line {
                 for (i, p) in [l.points[0], *l.points.last().unwrap()].iter().enumerate() {
                     let sp = view.to_screen(Pos2::new((l.x + p[0]) as f32, (l.y + p[1]) as f32));
                     let bound = binding_of(l, if i == 0 { "startBinding" } else { "endBinding" }).is_some();
-                    painter.circle_filled(sp, 5.5, if bound { ACCENT } else { bg });
-                    painter.circle_stroke(sp, 5.5, Stroke::new(1.5, ACCENT));
+                    paint_line_end_handle(&painter, sp, bound, bg);
                 }
             } else if !self.selection.is_empty() {
                 if let Some(b) = self.selection_bounds() {
                     let b = selection_box(b, self.camera.zoom);
                     if self.selection.len() >= 2 {
-                        painter.rect_stroke(Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)), CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                        paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
                     }
-                    for c in [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()] {
-                        let hr = Rect::from_center_size(view.to_screen(c), Vec2::splat(8.0));
-                        painter.rect_filled(hr, CornerRadius::same(2), bg);
-                        painter.rect_stroke(hr, CornerRadius::same(2), Stroke::new(1.0, ACCENT), StrokeKind::Middle);
-                    }
+                    paint_corner_handles(&painter, [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()].map(|c| view.to_screen(c)), bg);
                 }
             }
         }
@@ -1307,20 +1202,15 @@ impl DrawingDoc {
             let target = self.snap_hint.clone().map(|sn| sn.0).or_else(|| hp.and_then(|p| self.find_snap(p, None)).map(|sn| sn.0));
             if let Some(tid) = target {
                 if let Some(t) = self.scene.live().find(|e| e.id == tid) {
-                    for ratio in layout::anchor_ratios(&t.kind) {
-                        let ap = view.to_screen(layout::anchor_point(t.bounds(), ratio));
-                        painter.circle_stroke(ap, 4.0, Stroke::new(1.2, ACCENT));
-                    }
+                    paint_anchor_markers(&painter, anchor_ratios(&t.kind).into_iter().map(|ratio| view.to_screen(anchor_point(t.bounds(), ratio))));
                 }
             }
             if let Some((_, p)) = &self.snap_hint {
-                painter.circle_filled(view.to_screen(*p), 6.0, ACCENT);
+                paint_snap_marker(&painter, view.to_screen(*p));
             }
         }
         if let Some(m) = self.marquee {
-            let r = Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max));
-            painter.rect_filled(r, CornerRadius::ZERO, ACCENT.gamma_multiply(0.1));
-            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+            paint_marquee(&painter, Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max)));
         }
 
         if resp.hovered() {
@@ -1396,10 +1286,8 @@ impl DrawingDoc {
                 }
                 match self.topmost_hit(wp, tol) {
                     Some(id) => {
-                        if shift && !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        } else if !self.selection.contains(&id) {
-                            self.selection = vec![id];
+                        if !self.selection.contains(&id) {
+                            self.pick(&id, shift);
                         }
                         self.snapshot();
                         self.detach_unselected();
@@ -1408,6 +1296,7 @@ impl DrawingDoc {
                     None => {
                         if !shift {
                             self.selection.clear();
+                            self.entered = None;
                         }
                         self.drag = Drag::Marquee { start: wp };
                     }
@@ -1435,11 +1324,12 @@ impl DrawingDoc {
 
     fn erase_at(&mut self, wp: Pos2, tol: f32) {
         if let Some(id) = self.topmost_hit(wp, tol * 1.5) {
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+            let gone = self.unit_of(&id);
+            for e in self.scene.elements.iter_mut().filter(|e| gone.contains(&e.id)) {
                 e.is_deleted = true;
             }
-            self.touch_ids(std::slice::from_ref(&id));
-            self.selection.retain(|s| *s != id);
+            self.touch_ids(&gone);
+            self.selection.retain(|s| !gone.contains(s));
             self.changed();
         }
     }
@@ -1456,12 +1346,6 @@ impl DrawingDoc {
             _ => None,
         };
         self.snap_hint = snap.as_ref().map(|sn| (sn.0.clone(), sn.2));
-        let lock45 = |from: Pos2, to: Pos2| -> Pos2 {
-            let d = to - from;
-            let step = std::f32::consts::FRAC_PI_4;
-            let a = (d.angle() / step).round() * step;
-            from + Vec2::angled(a) * d.length()
-        };
         if let Drag::Endpoint { id, start, target } = &mut self.drag {
             let (id, start) = (id.clone(), *start);
             *target = snap.as_ref().map(|sn| (sn.0.clone(), sn.1));
@@ -1471,7 +1355,7 @@ impl DrawingDoc {
                 let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
                 abs[idx] = match &snap {
                     Some(sn) => sn.2,
-                    None if shift => lock45(other, wp),
+                    None if shift => lock_45(other, wp),
                     None => wp,
                 };
                 set_abs_points(e, &abs);
@@ -1497,7 +1381,7 @@ impl DrawingDoc {
                             // snapped to a shape anchor, or locked to 45 degree steps with Shift
                             let end = match &snap {
                                 Some(sn) => sn.2,
-                                None if shift => lock45(start, wp),
+                                None if shift => lock_45(start, wp),
                                 None => wp,
                             };
                             let d = end - start;
@@ -1679,11 +1563,8 @@ impl DrawingDoc {
             Drag::Marquee { .. } => {
                 if let Some(m) = self.marquee.take() {
                     let ids: Vec<String> = self.scene.live().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
-                    for id in ids {
-                        if !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        }
-                    }
+                    let ids = self.whole_groups(&ids);
+                    add_to_selection(&mut self.selection, ids);
                 }
             }
             Drag::Move { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } => {
@@ -1710,6 +1591,10 @@ impl DrawingDoc {
         match self.tool {
             Tool::Text => self.start_text(wp, hit_text),
             Tool::Select if double => {
+                // a grouped element is gone into first; its text is edited by the next one
+                if self.topmost_hit(wp, tol).is_some_and(|id| self.enter_group(&id)) {
+                    return;
+                }
                 let free_text = hit_text.clone().filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
                 // a label (inside a shape or on a line or arrow) edits the label of its container
                 let labelled = hit_text.and_then(|id| self.scene.live().find(|e| e.id == id).and_then(container_of)).filter(|c| self.scene.live().any(|e| e.id == *c && is_labelable(e)));
@@ -1721,20 +1606,11 @@ impl DrawingDoc {
                 }
             }
             Tool::Select => match self.topmost_hit(wp, tol) {
-                Some(id) => {
-                    if shift {
-                        if let Some(i) = self.selection.iter().position(|s| *s == id) {
-                            self.selection.remove(i);
-                        } else {
-                            self.selection.push(id);
-                        }
-                    } else {
-                        self.selection = vec![id];
-                    }
-                }
+                Some(id) => self.pick(&id, shift),
                 None => {
                     if !shift {
                         self.selection.clear();
+                        self.entered = None;
                     }
                 }
             },

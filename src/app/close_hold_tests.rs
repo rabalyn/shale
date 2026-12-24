@@ -352,11 +352,15 @@ fn data_037_cancel_keeps_the_window_and_the_texts_drops_the_restart_and_a_later_
     // "Restart now" asks the window to close: it is held like any close, and no new Shale starts
     assert!(held(&pass(&mut w, vec![], true)));
     assert!(w.app.update.restart.is_some());
+    // (the question of unsaved diagrams was answered for this end)
+    w.app.diagram_tabs.quit_answered = true;
     let cancelled = press(&mut w, &tr("close-hold-cancel"));
     assert!(!cancelled.contains(&ViewportCommand::Close), "{cancelled:?}");
     // break: in `close_hold_act` (close_hold.rs) take out the `self.update.cancel_restart()` of `Act::Cancel`
     assert!(w.app.update.restart.is_none() && !w.app.close_hold.asking());
     assert_eq!(w.app.sf.text, SETTINGS_TEXT);
+    // break: `quit_called_off` in `Act::Cancel`
+    assert!(!w.app.diagram_tabs.quit_answered, "the next end asks about diagrams again");
     assert!(held(&pass(&mut w, vec![], true)), "a later close asks again");
 }
 
@@ -403,9 +407,11 @@ fn data_037_texts_come_first_then_the_chat_asks_and_the_cancel_of_the_chat_forge
     let chat = pass(&mut w, vec![], true);
     assert!(chat.contains(&ViewportCommand::CancelClose) && w.app.chat.quit == Quit::Asking, "the texts are settled: the chat asks now ({chat:?})");
     // Cancel of the chat: the window stays, no new Shale starts, and the consent is forgotten
+    w.app.diagram_tabs.quit_answered = true;
     press(&mut w, "Cancel");
     assert_eq!(w.app.chat.quit, Quit::No);
-    assert!(w.app.update.restart.is_none());
+    // break: `quit_called_off` in `chat_tick`
+    assert!(w.app.update.restart.is_none() && !w.app.diagram_tabs.quit_answered);
     pass(&mut w, vec![], false);
     pass(&mut w, vec![], false);
     assert!(held(&pass(&mut w, vec![], true)), "a stale consent must not close the window without a question");
@@ -721,4 +727,79 @@ fn frg_187_forge_texts_that_can_be_kept_nowhere_hold_the_close_and_a_copy_elsewh
     press(&mut w, &tr("close-hold-copy"));
     pass_until_closed(&mut w);
     assert_eq!((count_holding(&target, EDIT), count_holding(&target, "another text")), (1, 1));
+}
+
+/// A window that was asked to close while a move has the files: the move's gates and the folder of the recovery files.
+fn close_during_a_move(tag: &str) -> (W, super::addons_move::MoveGates, test_dir::TestDir) {
+    let (mut w, _state, recovery) = window(tag);
+    let gates = w.app.addons_move_test_job(Default::default());
+    gates.hold_the_lock();
+    type_settings(&mut w);
+    assert!(held(&pass(&mut w, vec![], true)));
+    (w, gates, recovery)
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_a_close_during_a_move_waits_and_closes_itself_when_the_move_is_done() {
+    let (mut w, gates, recovery) = close_during_a_move("close-moving");
+    assert!(painted(&mut w).contains(&tr("close-hold-moving-title")));
+    // break: the question of the move before `close_check`: the text would be rescued and the window closed
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 0, "nothing was decided about the text yet");
+    assert!(!pass(&mut w, vec![key(egui::Key::Enter)], false).contains(&ViewportCommand::Close), "Enter closes nothing");
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    // break: the `Close` sent when the move is done
+    pass_until_closed(&mut w);
+    assert!(!held(&pass(&mut w, vec![], true)), "the close goes on");
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 1, "the text was checked as for any close");
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_close_now_closes_during_the_move_and_keeps_the_unsaved_text() {
+    let (mut w, gates, recovery) = close_during_a_move("close-moving-now");
+    // break: the button "Close now"
+    assert!(press(&mut w, &tr("close-hold-moving-now")).contains(&ViewportCommand::Close));
+    // break: `move_waived`: the move would hold this close again
+    assert!(!held(&pass(&mut w, vec![], true)));
+    assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 1);
+    drop(gates);
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_cancel_keeps_the_window_open_and_the_next_close_asks_again() {
+    let (mut w, gates, _recovery) = close_during_a_move("close-moving-cancel");
+    w.app.diagram_tabs.quit_answered = true;
+    let sent = pass(&mut w, vec![key(egui::Key::Escape)], false);
+    assert!(!sent.contains(&ViewportCommand::Close) && !w.app.close_hold.asking());
+    // break: `quit_called_off` in `close_hold_moving`
+    assert!(!w.app.diagram_tabs.quit_answered);
+    // break: `Hold::Moving` for every close during a move
+    assert!(held(&pass(&mut w, vec![], true)));
+    drop(gates);
+}
+
+// spec: VAULT-074
+#[test]
+fn vault_074_a_vault_switch_waits_for_the_move_however_long_and_then_happens() {
+    let (mut w, _state, _recovery) = window("switch-moving");
+    let other = test_dir::TestDir::new("switch-moving-other");
+    std::fs::write(other.join("B.md"), "b\n").unwrap();
+    let before = w.app.vault.as_ref().unwrap().root.clone();
+    let gates = w.app.addons_move_test_job(Default::default());
+    gates.hold_the_lock();
+    w.app.open_vault_in_background(&other, After::Nothing);
+    // break: the exception for a move: the wait for a sync gives up after `SYNC_WAIT`
+    w.app.vault_leave_step(std::time::Instant::now() + super::vault_close::SYNC_WAIT * 10);
+    // break: the move in `leave_blocked`
+    assert!(w.app.pending_leave.is_some());
+    assert_eq!(w.app.vault.as_ref().unwrap().root, before);
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    crate::ui_test_support::poll_until("the other vault is opened", || {
+        pass(&mut w, vec![], false);
+        w.app.vault.as_ref().is_some_and(|v| v.root != before)
+    });
 }

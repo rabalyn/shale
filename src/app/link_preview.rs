@@ -135,7 +135,7 @@ impl ShaleApp {
 
     /// Open the preview of `target` hanging at `anchor`; `state` is what it belongs to (tab, cursor, text).
     fn open_preview(&mut self, ctx: &egui::Context, target: Target, state: (u64, usize, u64), anchor: Rect, by_hover: bool) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings, &|r| self.book_heading_numbers(r));
         if let Content::Web { url } = &content {
             let c = ctx.clone();
@@ -155,8 +155,8 @@ impl ShaleApp {
         let (pointer, down) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
         let on_frame = self.link_preview.open.as_ref().and_then(|o| o.rect).zip(pointer).is_some_and(|(r, p)| r.expand(GRAB).contains(p));
         let delay = f64::from(self.cfg.peek_hover_delay_ms) / 1000.0;
-        // (a dialog above, a button held, or the pointer in the frame: not on the link behind)
-        let seen = take_hover(ctx).filter(|_| self.modal.is_none() && !down && !on_frame);
+        // (a dialog above, a button held, the pointer in the frame, or an open list of a link source, EXT-468: not on the link behind)
+        let seen = take_hover(ctx).filter(|_| self.modal.is_none() && !down && !on_frame && !self.link_preview.beside.list_open);
         // (a web link is one to preview only when it has a card: any other one is as no link at all)
         let seen = seen.and_then(|mut hover| {
             hover.target = self.card_target(hover.target);
@@ -217,6 +217,8 @@ impl ShaleApp {
     /// After the layout: take in the web page that arrived, close the preview when it does not fit the
     /// editor any more or a click went outside, and draw it.
     pub(super) fn link_preview_ui(&mut self, ui: &mut Ui) {
+        // the card beside an open list first: with a list open the pointer opens no preview (EXT-468)
+        self.link_beside_ui(ui);
         let ctx = ui.ctx().clone();
         if self.link_preview.poll() {
             ctx.request_repaint_after(Duration::from_millis(100));

@@ -186,6 +186,10 @@ pub mod feature {
     /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
     pub const SYNC_PENDING: &str = "sync-pending";
 
+    /// `device/state` and the manifest's `[[state]]` (EXT-485 to EXT-488, #1395). Used only when both sides list it; within a major it changes only by adding. Like
+    /// [`SINKS`] it has no minor of its own.
+    pub const DEVICE_STATE: &str = "device-state";
+
     /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
     /// `forge/act`, `forge/act_lookup` and `forge/job_log`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, EXT-416, #1329, #1335, #1501). Used only when both sides list it.
     pub const FORGE: &str = "forge";
@@ -207,6 +211,10 @@ pub mod feature {
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.
     pub const CHAT_STORED: &str = "chat-stored";
 
+    /// The add-on holds messages that waited longer than a day until the person says (EXT-500, #1548): the notice `held` and the command `held`, and it sends what waits
+    /// again when the connection is back. Used only when both sides list it; it needs `chat-send`. Like [`CHAT_STORED`] it has no minor of its own.
+    pub const CHAT_HELD: &str = "chat-held";
+
     /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-418, #1501). Offered to the forge
     /// add-on only. Used only when both sides list it.
     pub const HTTP_TAIL: &str = "http-tail";
@@ -217,6 +225,11 @@ pub mod feature {
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
     pub const ENGINES: &str = "engines";
+
+    /// The manifest's `[[file_formats]]` and the methods `diagram/open`, `diagram/page`, `diagram/index` and `diagram/close` (EXT-340, EXT-343, EXT-344, #1435, ADR-0083).
+    /// Used only when both sides list it; within a major it changes only by adding (`diagram/relink` comes later). Like
+    /// `engines` it has no minor of its own and is not one of [`V1_1`].
+    pub const DIAGRAMS: &str = "diagrams";
 
     /// `version` in an item's envelope (EXT-192, #1023).
     pub const ITEM_VERSIONS: &str = "item-versions";

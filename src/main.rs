@@ -106,7 +106,10 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod diag;
+mod diagram;
 mod diagram_canvas;
+mod diagram_embed;
+mod diagram_links;
 mod dialog;
 mod digest;
 mod dms;
@@ -207,6 +210,7 @@ mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
+mod link_beside;
 mod link_card;
 mod link_chip;
 #[cfg(test)]

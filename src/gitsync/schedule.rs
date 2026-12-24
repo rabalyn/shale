@@ -166,6 +166,7 @@ impl ShaleApp {
             self.toast(warning);
         }
         self.sync.last_report = Some(report.clone());
+        self.sync.trail.forget();
         if newly_blocked {
             self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
         }

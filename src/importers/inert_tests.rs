@@ -110,3 +110,9 @@ fn ext_147_table_tags_are_checked_for_balance_and_nesting() {
     // the stand-ins of the spans are not in a text either
     assert_eq!(inert_text("a\u{E205}b\u{E310}c"), "abc");
 }
+
+// spec: EXT-492
+#[test]
+fn ext_492_the_text_of_an_importer_keeps_no_control_character_but_tab_and_line_ends() {
+    assert_eq!(inert_text("a\0b\u{7}c\u{7f}d\u{9f}e\tf\u{c}g\n<u>h\u{1b}</u>"), "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\tf\ng\n<u>h\u{fffd}</u>");
+}

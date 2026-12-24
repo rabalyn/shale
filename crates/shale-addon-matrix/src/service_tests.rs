@@ -16,7 +16,13 @@ fn started() -> (TestDir, Arc<Outbox>, Arc<Service>, Host) {
     let (writer, reader) = pipe();
     let (to_helper, helper_reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writer)));
-    let service = Service::start(out.clone(), dir.path().to_path_buf(), Route::Direct).unwrap();
+    // (the two lists are files of the folder: no host of these tests answers `device/state`)
+    let config: fn(std::path::PathBuf, crate::Services) -> crate::Config = |root, services| {
+        let records = crate::testkit::records(&root);
+        crate::Config::new(root, crate::Services { records, ..services })
+    };
+    let resolver = Arc::new(crate::net::SystemResolver { local: false });
+    let service = Service::start_configured(out.clone(), dir.path().to_path_buf(), Some(dir.path().join("exchange")), Route::Direct, resolver, config).unwrap();
     let (reading, matrix) = (out.clone(), Arc::new(crate::server::Matrix(service.clone())));
     // ends when the test drops its end of the pipe
     std::thread::spawn(move || threaded::serve(helper_reads, &reading, &matrix, &threaded::Options::default()));
@@ -171,7 +177,11 @@ fn ext_167_media_bytes_go_to_whoever_waits_for_the_key_and_only_to_them_and_trav
     let blob = service.write_blob(&[9u8; 1000]).unwrap();
     assert_eq!((blob.size, blob.sha256.len()), (1000, 64));
     blob.validate().unwrap();
-    assert!(dir.path().join(SPOOL).join(&blob.path).is_file());
+    let exchange = dir.path().join("exchange");
+    assert!(exchange.join(OUT).join(&blob.path).is_file(), "the helper's files go to `out`");
+    // what the host hands over is read from `in`
+    std::fs::create_dir_all(exchange.join(IN)).unwrap();
+    std::fs::copy(exchange.join(OUT).join(&blob.path), exchange.join(IN).join(&blob.path)).unwrap();
     assert_eq!(service.read_blob(&blob).unwrap(), vec![9u8; 1000]);
     let wrong_size = BlobHandle { size: 999, ..blob.clone() };
     assert!(service.read_blob(&wrong_size).unwrap_err().contains("not the one that was named"));
@@ -220,7 +230,7 @@ fn ext_165_a_request_with_bad_params_a_command_this_version_does_not_know_or_an_
 #[test]
 fn ext_175_usage_lists_the_size_of_each_accounts_store() {
     let (dir, _out, service, _host) = started();
-    let layout = Layout::new(dir.path().to_path_buf());
+    let layout = Layout::new(dir.path().to_path_buf(), crate::testkit::records(dir.path()));
     layout.save(&accounts::Record { id: "a1".into(), user_id: "@a:x".into(), device_id: "D".into(), homeserver: "https://x".into(), method: accounts::Method::Sso, client_id: None, hosts: vec![] }).unwrap();
     std::fs::create_dir_all(layout.store_dir("a1").join("sub")).unwrap();
     std::fs::write(layout.store_dir("a1").join("a.sqlite3"), vec![0u8; 700]).unwrap();
@@ -434,5 +444,30 @@ fn ext_171_a_failure_of_no_account_is_told_to_every_account_the_host_named() {
     let told: shale_source_protocol::ChatNotification = serde_json::from_value(n.params).unwrap();
     assert_eq!((n.method.as_str(), told.account.as_str()), (shale_source_protocol::CHAT_UPDATE, "acct1"));
     assert!(format!("{:?}", told.notice).contains("the list is damaged"));
+    service.shutdown();
+}
+
+// spec: EXT-500, CHAT-584
+#[test]
+fn ext_500_only_a_host_that_lists_chat_held_has_the_queues_held_for_it() {
+    let host = |features: &[&str]| Some(Negotiated { version: ProtocolVersion::CURRENT, features: features.iter().map(ToString::to_string).collect() });
+    let asks = |negotiated| opening(negotiated, "a1".to_string()).iter().any(|c| matches!(c, Command::AskAboutWaiting));
+    assert!(asks(host(&[feature::CHAT_HELD])));
+    assert!(!asks(host(&["chat"])), "an older host");
+    assert!(!asks(None), "no hello");
+    let both = opening(host(&[feature::CHAT_HELD]), "a1".to_string());
+    assert!(matches!(both.as_slice(), [Command::AskAboutWaiting, Command::ChatStart { .. }]), "asked before the chat starts");
+}
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_removal_answers_the_host_only_when_the_work_is_done_and_with_why_it_failed() {
+    let (_dir, _out, service, _host) = started();
+    let invoke = |action: &str| service.handle(methods::INVOKE, &json!({"account": "a1", "action": action})).expect("a method of the service");
+    for action in ["sign_out", "forget"] {
+        let error = invoke(action).expect_err("the host keeps what it has of an account that was not removed");
+        assert!(error.message.contains("no Matrix account"), "{}", error.message);
+    }
+    assert_eq!(invoke("forgotten").unwrap(), json!({}), "what is gone already is done");
     service.shutdown();
 }

@@ -300,6 +300,19 @@ impl LinkAssist {
             || self.front.picking()
     }
 
+    /// Does an open list take keys now, so that Ctrl+J and Ctrl+K are its rows' and no key sequence begins (KEY-089)? A list with no row does not.
+    pub fn takes_keys(&self) -> bool {
+        let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
+        self.ac_active && !self.ac_items.is_empty()
+            || self.media.active && !self.media.items.is_empty()
+            || self.media.asking.is_some()
+            || self.dms.open && !self.dms.rows.is_empty()
+            || self.ext.open && self.ext.takes_keys()
+            || lists.iter().any(|l| l.takes_keys())
+            || self.template.takes_keys()
+            || self.front.takes_keys()
+    }
+
     /// The keys of the open Paperless list.
     fn take_dms_keys(&mut self, ui: &mut Ui, switch: &crate::keys::LinkKey) {
         if !self.dms.open {
@@ -482,7 +495,7 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0).filter(|c| out.on_screen(*c))).flatten());
-        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| link_query(text, c)) } else { None };
+        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| self.typed_query(text, c)) } else { None };
         // a dismissed `[[` stays closed until that `[[` is gone from the text
         if let Some(d) = self.ac_dismissed {
             if !text.get(d.saturating_sub(2)..).map(|t| t.starts_with("[[")).unwrap_or(false) {
@@ -729,6 +742,18 @@ impl LinkAssist {
         }
     }
 
+    /// The query at the cursor. A `|` begins the alias of a note link, so the notes' list has no query with one; the list of a
+    /// link source and that of Paperless take it as part of the name, `\|` of a table row too (EXT-522).
+    fn typed_query(&self, text: &str, cursor_char: usize) -> Option<(usize, String)> {
+        let (start, q) = open_query(text, cursor_char)?;
+        if !q.contains('|') {
+            return Some((start, q));
+        }
+        let q = if markdown::in_table_row(text, start) { q.replace("\\|", "|") } else { q };
+        let owned = self.dms.context(&q).is_some() || (!self.links_only && crate::link_prefix::context(&q).is_some());
+        owned.then_some((start, q))
+    }
+
     /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
     fn pressed_on_list(&self, ui: &Ui) -> bool {
         let pressed_on = |name: &str| ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(self.id.with(name)))).is_some_and(|(p, r)| r.contains(p));
@@ -842,8 +867,8 @@ impl LinkAssist {
         self.set_cursor_byte(ui, text, start + link.len());
         self.dms.open = false;
         ui.ctx().request_repaint();
-        // the app decides link or download from the note and the vault's setting (DMS-039); the link written above is the placeholder
-        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), flip: std::mem::take(&mut self.dms.flip) }))
+        // the app decides link or download from the note and the vault's setting (DMS-039); the link as written above is the placeholder (DMS-069)
+        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), link, flip: std::mem::take(&mut self.dms.flip) }))
     }
 
     /// The `[[x ` list of an add-on, when the query is one (EXT-024): the list is drawn and a pick writes its link (`changed` and `action` say so), and the query is none of the notes' list
@@ -886,6 +911,7 @@ impl LinkAssist {
         if picked.is_none() {
             let c = cursor.unwrap_or(0);
             let pos = out.below(c);
+            self.ext.line = Some(out.line(c));
             let drawn = self.ext.popup(ui, self.id.with("ext"), pos, None);
             if drawn.used || drawn.clicked.is_some() {
                 ui.ctx().memory_mut(|m| m.request_focus(self.id));
@@ -898,14 +924,14 @@ impl LinkAssist {
         // the `]]` a typed `[[` may have closed already goes with the query
         let end = if text[cur_byte..].starts_with("]]") { cur_byte + 2 } else { cur_byte };
         let start = qstart_byte - 2;
-        // (a web link of the registry has no bar of its own, so this is also the text a download looks for)
+        // (a name may have a bar, which a table row takes escaped, LINK-085)
         let link = markdown::fit_to_row(text, start, &picked.link).into_owned();
         text.replace_range(start..end, &link);
         self.set_cursor_byte(ui, text, start + link.len());
         self.ext.close();
         ui.ctx().request_repaint();
-        // (the link written is the placeholder of a download)
-        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(d))))
+        // (the link as written is the placeholder of a download: NBX-016)
+        (true, picked.download.map(|d| EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link, ..d }))))
     }
 
     /// The headings for a query with a `#` (LINK-016): `Note#fil` or `#fil` (the text being typed,
@@ -1335,13 +1361,18 @@ pub(crate) fn up_key(i: &mut egui::InputState) -> bool {
 
 /// If the cursor sits right after an unfinished `[[query`, returns (byte where the query starts, query).
 pub fn link_query(text: &str, cursor_char: usize) -> Option<(usize, String)> {
+    open_query(text, cursor_char).filter(|(_, q)| !q.contains('|'))
+}
+
+/// [`link_query`] with the bars of the typed text.
+fn open_query(text: &str, cursor_char: usize) -> Option<(usize, String)> {
     let cb = markdown::char_to_byte(text, cursor_char);
     let line_start = text[..cb].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let before = &text[line_start..cb];
     let open = before.rfind("[[")?;
     let q = &before[open + 2..];
     // `[[!…` is the file picker, not a note link
-    if q.starts_with('!') || q.contains("]]") || q.contains('|') || q.contains('[') || q.chars().count() > 80 {
+    if q.starts_with('!') || q.contains("]]") || q.contains('[') || q.chars().count() > 80 {
         return None;
     }
     Some((line_start + open + 2, q.to_string()))

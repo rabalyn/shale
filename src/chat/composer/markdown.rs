@@ -571,6 +571,13 @@ mod tests {
         convert(text).unwrap_or_else(|| panic!("{text:?} has nothing to send")).shown_html()
     }
 
+    // spec: NBX-015
+    #[test]
+    fn nbx_015_the_html_of_a_link_in_a_table_row_shows_the_bar() {
+        let h = html("| a |\n|---|\n| [A1\\|22](https://netbox.example.test/1/) |\n");
+        assert!(h.contains(">A1|22</a>"), "{h}");
+    }
+
     // spec: CHAT-503
     #[test]
     fn chat_503_markdown_becomes_body_and_html_and_a_plain_message_has_no_html() {

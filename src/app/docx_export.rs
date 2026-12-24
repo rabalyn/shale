@@ -12,7 +12,7 @@ impl ShaleApp {
     /// table of contents the PDF export would have (PDF-008, PDF-013), and with the original as the template
     /// when the note has one.
     pub fn open_docx_export_dialog(&mut self, rel: &Path) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let Some(f) = v.file(rel).filter(|f| f.kind == FileKind::Note) else { return };
         let name = f.display_name();
         let text = self.note_text(rel);

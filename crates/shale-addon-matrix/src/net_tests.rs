@@ -441,3 +441,10 @@ fn sec_066_refuse_is_the_default_and_a_no_is_told_with_its_reason_and_the_next_t
     assert!(h.judge_redirect(302, &previous(1), &elsewhere).unwrap_err().contains("asks first"));
     assert_eq!(grants.redirects.lock().unwrap().len(), asked + 1);
 }
+
+// spec: EXT-481
+#[test]
+fn ext_481_the_add_on_reads_the_exchange_folder_by_the_names_the_host_uses() {
+    // the host's broker test holds the same three texts
+    assert_eq!((crate::net::EXCHANGE_VARIABLE, crate::service::IN, crate::service::OUT), ("SHALE_EXCHANGE", "in", "out"));
+}

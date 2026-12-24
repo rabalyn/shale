@@ -11,6 +11,7 @@ use super::services::ChatServices;
 use super::source::ChatLink;
 use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
 use crate::extension::host::{Host, Pending, Status};
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::spool::Spool;
 use crate::extension::services::ServiceHandler;
 use serde_json::{json, Value};
@@ -122,6 +123,8 @@ pub struct Env {
     pub addon: String,
     pub link: Arc<dyn ChatLink>,
     pub dir: PathBuf,
+    /// The core's own folder for the files of a command (EXT-480): account commands put none there.
+    pub spool: PathBuf,
     pub book: Arc<dyn AccountBook>,
     /// Where the sign-in's browser address goes (the system browser).
     pub open_url: super::backend::OpenUrl,
@@ -133,14 +136,19 @@ fn real_env() -> Result<Env, String> {
     let data = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir);
     let installer = crate::extension::app::system_installer(&data);
     let helper = installer.helper(super::MATRIX).ok_or_else(|| "The Matrix add-on is not installed: install it in Settings → Add-ons of the window first.".to_string())?;
-    let caps = installer.manifest(super::MATRIX).map(|m| m.capabilities).unwrap_or_default();
+    let manifest = installer.manifest(super::MATRIX);
+    crate::extension::takeover::before_start(&data, super::MATRIX, manifest.as_ref()).map_err(|e| format!("The Matrix add-on is not started: {e}"))?;
+    let services = ChatServices::new(super::MATRIX);
+    services.keep_state(DeviceStore::new(&data, super::MATRIX, manifest.as_ref().map_or(&[], |m| &m.state)));
+    let caps = manifest.map(|m| m.capabilities).unwrap_or_default();
     let launcher = crate::extension::app::system_launchers(&data).launcher(super::MATRIX, helper, caps).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let mut config = crate::extension::host::Config::new(super::MATRIX, Arc::new(|| {}));
-    config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();
-    config.services = Some(ChatServices::new(super::MATRIX) as Arc<dyn ServiceHandler>);
+    config.features = feature::V1_2.iter().chain([&feature::DEVICE_STATE]).map(|f| (*f).to_string()).collect();
+    config.services = Some(services as Arc<dyn ServiceHandler>);
     let host = Host::new(config, launcher).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let dir = super::accounts_root();
     Ok(Env {
+        spool: crate::extension::launch::host_dir(&data, super::MATRIX).join("spool-command"),
         addon: super::MATRIX.to_string(),
         link: Arc::new(HostLink { host }),
         book: Arc::new(FileBook::new(dir.clone())),
@@ -265,7 +273,7 @@ pub fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, env
             }
         },
     };
-    let spool = match Spool::new(&env.dir.join("spool-command")) {
+    let spool = match Spool::new(&env.spool) {
         Ok(spool) => Arc::new(spool),
         Err(e) => {
             let _ = writeln!(err, "shale: {e}");
@@ -394,7 +402,7 @@ mod tests {
             });
             Ok(())
         });
-        Env { link: rig.link(), dir: rig._dir.join("addon"), addon: rig.addon.clone(), book: Arc::new(Book(Mutex::new(rows))), open_url, patience: Duration::from_secs(60) }
+        Env { link: rig.link(), dir: rig._dir.join("addon"), spool: rig._dir.join("spool-command"), addon: rig.addon.clone(), book: Arc::new(Book(Mutex::new(rows))), open_url, patience: Duration::from_secs(60) }
     }
 
     fn row(id: &str) -> AccountRow {

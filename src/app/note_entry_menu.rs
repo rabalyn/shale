@@ -424,7 +424,7 @@ impl ShaleApp {
 
     fn move_to_book(&mut self, rel: &Path, book: usize) {
         let Some((_, folder)) = self.own_books().get(book).cloned() else { return };
-        if let Err(why) = self.move_into(rel, Path::new(&folder)) {
+        if let Err(why) = self.start_move(rel, Path::new(&folder)) {
             self.toast(why);
         }
     }

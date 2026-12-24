@@ -57,7 +57,7 @@ fn nbx_004_at_most_five_rows_of_a_type_and_twenty_in_all_are_kept() {
         }
     }
     assert_eq!(searched(&net, all_types(), "n").unwrap().hits.len(), 20);
-    assert_eq!(searched(&net, json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_sites": false}), "n").unwrap().hits.len(), 5);
+    assert_eq!(searched(&net, json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_sites": false, "search_locations": false}), "n").unwrap().hits.len(), 5);
 }
 
 // spec: NBX-004
@@ -122,6 +122,35 @@ fn nbx_006_a_display_url_of_another_place_is_not_taken() {
 
 // spec: NBX-005
 #[test]
+fn nbx_005_rooms_of_one_name_are_told_apart_by_site_and_parent() {
+    let mut net = FakeNetbox::new(URL);
+    for (id, site, parent) in [(1, "Berlin", json!({"name": "Floor 1"})), (2, "Berlin", json!({"name": "Floor 2"})), (3, "Bonn", json!(null))] {
+        net.put("dcim/locations", json!({"id": id, "name": "Room 12", "status": {"label": "Active"}, "site": {"name": site}, "parent": parent}));
+    }
+    let answer = searched(&net, json!({}), "room").unwrap();
+    let rows: Vec<(&str, &str, &str)> = answer.hits.iter().map(|h| (h.title.as_str(), h.kind.as_str(), h.detail.as_str())).collect();
+    assert_eq!(rows, [("Room 12", "Location", "Active · Berlin · Floor 1"), ("Room 12", "Location", "Active · Berlin · Floor 2"), ("Room 12", "Location", "Active · Bonn")]);
+    assert_eq!(answer.hits[0].url, format!("{URL}/dcim/locations/1/"));
+}
+
+// spec: NBX-008, NBX-012
+#[test]
+fn nbx_008_a_token_that_may_not_view_locations_still_gets_the_other_types() {
+    let mut net = filled(URL);
+    net.faults.insert("dcim/locations/", Fault::Status(403));
+    for paged in [None, Some("")] {
+        let before = net.urls().len();
+        let answer = run(&net, &account(URL, json!({})), "core", 20, paged).unwrap();
+        assert!(net.urls()[before..].iter().any(|u| u.starts_with(&format!("{URL}/api/dcim/locations/?q=core&"))), "locations are asked");
+        assert_eq!(answer.hits.len(), 6, "{paged:?}: {:?}", titles(&answer));
+        assert!(answer.hits.iter().all(|h| h.kind != "Location"));
+        // nothing was listed of it, so it is not asked for again
+        assert_eq!((answer.next, answer.capped), (None, false));
+    }
+}
+
+// spec: NBX-005
+#[test]
 fn nbx_005_hostile_rows_cost_only_themselves() {
     let mut net = FakeNetbox::new(URL);
     for row in [json!({"id": 0, "name": "x"}), json!({"id": "7", "name": "x"}), json!({"id": -1, "name": "x"}), json!({"name": "x"}), json!({"id": 9, "name": "x\u{0000}y".repeat(1000), "status": {"label": 4}, "site": "s".repeat(5000)})] {
@@ -163,7 +192,7 @@ fn nbx_008_when_nothing_can_be_searched_the_reason_is_told() {
     let account = account(URL, json!({}));
     for (fault, words) in [
         (Fault::Status(401), "NetBox refused the token."),
-        (Fault::Status(403), "This token may not view devices, virtual machines, IP addresses, prefixes, VLANs, sites."),
+        (Fault::Status(403), "This token may not view devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations."),
         (Fault::Status(404), "This address answers, but not as a NetBox."),
         (Fault::Status(429), "NetBox asks to slow down. Try again in a moment."),
         (Fault::Status(502), "NetBox answered with an error (502)."),
@@ -185,7 +214,7 @@ fn nbx_008_a_refused_token_ends_the_search_and_a_missing_permission_does_not_hid
     let mut net = filled(URL);
     net.faults.insert("dcim/devices/", Fault::Status(403));
     net.faults.insert("dcim/sites/", Fault::Status(500));
-    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false});
+    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_locations": false});
     assert_eq!(searched(&net, only, "core").unwrap_err(), "NetBox answered with an error (500).");
 }
 
@@ -195,10 +224,10 @@ fn nbx_008_a_token_netbox_does_not_take_is_told_from_a_missing_permission_with_o
     let mut net = filled(URL);
     net.bad_token = true;
     assert_eq!(searched(&net, json!({}), "core").unwrap_err(), "NetBox refused the token.");
-    assert_eq!(net.urls().len(), 7, "six types and the status");
+    assert_eq!(net.urls().len(), 8, "seven types and the status");
     assert_eq!(net.urls().last(), Some(&format!("{URL}/api/status/")));
 
-    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false});
+    let only = json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_locations": false});
     let mut net = filled(URL);
     net.faults.insert("dcim/devices/", Fault::Status(403));
     net.faults.insert("dcim/sites/", Fault::Status(403));
@@ -315,7 +344,7 @@ fn nbx_011_a_type_that_failed_keeps_its_place_and_a_count_without_rows_says_that
 fn nbx_011_a_cursor_that_is_not_one_of_the_add_on_is_refused_and_nothing_is_asked() {
     let net = filled(URL);
     let account = account(URL, all_types());
-    for bad in ["x", "0", "0:", "0:-1", "0:+1", "10:0", "1:0;0:0", "0:0;0:0", "0:0;", "0:99999999999", "s3cret:1"] {
+    for bad in ["x", "0", "0:", "0:-1", "0:+1", "11:0", "1:0;0:0", "0:0;0:0", "0:0;", "0:99999999999", "s3cret:1"] {
         let e = run(&net, &account, "n", 20, Some(bad)).unwrap_err();
         assert!(!e.contains(bad) || bad.len() < 3, "{e}");
     }

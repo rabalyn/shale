@@ -18,9 +18,19 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 pub struct SnapNote {
     pub file: FileEntry,
     pub note: Option<Arc<NoteIndex>>,
+    /// The lines of a diagram of an add-on's file format (EXT-363). **Never a note**: lanes, query blocks, tables, the vocabulary and every
+    /// reader of `note` see a diagram as the file of the kind `Other` it is; only the search panel reads this, through `Run::diagrams`.
+    pub diagram: Option<Arc<NoteIndex>>,
     pub formula: Option<Arc<FormulaSvg>>,
     /// the embeds of this formula SVG in notes, in the order of the notes and of the text
     pub embedded_by: Vec<Embed>,
+}
+
+impl SnapNote {
+    /// The index whose lines a text search reads: the note's, or, when `diagrams` is set (the search panel, never a lane or a block), the diagram's.
+    pub fn text_note(&self, diagrams: bool) -> Option<&Arc<NoteIndex>> {
+        self.note.as_ref().or(if diagrams { self.diagram.as_ref() } else { None })
+    }
 }
 
 /// The notes of a vault at one moment.
@@ -55,10 +65,11 @@ impl Snapshot {
             .map(|f| {
                 let formula = vault.formulas.get(&f.rel).and_then(|e| e.svg.clone());
                 let embedded_by = if formula.is_some() { embeds.remove(&f.rel).unwrap_or_default() } else { Vec::new() };
-                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), formula, embedded_by }
+                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), diagram: vault.diagram_note(&f.rel), formula, embedded_by }
             })
             .collect();
-        let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
+        // (a diagram counts like a drawing: a note that only a diagram links to is no orphan; the diagram is never a note)
+        let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).chain(vault.diagram_links()).collect();
         Snapshot { notes, drawing_links, linkage: OnceLock::new(), source_folders: vault.source_folders().to_vec() }
     }
 

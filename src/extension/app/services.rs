@@ -16,6 +16,7 @@ use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
 use crate::extension::services::binding::{Asked, Binding, Works};
 use crate::extension::services::clicks::Clicks;
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::ledger::Ledger;
 use crate::extension::services::net::NetFetch;
@@ -97,6 +98,8 @@ pub struct Services {
     tree: Mutex<TreeLock>,
     /// Set for an add-on whose new notes come only from a click (EXT-324): a proposal that makes a note is taken only in the vault of its click.
     clicks: Mutex<Option<Arc<Clicks>>>,
+    /// The documents of an add-on that declares `[[state]]` (EXT-485); they need no vault.
+    device: Mutex<Option<Arc<DeviceStore>>>,
     /// The source folders are being moved (ADDON-028): nothing is written or retired until it goes on.
     paused: AtomicBool,
 }
@@ -126,8 +129,24 @@ impl Services {
             chat: Mutex::new(None),
             tree: Mutex::new(TreeLock::unbound()),
             clicks: Mutex::new(None),
+            device: Mutex::new(None),
             paused: AtomicBool::new(false),
         })
+    }
+
+    /// Where this add-on's documents are kept (EXT-487): set once after [`Services::new`], for an add-on that declares any.
+    pub fn set_device_state(&self, data_root: &std::path::Path, manifest: Option<&Manifest>) {
+        let declared = manifest.map(|m| m.state.as_slice()).unwrap_or_default();
+        *lock(&self.device) = (!declared.is_empty()).then(|| Arc::new(crate::extension::takeover::with_old_files(data_root, &self.id, DeviceStore::new(data_root, &self.id, declared))));
+    }
+
+    /// `device/state`: only for an add-on with `[[state]]` that named the feature (EXT-485, EXT-486).
+    fn device_state(&self, request: &Request, features: &[String]) -> Result<Value, RpcError> {
+        let store = lock(&self.device).clone();
+        match store {
+            Some(s) if features.iter().any(|f| f == feature::DEVICE_STATE) => s.handle(&request.params),
+            _ => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} without the {} feature", request.method, feature::DEVICE_STATE))),
+        }
     }
 
     /// The private folder for the downloads of the notes: next to the spool, outside the vault.
@@ -182,6 +201,9 @@ impl Services {
         let mut features = vec![feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ];
         if self.layout.is_some() {
             features.extend([feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_FAMILIES]);
+        }
+        if lock(&self.device).is_some() {
+            features.push(feature::DEVICE_STATE);
         }
         features
     }
@@ -436,6 +458,9 @@ impl ServiceHandler for Services {
                 None => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} to this add-on", request.method))),
             };
         }
+        if request.method == methods::DEVICE_STATE {
+            return self.device_state(request, features);
+        }
         // (the vault is looked at together with what serves it: a vault that is bound after this line gets nothing of this request)
         let bound = lock(&self.bound).as_ref().map(|b| (b.root.clone(), Arc::clone(&b.dispatch)));
         match bound {
@@ -502,6 +527,25 @@ mod tests {
         let d = TestDir::new("services-features");
         assert_eq!(services(&d, false).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ], "state, blobs and big answers need no layout");
         assert_eq!(services(&d, true).features(), [feature::VAULT_STATE, feature::HTTP_BLOB, feature::HTTP_READ, feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_FAMILIES], "a layout adds the notes and their retirement");
+    }
+
+    // spec: EXT-485
+    #[test]
+    fn ext_485_the_services_answer_device_state_without_a_vault_and_only_for_the_feature() {
+        let d = TestDir::new("services-device-state");
+        let s = services(&d, true);
+        let mut declaring = manifest();
+        declaring.state = vec![shale_source_protocol::StateDecl { id: "people".into(), kind: shale_source_protocol::StateKind::Data, max_size: 4096 }];
+        let read = request(methods::DEVICE_STATE, json!({"op": "read", "document": "people"}));
+        let named = [feature::DEVICE_STATE.to_string()];
+        let call = |features: &[String]| s.handle(&read, &HashSet::new(), features);
+        s.set_device_state(&d, Some(&Manifest { state: Vec::new(), ..manifest() }));
+        assert_eq!(call(&named).unwrap_err().code, METHOD_NOT_FOUND, "nothing declared");
+        assert!(!s.features().contains(&feature::DEVICE_STATE));
+        s.set_device_state(&d, Some(&declaring));
+        assert!(s.features().contains(&feature::DEVICE_STATE));
+        assert_eq!(call(&[]).unwrap_err().code, METHOD_NOT_FOUND, "the add-on did not name the feature");
+        assert_eq!(call(&named).unwrap(), json!({}));
     }
 
     // spec: EXT-055, EXT-103, EXT-094, EXT-095

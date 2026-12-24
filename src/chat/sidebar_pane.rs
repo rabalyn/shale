@@ -64,6 +64,8 @@ impl ChatPane {
                 }
             });
         }
+        // messages that waited more than a day and ask (CHAT-583)
+        super::held_ui::line(ui, st, &mut self.rects);
         let ChatState { accounts, archive, .. } = st;
         let account = accounts.iter().find(|a| a.entry.id == current)?;
         status(ui, account);

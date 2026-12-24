@@ -1,0 +1,600 @@
+//! A rename or a move that the person asks for runs off the window's thread (VAULT-072, #1429), stage 1: while it runs the window draws an
+//! overlay and takes no input, and nothing else of the window that writes or reads the folder runs.
+//!
+//! The steps: check the request and take the lock of the vault's files (waiting for a sync, with Cancel); save every unsaved buffer (one that
+//! cannot be saved refuses the move); give a copy of the index (`Vault::detached`) and the lock to a thread, which runs the one journaled
+//! rename routine (`Vault::rename_journaled`, VAULT-075); take the copy over as the window's index and follow the moved files. If the window's
+//! index changed meanwhile, the folder is read again off the window's thread first. No elapsed time decides anything but the wait for the lock.
+
+use super::person_note::PersonMove;
+use super::{diagram_index, formula_problems, links_message, rewrite_problems, ShaleApp};
+use crate::git::TreeGuard;
+use crate::i18n::{tr, tr_args};
+use crate::markdown;
+use crate::vault::{move_journal, rel_to_string, LinkUpdate, Vault};
+use eframe::egui;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
+
+/// How often the folder is read again when the window's index changed during the move, before it is read on the window's thread.
+const REREADS: u8 = 3;
+
+/// How often the window looks for the end of a job (it is woken by the job as well).
+const LOOK: Duration = Duration::from_millis(100);
+
+#[cfg(test)]
+#[path = "move_job_tests.rs"]
+mod tests;
+
+/// What was asked for.
+pub(crate) enum Ask {
+    Rename { rel: PathBuf, to: PathBuf, notice: Option<String> },
+    Into { rel: PathBuf, into: PathBuf },
+}
+
+/// A move that was checked while the lock of the files is held.
+struct Plan {
+    rel: PathBuf,
+    to: PathBuf,
+    is_dir: bool,
+    update_links: bool,
+    tell: Tell,
+}
+
+/// What the person is told when it is done.
+enum Tell {
+    Renamed { notice: Option<String> },
+    Moved { into: PathBuf, person: Option<PersonMove> },
+}
+
+/// What a job brings back: the changed index, the lock it held and how the move ended.
+struct Done {
+    vault: Box<Vault>,
+    tree: TreeGuard,
+    result: Result<LinkUpdate, String>,
+    failed: Vec<(PathBuf, String)>,
+}
+
+enum Stage {
+    /// The sync has the lock: the only step that can be cancelled.
+    Waiting { ask: Ask, since: Option<f64> },
+    /// The lock is taken and the move is checked; the job starts with the next frame.
+    Ready { plan: Plan, tree: TreeGuard, reread: bool },
+    /// The job renames, or reads the folder again (`tries` times so far). `seen` is the count of changes of the window's index at its start.
+    Running { plan: Plan, seen: u64, tries: u8, done: Receiver<Done> },
+}
+
+/// The state of the move job of the window.
+#[derive(Default)]
+pub(crate) struct MoveJob {
+    /// a move ended without the lock: the waiting values may still name the old path
+    pub(super) unsettled: bool,
+    stage: Option<Stage>,
+    /// Where the Cancel button of the overlay was drawn.
+    cancel_at: Option<egui::Rect>,
+    /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
+    #[cfg(test)]
+    pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,
+    /// What a test does on the job's thread after the move, outside its net: a panic here loses the job.
+    #[cfg(test)]
+    pub(crate) after: Option<Box<dyn FnOnce() + Send>>,
+    /// The next thread of a job can not be started.
+    #[cfg(test)]
+    pub(crate) no_thread: bool,
+    /// How often the folder was read again for the running or last move.
+    #[cfg(test)]
+    pub(crate) rereads: u8,
+}
+
+impl MoveJob {
+    /// A move was asked for and has not ended.
+    pub(crate) fn running(&self) -> bool {
+        self.stage.is_some()
+    }
+
+    /// The move holds the lock of the vault's files: whoever would wait for it on the window's thread is refused at once.
+    pub(crate) fn holds_tree(&self) -> bool {
+        matches!(self.stage, Some(Stage::Ready { .. } | Stage::Running { .. }))
+    }
+
+    fn waiting(&self) -> bool {
+        matches!(self.stage, Some(Stage::Waiting { .. }))
+    }
+
+    /// The path that moves and where to.
+    fn names(&self) -> Option<(String, String)> {
+        let (from, to) = match self.stage.as_ref()? {
+            Stage::Waiting { ask: Ask::Rename { rel, to, .. }, .. } => (rel, to),
+            Stage::Waiting { ask: Ask::Into { rel, into }, .. } => (rel, into),
+            Stage::Ready { plan, .. } | Stage::Running { plan, .. } => (&plan.rel, &plan.to),
+        };
+        Some((rel_to_string(from), rel_to_string(to)))
+    }
+}
+
+impl ShaleApp {
+    /// [`ShaleApp::rename`] as a job. `Err`: nothing was started and nothing changed.
+    pub(crate) fn start_rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
+        let to = self.renamed_path(rel, new_name)?;
+        if to == rel {
+            return Ok(());
+        }
+        let notice = to.file_name().and_then(|n| crate::fsutil::portable_notice("Renamed to", new_name, &n.to_string_lossy(), crate::fsutil::TYPED_NAME_MAX));
+        let v = self.vault.as_ref().ok_or("no vault")?;
+        if v.abs(&to).exists() && !crate::fsutil::is_case_only_rename(&v.abs(rel), &v.abs(&to)) {
+            return Err("a file with that name already exists".into());
+        }
+        self.start_move_job(Ask::Rename { rel: rel.to_path_buf(), to, notice })
+    }
+
+    /// [`ShaleApp::move_into`] as a job. `Err`: nothing was started and nothing changed.
+    pub(crate) fn start_move(&mut self, rel: &Path, into: &Path) -> Result<(), String> {
+        if rel.parent().unwrap_or(Path::new("")) == into {
+            return Ok(());
+        }
+        self.check_move_target(rel, into)?;
+        self.start_move_job(Ask::Into { rel: rel.to_path_buf(), into: into.to_path_buf() })
+    }
+
+    /// The person note a move makes, if any, and the path `rel` gets in `into`.
+    pub(super) fn check_move_target(&self, rel: &Path, into: &Path) -> Result<(Option<PersonMove>, PathBuf), String> {
+        // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
+        let person = self.person_move(rel, into)?;
+        let plain = into.join(rel.file_name().unwrap_or_default());
+        let to = match person.as_ref().map(|p| p.to.clone()).filter(|to| *to != plain) {
+            Some(to) => to,
+            None => self.vault.as_ref().ok_or("no vault")?.move_target(rel, into).map_err(|e| e.to_string())?,
+        };
+        Ok((person, to))
+    }
+
+    fn start_move_job(&mut self, ask: Ask) -> Result<(), String> {
+        if self.move_job.running() {
+            return Err(self.move_busy_message());
+        }
+        if self.addons_move.running() {
+            return Err(tr("files-being-moved"));
+        }
+        // a copy of pasted or outside files writes into the vault without the lock: it could make again a folder that moves away
+        if !self.drag.paste.running.is_empty() || self.outside_copy.is_some() {
+            return Err(tr("move-job-copying"));
+        }
+        // a diagram is written by its add-on, which takes a moment: its edits are saved before the lock is taken (EXT-367)
+        if self.diagram_tabs.dirty().next().is_some() {
+            if self.sync.tree.try_hold().is_some() {
+                self.settle_diagrams(super::diagram_save::LEAVE_LIMIT);
+            } else {
+                // (asked for while the sync has the lock; written when the wait has got it, see `move_wait`)
+                self.ask_diagrams_to_save();
+            }
+        }
+        self.move_job.stage = Some(match self.try_hold_sync_tree() {
+            Some(tree) => {
+                let plan = self.plan_move(ask, &tree)?;
+                Stage::Ready { plan, tree, reread: false }
+            }
+            None => Stage::Waiting { ask, since: None },
+        });
+        if let Some(ctx) = &self.ctx {
+            ctx.request_repaint();
+        }
+        Ok(())
+    }
+
+    /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
+    fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
+        self.flush_dirty(tree);
+        match self.dirty_buffers().first() {
+            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())])),
+            None => Ok(()),
+        }
+    }
+
+    fn plan_move(&mut self, ask: Ask, tree: &TreeGuard) -> Result<Plan, String> {
+        self.save_all_for_move(tree)?;
+        let (rel, to, update_links, tell) = match ask {
+            Ask::Rename { rel, to, notice } => (rel, to, self.cfg.update_links_on_rename, Tell::Renamed { notice }),
+            Ask::Into { rel, into } => {
+                let (person, to) = self.check_move_target(&rel, &into)?;
+                (rel, to, true, Tell::Moved { into, person })
+            }
+        };
+        let v = self.vault.as_ref().ok_or("no vault")?;
+        if v.abs(&rel).symlink_metadata().is_err() {
+            return Err(tr_args("move-job-gone", &[("name", rel_to_string(&rel).as_str())]));
+        }
+        let is_dir = v.abs(&rel).is_dir();
+        Ok(Plan { rel, to, is_dir, update_links, tell })
+    }
+
+    pub(crate) fn move_busy_message(&self) -> String {
+        let name = self.move_job.names().map(|n| n.0).unwrap_or_default();
+        tr_args("move-job-busy", &[("name", name.as_str())])
+    }
+
+    /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
+    pub(crate) fn move_job_poll(&mut self, now: f64) {
+        if self.move_job.unsettled {
+            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
+            self.settle_waiting(tree.as_ref());
+        }
+        let Some(stage) = self.move_job.stage.take() else { return };
+        self.move_job.stage = match stage {
+            Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
+            Stage::Ready { plan, tree, reread } => self.move_spawn(plan, tree, reread),
+            Stage::Running { plan, seen, tries, done } => match done.try_recv() {
+                Err(TryRecvError::Empty) => Some(Stage::Running { plan, seen, tries, done }),
+                Ok(done) => self.move_done(plan, seen, tries, done),
+                Err(TryRecvError::Disconnected) => {
+                    self.move_lost(plan);
+                    None
+                }
+            },
+        };
+    }
+
+    fn move_wait(&mut self, ask: Ask, since: f64, now: f64) -> Option<Stage> {
+        // (the frame is the move's, so nothing else takes in what the add-on answers for a diagram with edits)
+        self.look_at_diagrams();
+        let Some(tree) = self.try_hold_sync_tree() else {
+            if now - since >= super::sync::TREE_WAIT.as_secs_f64() {
+                self.toast("The sync is still changing files in the vault; try again in a moment".to_string());
+                return None;
+            }
+            return Some(Stage::Waiting { ask, since: Some(since) });
+        };
+        self.write_built_diagrams(&tree);
+        // (the add-on has not answered yet: the move waits for it as it did for the lock)
+        if self.diagram_tabs.saving().next().is_some() && now - since < super::sync::TREE_WAIT.as_secs_f64() {
+            return Some(Stage::Waiting { ask, since: Some(since) });
+        }
+        match self.plan_move(ask, &tree) {
+            // the holder of the lock may have changed files that the window has not read yet: the job reads the folder first
+            Ok(plan) => Some(Stage::Ready { plan, tree, reread: true }),
+            Err(why) => {
+                self.toast(why);
+                None
+            }
+        }
+    }
+
+    fn move_spawn(&mut self, plan: Plan, tree: TreeGuard, reread: bool) -> Option<Stage> {
+        // what the rest of the frame that asked for the move may have typed
+        if let Err(why) = self.save_all_for_move(&tree) {
+            self.toast(why);
+            return None;
+        }
+        let seen = self.vault.changes();
+        let vault = self.vault.as_ref()?.detached();
+        let (rel, to, update_links) = (plan.rel.clone(), plan.to.clone(), plan.update_links);
+        let base = move_journal::default_base();
+        let books = self.vdata.settings.book_folders();
+        #[cfg(test)]
+        let (hook, after) = (self.move_job.hook.take(), self.move_job.after.take());
+        let done = self.move_thread((vault, tree), move |(mut vault, tree)| {
+            // the one rename routine, with its journal; a panic in it gives the window back and leaves the journal
+            let run = catch_unwind(AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if let Some(hook) = hook {
+                    hook();
+                }
+                if reread {
+                    vault.rescan();
+                }
+                vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links).map_err(|e| e.to_string())
+            }));
+            let result = run.unwrap_or_else(|_| Err(tr("move-job-panicked")));
+            match &result {
+                Ok(_) => tree.moved(),
+                // what is on disk now, whatever the failed move left there
+                Err(_) => {
+                    vault.rescan();
+                }
+            }
+            let failed = vault.failed_rewrites.clone();
+            #[cfg(test)]
+            if let Some(after) = after {
+                after();
+            }
+            Done { vault: Box::new(vault), tree, result, failed }
+        });
+        match done {
+            Ok(done) => Some(Stage::Running { plan, seen, tries: 0, done }),
+            Err((why, _)) => {
+                self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]));
+                None
+            }
+        }
+    }
+
+    /// Start a thread of the job and hand it `data`; when no thread can be started `data` comes back, so that the lock and what was done are kept.
+    fn move_thread<T: Send + 'static>(&mut self, data: T, job: impl FnOnce(T) -> Done + Send + 'static) -> Result<Receiver<Done>, (String, T)> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.move_job.no_thread) {
+            return Err(("no thread".into(), data));
+        }
+        let (give, take) = mpsc::channel::<T>();
+        let (send, done) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        let spawned = std::thread::Builder::new().name("move-files".into()).spawn(move || {
+            let Ok(data) = take.recv() else { return };
+            // a window that is gone does not want it: the lock is let go with what is dropped here
+            let _ = send.send(job(data));
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
+        });
+        match spawned {
+            Ok(_) => {
+                // (a thread that is gone already ends the job as a lost one)
+                let _ = give.send(data);
+                Ok(done)
+            }
+            Err(e) => Err((e.to_string(), data)),
+        }
+    }
+
+    /// The job ended: take its index over, or have the folder read again when the window's index changed meanwhile.
+    fn move_done(&mut self, plan: Plan, seen: u64, tries: u8, done: Done) -> Option<Stage> {
+        // another vault is open: the journal finishes what is left when this one is opened again
+        if self.vault.as_ref().is_none_or(|v| v.uid != done.vault.uid) {
+            return None;
+        }
+        let Done { vault, mut tree, mut result, mut failed } = done;
+        let now = self.vault.changes();
+        if now == seen {
+            let old = self.vault.as_mut()?.take_over(*vault);
+            // (without a thread the old index is dropped here, with the closure)
+            let _ = std::thread::Builder::new().spawn(move || drop(old));
+        } else {
+            if tries < REREADS {
+                #[cfg(test)]
+                {
+                    self.move_job.rereads = tries + 1;
+                }
+                let fresh = self.vault.as_ref()?.detached();
+                let started = self.move_thread((fresh, tree, result, failed), |(mut fresh, tree, result, failed)| {
+                    fresh.rescan();
+                    Done { vault: Box::new(fresh), tree, result, failed }
+                });
+                match started {
+                    Ok(done) => return Some(Stage::Running { plan, seen: now, tries: tries + 1, done }),
+                    Err((_, (_, kept_tree, kept_result, kept_failed))) => (tree, result, failed) = (kept_tree, kept_result, kept_failed),
+                }
+            }
+            self.vault.as_mut()?.rescan();
+        }
+        self.move_finish(plan, Some(&tree), result, failed);
+        None
+    }
+
+    /// The job is gone without a word: the window reads the folder itself and follows what the disk says moved. When somebody else has
+    /// the lock by now, nothing is written, and the open tabs get the new path all the same.
+    fn move_lost(&mut self, plan: Plan) {
+        if let Some(v) = self.vault.as_mut() {
+            v.rescan();
+        }
+        let tree = self.try_hold_sync_tree();
+        self.move_finish(plan, tree.as_ref(), Err(tr("move-job-panicked")), Vec::new());
+    }
+
+    fn forget_typed_titles(&mut self) {
+        for t in self.all_tabs_mut() {
+            t.title_for = None;
+        }
+    }
+
+    fn move_finish(&mut self, plan: Plan, tree: Option<&TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
+        let Plan { rel, to, is_dir, tell, .. } = plan;
+        // an error can come after the files moved (a lost connection): the disk says
+        let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
+        if let Err(why) = &result {
+            self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]));
+            self.forget_typed_titles();
+        }
+        if happened {
+            self.follow_and_tell(tree, (rel, to, is_dir), tell, result, failed);
+        }
+        self.settle_waiting(tree);
+        // (after the follow: a tab of a moved file has its new path by now)
+        self.settle_after_swap();
+    }
+
+    fn follow_and_tell(&mut self, tree: Option<&TreeGuard>, (rel, to, is_dir): (PathBuf, PathBuf, bool), tell: Tell, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
+        let changed = result.unwrap_or_default();
+        let failed = self.follow_move(tree, &rel, &to, is_dir, &changed.changed, failed);
+        match tell {
+            Tell::Renamed { notice } => self.tell_renamed(&rel, &to, notice, &changed, &failed),
+            Tell::Moved { into, person } => {
+                self.tell_moved(&rel, &to, &into, &changed, &failed);
+                // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
+                if let (Some(p), Some(tree)) = (&person, tree) {
+                    self.make_person_note(tree, &to, p.created.as_deref());
+                }
+            }
+        }
+    }
+
+    /// PPL-067: what an interrupted move left of the waiting values is done now; without the lock, as soon as it is free.
+    pub(super) fn settle_waiting(&mut self, tree: Option<&TreeGuard>) {
+        self.move_job.unsettled = tree.is_none();
+        let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else { return };
+        v.settle_waiting(tree, &move_journal::default_base());
+        self.waiting_changed();
+    }
+
+    /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
+    pub(super) fn follow_move(&mut self, tree: Option<&TreeGuard>, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf], failed: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
+        // (the waiting values first, as they name the note: PPL-067)
+        if let Some(tree) = tree {
+            self.waiting_moved(tree, rel, to);
+        }
+        self.after_move(rel, to, is_dir, changed);
+        // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
+        if let Some(tree) = tree {
+            self.mark_moved_into_homes(tree, rel, to, is_dir);
+        }
+        let failed = self.rewrite_reasons(failed);
+        self.remember_open_files();
+        failed
+    }
+
+    pub(super) fn tell_renamed(&mut self, rel: &Path, to: &Path, notice: Option<String>, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
+        if let Some(m) = rewrite_problems("Renamed", &changed.changed, failed) {
+            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
+        } else {
+            let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+            let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
+            self.toast(format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+        }
+    }
+
+    pub(super) fn tell_moved(&mut self, rel: &Path, to: &Path, into: &Path, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
+        if let Some(m) = rewrite_problems("Moved", &changed.changed, failed) {
+            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
+        }
+        if !into.as_os_str().is_empty() {
+            self.tree.expanded.insert(into.to_path_buf());
+        }
+        let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+        let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
+        self.toast(format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+    }
+
+    /// Drop the move that only waits for the lock: nothing was changed.
+    pub(crate) fn cancel_waiting_move(&mut self) {
+        if self.move_job.waiting() {
+            self.move_job.stage = None;
+            self.forget_typed_titles();
+            self.toast(tr("move-job-cancelled"));
+        }
+    }
+
+    /// The end of the program: a move that has ended is followed, one that runs is left to itself (its journal finishes it at the next start)
+    /// and its lock is free as soon as its thread is done.
+    pub(crate) fn move_job_at_end(&mut self) {
+        if matches!(self.move_job.stage, Some(Stage::Running { .. })) {
+            self.move_job_poll(0.0);
+        }
+        self.move_job.stage = None;
+    }
+
+    /// Before the window sees the input of a frame: while a move runs nothing typed, clicked, dropped or pasted reaches it. The question of a
+    /// close (VAULT-074) and the Cancel button of the wait for the lock are the exceptions.
+    pub(crate) fn hold_input(&mut self, raw: &mut egui::RawInput) {
+        if !self.move_job.running() || self.close_hold.asking() {
+            return;
+        }
+        let waiting = self.move_job.waiting();
+        let button = self.move_job.cancel_at.filter(|_| waiting);
+        // releases go through, so that a button, key or finger that was down does not stay down for egui; no view is drawn that could use one
+        raw.events.retain(|e| match e {
+            egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) => true,
+            egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: false, .. } => true,
+            egui::Event::Touch { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
+            egui::Event::MouseWheel { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
+            egui::Event::PointerButton { pos, .. } => button.is_some_and(|r| r.contains(*pos)),
+            egui::Event::Key { key: egui::Key::Escape, .. } => waiting,
+            _ => false,
+        });
+        raw.dropped_files.clear();
+        raw.hovered_files.clear();
+    }
+
+    /// Whether this frame is not the window's usual one: a session that ends has saved everything and holds the files (DATA-038), and while a move runs
+    /// only its overlay is drawn, so nothing else reads or writes the vault (VAULT-072).
+    pub(super) fn frame_taken(&mut self, ui: &mut egui::Ui) -> bool {
+        if self.program_end.ended_by_system() {
+            return true;
+        }
+        let moving = self.move_job.running();
+        if moving {
+            self.move_frame(ui);
+        }
+        moving
+    }
+
+    /// The whole frame while a move runs: the job's next step, the overlay, the question of a close and the notices.
+    pub(crate) fn move_frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        crate::overlay::begin_frame(&ctx);
+        if self.ctx.is_none() {
+            self.ctx = Some(ctx.clone());
+        }
+        self.move_job_poll(ctx.input(|i| i.time));
+        self.move_overlay(&ctx);
+        self.close_hold_ui(&ctx);
+        self.paint_notices(ui);
+        if self.move_job.running() {
+            ctx.request_repaint_after(LOOK);
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
+    fn move_overlay(&mut self, ctx: &egui::Context) {
+        let Some((from, to)) = self.move_job.names() else { return };
+        let waiting = self.move_job.waiting();
+        let mut cancel = None;
+        let shown = crate::dialog::Dialog::new("move-job", tr("move-job-title")).width(420.0).show_with_footer(
+            ctx,
+            &mut cancel,
+            |ui, _| {
+                crate::theme::paragraph(ui, tr_args("move-job-body", &[("from", from.as_str()), ("to", to.as_str())]));
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(if waiting { tr("move-job-waiting") } else { tr("move-job-working") });
+                });
+                crate::theme::hint(ui, tr("move-job-no-input"));
+            },
+            |ui, cancel| {
+                if waiting {
+                    *cancel = Some(ui.button(tr("close-hold-cancel")));
+                }
+            },
+        );
+        self.move_job.cancel_at = cancel.as_ref().map(|b| b.rect);
+        if waiting && (shown.should_close() || cancel.is_some_and(|b| b.clicked())) {
+            self.cancel_waiting_move();
+        }
+    }
+}
+
+/// For the tests: a rename or a move as the window makes it, run until it has ended.
+#[cfg(test)]
+impl ShaleApp {
+    pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
+        self.start_rename(rel, new_name)?;
+        self.finish_move_job();
+        Ok(())
+    }
+
+    /// Move `rel` into the folder `into`; `Ok` with the path it has now.
+    pub fn move_into(&mut self, rel: &Path, into: &Path) -> Result<PathBuf, String> {
+        if rel.parent().unwrap_or(Path::new("")) == into {
+            return Ok(rel.to_path_buf());
+        }
+        let to = self.check_move_target(rel, into)?.1;
+        self.start_move(rel, into)?;
+        self.finish_move_job();
+        match self.vault.as_ref().is_some_and(|v| v.abs(&to).exists()) {
+            true => Ok(to),
+            false => Err(format!("not moved: {:?}", self.toasts)),
+        }
+    }
+
+    /// Take every step of the move job, as frames would. The number of steps only guards against a hang (DEV-130); a step is a
+    /// millisecond of the clock that the wait for the lock counts.
+    pub(crate) fn finish_move_job(&mut self) {
+        for step in 0..120_000u32 {
+            self.move_job_poll(f64::from(step) / 1000.0);
+            if !self.move_job.running() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the move job did not end");
+    }
+}

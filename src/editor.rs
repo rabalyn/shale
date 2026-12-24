@@ -34,6 +34,8 @@ mod layouter;
 mod link_at_ui_tests;
 #[cfg(test)]
 mod link_prefix_ui_tests;
+#[cfg(test)]
+mod link_rows_ui_tests;
 pub(crate) mod menu;
 mod mermaid_ui;
 mod page_keys;
@@ -836,6 +838,8 @@ enum Art {
     Inline(Option<egui::TextureHandle>),
     /// a drawing and its path (its pictures are found from there)
     Scene(Arc<crate::drawing::Scene>, std::path::PathBuf),
+    /// a page of a diagram an add-on's format opens (EXT-388), painted from its display list
+    Diagram(Arc<crate::diagram_embed::Embedded>),
     /// first page of a PDF, and its page count
     Pdf(egui::TextureHandle, usize),
     /// the player of a sound file (MEDIA-001): the file, and the card's number among the embeds
@@ -872,7 +876,7 @@ fn edits_the_note(a: &crate::reader::ReaderAction) -> bool {
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
-    PaperlessPick { id: u64, title: String, flip: bool },
+    PaperlessPick { id: u64, title: String, link: String, flip: bool },
     /// a file of a link source was picked for download and its web link written: fetch it (EXT-441)
     LinkDownload(Box<crate::link_file::Request>),
     OpenLink {
@@ -1483,11 +1487,9 @@ impl NoteEditor {
         !ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.has_focus(self.id)) || self.grid.cell.is_some()
     }
 
-    /// Is a list of suggestions open (links, files, tags, citations, callout types, the `!` menu, Paperless documents)? Ctrl+J / Ctrl+K
-    /// choose in it, so Ctrl+K does not start a key sequence of the note then (KEY-077).
-    pub fn suggestions_open(&self) -> bool {
-        let a = &self.assist;
-        a.ac_active || a.media.active || a.tags.active || a.cites.active || a.callouts.active || a.bang.active || a.template.is_open() || a.dms.open
+    /// Does an open list of suggestions take keys now (KEY-089)?
+    pub fn suggestions_take_keys(&self) -> bool {
+        self.assist.takes_keys()
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
@@ -3363,6 +3365,12 @@ mod tests {
         }
 
         pub(super) fn frame(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, events: Vec<Event>) -> (bool, Option<EditorAction>) {
+            let (changed, action, _) = self.frame_shapes(ed, text, vault, rel, events);
+            (changed, action)
+        }
+
+        /// As [`Self::frame`], with what the frame painted and the parts of the screen it was cut to.
+        pub(super) fn frame_shapes(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path, events: Vec<Event>) -> (bool, Option<EditorAction>, Vec<egui::epaint::ClippedShape>) {
             self.time += 0.05;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), time: Some(self.time), events, ..Default::default() };
             let mut changed = false;
@@ -3385,7 +3393,7 @@ mod tests {
             out.textures_delta.clear();
             self.texts = painted_texts(&out.shapes);
             self.rects = painted_rects(&out.shapes);
-            (changed, action)
+            (changed, action, out.shapes)
         }
 
         /// Press and release the mouse on the text painted last frame as `label` (two frames).

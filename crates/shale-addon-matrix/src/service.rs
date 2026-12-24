@@ -3,12 +3,13 @@
 //! of a thread that answers by events: which timelines are open (and open again when the client was built again), the batches of a timeline
 //! ([`TimelineBuilder`]), who waits for which media file, the sign-in that is a step machine over `invoke`, and the ids of the host's accounts.
 //!
-//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the spool.
+//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the exchange folder.
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, RoomDiff, RoomSummary, Tag, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
+use crate::records::HostRecords;
 use crate::server::{request_async, request_now, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
 use crate::wire;
@@ -26,8 +27,10 @@ use std::time::{Duration, Instant};
 
 /// How long a request waits for the Matrix thread's answer (a media file, the events of an archive page).
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
-/// The folder of the data folder that holds the blobs of the spool (EXT-167): files that the host hands over and files that this add-on hands back.
-pub const SPOOL: &str = "spool";
+/// The folder of the exchange place that holds the files the host hands over (EXT-167, EXT-481): this add-on reads it.
+pub const IN: &str = "in";
+/// The folder of the exchange place that holds the files this add-on hands back.
+pub const OUT: &str = "out";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -219,17 +222,33 @@ struct Waiters {
     stored: HashMap<(String, u64), Sender<StoredResult>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
+    /// Who waits for the end of a removal, by account (CHAT-585).
+    ended: HashMap<String, Sender<Result<(), String>>>,
 }
+
+/// How long `sign_out`, `forget` and `forgotten` wait for their work: less than the host waits for the answer.
+const REMOVAL_WAIT: Duration = Duration::from_secs(55);
 
 /// The sign-in that is under way (one at a time): the steps it tells and the answers it waits for.
 struct Flow {
     steps: Receiver<FlowOut>,
 }
 
+/// What opening an account sends to the Matrix thread. Only a host that lists `chat-held` can ask about old messages; for another
+/// nothing changes (EXT-500).
+fn opening(negotiated: Option<Negotiated>, account: String) -> Vec<Command> {
+    let ask = negotiated.is_some_and(|n| n.has(feature::CHAT_HELD)).then_some(Command::AskAboutWaiting);
+    ask.into_iter().chain([Command::ChatStart { account }]).collect()
+}
+
 /// The service: one per helper.
 pub struct Service {
     out: Arc<Outbox>,
+    /// The host's store of the two lists (EXT-485).
+    records: Arc<dyn crate::records::Records>,
     dir: PathBuf,
+    /// The exchange place of the files (EXT-481); none when the host named none, then no file can be handed over.
+    exchange: Option<PathBuf>,
     handle: Mutex<MatrixHandle>,
     sessions: Arc<Handover>,
     flow_browser: Arc<FlowBrowser>,
@@ -250,17 +269,17 @@ pub struct Service {
 impl Service {
     /// Start the Matrix thread in the data folder `dir` and the pump that turns its events into the host's messages. `route` is how the
     /// helper reaches the servers ([`Route::Broker`] in the sandbox of Linux, EXT-173).
-    pub fn start(out: Arc<Outbox>, dir: PathBuf, route: Route) -> Result<Arc<Service>, String> {
-        Service::start_with(out, dir, route, Arc::new(SystemResolver { local: false }))
+    pub fn start(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route) -> Result<Arc<Service>, String> {
+        Service::start_with(out, dir, exchange, route, Arc::new(SystemResolver { local: false }))
     }
 
     /// [`Service::start`] with the resolver of the direct route given: the program that runs the helper in process (Windows and macOS, EXT-178) gives its own checked one.
-    pub fn start_with(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
-        Service::start_configured(out, dir, route, resolver, Config::new)
+    pub fn start_with(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
+        Service::start_configured(out, dir, exchange, route, resolver, Config::new)
     }
 
     /// [`Service::start_with`] with the Matrix thread's configuration made by `config` (a test's takes `http` to this computer).
-    pub(crate) fn start_configured(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>, config: fn(PathBuf, Services) -> Config) -> Result<Arc<Service>, String> {
+    pub(crate) fn start_configured(out: Arc<Outbox>, dir: PathBuf, exchange: Option<PathBuf>, route: Route, resolver: Arc<dyn Resolver>, config: fn(PathBuf, Services) -> Config) -> Result<Arc<Service>, String> {
         let ids: Arc<Mutex<Ids>> = Arc::default();
         let (sink_out, sink_ids) = (out.clone(), ids.clone());
         // a request, not a notification: the host answers whether its keyring took the session (EXT-171)
@@ -279,14 +298,18 @@ impl Service {
         })));
         let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
         let flow_browser = Arc::new(FlowBrowser::default());
-        let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()) };
+        let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()), records: Arc::new(HostRecords(out.clone())) };
         let (wake, woken) = channel::<()>();
-        let handle = MatrixHandle::spawn(config(dir.clone(), services), move || {
+        let config = config(dir.clone(), services);
+        let records = config.services.records.clone();
+        let handle = MatrixHandle::spawn(config, move || {
             let _ = wake.send(());
         })?;
         let service = Arc::new(Service {
             out,
             dir,
+            records,
+            exchange,
             handle: Mutex::new(handle),
             sessions,
             flow_browser,
@@ -354,9 +377,21 @@ impl Service {
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
             Event::Failed { command: AccountCommand::ServerVersions, message, .. } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
+            Event::SignedOut { account } | Event::Forgotten { account } => {
+                self.removal_done(&account.id, Ok(()));
+            }
+            Event::RemovalFinished { account } => {
+                self.removal_done(&account, Ok(()));
+            }
+            Event::Failed { command: command @ (AccountCommand::SignOut | AccountCommand::ForgetLocally), account: Some(account), message } => {
+                // (who waits for the answer is told there, everyone else by the notice)
+                if !self.removal_done(&account, Err(message.clone())) {
+                    self.failed(command, Some(&account), &message);
+                }
+            }
             Event::Failed { command, account, message } => self.failed(command, account.as_deref(), &message),
             Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None, send_id: None }),
-            Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
+            Event::Accounts(_) | Event::WhoAmI { .. } | Event::MediaCacheCleared { .. } => {}
         }
     }
 
@@ -370,6 +405,20 @@ impl Service {
         for account in to {
             self.out.notify(CHAT_UPDATE, ChatNotification { account, notice: ChatNotice::Error { message: format!("{command}: {why}") }, connection: None, send_id: None });
         }
+    }
+
+    /// Answers who waits for the removal of `account`; whether someone did.
+    fn removal_done(&self, account: &str, result: Result<(), String>) -> bool {
+        lock(&self.waiters).ended.remove(account).is_some_and(|waiting| waiting.send(result).is_ok())
+    }
+
+    /// Sends a command that removes something and waits for its end: the host clears the keyring entries only after it (CHAT-585).
+    fn removal(&self, account: String, command: Command) -> Result<Value, RpcError> {
+        let (tx, rx) = channel();
+        lock(&self.waiters).ended.insert(account, tx);
+        self.send(command);
+        let result = rx.recv_timeout(REMOVAL_WAIT).unwrap_or_else(|_| Err("the removal did not end in time".to_string()));
+        result.map(|()| json!({})).map_err(|why| RpcError::new(INTERNAL_ERROR, why))
     }
 
     fn versions_done(&self, result: Result<Vec<String>, String>) {
@@ -530,7 +579,7 @@ impl Service {
     fn account_open(&self, p: &Value) -> Result<Value, RpcError> {
         let open: AccountOpen = params(p)?;
         let local = self.local(&open.account);
-        let layout = Layout::new(self.dir.clone());
+        let layout = Layout::new(self.dir.clone(), self.records.clone());
         if layout.find(&local).map_err(internal)?.is_none() {
             return Err(invalid("this account is not known here: sign in again"));
         }
@@ -538,7 +587,9 @@ impl Service {
             let tokens = matrix_sdk::SessionTokens { access_token: secret.access_token.expose().to_string(), refresh_token: secret.refresh_token.as_ref().map(|t| t.expose().to_string()) };
             self.sessions.put(&local, Session { tokens, store_key: secret.store_key.expose().to_string() });
         }
-        self.send(Command::ChatStart { account: local });
+        for command in opening(self.out.negotiated(), local) {
+            self.send(command);
+        }
         Self::ack()
     }
 
@@ -659,14 +710,15 @@ impl Service {
 
     // ------------------------------------------------------------------ the spool (EXT-167)
 
-    fn spool(&self) -> PathBuf {
-        self.dir.join(SPOOL)
+    /// The folder `side` of the exchange place the host named.
+    fn exchange(&self, side: &str) -> Result<PathBuf, String> {
+        self.exchange.as_ref().map(|home| home.join(side)).ok_or_else(|| "the host named no exchange folder".to_string())
     }
 
     /// Put bytes in a new file of the spool and say its handle: the path is relative to the spool, its size and SHA-256.
     fn write_blob(&self, bytes: &[u8]) -> Result<BlobHandle, String> {
         use sha2::{Digest, Sha256};
-        let spool = self.spool();
+        let spool = self.exchange(OUT)?;
         crate::files::ensure_private_dir(&spool).map_err(|e| format!("the spool could not be made: {e}"))?;
         let name = format!("m{}-{}", std::process::id(), self.blobs.fetch_add(1, Ordering::SeqCst));
         crate::files::write_atomic_private(&spool.join(&name), bytes).map_err(|e| format!("the file could not be put in the spool: {e}"))?;
@@ -677,7 +729,7 @@ impl Service {
     fn read_blob(&self, blob: &BlobHandle) -> Result<Vec<u8>, String> {
         use sha2::{Digest, Sha256};
         blob.validate().map_err(|e| e.to_string())?;
-        let bytes = shale_fsio::read(self.spool().join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
+        let bytes = shale_fsio::read(self.exchange(IN)?.join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
         if bytes.len() as u64 != blob.size || crate::files::hex(&Sha256::digest(&bytes)) != blob.sha256 {
             return Err("the file of the spool is not the one that was named".to_string());
         }
@@ -691,14 +743,10 @@ impl Service {
         let local = self.local(&invoke.account);
         match invoke.action.as_str() {
             "sign_in" => self.sign_in(&invoke),
-            "sign_out" => {
-                self.send(Command::SignOut { account: local });
-                Ok(json!({}))
-            }
-            "forget" => {
-                self.send(Command::ForgetLocally { account: local });
-                Ok(json!({}))
-            }
+            "sign_out" => self.removal(local.clone(), Command::SignOut { account: local }),
+            "forget" => self.removal(local.clone(), Command::ForgetLocally { account: local }),
+            // the host has cleared the keyring entries of a removed account (CHAT-585)
+            "forgotten" => self.removal(local.clone(), Command::FinishRemoval { account: local }),
             // the Matrix versions a server speaks (`shale matrix-versions`, CHAT-006, EXT-182): the add-on asks the server and the answer is the list
             "versions" => {
                 let server = invoke.params.get("server").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| invalid("no server is named"))?.to_string();
@@ -760,7 +808,7 @@ impl Service {
 
     /// The sizes of the accounts' stores, one entry each; the media cache is cleared with `usage/clear` of the same id.
     fn usage(&self) -> Result<Value, RpcError> {
-        let layout = Layout::new(self.dir.clone());
+        let layout = Layout::new(self.dir.clone(), self.records.clone());
         let records = layout.accounts().map_err(internal)?;
         let usage: Vec<Usage> = records.iter().map(|r| Usage { id: r.id.clone(), label: format!("Matrix: {}", r.user_id), bytes: dir_bytes(&layout.store_dir(&r.id)), retention: false }).collect();
         serde_json::to_value(usage).map_err(internal)

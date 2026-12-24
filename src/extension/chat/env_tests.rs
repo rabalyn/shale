@@ -233,7 +233,7 @@ impl Signed {
             addon: super::MATRIX.to_string(),
             link: link.clone(),
             inbox,
-            spool: spool_for(super::MATRIX, &dir.join("spool")).expect("the spool"),
+            spool: spool_for(super::MATRIX, &crate::extension::launch::exchange_dir(&data, super::MATRIX)).expect("the spool"),
             book: Arc::new(FileBook::new(dir.clone())),
             // what a person does with the address of the sign-in: the headless browser, on a thread of its own, since the listener waits in the backend's worker
             open_url: Arc::new(|url: &str| {
@@ -427,6 +427,7 @@ impl Watch {
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
+            ChatUpdate::Held { .. } => {}
             // a notice of an earlier connection, and a command the add-on stopped before it answered: what the inside says
             ChatUpdate::Earlier(inner) | ChatUpdate::Unanswered(inner) => self.take(*inner),
             // the end of a connection says nothing of what the account holds; the tests that restart the add-on look at the notices that follow it

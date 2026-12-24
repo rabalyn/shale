@@ -388,11 +388,15 @@ fn assert_all_tokens_revoked(homeserver: &str, signed: &Signed, first: &AuthSess
     assert!(accepted.is_empty(), "the server still accepts after the sign-out: {accepted:?}; {refreshes} refresh(es) of the access token happened since the sign-in");
 }
 
-/// The client IDs in `clients.json`, one per account service.
+/// The client IDs of the list, one per account service.
 fn cached_client_ids(layout: &accounts::Layout) -> Vec<String> {
-    let text = std::fs::read_to_string(layout.root().join("clients.json")).unwrap_or_default();
-    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    value["clients"].as_object().map(|m| m.values().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    let text = std::fs::read_to_string(records_file(layout, "clients")).unwrap_or_default();
+    serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).unwrap_or_default().into_values().collect()
+}
+
+/// Where the tests' store of the lists keeps a document.
+fn records_file(layout: &accounts::Layout, document: &str) -> std::path::PathBuf {
+    layout.root().parent().unwrap().join(format!("records-{document}.json"))
 }
 
 /// What the account has on disk and in what the host holds after a sign-out: nothing.
@@ -436,7 +440,7 @@ fn matrix_env_oauth_sign_in_through_the_account_service_and_client_id_reuse() {
     let held = signed.window.sessions.load(&account.id).unwrap();
     let (tokens, key) = (held.tokens, held.store_key);
     assert!(!tokens.access_token.is_empty() && tokens.refresh_token.is_some(), "an access token and a refresh token");
-    let listed = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap() + std::fs::read_to_string(layout.root().join("clients.json")).unwrap().as_str();
+    let listed = std::fs::read_to_string(records_file(&layout, "accounts")).unwrap() + std::fs::read_to_string(records_file(&layout, "clients")).unwrap().as_str();
     assert!(!listed.contains(&tokens.access_token) && !listed.contains(&key), "no secret in a file");
     for event in &signed.window.seen {
         assert!(!event.contains(&tokens.access_token) && !event.contains(&key), "no secret in an event");
@@ -504,7 +508,7 @@ fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
     let layout = root_of(&dir);
     let (events, seen) = std::sync::mpsc::channel();
     let sessions = new_sessions();
-    let services = |sessions: &Arc<Handover>| Services { sessions: sessions.clone(), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()) };
+    let services = |sessions: &Arc<Handover>| Services { sessions: sessions.clone(), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, services(&sessions), SIGN_IN, true);
     let rt = runtime();
     // the sign-in runs on this thread: the headless browser works on threads of its own
@@ -739,6 +743,8 @@ struct Watch {
     touched: Vec<(String, String)>,
     keys: Vec<String>,
     answers: Vec<(Vec<crate::model::EventItem>, Vec<String>)>,
+    /// the questions about messages that waited too long (CHAT-583)
+    held: Vec<(String, u32)>,
 }
 
 impl Watch {
@@ -773,6 +779,7 @@ impl Watch {
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
             ChatUpdate::Outcome { update, .. } => self.take(*update),
             ChatUpdate::Stored { .. } => {}
+            ChatUpdate::Held { room, count, .. } => self.held.push((room, count)),
         }
     }
 
@@ -1987,6 +1994,178 @@ fn matrix_env_send_a_queued_edit_and_a_queued_deletion_leave_no_pending_line_onc
     duo.signed.sign_out(&b);
 }
 
+/// The bodies of the text messages, the other event types and the redacted events the server has of a room.
+async fn on_server(room: &matrix_sdk::Room) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut options = matrix_sdk::room::MessagesOptions::backward();
+    options.limit = matrix_sdk::ruma::UInt::from(50u32);
+    let (mut bodies, mut kinds, mut redacted) = (Vec::new(), Vec::new(), Vec::new());
+    for event in room.messages(options).await.unwrap().chunk {
+        let json: serde_json::Value = serde_json::from_str(event.raw().json().get()).unwrap();
+        let kind = json["type"].as_str().unwrap_or_default().to_string();
+        match json["content"]["body"].as_str() {
+            Some(body) => bodies.push(body.to_string()),
+            None if json["unsigned"]["redacted_because"].is_object() => redacted.push(json["event_id"].as_str().unwrap().to_string()),
+            None => {}
+        }
+        kinds.push(kind);
+    }
+    (bodies, kinds, redacted)
+}
+
+/// The real queues, with a removal that can fail half way: one thing goes, then the store "fails".
+struct HalfQueues {
+    real: super::chat_send::SdkQueues,
+    fails: Arc<AtomicBool>,
+}
+
+impl super::chat_ids::Kv for HalfQueues {
+    async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        super::chat_ids::Kv::get(&self.real, key).await
+    }
+
+    async fn set(&self, key: &[u8], value: Vec<u8>) -> Result<(), String> {
+        super::chat_ids::Kv::set(&self.real, key, value).await
+    }
+}
+
+impl super::chat_resend::Queues for HalfQueues {
+    async fn rooms(&self) -> Result<Vec<String>, String> {
+        self.real.rooms().await
+    }
+
+    async fn waiting(&self, room: &str) -> Result<Vec<super::chat_resend::Waiting>, String> {
+        self.real.waiting(room).await
+    }
+
+    async fn switch(&self, room: &str, on: bool) {
+        self.real.switch(room, on).await;
+    }
+
+    async fn remove(&self, room: &str, keys: &std::collections::BTreeSet<String>) -> Result<(), String> {
+        if !self.fails.load(Ordering::SeqCst) {
+            return self.real.remove(room, keys).await;
+        }
+        self.real.remove(room, &keys.iter().take(1).cloned().collect()).await?;
+        Err("the store is broken".into())
+    }
+}
+
+// spec: CHAT-583
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
+fn matrix_env_send_delete_of_what_waited_too_long_removes_only_that_from_the_real_queue() {
+    use super::chat_resend::{system_now, Gate, Signal, Step, TOO_OLD_MS};
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let Some(stack) = Stack::up() else { return };
+    let dir = TestDir::new("matrix-env-send-held");
+    let store = TestDir::new("matrix-env-send-held-store");
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    // the chat is not started: the bare client below is the only user of alice's device
+    let session = session_of(&root_of(&dir), &signed.window.sessions, &alice.id);
+    let open = || async {
+        let client = matrix_sdk::Client::builder().homeserver_url(&stack.env.homeserver).sqlite_store(store.path(), None).build().await.unwrap();
+        client.restore_session(session.clone()).await.unwrap();
+        client
+    };
+    runtime().block_on(async {
+        let first = open().await;
+        let room = first.create_room(matrix_sdk::ruma::api::client::room::create_room::v3::Request::new()).await.unwrap();
+        let room_id = room.room_id().to_owned();
+        first.sync_once(Default::default()).await.unwrap();
+        let text = |body: &str| RoomMessageEventContent::text_plain(body);
+        let sent = room.send(text("sent and then deleted")).await.unwrap().response.event_id;
+        super::chat_send::hold_queues(&first).await;
+        let queue = room.send_queue();
+        let old = queue.send(text("old, to be removed").into()).await.unwrap();
+        old.react("+1".to_string()).await.unwrap();
+        queue.send(text("old too, to be removed").into()).await.unwrap();
+        queue.send_attachment("old.txt", mime::TEXT_PLAIN, b"old file".to_vec(), Default::default()).await.unwrap();
+        queue.redact(sent.clone(), None).await.unwrap();
+        // what follows is written after the cut, what is above before it
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let cut = system_now();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        queue.send(text("young, to be sent").into()).await.unwrap();
+        drop((old, queue, room, first));
+
+        // after a restart, as the gate meets it: no queue object exists yet
+        let client = open().await;
+        super::chat_send::hold_queues(&client).await;
+        let fails = Arc::new(AtomicBool::new(true));
+        let queues = HalfQueues { real: super::chat_send::SdkQueues(client.clone()), fails: fails.clone() };
+        let mut gate = Gate::new(queues, Arc::new(move || cut + TOO_OLD_MS));
+        let id = room_id.to_string();
+        let delete = |step: &Step| {
+            let (room, _, set) = step.tell.last().expect("a question").clone();
+            Signal::Answer { room, send: false, set }
+        };
+        let asked = gate.on(Signal::Connected).await;
+        assert_eq!(asked.error, None);
+        assert_eq!(asked.tell.iter().map(|t| (t.0.clone(), t.1)).collect::<Vec<_>>(), [(id.clone(), 4)], "both messages, the reaction and the file; not the deletion");
+
+        // the store fails half way: what is left waits, its queue stays off and nothing of it reaches the server
+        let failed = gate.on(delete(&asked)).await;
+        assert!(failed.error.as_deref().is_some_and(|e| e.contains("the store is broken")), "{failed:?}");
+        let left = failed.tell.last().map_or(0, |t| t.1);
+        assert!((1..4).contains(&left), "{failed:?}");
+        assert!(!client.get_room(&room_id).unwrap().send_queue().is_enabled());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        client.sync_once(Default::default()).await.unwrap();
+        let (bodies, _, redacted) = on_server(&client.get_room(&room_id).unwrap()).await;
+        assert_eq!((bodies, redacted), (vec!["sent and then deleted".to_string()], vec![]), "nothing went out");
+
+        // asked again about what is left, and the removal works
+        fails.store(false, Ordering::SeqCst);
+        let step = gate.on(delete(&failed)).await;
+        assert_eq!(step.error, None);
+        assert_eq!(step.tell.last().map(|t| (t.0.clone(), t.1)), Some((id, 0)));
+        let mut empty = false;
+        for _ in 0..600 {
+            let requests = matrix_sdk::StateStore::load_send_queue_requests(client.state_store(), &room_id).await.unwrap();
+            let dependents = matrix_sdk::StateStore::load_dependent_queued_requests(client.state_store(), &room_id).await.unwrap();
+            empty = requests.is_empty() && dependents.is_empty();
+            if empty {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(empty, "what is left went out");
+        client.sync_once(Default::default()).await.unwrap();
+        let (bodies, kinds, redacted) = on_server(&client.get_room(&room_id).unwrap()).await;
+        assert_eq!(bodies, ["young, to be sent"], "nothing removed reached the server");
+        assert!(!kinds.iter().any(|k| k == "m.reaction"), "{kinds:?}");
+        assert!(redacted.contains(&sent.to_string()), "the deletion went out: {redacted:?}");
+        client.get_room(&room_id).unwrap().leave().await.unwrap();
+    });
+    signed.sign_out(&alice.id);
+}
+
+// spec: CHAT-584
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
+fn matrix_env_send_with_a_host_that_can_ask_a_message_still_goes_out_through_the_gate() {
+    use crate::model::{ChatCommand, Outgoing, TimelineId};
+    let Some(stack) = Stack::up() else { return };
+    let Some(tool) = seed_tool() else { return };
+    let dir = TestDir::new("matrix-env-send-gate");
+    let room = scratch_room(&tool);
+    let mut signed = Signed::open(&dir);
+    let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
+    signed.window.handle.send(Command::AskAboutWaiting);
+    signed.window.handle.send(Command::ChatStart { account: alice.id.clone() });
+    let mut w = Watch::default();
+    signed.watch(&mut w, "the room and the connection", |w| w.syncing() && w.rooms.get(&room).is_some());
+    let id = TimelineId::room(&room);
+    signed.chat(&alice.id, ChatCommand::OpenRoom { room: room.clone() });
+    signed.watch(&mut w, "the timeline", |w| w.timelines.get(&id).is_some_and(|t| t.loaded));
+    let text = unique("through the gate");
+    signed.chat(&alice.id, ChatCommand::Send { room: room.clone(), message: Outgoing { body: text.clone(), html: None } });
+    signed.watch(&mut w, "the server's echo", |w| sent_event(w.events(&id), &text).is_some());
+    assert!(w.held.is_empty() && w.errors.is_empty(), "{:?} {:?}", w.held, w.errors);
+    signed.sign_out(&alice.id);
+}
+
 impl Duo {
     /// Both open a thread of a room: its timeline is loaded for each.
     fn open_thread(&mut self, room: &str, root: &str) -> crate::model::TimelineId {
@@ -2268,7 +2447,7 @@ fn matrix_env_ext_171_a_start_after_a_renewed_token_is_still_the_same_device() {
     let token = |keyring: &Keyring| keyring.lock().unwrap().get(&alice.id).map(|s| s.tokens.access_token.clone());
     let before = token(&keyring);
     let (events, _seen) = std::sync::mpsc::channel();
-    let services = Services { sessions: run_of(&keyring), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()) };
+    let services = Services { sessions: run_of(&keyring), browser: LiveBrowser::new(), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
     let hub = Hub::new(layout.clone(), Out { events, notify: Arc::new(|| {}) }, services, SIGN_IN, true);
     let rt = runtime();
     rt.block_on(async {

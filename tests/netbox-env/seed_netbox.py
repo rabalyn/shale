@@ -23,6 +23,7 @@ KINDS = [
     "ipam.prefix",
     "ipam.vlan",
     "dcim.site",
+    "dcim.location",
     "dcim.rack",
     "circuits.circuit",
     "virtualization.cluster",
@@ -73,9 +74,18 @@ def base_objects(api):
     return ids
 
 
+def location(api, ids, slug, body):
+    return api.ensure("/api/dcim/locations/", {"slug": slug}, {"slug": slug, "site": ids["site"], "status": "active", **body})
+
+
 def places(api, ids):
     ids["site"] = api.ensure("/api/dcim/sites/", {"slug": "lantern-berlin"}, {"name": "lantern-site-berlin", "slug": "lantern-berlin", "status": "active", "tenant": ids["tenant"], "description": "lantern site in the invented city", "tags": ids["tags"]})
-    ids["location"] = api.ensure("/api/dcim/locations/", {"slug": "lantern-hall-a"}, {"name": "lantern-hall-a", "slug": "lantern-hall-a", "site": ids["site"]})
+    floor = location(api, ids, "lantern-floor-1", {"name": "lantern-floor-1"})
+    hall = {"name": "lantern-hall-a", "parent": floor, "tenant": ids["tenant"], "facility": "LW-FAC-A", "description": "lantern hall on the first floor", "tags": ids["tags"]}
+    ids["location"] = location(api, ids, "lantern-hall-a", hall)
+    # two rooms of one name, told apart by their parent location
+    location(api, ids, "lantern-room-12", {"name": "lantern-room-12", "parent": floor, "status": "planned"})
+    location(api, ids, "lantern-room-12-a", {"name": "lantern-room-12", "parent": ids["location"]})
     ids["rack_role"] = api.ensure("/api/dcim/rack-roles/", {"slug": "lantern-compute"}, {"name": "lantern-compute", "slug": "lantern-compute", "color": "0000ff"})
     ids["rack_type"] = api.ensure("/api/dcim/rack-types/", {"slug": "lw-42u"}, {"manufacturer": ids["manufacturer"], "model": "LW-42U", "slug": "lw-42u", "form_factor": "4-post-cabinet"})
     rack = {"name": "lantern-rack-01", "site": ids["site"], "location": ids["location"], "tenant": ids["tenant"], "status": "active", "role": ids["rack_role"], "serial": "LW-RACK-SN-001", "asset_tag": "LW-RACK-001", "rack_type": ids["rack_type"], "description": "lantern rack of hall A", "tags": ids["tags"]}
@@ -152,6 +162,15 @@ def token(api, uid, description, version):
     return f"nbt_{made['key']}.{made['token']}" if version == 2 else made["token"]
 
 
+def names_with_a_bar(api, ids):
+    """Area, building and room written `A1|22/224`: a `|` in a name stays in the link of it (NBX-015)."""
+    site = api.ensure("/api/dcim/sites/", {"slug": "a1"}, {"name": "A1", "slug": "a1", "status": "active"})
+    building = api.ensure("/api/dcim/locations/", {"slug": "a1-22"}, {"slug": "a1-22", "name": "A1|22", "site": site, "status": "active"})
+    room = api.ensure("/api/dcim/locations/", {"slug": "a1-22-224"}, {"slug": "a1-22-224", "name": "A1|22/224", "site": site, "parent": building, "status": "active"})
+    device = {"name": "A1|22/224-sw", "device_type": ids["device_type"], "role": ids["role"], "site": site, "location": room, "status": "active"}
+    api.ensure("/api/dcim/devices/", {"name": "A1|22/224-sw"}, device)
+
+
 def users_and_tokens(api, path):
     viewer = user(api, "shale-viewer", KINDS)
     partial = user(api, "shale-partial", ["dcim.device", "dcim.site"])
@@ -174,6 +193,7 @@ def main():
     addresses(api, ids)
     circuits(api, ids)
     spares(api)
+    names_with_a_bar(api, ids)
     users_and_tokens(api, sys.argv[2])
     print(f"seeded NetBox; tokens written to {sys.argv[2]}")
 

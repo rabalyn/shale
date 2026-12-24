@@ -10,7 +10,7 @@ use crate::chat::{Attachment, Change, ChangeKind, ChatAccountEntry, ChatUpdate, 
 use crate::extension::check::Incoming;
 use crate::extension::host::{Config, Host, Pending, Status};
 use crate::extension::launch::{InProcessLauncher, Launcher};
-use crate::extension::services::spool::Spool;
+use crate::extension::services::spool::{Spool, IN, OUT};
 use crate::extension::supervise::Timing;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Message as Wire, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
@@ -110,7 +110,8 @@ pub struct FakeChat {
     pub redirects: Arc<Mutex<Vec<String>>>,
     /// The id the add-on says in its hello.
     id: String,
-    spool_dir: PathBuf,
+    /// The exchange folder of the run (EXT-481): uploads are read from `in`, files are made in `out`.
+    exchange: PathBuf,
     /// The server the first request of a sign-in finds (see [`FakeChat::finds_a_server_while_it_signs_in`]) and whether it did.
     late_host: Option<(String, bool)>,
     late_found: Arc<std::sync::atomic::AtomicBool>,
@@ -122,8 +123,8 @@ pub struct FakeChat {
 }
 
 impl FakeChat {
-    /// A fake add-on whose spool is the folder `spool_dir` of the host.
-    pub fn new(spool_dir: PathBuf) -> FakeChat {
+    /// A fake add-on whose exchange folder is `exchange`.
+    pub fn new(exchange: PathBuf) -> FakeChat {
         FakeChat {
             log: Arc::default(),
             runs: Arc::default(),
@@ -133,7 +134,7 @@ impl FakeChat {
             codes: Arc::default(),
             redirects: Arc::default(),
             id: "chatfake".into(),
-            spool_dir,
+            exchange,
             late_host: None,
             late_found: Arc::default(),
             versions: vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2],
@@ -208,11 +209,8 @@ impl FakeChat {
     /// A file of the spool that holds `bytes`, as the add-on makes it for the host to read.
     fn put(&self, bytes: &[u8]) -> BlobHandle {
         let sha256 = crate::digest::sha256_hex(bytes);
-        let path = format!("{}/fake-{}.blob", &sha256[..2], self.blobs.fetch_add(1, Ordering::SeqCst));
-        let abs = self.spool_dir.join(&path);
-        if let Some(dir) = abs.parent() {
-            std::fs::create_dir_all(dir).expect("the spool folder");
-        }
+        let path = format!("fake-{}.blob", self.blobs.fetch_add(1, Ordering::SeqCst));
+        let abs = self.exchange.join(OUT).join(&path);
         std::fs::write(&abs, bytes).expect("a blob");
         BlobHandle { path, size: bytes.len() as u64, sha256 }
     }
@@ -366,7 +364,7 @@ impl FakeChat {
                 }
             }
             ChatCmd::SendFile { room, file } => {
-                let bytes = std::fs::read(self.spool_dir.join(&file.blob.path)).map_err(|e| RpcError::new(-32000, format!("no such blob: {e}")))?;
+                let bytes = std::fs::read(self.exchange.join(IN).join(&file.blob.path)).map_err(|e| RpcError::new(-32000, format!("no such blob: {e}")))?;
                 self.uploads.lock().unwrap_or_else(|e| e.into_inner()).push((file.name.clone(), bytes));
                 self.outcome(end, &p.account, ChatNotice::FileQueued { room, name: file.name }, p.connection);
             }
@@ -413,7 +411,8 @@ impl FakeChat {
                 done["account"] = json!({"id": p.account, "user_id": "@ada:example.org", "device_id": "DEV1", "homeserver": "https://example.org", "oauth": true});
                 Ok(done)
             }
-            "sign_out" | "forget" => Ok(json!({})),
+            "forgotten" if p.account.ends_with("-stuck") => Err(RpcError::new(-32000, "the folder is in use")),
+            "sign_out" | "forget" | "forgotten" => Ok(json!({})),
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no action {other}"))),
         }
     }
@@ -500,10 +499,10 @@ impl Rig {
     /// A rig whose fake add-on is changed by `change` first.
     pub fn with(tag: &str, change: impl FnOnce(FakeChat) -> FakeChat) -> Rig {
         let dir = TestDir::new(&format!("chat-rig-{tag}"));
-        let spool_dir = dir.join("spool");
-        let spool = Arc::new(Spool::new(&spool_dir).expect("a spool"));
+        let exchange = dir.join("exchange");
+        let spool = Arc::new(Spool::exchange(&exchange).expect("a spool"));
         let addon = format!("chatfake-{tag}");
-        let fake = change(FakeChat::new(spool_dir)).named(&addon);
+        let fake = change(FakeChat::new(exchange)).named(&addon);
         let mut config = Config::new(&addon, Arc::new(|| {}));
         config.timing = quick();
         config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();

@@ -475,3 +475,38 @@ fn pick_015_choose_under_the_folder_lists_adds_a_vault_folder_as_a_line_and_not_
     assert_eq!(t.app.publishing.lists.include_folders, "Garden", "the first list; a folder that is there already is not added again");
     assert_eq!(t.app.vdata.settings.publish.include_folders, ["Garden"], "and the rules hold it");
 }
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_a_stopped_publish_does_not_wait_for_a_diagram_and_leaves_the_target() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let t = T::new("stop-diagram", ON, &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n")]);
+    let source = FakeSource::new();
+    source.hold.store(true, Ordering::SeqCst);
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    let cancel = Cancel::default();
+    let (stop, hold, done) = (cancel.clone(), source.clone(), std::sync::Arc::new(AtomicBool::new(false)));
+    let finished = done.clone();
+    let watcher = std::thread::spawn(move || {
+        crate::ui_test_support::poll_until("the diagram is asked for", || hold.fetched() > 0);
+        stop.cancel();
+        // (lets a fetch go that nothing ends, so that the test fails instead of hanging: counted turns, no time)
+        let mut turns = 0;
+        while !finished.load(Ordering::SeqCst) && turns < 2_000_000 {
+            turns += 1;
+            std::thread::yield_now();
+        }
+        hold.hold.store(false, Ordering::SeqCst);
+    });
+    let request = Request { vault: &t.f.dir, libraries: &[], base: &t.f.root.join("data"), device: "this pc", take_over: false, checked: true, side: crate::one_state::Side::Window };
+    // break: `publish` building with a stop of its own (`plan::build`)
+    let got = publish::publish(&hermetic(false), &request, &cancel, &|_| {});
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert!(matches!(got, Err(publish::Failure::Cancelled)), "stopped");
+    assert_eq!(source.saw_cancel.load(Ordering::SeqCst), 1, "the fetch was told to stop");
+    assert!(t.tip().is_empty(), "nothing was pushed");
+}

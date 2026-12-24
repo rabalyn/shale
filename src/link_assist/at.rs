@@ -120,6 +120,7 @@ impl LinkAssist {
             }
         };
         let (id, pos, before) = (self.id.with("at"), out.below(place.ch), at.query.clone());
+        self.ext.line = Some(out.line(place.ch));
         let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
             self.at_documents(ui, id, pos, &mut at.query)
         } else if at.owner == NOTES || at.owner == PEOPLE {
@@ -207,8 +208,7 @@ impl LinkAssist {
         let (link, action) = match picked {
             Chosen::Link(picked) => {
                 let link = selected.map_or_else(|| picked.link.clone(), |s| crate::link_prefix::with_label(&picked.link, &s));
-                // the link as it is written is what the file of a download replaces
-                let download = picked.download.map(|d| EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link.clone(), ..d })));
+                let download = picked.download.map(|d| EditorAction::LinkDownload(Box::new(d)));
                 (link, download)
             }
             Chosen::Name { name, person, new } => {
@@ -225,12 +225,13 @@ impl LinkAssist {
                 // without a selection the same text as a pick in a typed list; with one, the link the app looks for when the file of a download has arrived (DMS-040)
                 let (link, title) = match selected {
                     Some(s) => {
-                        let title = crate::link_prefix::label_text(&s);
+                        let title = crate::link_prefix::label_text(&s).replace('|', "¦");
                         (crate::dms::pick::link(self.dms.base(), row.id, &title), title)
                     }
                     None => (crate::dms::completion::pick_text(&row, self.dms.base()), row.title.clone()),
                 };
-                (link, Some(EditorAction::PaperlessPick { id: row.id, title, flip: std::mem::take(&mut self.dms.flip) }))
+                let pick = EditorAction::PaperlessPick { id: row.id, title, link: String::new(), flip: std::mem::take(&mut self.dms.flip) };
+                (link, Some(pick))
             }
         };
         let before = text.clone();
@@ -240,6 +241,9 @@ impl LinkAssist {
         // what has to be made is made after the link is written, as with a pick in the typed list
         let action = action.map(|a| match a {
             EditorAction::CreateLinkedNote { name, .. } => EditorAction::CreateLinkedNote { name, cursor: end },
+            // the link as it is written (a table row has `\|`) is what the file of a download replaces
+            EditorAction::LinkDownload(d) => EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link.clone(), ..*d })),
+            EditorAction::PaperlessPick { id, title, flip, .. } => EditorAction::PaperlessPick { id, title, link: link.clone(), flip },
             other => other,
         });
         let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, place.range.start + link.len())));

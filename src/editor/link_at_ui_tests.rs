@@ -175,7 +175,7 @@ fn edit_330_the_list_of_notes_writes_nothing_until_the_pick_and_one_undo_takes_i
     link_prefix::unregister("lpat-n");
 }
 
-// spec: EDIT-330
+// spec: EDIT-330, NBX-015
 #[test]
 fn edit_330_selected_words_become_the_words_of_the_link_and_cannot_end_it() {
     for (words, label) in [("a]b", "a)b"), ("a|b", "a¦b"), ("a\nb", "a b"), ("a[[b", "a((b")] {
@@ -213,4 +213,102 @@ fn edit_330_in_a_line_of_a_table_the_bar_of_the_link_does_not_end_the_cell() {
     assert_eq!(crate::table::split_cells(row).len(), 2, "{:?}", b.text);
     assert!(row.contains("\\|Welcome]]"), "{:?}", b.text);
     link_prefix::unregister("lpat-t");
+}
+
+/// Keeps what it was asked for; `server`: it says that its rows come from a server (EXT-435).
+#[derive(Default)]
+struct Typed {
+    asked: std::sync::Mutex<String>,
+    server: bool,
+}
+
+impl Source for Typed {
+    fn list(&self, typed: &str) -> Listing {
+        *self.asked.lock().unwrap() = typed.to_string();
+        let row = Row { label: "the row".into(), detail: String::new(), link: link_prefix::markdown_link("A1|22/224", URL), download: None };
+        Listing { header: "Typed".into(), rows: vec![row], hint: None }
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+
+    fn asks_server(&self) -> bool {
+        self.server
+    }
+}
+
+/// An editor whose text is `before` with the caret at its end, with a [`Typed`] source behind `prefix`.
+fn typing(tag: &str, prefix: &str, before: &str, server: bool) -> (Rig, Arc<Typed>) {
+    let mut b = Rig::new(tag, "unused", (0, 0));
+    let source = Arc::new(Typed { server, ..Default::default() });
+    link_prefix::register(tag, link_prefix::Shown { name: "Typed", icon: "test" }, prefix, None, source.clone());
+    b.text = before.to_string();
+    b.frame(vec![]);
+    let end = before.chars().count();
+    b.ed.set_selection(&b.h.ctx, CCursorRange::one(CCursor::new(end)));
+    b.frame(vec![]);
+    (b, source)
+}
+
+impl Rig {
+    /// One letter a frame, as a person types.
+    fn type_in(&mut self, what: &str) {
+        for c in what.chars() {
+            self.frame(vec![Event::Text(c.to_string())]);
+        }
+        self.frame(vec![]);
+    }
+}
+
+// spec: EXT-522
+#[test]
+fn ext_522_a_typed_bar_is_part_of_the_name_and_the_row_keeps_its_cells() {
+    // (the text before the typed piece, the text after the pick's place)
+    let places = [("paragraph", "see ", "", "|"), ("cell", "| a | b |\n|---|---|\n| x | ", "", "\\|"), ("header", "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | ", "\n|---|---|\n", "\\|"), ("quote", "> | a |\n> |---|\n> | ", " |\n", "\\|")];
+    for (n, (name, before, after, bar)) in places.into_iter().enumerate() {
+        for (typed_bar, server) in [("|", n % 2 == 0), ("\\|", n % 2 == 1)] {
+            let tag = format!("ext522-{name}-{}{}", typed_bar.len(), server);
+            let prefix = format!("tqt{}{}", ["a", "b", "c", "d"][n], ["a", "b"][typed_bar.len() - 1]);
+            let (mut b, source) = typing(&tag, &prefix, before, server);
+            b.text.push_str(after);
+            b.type_in(&format!("[[{prefix} A1{typed_bar}22"));
+            // (nothing is reformatted while it is typed: the row is not touched before the pick)
+            assert_eq!(b.text, format!("{before}[[{prefix} A1{typed_bar}22{after}"), "{name} {typed_bar}");
+            assert!(b.open_list(), "{name} {typed_bar}: {:?}", b.text);
+            // (outside a table the text is searched as it is typed)
+            let searched = if name == "paragraph" { format!("A1{typed_bar}22") } else { "A1|22".to_string() };
+            assert_eq!(source.asked.lock().unwrap().as_str(), searched, "{name} {typed_bar}");
+            b.press(Key::Enter, Modifiers::NONE);
+            let link = format!("[A1{bar}22/224]({URL})");
+            assert_eq!(b.text, format!("{before}{link}{after}"), "{name} {typed_bar}");
+            link_prefix::unregister(&tag);
+        }
+    }
+}
+
+// spec: EXT-522
+#[test]
+fn ext_522_a_note_link_with_an_alias_has_no_list_and_a_typed_bar_is_one_undo_step_away() {
+    let (mut b, _) = typing("ext522n", "tqkn", "", false);
+    for typed in ["[[note|words", " [[tqkn|", " [[tqknx a|b"] {
+        b.type_in(typed);
+        assert!(!b.ed.assist.is_open(), "{typed:?}: {:?}", b.text);
+    }
+    b.type_in(" [[tqkn A1|");
+    assert!(b.open_list());
+    b.press(Key::Escape, Modifiers::NONE);
+    b.type_in("22");
+    assert!(!b.ed.assist.is_open(), "Esc holds while typing on");
+    b.type_in(" [[tqkn A1|22");
+    let before = b.text.clone();
+    // (typing since the last step is one step with what follows it: cut here, so that the step is the pick alone)
+    b.undo.of(Path::new(REL)).checkpoint(&before);
+    b.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(b.text, before.strip_suffix("[[tqkn A1|22").unwrap().to_string() + &*link_prefix::markdown_link("A1|22/224", URL));
+    b.frame(vec![]);
+    b.press(Key::Z, Modifiers::COMMAND);
+    b.frame(vec![]);
+    assert_eq!(b.text, before, "one step of undo");
+    link_prefix::unregister("ext522n");
 }

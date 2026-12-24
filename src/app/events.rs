@@ -16,6 +16,7 @@ pub(crate) fn view_kind(view: &View) -> String {
         View::Drawing(_) => "drawing",
         View::Base(_) => "base",
         View::Text(_) => "text",
+        View::Diagram(_) => "diagram",
         View::Tasks => "tasks",
         View::Graph(_) => "graph",
         View::Boards => "boards",

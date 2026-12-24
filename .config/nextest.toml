@@ -1,11 +1,16 @@
-# cargo-nextest profiles (FORGE-011, FORGE-032, #830).
+# cargo-nextest profiles (FORGE-011, FORGE-032, FORGE-039, #830).
 #
+# `default`: every other local run. A test that runs 30 minutes hangs: it is ended and reported as failed (TIMEOUT), so that
+# it cannot hold the machine-wide test lock (FORGE-031) for hours (#1623). A slow test is only named, each minute.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 30 }
+
 # `land`: the profile of `scripts/land.sh`'s test run. It writes a JUnit report with the time of every test
 # (`<target dir>/nextest/land/junit.xml`), which land.sh keeps as the latest one in `<git dir>/land/test-junit.xml`
 # for `scripts/test-times.sh`, and flags a test that runs longer than 30 seconds as SLOW in the landing output
-# (the same threshold as `test-times.sh --slow`). A slow test is not stopped (no `terminate-after`).
+# (the same threshold as `test-times.sh --slow`). A test that runs 30 minutes is ended there too (60 periods of 30 seconds).
 [profile.land]
-slow-timeout = { period = "30s" }
+slow-timeout = { period = "30s", terminate-after = 60 }
 
 [profile.land.junit]
 path = "junit.xml"
@@ -27,6 +32,7 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 archive.include = [
   { path = "release/shale-source-caldav.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-dokuwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-drawio.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-forge.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-immich.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-latex.toml", relative-to = "target", on-missing = "error" },

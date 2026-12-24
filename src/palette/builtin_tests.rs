@@ -77,6 +77,7 @@ fn pal_011_rename_the_open_note_from_the_palette() {
     assert_eq!(w.app.palette.open.as_ref().unwrap().text, "A", "the name of the note is the default");
     w.type_text("Renamed");
     w.press(Key::Enter, NONE);
+    w.app.finish_move_job();
     assert!(w.dir.join("Renamed.md").is_file() && !w.dir.join("A.md").exists(), "the file has the new name");
     assert!(w.app.modal.is_none());
 }

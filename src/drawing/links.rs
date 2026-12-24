@@ -123,11 +123,6 @@ pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(
     }
 }
 
-/// Screen rect of the link mark of an element with world bounds `b`.
-fn mark_rect(view: &View, b: Rect) -> Rect {
-    Rect::from_center_size(view.to_screen(Pos2::new(b.max.x, b.min.y)), Vec2::splat(18.0))
-}
-
 /// What `relink_text` changes in one element: its shown text and the copies of it that the file keeps.
 struct TextEdit {
     id: String,
@@ -195,7 +190,7 @@ impl DrawingDoc {
 
     /// Every element with a link: (id, link, mark rect on screen), topmost last.
     pub(super) fn links_on_screen(&self, view: &View) -> Vec<(String, ElementLink, Rect)> {
-        self.scene.live().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, mark_rect(view, e.bounds())))).collect()
+        self.scene.live().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
     }
 
     /// The link whose mark is under `p` (screen), topmost first.
@@ -227,8 +222,7 @@ impl DrawingDoc {
                 ElementLink::Url(url) => (crate::theme::palette().link, url.clone()),
             };
             let hot = hover.is_some_and(|p| r.contains(p));
-            painter.circle_filled(r.center(), r.width() / 2.0, if hot { colour } else { colour.gamma_multiply(0.85) });
-            painter.text(r.center(), Align2::CENTER_CENTER, "↗", FontId::proportional(12.0), Color32::WHITE);
+            paint_link_mark(painter, r, colour, hot);
             if hot {
                 on_mark = true;
                 // a note that is there: the pointer's stay on the mark opens the preview below it (EDIT-168)
@@ -270,7 +264,7 @@ impl DrawingDoc {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.ui_rects.push("canvas", rect);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::ZERO, if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE });
+        painter.rect_filled(rect, CornerRadius::ZERO, canvas_background(dark));
         self.camera.fit_once(rect, || self.scene.bounds());
         self.camera.wheel(ui, rect, &resp);
         if resp.dragged() {

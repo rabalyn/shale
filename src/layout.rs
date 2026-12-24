@@ -819,7 +819,7 @@ impl ShaleApp {
             View::SettingsFile => "Settings file".into(),
             View::ReleaseNotes => "Release notes".into(),
             View::Source(s) => self.source_title(s),
-            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
+            View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => self.vault.as_ref().and_then(|v| v.shown_title(p)).unwrap_or_else(|| rel_to_string(p)),
         }
     }
 
@@ -997,7 +997,7 @@ impl ShaleApp {
             }
             ui.add_space(6.0);
             let crumbs = match &view {
-                View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) => {
+                View::Note(p) | View::Drawing(p) | View::Base(p) | View::Text(p) | View::Diagram(p) => {
                     let s = rel_to_string(p);
                     let s = s.trim_end_matches(".md").to_string();
                     s.replace('/', "  /  ")
@@ -1153,7 +1153,7 @@ impl ShaleApp {
             View::Drawing(rel) => {
                 let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
-                match (self.drawings.get_mut(&rel), &self.vault) {
+                match (self.drawings.get_mut(&rel), self.vault.as_ref()) {
                     (Some(d), Some(v)) => {
                         d.set_outside_files(outside);
                         match d.ui(ui, dark, v) {
@@ -1167,6 +1167,7 @@ impl ShaleApp {
             }
             View::Base(rel) => self.base_view(ui, rel),
             View::Text(rel) => self.text_view(ui, rel),
+            View::Diagram(rel) => self.diagram_view(ui, rel),
             View::Tasks => self.tasks_view(ui),
             View::Boards => self.boards_view(ui),
             View::Keymap => self.keymap_view_tab(ui),
@@ -1188,7 +1189,7 @@ impl ShaleApp {
                 let week_monday = self.cfg.calendar.week_starts_monday;
                 let types = self.settings_note_types(ui.ctx());
                 let prefixes = self.cfg.search.prefixes();
-                if let Some(v) = &self.vault {
+                if let Some(v) = self.vault.as_ref() {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
                         let worker = &mut self.search_worker;
                         let click = self.graphs.split(&id).and_then(|(g, roster)| {
@@ -1390,7 +1391,7 @@ impl ShaleApp {
                     }
                     ui.add_space(8.0);
                     let reading = tab.reading;
-                    let Some(vault) = self.vault.as_mut() else { return };
+                    let Some(vault) = self.vault.as_ref() else { return };
                     let Some(doc) = self.notes.get_mut(&rel) else { return };
                     if let Some(why) = &doc.unreadable {
                         unreadable_note(ui, why, doc.kept.as_deref());
@@ -1433,7 +1434,7 @@ impl ShaleApp {
                         if changed {
                             doc.dirty = true;
                             doc.last_edit = crate::scheduler::now();
-                            self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
+                            self.thesis.after_typing(&mut self.vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
                             handle_editor_action(&mut self.actions, a, &rel);
@@ -1457,7 +1458,7 @@ impl ShaleApp {
             self.set_property(&rel, "title", &crate::properties::Value::Text(title));
         }
         if let Some(name) = rename_to {
-            if let Err(e) = self.rename(&rel, &name) {
+            if let Err(e) = self.start_rename(&rel, &name) {
                 self.toast(e);
                 if let Some(t) = self.tabbar.tabs.get_mut(active) {
                     t.title_for = None;
@@ -1481,7 +1482,7 @@ impl ShaleApp {
             }
             // the focus timer, while it runs or is paused (FOCUS-008)
             self.focus_status(ui);
-            if let (Some(rel), Some(v)) = (self.current_path(), &self.vault) {
+            if let (Some(rel), Some(v)) = (self.current_path(), self.vault.as_ref()) {
                 if let Some(doc) = self.notes.get(&rel) {
                     // what settled, not the key just typed (PERF-062)
                     let settled = self.side.settle.text_of(&rel).cloned();
@@ -1514,7 +1515,7 @@ impl ShaleApp {
                     }
                 }
             }
-            if let Some(v) = &self.vault {
+            if let Some(v) = self.vault.as_ref() {
                 let current = self.current_path();
                 let open = self.vault_cache.open_tasks(v, current.as_deref(), self.side.settle.epoch());
                 ui.label(small(format!("{open} open tasks")));

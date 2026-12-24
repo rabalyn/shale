@@ -44,6 +44,17 @@ fn sec_097_a_compressed_a_huge_and_a_deep_svg_is_refused() {
     assert!(parse(&deep, &opts(None)).is_err());
 }
 
+// spec: SEC-097, DEV-038
+#[test]
+fn sec_097_an_svg_with_too_many_attributes_or_namespaces_is_refused_in_words() {
+    let attributes: String = (0..257).map(|i| format!(" a{i}=\"1\"")).collect();
+    let e = parse(&format!("{HEAD}<g{attributes}/></svg>"), &opts(None)).unwrap_err();
+    assert_eq!(e, "the XML has an element with too many attributes (more than 256)");
+    let namespaces: String = (0..257).map(|i| format!(" xmlns:p{i}=\"u{i}\"")).collect();
+    let e = parse(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\"{namespaces} width=\"10\" height=\"10\"/>"), &opts(None)).unwrap_err();
+    assert_eq!(e, "the XML declares too many namespaces (more than 256)");
+}
+
 // spec: SEC-097
 #[test]
 fn sec_097_a_data_address_with_a_png_is_read_with_or_without_a_folder() {

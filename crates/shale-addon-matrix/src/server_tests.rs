@@ -14,7 +14,7 @@ fn helper(dir: &TestDir) -> (Endpoint<PipeReader, PipeWriter>, std::thread::Join
     let (to_helper, helper_reads) = pipe();
     let (helper_writes, host_reads) = pipe();
     let dir = dir.path().to_path_buf();
-    let thread = std::thread::spawn(move || serve(helper_reads, Box::new(helper_writes), dir, Route::Direct).unwrap());
+    let thread = std::thread::spawn(move || serve(helper_reads, Box::new(helper_writes), dir, None, Route::Direct).unwrap());
     (Endpoint::new(host_reads, to_helper), thread)
 }
 
@@ -40,7 +40,7 @@ fn ext_178_a_host_of_protocol_1_2_agrees_on_every_chat_feature_answers_ping_and_
     let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &feature::V1_2);
     let negotiated = host.hello_over(&mut wire, &ours).unwrap();
     assert_eq!(negotiated.version, ProtocolVersion::V1_2);
-    assert_eq!(ChatSupport::of(&negotiated), ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false });
+    assert_eq!(ChatSupport::of(&negotiated), ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false, held: false });
     assert_eq!(host.request_over(&mut wire, 2, methods::PING, Value::Null).unwrap(), json!({}));
     assert_eq!(host.request_over(&mut wire, 3, methods::TASKS_CANCEL, json!({})).unwrap(), json!({}));
     assert_eq!(host.request_over(&mut wire, 4, "secret/get", Value::Null).unwrap_err().code, METHOD_NOT_FOUND);
@@ -106,7 +106,7 @@ fn ext_254_matrix_conforms() {
     let start = || {
         let dir = TestDir::new("matrix-conforms");
         Helper::in_process(move |reader, writer| {
-            serve(reader, Box::new(writer), dir.path().to_path_buf(), Route::Direct).unwrap();
+            serve(reader, Box::new(writer), dir.path().to_path_buf(), None, Route::Direct).unwrap();
         })
     };
     assert_conforms(&Subject { id: crate::ID.to_string(), start: Box::new(start), manifest, retry: RetryPolicy::DEFAULT });

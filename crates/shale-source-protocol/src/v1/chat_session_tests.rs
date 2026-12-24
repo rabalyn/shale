@@ -37,7 +37,7 @@ fn ext_162_the_features_of_1_2_are_plain_names_and_a_1_2_pair_agrees_on_all_of_t
     let n = negotiate(&ours, &ours).unwrap();
     assert_eq!(n.version, ProtocolVersion::V1_2);
     let support = ChatSupport::of(&n);
-    assert_eq!(support, ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false });
+    assert_eq!(support, ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false, held: false });
     assert!(support.any());
 }
 
@@ -73,7 +73,7 @@ fn ext_162_the_chat_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchange
         assert!(m.starts_with("chat/"), "{m}");
         assert!(!methods::ALL.contains(&m));
     }
-    assert_eq!(methods::ALL.len(), 26);
+    assert_eq!(methods::ALL.len(), 27);
 }
 
 // spec: EXT-168

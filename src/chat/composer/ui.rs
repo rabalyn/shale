@@ -199,7 +199,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     let editing = st.composer.editing(b).is_some();
     let focused = ui.memory(|m| m.has_focus(id));
     // (two boxes can be on the screen, the room's and a thread's: the keys of the bar go to the one that has the keyboard)
-    st.composer.focused |= focused;
+    st.composer.note_keyboard(b, focused);
     // the formatting bar (CHAT-522) and the keys of its buttons: pressed on the text before the field is drawn
     let mut pressed: Vec<Button> = if focused { std::mem::take(&mut st.composer.pending) } else { vec![] };
     ui.horizontal_wrapped(|ui| {

@@ -21,7 +21,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [updates.md](updates.md) | Checking GitHub releases, the checksum, notify / download / install, the install kinds, restart | UPD |
 | [file-picker.md](file-picker.md) | The one file and folder picker: the system's dialog first, Shale's own picker, shortcuts, New folder | PICK |
 | [cli.md](cli.md) | The command line: verb groups, one table, exit codes, JSON output, where a command runs, the vault lock, the user-only socket, credentials, MCP | CLI |
-| [addon-api.md](addon-api.md) | The add-on API: helper executables, the versioned Shale Source Protocol, the host's powers, packages and signing (Proposed, all SHOULD BE) | EXT |
+| [addon-api.md](addon-api.md) | The add-on API: helper executables, the versioned Shale Source Protocol, the host's powers, packages and signing, engines, file formats and diagrams (Proposed, all SHOULD BE) | EXT |
 | [netbox.md](netbox.md) | The NetBox add-on: account and token, the search behind `[[n `, the card of an object | NBX |
 | [immich.md](immich.md) | The Immich add-on: account and key, the search behind `[[i `, the card of a picture, the download | IMM |
 | [mermaid.md](mermaid.md) | Mermaid diagrams: a native Rust renderer, the first scope, on screen and in the exports (Proposed, all SHOULD BE) | MERM |
@@ -38,6 +38,8 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [own-text.md](own-text.md) | The person's own text in notes that add-ons, imports and the chat archive write: check values per part, the person's version in `<!-- shale: mine -->` blocks, the check line, deletion, migration (all SHOULD BE, #1396) | OWN |
 | [forges.md](forges.md) | Forge accounts as an add-on: GitHub, Gitea, Forgejo and GitLab through REST via the host, accounts and write permission, hostile content, supported versions, cache and prefetch, the views, writes, index and links, CI, the test stack, the code view (all SHOULD BE, #1327) | FRG |
 | [crashes.md](crashes.md) | A crash of the window: the panic hook and the report, where reports are kept, the crash window with its buttons, the repeat rule and the start without tabs; the end without a panic and the jobs in the background are planned (#1451) | CRASH |
+| [shapes.md](shapes.md) | The shape catalogue for drawings: sets of shape files (set / family / shape), ids, the format, ports and their kinds, generated bodies, the draw.io and Excalidraw outputs, copy and update, panel and search, extending from Shale, sets as untrusted data (SHOULD BE, #1354, #1427) | SHAPE |
+| [drawio.md](drawio.md) | The draw.io add-on, the reader: what files are read (mxfile, bare model, `.drawio.svg`, `.drawio.png`), hostile-input limits, the checked page model, style strings, labels as runs; the display list and the server are SHOULD BE (#1436, #1354) | DIO |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 
 ## Rules for editing

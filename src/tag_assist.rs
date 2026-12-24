@@ -246,6 +246,11 @@ impl TemplateLists {
         changed
     }
 
+    /// Do the keys choose in one of the lists (KEY-089)?
+    pub(crate) fn takes_keys(&self) -> bool {
+        self.lists.iter().any(ListAssist::takes_keys)
+    }
+
     /// Is a list open?
     pub(crate) fn is_open(&self) -> bool {
         self.lists.iter().any(ListAssist::is_open)
@@ -290,6 +295,11 @@ pub(crate) struct ListAssist {
 }
 
 impl ListAssist {
+    /// Are there entries the keys choose in (KEY-089)?
+    pub(crate) fn takes_keys(&self) -> bool {
+        self.notice.is_none() && self.active && !self.items.is_empty()
+    }
+
     /// Before the text box: ↑↓ (Ctrl+J/K) choose, Enter or Tab pick, Esc closes.
     pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
         self.pick = None;

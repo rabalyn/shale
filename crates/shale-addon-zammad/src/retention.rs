@@ -17,13 +17,13 @@ use crate::clock::{iso_utc, months_before, parse_iso_utc};
 use crate::note::PersonName;
 use crate::note::{self, name_of, one_line};
 use crate::people::FAMILY;
-use crate::state::{path_of, people_path, retired_path, sha256_hex, size_all, PeopleStore, Retired, TicketPeople};
+use crate::state::{sha256_hex, PeopleStore, Retired, Stored, TicketPeople};
 use crate::sync::{known_of, list_family, list_notes, user_ids, People};
 use serde_json::json;
 use shale_addon_sdk::host::{request, Host};
-use shale_source_protocol::{methods, BodyKind, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
+use shale_addon_sdk::HostCalls;
+use shale_source_protocol::{methods, BodyKind, DeviceState, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
 use std::collections::BTreeSet;
-use std::path::Path;
 
 /// The front matter key that marks an anonymized note: the sync never fetches or rewrites it again (ZAM-048).
 pub const ANONYMIZED: &str = "zammad-anonymized";
@@ -35,8 +35,9 @@ pub const CACHE_ID: &str = "tickets";
 pub const CANCELLED: &str = "the retention was cancelled";
 
 /// The cache row of the data usage (EXT-016, EXT-058): what the add-on keeps, with the retention the host's cleanup drives.
-pub fn usage(dir: &Path) -> Vec<Usage> {
-    vec![Usage { id: CACHE_ID.into(), label: "Zammad tickets".into(), bytes: size_all(dir), retention: true }]
+pub fn usage(host: &mut dyn Host) -> Result<Vec<Usage>, String> {
+    let bytes = host.device_state(&DeviceState::Size).map_err(|e| e.message)?.bytes.unwrap_or(0);
+    Ok(vec![Usage { id: CACHE_ID.into(), label: "Zammad tickets".into(), bytes, retention: true }])
 }
 
 // ---------------------------------------------------------------- the decision
@@ -108,7 +109,7 @@ pub struct Prune<'a> {
 /// as `action` says (ZAM-046 to ZAM-048); then the contact notes that no ticket from the horizon on names go to the trash with either
 /// action. The first error is kept after every note was tried. The host's `tasks/cancel` stops it before the next note (EXT-410): what was retired stays
 /// retired and recorded, and the error says it was cancelled.
-pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, String> {
+pub fn prune(host: &mut dyn Host, job: &Prune) -> Result<Pruned, String> {
     if !matches!(job.action, PruneAction::Delete | PruneAction::Anonymize) {
         return Err(format!("{:?} is not something the retention does", job.action.as_str()));
     }
@@ -117,15 +118,18 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     let all = candidates(host, job.account)?;
     let due: Vec<Candidate> = all.iter().filter(|c| c.due(cutoff, job.action)).cloned().collect();
     let mut out = Pruned::default();
-    let state_path = path_of(dir, job.account, job.vault);
-    let (retired_file, people_file) = (retired_path(&state_path), people_path(&state_path));
-    // (a stored file that is damaged or cannot be read stops the run, #1394: not read as empty and written over)
-    crate::state::check::<Retired>(&retired_file, false)?;
-    crate::state::check::<PeopleStore>(&people_file, true)?;
-    let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
+    // (a stored document that is damaged stops the run, #1394: not read as empty and written over)
+    let mut retired: Stored<Retired> = Stored::load(host, job.account, job.vault)?;
+    let mut store: Stored<PeopleStore> = Stored::load(host, job.account, job.vault)?;
     // the tickets the host retired: they name no one any more
     let mut done: BTreeSet<u64> = BTreeSet::new();
     let mut stopped = false;
+    // the ids of a delete are kept before any note goes: a stop in between leaves no ticket that the next run would fetch again (ZAM-047)
+    let mut noted: Vec<u64> = Vec::new();
+    if *job.action == PruneAction::Delete {
+        noted = due.iter().map(|c| c.id).filter(|id| retired.value.ids.insert(*id)).collect();
+        retired.save(host)?;
+    }
     if !due.is_empty() {
         let salt = if *job.action == PruneAction::Anonymize { vault_salt(host)? } else { String::new() };
         let mut asked: Option<Result<Client, String>> = None;
@@ -139,7 +143,7 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
             let key = c.id.to_string();
             let params = match job.action {
                 PruneAction::Anonymize => {
-                    let known = match store.tickets.get(&key) {
+                    let known = match store.value.tickets.get(&key) {
                         Some(k) => Ok(k.clone()),
                         // a ticket synced before the add-on kept the people of its tickets: Zammad is asked once
                         None => {
@@ -168,9 +172,6 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
                     if answer.found {
                         out.retired += 1;
                         done.insert(c.id);
-                        if matches!(params.mode, RetireMode::Trash) {
-                            retired.ids.insert(c.id);
-                        }
                     }
                 }
                 Err(e) => fail(&mut out, format!("Ticket {}: {}", c.id, e.message)),
@@ -180,17 +181,19 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     // the contacts come with the tickets (ZAM-048), from the people the tickets name as they are now
     let naming: Vec<&Candidate> = all.iter().filter(|c| !c.anonymized && !done.contains(&c.id)).collect();
     if job.contacts && !stopped {
-        prune_contacts(host, job.account, &naming, &store, &mut out);
+        prune_contacts(host, job.account, &naming, &store.value, &mut out);
     }
     // the tickets are retired: what is kept of their people goes
     for id in &done {
-        store.tickets.remove(&id.to_string());
+        store.value.tickets.remove(&id.to_string());
     }
-    if !done.is_empty() {
-        for saved in [retired.save(&retired_file), store.save(&people_file)] {
-            if let Err(e) = saved {
-                fail(&mut out, e);
-            }
+    // what was not deleted is not retired
+    for id in noted.iter().filter(|id| !done.contains(id)) {
+        retired.value.ids.remove(id);
+    }
+    for saved in [retired.save(host), store.save(host)] {
+        if let Err(e) = saved {
+            fail(&mut out, e);
         }
     }
     Ok(out)

@@ -248,8 +248,16 @@ through** (with "removed from the event"), **removed** or **kept**. This compare
 was made, never with your text, so what you wrote or deleted in the attendee list is not a change; a line you wrote
 yourself is never touched (a person whose line cannot be found any more is not asked about; the line under the
 questions names them), and your own addresses count as one person. When someone who is still invited changes their
-reply, their line says so without a question. Nothing changes by itself, Esc writes nothing, and one undo takes it all
-back. The description in the text of the note is not changed.
+reply, their line says so without a question. Apart from replies (below), nothing changes by itself, Esc writes nothing,
+and one undo takes it all back. The description in the text of the note is not changed.
+
+**Replies follow the calendar.** When your calendars are loaded and the event has a later "last modified" time than the
+note knows, Shale writes the new replies into the note by itself: into the attendee lines and into the lines of the same
+people in the group blocks of the note ([[Tags and people#Contact groups]]; a block line without a reply gets one). Only
+a line that still reads as Shale wrote it is changed; a line you edited stays, and newly invited or dropped people are
+not touched (that is **Update from event**). The note keeps the time in `event-reply-stamp`. This depends on the server
+or program that records the reply: a server that does not set a new "last modified" time when only a reply changes, as
+Radicale does not by itself, gives no new replies here; **Update from event** stays the way then.
 
 Something in `{{…}}` that is not on this list stays as you wrote it. **There are no scripts**: a template cannot run
 anything, include a file or read your files, so a template from someone else is safe to try. Each value is also written

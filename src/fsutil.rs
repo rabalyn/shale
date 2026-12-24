@@ -22,16 +22,17 @@ use std::path::{Path, PathBuf};
 
 // The safe write, create, copy, rename and read functions are the crate `shale-fsio`, which the add-ons use too (#1366); they are
 // re-exported here, so every caller keeps writing `fsutil::write_atomic`.
+use shale_fsio::named;
+pub use shale_fsio::refuse_link_at;
 #[cfg(windows)]
 pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
-    copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string,
-    remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, replace_unchanged_with, sync_file, write_atomic, write_atomic_follow, write_atomic_in,
-    write_atomic_private,
+    copy_new, copy_new_plain, copy_new_plain_from, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_in_folder_no_follow, open_read, read,
+    read_small, read_small_to_string, read_to_string, remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, replace_unchanged_with, sync_file,
+    sync_folder, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
-use shale_fsio::{named, refuse_link_at};
 
 pub use shale_fsio::Replaced;
 
@@ -643,6 +644,29 @@ pub(crate) fn must_link(target: &Path, link: &Path) {
 pub(crate) fn must_junction(target: &Path, link: &Path) {
     let out = crate::program::unconfined("cmd", crate::program::Why::TestOnly).arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().expect("cmd runs");
     assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
+}
+
+/// Opens a plain file for reading: a link is not followed and nothing but a file is read (a pipe would block), EXT-482.
+pub fn open_plain_file(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: the link itself is opened, and it is not a file
+        options.custom_flags(0x0020_0000);
+    }
+    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let file = options.open(path).map_err(named)?;
+    if !file.metadata().map_err(named)?.is_file() {
+        return Err(io::Error::other(format!("{} is not a file", path.display())));
+    }
+    Ok(file)
 }
 
 #[cfg(test)]

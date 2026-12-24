@@ -1017,7 +1017,7 @@ pub fn zip_bytes(files: &[(String, Vec<u8>)], deflate: bool) -> Result<Vec<u8>, 
 }
 
 /// What one Word file gives: its look, and the path of a tagged copy when there was a colour to tag. `error` says why the
-/// file is refused: a part nested too deeply to be read safely (IMP-047, DEV-038).
+/// file is refused: a part over a limit of XML (nested too deeply, too many attributes or namespaces) that cannot be read safely (IMP-047, DEV-038).
 pub struct Analysis {
     pub look: Look,
     pub tagged: Option<PathBuf>,
@@ -1041,11 +1041,11 @@ pub fn analyse(docx: &Path, work: &Path) -> Analysis {
     let part = |p: &str| crate::fsutil::read_to_string(dir.join(p)).ok();
     let Some(document) = part("word/document.xml") else { return none };
     let (styles, theme) = (part("word/styles.xml"), part("word/theme/theme1.xml"));
-    let too_deep = [("word/document.xml", Some(&document)), ("word/styles.xml", styles.as_ref()), ("word/theme/theme1.xml", theme.as_ref())]
+    let refused = [("word/document.xml", Some(&document)), ("word/styles.xml", styles.as_ref()), ("word/theme/theme1.xml", theme.as_ref())]
         .into_iter()
-        .find_map(|(name, text)| crate::xml_limits::check_depth(text?).err().map(|e| format!("{name}: {e}")));
-    if too_deep.is_some() {
-        return Analysis { error: too_deep, ..none };
+        .find_map(|(name, text)| crate::xml_limits::check_limits(text?).err().map(|e| format!("{name}: {e}")));
+    if refused.is_some() {
+        return Analysis { error: refused, ..none };
     }
     let look = read(&document, styles.as_deref(), theme.as_deref());
     let marked = mark_breaks(&document, styles.as_deref());

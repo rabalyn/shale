@@ -19,6 +19,7 @@ use std::time::Duration;
 const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
+pub mod held;
 mod outcome;
 pub(crate) mod unconfirmed;
 mod undelivered;
@@ -76,6 +77,8 @@ pub struct AccountRt {
     /// (`sync_accounts`) and starts at 0 with a new source (`attach`), because the confirmation of a source that is gone never comes (#1518). Only a notice of this very
     /// connection lowers it: one of an earlier connection arrives as `ChatUpdate::Earlier` and never does (#1532)
     pub(crate) in_flight: usize,
+    /// the rooms whose waiting messages ask the person (CHAT-583), with their numbers
+    pub held: std::collections::BTreeMap<String, held::Question>,
 }
 
 impl AccountRt {
@@ -169,6 +172,8 @@ pub struct ChatState {
     pub(crate) undelivered: super::undelivered::Undelivered,
     /// messages that wait for their account, and the question of an act that would delete something (CHAT-575)
     pub waiting: waiting::Waiting,
+    /// the window of the question about messages that waited too long (CHAT-583)
+    pub held: held::HeldWindow,
     /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
     pub(crate) leave_by: Option<std::time::Instant>,
     /// the question that closing the window asks while messages are held (CHAT-509)
@@ -233,6 +238,7 @@ impl ChatState {
             messages: vec![],
             rects: vec![],
             view: Default::default(),
+            held: Default::default(),
             saves: HashMap::new(),
             signin: SignInState::default(),
             archive: Default::default(),
@@ -734,6 +740,7 @@ impl ChatState {
             favourite_saving: HashMap::new(),
             rebuilding: None,
             in_flight: 0,
+            held: Default::default(),
         });
     }
 
@@ -801,6 +808,8 @@ impl ChatState {
                     ChatUpdate::ArchiveTouched { room, events } => self.archive.follow.touched(&a.entry.id, &room, events),
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
+                    // messages of a room that waited too long (CHAT-583)
+                    ChatUpdate::Held { room, count, set } => self.held.told(&mut a.held, &room, held::Question { count, set }),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                     // what became of a message, an edit or a file given to the source (CHAT-509, CHAT-510, CHAT-528, CHAT-533), and of an earlier connection's (#1532): after the loop
                     u @ (ChatUpdate::Queued { .. }

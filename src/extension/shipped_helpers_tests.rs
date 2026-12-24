@@ -161,7 +161,7 @@ fn ext_069_every_shipped_helper_answers_under_its_macos_profile() {
 
 // spec: EXT-031, EXT-069, EXT-079, EXT-106, EXT-107
 #[test]
-fn ext_069_the_zammad_helper_syncs_under_its_macos_profile_and_keeps_its_state_in_its_data_folder() {
+fn ext_069_the_zammad_helper_syncs_under_its_macos_profile_and_keeps_its_state_with_the_host() {
     use shale_addon_zammad::fake_host::FakeHost;
     const VAULT: &str = "9f2c4a1b07";
     let root = TestDir::new("helper-zammad-sync");
@@ -181,9 +181,8 @@ fn ext_069_the_zammad_helper_syncs_under_its_macos_profile_and_keeps_its_state_i
     let done: SyncResult = serde_json::from_value(host.request_over(&mut wire, 2, methods::SYNC, sync).unwrap()).unwrap();
     assert_eq!(done.counts.as_ref().map(|c| (c.new, c.failed)), Some((3, 0)), "{done:?}");
     assert_eq!(host.proposals.len(), 3);
-    // the state was written by the helper, in its own folder, which is the one place the profile lets it write
-    let state = shale_addon_zammad::state::path_of(&work_dir(&root, "zammad"), "Work", VAULT);
-    assert!(state.is_file(), "the helper wrote its state: {}", state.display());
+    // the state is the host's to keep: the helper asked for it to be kept
+    assert!(!host.stored::<shale_addon_zammad::state::AccountState>("Work", VAULT).queries.is_empty());
     ends_cleanly("zammad", wire, child);
 }
 
@@ -222,8 +221,10 @@ fn start_through_the_app(id: &str, root: &Path) -> (Box<dyn Launcher>, super::la
         launchers.sink_launcher(id, helper, caps, vec![read], vec![write])
     } else if !manifest.importers.is_empty() {
         let input = root.join("import-in");
+        let output = root.join("import-out");
         std::fs::create_dir_all(&input).unwrap();
-        launchers.importer(id, helper, caps, &input)
+        std::fs::create_dir_all(&output).unwrap();
+        launchers.importer(id, helper, caps, &input, &output)
     } else {
         launchers.launcher(id, helper, caps)
     };

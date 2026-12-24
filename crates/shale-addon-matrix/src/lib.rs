@@ -9,7 +9,7 @@
 //! - thread to program: the thread puts an [`Event`] on a std channel and calls the `notify` function it was
 //!   started with; the program collects them.
 //!
-//! The crate has no I/O of its own beyond its data folder and what the program gives it through [`Services`] (EXT-179): the secrets of an
+//! The crate has no I/O of its own beyond its data folder, the exchange folder (EXT-481) and what the program gives it through [`Services`] (EXT-179): the secrets of an
 //! account come from [`Sessions`], the browser of a sign-in is a [`Browser`], and the network is a [`Network`] (EXT-173). [`model`] holds the
 //! plain types of the chat and [`wire`] turns them into the protocol's chat types (EXT-163 to EXT-169); [`service`] answers the protocol's
 //! requests with them.
@@ -36,6 +36,7 @@ mod capped_media_tests;
 mod chat_follow;
 mod chat_ids;
 mod chat_map;
+mod chat_resend;
 mod chat_rt;
 #[cfg(test)]
 mod chat_rt_tests;
@@ -59,6 +60,7 @@ mod hostile;
 mod hub;
 pub mod model;
 pub mod net;
+pub mod records;
 pub mod server;
 pub mod service;
 pub mod sessions;
@@ -127,6 +129,8 @@ pub enum Command {
     SignOut { account: String },
     /// Remove an account here only, when the server cannot be asked (CHAT-227): [`Event::Forgotten`].
     ForgetLocally { account: String },
+    /// The keyring entries of a removed account are gone: remove what is left of it (CHAT-585): [`Event::RemovalFinished`] or [`Event::Failed`].
+    FinishRemoval { account: String },
     /// Start the chat of an account (CHAT-150): its sync, its room list and its spaces; the answers are
     /// [`Event::Chat`]. The account is restored first when it is not running (the keyring and the store, no browser).
     ChatStart { account: String },
@@ -141,6 +145,9 @@ pub enum Command {
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
+    /// The host can ask the person about messages that waited too long (EXT-500): a chat that starts from now on holds its send queues (CHAT-584).
+    /// Sent before [`Command::ChatStart`].
+    AskAboutWaiting,
 }
 
 /// An account as the window shows it: no secret in it.
@@ -211,6 +218,8 @@ pub enum Event {
     SignedOut { account: AccountInfo },
     /// The answer to [`Command::ForgetLocally`].
     Forgotten { account: AccountInfo },
+    /// The answer to [`Command::FinishRemoval`].
+    RemovalFinished { account: String },
     /// The server ended a running account's session (signed out elsewhere, or the server forgot it): the person has to sign in again.
     SessionEnded { account: String, message: String },
     /// The answer to [`Command::ClearMediaCache`]: the bytes the store gave back, or why the cache could not be emptied.
@@ -230,12 +239,13 @@ impl Command {
             Command::ListAccounts => AccountCommand::ListAccounts,
             Command::WhoAmI { .. } => AccountCommand::WhoAmI,
             Command::SignOut { .. } => AccountCommand::SignOut,
-            Command::ForgetLocally { .. } => AccountCommand::ForgetLocally,
+            Command::ForgetLocally { .. } | Command::FinishRemoval { .. } => AccountCommand::ForgetLocally,
             Command::ChatStart { .. } => AccountCommand::StartChat,
             Command::ChatStop { .. } => AccountCommand::StopChat,
             Command::Chat { .. } => AccountCommand::Chat,
             Command::ClearMediaCache { .. } => AccountCommand::ClearMedia,
             Command::SetPolicy(_) => AccountCommand::SendingSettings,
+            Command::AskAboutWaiting => AccountCommand::StartChat,
         }
     }
 
@@ -243,9 +253,15 @@ impl Command {
     fn account(&self) -> Option<&str> {
         match self {
             Command::ServerVersions { account, .. } | Command::SignIn { account, .. } => account.as_deref(),
-            Command::WhoAmI { account } | Command::SignOut { account } | Command::ForgetLocally { account } | Command::ChatStart { account } | Command::ChatStop { account } | Command::ClearMediaCache { account } => Some(account),
+            Command::WhoAmI { account }
+            | Command::SignOut { account }
+            | Command::ForgetLocally { account }
+            | Command::FinishRemoval { account }
+            | Command::ChatStart { account }
+            | Command::ChatStop { account }
+            | Command::ClearMediaCache { account } => Some(account),
             Command::Chat { account, .. } => Some(account),
-            Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) => None,
+            Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) | Command::AskAboutWaiting => None,
         }
     }
 }
@@ -316,7 +332,7 @@ impl MatrixHandle {
         let runtime = runtime()?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
-        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.services, config.signin_timeout, config.allow_local_http));
+        let hub = Arc::new(Hub::new(Layout::new(config.root, config.services.records.clone()), Out { events: events_out, notify: Arc::new(notify) }, config.services, config.signin_timeout, config.allow_local_http));
         let thread = std::thread::Builder::new().name("shale-matrix".into()).spawn(move || runtime.block_on(serve(commands, hub))).map_err(|e| format!("the Matrix thread did not start: {e}"))?;
         Ok(MatrixHandle { input, events, thread: Some(thread) })
     }
@@ -352,12 +368,20 @@ impl Drop for MatrixHandle {
 /// cancels the tasks still running; a sign-in that waits for the browser is cancelled first, since its wait
 /// blocks a thread of the runtime.
 async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
-    // the stores that an earlier removal could not take away (Windows holds the files of a store that is open)
-    for failed in hub.layout.finish_pending_removals() {
-        tracing::debug!(failed, "a store that is to be removed could not be removed yet");
-    }
+    let mut removed = false;
     while let Some(Input::Command(command)) = commands.recv().await {
+        // the stores that an earlier removal could not take away (Windows holds the files of a store that is open), before the
+        // first command: the host answers only once the connection is open
+        if !std::mem::replace(&mut removed, true) {
+            for failed in hub.layout.finish_pending_removals() {
+                tracing::debug!(failed, "a store that is to be removed could not be removed yet");
+            }
+        }
         let hub = hub.clone();
+        if let Command::AskAboutWaiting = &command {
+            hub.asks.store(true, std::sync::atomic::Ordering::SeqCst);
+            continue;
+        }
         // the settings are stored at once, before any command after them runs: a client that is built next has them
         if let Command::SetPolicy(new) = &command {
             let old = std::mem::replace(&mut *hub.policy.lock().unwrap_or_else(|e| e.into_inner()), *new);
@@ -409,7 +433,7 @@ async fn run(hub: &Hub, command: Command) {
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
         Command::Chat { account, command, tag } => hub.chat_command(&account, command, tag).await,
-        Command::SetPolicy(_) => {}
+        Command::SetPolicy(_) | Command::AskAboutWaiting => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {
                 Ok(record) => hub.clear_media(&record).await.map(|freed| (record.id, freed)),
@@ -420,6 +444,10 @@ async fn run(hub: &Hub, command: Command) {
                 Err(message) => Event::MediaCacheCleared { account, result: Err(message) },
             });
         }
+        Command::FinishRemoval { account } => match hub.finish_removal(&account).await {
+            Ok(()) => hub.out.send(Event::RemovalFinished { account }),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
+        },
         Command::ForgetLocally { account } => match hub.record(&account) {
             Ok(record) => match hub.forget_with_chat(&record).await {
                 Ok(()) => hub.out.send(Event::Forgotten { account: AccountInfo::of(&record) }),

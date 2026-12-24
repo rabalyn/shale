@@ -15,6 +15,27 @@ pub(super) struct Processes {
     pub(super) data_root: PathBuf,
 }
 
+/// The memory a helper that reads files of a format may map (as much as the media and Mermaid helpers may).
+const FORMAT_HELPER_ADDRESS_SPACE: u64 = 4 << 30;
+
+impl Processes {
+    fn process(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<ProcessLauncher> {
+        let mut launcher = ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps);
+        for dir in read {
+            launcher = launcher.reads(dir);
+        }
+        for dir in write {
+            launcher = launcher.writes(dir);
+        }
+        Ok(launcher)
+    }
+
+    /// [`Processes::process`] for a helper that reads the files of a format: its memory has a limit.
+    fn format_process(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<ProcessLauncher> {
+        Ok(self.process(id, helper, caps, read, write)?.address_space(FORMAT_HELPER_ADDRESS_SPACE))
+    }
+}
+
 impl Launchers for Processes {
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
         // a chat helper has no network of its own: it reaches the account's servers through the connection broker (EXT-173)
@@ -26,23 +47,20 @@ impl Launchers for Processes {
     }
 
     fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
-        let mut launcher = ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps);
-        for dir in read {
-            launcher = launcher.reads(dir);
-        }
-        for dir in write {
-            launcher = launcher.writes(dir);
-        }
-        Ok(Box::new(launcher))
+        Ok(Box::new(self.process(id, helper, caps, read, write)?))
     }
 
-    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
-        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).reads(input.to_path_buf())))
+    fn format_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(self.format_process(id, helper, caps, read, write)?))
+    }
+
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path, output: &Path) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps).reads(input.to_path_buf()).writes(output.to_path_buf())))
     }
 }
 
 /// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux and macOS (EXT-107), the Zammad, CalDAV and Matrix
-/// add-ons on Windows (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst and LaTeX engines run in process there too, each by its own launcher below.
+/// add-ons on Windows (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer, the Typst and LaTeX engines and the draw.io diagram helper run in process there too, each by its own launcher below.
 #[cfg(any(test, windows))]
 pub fn in_process_ids() -> &'static [&'static str] {
     #[cfg(windows)]
@@ -73,10 +91,14 @@ impl Launchers for Mixed {
         // direct route (EXT-178): its keyring is the host's `account/session` and `account/open`, so no keyring is linked to it
         if id == shale_addon_matrix::ID {
             crate::extension::chat::hosts::hosts_for(id).set_in_process();
+            let exchange = crate::extension::launch::exchange_dir(&self.processes.data_root, id);
             return Ok(Box::new(crate::extension::launch::InProcessPipes::new(move |reader, writer| {
                 let _ = std::fs::create_dir_all(&dir);
                 let resolver = std::sync::Arc::new(crate::extension::chat::inproc::CheckedResolver::default());
-                if let Err(e) = shale_addon_matrix::server::serve_with(reader, Box::new(writer), dir.clone(), shale_addon_matrix::net::Route::Direct, resolver) {
+                for side in [crate::extension::services::spool::IN, crate::extension::services::spool::OUT] {
+                    let _ = std::fs::create_dir_all(exchange.join(side));
+                }
+                if let Err(e) = shale_addon_matrix::server::serve_with(reader, Box::new(writer), dir.clone(), Some(exchange.clone()), shale_addon_matrix::net::Route::Direct, resolver) {
                     tracing::warn!("the Matrix add-on ended: {e}");
                 }
             })));
@@ -89,8 +111,7 @@ impl Launchers for Mixed {
             })));
         }
         Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
-            let _ = std::fs::create_dir_all(&dir);
-            if let Err(e) = shale_addon_zammad::server::serve(&mut end, &dir) {
+            if let Err(e) = shale_addon_zammad::server::serve(&mut end) {
                 tracing::warn!("the Zammad add-on ended: {e}");
             }
         })))
@@ -125,13 +146,22 @@ impl Launchers for Mixed {
                 }
             })));
         }
+        // the diagram helper of the draw.io add-on runs in process there as well (EXT-359, DIO-096, #1046): it reads one file of its input folder and writes new files into its
+        // output folder, which it is given in each `diagram/open`
+        if id == shale_addon_drawio::server::ID {
+            return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
+                if let Err(e) = shale_addon_drawio::server::serve(reader, writer) {
+                    tracing::warn!("the draw.io add-on ended: {e}");
+                }
+            })));
+        }
         if in_process_ids().contains(&id) {
             return self.launcher(id, helper, caps);
         }
         self.processes.sink_launcher(id, helper, caps, read, write)
     }
 
-    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
+    fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path, output: &Path) -> io::Result<Box<dyn Launcher>> {
         // the importer of the DokuWiki add-on runs in process too until the sandboxes are verified (EXT-107, #1046)
         if id == shale_addon_dokuwiki::ID {
             return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
@@ -140,7 +170,7 @@ impl Launchers for Mixed {
                 }
             })));
         }
-        self.processes.importer(id, helper, caps, input)
+        self.processes.importer(id, helper, caps, input, output)
     }
 }
 
@@ -202,12 +232,29 @@ mod tests {
         }
     }
 
+    // spec: DIO-096
+    #[test]
+    fn dio_096_the_diagram_helper_of_the_drawio_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
+        let dir = test_dir::TestDir::new("launchers-diagram");
+        let launchers = system(dir.to_path_buf());
+        // (the id is the add-on's: on Linux and macOS `shale` links none of its code, so the test names it as the host does, by its id)
+        let mut launcher = launchers.sink_launcher("drawio", PathBuf::from("no-such-helper"), Capabilities::default(), Vec::new(), Vec::new()).expect("a launcher is made");
+        let launched = launcher.launch();
+        if cfg!(windows) {
+            let link = launched.unwrap_or_else(|e| panic!("in process no program is needed: {e}"));
+            assert!(link.process.is_none(), "the add-on runs on a thread of this process");
+        } else {
+            // a program of its own, in the sandbox: nothing falls back to running the draw.io reader in Shale's process (EXT-107)
+            assert!(launched.is_err());
+        }
+    }
+
     // spec: EXT-107, EXT-143
     #[test]
     fn ext_107_the_importer_of_the_dokuwiki_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
         let dir = test_dir::TestDir::new("launchers-importer");
         let launchers = system(dir.to_path_buf());
-        let mut launcher = launchers.importer(shale_addon_dokuwiki::ID, PathBuf::from("no-such-helper"), Capabilities::default(), &dir.join("input")).expect("a launcher is made");
+        let mut launcher = launchers.importer(shale_addon_dokuwiki::ID, PathBuf::from("no-such-helper"), Capabilities::default(), &dir.join("input"), &dir.join("output")).expect("a launcher is made");
         let launched = launcher.launch();
         if cfg!(windows) {
             assert!(launched.is_ok_and(|link| link.process.is_none()), "the importer runs on a thread of this process");
@@ -222,5 +269,20 @@ mod tests {
         let p = Processes { data_root: PathBuf::from("data-root") };
         assert!(p.launcher("zammad", PathBuf::from("shale-source-zammad"), Capabilities::default()).is_ok());
         assert!(p.launcher("../zammad", PathBuf::from("x"), Capabilities::default()).is_err());
+    }
+
+    // spec: EXT-031, EXT-360
+    #[test]
+    fn ext_360_a_helper_that_reads_a_file_format_has_a_limit_on_its_memory_and_another_has_none() {
+        let dir = test_dir::TestDir::new("format-helper");
+        let processes = Processes { data_root: dir.to_path_buf() };
+        let exe = std::env::current_exe().unwrap();
+        let made = |format: bool| {
+            let (caps, id) = (Capabilities::default(), "a");
+            let launcher = if format { processes.format_process(id, exe.clone(), caps, Vec::new(), Vec::new()) } else { processes.process(id, exe.clone(), caps, Vec::new(), Vec::new()) };
+            launcher.unwrap().policy(&dir).budget.address_space
+        };
+        assert_eq!(made(true), Some(4 << 30));
+        assert_eq!(made(false), None);
     }
 }

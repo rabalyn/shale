@@ -144,7 +144,9 @@ fn data_009_a_rename_and_a_move_take_the_unsaved_buffer_of_a_text_file_and_its_c
     app.vdata.state.keep_line_ends.push("T.txt".into());
     app.vdata.state.text_charsets.insert("T.txt".into(), "ISO-8859-2".into());
     // a file
-    app.rename(Path::new("T.txt"), "U.txt").unwrap();
+    // the window refuses a move with text that cannot be saved (VAULT-076); what follows a move is the same for the other callers
+    assert!(app.rename(Path::new("T.txt"), "U.txt").is_err());
+    app.rename_path(Path::new("T.txt"), Path::new("U.txt")).unwrap();
     assert!(d.join("U.txt").exists() && !d.join("T.txt").exists());
     assert!(!app.text_tabs.contains_key(Path::new("T.txt")), "no buffer is left at the old path");
     assert_eq!((doc_of(&app, "U.txt").text.as_str(), doc_of(&app, "U.txt").dirty), (TYPED, true), "the tab at the new path shows the edits");
@@ -156,9 +158,9 @@ fn data_009_a_rename_and_a_move_take_the_unsaved_buffer_of_a_text_file_and_its_c
     assert_eq!(std::fs::read_to_string(d.join("U.txt")).unwrap(), TYPED, "saved at the new path");
     assert!(!d.join("T.txt").exists(), "and the old file was not made again");
     // a folder renamed, then moved into another
-    app.rename(Path::new("dir"), "dir2").unwrap();
+    app.rename_path(Path::new("dir"), Path::new("dir2")).unwrap();
     assert!(app.text_tabs.contains_key(Path::new("dir2/V.txt")) && !app.text_tabs.contains_key(Path::new("dir/V.txt")));
-    app.move_into(Path::new("dir2"), Path::new("into")).unwrap();
+    app.rename_path(Path::new("dir2"), Path::new("into/dir2")).unwrap();
     assert_eq!(doc_of(&app, "into/dir2/V.txt").text, TYPED, "the buffer of a file in a moved folder follows it");
     app.text_act(Path::new("into/dir2/V.txt"), &d.join("into/dir2/V.txt"), Act::SaveUtf8);
     assert_eq!(std::fs::read_to_string(d.join("into/dir2/V.txt")).unwrap(), TYPED);

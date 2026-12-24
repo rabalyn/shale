@@ -7,6 +7,7 @@ use super::body::{self, Env, State};
 use super::front::{self, Page};
 use super::slug::Layout;
 use super::theme;
+use crate::busy::Cancel;
 use crate::markdown;
 use crate::publish_rules::choice::{board_tags, choice_by, vault_name, Choice};
 use crate::publish_rules::rules;
@@ -99,8 +100,9 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
 }
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
+#[cfg(test)]
 pub fn build(vault: &Vault) -> Result<Export, String> {
-    build_with(vault, false)
+    build_with(vault, false, &Cancel::default())
 }
 
 /// The title of every published page: a folder note is its folder's page, unless it has a title of its own; a title with a link in it could name a note that is not
@@ -124,8 +126,16 @@ fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_tit
         .collect()
 }
 
+/// An error when the export was stopped.
+pub(super) fn refuse_stopped(cancel: &Cancel) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("The export was stopped; nothing was written.".into());
+    }
+    Ok(())
+}
+
 /// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
-pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
+pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Export, String> {
     markdown::export_prep::begin();
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
@@ -151,7 +161,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let titles = page_titles(vault, &published, &layout, &folder_title);
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
-    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
+    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files, cancel };
     // the notes the expansion may write into a page: the published ones, and no other (SITE-106)
     let judge = super::scope::Site(&env);
     let shown = markdown::export_scope::Published::new(&judge);
@@ -162,6 +172,8 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
     let mut bibliographies = crate::thesis::export::Bibliographies::for_site(vault, &private_files);
     for rel in &published {
+        // a stopped export makes no site: an incomplete one would take the place of an earlier, whole one
+        refuse_stopped(cancel)?;
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
@@ -217,6 +229,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let media = media_files(vault, &mut st, &mut files);
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    refuse_stopped(cancel)?;
     Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
 }
 

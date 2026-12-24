@@ -54,7 +54,8 @@ impl Names {
 pub(super) fn wiki_link(name: &str, selected: Option<&str>, table: bool) -> String {
     let bar = if table { "\\|" } else { "|" };
     match selected {
-        Some(words) => format!("[[{name}{bar}{}]]", crate::link_prefix::label_text(words)),
+        // (a bar in the words would begin another alias)
+        Some(words) => format!("[[{name}{bar}{}]]", crate::link_prefix::label_text(words).replace('|', "¦")),
         None => format!("[[{name}]]"),
     }
 }

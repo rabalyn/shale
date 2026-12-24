@@ -9,11 +9,11 @@
 
 crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
-crates/shale-addon-zammad/src/sync.rs | run | 125
+crates/shale-addon-zammad/src/sync.rs | run | 124
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
-src/app.rs | build_with | 238
-src/app.rs | run_frame | 113
-src/app.rs | shortcuts | 143
+src/app.rs | build_with | 231
+src/app.rs | run_frame | 112
+src/app.rs | shortcuts | 141
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 120
 src/app/ignore_ui.rs | ignore_settings_ui | 148
@@ -33,12 +33,11 @@ src/chat/view.rs | room_view | 188
 src/cli/parse.rs | parse | 119
 src/config.rs | default | 106
 src/data_usage/caches.rs | builtin | 152
+src/diagram_canvas/layout.rs | layered | 189
 src/dialog.rs | show_inner | 120
-src/drawing.rs | continue_drag | 182
-src/drawing.rs | paint_element | 112
-src/drawing.rs | ui | 286
+src/drawing.rs | continue_drag | 176
+src/drawing.rs | ui | 204
 src/drawing/connect.rs | properties | 246
-src/drawing/layout.rs | layered | 189
 src/editor.rs | show_text | 403
 src/editor/format.rs | format_chunk | 326
 src/editor/format.rs | highlight_marked | 117
@@ -76,7 +75,7 @@ src/panels.rs | modals | 482
 src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 168
 src/pdf/book_export.rs | lay_out | 228
-src/pdf/export.rs | note_body | 355
+src/pdf/export.rs | note_body | 343
 src/pdf/export_dialog.rs | show | 174
 src/pdf/tex/book.rs | write_book_in_shale | 139
 src/pdf/tex/dialog.rs | show | 154
@@ -101,5 +100,5 @@ src/social/state.rs | poll | 195
 src/social/thread_ui.rs | show | 140
 src/social/viewer.rs | show | 135
 src/table_grid.rs | cell_box | 123
-src/vault.rs | merge | 112
+src/vault.rs | merge | 111
 src/vault_menu.rs | vault_menu_dialog | 109

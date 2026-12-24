@@ -17,12 +17,13 @@ use crate::chat::{ChatAccountEntry, ChatSource, ChatUpdate};
 use crate::extension::check::Incoming;
 use crate::extension::host::{Config, Host, Pending, Status};
 use crate::extension::launch::InProcessPipes;
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::ServiceHandler;
 use crate::extension::supervise::Timing;
-use serde_json::Value;
+use serde_json::{json, Value};
 use shale_addon_matrix::fake::{FakeHomeserver, ACCESS};
 use shale_addon_matrix::net::SystemResolver;
-use shale_source_protocol::{feature, methods, ChatNotice, ChatSupport, InvokeParams, Manifest};
+use shale_source_protocol::{feature, ChatNotice, ChatSupport, Manifest, CHAT_OPEN};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -101,12 +102,19 @@ impl Run {
         config.timing = Timing { heartbeat_timeout: Duration::from_secs(120), ..quick() };
         config.features = features(super::MATRIX, Some(&manifest)).iter().map(|f| (*f).to_string()).collect();
         assert!(config.features.iter().any(|f| f == feature::SESSION_SECRET));
-        config.services = Some(ChatServices::new(super::MATRIX) as Arc<dyn ServiceHandler>);
+        let services = ChatServices::new(super::MATRIX);
+        services.keep_state(DeviceStore::new(dir, super::MATRIX, &manifest.state));
+        config.features.push(feature::DEVICE_STATE.to_string());
+        config.services = Some(services as Arc<dyn ServiceHandler>);
         super::hosts::hosts_for(super::MATRIX).set_in_process();
-        let data = dir.to_path_buf();
+        // (the add-on's folder where the app has it: the core finds its store from there)
+        let data = crate::extension::launch::work_dir(dir, super::MATRIX);
+        std::fs::create_dir_all(&data).expect("the add-on's folder");
         let served = data.clone();
+        let exchange = data.join("exchange");
+        let handed = exchange.clone();
         let launcher = InProcessPipes::new(move |reader, writer| {
-            if let Err(e) = shale_addon_matrix::server::serve_pretend(reader, Box::new(writer), served.clone(), Arc::new(SystemResolver { local: true })) {
+            if let Err(e) = shale_addon_matrix::server::serve_pretend(reader, Box::new(writer), served.clone(), handed.clone(), Arc::new(SystemResolver { local: true })) {
                 eprintln!("the add-on ended: {e}");
             }
         });
@@ -115,7 +123,7 @@ impl Run {
         wait_for("the add-on to run", || host.negotiated().is_some());
         let ids = Arc::default();
         let link: Arc<dyn ChatLink> = Arc::new(Noting(HostLink { host: Arc::clone(&host), restarts: Arc::default(), addon: super::MATRIX.to_string() }, Arc::clone(&ids)));
-        let spool = Arc::new(crate::extension::services::spool::Spool::new(&data.join("spool")).expect("a spool"));
+        let spool = Arc::new(crate::extension::services::spool::Spool::exchange(&exchange).expect("a spool"));
         let env = BackendEnv {
             addon: super::MATRIX.to_string(),
             link: Arc::clone(&link),
@@ -167,7 +175,8 @@ fn ext_171_a_sign_in_of_the_real_add_on_reaches_the_keyring_and_the_next_start_o
     let asked = server.state.with_token.load(Ordering::SeqCst);
     let second = Run::start(dir.path());
     second.backend.account(AccountCmd::Restore);
-    assert!(matches!(second.event("the restore"), AccountEvent::SignedIn { restored: true, .. }));
+    let restored = second.event("the restore");
+    assert!(matches!(restored, AccountEvent::SignedIn { restored: true, .. }), "{restored:?}");
     let mut source = second.source(&row);
     wait_for("the add-on to talk to the server with the kept session", || {
         for update in source.poll() {
@@ -191,7 +200,7 @@ fn chat_230_a_sign_in_that_fails_after_the_keyring_took_it_leaves_no_entry_and_t
     let run = Run::start(dir.path());
     let first = run.sign_in(&localhost(&server));
     // the add-on keeps the session and then cannot record the account: its list is damaged
-    let list = dir.path().join("accounts.json");
+    let list = dir.path().join("shale").join("addon-state").join(super::MATRIX).join("none.none").join("accounts.json");
     assert!(list.exists(), "the add-on's list is where the test damages it");
     std::fs::write(&list, "{ not json").unwrap();
     run.backend.account(AccountCmd::SignIn { target: localhost(&server), legacy: false });
@@ -213,8 +222,9 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
     let dir = TestDir::new("chat-real-failure");
     let run = Run::start(dir.path());
     run.link.allow_account("matrix-gone");
-    let asked = InvokeParams { account: "matrix-gone".into(), action: "forget".into(), items: vec![], params: Value::Null, record: None };
-    run.link.request(methods::INVOKE, serde_json::to_value(&asked).unwrap()).wait(Duration::from_secs(120)).expect("an answer").expect("the command is taken");
+    // (opening a room is answered at once, and the add-on then finds that there is no chat of such an account)
+    let asked = json!({"account": "matrix-gone", "timeline": {"room": "!r:x"}});
+    run.link.request(CHAT_OPEN, asked).wait(Duration::from_secs(120)).expect("an answer").expect("the command is taken");
     let mut told = None;
     wait_for("the failure to arrive", || {
         told = run.host.drain().into_iter().find_map(|i| match i {
@@ -228,7 +238,7 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
     });
     let (account, message) = told.expect("waited for it");
     assert_eq!(account, "matrix-gone");
-    assert!(message.contains("no Matrix account"), "{message}");
+    assert!(message.contains("not running"), "{message}");
 }
 
 // spec: EXT-182, EXT-172 (#1604)
@@ -236,7 +246,15 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
 fn ext_182_the_versions_of_a_server_are_asked_of_the_real_add_on_and_the_real_host_lets_it_reach_the_server() {
     let (dir, server) = (TestDir::new("chat-real-versions"), FakeHomeserver::start());
     let run = Run::start(dir.path());
-    let env = cli::Env { addon: super::MATRIX.to_string(), link: Arc::clone(&run.link), dir: dir.path().to_path_buf(), book: Arc::new(FileBook::new(dir.path().to_path_buf())), open_url: browser(), patience: Duration::from_secs(120) };
+    let env = cli::Env {
+        addon: super::MATRIX.to_string(),
+        link: Arc::clone(&run.link),
+        dir: dir.path().to_path_buf(),
+        spool: dir.path().join("spool-command"),
+        book: Arc::new(FileBook::new(dir.path().to_path_buf())),
+        open_url: browser(),
+        patience: Duration::from_secs(120),
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = cli::run_to([localhost(&server)], &env, &mut out, &mut err, Duration::from_secs(120));
     assert_eq!((code, String::from_utf8_lossy(&err).as_ref()), (0, ""), "{}", String::from_utf8_lossy(&out));

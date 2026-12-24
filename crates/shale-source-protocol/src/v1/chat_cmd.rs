@@ -165,6 +165,14 @@ pub enum ChatCmd {
         exclude_insecure: bool,
         receipts: ChatReceiptMode,
     },
+    /// What the person said about the messages of a room that waited too long (EXT-500, only with `chat-held`): `send` true allows them, false removes them.
+    Held {
+        room: String,
+        send: bool,
+        /// The number of the set of messages that was counted; an answer names the set the person saw, and one for another set changes nothing (0: none).
+        #[serde(default)]
+        set: u64,
+    },
     #[serde(other)]
     Other,
 }
@@ -261,7 +269,7 @@ impl Validate for ChatCmd {
                     _ => Ok(()),
                 }
             }
-            ChatCmd::Typing { room, .. } | ChatCmd::MarkRead { room, .. } | ChatCmd::SetFavourite { room, .. } => room_id("chat.command.room", room),
+            ChatCmd::Typing { room, .. } | ChatCmd::MarkRead { room, .. } | ChatCmd::SetFavourite { room, .. } | ChatCmd::Held { room, .. } => room_id("chat.command.room", room),
             ChatCmd::SetNotifyMode { room, mode } => {
                 room_id("chat.command.room", room)?;
                 match mode {
@@ -373,6 +381,14 @@ pub enum ChatNotice {
         room: String,
         events: Vec<String>,
     },
+    /// `count` messages of the room wait because they are older than a day or their age is unknown (EXT-500, only with `chat-held`); 0 ends the question.
+    Held {
+        room: String,
+        count: u32,
+        /// The number of the set of messages that was counted; an answer names the set the person saw, and one for another set changes nothing (0: none).
+        #[serde(default)]
+        set: u64,
+    },
     /// Something went wrong that the person should hear about.
     Error {
         message: String,
@@ -415,7 +431,7 @@ impl Validate for ChatNotice {
             }
             ChatNotice::Pagination { collection, .. } => check_id("chat.pagination.collection", collection),
             ChatNotice::Trust { update } => update.validate(),
-            ChatNotice::Queued { room } => check_id("chat.notice.room", room),
+            ChatNotice::Queued { room } | ChatNotice::Held { room, .. } => check_id("chat.notice.room", room),
             ChatNotice::NotSent { room, message, why } => {
                 check_id("chat.notice.room", room)?;
                 message.validate()?;

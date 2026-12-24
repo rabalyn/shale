@@ -1,7 +1,7 @@
 # Immich test environment
 
 Immich 4.0 (server, PostgreSQL with VectorChord, Valkey; no machine-learning image), pinned by tag and digest, on
-`http://127.0.0.1:18130`. It is the server of the env suite `immich_env` (`src/link_env_tests/immich_env.rs`, and `immich_env/note.rs` for the
+`http://127.0.0.1:18135`. It is the server of the env suite `immich_env` (`src/link_env_tests/immich_env.rs`, and `immich_env/note.rs` for the
 download into a note of a whole window): the real helper `shale-source-immich`, started by the real host, against this Immich. Machine learning, the version check, the map and the database
 backup are off (`immich.json`); telemetry is off by default. All data is invented.
 
