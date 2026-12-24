@@ -3157,9 +3157,10 @@ impl ShaleApp {
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty(&tree);
         let update_links = self.cfg.update_links_on_rename;
+        let books = self.vdata.settings.book_folders();
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let changed = v.rename_journaled(&tree, &move_journal::default_base(), rel, to, update_links).map_err(|e| e.to_string())?;
+        let changed = v.rename_journaled(&tree, &move_journal::default_base(), &books, rel, to, update_links).map_err(|e| e.to_string())?;
         tree.moved();
         let failed = v.failed_rewrites.clone();
         let failed = self.follow_move(Some(&tree), rel, to, is_dir, &changed.changed, failed);
@@ -3173,7 +3174,10 @@ impl ShaleApp {
         if !self.vault.as_ref().is_some_and(|v| !move_journal::journals(&base, &v.root).is_empty()) {
             return;
         }
-        let Some(tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else {
+            self.move_job.unsettled = true;
+            return;
+        };
         let Some(v) = self.vault.as_mut() else { return };
         let done = v.recover_moves(&tree, &base);
         if !done.rewritten.is_empty() {
