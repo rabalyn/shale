@@ -876,7 +876,7 @@ fn edits_the_note(a: &crate::reader::ReaderAction) -> bool {
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
-    PaperlessPick { id: u64, title: String, flip: bool },
+    PaperlessPick { id: u64, title: String, link: String, flip: bool },
     /// a file of a link source was picked for download and its web link written: fetch it (EXT-441)
     LinkDownload(Box<crate::link_file::Request>),
     OpenLink {
