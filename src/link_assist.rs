@@ -495,7 +495,7 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         let cursor = out.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| on_list.then(|| self.sel().get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0).filter(|c| out.on_screen(*c))).flatten());
-        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| link_query(text, c)) } else { None };
+        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| self.typed_query(text, c)) } else { None };
         // a dismissed `[[` stays closed until that `[[` is gone from the text
         if let Some(d) = self.ac_dismissed {
             if !text.get(d.saturating_sub(2)..).map(|t| t.starts_with("[[")).unwrap_or(false) {
@@ -740,6 +740,18 @@ impl LinkAssist {
         if !self.links_only {
             self.set_paperless(&vault_settings.paperless);
         }
+    }
+
+    /// The query at the cursor. A `|` begins the alias of a note link, so the notes' list has no query with one; the list of a
+    /// link source and that of Paperless take it as part of the name, `\|` of a table row too (EXT-522).
+    fn typed_query(&self, text: &str, cursor_char: usize) -> Option<(usize, String)> {
+        let (start, q) = open_query(text, cursor_char)?;
+        if !q.contains('|') {
+            return Some((start, q));
+        }
+        let q = if markdown::in_table_row(text, start) { q.replace("\\|", "|") } else { q };
+        let owned = self.dms.context(&q).is_some() || (!self.links_only && crate::link_prefix::context(&q).is_some());
+        owned.then_some((start, q))
     }
 
     /// Is the pointer pressed on the open list of `[[` suggestions, or on that of a link source?
@@ -1349,13 +1361,18 @@ pub(crate) fn up_key(i: &mut egui::InputState) -> bool {
 
 /// If the cursor sits right after an unfinished `[[query`, returns (byte where the query starts, query).
 pub fn link_query(text: &str, cursor_char: usize) -> Option<(usize, String)> {
+    open_query(text, cursor_char).filter(|(_, q)| !q.contains('|'))
+}
+
+/// [`link_query`] with the bars of the typed text.
+fn open_query(text: &str, cursor_char: usize) -> Option<(usize, String)> {
     let cb = markdown::char_to_byte(text, cursor_char);
     let line_start = text[..cb].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let before = &text[line_start..cb];
     let open = before.rfind("[[")?;
     let q = &before[open + 2..];
     // `[[!…` is the file picker, not a note link
-    if q.starts_with('!') || q.contains("]]") || q.contains('|') || q.contains('[') || q.chars().count() > 80 {
+    if q.starts_with('!') || q.contains("]]") || q.contains('[') || q.chars().count() > 80 {
         return None;
     }
     Some((line_start + open + 2, q.to_string()))
