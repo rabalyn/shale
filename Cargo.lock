@@ -7259,6 +7259,7 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-drawio",
  "shale-addon-forge",
  "shale-addon-latex",
  "shale-addon-matrix",
@@ -7324,6 +7325,22 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-drawio"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "miniz_oxide 0.8.9",
+ "roxmltree 0.20.0",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-fsio",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

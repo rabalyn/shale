@@ -2,12 +2,13 @@
 //! - centred labels inside shapes (Excalidraw "bound text": a text element with `containerId`),
 //! - connections that snap to a shape's anchor points and stay attached when the shape moves
 //!   (`startBinding` / `endBinding` with a `fixedPoint`, plus the shape's `boundElements`),
-//! - line endings (arrowheads), extra dash patterns and fonts,
+//! - the choice of line endings (arrowheads), dash patterns and fonts,
 //! - the style panel and the arrange / spread buttons.
 
-use super::layout::{self as lay, anchor_point, anchor_ratios, nearest_anchor};
 use super::*;
 use crate::clickable::ComboBoxPointer;
+use crate::diagram_canvas::layout::{self as lay, anchor_point, anchor_ratios};
+use crate::diagram_canvas::{snap, SnapShape};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align, FontFamily};
 use std::collections::HashMap;
@@ -65,24 +66,6 @@ pub fn is_labelable(e: &Element) -> bool {
     is_shape(e) || is_connector(e)
 }
 
-/// The point at half the length of a polyline (where the label of a line or arrow sits); `None` for no points.
-/// A polyline of zero length gives its first point.
-pub fn path_midpoint(abs: &[Pos2]) -> Option<Pos2> {
-    let total: f32 = abs.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-    if total <= 0.0 {
-        return abs.first().copied();
-    }
-    let mut left = total / 2.0;
-    for w in abs.windows(2) {
-        let len = (w[1] - w[0]).length();
-        if left <= len {
-            return Some(if len > 0.0 { w[0] + (w[1] - w[0]) * (left / len) } else { w[0] });
-        }
-        left -= len;
-    }
-    abs.last().copied()
-}
-
 /// Where the label of an element is centred: the middle of the path of an open line or arrow
 /// (as painted, so turned with it), else the middle of its box.
 pub fn label_center(e: &Element) -> Pos2 {
@@ -113,77 +96,6 @@ pub fn binding_of(e: &Element, key: &str) -> Option<(String, Option<[f32; 2]>)> 
     let fp = b.get("fixedPoint").and_then(|v| v.as_array()).and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32]));
     Some((id, fp))
 }
-
-/// Paint a line ending. Excalidraw names: arrow, triangle, triangle_outline, bar, dot, circle,
-/// circle_outline, diamond, diamond_outline.
-pub fn paint_head(kind: &str, tip: Pos2, from: Pos2, stroke_width: f32, stroke: Stroke, view: &View, out: &mut Vec<Shape>) {
-    let d = tip - from;
-    let len = d.length();
-    if len < 0.1 {
-        return;
-    }
-    let dir = d / len;
-    let perp = Vec2::new(-dir.y, dir.x);
-    let size = (len * 0.45).min(14.0 + stroke_width * 3.0);
-    let s = |p: Pos2| view.to_screen(p);
-    let fill = stroke.color;
-    match kind {
-        "triangle" | "triangle_outline" => {
-            let back = tip - dir * size;
-            let pts = vec![s(tip), s(back + perp * size * 0.5), s(back - perp * size * 0.5)];
-            if kind == "triangle" {
-                out.push(Shape::convex_polygon(pts, fill, stroke));
-            } else {
-                out.push(Shape::closed_line(pts, stroke));
-            }
-        }
-        "bar" => {
-            out.push(Shape::line_segment([s(tip + perp * size * 0.5), s(tip - perp * size * 0.5)], stroke));
-        }
-        "dot" | "circle" | "circle_outline" => {
-            let r = (size * 0.3).max(stroke_width * 1.5);
-            let c = s(tip - dir * r);
-            if kind == "circle_outline" {
-                out.push(Shape::circle_stroke(c, r * view.zoom, stroke));
-            } else {
-                out.push(Shape::circle_filled(c, r * view.zoom, fill));
-            }
-        }
-        "diamond" | "diamond_outline" => {
-            let mid = tip - dir * size * 0.5;
-            let pts = vec![s(tip), s(mid + perp * size * 0.3), s(tip - dir * size), s(mid - perp * size * 0.3)];
-            if kind == "diamond" {
-                out.push(Shape::convex_polygon(pts, fill, stroke));
-            } else {
-                out.push(Shape::closed_line(pts, stroke));
-            }
-        }
-        _ => {
-            // "arrow": open arrowhead
-            for a in [0.45f32, -0.45] {
-                let (sn, cs) = a.sin_cos();
-                let back = Vec2::new(-dir.x * cs + dir.y * sn, -dir.x * sn - dir.y * cs) * size;
-                out.push(Shape::line_segment([s(tip), s(tip + back)], stroke));
-            }
-        }
-    }
-}
-
-/// All line endings offered in the panel: (stored value, label).
-pub const HEADS: [(Option<&str>, &str); 9] = [
-    (None, "None"),
-    (Some("arrow"), "Arrow (open)"),
-    (Some("triangle"), "Triangle (filled)"),
-    (Some("triangle_outline"), "Triangle (outline)"),
-    (Some("bar"), "Bar"),
-    (Some("circle"), "Dot (filled)"),
-    (Some("circle_outline"), "Circle (outline)"),
-    (Some("diamond"), "Diamond (filled)"),
-    (Some("diamond_outline"), "Diamond (outline)"),
-];
-
-/// Stroke patterns offered in the panel.
-pub const STROKE_STYLES: [(&str, &str); 6] = [("solid", "Solid"), ("dashed", "Dashed"), ("dotted", "Dotted"), ("dashdot", "Dash-dot"), ("longdash", "Long dash"), ("sparsedots", "Sparse dots")];
 
 enum Change {
     Stroke(String),
@@ -293,31 +205,8 @@ impl DrawingDoc {
 
     /// The anchor of a shape near `p` that a connection end would snap to.
     pub(super) fn find_snap(&self, p: Pos2, exclude: Option<&str>) -> Option<(String, [f32; 2], Pos2)> {
-        let reach = 22.0 / self.camera.zoom;
-        let mut best: Option<(String, [f32; 2], Pos2, f32, bool)> = None;
-        for e in self.scene.live().filter(|e| is_bindable(e)) {
-            if Some(e.id.as_str()) == exclude {
-                continue;
-            }
-            let r = e.bounds();
-            if !r.expand(reach).contains(p) {
-                continue;
-            }
-            let inside = hit(e, p, 0.0) || r.contains(p);
-            let (i, q, d) = nearest_anchor(&e.kind, r, p);
-            if !inside && d > reach * 1.5 {
-                continue;
-            }
-            let better = match &best {
-                None => true,
-                // the topmost shape the pointer is inside wins; otherwise the closest anchor
-                Some(b) => (inside && !b.4) || (inside == b.4 && d < b.3),
-            };
-            if better {
-                best = Some((e.id.clone(), anchor_ratios(&e.kind)[i], q, d, inside));
-            }
-        }
-        best.map(|b| (b.0, b.1, b.2))
+        let shapes = self.scene.live().filter(|e| is_bindable(e) && Some(e.id.as_str()) != exclude).map(|e| SnapShape { id: &e.id, kind: &e.kind, rect: e.bounds(), hit: hit(e, p, 0.0) });
+        snap(shapes, p, self.camera.zoom).map(|s| (s.id, s.ratio, s.point))
     }
 
     /// Attach (or detach with None) one end of a line/arrow to a shape anchor.
@@ -1001,22 +890,6 @@ mod tests {
         d.scene.elements.iter_mut().find(|e| e.id == a).unwrap().is_deleted = true;
         d.sync_labels(&ctx);
         assert!(d.scene.elements.iter().find(|e| e.id == id).unwrap().is_deleted);
-    }
-
-    // spec: DRAW-021
-    #[test]
-    fn the_middle_of_a_path_is_at_half_its_length() {
-        let p = Pos2::new;
-        assert_eq!(path_midpoint(&[]), None);
-        assert_eq!(path_midpoint(&[p(5.0, 6.0)]), Some(p(5.0, 6.0)));
-        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0)]), Some(p(50.0, 0.0)));
-        // a bent arrow: 200 along, then 100 down: half of 300 is 150, on the first leg
-        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(200.0, 0.0), p(200.0, 100.0)]), Some(p(150.0, 0.0)));
-        // 100 along, then 300 down: half of 400 is 200, 100 down the second leg
-        let m = path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0), p(100.0, 300.0)]).unwrap();
-        assert!((m - p(100.0, 100.0)).length() < 0.01, "{m:?}");
-        // zero length: the point itself
-        assert_eq!(path_midpoint(&[p(7.0, 8.0), p(7.0, 8.0)]), Some(p(7.0, 8.0)));
     }
 
     fn font_ctx() -> egui::Context {

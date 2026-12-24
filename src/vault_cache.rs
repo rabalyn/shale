@@ -65,12 +65,12 @@ impl VaultCache {
         self.backlinks.is_some() || self.unlinked.is_some() || self.tasks.is_some() || self.open_outside.is_some() || self.open_in.is_some() || self.outgoing.is_some()
     }
 
-    /// The notes and drawings that link to `rel` ([`Vault::backlinks`]).
+    /// The notes, drawings and diagrams that link to `rel` ([`Vault::backlinks_shown`]).
     pub fn backlinks(&mut self, v: &Vault, rel: &Path) -> Arc<Mentions> {
         match &self.backlinks {
             Some((s, r, m)) if *s == state_for(v, rel) && r == rel => m.clone(),
             _ => {
-                let m = Arc::new(v.backlinks(rel));
+                let m = Arc::new(v.backlinks_shown(rel));
                 self.backlinks = Some((state_for(v, rel), rel.to_path_buf(), m.clone()));
                 m
             }

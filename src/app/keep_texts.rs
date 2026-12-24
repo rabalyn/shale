@@ -115,6 +115,9 @@ impl ShaleApp {
             // (with nothing unsaved there is nothing to wait for: no lock is asked for, and no message that a sync is in the way)
             if !a.dirty_buffers().is_empty() {
                 // (what stays unsaved goes to the recovery folder in the next steps, DATA-011)
+                if !wait.is_zero() {
+                    a.settle_diagrams(wait.min(super::diagram_save::LEAVE_LIMIT));
+                }
                 let _ = a.flush_all();
             }
             Vec::new()
