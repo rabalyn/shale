@@ -411,7 +411,8 @@ impl FakeChat {
                 done["account"] = json!({"id": p.account, "user_id": "@ada:example.org", "device_id": "DEV1", "homeserver": "https://example.org", "oauth": true});
                 Ok(done)
             }
-            "sign_out" | "forget" => Ok(json!({})),
+            "forgotten" if p.account.ends_with("-stuck") => Err(RpcError::new(-32000, "the folder is in use")),
+            "sign_out" | "forget" | "forgotten" => Ok(json!({})),
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no action {other}"))),
         }
     }

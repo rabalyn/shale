@@ -496,3 +496,81 @@ fn chat_156_sign_out_and_forget_locally_stop_the_chat_of_the_account_first() {
 fn noted(dir: &TestDir) -> bool {
     std::fs::read_to_string(dir.path().join("records-accounts.json")).unwrap_or_default().contains("\"remove\":true")
 }
+
+/// Sessions that note what the disk says at the moment the first thing of an account is destroyed.
+struct Watching {
+    dir: std::path::PathBuf,
+    saw: std::sync::Mutex<Vec<bool>>,
+}
+
+impl Sessions for Watching {
+    fn available(&self) -> bool {
+        true
+    }
+    fn load(&self, _: &str) -> Result<super::sessions::Session, String> {
+        Err("none".into())
+    }
+    fn save(&self, _: &str, _: Option<&str>, _: &super::sessions::Session) -> Kept {
+        kept()
+    }
+    fn clear(&self, _: &str) {
+        let noted = std::fs::read_to_string(self.dir.join("records-accounts.json")).unwrap_or_default().contains("\"remove\":true");
+        self.saw.lock().unwrap().push(noted);
+    }
+}
+
+/// A hub over the accounts of `dir`, driven by the test.
+fn hub_of(dir: &TestDir, sessions: Arc<dyn Sessions>) -> (hub::Hub, tokio::runtime::Runtime) {
+    let services = Services { sessions, browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()), records: crate::testkit::records(dir.path()) };
+    let hub = hub::Hub::new(root_of(dir), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, services, WAIT, false);
+    (hub, tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap())
+}
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_removal_is_on_the_disk_before_anything_of_the_account_is_destroyed() {
+    let (dir, _server, _browser, window, account) = signed_in_fixture();
+    drop(window);
+    let watching = Arc::new(Watching { dir: dir.path().to_path_buf(), saw: Default::default() });
+    let (hub, runtime) = hub_of(&dir, watching.clone());
+    let record = root_of(&dir).accounts().unwrap().remove(0);
+    runtime.block_on(hub.forget(&record)).unwrap();
+    assert_eq!(*watching.saw.lock().unwrap(), [true], "a quit from here on finds the note");
+    assert_eq!(root_of(&dir).removal_of(&account.id).unwrap(), Some(true), "the entry stays for the host to finish");
+}
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_removal_cut_short_before_the_host_finished_it_is_finished_by_the_next_run() {
+    let (dir, _server, browser, mut window, account) = signed_in_fixture();
+    window.handle.send(Command::ForgetLocally { account: account.id.clone() });
+    window.until(|e| matches!(e, Event::Forgotten { .. }).then_some(()));
+    // the add-on ends here, before the host cleared its keyring entries
+    drop(window);
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::ListAccounts);
+    assert_eq!(window.next(), Event::Accounts(vec![]), "the account does not come back");
+    assert_eq!(root_of(&dir).removal_of(&account.id).unwrap(), Some(true), "and it is not forgotten that the host has to finish it");
+    window.handle.send(Command::FinishRemoval { account: account.id.clone() });
+    assert_eq!(window.next(), Event::RemovalFinished { account: account.id.clone() });
+    assert_eq!(root_of(&dir).removal_of(&account.id).unwrap(), None, "nothing is left of it");
+    assert!(!root_of(&dir).store_dir(&account.id).exists());
+}
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_store_that_cannot_go_is_told_and_stays_noted_and_an_account_that_stays_is_never_touched() {
+    let (dir, _server, _browser, mut window, account) = signed_in_fixture();
+    window.handle.send(Command::FinishRemoval { account: account.id.clone() });
+    assert!(window.failure().contains("not being removed"));
+    assert!(root_of(&dir).store_dir(&account.id).is_dir() && root_of(&dir).accounts().unwrap().len() == 1, "the account is as it was");
+    drop(window);
+    root_of(&dir).mark_store_for_removal(&account.id).unwrap();
+    // a file where the store's folder was: it cannot be removed as a folder, whoever runs the test
+    std::fs::remove_dir_all(root_of(&dir).store_dir(&account.id)).unwrap();
+    std::fs::write(root_of(&dir).store_dir(&account.id), b"x").unwrap();
+    let (hub, runtime) = hub_of(&dir, Arc::new(NoKeyring));
+    let message = runtime.block_on(hub.finish_removal(&account.id)).unwrap_err();
+    assert!(message.contains("tries again when it starts next"), "{message}");
+    assert_eq!(root_of(&dir).removal_of(&account.id).unwrap(), Some(true));
+}

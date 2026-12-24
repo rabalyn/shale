@@ -20,10 +20,10 @@ use crate::extension::launch::InProcessPipes;
 use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::ServiceHandler;
 use crate::extension::supervise::Timing;
-use serde_json::Value;
+use serde_json::{json, Value};
 use shale_addon_matrix::fake::{FakeHomeserver, ACCESS};
 use shale_addon_matrix::net::SystemResolver;
-use shale_source_protocol::{feature, methods, ChatNotice, ChatSupport, InvokeParams, Manifest};
+use shale_source_protocol::{feature, ChatNotice, ChatSupport, Manifest, CHAT_OPEN};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -222,8 +222,9 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
     let dir = TestDir::new("chat-real-failure");
     let run = Run::start(dir.path());
     run.link.allow_account("matrix-gone");
-    let asked = InvokeParams { account: "matrix-gone".into(), action: "forget".into(), items: vec![], params: Value::Null, record: None };
-    run.link.request(methods::INVOKE, serde_json::to_value(&asked).unwrap()).wait(Duration::from_secs(120)).expect("an answer").expect("the command is taken");
+    // (opening a room is answered at once, and the add-on then finds that there is no chat of such an account)
+    let asked = json!({"account": "matrix-gone", "timeline": {"room": "!r:x"}});
+    run.link.request(CHAT_OPEN, asked).wait(Duration::from_secs(120)).expect("an answer").expect("the command is taken");
     let mut told = None;
     wait_for("the failure to arrive", || {
         told = run.host.drain().into_iter().find_map(|i| match i {
@@ -237,7 +238,7 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
     });
     let (account, message) = told.expect("waited for it");
     assert_eq!(account, "matrix-gone");
-    assert!(message.contains("no Matrix account"), "{message}");
+    assert!(message.contains("not running"), "{message}");
 }
 
 // spec: EXT-182, EXT-172 (#1604)

@@ -222,7 +222,12 @@ struct Waiters {
     stored: HashMap<(String, u64), Sender<StoredResult>>,
     /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
     versions: Option<Sender<Result<Vec<String>, String>>>,
+    /// Who waits for the end of a removal, by account (CHAT-585).
+    ended: HashMap<String, Sender<Result<(), String>>>,
 }
+
+/// How long `sign_out`, `forget` and `forgotten` wait for their work: less than the host waits for the answer.
+const REMOVAL_WAIT: Duration = Duration::from_secs(55);
 
 /// The sign-in that is under way (one at a time): the steps it tells and the answers it waits for.
 struct Flow {
@@ -372,9 +377,21 @@ impl Service {
             Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
             Event::Failed { command: AccountCommand::ServerVersions, message, .. } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
+            Event::SignedOut { account } | Event::Forgotten { account } => {
+                self.removal_done(&account.id, Ok(()));
+            }
+            Event::RemovalFinished { account } => {
+                self.removal_done(&account, Ok(()));
+            }
+            Event::Failed { command: command @ (AccountCommand::SignOut | AccountCommand::ForgetLocally), account: Some(account), message } => {
+                // (who waits for the answer is told there, everyone else by the notice)
+                if !self.removal_done(&account, Err(message.clone())) {
+                    self.failed(command, Some(&account), &message);
+                }
+            }
             Event::Failed { command, account, message } => self.failed(command, account.as_deref(), &message),
             Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message }, connection: None, send_id: None }),
-            Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
+            Event::Accounts(_) | Event::WhoAmI { .. } | Event::MediaCacheCleared { .. } => {}
         }
     }
 
@@ -388,6 +405,20 @@ impl Service {
         for account in to {
             self.out.notify(CHAT_UPDATE, ChatNotification { account, notice: ChatNotice::Error { message: format!("{command}: {why}") }, connection: None, send_id: None });
         }
+    }
+
+    /// Answers who waits for the removal of `account`; whether someone did.
+    fn removal_done(&self, account: &str, result: Result<(), String>) -> bool {
+        lock(&self.waiters).ended.remove(account).is_some_and(|waiting| waiting.send(result).is_ok())
+    }
+
+    /// Sends a command that removes something and waits for its end: the host clears the keyring entries only after it (CHAT-585).
+    fn removal(&self, account: String, command: Command) -> Result<Value, RpcError> {
+        let (tx, rx) = channel();
+        lock(&self.waiters).ended.insert(account, tx);
+        self.send(command);
+        let result = rx.recv_timeout(REMOVAL_WAIT).unwrap_or_else(|_| Err("the removal did not end in time".to_string()));
+        result.map(|()| json!({})).map_err(|why| RpcError::new(INTERNAL_ERROR, why))
     }
 
     fn versions_done(&self, result: Result<Vec<String>, String>) {
@@ -712,14 +743,10 @@ impl Service {
         let local = self.local(&invoke.account);
         match invoke.action.as_str() {
             "sign_in" => self.sign_in(&invoke),
-            "sign_out" => {
-                self.send(Command::SignOut { account: local });
-                Ok(json!({}))
-            }
-            "forget" => {
-                self.send(Command::ForgetLocally { account: local });
-                Ok(json!({}))
-            }
+            "sign_out" => self.removal(local.clone(), Command::SignOut { account: local }),
+            "forget" => self.removal(local.clone(), Command::ForgetLocally { account: local }),
+            // the host has cleared the keyring entries of a removed account (CHAT-585)
+            "forgotten" => self.removal(local.clone(), Command::FinishRemoval { account: local }),
             // the Matrix versions a server speaks (`shale matrix-versions`, CHAT-006, EXT-182): the add-on asks the server and the answer is the list
             "versions" => {
                 let server = invoke.params.get("server").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| invalid("no server is named"))?.to_string();
