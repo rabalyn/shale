@@ -261,7 +261,6 @@ impl Rig {
     }
 }
 
-// spec: EXT-522
 // spec: EXT-444
 #[test]
 fn ext_444_a_stamp_of_the_front_matter_while_the_list_is_open_moves_the_place_with_the_text() {
@@ -300,6 +299,7 @@ fn ext_444_a_body_that_changed_under_a_new_front_matter_gets_nothing_written() {
     link_prefix::unregister("lpat-stamp-other");
 }
 
+// spec: EXT-522
 #[test]
 fn ext_522_a_typed_bar_is_part_of_the_name_and_the_row_keeps_its_cells() {
     // (the text before the typed piece, the text after the pick's place)
