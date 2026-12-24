@@ -11,9 +11,9 @@ crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/sync.rs | run | 125
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
-src/app.rs | build_with | 238
-src/app.rs | run_frame | 113
-src/app.rs | shortcuts | 143
+src/app.rs | build_with | 237
+src/app.rs | run_frame | 112
+src/app.rs | shortcuts | 141
 src/app/drops.rs | handle_drops | 176
 src/app/drops.rs | import_action | 120
 src/app/ignore_ui.rs | ignore_settings_ui | 148
@@ -38,8 +38,7 @@ src/dialog.rs | show_inner | 120
 src/drawing.rs | continue_drag | 176
 src/drawing.rs | ui | 204
 src/drawing/connect.rs | properties | 246
-src/drawing/layout.rs | layered | 189
-src/editor.rs | show_text | 409
+src/editor.rs | show_text | 403
 src/editor/format.rs | format_chunk | 326
 src/editor/format.rs | highlight_marked | 117
 src/fold_ui.rs | paint | 131
