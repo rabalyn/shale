@@ -26,8 +26,17 @@ const MAX_RETRY_AFTER: u64 = 60;
 const MAX_BACKOFF: u64 = 8;
 /// The biggest id taken from an answer (anything above is a made-up number, not a document).
 const MAX_ID: u64 = u32::MAX as u64;
-/// The most hits one search asks for.
-pub(crate) const MAX_HITS: usize = 50;
+/// How many hits one page of a title search has (DMS-065).
+pub(crate) const PAGE: usize = 20;
+/// How many pages of 1000 names are read at most: a guard against a list that never ends, far beyond any real library (DMS-066).
+const MAX_NAME_PAGES: u32 = 1000;
+
+/// One page of a list of the server: what it holds and whether the server says there is another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Page<T> {
+    pub(crate) items: Vec<T>,
+    pub(crate) more: bool,
+}
 
 /// One hit of a title search: what the completion list shows (ids of the correspondent, type and tags
 /// are looked up with [`Client::names`]).
@@ -287,12 +296,18 @@ impl Client {
         Ok(super::settings::Checked { user, documents })
     }
 
-    /// Title search (DMS-014): the field list and nothing else, the query percent-encoded as one value.
-    pub(crate) fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error> {
-        let limit = limit.clamp(1, MAX_HITS);
-        let v = self.get_json(&format!("/api/documents/?title_search={}&fields=id,title,created,correspondent,document_type,tags&page_size={limit}", encode(query)))?;
+    /// One page (from 1) of the title search (DMS-014, DMS-065): the field list and nothing else, the query percent-encoded as one
+    /// value. A later page that is not there (any more) is the end of the list and not an error.
+    pub(crate) fn search(&self, query: &str, page: u32) -> Result<Page<Hit>, Error> {
+        let number = if page > 1 { format!("&page={page}") } else { String::new() };
+        let path = format!("/api/documents/?title_search={}&fields=id,title,created,correspondent,document_type,tags&page_size={PAGE}{number}", encode(query));
+        let v = match self.get_json(&path) {
+            Err(Error::NotFound) if page > 1 => return Ok(Page { items: Vec::new(), more: false }),
+            other => other?,
+        };
         let results = v["results"].as_array().ok_or_else(|| Error::Parse("no result list".into()))?;
-        Ok(results.iter().filter_map(hit_of).take(limit).collect())
+        // (only the page number is used of `next`: its address is the server's and is never followed)
+        Ok(Page { items: results.iter().filter_map(hit_of).take(PAGE).collect(), more: v["next"].is_string() && !results.is_empty() })
     }
 
     /// One document by its id, with the fields of the search and nothing else (DMS-059): the preview of a link reads it.
@@ -301,12 +316,24 @@ impl Client {
         hit_of(&v).ok_or_else(|| Error::Parse("no document".into()))
     }
 
-    /// The names of correspondents, document types or tags by id (the first page of 1000; `fields=id,name`).
+    /// The names of correspondents, document types or tags by id: every page of 1000 (`fields=id,name`, DMS-066).
     pub(crate) fn names(&self, kind: Names) -> Result<BTreeMap<u64, String>, Error> {
         let field = kind.field();
-        let v = self.get_json(&format!("/api/{}/?page_size=1000&fields=id,{field}", kind.path()))?;
-        let results = v["results"].as_array().ok_or_else(|| Error::Parse("no result list".into()))?;
-        Ok(results.iter().filter_map(|r| Some((id_of(&r["id"])?, crate::remote_text::plain_name(r[field].as_str()?)))).collect())
+        let mut names = BTreeMap::new();
+        for page in 1..=MAX_NAME_PAGES {
+            let number = if page > 1 { format!("&page={page}") } else { String::new() };
+            let v = match self.get_json(&format!("/api/{}/?page_size=1000&fields=id,{field}{number}", kind.path())) {
+                Err(Error::NotFound) if page > 1 => return Ok(names),
+                other => other?,
+            };
+            let results = v["results"].as_array().ok_or_else(|| Error::Parse("no result list".into()))?;
+            let before = names.len();
+            names.extend(results.iter().filter_map(|r| Some((id_of(&r["id"])?, crate::remote_text::plain_name(r[field].as_str()?)))));
+            if !v["next"].is_string() || names.len() == before {
+                return Ok(names);
+            }
+        }
+        Err(Error::Parse("a list that does not end".into()))
     }
 
     /// The document with this checksum, if the server has one (DMS-020). The checksum must be 64 hex digits.

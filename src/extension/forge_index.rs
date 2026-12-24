@@ -315,7 +315,7 @@ pub fn sync_sources(wanted: &Wanted) {
         crate::link_chip::unregister(ADDON);
     }
     match wanted.prefix.as_deref().filter(|_| wanted.on) {
-        Some(prefix) => crate::link_prefix::register(ADDON, SHOWN, prefix, wanted.chosen.as_deref(), Arc::new(Links)),
+        Some(prefix) => crate::link_prefix::register(ADDON, SHOWN, prefix, wanted.chosen.as_deref(), Arc::new(Links::default())),
         None => {
             crate::link_prefix::unregister(ADDON);
         }

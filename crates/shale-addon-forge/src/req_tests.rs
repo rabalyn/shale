@@ -32,7 +32,7 @@ fn frg_111_items_comments_statuses_runs_repos_and_searches_have_their_keys_and_t
     assert_eq!(Req::Detail(item.clone()).key(), "gh/o/n/pull/7");
     assert_eq!(Req::Comments(comments.clone()).key(), "gh/o/n/pull/7/comments?p=2");
     assert_eq!(Req::Comments(comments).public_key(), "gh/o/n/pull/7", "the host knows the comments by their item");
-    let statuses = ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abc".into() };
+    let statuses = ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abc".into(), page: 0 };
     assert_eq!((Req::Statuses(statuses.clone()).key().as_str(), Req::Statuses(statuses).public_key().as_str()), ("gh/o/n/commit/abc/statuses", "gh/o/n/commit/abc"));
     let runs = ForgeRunsParams { account: "gh".into(), repo: "o/n".into(), branch: Some("main".into()), page: 1 };
     assert_eq!((Req::Runs(runs.clone()).key().as_str(), Req::Runs(runs).public_key().as_str()), ("gh/o/n/run/?branch=main&p=1", "gh/o/n/run/"));
@@ -52,7 +52,7 @@ fn frg_101_lists_runs_statuses_and_searches_are_fresh_for_60_s_and_details_comme
     assert_eq!(Req::List(list("gh", 1)).ttl_ms(), 60_000);
     assert_eq!(Req::Detail(item).ttl_ms(), 300_000);
     assert_eq!(Req::Repos(ForgeReposParams { account: "gh".into(), page: 1, names: Vec::new() }).ttl_ms(), 300_000);
-    assert_eq!(Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "a".into() }).ttl_ms(), 60_000);
+    assert_eq!(Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "a".into(), page: 0 }).ttl_ms(), 60_000);
 }
 
 // spec: FRG-232
@@ -60,7 +60,7 @@ fn frg_101_lists_runs_statuses_and_searches_are_fresh_for_60_s_and_details_comme
 fn frg_232_how_long_a_run_the_runs_and_the_checks_stay_fresh_depends_on_their_state() {
     use shale_source_protocol::{ForgeRun, ForgeRunAnswer, ForgeRunsAnswer, ForgeStatusesAnswer};
     assert_eq!((LIST_TTL_MS, LIVE_TTL_MS), (60_000, 8_000));
-    let run_req = Req::Run(ForgeRunParams { account: "gh".into(), repo: "o/n".into(), id: "77".into() });
+    let run_req = Req::Run(ForgeRunParams { account: "gh".into(), repo: "o/n".into(), id: "77".into(), page: 0 });
     assert_eq!((run_req.key().as_str(), run_req.public_key().as_str()), ("gh/o/n/run/77/jobs", "gh/o/n/run/77"), "the host knows a run by its item key");
     let run = |status| Payload::Run(ForgeRunAnswer { run: ForgeRun { status, ..ForgeRun::default() }, ..ForgeRunAnswer::default() });
     for ended in [ForgeCiState::Success, ForgeCiState::Failure, ForgeCiState::Cancelled, ForgeCiState::Skipped] {
@@ -78,7 +78,7 @@ fn frg_232_how_long_a_run_the_runs_and_the_checks_stay_fresh_depends_on_their_st
     assert_eq!(runs_req.ttl_for(&runs(&[ForgeCiState::Pending])), 8_000);
     assert_eq!(runs_req.ttl_for(&runs(&[])), 60_000);
     // the checks of a commit: 8 s while running, else 60 s
-    let statuses_req = Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abcdef0".into() });
+    let statuses_req = Req::Statuses(ForgeStatusesParams { account: "gh".into(), repo: "o/n".into(), sha: "abcdef0".into(), page: 0 });
     let statuses = |state| Payload::Statuses(ForgeStatusesAnswer { state, ..ForgeStatusesAnswer::default() });
     assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Success)), 60_000);
     assert_eq!(statuses_req.ttl_for(&statuses(ForgeCiState::Failure)), 60_000);

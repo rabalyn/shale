@@ -30,9 +30,11 @@ every setting is in [[Settings reference]].
 # Find a document while you type
 
 Type `[[`, the prefix and a space, then a few words of the title: `[[d rechnung`. After the last key Shale waits a quarter of a
-second and, from two characters on, asks the server in the background (typing is never blocked). Up to eight documents are listed
-under a **Paperless** header with their date, correspondent and type. **Enter** or **Tab** (or a click) writes a link at the place of
-the `[[`: `[Title](https://paperless.example/documents/12/details)`; **Esc** closes the list and you keep what you typed.
+second and, from two characters on, asks the server in the background (typing is never blocked). The documents found are listed
+under a **Paperless** header with their date, correspondent and type, eight in sight. Every hit of the server is there: scroll, or go
+down with the arrow keys, and near the end the next ones are loaded; the last line says whether there are more, that these are all,
+or that loading failed (move on to try again). **Enter** or **Tab** (or a click) writes a link at the place of the `[[`:
+`[Title](https://paperless.example/documents/12/details)`; **Esc** closes the list and you keep what you typed.
 
 - The plain `[[` completion of your notes never asks the server, and neither does a vault without a server or a `[[d` without the
   space after it.

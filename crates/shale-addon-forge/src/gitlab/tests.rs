@@ -248,7 +248,7 @@ fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data
     let one = Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Issue, "3"), None).unwrap();
     let Fetch::Fresh { etag: Some(e3), .. } = one else { panic!("fresh with an ETag") };
     assert_eq!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Issue, "3"), Some(&e3)).unwrap(), Fetch::NotModified);
-    let st = ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() };
+    let st = ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into(), page: 0 };
     let Fetch::Fresh { etag: Some(es), .. } = Gitlab.statuses(&b.cx(), &st, None).unwrap() else { panic!("fresh with an ETag") };
     assert_eq!(Gitlab.statuses(&b.cx(), &st, Some(&es)).unwrap(), Fetch::NotModified);
     // changed data: the ETag no longer matches and the new answer comes with its own
@@ -261,7 +261,7 @@ fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data
 #[test]
 fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_shows_as_a_pipeline() {
     let b = bench();
-    let st = fresh(Gitlab.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() }, None).unwrap());
+    let st = fresh(Gitlab.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into(), page: 0 }, None).unwrap());
     st.validate().unwrap();
     assert_eq!(st.statuses.iter().map(|s| (s.context.as_str(), s.ci, s.description.as_str())).collect::<Vec<_>>(), [("lab/build", ForgeCiState::Running, "build 0"), ("lab/lint", ForgeCiState::Success, "lint")]);
     assert_eq!(st.state, ForgeCiState::Pending, "one is still running");
@@ -280,7 +280,7 @@ fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_
     assert_eq!((rows.answer.items.len(), rows.answer.items[0].ci, rows.answer.items[0].base.as_deref()), (20, ForgeCiState::Success, Some("feature-1")));
     b.fake
         .answer("/projects/labowner%2Fforge-lab/pipelines/1/jobs", &json!([{"name": "build", "status": "success", "web_url": "https://gitlab.example/labowner/forge-lab/-/jobs/7"}, {"name": "test\u{202e}", "status": "failed"}]).to_string());
-    let pipeline = fresh(Gitlab.run(&b.cx(), &shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1".into() }, None).unwrap());
+    let pipeline = fresh(Gitlab.run(&b.cx(), &shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1".into(), page: 0 }, None).unwrap());
     pipeline.validate().unwrap();
     let (run, jobs) = (&pipeline.run, &pipeline.run.jobs);
     assert_eq!((run.id.as_str(), run.status, run.sha.as_str(), run.duration_s), ("1", ForgeCiState::Running, "81c708a5b8cee4a123da89ccea5a3cd50c1a0071", None));
@@ -481,7 +481,7 @@ fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_
 #[test]
 fn frg_231_a_pipeline_without_readable_jobs_is_the_pipeline_alone_a_finished_one_has_a_duration_and_a_merge_request_has_its_sha() {
     let b = bench();
-    let params = |id: &str| shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    let params = |id: &str| shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into(), page: 0 };
     // the jobs of a pipeline the token may not read (403): the pipeline alone
     b.fake.fail("/pipelines/1/jobs", 403);
     let alone = fresh(Gitlab.run(&b.cx(), &params("1"), None).unwrap());

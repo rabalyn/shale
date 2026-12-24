@@ -4,7 +4,7 @@ fn next(cursor: &str) -> Option<String> {
     Some(cursor.to_string())
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-464
 #[test]
 fn ext_461_a_feed_goes_on_while_pages_bring_something_and_ends_when_they_stand_still() {
     let mut feed = Feed::first(next("a"), false);
@@ -18,7 +18,7 @@ fn ext_461_a_feed_goes_on_while_pages_bring_something_and_ends_when_they_stand_s
     assert_eq!((feed.next(), Feed::rest([&feed].into_iter())), (None, Rest::Capped));
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-464
 #[test]
 fn ext_461_the_last_line_says_failed_then_more_then_capped_then_all() {
     let (mut failed, more, capped, done) = (Feed::first(next("a"), false), Feed::first(next("a"), false), Feed::first(None, true), Feed::first(None, false));
@@ -37,7 +37,7 @@ fn ext_461_the_last_line_says_failed_then_more_then_capped_then_all() {
     assert!(Rest::Unknown.line().is_none() && Rest::Waiting.line().is_none());
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-464
 #[test]
 fn ext_461_near_the_end_are_the_last_four_rows() {
     assert!(!near_end(15, 20));
@@ -45,7 +45,7 @@ fn ext_461_near_the_end_are_the_last_four_rows() {
     assert!(near_end(0, 0) && near_end(0, 3));
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-464
 #[test]
 fn ext_461_a_gesture_asks_once_until_rows_come_and_a_new_one_asks_again() {
     let mut gesture = Gesture::default();

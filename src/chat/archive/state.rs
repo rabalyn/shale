@@ -105,6 +105,25 @@ pub struct Prompt {
     pub then: Option<Then>,
 }
 
+/// How far down the hits of a room's search the person went (CHAT-582).
+#[derive(Default)]
+pub struct Reach {
+    /// the room and the text the rows are of
+    of: (Option<ChatRef>, String),
+    /// hits listed beyond the first page
+    pub further: usize,
+    pub gesture: crate::link_pages::Gesture,
+}
+
+impl Reach {
+    /// Another room or text starts at its first page.
+    pub fn follow(&mut self, chat: &ChatRef, text: &str) {
+        if self.of.0.as_ref() != Some(chat) || self.of.1 != text {
+            *self = Reach { of: (Some(chat.clone()), text.to_string()), ..Reach::default() };
+        }
+    }
+}
+
 /// The archive's part of the chat state.
 #[derive(Default)]
 pub struct ArchiveState {
@@ -160,6 +179,7 @@ pub struct ArchiveState {
     /// the messages of the room's archive notes the last search found, and what it was asked (room and text)
     pub note_hits: Vec<super::search::NoteHit>,
     pub note_query: Option<(ChatRef, String)>,
+    pub search_reach: Reach,
     /// the links `[[Note#^m-…]]` of the messages that are archived, by event id, for the menu (CHAT-437)
     pub links: HashMap<String, String>,
     /// the message whose menu is open: the window works out whether it is archived and what its link is
