@@ -1,12 +1,13 @@
 //! DMS-067 and DMS-068 through the backend of the `[[d ` list and a pretend server that searches titles as Paperless-ngx 3.x
 //! does: every word in the title, any order; quotes are letters like others; a blank title search finds nothing.
 
-use crate::dms::completion::{server_backend, Backend};
+use crate::dms::completion::{backend_keeping, server_backend, Backend};
 use crate::dms::fake_server::{FakePaperless, Response, TOKEN};
 use crate::secret::Secret;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone)]
 struct Doc {
@@ -58,22 +59,48 @@ fn answer(docs: &[Doc], query: &str) -> Response {
     Response::json(200, &json!({"results": rows, "next": (page * size < found.len()).then_some("more")}))
 }
 
-/// The server, its backend and a switch that makes every filtered search fail.
-fn server(docs: Vec<Doc>) -> (FakePaperless, Backend, Arc<AtomicBool>) {
-    let broken = Arc::new(AtomicBool::new(false));
-    let fails = broken.clone();
+/// What a test changes on the server while it runs.
+#[derive(Default)]
+struct Switches {
+    /// every filtered search fails
+    broken: AtomicBool,
+    /// the lists of names fail
+    no_names: AtomicBool,
+    /// the first correspondent has another name
+    renamed: AtomicBool,
+}
+
+fn fake_server(docs: Vec<Doc>) -> (FakePaperless, Arc<Switches>) {
+    let switches = Arc::new(Switches::default());
+    let on = switches.clone();
     let fake = FakePaperless::start(move |r| {
         let names = |list: &[(u64, &str)]| Response::json(200, &json!({"results": list.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(), "next": null}));
-        match r.path() {
-            "/api/correspondents/" => names(&CORRESPONDENTS),
-            "/api/document_types/" => names(&TYPES),
-            "/api/tags/" => names(&TAGS),
-            _ if fails.load(Ordering::SeqCst) && r.query().contains("__id") => Response::json(400, &json!({})),
-            _ => answer(&docs, r.query()),
+        let list = match r.path() {
+            "/api/correspondents/" => Some(CORRESPONDENTS.to_vec()),
+            "/api/document_types/" => Some(TYPES.to_vec()),
+            "/api/tags/" => Some(TAGS.to_vec()),
+            _ => None,
+        };
+        match list {
+            Some(_) if on.no_names.load(Ordering::SeqCst) => Response::json(400, &json!({})),
+            Some(mut list) => {
+                if r.path() == "/api/correspondents/" && on.renamed.load(Ordering::SeqCst) {
+                    list[0].1 = "Other";
+                }
+                names(&list)
+            }
+            None if on.broken.load(Ordering::SeqCst) && r.query().contains("__id") => Response::json(400, &json!({})),
+            None => answer(&docs, r.query()),
         }
     });
+    (fake, switches)
+}
+
+/// The server, its backend and the switches of the server.
+fn server(docs: Vec<Doc>) -> (FakePaperless, Backend, Arc<Switches>) {
+    let (fake, switches) = fake_server(docs);
     let backend = server_backend(fake.address(), || Some(Secret::new(TOKEN)));
-    (fake, backend, broken)
+    (fake, backend, switches)
 }
 
 /// The queries of the searches sent so far, without the parameters every search has.
@@ -208,11 +235,44 @@ fn dms_068_every_hit_is_reached_once_over_the_pages_of_all_searches() {
 fn dms_068_a_failed_request_fails_the_page_and_the_same_page_is_asked_again() {
     let mut docs: Vec<Doc> = (1..=25).map(|n| Doc { correspondent: Some(1), ..doc(n, "march") }).collect();
     docs.push(doc(26, "acme march"));
-    let (_fake, backend, broken) = server(docs);
+    let (_fake, backend, switches) = server(docs);
     assert_eq!(backend("acme march", 1).unwrap().items.len(), 21);
-    broken.store(true, Ordering::SeqCst);
+    switches.broken.store(true, Ordering::SeqCst);
     assert_eq!(backend("acme march", 2), Err("failed".to_string()));
-    broken.store(false, Ordering::SeqCst);
+    switches.broken.store(false, Ordering::SeqCst);
     let second = backend("acme march", 2).unwrap();
     assert_eq!((second.items.len(), second.more), (5, false));
+}
+
+/// 25 documents found by their titles and 25 by their correspondent Acme.
+fn two_kinds() -> Vec<Doc> {
+    let mut docs: Vec<Doc> = (1..=25).map(|n| doc(n, "acme march")).collect();
+    docs.extend((26..=50).map(|n| Doc { correspondent: Some(1), ..doc(n, "march") }));
+    docs
+}
+
+// spec: DMS-068
+#[test]
+fn dms_068_names_that_answer_only_later_start_no_search_in_the_middle() {
+    let (fake, backend, switches) = server(two_kinds());
+    switches.no_names.store(true, Ordering::SeqCst);
+    let first = backend("acme march", 1).unwrap();
+    assert_eq!((first.items.len(), first.more), (20, true));
+    switches.no_names.store(false, Ordering::SeqCst);
+    let second = backend("acme march", 2).unwrap();
+    assert_eq!((second.items.iter().map(|r| r.id).collect::<Vec<_>>(), second.more), ((21..=25).collect(), false));
+    assert_eq!(searches(&fake), ["title_search=acme%20march", "title_search=acme%20march&page=2"]);
+}
+
+// spec: DMS-068
+#[test]
+fn dms_068_names_that_change_between_two_pages_lose_no_hit_of_the_first_plan() {
+    let (fake, switches) = fake_server(two_kinds());
+    // (names kept for no time: every look at them reads them again)
+    let backend = backend_keeping(fake.address(), || Some(Secret::new(TOKEN)), Duration::ZERO);
+    let mut found: Vec<u64> = ids(&backend, "acme march");
+    switches.renamed.store(true, Ordering::SeqCst);
+    found.extend(backend("acme march", 2).unwrap().items.iter().map(|r| r.id));
+    found.sort_unstable();
+    assert_eq!(found, (1..=50).collect::<Vec<_>>());
 }

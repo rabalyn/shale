@@ -101,19 +101,27 @@ type TagCache = Mutex<Option<(Instant, BTreeMap<u64, String>)>>;
 /// The backend of a real server: `token` is asked on the worker for every search (the keyring may be slow). The names of the
 /// correspondents and types are read once a minute (or when a hit names one the cache does not know).
 pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + Send + Sync + 'static) -> Backend {
+    backend_keeping(base, token, CACHE_TTL)
+}
+
+/// [`server_backend`] that keeps the names for `kept`.
+pub(crate) fn backend_keeping(base: String, token: impl Fn() -> Option<Secret> + Send + Sync + 'static, kept: Duration) -> Backend {
     let names: NameCache = Mutex::new(None);
     let tags: TagCache = Mutex::new(None);
     let place: Mutex<Place> = Mutex::default();
     Arc::new(move |query, page| {
         let token = token().ok_or_else(|| "no token yet (Settings → Add-ons → Paperless)".to_string())?;
         let client = Client::new(&base, token).map_err(|e| short_words(&e))?;
-        let named = search::wants_names(query).then(|| {
-            let (correspondents, types) = names_for(&client, &names, &[], true);
-            Named { correspondents, types, tags: tags_for(&client, &tags) }
-        });
-        let searches = search::plan(query, named.as_ref());
-        let found = search::run(&searches, &place, query, page, |s, at| client.search(&s.filter, &s.words, at)).map_err(|e| short_words(&e))?;
-        let (correspondents, types) = names_for(&client, &names, &found.items, false);
+        // (asked for only for a text whose searches are not known yet, DMS-068)
+        let plan = || {
+            let named = search::wants_names(query).then(|| {
+                let (correspondents, types) = names_for(&client, &names, &[], true, kept);
+                Named { correspondents, types, tags: tags_for(&client, &tags, kept) }
+            });
+            search::plan(query, named.as_ref())
+        };
+        let found = search::run(plan, &place, query, page, |s, at| client.search(&s.filter, &s.words, at)).map_err(|e| short_words(&e))?;
+        let (correspondents, types) = names_for(&client, &names, &found.items, false, kept);
         let row = |h: &Hit| {
             let parts = [Some(h.created.clone()).filter(|c| !c.is_empty()), h.correspondent.and_then(|c| correspondents.get(&c).cloned()), h.document_type.and_then(|t| types.get(&t).cloned())];
             Row { id: h.id, title: h.title.clone(), detail: parts.into_iter().flatten().collect::<Vec<_>>().join(" · ") }
@@ -123,9 +131,9 @@ pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + 
 }
 
 /// The names of the tags; an error leaves them out.
-fn tags_for(client: &Client, cache: &TagCache) -> BTreeMap<u64, String> {
+fn tags_for(client: &Client, cache: &TagCache, kept: Duration) -> BTreeMap<u64, String> {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, tags)) = guard.as_ref().filter(|(at, _)| at.elapsed() < CACHE_TTL) {
+    if let Some((_, tags)) = guard.as_ref().filter(|(at, _)| at.elapsed() < kept) {
         return tags.clone();
     }
     let Ok(tags) = client.names(Names::Tags) else { return BTreeMap::new() };
@@ -135,11 +143,11 @@ fn tags_for(client: &Client, cache: &TagCache) -> BTreeMap<u64, String> {
 
 /// The names the hits need (`all`: the names themselves are needed): from the cache while it is fresh and knows every id, else
 /// read again; an error leaves them out.
-fn names_for(client: &Client, cache: &NameCache, hits: &[Hit], all: bool) -> (BTreeMap<u64, String>, BTreeMap<u64, String>) {
+fn names_for(client: &Client, cache: &NameCache, hits: &[Hit], all: bool, kept: Duration) -> (BTreeMap<u64, String>, BTreeMap<u64, String>) {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     let known = |c: &BTreeMap<u64, String>, t: &BTreeMap<u64, String>| hits.iter().all(|h| h.correspondent.is_none_or(|i| c.contains_key(&i)) && h.document_type.is_none_or(|i| t.contains_key(&i)));
     if let Some((at, c, t)) = guard.as_ref() {
-        if at.elapsed() < CACHE_TTL && known(c, t) {
+        if at.elapsed() < kept && known(c, t) {
             return (c.clone(), t.clone());
         }
     }
@@ -454,6 +462,10 @@ impl Completion {
     pub(crate) fn step(&mut self, down: bool, ctx: &egui::Context) {
         let n = self.rows.len();
         if n == 0 {
+            // (nothing to go to, but there may be more to look at, DMS-067)
+            if down {
+                self.more(ctx);
+            }
             return;
         }
         let coming = matches!(self.rest(), Rest::More | Rest::Loading | Rest::Failed);

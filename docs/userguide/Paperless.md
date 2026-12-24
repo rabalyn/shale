@@ -42,7 +42,7 @@ or that loading failed (move on to try again). **Enter** or **Tab** (or a click)
   words in the title: `rechnung acme` finds the invoices of Acme. Write a name with blanks in quotes: `"tax office" 2023`. A single
   word searches the titles only.
 - With quoted words Shale looks through a limited number of the server's answers at a time; when none of them fits and there are
-  more, the list says **none found yet**: press **More results** below it.
+  more, the list says **none found yet**: press the down arrow or **More results** below it.
 - The plain `[[` completion of your notes never asks the server, and neither does a vault without a server or a `[[d` without the
   space after it.
 - Shale remembers the answers to your last queries for a minute, so deleting a letter does not ask again.

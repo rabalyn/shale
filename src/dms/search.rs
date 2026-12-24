@@ -23,7 +23,7 @@ pub(crate) struct Named {
 
 /// One search of the server: the filter parameters, the title words (none: the filter alone) and the quoted words that the
 /// title of a hit must hold as they are.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Search {
     pub(crate) filter: String,
     pub(crate) words: String,
@@ -100,26 +100,30 @@ impl Search {
     }
 }
 
-/// Where the pages of the last query stand: the page of the list that comes next, the server page it begins at and the searches
-/// that have no more.
+/// Where the pages of the last query stand: the page of the list that comes next, the server page it begins at, the searches of
+/// the query's first page and which of them have no more.
 #[derive(Default)]
 pub(crate) struct Place {
     query: String,
     page: u32,
     server_page: u32,
+    searches: Vec<Search>,
     ended: Vec<bool>,
 }
 
 /// Page `page` of the list: one server page of every search that has more, and the following ones while nothing is shown, up to
-/// [`MAX_REQUESTS`]. A page that the place does not know begins at the server page of the same number, which leaves nothing out.
-/// A request that fails fails the page and leaves the place as it was.
-pub(crate) fn run(searches: &[Search], place: &Mutex<Place>, query: &str, page: u32, mut ask: impl FnMut(&Search, u32) -> Result<Page<Hit>, Error>) -> Result<Page<Hit>, Error> {
+/// [`MAX_REQUESTS`]. A page that the place knows goes on with its searches; another one makes them with `plan` and begins at the
+/// server page of the same number. A request that fails fails the page and leaves the place as it was.
+pub(crate) fn run(plan: impl FnOnce() -> Vec<Search>, place: &Mutex<Place>, query: &str, page: u32, mut ask: impl FnMut(&Search, u32) -> Result<Page<Hit>, Error>) -> Result<Page<Hit>, Error> {
     let known = {
         let place = place.lock().unwrap_or_else(|e| e.into_inner());
-        (place.query == query && place.page == page).then(|| (place.server_page, place.ended.clone()))
+        (place.query == query && place.page == page).then(|| (place.server_page, place.searches.clone(), place.ended.clone()))
     };
-    let (mut server_page, mut ended) = known.unwrap_or_else(|| (page, Vec::new()));
-    ended.resize(searches.len(), false);
+    let (mut server_page, searches, mut ended) = known.unwrap_or_else(|| {
+        let searches = plan();
+        let ended = vec![false; searches.len()];
+        (page, searches, ended)
+    });
     let (mut items, mut listed, mut asked) = (Vec::new(), HashSet::new(), 0);
     loop {
         let open: Vec<usize> = (0..searches.len()).filter(|i| !ended[*i]).collect();
@@ -135,7 +139,7 @@ pub(crate) fn run(searches: &[Search], place: &Mutex<Place>, query: &str, page: 
         server_page = server_page.saturating_add(1);
     }
     let more = ended.iter().any(|ended| !ended);
-    *place.lock().unwrap_or_else(|e| e.into_inner()) = Place { query: query.to_string(), page: page.saturating_add(1), server_page, ended };
+    *place.lock().unwrap_or_else(|e| e.into_inner()) = Place { query: query.to_string(), page: page.saturating_add(1), server_page, searches, ended };
     Ok(Page { items, more })
 }
 
