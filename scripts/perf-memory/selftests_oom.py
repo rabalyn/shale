@@ -2,6 +2,7 @@
 the files of the state folder are real."""
 import os
 import subprocess
+import tempfile
 
 import memdata
 import memory
@@ -105,3 +106,23 @@ def an_orderly_end_is_not_a_crash():
         log.ended()
         assert service.CrashLog(tmp, "shale-memory-1.service").counts == {}
         assert service.CrashLog(tmp, "shale-memory-1.service").counts == {"": 1}
+
+
+# spec: DEV-226
+@test
+def a_given_run_root_takes_the_run_folders_and_the_scratch():
+    """--run-root: run folders directly in it, TMPDIR in its tmp/ (for what the stage starts too); without it the table's folder"""
+    old = os.environ.get("TMPDIR")
+    with Tmp() as tmp:
+        root = os.path.join(tmp, "work")
+        try:
+            a = args_for(tmp, run_root=root, run_dir=None)
+            memory.prepare(a)
+            assert a.run_dir == root and os.environ["TMPDIR"] == os.path.join(root, "tmp") and os.path.isdir(os.environ["TMPDIR"]), (a.run_dir, os.environ.get("TMPDIR"))
+            assert tempfile.gettempdir() == os.environ["TMPDIR"]
+        finally:
+            os.environ.pop("TMPDIR") if old is None else os.environ.update(TMPDIR=old)
+            tempfile.tempdir = None
+        a = args_for(tmp, run_dir=None)
+        memory.prepare(a)
+        assert a.run_dir == memory.load_cfg()["guards"]["run_dir"] and os.environ.get("TMPDIR") == old

@@ -27,6 +27,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -625,7 +626,7 @@ def add_run_args(ap):
     ap.add_argument("--data", help="the data file (default <state folder>/memory.jsonl; records are appended at once, never changed; a rerun continues what is missing)")
     ap.add_argument("--state-dir", default=state.default_state_dir(), help="status, lock, log, data, series and pictures (default ${XDG_STATE_HOME:-~/.local/state}/shale-memory; not below /tmp, not on a tmpfs)")
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
-    ap.add_argument("--run-dir", help="the parent of the run folders (default: [guards] run_dir of points.toml)")
+    ap.add_argument("--run-root", help="a folder on disk for the run folders and all scratch (TMPDIR is <folder>/tmp; default: the run folders below [guards] run_dir of points.toml)")
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
     ap.add_argument("--zammad-upstream", help="the folder tests/zammad-env/.work/upstream of a checkout: the first start of a Zammad copy clones its compose project from the internet, so it is copied from here (without it the Zammad points are skipped)")
     ap.add_argument("--build-version")
@@ -668,10 +669,22 @@ def check_inputs(a):
     return {"binary_sha256": sha256_of(a.binary), "addons_sha256": addons_sha(a.addons)}
 
 
+def use_run_root(a):
+    """`--run-root` (DEV-226): the run folders are made directly in it and what else is scratch goes to its `tmp` (TMPDIR of the stage and of everything it starts)."""
+    if not getattr(a, "run_root", None):
+        return None
+    root = os.path.abspath(a.run_root)
+    runenv.refuse_volatile(root)
+    os.makedirs(os.path.join(root, "tmp"), exist_ok=True)
+    os.environ["TMPDIR"] = os.path.join(root, "tmp")
+    tempfile.tempdir = None  # read TMPDIR again
+    return root
+
+
 def prepare(a):
     cfg = load_cfg()
-    a.run_dir = a.run_dir or cfg["guards"]["run_dir"]
     try:
+        a.run_dir = use_run_root(a) or a.run_dir or cfg["guards"]["run_dir"]
         runenv.refuse_volatile(a.state_dir)
         a.data = a.data or os.path.join(a.state_dir, "memory.jsonl")
         runenv.refuse_volatile(os.path.dirname(os.path.abspath(a.data)))
@@ -921,6 +934,7 @@ def main(argv=None):
     one.add_argument("spec")
     one.add_argument("result")
     a = ap.parse_args(argv)
+    a.run_dir = getattr(a, "run_dir", None)
     if a.cmd == "list":
         return cmd_list(a)
     if a.cmd == "estimate":

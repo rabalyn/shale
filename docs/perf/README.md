@@ -711,7 +711,8 @@ awake:** it belongs to the process and is gone when the process ends; no system 
 so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
 resume key is point, run, parameters, Shale version and commit, so two builds are never mixed); a failed or hung run is recorded and the stage goes on;
 `--retry-failed` runs the failed ones again. A crash or reboot leaves a folder `shale-memory-…` behind; the next start removes it only if it is directly in the
-configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone.
+configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone. `--run-root DIR` puts the run folders and all
+scratch (`TMPDIR` = `DIR/tmp`) below a folder of your choice, for example on the build disk (DEV-226).
 
 **Guards.** The harness refuses to run, and looks again before every run and about every 5 s during it, while a build or test run is going on (the test lock and build
 slots of `scripts/test-lock.sh`, and `cargo`, `rustc` or `cargo-nextest` seen by name in `/proc/*/comm`), while less than 50 GB are free where the run folder is,

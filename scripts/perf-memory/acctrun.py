@@ -126,7 +126,7 @@ def options(env, first):
 
 def harness_env():
     """What ui-env.sh and podman need (the programs, the home folder for podman's own storage and the runtime folder); nothing else is passed on."""
-    keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SHALE_UI_ENV_PODMAN", "LANG")
+    keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SHALE_UI_ENV_PODMAN", "LANG", "TMPDIR")
     return {k: v for k, v in os.environ.items() if k in keep}
 
 
