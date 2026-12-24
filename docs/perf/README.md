@@ -722,6 +722,10 @@ failed and the stage waits for the machine to recover; a disk shortage stops the
 wait has an upper limit, and what hangs is stopped by the process group of the harness's own child only. The run folder is below `/var/tmp` (on disk; `/tmp` is memory),
 with its own HOME and XDG folders, no session bus, no ssh-agent and an explicit environment; the harness removes exactly the folders it made.
 
+**Running out of memory (DEV-227).** Every measured Shale with its helpers has a control group of its own with a hard limit and no swap: the memory that is
+available less what the point's test servers need less 4 GB, at most 16 GB (part G keeps its caps). The servers are limited too, and when the kernel has to end
+something it takes Shale first, then a server, and only then the desktop's programs. A `run` or `dry-run` by hand starts itself in a scope of its own for this.
+
 ### The vaults, the book and the LaTeX template
 
 `make-vault.py --pictures N` writes PNGs of 1600 x 1200 made from four generated base images whose files are about 0.1, 0.3, 0.6 and 1.2 MB (bands of seeded random bytes

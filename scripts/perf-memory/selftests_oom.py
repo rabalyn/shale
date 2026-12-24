@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 
+import groups
 import memdata
 import memory
 import service
@@ -126,3 +127,112 @@ def a_given_run_root_takes_the_run_folders_and_the_scratch():
         a = args_for(tmp, run_dir=None)
         memory.prepare(a)
         assert a.run_dir == memory.load_cfg()["guards"]["run_dir"] and os.environ.get("TMPDIR") == old
+
+
+# spec: DEV-227
+@test
+def the_limit_is_what_is_free_less_the_servers_and_4_gb_at_most_16_gb():
+    """groups.limit: available before the servers, less their need, less 4 GB, at most 16 GB; a part G cap stays; under 1 GB left there is no limit and no run"""
+    assert groups.limit_for(20000, 0, 3000) == 20000 - 3000 - 4096
+    assert groups.limit_for(30000, 0, 0) == 16384
+    assert groups.limit_for(10000, 2000, 3000) == 10000 + 2000 - 3000 - 4096  # the servers that are up already count once
+    assert groups.limit_for(5000, 0, 0) is None
+    cfg = memory.load_cfg()
+    by = {p["id"]: p for p in cfg["point"]}
+    f2 = groups.limit(cfg, by["F2"], 0, available=lambda: 26000)
+    assert f2["servers_need_mb"] == sum(cfg["servers_mb"][k]["medium"] for k in by["F2"]["kinds"]) and f2["mb"] == min(16384, 26000 - f2["servers_need_mb"] - 4096) and f2["swap_max_mb"] == 0, f2
+    assert groups.limit(cfg, by["G3"], 0, available=lambda: 26000)["mb"] == by["G3"]["cap_mb"]
+
+
+# spec: DEV-227
+@test
+def a_run_gets_a_group_with_a_hard_limit_without_swap_that_shale_joins_first_to_be_ended():
+    """groups: delegate moves the unit's processes into `stage` and hands memory on; make writes memory.max and memory.swap.max = 0; wrap joins and raises oom_score_adj"""
+    with Tmp() as tmp:
+        base = os.path.join(tmp, "shale-memory-1.service")
+        os.makedirs(base)
+        write(base, "cgroup.procs", "")
+        assert groups.ours(base) == base and groups.ours(os.path.join(base, "stage")) == base and groups.ours(os.path.join(tmp, "app-code.scope")) is None
+        groups.delegate(base)
+        assert os.path.isdir(os.path.join(base, "stage")) and open(os.path.join(base, "cgroup.subtree_control")).read() == "+memory"
+        g = groups.make(base, "run-x", 300)
+        assert open(os.path.join(g, "memory.max")).read() == str(300 * 1024 * 1024) and open(os.path.join(g, "memory.swap.max")).read() == "0"
+        cmd = groups.wrap(["shale", "--vault", "v"], g)
+        assert cmd[0] == "sh" and cmd[3:] == [g, str(groups.SHALE_SCORE), "shale", "--vault", "v"] and "cgroup.procs" in cmd[2] and "oom_score_adj" in cmd[2], cmd
+        assert groups.wrap(["shale"], None) == ["shale"] and groups.SHALE_SCORE > groups.SERVER_SCORE
+
+
+# spec: DEV-227
+@test
+def a_run_by_hand_is_started_again_in_a_scope_of_its_own_and_never_takes_the_terminals_group():
+    """enter_groups: outside a unit of the harness, systemd-run --scope with Delegate=yes; nothing of the present group is touched"""
+    calls = []
+    try:
+        memory.enter_groups(["run", "--stage", "1"], own=lambda: "/sys/fs/cgroup/app.slice/app-konsole.scope", execv=lambda f, argv: calls.append(argv))
+    except groups.NoGroup:
+        pass
+    assert calls and calls[0][:3] == ["systemd-run", "--user", "--scope"] and "--property=Delegate=yes" in calls[0] and calls[0][-3:] == ["run", "--stage", "1"], calls
+
+
+# spec: DEV-227
+@test
+def each_server_is_limited_after_its_start_and_is_second_in_the_kernels_order():
+    """limit_servers: every running container of the copy is found by its project label, gets `podman update --memory` and oom_score_adj 500 for its processes"""
+    with Tmp() as tmp:
+        calls = []
+        folder = os.path.join(tmp, "cg")
+        os.makedirs(folder)
+        write(folder, "memory.events", "oom 0\noom_kill 2\n")
+        write(folder, "memory.current", str(5 * 1024 * 1024))
+        os.makedirs(os.path.join(tmp, "proc", "7"))
+        write(os.path.join(tmp, "proc", "7"), "cgroup", "0::/cg\n")
+
+        def run(cmd):
+            calls.append(cmd)
+            return 0, {"ps": "shale-mail-mem-x_a_1\n", "inspect": "7\n"}.get(cmd[1], ""), ""
+
+        got = groups.limit_servers(run, "podman", "shale-mail-mem-small", 3000, proc=os.path.join(tmp, "proc"), root=tmp)
+        assert calls[0][-3] == "label=com.docker.compose.project=shale-mail-mem-small" and ["podman", "update", "--memory", "6000m", "shale-mail-mem-x_a_1"] in calls, calls
+        assert any(c[1] == "unshare" and "echo 500 > /proc/$p/oom_score_adj" in c[4] and c[5] == folder for c in calls), calls
+        assert got == [{"name": "shale-mail-mem-x_a_1", "limit_mb": 6000, "limited": True, "group": folder, "kills": 2, "current_kb": 5 * 1024}], got
+
+
+# spec: DEV-227
+@test
+def the_record_says_the_limit_what_the_kernel_counted_and_which_server_lost_a_process():
+    """bind_run / unbind_run: a group per run outside a container, `limit` in the record, servers whose oom_kill rose are named; no memory left is said and nothing is started"""
+    cfg = memory.load_cfg()
+    a2 = next(p for p in cfg["point"] if p["id"] == "A2")
+    with Tmp() as tmp:
+        base = os.path.join(tmp, "shale-memory-1.service")
+        os.makedirs(base)
+        real = groups.limit
+        groups.limit = lambda c, p, now: {"mb": 300, "available_mb": 9000, "servers_need_mb": 0, "swap_max_mb": 0}
+        try:
+            a = args_for(tmp, groups=base)
+            spec = {}
+            bound = memory.bind_run(a, cfg, a2, spec, os.path.join(tmp, "shale-memory-abc"))
+            assert spec["limit"]["mb"] == 300 and spec["group"] == os.path.join(base, "run-abc") and os.path.isdir(spec["group"]), spec
+            write(spec["group"], "memory.events", "oom 1\noom_kill 1\n")
+            server = os.path.join(tmp, "srv")
+            os.makedirs(server)
+            write(server, "memory.events", "oom_kill 3\n")
+            bound["servers"] = [{"kind": "mail", "name": "s1", "group": server, "kills": 1}]
+            rec, removed, real_remove = sample_record(), [], groups.remove
+            groups.remove = removed.append  # (the files of a real group go with its folder)
+            try:
+                memory.unbind_run(bound, rec)
+            finally:
+                groups.remove = real_remove
+            assert rec["limit"]["mb"] == 300 and rec["limit"]["oom"] == 1 and rec["limit"]["oom_kill"] == 1 and rec["servers_ended"] == ["mail: s1, 2 process(es) ended"] and removed == [spec["group"]], rec
+            memdata.validate(rec)
+            groups.limit = lambda c, p, now: {"mb": None, "available_mb": 100, "servers_need_mb": 0, "swap_max_mb": 0}
+            assert "short of memory" in memory.bind_run(a, cfg, a2, {}, os.path.join(tmp, "shale-memory-def"))
+            assert memory.bind_run(args_for(tmp), cfg, a2, {}, tmp) is None
+        finally:
+            groups.limit = real
+
+
+def write(d, name, text):
+    with open(os.path.join(d, name), "w") as f:
+        f.write(text)

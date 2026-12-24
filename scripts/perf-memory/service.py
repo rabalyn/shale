@@ -21,7 +21,7 @@ def unit_name():
 def command(unit, argv, log, cwd, state_dir, env):
     """The `systemd-run` call: a unit of the user's manager, so it lies in a group of its own."""
     cmd = ["systemd-run", "--user", "--quiet", f"--unit={unit}", f"--description=Shale memory measurement ({state_dir})", f"--working-directory={cwd}", "--expand-environment=no"]
-    props = ["OOMPolicy=continue", "Restart=on-failure", f"RestartSec={RESTART_S}", "StartLimitIntervalSec=0", "KillMode=mixed", f"TimeoutStopSec={STOP_S}",
+    props = ["Delegate=yes", "OOMPolicy=continue", "Restart=on-failure", f"RestartSec={RESTART_S}", "StartLimitIntervalSec=0", "KillMode=mixed", f"TimeoutStopSec={STOP_S}",
              f"StandardOutput=append:{log}", f"StandardError=append:{log}"]
     cmd += [f"--property={p}" for p in props]
     cmd += [f"--setenv={k}={v}" for k, v in sorted(env.items()) if k in ENV_NAMES or k.startswith("SHALE_")]

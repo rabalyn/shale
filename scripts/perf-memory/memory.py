@@ -34,8 +34,10 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import accounts  # noqa: E402
+import checks  # noqa: E402
 import drivers  # noqa: E402
 import fence  # noqa: E402
+import groups  # noqa: E402
 import guards  # noqa: E402
 import memdata  # noqa: E402
 import memsample  # noqa: E402
@@ -255,6 +257,12 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
         os.makedirs(spec["run_dir"])
         with open(spec_path, "w") as f:
             json.dump(spec, f)
+        bound = bind_run(a, cfg, p, spec, run_dir)
+        if isinstance(bound, str):
+            folders.remove(run_dir)
+            return {**runone.skeleton(spec), "outcome": "failed", "reason": bound}, "memory"
+        with open(spec_path, "w") as f:
+            json.dump(spec, f)
         hung = child_run(spec_path, result_path, limit, drivers.place_of(p))
         # after a normal end and after a kill at the hard limit: stop what is left (this process is the subreaper, so what lost its parent is its child)
         runenv.reap(memsample.ProcFS(), os.getpid(), run_dir, os.path.join(spec["run_dir"], "members.json"))
@@ -270,8 +278,10 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
         if result is None:
             rec = runone.skeleton(spec)
             rec["reason"] = hung or "the run ended without a result"
+            unbind_run(bound, rec)
             return rec, None
         rec = result["record"]
+        unbind_run(bound, rec)
         if hung:
             rec["outcome"], rec["reason"] = "failed", hung
         if not rec["disturbances"] or attempt == g["repeat_on_disturbance"]:
@@ -279,6 +289,44 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             return rec, result["guard"]
         notes.append("repeated once: " + "; ".join(rec["disturbances"]))
     return rec, None
+
+
+def bind_run(a, cfg, p, spec, run_dir):
+    """The limits of one run (DEV-227), in place before it starts: each server of the point's stack copies limited again (a kept copy is started, not made) and second in the kernel's order,
+    Shale's limit from what is free, and for a run outside a container its group. What was bound, for `unbind_run`; a reason (str) when the machine is too short; None outside a stage."""
+    if not getattr(a, "groups", None):
+        return None
+    copies = spec.get("copies") or ({p["kind"]: spec["copy"]} if spec.get("copy") else {})
+    servers = []
+    for kind, c in sorted(copies.items()):
+        need = cfg["servers_mb"].get(kind, {}).get(p.get("size"), 0)
+        servers += [{**s, "kind": kind} for s in groups.limit_servers(stacks.default_runner, PODMAN, c["project"], need)]
+    limit = groups.limit(cfg, p, sum(s["current_kb"] or 0 for s in servers) // 1024)
+    if limit["mb"] is None:
+        return f"the machine is short of memory: {limit['available_mb']} MB available, the servers of the point need about {limit['servers_need_mb']} MB and {groups.RESERVE_MB} MB stay free"
+    limit["servers"] = [{"kind": s["kind"], "limit_mb": s["limit_mb"], "limited": s["limited"]} for s in servers]
+    group = None if drivers.place_of(p) == "podman" else groups.make(a.groups, "run-" + os.path.basename(run_dir).removeprefix(runenv.PREFIX), limit["mb"])
+    spec["limit"], spec["group"] = limit, group
+    return {"limit": limit, "group": group, "servers": servers}
+
+
+def unbind_run(bound, rec):
+    """After a run: what the kernel counted goes into the record (the limit, the processes it ended in Shale's group and in the servers' groups); the run's group is removed."""
+    if not bound:
+        return
+    limit = {**bound["limit"], **(rec.get("limit") or {})}
+    if bound["group"]:
+        read = checks.read_cgroup(bound["group"]) or {"events": {}}
+        limit.update(oom=read["events"].get("oom", 0), oom_kill=read["events"].get("oom_kill", 0), peak_kb=read.get("peak_kb"))
+        groups.remove(bound["group"])
+    ended = []
+    for s in bound["servers"]:
+        after = groups.read_kills(s["group"]) if s["group"] else None
+        if s["kills"] is not None and (after is None or after > s["kills"]):
+            ended.append(f"{s['kind']}: {s['name']}" + (" is gone" if after is None else f", {after - s['kills']} process(es) ended"))
+    rec["limit"] = limit
+    if ended:
+        rec["servers_ended"] = [memdata.scrub(x) for x in ended]
 
 
 def seed_vault(cfg, folders, vaults, p):
@@ -771,7 +819,7 @@ def print_measured(cfg, pts, path):
     return 0
 
 
-def cmd_run(a, dry=False):
+def cmd_run(a, dry=False, argv=()):
     cfg, points = prepare(a)
     if a.check_only:
         facts = guards.gather(a.run_dir, LOCK_SCRIPT)
@@ -789,6 +837,7 @@ def cmd_run(a, dry=False):
         if os.path.exists(a.data):
             os.unlink(a.data)
     label = "dry run" if dry else f"stage {a.stage}" if a.stage else "points " + ",".join(p["id"] for p in points)
+    a.groups = enter_groups(argv)
     stage, lock = Stage(a, cfg, points, label), None
     if getattr(a, "service_unit", None):
         stage.crashes = service.CrashLog(stage.sdir, a.service_unit)
@@ -812,6 +861,18 @@ def print_dry_summary(path):
         bad += word == "failed"
         print(f"{word:8} {r['point']:4} {r['title']}" + (f": {r['reason']}" if r["reason"] else ""))
     return 1 if bad else 0
+
+
+def enter_groups(argv, own=groups.own_cgroup, execv=os.execvp):
+    """The group of the harness's own unit, taken over for the groups of the runs (DEV-227). A `run` or `dry-run` by hand is first started again in a delegated scope of its own, so
+    nothing of the terminal's group is ever moved."""
+    base = groups.ours(own())
+    if base:
+        return groups.delegate(base)
+    unit = f"{groups.UNIT_PREFIX}{os.urandom(4).hex()}.scope"
+    execv("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}", "--property=Delegate=yes", "--property=OOMPolicy=continue", "--",
+                          sys.executable, os.path.abspath(__file__), *argv])
+    raise groups.NoGroup("systemd-run did not start the run in a scope of its own")
 
 
 def inhibit_cmd(why):
@@ -961,7 +1022,7 @@ def main(argv=None):
         return 0
     if a.cmd == "start":
         return cmd_start(a, [x for x in argv[1:] if x != "--without-sleep-lock"])
-    return cmd_run(a, dry=a.cmd == "dry-run")
+    return cmd_run(a, dry=a.cmd == "dry-run", argv=argv)
 
 
 if __name__ == "__main__":

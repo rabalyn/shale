@@ -25,6 +25,7 @@ import accounts
 import checks
 import drivers
 import fence
+import groups
 import forgeview
 import memdata
 import memsample
@@ -54,6 +55,7 @@ class AEnv(runone.Env):
         self.expect = {}
         self.forge_place = None
         self.copies, self.cap, self.on_tick, self.done_at = spec.get("copies"), None, None, {}
+        self.watches = []  # one `CapWatch` per start of a container, on the limit of the run (DEV-227)
         self.cores = self.root_pid = None
 
 
@@ -142,12 +144,18 @@ def launch(env, first, args, sampled=True, extra=()):
     if env.p.get("cpus"):  # H1: the container is held to 4 separate performance cores by a cpuset (an affinity, DEV-218), also for the starts that are not sampled
         env.cores = env.cores or checks.pick_cores(env.p["cpus"])
         extra = list(extra) + ["--cpuset-cpus", env.cores]
+    limit = (env.spec.get("limit") or {}).get("mb")
+    if limit:  # DEV-227: first in the kernel's order; a capped point has its own `--memory` (its limit is the cap)
+        extra = list(extra) + ["--oom-score-adj", str(groups.SHALE_SCORE)] + ([] if env.p.get("cap_mb") else ["--memory", f"{limit}m"])
     env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
     if sampled and env.p.get("cap_mb"):  # as soon as the container runs: a process the cap ends in its first seconds is counted by the cgroup (DEV-217)
         env.cap = checks.CapWatch(env.p["cap_mb"], env.fence.info["State"]["Pid"])
         env.cap.poll(0.0)
+    elif limit:
+        env.watches.append(checks.CapWatch(limit, env.fence.info["State"]["Pid"]))
+        env.watches[-1].poll(0.0)
     pid = env.fence.wait_shale(env.fs, env.g["start_timeout_s"], poll_s=0.1 if env.plan["cli"] else 0.5)
     env.win = fence.Window(env.run, env.podman, env.fence.name, "/xrig/xrig", env.dir, fence.inner_pid(env.fs, pid))
     if sampled:
@@ -479,9 +487,26 @@ def execute(spec):
             import jointrun
 
             jointrun.cap_settle(env)  # before the container is taken away: the cgroup is read once more, and a kill that another exception came first of is still the result
+        record_limit(env)
         record_servers(env)
         cleanup(env)
     return {"record": env.rec, "guard": env.guard}
+
+
+def record_limit(env):
+    """What the kernel counted in the groups of the containers of this run, before they are taken away (DEV-227). A container that ended by SIGKILL by itself after it had nearly filled its
+    limit was ended for it, even when the kill came between two looks."""
+    if not env.watches:
+        return
+    env.watches[-1].poll(time.monotonic() - env.t0)
+    events = [w.last["events"] for w in env.watches if w.last]
+    seen = {k: sum(e.get(k, 0) for e in events) for k in ("oom", "oom_kill")}
+    peak = max((w.last["peak_kb"] or w.last["current_kb"] or 0 for w in env.watches if w.last), default=0)
+    rc = env.fence.proc.poll() if env.fence and env.fence.proc else None
+    if rc in (137, -9) and not env.guard and not seen["oom_kill"]:
+        seen["oom_kill"] = 1
+        seen["oom"] = seen["oom"] or int(peak >= 0.9 * env.watches[-1].limit_mb * 1024)
+    env.rec["limit"] = {**seen, "peak_kb": peak or None}
 
 
 def record_servers(env):

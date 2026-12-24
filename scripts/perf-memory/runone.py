@@ -12,6 +12,7 @@ import time
 
 import checks
 import drivers
+import groups
 import guards
 import memdata
 import memsample
@@ -77,6 +78,9 @@ def tick(env):
     hook = getattr(env, "on_tick", None)
     if hook:
         hook(env)  # a capped or pinned run looks at its cgroup and its processes at every look, and may end the run
+    watch = getattr(env, "watches", None)
+    if watch:
+        watch[-1].poll(time.monotonic() - env.t0)  # the container's group is gone with the container: the last good read is what counts
     now = time.monotonic()
     if now - env.last_check < env.g["guard_poll_s"]:
         return
@@ -156,7 +160,7 @@ def start(env):
         env.reg.add(pr, "infra")
     dirs = [d for d in (drivers.find_tool(n, spec["tools"]) for n in p.get("needs", []) if n not in drivers.ADDON_POINTS) if d]
     env.app_env = env.rig.app_env({"PATH": drivers.tool_path(dirs)})
-    proc = env.rig.spawn(env.rig.wrap([env.shale, "--vault", env.vault]), env.app_env, "shale")
+    proc = env.rig.spawn(groups.wrap(env.rig.wrap([env.shale, "--vault", env.vault]), env.spec.get("group")), env.app_env, "shale")
     env.reg.add(proc, "root")
     env.proc = proc
     if not p.get("kernel_only"):  # H5 has no sampler: the kernel's peaks are read once at the end
@@ -250,7 +254,7 @@ def work_export(env):
     os.makedirs(os.path.join(env.dir, "out"), exist_ok=True)
     log = os.path.join(env.dir, "export.log")
     with open(log, "wb") as out:
-        proc = subprocess.Popen(cmd, env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(groups.wrap(cmd, env.spec.get("group")), env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     env.reg.add(proc, "root")
     env.sampler.add_root(proc.pid)
     end = time.monotonic() + env.cfg["run"]["stop_s"]
