@@ -73,7 +73,7 @@ fn ext_162_the_chat_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchange
         assert!(m.starts_with("chat/"), "{m}");
         assert!(!methods::ALL.contains(&m));
     }
-    assert_eq!(methods::ALL.len(), 26);
+    assert_eq!(methods::ALL.len(), 27);
 }
 
 // spec: EXT-168

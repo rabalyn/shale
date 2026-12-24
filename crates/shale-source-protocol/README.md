@@ -15,6 +15,8 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
 - Protocol 1.1 (#1020): additive features named in `hello` (`feature::V1_1`): the manifest's `credential`, `note_layout` and
   `account_schema`, the layout proposal, `http/request` to a blob, `usage/prune`, `vault/list`, `vault/retire`, `vault/state`,
   and the sync params' vault id, zone and confirmation (EXT-094 to EXT-105).
+- `feature::DEVICE_STATE` (`device-state`, EXT-485 to EXT-488, #1395): `device/state`, documents the host keeps on this computer
+  for an add-on (`DeviceState`: read, write, forget, clear_cache, size), declared by the manifest's `[[state]]`.
 - `feature::SYNC_PENDING` (`sync-pending`, EXT-289, #1390): `SyncParams::pending`, the proposals (`PendingProposal`: family and id, never a text) that the host accepted
   and has not written yet. An add-on that lists the feature proposes each of them again at this run whatever its sync point says; the host drops the entries
   that a clean run did not get proposed again. An add-on that does not list it is never sent the field.

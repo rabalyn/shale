@@ -531,6 +531,7 @@ impl AddonsApp {
         let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         services.set_tree(self.tree.clone());
+        services.set_device_state(&self.env.data_root, manifest.as_ref());
         services.set_paused(self.paused);
         // the notes of the forge add-on come only from a click of Follow: never into another vault than the one of the click (EXT-324)
         if let Some(clicks) = super::forge::clicks_for(id) {

@@ -1,0 +1,286 @@
+//! `device/state` (EXT-485 to EXT-488, ADR-0087): what an add-on keeps on this computer, written by the core to
+//! `<data>/shale/addon-state/<id>/<account>-<vault>/<document>.json`. A file is written whole or not at all, is the
+//! owner's only, and the answer to a `write` comes after it. A damaged file is kept as `<name>.broken-<seconds>` and is
+//! never read as empty: a `cache` starts again, a `data` document answers [`STATE_DAMAGED`] until the person removes the
+//! kept file or puts the document back. A file of a newer format is left where it is. No helper's policy names the folder.
+
+use crate::fsutil;
+use serde_json::{Map, Value};
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, STATE_DAMAGED};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{DeviceState, DeviceStateReply, StateDecl, StateKind, STATE_PAGE};
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The version of the files this module writes.
+const FORMAT: u64 = 1;
+/// The folder below `shale` in the data folder.
+const FOLDER: &str = "addon-state";
+/// The tries to take the lock of a folder, and the pause between them.
+const LOCK_TRIES: u32 = 200;
+const LOCK_PAUSE: Duration = Duration::from_millis(25);
+/// The part of a folder's name for a document that belongs to no account or no vault.
+const NONE: &str = "none";
+
+/// The documents of one add-on.
+pub struct DeviceStore {
+    data_root: PathBuf,
+    decls: Vec<StateDecl>,
+    dir: PathBuf,
+}
+
+type Entries = Map<String, Value>;
+
+fn internal(what: &str, path: &Path, e: &dyn std::fmt::Display) -> RpcError {
+    RpcError::new(INTERNAL_ERROR, format!("{what} {}: {e}", path.display()))
+}
+
+fn damaged(path: &Path, why: &str) -> RpcError {
+    RpcError::new(STATE_DAMAGED, format!("{} {why}; it is kept and nothing is overwritten", path.display()))
+}
+
+/// `<portable name>-<8 hex of the exact name>`, so two names that are made portable alike still get two folders.
+fn part(name: Option<&str>) -> String {
+    match name {
+        Some(n) => format!("{}-{}", fsutil::portable_name(n, 40), &crate::digest::sha256_hex(n.as_bytes())[..16]),
+        None => NONE.to_string(),
+    }
+}
+
+/// The name of the folder of an account and a vault; both parts end in a hash (or are `none`).
+fn folder_name(account: Option<&str>, vault: Option<&str>) -> String {
+    format!("{}.{}", part(account), part(vault))
+}
+
+impl DeviceStore {
+    pub fn new(data_root: &Path, id: &str, decls: &[StateDecl]) -> DeviceStore {
+        DeviceStore { data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id) }
+    }
+
+    pub fn handle(&self, params: &Value) -> Result<Value, RpcError> {
+        let op: DeviceState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
+        op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
+        let reply = match op {
+            DeviceState::Read { account, vault, document, after } => self.read(&folder_name(account.as_deref(), vault.as_deref()), self.decl(&document)?, after.as_deref())?,
+            DeviceState::Write { account, vault, document, set, remove } => {
+                self.write(&folder_name(account.as_deref(), vault.as_deref()), self.decl(&document)?, set, &remove)?;
+                DeviceStateReply::default()
+            }
+            DeviceState::Forget { account } => {
+                self.forget(&account)?;
+                DeviceStateReply::default()
+            }
+            DeviceState::ClearCache => {
+                self.clear_cache()?;
+                DeviceStateReply::default()
+            }
+            DeviceState::Size => DeviceStateReply { bytes: Some(self.size()), ..DeviceStateReply::default() },
+            DeviceState::Unknown => return Err(RpcError::new(METHOD_NOT_FOUND, "not an operation of this protocol version")),
+        };
+        serde_json::to_value(reply).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))
+    }
+
+    fn decl(&self, document: &str) -> Result<&StateDecl, RpcError> {
+        self.decls.iter().find(|d| d.id == document).ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("{document:?} is not a document the manifest declares")))
+    }
+
+    /// Makes the folder `name` (owner only, no link on the way) and holds its lock.
+    fn lock(&self, name: &str) -> Result<(PathBuf, fsutil::FileLock), RpcError> {
+        let dir = self.dir.join(name);
+        let top = self.data_root.join("shale");
+        std::fs::create_dir_all(&top).map_err(|e| internal("could not make", &top, &e))?;
+        fsutil::ensure_no_links(&top, &dir).map_err(|e| internal("could not use", &dir, &e))?;
+        let fresh = !dir.is_dir();
+        for d in [top.join(FOLDER), self.dir.clone(), dir.clone()] {
+            fsutil::ensure_private_dir(&d).map_err(|e| internal("could not make", &d, &e))?;
+        }
+        // a new folder is on the disk only when the folders above it are: a later removal of an old file counts on it
+        if fresh {
+            for d in [&self.data_root, &top, &top.join(FOLDER), &self.dir] {
+                fsutil::sync_folder(d);
+            }
+        }
+        let lock = dir.join(".lock");
+        for _ in 0..LOCK_TRIES {
+            if let Some(l) = fsutil::try_lock_file(&lock).map_err(|e| internal("could not lock", &lock, &e))? {
+                return Ok((dir, l));
+            }
+            std::thread::sleep(LOCK_PAUSE);
+        }
+        Err(internal("could not lock", &lock, &"another Shale holds it"))
+    }
+
+    fn read(&self, folder: &str, decl: &StateDecl, after: Option<&str>) -> Result<DeviceStateReply, RpcError> {
+        let (dir, _lock) = self.lock(folder)?;
+        let (entries, _) = load(&dir, decl)?;
+        let mut sorted: Vec<(String, Value)> = entries.into_iter().filter(|(k, _)| after.is_none_or(|a| k.as_str() > a)).collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut reply = DeviceStateReply::default();
+        let mut size = 0;
+        let mut rest = sorted.into_iter().peekable();
+        while let Some((key, value)) = rest.next() {
+            size += key.len() + value.to_string().len();
+            reply.entries.insert(key.clone(), value);
+            if size >= STATE_PAGE && rest.peek().is_some() {
+                reply.next = Some(key);
+                break;
+            }
+        }
+        Ok(reply)
+    }
+
+    /// The new document is the old one with `set` put and `remove` taken out.
+    fn write(&self, folder: &str, decl: &StateDecl, set: BTreeMap<String, Value>, remove: &[String]) -> Result<(), RpcError> {
+        let (dir, _lock) = self.lock(folder)?;
+        let path = file_of(&dir, decl);
+        let (mut entries, existed) = load(&dir, decl)?;
+        let before = entries.clone();
+        for key in remove {
+            entries.remove(key);
+        }
+        entries.extend(set);
+        if existed && entries == before {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "entries": entries })).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+        if bytes.len() as u64 > decl.max_size {
+            return Err(RpcError::new(INVALID_PARAMS, format!("{:?} would have {} bytes, more than the {} the manifest declares: nothing was written", decl.id, bytes.len(), decl.max_size)));
+        }
+        fsutil::refuse_link_at(&path).and_then(|()| fsutil::write_atomic_private(&path, &bytes)).map_err(|e| internal("could not write", &path, &e))
+    }
+
+    /// The folders of the add-on, with their names.
+    fn folders(&self) -> Result<Vec<(String, PathBuf)>, RpcError> {
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(internal("could not list", &self.dir, &e)),
+        };
+        let mut out = Vec::new();
+        for entry in rd {
+            let entry = entry.map_err(|e| internal("could not list", &self.dir, &e))?;
+            if let (Ok(kind), Some(name)) = (entry.file_type(), entry.file_name().to_str()) {
+                if kind.is_dir() {
+                    out.push((name.to_string(), entry.path()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Removes the files of the account's folders that `of` takes, and the folders that are then empty.
+    fn remove_files(&self, folders: Vec<(String, PathBuf)>, of: impl Fn(&str) -> bool) -> Result<(), RpcError> {
+        for (name, dir) in folders {
+            let (_, lock) = self.lock(&name)?;
+            let rd = std::fs::read_dir(&dir).map_err(|e| internal("could not list", &dir, &e))?;
+            for entry in rd.flatten() {
+                if entry.file_name().to_str().is_some_and(&of) {
+                    std::fs::remove_file(entry.path()).map_err(|e| internal("could not remove", &entry.path(), &e))?;
+                }
+            }
+            drop(lock);
+        }
+        Ok(())
+    }
+
+    /// Every document of the account, in every vault, with what was kept of damaged ones.
+    fn forget(&self, account: &str) -> Result<(), RpcError> {
+        let start = format!("{}.", part(Some(account)));
+        let mine = self.folders()?.into_iter().filter(|(n, _)| n.starts_with(&start)).collect();
+        self.remove_files(mine, |f| f != ".lock")
+    }
+
+    /// Every `cache` document, with what was kept of damaged ones. `data` stays.
+    fn clear_cache(&self) -> Result<(), RpcError> {
+        let caches: Vec<String> = self.decls.iter().filter(|d| d.kind == StateKind::Cache).map(|d| format!("{}.json", d.id)).collect();
+        self.remove_files(self.folders()?, |f| caches.iter().any(|c| f == c || f.strip_prefix(c.as_str()).is_some_and(|r| r.starts_with(".broken-"))))
+    }
+
+    fn size(&self) -> u64 {
+        let folders = self.folders().unwrap_or_default();
+        folders.iter().filter_map(|(_, d)| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+    }
+}
+
+fn file_of(dir: &Path, decl: &StateDecl) -> PathBuf {
+    dir.join(format!("{}.json", decl.id))
+}
+
+/// Whether a damaged file of this document was kept in `dir`.
+fn was_set_aside(dir: &Path, decl: &StateDecl) -> Result<Option<PathBuf>, RpcError> {
+    let start = format!("{}.json.broken-", decl.id);
+    let rd = std::fs::read_dir(dir).map_err(|e| internal("could not list", dir, &e))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| internal("could not list", dir, &e))?;
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(&start)) {
+            return Ok(Some(entry.path()));
+        }
+    }
+    Ok(None)
+}
+
+/// Keeps a damaged file beside its place, never over another one.
+fn set_aside(path: &Path, why: &str) -> Result<PathBuf, RpcError> {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for n in 0..100 {
+        let kept = path.with_file_name(format!("{name}.broken-{secs}-{n}"));
+        match fsutil::rename_noreplace(path, &kept) {
+            Ok(()) => return Ok(kept),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(damaged(path, &format!("{why} and could not be set aside ({e})"))),
+        }
+    }
+    Err(damaged(path, why))
+}
+
+/// The entries of the document, and whether its file is there. No file is empty, unless a damaged one was set aside
+/// (EXT-488); a file that cannot be read, is a link or is too big is left alone and says so.
+fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
+    let path = file_of(dir, decl);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            if decl.kind == StateKind::Data {
+                if let Some(kept) = was_set_aside(dir, decl)? {
+                    return Err(damaged(&kept, "is a damaged document that waits for the person"));
+                }
+            }
+            return Ok((Entries::new(), false));
+        }
+        Err(e) => return Err(internal("could not look at", &path, &e)),
+    };
+    if !meta.is_file() {
+        return Err(damaged(&path, "is not a file"));
+    }
+    if meta.len() > decl.max_size {
+        return Err(damaged(&path, "is bigger than the manifest declares"));
+    }
+    let bytes = fsutil::read(&path).map_err(|e| internal("could not read", &path, &e))?;
+    let why = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(mut file)) => match file.get("format").and_then(Value::as_u64) {
+            Some(f) if f > FORMAT => return Err(damaged(&path, "was written by a newer Shale")),
+            Some(FORMAT) => match file.remove("entries") {
+                Some(Value::Object(entries)) => return Ok((entries, true)),
+                _ => "has no entries".to_string(),
+            },
+            _ => "names no format".to_string(),
+        },
+        Ok(_) => "is not an object".to_string(),
+        Err(e) => format!("is not JSON ({e})"),
+    };
+    let kept = set_aside(&path, &why)?;
+    match decl.kind {
+        StateKind::Cache => {
+            tracing::warn!("{} {why}: it is kept as {} and the cache starts empty", path.display(), kept.display());
+            Ok((Entries::new(), false))
+        }
+        StateKind::Data => Err(damaged(&kept, &why)),
+    }
+}
+
+#[cfg(test)]
+#[path = "device_state_tests.rs"]
+mod tests;

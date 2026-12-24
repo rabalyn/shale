@@ -150,6 +150,9 @@ pub struct Manifest {
     /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub importers: Vec<ImporterDecl>,
+    /// What the add-on keeps on this computer (feature `device-state`, EXT-486, TOML `[[state]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state: Vec<super::StateDecl>,
     /// The engines of the add-on (feature `engines`, EXT-220, TOML `[[engines]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engines: Vec<EngineDecl>,
@@ -477,6 +480,7 @@ pub(crate) mod fixtures {
             account_schema: None,
             sinks: vec![],
             importers: vec![],
+            state: vec![],
             engines: vec![],
             templates: vec![],
             catalogue: None,

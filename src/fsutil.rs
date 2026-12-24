@@ -22,16 +22,17 @@ use std::path::{Path, PathBuf};
 
 // The safe write, create, copy, rename and read functions are the crate `shale-fsio`, which the add-ons use too (#1366); they are
 // re-exported here, so every caller keeps writing `fsutil::write_atomic`.
+use shale_fsio::named;
+pub use shale_fsio::refuse_link_at;
 #[cfg(windows)]
 pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
     copy_new, copy_new_plain, copy_new_plain_from, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string,
-    read_to_string, remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, replace_unchanged_with, sync_file, write_atomic, write_atomic_follow,
-    write_atomic_in, write_atomic_private,
+    read_to_string, remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, replace_unchanged_with, sync_file, sync_folder, write_atomic,
+    write_atomic_follow, write_atomic_in, write_atomic_private,
 };
-use shale_fsio::{named, refuse_link_at};
 
 pub use shale_fsio::Replaced;
 

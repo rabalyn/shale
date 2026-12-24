@@ -1517,6 +1517,12 @@ fn is_unsupported(e: &io::Error) -> bool {
     }
 }
 
+/// Makes the entries of the folder `dir` durable, such as a folder that was just made in it. Best effort, like the sync after a rename:
+/// a failure is remembered ([`durability_gaps`]).
+pub fn sync_folder(dir: &Path) {
+    sync_dir(dir);
+}
+
 /// Make the rename of a file in `dir` durable. Best effort: the content is already in place and some file systems can't sync a folder, so a
 /// failure here is not reported as a failed save; it is remembered ([`durability_gaps`]).
 fn sync_dir(dir: &Path) {
