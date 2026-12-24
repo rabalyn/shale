@@ -6,6 +6,7 @@ mod judge;
 mod scan;
 mod space;
 #[cfg(test)]
+#[path = "watch_tests.rs"]
 mod tests;
 
 pub(crate) use judge::Verdict;

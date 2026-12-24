@@ -140,13 +140,9 @@ impl Look<'_> {
 
 /// Whether the file begins as a database does; none while it cannot be read (it may be gone).
 fn is_sqlite(path: &Path) -> Option<bool> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    // the name may have become a link or a pipe since it was looked at
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
     let mut head = [0u8; SQLITE_HEADER.len()];
-    options.open(path).ok()?.read_exact(&mut head).ok()?;
+    // the name may have become a link or a pipe since it was looked at: neither is opened
+    crate::fsutil::open_plain_file(path).ok()?.read_exact(&mut head).ok()?;
     Some(&head == SQLITE_HEADER)
 }
 
