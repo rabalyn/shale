@@ -22,3 +22,4 @@ src/pdf/export.rs::write_previews | by hand: writes page previews as PNGs for a 
 crates/shale-addon-forge/tests/env.rs::$name | the macro each!: its tests are in the modules forge_env and forge_gitlab_env, so the suites forge_env and (by name only, FRG-220) forge_gitlab_env run them
 crates/shale-addon-forge/tests/github_live.rs::frg_223_github_live_smoke* | by hand, needs the internet and a token of a GitHub test repository: it runs only with SHALE_FORGE_LIVE_TOKEN_FILE (FRG-223)
 src/mermaid/fonts_tests.rs::font_cache_child | the Mermaid font tests run this child with --exact --ignored and a private cache per case
+src/app/move_measure_tests.rs::vault_072_measure_the_detached_index_and_the_follow_with_10000_notes | by hand in a release build when the move job of VAULT-072 is designed or changed: cargo nextest run --release --features bench --run-ignored only --no-capture -E 'test(vault_072_measure)' (it prints times, and no suite asserts on them, DEV-130)
