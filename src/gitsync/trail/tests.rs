@@ -199,6 +199,8 @@ fn sync_217_a_key_that_could_not_be_kept_changes_neither_the_file_nor_the_genera
     assert!(!r.trail_stale && r.trail_problem.is_none(), "{r:?}");
     assert_eq!(status(&v).unwrap(), Status { on: true, newer_key: false, files: true });
     assert_eq!(files(&v).len(), 1);
+    let kept = keys_of(code_of(&v).unwrap().unwrap().expose()).ok().unwrap();
+    assert_eq!(store::read(&v, &kept).unwrap().newest(), 1, "the generation did not run ahead of the key");
     crate::secrets::pretend_no_keyring(false);
 }
 
