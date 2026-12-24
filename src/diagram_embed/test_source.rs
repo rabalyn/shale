@@ -27,6 +27,8 @@ pub struct FakeSource {
     /// A fetch waits while this is set (and ends when it is cancelled).
     pub hold: AtomicBool,
     pub saw_cancel: AtomicUsize,
+    /// A file that grows by a byte at every fetch: one that is written while it is read.
+    pub grows: Mutex<Option<std::path::PathBuf>>,
     /// The pictures every page names: (file, media, bytes).
     pub pictures: Mutex<Vec<(String, PictureMedia, Vec<u8>)>>,
 }
@@ -40,6 +42,7 @@ impl FakeSource {
             claims: AtomicUsize::new(0),
             hold: AtomicBool::new(false),
             saw_cancel: AtomicUsize::new(0),
+            grows: Mutex::new(None),
             pictures: Mutex::new(Vec::new()),
         })
     }
@@ -88,6 +91,11 @@ impl PageSource for FakeSource {
                 return Err("cancelled".into());
             }
             std::thread::yield_now();
+        }
+        if let Some(file) = self.grows.lock().unwrap().as_ref() {
+            let mut bytes = std::fs::read(file).unwrap_or_default();
+            bytes.push(b'.');
+            std::fs::write(file, bytes).unwrap();
         }
         if *self.mode.lock().unwrap() == Mode::Broken {
             return Err("The file is damaged.".into());

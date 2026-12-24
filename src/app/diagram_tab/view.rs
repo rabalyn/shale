@@ -114,7 +114,18 @@ impl DiagramTab {
     /// Edits that are in the recovery folder and can be applied again (EXT-367).
     fn offer_bar(&mut self, ui: &mut Ui) {
         let Some(offer) = self.offer.as_ref().filter(|_| !self.dirty()) else { return };
-        let said = offer.was.as_ref().map_or_else(|| tr("diagram-recovered"), |was| tr_args("diagram-recovered-renamed", &[("file", was.display().to_string().as_str())]));
+        let said = offer.was.as_ref().map_or_else(
+            || tr("diagram-recovered"),
+            |was| {
+                let was = was.display().to_string();
+                let file = [("file", was.as_str())];
+                if offer.away {
+                    tr_args("diagram-recovered-away", &file)
+                } else {
+                    tr_args("diagram-recovered-renamed", &file)
+                }
+            },
+        );
         ui.label(RichText::new(said).color(theme::palette().accent));
         if tool(ui, tr("diagram-recovered-apply"), &tr("diagram-recovered-apply-tip")).clicked() && self.takes_edits() {
             if let (Some(offer), Some(doc)) = (self.offer.take(), self.doc.as_mut()) {

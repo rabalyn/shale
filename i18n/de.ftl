@@ -1475,6 +1475,7 @@ diagram-ask-close = Schließen und behalten
 diagram-closed-kept = „{ $name }“: Die Änderungen liegen im Wiederherstellungsordner.
 diagram-recovered = Nicht gespeicherte Änderungen wurden aufbewahrt.
 diagram-recovered-renamed = Änderungen an { $file }, die es nicht mehr gibt, wurden aufbewahrt.
+diagram-recovered-away = Änderungen an { $file } wurden aufbewahrt. Der Ordner der Datei ist zurzeit nicht da.
 diagram-recovered-apply = Ausführen
 diagram-recovered-apply-tip = Die aufbewahrten Änderungen in diesem Diagramm ausführen und speichern
 diagram-recovered-later = Jetzt nicht
@@ -1518,6 +1519,8 @@ diagram-embed-cancelled = Abgebrochen.
 diagram-embed-open-button = Öffnen
 diagram-export-failed = Das Diagramm { $name } ist nicht im Export: { $why }
 diagram-export-too-big = sein Bild wäre zu groß.
+diagram-export-too-much = die Diagramme dieses Dokuments sind zusammen zu groß.
+diagram-export-changing = { $name } ändert sich, während der Export es liest. Es wurde nichts geschrieben; exportiere erneut, wenn es nicht mehr geändert wird.
 diagram-embed-too-many = Es werden zu viele große Diagramme gleichzeitig gezeigt, deshalb wird dieses nicht gezeigt.
 
 ## Waiting changes (PPL-060, NAV-083)

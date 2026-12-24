@@ -82,7 +82,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         let name = rel_to_string(rel);
         let abs = v.abs(rel);
-        let (mut kept, mut conflict) = (None, None);
+        let (mut kept, mut conflict, mut wrote) = (None, None, false);
         let problem = if let Some(why) = built.refused.clone() {
             Some(why)
         } else if !abs.is_file() {
@@ -91,9 +91,8 @@ impl ShaleApp {
             let keep = doc.foreign_base().then_some("original");
             match v.save_bytes_keeping(tree, rel, &built.bytes, doc.base_stamp(), keep) {
                 Ok((Saved::Written(stamp), in_trash)) => {
-                    kept = in_trash;
+                    (kept, wrote) = (in_trash, true);
                     doc.written(&built, stamp);
-                    doc.recovered.take().iter().for_each(|json| crate::app::diagram_tab::recover::mark_done(json));
                     crate::app::diagram_tab::written::record(self.addons_app.data_root(), &abs, stamp);
                     if let Some(session) = &tab.session {
                         session.written(&built);
@@ -103,18 +102,24 @@ impl ShaleApp {
                     None
                 }
                 Ok((Saved::Conflict { copy, .. }, _)) => {
-                    doc.recovered.take().iter().for_each(|json| crate::app::diagram_tab::recover::mark_done(json));
-                    conflict = Some(copy);
+                    (conflict, wrote) = (Some(copy), true);
                     None
                 }
                 Err(e) => Some(e.to_string()),
             }
         };
-        let saved = !doc.dirty();
+        if conflict.is_some() {
+            // the copy holds the edits, whatever happens to the rest of the tab
+            tab.copied(&built);
+        }
+        let saved = conflict.is_none() && tab.doc.as_ref().is_some_and(|d| !d.dirty());
         let message = problem.and_then(|why| {
             let m = tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]);
-            doc.failed(m.clone()).then_some(m)
+            tab.doc.as_mut()?.failed(m.clone()).then_some(m)
         });
+        if wrote {
+            self.settle_recovered(rel, &abs);
+        }
         if let Some(copy) = conflict {
             // the copy holds the edits: the tab takes the other version from the disk
             self.let_go_of_diagram(rel);
@@ -152,6 +157,9 @@ impl ShaleApp {
         };
         match crate::vault::write_conflict_copy(&tree, &v.root, rel, &built.bytes) {
             Ok(copy) => {
+                if let Some(tab) = self.diagram_tabs.tab_mut(rel) {
+                    tab.copied(&built);
+                }
                 self.let_go_of_diagram(rel);
                 self.toast(tr_args("diagram-saved-separately", &[("copy", rel_to_string(&copy).as_str())]));
             }
@@ -160,6 +168,34 @@ impl ShaleApp {
                 self.toast(tr_args("diagram-save-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]));
             }
         }
+    }
+
+    /// After a write of a diagram whose edits came from the recovery folder: that file is not offered again. What it holds and the write did not take goes into a new one first; when that
+    /// does not work, the old one is left as it is.
+    fn settle_recovered(&mut self, rel: &Path, abs: &Path) {
+        use crate::app::diagram_tab::recover::mark_done;
+        let Some(doc) = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_mut()) else { return };
+        if doc.keep_recovered {
+            return;
+        }
+        let Some(json) = doc.recovered.take() else { return };
+        if !doc.holds_rest() {
+            mark_done(&json);
+            return;
+        }
+        let name = rel_to_string(rel);
+        for (suffix, bytes) in doc.rescue(abs) {
+            let mut kept = rel.as_os_str().to_os_string();
+            kept.push(suffix);
+            if let Err(why) = self.place_text(&format!("diagram-rest{suffix}-{name}"), Path::new(&kept), &bytes) {
+                self.toast(tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]));
+                if let Some(doc) = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_mut()) {
+                    doc.recovered = Some(json);
+                }
+                return;
+            }
+        }
+        mark_done(&json);
     }
 
     /// Forgets the tab of `rel` after its changes went into another file. A text that is in no change goes to the recovery folder first; when that does not work the tab stays.
@@ -172,7 +208,12 @@ impl ShaleApp {
             match self.place_text(&format!("diagram-text-{name}"), Path::new(&kept), &text) {
                 Ok(file) => self.toast(tr_args("diagram-text-kept", &[("name", name.as_str()), ("where", &file.display().to_string())])),
                 Err(why) => {
-                    self.toast(tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]));
+                    let message = tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]);
+                    // (the tab stays for the text only, and leaving it asks)
+                    if let Some(doc) = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_mut()) {
+                        doc.failed(message.clone());
+                    }
+                    self.toast(message);
                     return;
                 }
             }

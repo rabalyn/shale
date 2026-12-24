@@ -134,7 +134,7 @@ impl Rig {
 
     /// The page is shown and nothing is on its way.
     fn settled(&self, tab: &mut DiagramTab) {
-        self.until(tab, "the page, its pictures, and nothing else on its way", |t| t.shown().is_some_and(|s| !s.pictures.waiting()) && t.want.is_none() && t.watch.reopen.is_none() && t.watch.check.is_none());
+        self.until(tab, "the page, its pictures, and nothing else on its way", |t| t.shown().is_some_and(|s| !s.pictures.waiting()) && t.want.is_none() && t.watch.reopen.is_none() && t.watch.check.is_none() && t.watch.reading.is_none());
     }
 
     fn show(&self, tab: &mut DiagramTab, page: &str) {

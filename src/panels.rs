@@ -1460,7 +1460,7 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
                 crate::pdf::export_dialog::DialogResult::Open if d.fonts_wait.is_some() => d.error = if d.book.is_some() { self.start_book_export(d, &ctx) } else { self.start_note_export(d, &ctx) }.err(),
                 // a note's or a folder's export through LaTeX (TEX-016, BOOK-013)
-                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.start_tex_export(d, &ctx).err(),
+                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.press_tex_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Export if d.book.is_some() => d.error = self.start_book_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Cancel if d.book.as_ref().is_some_and(|b| b.working()) => {
                     // Cancel stops the export that is running, and a second one closes the dialog

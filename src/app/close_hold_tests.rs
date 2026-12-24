@@ -352,11 +352,15 @@ fn data_037_cancel_keeps_the_window_and_the_texts_drops_the_restart_and_a_later_
     // "Restart now" asks the window to close: it is held like any close, and no new Shale starts
     assert!(held(&pass(&mut w, vec![], true)));
     assert!(w.app.update.restart.is_some());
+    // (the question of unsaved diagrams was answered for this end)
+    w.app.diagram_tabs.quit_answered = true;
     let cancelled = press(&mut w, &tr("close-hold-cancel"));
     assert!(!cancelled.contains(&ViewportCommand::Close), "{cancelled:?}");
     // break: in `close_hold_act` (close_hold.rs) take out the `self.update.cancel_restart()` of `Act::Cancel`
     assert!(w.app.update.restart.is_none() && !w.app.close_hold.asking());
     assert_eq!(w.app.sf.text, SETTINGS_TEXT);
+    // break: `quit_called_off` in `Act::Cancel`
+    assert!(!w.app.diagram_tabs.quit_answered, "the next end asks about diagrams again");
     assert!(held(&pass(&mut w, vec![], true)), "a later close asks again");
 }
 
@@ -403,9 +407,11 @@ fn data_037_texts_come_first_then_the_chat_asks_and_the_cancel_of_the_chat_forge
     let chat = pass(&mut w, vec![], true);
     assert!(chat.contains(&ViewportCommand::CancelClose) && w.app.chat.quit == Quit::Asking, "the texts are settled: the chat asks now ({chat:?})");
     // Cancel of the chat: the window stays, no new Shale starts, and the consent is forgotten
+    w.app.diagram_tabs.quit_answered = true;
     press(&mut w, "Cancel");
     assert_eq!(w.app.chat.quit, Quit::No);
-    assert!(w.app.update.restart.is_none());
+    // break: `quit_called_off` in `chat_tick`
+    assert!(w.app.update.restart.is_none() && !w.app.diagram_tabs.quit_answered);
     pass(&mut w, vec![], false);
     pass(&mut w, vec![], false);
     assert!(held(&pass(&mut w, vec![], true)), "a stale consent must not close the window without a question");
@@ -765,8 +771,11 @@ fn vault_074_close_now_closes_during_the_move_and_keeps_the_unsaved_text() {
 #[test]
 fn vault_074_cancel_keeps_the_window_open_and_the_next_close_asks_again() {
     let (mut w, gates, _recovery) = close_during_a_move("close-moving-cancel");
+    w.app.diagram_tabs.quit_answered = true;
     let sent = pass(&mut w, vec![key(egui::Key::Escape)], false);
     assert!(!sent.contains(&ViewportCommand::Close) && !w.app.close_hold.asking());
+    // break: `quit_called_off` in `close_hold_moving`
+    assert!(!w.app.diagram_tabs.quit_answered);
     // break: `Hold::Moving` for every close during a move
     assert!(held(&pass(&mut w, vec![], true)));
     drop(gates);

@@ -912,7 +912,7 @@ fn ext_367_a_rename_asked_for_during_a_sync_saves_the_diagram_edits_and_then_mov
 
 // spec: EXT-367
 #[test]
-fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_not_taken_for_a_renamed_file() {
+fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_offered_and_say_so() {
     let _clock = HeldClock::new();
     let mut w = unsaveable("diagram-edit-unmounted");
     let (placed, unkept) = w.app.rescue_unsaved();
@@ -928,6 +928,7 @@ fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_not_taken_for_a_re
     let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
     saved["file"] = was.parent().unwrap().join("Gone").join("Plan.boxes").to_string_lossy().into_owned().into();
     std::fs::write(&json, serde_json::to_vec(&saved).unwrap()).unwrap();
-    // break: the `is_dir` of the folder in `renamed`
-    assert!(find(&w).is_none());
+    // break: `away` in `renamed`
+    let Some(super::recover::Found::Offer(offer)) = find(&w) else { panic!("offered, the folder is not there") };
+    assert!(offer.away && offer.was.is_some_and(|p| p.ends_with("Gone/Plan.boxes")));
 }

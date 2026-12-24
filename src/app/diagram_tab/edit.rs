@@ -99,6 +99,10 @@ pub(crate) struct Doc {
     /// Pages to read again once the session holds edits taken from the recovery folder, and the file they came from.
     reread: Vec<String>,
     pub recovered: Option<std::path::PathBuf>,
+    /// The file is not to be marked as done after a write: it holds something that no other file does, or it may belong to a diagram that is only out of reach.
+    pub keep_recovered: bool,
+    /// The steps from the recovery folder that could not be applied: they are kept with every later rescue.
+    left: Vec<Step>,
     /// Why the last save or edit did not work, in words.
     pub error: Option<String>,
     pub retry: Retry,
@@ -143,6 +147,8 @@ impl Doc {
             built: None,
             reread: Vec::new(),
             recovered: None,
+            keep_recovered: false,
+            left: Vec::new(),
             error: None,
             retry: Retry::default(),
             last_edit: crate::scheduler::now(),
@@ -278,6 +284,18 @@ impl Doc {
         self.retry.clear();
     }
 
+    /// The checked file is in another file of the vault: its changes are not written again. The diagram counts as starting from it, so a later change is checked against what is on disk and
+    /// becomes another copy, never a write over another version.
+    pub(crate) fn copied(&mut self, built: &Built) {
+        self.written(built, Stamp::of_bytes(&built.bytes));
+        self.ours = None;
+    }
+
+    /// Something of the recovery folder is in neither the file nor a change: steps that could not be applied, or a text.
+    pub(crate) fn holds_rest(&self) -> bool {
+        !self.left.is_empty() || self.held_texts().next().is_some()
+    }
+
     fn lost(&mut self, why: String) {
         if self.failed(why.clone()) {
             self.notices.push(Notice::Failed(why));
@@ -355,6 +373,8 @@ impl Doc {
             return;
         }
         rest.iter().filter_map(|s| typed_in(s, why)).for_each(|t| self.hold_back(t));
+        // (before what is left already: a step the add-on refuses comes before one that was never valid)
+        self.left.splice(0..0, rest.iter().map(|s| Step { page: s.page.clone(), ops: s.ops.clone() }));
         let file = self.recovered.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         self.notices.push(Notice::Told(tr_args("diagram-recovered-part", &[("count", rest.len().to_string().as_str()), ("file", file.as_str()), ("why", why)])));
     }
@@ -451,7 +471,7 @@ impl Doc {
         let mut texts: Vec<Typing> = bad.iter().filter_map(|s| typed_in(s, &why)).collect();
         texts.extend(self.held_texts().map(Typing::copy));
         let (long, texts): (Vec<Typing>, Vec<Typing>) = texts.into_iter().partition(|t| t.text.len() > super::recover::MAX_HELD_TEXT);
-        let edits = super::recover::text(abs, &self.base, self.log.iter().chain(good), &texts, long.len());
+        let edits = super::recover::text(abs, &self.base, self.log.iter().chain(good).chain(&self.left), &texts, long.len());
         let mut out = vec![("", self.built().map_or_else(|| self.base.to_vec(), |b| b.bytes.to_vec()))];
         if self.built().is_some() {
             out.push((super::recover::BASE, self.base.to_vec()));
@@ -470,6 +490,9 @@ impl Doc {
         self.reread = offer.steps.iter().map(|s| s.page.clone()).collect();
         self.log = offer.steps;
         self.recovered = Some(offer.json);
+        // (long texts are beside that file only, and the original of a diagram that is away may come back)
+        self.keep_recovered = offer.away || offer.long_texts > 0;
+        self.left.clear();
         self.undo.clear();
         self.redo.clear();
         self.built = None;
@@ -502,6 +525,17 @@ fn utc_stamp(secs: i64) -> String {
 }
 
 impl DiagramTab {
+    /// [`Doc::copied`]; the file on disk is looked at again once nothing is held.
+    pub(crate) fn copied(&mut self, built: &Built) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.copied(built);
+        }
+        if let Some(session) = &self.session {
+            session.written(built);
+        }
+        (self.watch.opened, self.watch.seen) = (None, None);
+    }
+
     pub(crate) fn dirty(&self) -> bool {
         self.doc.as_ref().is_some_and(Doc::dirty)
     }

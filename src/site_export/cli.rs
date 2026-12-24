@@ -98,6 +98,8 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, cancel: &Can
         let _ = writeln!(out, "{why}.");
     }
     if let Some(staged) = staged {
+        // the last look before an earlier export is replaced
+        plan::refuse_stopped(cancel)?;
         staged.move_in(&export)?;
     } else {
         for (note, content) in &export.notes {

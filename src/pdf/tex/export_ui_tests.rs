@@ -1534,3 +1534,39 @@ fn data_040_a_diagram_that_changes_while_it_is_fetched_is_fetched_again_before_t
     until_compiling(&mut t, &mut d);
     assert_eq!(source.fetched(), 2);
 }
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_latex_export_of_a_diagram_that_keeps_changing_ends_and_writes_nothing() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-keeps-changing", "note");
+    *source.grows.lock().unwrap() = Some(t.dir.join("Plan.fake"));
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let ctx = eframe::egui::Context::default();
+    // break: no end of the refetch rounds (the export would fetch again and again)
+    crate::ui_test_support::poll_until("the export gives up", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some() || source.fetched() > 6
+    });
+    assert!(d.error.as_deref().is_some_and(|e| e.starts_with("Plan.fake keeps changing")), "{:?} after {}", d.error, source.fetched());
+    let tex = d.tex.as_ref().unwrap();
+    assert!(source.fetched() == 3 && tex.job.is_none() && !tex.working(), "{}", source.fetched());
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_busy_files_after_the_fetch_keep_the_fetched_diagrams_for_the_next_try() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-busy", "note");
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let held = t.app.sync.tree.try_hold().expect("the files are free");
+    let ctx = eframe::egui::Context::default();
+    crate::ui_test_support::poll_until("the busy files are said", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some()
+    });
+    drop(held);
+    d.error = None;
+    // break: `prepared` taken out of the dialog before the lock is held
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    assert!(d.tex.as_ref().unwrap().job.is_some(), "the document went to the compiler without a second fetch");
+    assert_eq!(source.fetched(), 1);
+}

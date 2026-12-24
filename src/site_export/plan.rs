@@ -100,6 +100,7 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
 }
 
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
+#[cfg(test)]
 pub fn build(vault: &Vault) -> Result<Export, String> {
     build_with(vault, false, &Cancel::default())
 }
@@ -123,6 +124,14 @@ fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_tit
             (rel.clone(), super::html_addr::without_address_tags(&title))
         })
         .collect()
+}
+
+/// An error when the export was stopped.
+pub(super) fn refuse_stopped(cancel: &Cancel) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("The export was stopped; nothing was written.".into());
+    }
+    Ok(())
 }
 
 /// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
@@ -163,6 +172,8 @@ pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Ex
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();
     let mut bibliographies = crate::thesis::export::Bibliographies::for_site(vault, &private_files);
     for rel in &published {
+        // a stopped export makes no site: an incomplete one would take the place of an earlier, whole one
+        refuse_stopped(cancel)?;
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
@@ -218,6 +229,7 @@ pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Ex
     let media = media_files(vault, &mut st, &mut files);
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    refuse_stopped(cancel)?;
     Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
 }
 

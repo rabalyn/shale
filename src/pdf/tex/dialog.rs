@@ -123,6 +123,8 @@ pub struct TexExport {
     /// The diagrams of the document being made: what was fetched of them, and the fetch while one runs.
     pub prepared: crate::diagram_embed::Prepared,
     pub fetch: Option<DiagramFetch>,
+    /// How often the diagrams were fetched since Export was pressed: a file that keeps changing ends the export.
+    pub fetch_rounds: u8,
     pub failure: Option<Failure>,
     /// "Save the .tex" was pressed: the window writes the folder.
     pub save_requested: bool,
@@ -210,6 +212,7 @@ impl TexExport {
             status: TexStatus::default(),
             job: None,
             prepared: Default::default(),
+            fetch_rounds: 0,
             fetch: None,
             failure: None,
             save_requested: false,
@@ -441,6 +444,7 @@ impl TexExport {
     pub fn fetch_diagrams(&mut self, busy: &Busy, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(mut task) = busy.begin(TEX_EXPORT, format!("Exporting “{}” to PDF with LaTeX…", self.title)) else { return false };
         self.failure = None;
+        self.fetch_rounds += 1;
         let (mut prepared, cancel) = (std::mem::take(&mut self.prepared), task.cancellable());
         let service = crate::diagram_embed::service();
         self.fetch = Some(DiagramFetch(task.run(move || prepared.fetch(&service, &|| cancel.is_cancelled()).then_some(prepared), notify)));

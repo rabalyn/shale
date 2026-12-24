@@ -48,6 +48,12 @@ impl ShaleApp {
         true
     }
 
+    /// The person did not end Shale after all: a restart that asked for the end is off, and the next end asks about unsaved diagrams again.
+    pub(crate) fn quit_called_off(&mut self) {
+        self.update.cancel_restart();
+        self.diagram_tabs.quit_answered = false;
+    }
+
     pub(crate) fn diagram_question_ui(&mut self, ctx: &egui::Context) {
         let Some(question) = self.diagram_tabs.question.clone() else { return };
         let failed = self.diagrams_failed();
@@ -89,7 +95,7 @@ impl ShaleApp {
     fn stay_with_diagrams(&mut self, question: Question) {
         self.diagram_tabs.question = None;
         if question.quit {
-            self.update.cancel_restart();
+            self.quit_called_off();
         }
         if let Some(rel) = question.rels.first() {
             self.open(rel, false);

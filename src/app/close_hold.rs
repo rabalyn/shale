@@ -315,7 +315,7 @@ impl ShaleApp {
                 Hold::Idle
             }
             Some(_) => {
-                self.update.cancel_restart();
+                self.quit_called_off();
                 Hold::Idle
             }
             None => Hold::Moving,
@@ -343,7 +343,7 @@ impl ShaleApp {
             Act::Back => asking.confirm = false,
             Act::Cancel => {
                 // the close that "Restart now" began is over: a later close starts no new Shale
-                self.update.cancel_restart();
+                self.quit_called_off();
                 return Hold::Idle;
             }
             Act::Close => {

@@ -9,6 +9,7 @@ use super::service::{service, Seen, Service};
 use super::source::PageSel;
 use crate::diagram::{page_layers, page_svg, Layers, Look, SvgOptions, DEFAULT_MAX_BYTES};
 use crate::i18n::{tr, tr_args};
+use crate::limits::MAX_EXPORT_DIAGRAM_BYTES;
 use eframe::egui::Vec2;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -129,6 +130,11 @@ impl Prepared {
 
     /// Fetches what is wanted, each once. It blocks, so it is for a job; false when `cancelled` said so.
     pub fn fetch(&mut self, service: &Service, cancelled: &dyn Fn() -> bool) -> bool {
+        self.fetch_within(service, cancelled, MAX_EXPORT_DIAGRAM_BYTES)
+    }
+
+    /// [`Prepared::fetch`] that keeps at most `limit` bytes of pictures: a page over it counts as failed.
+    fn fetch_within(&mut self, service: &Service, cancelled: &dyn Fn() -> bool, limit: usize) -> bool {
         for want in std::mem::take(&mut self.wanted) {
             let stamp = stamp(&want.abs);
             let made = match made(service, &want.rel, &want.abs, want.heading.as_deref(), cancelled) {
@@ -139,9 +145,23 @@ impl Prepared {
             if cancelled() {
                 return false;
             }
+            self.pages.remove(&want);
+            let kept: usize = self.pages.values().filter_map(|f| f.made.as_ref().ok()).map(|m| m.png.len()).sum();
+            let made = match made {
+                Ok(made) if made.png.len() > limit.saturating_sub(kept) => {
+                    let name = want.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    Err(tr_args("diagram-export-failed", &[("name", name.as_str()), ("why", &tr("diagram-export-too-much"))]))
+                }
+                other => other,
+            };
             self.pages.insert(want, Fetched { stamp, made });
         }
         !cancelled()
+    }
+
+    /// The file of the first page that is wanted, for a message.
+    pub fn first_wanted(&self) -> String {
+        self.wanted.first().and_then(|w| w.rel.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
     fn take(&mut self, want: Want) -> Drawn {
@@ -179,7 +199,8 @@ pub fn drawn(rel: &Path, abs: &Path, heading: Option<&str>) -> Drawn {
     PREPARED.with(|p| match p.borrow_mut().as_mut() {
         None => made(&service(), rel, abs, heading, &|| false),
         Some(_) if !service().claims(rel) => Drawn::Unclaimed,
-        Some(prepared) => prepared.take(Want { rel: rel.to_path_buf(), abs: abs.to_path_buf(), heading: heading.map(str::to_string) }),
+        // (spacing after `#` names no other page: one entry, one fetch)
+        Some(prepared) => prepared.take(Want { rel: rel.to_path_buf(), abs: abs.to_path_buf(), heading: heading.map(str::trim).filter(|h| !h.is_empty()).map(str::to_string) }),
     })
 }
 
@@ -218,4 +239,57 @@ fn for_export_from(service: &Service, rel: &Path, abs: &Path, heading: Option<&s
     };
     let name = format!("diagram-{}", &crate::digest::sha256_hex(svg.text.as_bytes())[..16]);
     Exported::Picture(Picture { svg: svg.text, width: svg.width, height: svg.height, name, layers })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagram_embed::test_source::FakeSource;
+    use crate::diagram_embed::{use_service, Bounds, Limits};
+    use test_dir::TestDir;
+
+    // spec: EXT-393
+    #[test]
+    fn ext_393_the_pictures_of_one_export_have_a_total_limit_and_a_page_over_it_is_named() {
+        let dir = TestDir::new("export-limit");
+        let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+        service.set_source(Some(FakeSource::new()));
+        let _own = use_service(service.clone());
+        let mut prepared = Prepared::default();
+        for name in ["one.fake", "two.fake"] {
+            std::fs::write(dir.join(name), b"page").unwrap();
+        }
+        let ask = |p: &mut Prepared, name: &str, heading: Option<&str>| p.during(|| drawn(Path::new(name), &dir.join(name), heading));
+        ask(&mut prepared, "one.fake", None);
+        ask(&mut prepared, "two.fake", None);
+        assert!(prepared.fetch_within(&service, &|| false, usize::MAX));
+        let Drawn::Made(one) = ask(&mut prepared, "one.fake", None) else { panic!("made") };
+        let mut prepared = Prepared::default();
+        ask(&mut prepared, "one.fake", None);
+        ask(&mut prepared, "two.fake", None);
+        // break: no look at the bytes kept in `fetch_within`
+        assert!(prepared.fetch_within(&service, &|| false, one.png.len()));
+        assert!(matches!(ask(&mut prepared, "one.fake", None), Drawn::Made(_)));
+        match ask(&mut prepared, "two.fake", None) {
+            Drawn::Failed(why) => assert!(why.contains("two.fake") && why.contains("too large together"), "{why}"),
+            _ => panic!("over the limit"),
+        }
+        assert_eq!(prepared.wants(), 0, "the page over the limit is not asked for again");
+    }
+
+    // spec: EXT-393
+    #[test]
+    fn ext_393_spacing_after_the_hash_names_one_page() {
+        let dir = TestDir::new("export-spacing");
+        let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+        service.set_source(Some(FakeSource::new()));
+        let _own = use_service(service);
+        std::fs::write(dir.join("one.fake"), b"page").unwrap();
+        let mut prepared = Prepared::default();
+        for heading in [Some("Second"), Some(" Second "), Some("Second  "), None, Some("  ")] {
+            prepared.during(|| drawn(Path::new("one.fake"), &dir.join("one.fake"), heading));
+        }
+        // break: `drawn` keeping the text after `#` as it is written
+        assert_eq!(prepared.wants(), 2);
+    }
 }

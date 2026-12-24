@@ -1177,7 +1177,8 @@ fn ext_393_a_publish_that_is_stopped_does_not_wait_for_a_diagram() {
     let export = super::plan::build_with(&f.vault(), false, &cancel);
     done.store(true, Ordering::SeqCst);
     watcher.join().unwrap();
-    assert!(export.is_ok());
+    // break: no `refuse_stopped` in `build_with` (the site without the diagram would count as made)
+    assert!(export.is_err(), "a stopped export makes no site");
     // break: `env.cancel` in `diagram_target`
     assert!(source.fetched() == 0 || source.saw_cancel.load(Ordering::SeqCst) == 1, "the fetch was not told to stop: {}", source.fetched());
 }

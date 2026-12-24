@@ -374,7 +374,7 @@ pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> 
     step("Working out the site…");
     let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
     vault.set_libraries(req.libraries);
-    let export = plan::build_with(&vault, false, cancel)?;
+    let export = plan::build_with(&vault, false, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e.into() })?;
     let last = std::cell::Cell::new(usize::MAX);
     let mut progress = |done: usize, total: usize| {
         let percent = done * 100 / total.max(1);
@@ -428,7 +428,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         step("Working out the site…");
         let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
         vault.set_libraries(req.libraries);
-        let export = plan::build(&vault)?;
+        let export = plan::build_with(&vault, false, cancel)?;
         let name = crate::publish_rules::choice::vault_name(&vault);
         if cancel.is_cancelled() {
             return Err(Failure::Cancelled);

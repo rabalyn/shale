@@ -1126,6 +1126,9 @@ pub struct ShaleApp {
 /// How often the session state is looked at (NAV-041).
 const STATE_EVERY: Duration = Duration::from_secs(5);
 
+/// How often a LaTeX export fetches its diagrams before it gives up on a file that keeps changing (EXT-393).
+const MAX_DIAGRAM_ROUNDS: u8 = 3;
+
 /// How long an edited note rests before the autosave writes it.
 fn autosave_wait() -> Duration {
     #[cfg(test)]
@@ -4189,6 +4192,14 @@ impl ShaleApp {
         Some(saved)
     }
 
+    /// The Export button: a new export, so the rounds of fetching diagrams start again.
+    pub(crate) fn press_tex_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
+        if let Some(tex) = d.tex.as_mut() {
+            tex.fetch_rounds = 0;
+        }
+        self.start_tex_export(d, ctx)
+    }
+
     /// Export through LaTeX: write the note as the chosen kind now, compile it as a job.
     pub fn start_tex_export(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, ctx: &egui::Context) -> Result<(), String> {
         self.flush_all().map_err(|u| u.message())?;
@@ -4213,12 +4224,14 @@ impl ShaleApp {
             return Err(format!("The managed TeX Live misses the package {n}, which this document needs: press Install, then export"));
         }
         // the diagrams are not asked for here, where the window would wait: the document takes those that were fetched and names the others
-        let mut prepared = std::mem::take(&mut tex.prepared);
-        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?, tex.current_kind().ok_or("Choose a kind of document")?);
+        let (set, kind) = (tex.current_set().ok_or("Choose a template set first: import one in Settings → Add-ons → LaTeX")?.clone(), tex.current_kind().ok_or("Choose a kind of document")?.clone());
+        let (set, kind) = (&set, &kind);
         // the notes and every file of the document are read here, under the lock: one state of the vault (DATA-040); the compile reads none
         crate::one_state::Mark::now(&v.root)?;
         let held = self.sync.tree.try_hold().ok_or_else(crate::one_state::busy_words)?;
         held.own_save();
+        // taken only now: with the files busy, what was fetched is kept for the next try
+        let mut prepared = std::mem::take(&mut tex.prepared);
         let written = prepared.during(|| -> Result<crate::pdf::tex::writer::Document, String> {
             Ok(match &d.book {
                 // a folder: its book as it is in the vault now, which has the saved notes (BOOK-014)
@@ -4242,6 +4255,10 @@ impl ShaleApp {
         let doc = written?;
         let ctx = ctx.clone();
         if prepared.wants() > 0 {
+            if tex.fetch_rounds >= MAX_DIAGRAM_ROUNDS {
+                tex.fetch_rounds = 0;
+                return Err(crate::i18n::tr_args("diagram-export-changing", &[("name", &prepared.first_wanted())]));
+            }
             // fetched in a job, then the document is written again, as one state of the vault
             tex.prepared = prepared;
             return if tex.fetch_diagrams(&busy, move || ctx.request_repaint()) { Ok(()) } else { Err("Another LaTeX export is still running".into()) };

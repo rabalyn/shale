@@ -66,6 +66,8 @@ pub(crate) struct Offer {
     pub(super) long_texts: usize,
     /// The file the edits were made in, when it is not the one that is open: that one is gone, and this one holds its bytes.
     pub(super) was: Option<PathBuf>,
+    /// The folder of `was` is not there either: the file may be on a drive that is not connected.
+    pub(super) away: bool,
 }
 
 /// The name a file has in the JSON.
@@ -145,11 +147,12 @@ fn renamed(recovery: &Path, disk: &[u8]) -> Option<Found> {
     for json in candidates.iter().rev().take(MAX_CANDIDATES) {
         let Read::Saved(saved) = read(json) else { continue };
         let was = PathBuf::from(&saved.file);
-        // (a folder that is not there says nothing about the file: its drive may only not be connected)
-        if saved.base == token && !was.exists() && was.parent().is_some_and(Path::is_dir) && !done(json).exists() {
+        if saved.base == token && !was.exists() && !done(json).exists() {
+            // (a folder that is not there says nothing about the file: its drive may only not be connected)
+            let away = !was.parent().is_some_and(Path::is_dir);
             let (folder, name) = (json.parent()?, was.file_name()?.to_string_lossy().into_owned());
             return match offer(saved, json, folder, &name, disk) {
-                Some(Found::Offer(found)) => Some(Found::Offer(Offer { was: Some(was), ..found })),
+                Some(Found::Offer(found)) => Some(Found::Offer(Offer { was: Some(was), away, ..found })),
                 other => other,
             };
         }
@@ -184,7 +187,7 @@ fn offer(saved: Saved, json: &Path, folder: &Path, name: &str, disk: &[u8]) -> O
     let bad = steps.iter().enumerate().find_map(|(at, s)| if s.ops.is_empty() { Some((at, String::new())) } else { s.ops.iter().find_map(|o| o.validate().err()).map(|e| (at, e.to_string())) });
     let (rest, why) = bad.map_or_else(|| (Vec::new(), String::new()), |(at, why)| (steps.split_off(at), why));
     let texts = saved.texts.into_iter().map(|t| Typing { page: t.page, id: t.id, original: None, text: t.text, refused: t.refused }).collect();
-    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps, rest, why, texts, long_texts: saved.long_texts, was: None }))
+    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps, rest, why, texts, long_texts: saved.long_texts, was: None, away: false }))
 }
 
 /// The copy of the bytes with the fingerprint `token` among the recovery files of the diagram `name`.
@@ -209,4 +212,28 @@ fn done(json: &Path) -> PathBuf {
 pub(in crate::app) fn mark_done(json: &Path) {
     // (when it cannot be made the edits are only offered once more)
     let _ = crate::fsutil::create_new(&done(json), b"");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shale_source_protocol::EditOp;
+    use test_dir::TestDir;
+
+    // spec: EXT-367
+    #[test]
+    fn ext_367_the_offer_ends_before_the_first_step_that_is_not_valid_and_keeps_the_rest_apart() {
+        let recovery = TestDir::new("diagram-recover-split");
+        let disk = b"boxes\na 1 1\n";
+        let step = |ops| Step { page: "p1".into(), ops };
+        let good = || step(vec![EditOp::Move { ids: vec!["a".into()], dx: 1.0, dy: 0.0 }]);
+        let steps = [good(), step(vec![]), good()];
+        let folder = recovery.join("day");
+        std::fs::create_dir_all(&folder).unwrap();
+        let abs = recovery.join("Plan.boxes");
+        std::fs::write(folder.join(format!("Plan.boxes{EDITS}")), text(&abs, disk, steps.iter(), &[], 0)).unwrap();
+        let Some(Found::Offer(offer)) = find(&recovery, Path::new("Plan.boxes"), &abs, disk) else { panic!("offered") };
+        // break: `steps.split_off(at)` in `offer`
+        assert_eq!((offer.steps.len(), offer.rest.len()), (1, 2));
+    }
 }

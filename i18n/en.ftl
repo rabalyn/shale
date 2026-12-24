@@ -1477,6 +1477,7 @@ diagram-ask-close = Close and keep
 diagram-closed-kept = “{ $name }”: the changes are in the recovery folder.
 diagram-recovered = Changes that could not be saved were kept.
 diagram-recovered-renamed = Changes of { $file }, which is not there any more, were kept.
+diagram-recovered-away = Changes of { $file } were kept. Its folder is not there now.
 diagram-recovered-apply = Apply them
 diagram-recovered-apply-tip = Apply the kept changes to this diagram and save it
 diagram-recovered-later = Not now
@@ -1520,6 +1521,8 @@ diagram-embed-cancelled = Cancelled.
 diagram-embed-open-button = Open
 diagram-export-failed = The diagram { $name } is not in the export: { $why }
 diagram-export-too-big = its picture would be too large.
+diagram-export-too-much = the diagrams of this document are too large together.
+diagram-export-changing = { $name } keeps changing while the export reads it. Nothing was written; export again when it is no longer being changed.
 diagram-embed-too-many = Too many large diagrams are shown at once, so this one is not shown.
 
 ## Waiting changes (PPL-060, NAV-083)
