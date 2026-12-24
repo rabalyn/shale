@@ -225,9 +225,16 @@ pub fn filled(base: &str) -> FakeNetbox {
     vlan["vid"] = json!(100);
     f.put("ipam/vlans", vlan);
     f.put("dcim/sites", named(6, "core-site"));
-    f.put("dcim/racks", named(7, "core-rack"));
-    f.put("circuits/circuits", json!({"id": 8, "display": "core-circuit", "cid": "core-circuit", "status": {"label": "Active"}, "type": {"name": "Fibre"}, "provider": {"name": "ISP"}}));
-    f.put("virtualization/clusters", named(9, "core-cluster"));
-    f.put("tenancy/tenants", named(10, "core-tenant"));
+    f.put("dcim/racks", named(8, "core-rack"));
+    let mut room = named(7, "core-room");
+    room["parent"] = json!({"name": "core-floor"});
+    room["facility"] = json!("F-1");
+    room["tenant"] = json!({"name": "Ops"});
+    room["rack_count"] = json!(2);
+    room["device_count"] = json!(0);
+    f.put("dcim/locations", room);
+    f.put("circuits/circuits", json!({"id": 9, "display": "core-circuit", "cid": "core-circuit", "status": {"label": "Active"}, "type": {"name": "Fibre"}, "provider": {"name": "ISP"}}));
+    f.put("virtualization/clusters", named(10, "core-cluster"));
+    f.put("tenancy/tenants", named(11, "core-tenant"));
     f
 }

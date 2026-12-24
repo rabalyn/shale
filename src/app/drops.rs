@@ -113,7 +113,7 @@ struct ImportResult<'a> {
 impl ShaleApp {
     /// The vault's folders for the folder picker (without the media folder and hidden ones).
     pub fn import_folders(&self) -> Vec<String> {
-        let Some(v) = &self.vault else { return vec![] };
+        let Some(v) = self.vault.as_ref() else { return vec![] };
         let media = crate::media::MediaFolder::load(&v.root);
         let mut f: Vec<String> = v.folders.iter().map(|p| rel_to_string(p)).filter(|s| !s.is_empty() && !media.holds(std::path::Path::new(s)) && !s.split('/').any(|p| p.starts_with('.'))).collect();
         f.sort_by_key(|s| s.to_lowercase());
@@ -123,7 +123,7 @@ impl ShaleApp {
     /// The vault-relative source folder of an addon for the Import dialog (`addons/Mail`), checked on
     /// the resolved path now (ADDON-006); empty when the setting is refused (the import then says why).
     pub fn import_source_dir(&self, source: crate::source_folders::Source) -> String {
-        let Some(v) = &self.vault else { return String::new() };
+        let Some(v) = self.vault.as_ref() else { return String::new() };
         crate::addons::source_path(&v.root, &self.vdata.settings, source, "").map(|p| rel_to_string(p.as_path())).unwrap_or_default()
     }
 
@@ -142,7 +142,7 @@ impl ShaleApp {
     /// Tags to offer: the recently used ones, then the vault's most used ones.
     pub fn tag_choices(&self) -> Vec<String> {
         let mut out: Vec<String> = self.vdata.state.recent_tags.clone();
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             let mut all = v.all_tags();
             all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
             for (t, _) in all {
@@ -176,7 +176,7 @@ impl ShaleApp {
             return;
         }
         {
-            let Some(v) = &self.vault else { return };
+            let Some(v) = self.vault.as_ref() else { return };
             import::word_items(&mut items, &self.word_import());
             import::mark_duplicates(v, &mut items);
             import::find_continues(v, &mut items);
@@ -250,7 +250,7 @@ impl ShaleApp {
     /// Tags for the dialog's items: the vault's tags written in them are put in right away, the
     /// learned ones offered as suggestions.
     pub fn suggest_tags(&self, d: &mut ImportDialog) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let text: String = d.items.iter().filter(|i| i.include).map(|i| i.tag_text()).collect::<Vec<_>>().join("\n");
         let known: Vec<String> = v.all_tags().into_iter().map(|t| t.0).filter(|t| !t.eq_ignore_ascii_case("person")).collect();
         let mut tags = import::parse_tags(&d.tags);
@@ -287,7 +287,7 @@ impl ShaleApp {
         let other = self.vdata.settings.book_folders();
         // tried once, never waited for (SYNC-160): busy, no note is made; the `[[p Name` link is in the text and makes it at a click
         let Some(tree) = self.hold_for_new_note() else { return };
-        let Some(v) = &mut self.vault else { return };
+        let Some(v) = self.vault.as_mut() else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
         match crate::import::people::ensure_note(&tree, v, &dir, &other, &p) {
             Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
@@ -302,11 +302,11 @@ impl ShaleApp {
         let (mut items, notes) = import::items_from_paths(paths);
         import::word_items(&mut items, &self.word_import());
         import::preset_how(&mut items, self.cfg.outside_files.preset());
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             import::mark_duplicates(v, &mut items);
             import::find_continues(v, &mut items);
         }
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
         }
         let added = !items.is_empty();
@@ -409,7 +409,7 @@ impl ShaleApp {
                 for p in &replaced {
                     self.history_before_overwrite(&tree, p);
                 }
-                let Some(v) = &mut self.vault else { return true };
+                let Some(v) = self.vault.as_mut() else { return true };
                 // pandoc takes its time: the Word files are converted in a job first (IMP-035), and the files of the vault the import may link are read in
                 // another (IMP-101), never on this thread; the dialog calls this again when they are done
                 d.proved = proved;
@@ -523,7 +523,7 @@ impl ShaleApp {
         }
         self.actions.push(Action::Rescan);
         if summary {
-            if let Some(v) = &self.vault {
+            if let Some(v) = self.vault.as_ref() {
                 self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, made, files, linked, errors, place))));
             }
         } else if let Some(rel) = made.first().or(files.first()) {
@@ -584,7 +584,7 @@ impl ShaleApp {
             };
             &own
         };
-        let Some(v) = &mut self.vault else { return };
+        let Some(v) = self.vault.as_mut() else { return };
         // the file as it is now; one that can't be read is left alone
         if let Err(e) = v.edit_note(tree, note, |old| Some(join(old))) {
             self.links_not_added(note, &e.to_string());

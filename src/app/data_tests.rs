@@ -110,6 +110,10 @@ fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
     assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
 
     // rename keeps the bytes; checkbox toggling and the link lists refuse
+    // a buffer that cannot be saved refuses a move of the window (VAULT-076); without the keystroke the file moves with its bytes
+    assert!(app.rename(Path::new("Bad.md"), "Still bad").is_err());
+    assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad);
+    app.notes.get_mut(Path::new("Bad.md")).unwrap().dirty = false;
     app.rename(Path::new("Bad.md"), "Still bad").unwrap();
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
     assert!(app.vault.as_mut().unwrap().edit_note(crate::git::TreeGuard::shared_test(), Path::new("Still bad.md"), |_| Some("x".into())).is_err());
@@ -517,9 +521,13 @@ fn a_rename_never_overwrites_edits_that_could_not_be_saved() {
     app.open(Path::new("sub/A.md"), false);
     type_text(&mut app, "sub/A.md", "precious edit\nsee [[Target]]\n");
     locked(&d.join("sub"), true);
-    let r = app.rename(Path::new("Target.md"), "Goal");
+    // the window refuses the move (VAULT-076); the rename that does not save first (`vault check --fix`, the move of the source folders) keeps the edit
+    let refused = app.rename(Path::new("Target.md"), "Goal");
+    let renamed = app.rename_path(Path::new("Target.md"), Path::new("Goal.md"));
     locked(&d.join("sub"), false);
-    r.unwrap();
+    assert!(refused.unwrap_err().contains("sub/A.md"));
+    let (changed, failed) = renamed.unwrap();
+    app.tell_renamed(Path::new("Target.md"), Path::new("Goal.md"), None, &changed, &failed);
     let a = &app.notes[Path::new("sub/A.md")];
     assert!(a.dirty && a.text.starts_with("precious edit"), "the edit stays in the buffer: {:?}", a.text);
     assert_eq!(crate::note_props::unstamped(&read(&d, "sub/A.md")), "see [[Target]]\n", "the file is not touched");

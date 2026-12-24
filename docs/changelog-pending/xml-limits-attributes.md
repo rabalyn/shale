@@ -1,0 +1,3 @@
+### Fixed
+
+- XML from outside (the parts of a Word file, an SVG, the answers of a calendar, contacts or XWiki server) is now read with limits on the attributes of an element and on the namespace declarations, as it already was on the depth. A file or an answer with an element of more than 256 attributes, with more than 256 namespace declarations in scope, or with namespace declarations on very many elements, is refused with a message that says which limit it is over, before it is read. Files as they come from Word, drawing programs and servers, which have a few dozen at most, are read as before.

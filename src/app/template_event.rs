@@ -74,7 +74,7 @@ impl ShaleApp {
 
     /// Tell the calendar store the notes that were made from an event, for "Meeting note" (CAL-046); read again only when the index of the vault changed.
     pub(crate) fn refresh_meeting_notes(&mut self) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let key = (vault.uid, vault.index_epoch());
         if self.calendar.meeting_notes_key == key {
             return;

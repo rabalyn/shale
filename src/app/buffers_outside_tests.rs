@@ -227,6 +227,41 @@ fn addon_023_save_all_while_the_move_has_not_begun_saves_at_the_present_path() {
     assert_eq!(unstamped(&std::fs::read_to_string(d.join("N.md")).unwrap()), "base\ntyped\n", "saved where the note is");
 }
 
+// spec: VAULT-071
+#[test]
+fn vault_071_a_rename_move_or_trash_while_the_move_has_the_files_is_refused_without_a_wait_and_changes_nothing() {
+    let _cfg = crate::config::testing::TestConfig::new("buffers-outside-gate");
+    let (mut app, d) = typed_window("gate", false);
+    // only a guard against a hang: without the gate each call below waits this long for the lock
+    app.sync.tree_wait = Some(Duration::from_millis(50));
+    let gates = app.addons_move_test_job(Report::default());
+    gates.hold_the_lock();
+    let waits = app.sync.tree.waits();
+    let said = crate::i18n::tr("files-being-moved");
+    assert_eq!(app.rename(Path::new("N.md"), "M").unwrap_err(), said, "a rename is refused");
+    assert_eq!(app.move_into(Path::new("N.md"), Path::new("sub")).unwrap_err(), said, "a move is refused");
+    app.trash(Path::new("N.md"));
+    assert_eq!(app.sync.tree.waits(), waits, "the window did not wait for the lock");
+    // (the callers of a rename and a move show the error they get back)
+    assert_eq!(app.toasts.iter().filter(|(t, _)| *t == said).count(), 1, "the move to the trash says why: {:?}", app.toasts);
+    assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "base\n", "the file is as it was");
+    assert!(!d.join("M.md").exists() && !d.join("sub").exists() && !d.join(".trash").exists(), "nothing was made");
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!((doc.text.to_string(), doc.dirty), ("base\ntyped\n".to_string(), true), "the typed text stays in the buffer");
+    gates.release.send(()).unwrap();
+    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+}
+
+// spec: VAULT-071
+#[test]
+fn vault_071_a_move_that_has_not_taken_the_lock_yet_refuses_nothing() {
+    let _cfg = crate::config::testing::TestConfig::new("buffers-outside-gate-not-begun");
+    let (mut app, _d) = typed_window("gate-not-begun", false);
+    let _gates = app.addons_move_test_job(Report::default());
+    assert!(app.addons_move.running());
+    assert!(app.hold_sync_tree().is_some(), "the lock is free and the job has not begun: the action goes on");
+}
+
 // spec: DATA-011, ADDON-023, SYNC-013
 #[test]
 fn data_011_exit_while_the_move_holds_the_lock_rescues_the_text_under_its_old_path_and_makes_no_file_in_the_vault() {
@@ -464,4 +499,23 @@ fn sync_013_after_a_sync_an_open_windows_1252_note_shows_its_text_and_unsaved_ed
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("M "), "{found:?}");
     assert_eq!(std::fs::read_to_string(d.join(&found[0])).unwrap(), "café Ł\n", "the unsaved edits of M are in the copy");
+}
+
+// spec: VAULT-075
+#[test]
+fn vault_075_opening_a_vault_finishes_the_links_of_an_interrupted_rename() {
+    use crate::vault::move_journal::{default_base, journals, plan_for_test};
+    let _cfg = crate::config::testing::TestConfig::new("journal-open");
+    let dir = test_dir::TestDir::new("journal-open");
+    std::fs::write(dir.join("a.md"), "[[Old]]\n").unwrap();
+    std::fs::write(dir.join("Old.md"), "old\n").unwrap();
+    let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: None, view: None, keys: None }, false);
+    app.open_vault(&dir);
+    let root = app.vault.as_ref().unwrap().root.clone();
+    plan_for_test(&crate::vault::Vault::open(&root).unwrap(), &default_base(), "Old.md", "New.md");
+    std::fs::rename(dir.join("Old.md"), dir.join("New.md")).unwrap();
+    // break: `recover_moves` in `finish_open_vault`
+    app.open_vault(&dir);
+    assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), "[[New]]\n");
+    assert!(journals(&default_base(), &root).is_empty());
 }

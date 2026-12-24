@@ -271,7 +271,7 @@ fn imp_016_an_unusable_drop_says_what_was_offered() {
 #[test]
 fn imp_016_a_drop_without_a_vault_says_so() {
     let mut w = W::new("novault");
-    w.app.vault = None;
+    *w.app.vault = None;
     let at = Pos2::new(300.0, 300.0);
     w.app.drag.fake_drops.push(DropEvent::Drop { x: at.x, y: at.y, parts: vec![("text/plain".into(), b"just text".to_vec())], offered: vec!["text/plain".into()], report: vec![] });
     w.until("the message", |a| a.toasts.iter().any(|(t, _)| t.contains("Open a vault first")));
@@ -548,7 +548,7 @@ fn imp_002_an_event_drop_without_a_vault_says_so_and_without_a_pointer_does_noth
     eframe::egui::DragAndDrop::clear_payload(w.hl.ctx());
     // dropped with no vault open
     let nowhere = w.nowhere();
-    w.app.vault = None;
+    *w.app.vault = None;
     w.drag_event(dragged_event("Review"), nowhere, nowhere + eframe::egui::Vec2::new(5.0, 5.0));
     w.hl.release(&mut w.app, nowhere);
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Open a vault first")), "{:?}", w.app.toasts);
@@ -991,7 +991,7 @@ fn cal_034_importing_from_the_calendar_makes_the_note_a_drop_makes_and_an_open_d
 fn cal_034_import_without_a_vault_says_so() {
     let mut w = W::new("cal-import-novault");
     let occs = calendar_with_series(&mut w);
-    w.app.vault = None;
+    *w.app.vault = None;
     w.app.calendar_action(crate::calendar::ui::CalAction::Import(occs[0].clone()));
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Open a vault first")), "{:?}", w.app.toasts);
     assert!(!w.dialog_open());
@@ -1101,4 +1101,19 @@ fn imp_006_the_folder_box_of_an_event_is_a_subfolder_of_the_mail_folder_and_a_mi
     w.until("the file in the open dialog", |a| matches!(&a.modal, Some(Modal::Import(d)) if d.items.len() == 2));
     w.frames(2);
     assert_eq!((w.dialog().mode, w.dialog().folder.as_str()), (None, "Sub"));
+}
+
+// spec: VAULT-072
+/// A frame that changes nothing must not count as a change of the index, or a move could never take its copy over.
+#[test]
+fn vault_072_idle_frames_do_not_count_as_changes_of_the_index_and_a_rename_does() {
+    let mut w = W::with_files("idle-count", &[("Linked.md", "[[Welcome]]\n")]);
+    w.app.open(Path::new("Welcome.md"), true);
+    w.frames(6);
+    w.hl.settle(&mut w.app);
+    let before = w.app.vault.changes();
+    w.frames(10);
+    assert_eq!(w.app.vault.changes(), before, "idle frames with a note open");
+    w.app.rename(Path::new("Welcome.md"), "Hello").unwrap();
+    assert_ne!(w.app.vault.changes(), before);
 }

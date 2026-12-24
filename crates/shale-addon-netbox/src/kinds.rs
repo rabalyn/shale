@@ -66,6 +66,16 @@ fn disk(v: &Value) -> String {
     }
 }
 
+/// A number of related objects; empty when there is none.
+fn count(v: &Value) -> String {
+    let n = named(v);
+    if n == "0" {
+        String::new()
+    } else {
+        n
+    }
+}
+
 /// The first of the keys that has a text.
 fn first(v: &Value, keys: &[&str]) -> String {
     keys.iter().map(|k| named(&v[*k])).find(|s| !s.is_empty()).unwrap_or_default()
@@ -98,6 +108,10 @@ const TYPE: Field = Field { key: "type", label: "Type", long: false, read: |v| f
 const MANUFACTURER: Field = Field { key: "manufacturer", label: "Manufacturer", long: false, read: |v| named(&v["device_type"]["manufacturer"]) };
 const SITE: Field = Field { key: "site", label: "Site", long: false, read: site };
 const LOCATION: Field = Field { key: "location", label: "Location", long: false, read: |v| named(&v["location"]) };
+const PARENT: Field = Field { key: "parent", label: "Parent location", long: false, read: |v| named(&v["parent"]) };
+const FACILITY: Field = Field { key: "facility", label: "Facility", long: false, read: |v| named(&v["facility"]) };
+const RACK_COUNT: Field = Field { key: "rack_count", label: "Racks", long: false, read: |v| count(&v["rack_count"]) };
+const DEVICE_COUNT: Field = Field { key: "device_count", label: "Devices", long: false, read: |v| count(&v["device_count"]) };
 const RACK: Field = Field { key: "rack", label: "Rack", long: false, read: |v| named(&v["rack"]) };
 const POSITION: Field = Field { key: "position", label: "Position", long: false, read: |v| named(&v["position"]) };
 const PLATFORM: Field = Field { key: "platform", label: "Platform", long: false, read: |v| named(&v["platform"]) };
@@ -121,7 +135,7 @@ const TENANT: Field = Field { key: "tenant", label: "Tenant", long: false, read:
 const DESCRIPTION: Field = Field { key: "description", label: "Description", long: true, read: |v| named(&v["description"]) };
 
 /// Every type, in the order of the account's checkboxes and of the hits.
-pub static KINDS: [Kind; 10] = [
+pub static KINDS: [Kind; 11] = [
     Kind {
         label: "Device",
         plural: "devices",
@@ -188,6 +202,18 @@ pub static KINDS: [Kind; 10] = [
         card_fields: "id,display,name,status,tenant,description,tags,last_updated",
         fields: &[TENANT, DESCRIPTION],
     },
+    // a room of a site, often; rooms of one name in several sites are told apart by their site and parent
+    Kind {
+        label: "Location",
+        plural: "locations",
+        path: "dcim/locations",
+        setting: "search_locations",
+        on_by_default: true,
+        name_key: "name",
+        search_fields: "id,display,display_url,name,status,site,parent",
+        card_fields: "id,display,name,status,site,parent,facility,tenant,description,tags,rack_count,device_count,last_updated",
+        fields: &[SITE, PARENT, FACILITY, TENANT, DESCRIPTION, RACK_COUNT, DEVICE_COUNT],
+    },
     Kind {
         label: "Rack",
         plural: "racks",
@@ -241,11 +267,11 @@ impl Kind {
         name.unwrap_or_else(|| format!("{} {id}", self.label))
     }
 
-    /// What tells a hit apart from another of the same name: status and site, or for an address what it is on. A VLAN's ID comes
-    /// first, because many VLANs share a name.
+    /// What tells a hit apart from another of the same name: status and site (and for a location its parent), or for an address
+    /// what it is on. A VLAN's ID comes first, because many VLANs share a name.
     pub fn detail(&self, object: &Value) -> String {
         let on = assigned(object);
-        let parts = if on.is_empty() { vec![named(&object["status"]), site(object)] } else { vec![on] };
+        let parts = if on.is_empty() { vec![named(&object["status"]), site(object), named(&object["parent"])] } else { vec![on] };
         let vid = named(&object["vid"]);
         let vlan = (!vid.is_empty()).then(|| format!("VLAN {vid}"));
         let said: Vec<String> = vlan.into_iter().chain(parts).filter(|p| !p.is_empty()).collect();

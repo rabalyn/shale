@@ -13,10 +13,10 @@ tests/netbox-env/netbox-env.sh reset    # remove the containers, the volumes and
 ```
 
 The admin `admin` / `Shale-Test-Admin-Pw-1` and its token are fixed in `compose.yaml`. The seed makes the users `shale-viewer` (may
-view the ten types) and `shale-partial` (devices and sites only), and writes their tokens to `.work/tokens.env` (git-ignored,
+view the eleven types) and `shale-partial` (devices and sites only), and writes their tokens to `.work/tokens.env` (git-ignored,
 removed by `down` and `reset`): a v2 token, a v1 token, a token that has expired, and the partial user's.
 
-The data: one device, virtual machine, rack, site, cluster, tenant and circuit, two prefixes, four addresses (IPv4 and IPv6) and two
+The data: one device, virtual machine, rack, site, cluster, tenant and circuit, four locations (a floor, a hall and two rooms of one name), two prefixes, four addresses (IPv4 and IPv6) and two
 VLANs both named `lantern-users`. Every name carries the word `lantern`.
 
 `SHALE_NETBOX_ENV_COMPOSE` overrides the compose command, `SHALE_NETBOX_ENV_WAIT` the seconds `up` waits for NetBox (900).

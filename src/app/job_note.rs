@@ -49,7 +49,10 @@ impl ShaleApp {
     /// Tell the person of the notes that Shale could not read because of an error in Shale since the last look (DATA-034, #1506): a toast that names the note, once for each
     /// note of a run; several at once are one toast with how many and the first names. Their files are unchanged. The vault only keeps the list; the window draws the toasts.
     pub(crate) fn tell_unread_notes(&mut self) {
-        let Some(failed) = self.vault.as_mut().map(|v| v.take_read_failures()).filter(|f| !f.is_empty()) else { return };
+        if !self.vault.as_ref().is_some_and(|v| v.has_read_failures()) {
+            return;
+        }
+        let Some(failed) = self.vault.as_mut().map(|v| v.take_read_failures()) else { return };
         let names: Vec<String> = failed.iter().map(|r| crate::vault::rel_to_string(r)).collect();
         let told = match names.as_slice() {
             [one] => tr_args("note-read-failed-one", &[("name", one)]),

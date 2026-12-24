@@ -1,0 +1,583 @@
+//! The move job of the window, stage 1 (VAULT-072, #1429). The job is stopped at a gate on its thread, or given a fault there; nothing is timed
+//! (DEV-130).
+
+use super::super::idle_tests::W;
+use crate::vault::move_journal::{default_base, journals};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
+use shale_fsio::fault::{self, Fault, Step};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Sender};
+
+const LINKER: &str = "Linker.md";
+const TARGET: &str = "Target.md";
+
+fn window(tag: &str) -> W {
+    let mut w = W::new(&format!("move-job-{tag}"));
+    fs::write(w.dir.join(LINKER), "see [[Target]] here\n").unwrap();
+    fs::write(w.dir.join(TARGET), "the target\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new(TARGET), true);
+    w.quiet();
+    w
+}
+
+/// Stop the job on its thread until the sender is used or dropped.
+fn gate(w: &mut W) -> Sender<()> {
+    let (open, shut) = channel::<()>();
+    w.app.move_job.hook = Some(Box::new(move || {
+        let _ = shut.recv();
+    }));
+    open
+}
+
+fn read(w: &W, rel: &str) -> String {
+    fs::read_to_string(w.dir.join(rel)).unwrap()
+}
+
+/// The frames that start the job (it starts with the frame after the request).
+fn start(w: &mut W, to: &str) {
+    w.app.start_rename(Path::new(TARGET), to).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.move_job.running());
+}
+
+fn finish(w: &mut W, open: Sender<()>) {
+    open.send(()).unwrap();
+    w.app.finish_move_job();
+}
+
+fn moved(w: &W) {
+    assert!(!w.dir.join(TARGET).exists());
+    assert_eq!(read(w, "Other.md"), "the target\n");
+    assert_eq!(read(w, LINKER), "see [[Other]] here\n");
+    assert!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).is_empty());
+}
+
+/// The index of the window holds what is on disk.
+fn index_is_the_disk(w: &W) {
+    let v = w.app.vault.as_ref().unwrap();
+    let mut fresh = crate::vault::Vault::open(&v.root).unwrap();
+    fresh.rescan();
+    let names = |v: &crate::vault::Vault| v.files.iter().map(|f| f.rel.clone()).collect::<Vec<PathBuf>>();
+    assert_eq!(names(v), names(&fresh));
+    let texts = |v: &crate::vault::Vault| v.notes.iter().map(|(p, n)| (p.clone(), n.text.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(texts(v), texts(&fresh));
+}
+
+fn pos() -> egui::Pos2 {
+    egui::pos2(200.0, 200.0)
+}
+
+/// Everything a person or a system can send.
+fn every_input() -> Vec<Event> {
+    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    vec![
+        Event::Text("typed".into()),
+        Event::Paste("pasted".into()),
+        Event::Copy,
+        Event::Cut,
+        key(Key::S),
+        key(Key::P),
+        key(Key::Escape),
+        Event::Ime(egui::ImeEvent::Commit("ime".into())),
+        Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel },
+    ]
+}
+
+fn through_the_hook(w: &mut W, events: Vec<Event>) -> egui::RawInput {
+    let mut raw = egui::RawInput { events, dropped_files: vec![std::sync::Arc::new(crate::app::ScriptDrop("dropped.md".into()))], hovered_files: vec![Default::default()], ..Default::default() };
+    eframe::App::raw_input_hook(&mut w.app, w.hl.ctx(), &mut raw);
+    raw
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_rename_runs_off_the_windows_thread_and_the_window_takes_it_over() {
+    let mut w = window("over");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    // the job is at the gate: the window draws, says what runs, and nothing has moved
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Files are being moved"), "{:?}", w.hl.text);
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains("Target.md") && t.contains("Other.md")));
+    assert!(w.dir.join(TARGET).exists());
+    finish(&mut w, open);
+    moved(&w);
+    index_is_the_disk(&w);
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
+    assert!(w.app.toasts.iter().any(|(t, _)| t.starts_with("Renamed to “Other”")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_no_input_reaches_the_window_while_a_move_runs() {
+    let mut w = window("input");
+    let before = through_the_hook(&mut w, every_input());
+    assert!(before.events.len() >= every_input().len() - 1 && !before.dropped_files.is_empty());
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    let raw = through_the_hook(&mut w, every_input());
+    assert!(raw.events.is_empty(), "{:?}", raw.events);
+    assert!(raw.dropped_files.is_empty() && raw.hovered_files.is_empty());
+    finish(&mut w, open);
+    assert!(!through_the_hook(&mut w, vec![Event::Text("x".into())]).events.is_empty());
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_unsaved_text_is_saved_before_the_job_starts() {
+    let mut w = window("dirty");
+    let (note, _) = w.type_into_start_note("\nunsaved-072\n");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    assert!(w.app.dirty_buffers().is_empty());
+    assert!(fs::read_to_string(w.dir.join(&note)).unwrap().contains("unsaved-072"));
+    finish(&mut w, open);
+    moved(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_text_that_cannot_be_saved_refuses_the_move_and_changes_nothing() {
+    let mut w = window("unsavable");
+    let (note, _) = w.type_into_start_note("\nunsaved-072\n");
+    let disk = fs::read_to_string(w.dir.join(&note)).unwrap();
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    let why = w.app.start_rename(Path::new(TARGET), "Other").unwrap_err();
+    drop(armed);
+    assert!(why.contains("could not be saved"), "{why}");
+    assert!(!w.app.move_job.running());
+    assert!(w.dir.join(TARGET).exists() && !w.dir.join("Other.md").exists());
+    assert_eq!(fs::read_to_string(w.dir.join(&note)).unwrap(), disk);
+    assert!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).is_empty());
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_the_autosave_the_watcher_and_every_user_of_the_lock_wait_for_the_move() {
+    let mut w = window("writers");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    // every other writer of the program takes the lock of the vault's files first (sync, add-ons, mail, chat, group lists)
+    assert!(w.app.sync.tree.try_hold().is_none());
+    // and on the window's thread it is refused at once, never waited for
+    let waits = w.app.sync.tree.waits();
+    assert!(w.app.hold_sync_tree().is_none());
+    assert!(w.app.hold_sync_tree_following().is_none());
+    assert!(w.app.try_hold_sync_tree().is_none());
+    assert_eq!(w.app.sync.tree.waits(), waits);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("is being moved")), "{:?}", w.app.toasts);
+    // text that is unsaved after all is not saved, and a file from outside is not read in, however long the move takes
+    let (note, _) = {
+        let v = w.app.vault.changes();
+        let doc = w.app.notes.get_mut(Path::new(TARGET)).unwrap();
+        doc.text.push_str("late\n");
+        doc.dirty = true;
+        (PathBuf::from(TARGET), v)
+    };
+    fs::write(w.dir.join("Outside.md"), "from another program\n").unwrap();
+    let changes = w.app.vault.changes();
+    w.hl.set_frame_interval(std::time::Duration::from_secs(5));
+    w.hl.frames(&mut w.app, 40);
+    assert_eq!(fs::read_to_string(w.dir.join(&note)).unwrap(), "the target\n");
+    assert_eq!(w.app.vault.changes(), changes);
+    w.app.notes.get_mut(Path::new(TARGET)).unwrap().dirty = false;
+    finish(&mut w, open);
+    moved(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_window_index_that_changed_meanwhile_is_read_again_off_the_windows_thread() {
+    let mut w = window("reread");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.vault.count();
+    finish(&mut w, open);
+    assert_eq!(w.app.move_job.rereads, 1);
+    moved(&w);
+    index_is_the_disk(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_an_index_that_keeps_changing_is_read_on_the_windows_thread_after_three_tries() {
+    let mut w = window("restless");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    open.send(()).unwrap();
+    for _ in 0..120_000 {
+        if !w.app.move_job.running() {
+            break;
+        }
+        w.app.vault.count();
+        w.app.move_job_poll(0.0);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!w.app.move_job.running());
+    assert_eq!(w.app.move_job.rereads, 3);
+    moved(&w);
+    index_is_the_disk(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_panic_in_the_job_gives_the_window_back_with_the_index_of_the_disk() {
+    let mut w = window("panic");
+    w.app.move_job.hook = Some(Box::new(|| panic!("a test panic on the job's thread")));
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    assert!(!w.app.move_job.running());
+    assert!(w.dir.join(TARGET).exists() && !w.dir.join("Other.md").exists());
+    index_is_the_disk(&w);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("failed")), "{:?}", w.app.toasts);
+    assert!(w.app.sync.tree.try_hold().is_some());
+}
+
+/// Rename with `fault` at the `skip`-th `step` of the job's thread.
+fn rename_with_fault(w: &mut W, step: Step, skip: usize, fault: fn() -> Fault) {
+    w.app.move_job.hook = Some(Box::new(move || std::mem::forget(fault::arm(step, skip, fault()))));
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    assert!(!w.app.move_job.running());
+}
+
+// spec: VAULT-076, VAULT-075
+/// A "close now", the end of a session and a kill are all the process ending at some step of the job: whatever the step, the next start
+/// leaves the move done with its links, or not begun.
+#[test]
+fn vault_076_a_stop_at_every_step_of_the_job_is_finished_or_undone_by_the_next_start() {
+    let mut finished_later = 0;
+    for step in [Step::Write, Step::Rename] {
+        for skip in 0..5 {
+            let mut w = window(&format!("crash-{step:?}-{skip}"));
+            rename_with_fault(&mut w, step, skip, || Fault::Crash);
+            index_is_the_disk(&w);
+            let linker = read(&w, LINKER);
+            w.app.recover_moves();
+            let old = w.dir.join(TARGET).exists();
+            let new = w.dir.join("Other.md").exists();
+            assert!(old != new, "{step:?} {skip}: one copy");
+            assert_eq!(read(&w, LINKER), if new { "see [[Other]] here\n" } else { "see [[Target]] here\n" }, "{step:?} {skip}");
+            assert!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).is_empty() || old, "{step:?} {skip}");
+            finished_later += usize::from(new && linker.contains("[[Target]]"));
+        }
+    }
+    assert!(finished_later > 0, "no stop fell between the rename and the links");
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_step_that_fails_gives_the_window_back_with_the_index_of_the_disk() {
+    for step in [Step::Write, Step::Rename] {
+        for skip in 0..3 {
+            let mut w = window(&format!("full-{step:?}-{skip}"));
+            rename_with_fault(&mut w, step, skip, || Fault::NoSpace);
+            index_is_the_disk(&w);
+            assert!(w.dir.join(TARGET).exists() != w.dir.join("Other.md").exists());
+            assert!(w.app.sync.tree.try_hold().is_some());
+        }
+    }
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_the_wait_for_the_lock_can_be_cancelled_and_ends_by_itself() {
+    let mut w = window("wait");
+    let held = w.app.sync.tree.try_hold().unwrap();
+    w.app.start_rename(Path::new(TARGET), "Other").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.hl.text.iter().any(|(t, _)| t.starts_with("Waiting for the sync")), "{:?}", w.hl.text);
+    // Escape reaches the window while it only waits, and nothing else that is typed
+    let raw = through_the_hook(&mut w, every_input());
+    assert!(raw.events.iter().all(|e| matches!(e, Event::Key { key: Key::Escape, .. })), "{:?}", raw.events);
+    let cancel = w.hl.find_label(&mut w.app, "Cancel").center();
+    let click = |pressed| Event::PointerButton { pos: cancel, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    assert_eq!(through_the_hook(&mut w, vec![click(true), click(false)]).events.len(), 2);
+    w.hl.click(&mut w.app, cancel, PointerButton::Primary);
+    assert!(!w.app.move_job.running());
+    // the same wait, left to the clock: it ends after the window's wait for the lock and no sooner
+    w.app.start_rename(Path::new(TARGET), "Other").unwrap();
+    w.app.move_job_poll(1.0);
+    w.app.move_job_poll(1.0 + crate::app::sync::TREE_WAIT.as_secs_f64() - 0.5);
+    assert!(w.app.move_job.running());
+    w.app.move_job_poll(1.0 + crate::app::sync::TREE_WAIT.as_secs_f64());
+    assert!(!w.app.move_job.running());
+    drop(held);
+    assert!(w.dir.join(TARGET).exists() && !w.dir.join("Other.md").exists());
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_after_the_wait_the_folder_is_read_before_the_links_are_planned() {
+    let mut w = window("late-link");
+    let held = w.app.sync.tree.try_hold().unwrap();
+    w.app.start_rename(Path::new(TARGET), "Other").unwrap();
+    // what the holder of the lock wrote, which the window has not read
+    fs::write(w.dir.join("Pulled.md"), "[[Target]]\n").unwrap();
+    drop(held);
+    w.app.finish_move_job();
+    assert_eq!(read(&w, "Pulled.md"), "[[Other]]\n");
+    moved(&w);
+}
+
+// spec: VAULT-076, VAULT-074
+#[test]
+fn vault_076_a_close_is_held_while_the_job_runs_and_close_now_is_not_swallowed() {
+    let mut w = window("close");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    let close = |w: &mut W| {
+        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), time: Some(w.hl.next_time()), ..Default::default() };
+        raw.viewports.entry(raw.viewport_id).or_default().events.push(egui::ViewportEvent::Close);
+        let app = &mut w.app;
+        let mut out = w.hl.ctx().run_ui(raw, |ui| {
+            eframe::App::logic(app, ui.ctx(), &mut eframe::Frame::_new_kittest());
+            app.run_frame(ui);
+        });
+        out.textures_delta.clear();
+        out.viewport_output.into_values().flat_map(|v| v.commands).collect::<Vec<_>>()
+    };
+    assert!(close(&mut w).contains(&egui::ViewportCommand::CancelClose));
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Close now"), "{:?}", w.hl.text);
+    // the question takes input, though the move holds everything else
+    assert!(!through_the_hook(&mut w, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]).events.is_empty());
+    finish(&mut w, open);
+    moved(&w);
+}
+
+// spec: VAULT-076, DATA-038
+#[test]
+fn vault_076_the_end_of_the_program_lets_a_running_move_be_and_follows_an_ended_one() {
+    let mut w = window("end");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.move_job_at_end();
+    assert!(!w.app.move_job.running());
+    assert!(w.dir.join(TARGET).exists(), "the job still waits at its gate");
+    open.send(()).unwrap();
+    // its lock is let go when it is done, with nobody taking the result
+    crate::ui_test_support::poll_until("the job lets the lock go", || w.app.sync.tree.try_hold().is_some());
+    assert!(w.dir.join("Other.md").exists());
+    w.app.vault.as_mut().unwrap().rescan();
+    moved(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_drop_into_a_folder_is_a_job_too_and_a_second_move_is_refused() {
+    let mut w = window("into");
+    fs::create_dir_all(w.dir.join("Box")).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    let open = gate(&mut w);
+    w.app.start_move(Path::new(TARGET), Path::new("Box")).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.start_rename(Path::new(LINKER), "Else").unwrap_err().contains("is being moved"));
+    finish(&mut w, open);
+    assert!(w.dir.join("Box/Target.md").exists() && !w.dir.join(TARGET).exists());
+    assert!(w.dir.join(LINKER).exists());
+    index_is_the_disk(&w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_copy_of_pasted_files_that_runs_refuses_the_move() {
+    use crate::media::paste_in::{Item, Request, To};
+    let mut w = window("copying");
+    let source = test_dir::TestDir::new("move-job-source");
+    fs::write(source.join("data.bin"), b"data").unwrap();
+    let to = To::Mail { draft: "none".to_string() };
+    w.app.start_copy(Request { item: Item::Files(vec![source.join("data.bin")]), to }, crate::media::intake::Choice::Copy);
+    // (no frame has collected it, so it counts as running)
+    assert_eq!(w.app.drag.paste.running.len(), 1);
+    assert!(w.app.start_rename(Path::new(TARGET), "Other").unwrap_err().contains("still being copied"));
+    assert!(!w.app.move_job.running());
+    assert_eq!(read(&w, TARGET), "the target\n");
+}
+
+/// Frames with these events as the window system hands them over: through the hook first.
+fn hooked(w: &mut W, events: Vec<Event>) {
+    let raw = through_the_hook(w, events);
+    w.hl.frame(&mut w.app, raw.events);
+}
+
+/// Type into the open note that was moved and let it be saved: the text is at the new path only.
+fn typed_text_goes_to_the_new_path(w: &mut W) {
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
+    type_and_save(w, "Other.md");
+    assert!(read(w, "Other.md").contains("typed-after"));
+    assert!(!w.dir.join(TARGET).exists());
+}
+
+fn type_and_save(w: &mut W, rel: &str) {
+    let doc = w.app.notes.get_mut(Path::new(rel)).unwrap();
+    doc.text.push_str("typed-after\n");
+    doc.dirty = true;
+    let tree = w.app.sync.tree.try_hold().unwrap();
+    w.app.flush_dirty(&tree);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_job_that_is_lost_after_the_move_is_followed() {
+    let mut w = window("lost");
+    let open = gate(&mut w);
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    start(&mut w, "Other");
+    finish(&mut w, open);
+    index_is_the_disk(&w);
+    typed_text_goes_to_the_new_path(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_lost_job_is_followed_while_somebody_else_has_the_lock() {
+    let mut w = window("lost-held");
+    let open = gate(&mut w);
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    start(&mut w, "Other");
+    open.send(()).unwrap();
+    let mut other = None;
+    crate::ui_test_support::poll_until("the lost job lets the lock go", || {
+        other = w.app.sync.tree.try_hold();
+        other.is_some()
+    });
+    w.app.finish_move_job();
+    assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
+    index_is_the_disk(&w);
+    drop(other);
+    typed_text_goes_to_the_new_path(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_move_that_can_not_start_its_reading_thread_is_followed_all_the_same() {
+    let mut w = window("no-thread");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.move_job.no_thread = true;
+    w.app.vault.count();
+    finish(&mut w, open);
+    moved(&w);
+    index_is_the_disk(&w);
+    typed_text_goes_to_the_new_path(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_job_that_fails_gives_the_index_of_the_disk() {
+    let mut w = window("failed");
+    let dir = w.dir.to_path_buf();
+    w.app.move_job.hook = Some(Box::new(move || {
+        fs::write(dir.join("Arrived.md"), "while the job ran\n").unwrap();
+        panic!("the job fails");
+    }));
+    start(&mut w, "Other");
+    w.app.finish_move_job();
+    assert!(w.dir.join(TARGET).exists());
+    index_is_the_disk(&w);
+}
+
+/// A window with a third note open and unedited, which no move rewrites.
+fn with_bystander(tag: &str) -> W {
+    let mut w = window(tag);
+    fs::write(w.dir.join("Bystander.md"), "as it was\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new("Bystander.md"), true);
+    w.quiet();
+    w
+}
+
+/// The open note shows what somebody else wrote, and typing in it keeps that.
+fn shows_the_other_text(w: &mut W) {
+    assert!(w.app.notes[Path::new("Bystander.md")].text.contains("by somebody else"));
+    type_and_save(w, "Bystander.md");
+    let disk = read(w, "Bystander.md");
+    assert!(disk.contains("by somebody else") && disk.contains("typed-after"), "{disk}");
+}
+
+const OTHERS: &str = "as it was\nby somebody else\n";
+
+// spec: VAULT-076
+#[test]
+fn vault_076_an_open_note_changed_while_the_move_waited_shows_the_new_text() {
+    let mut w = with_bystander("stale-wait");
+    let held = w.app.sync.tree.try_hold().unwrap();
+    w.app.start_rename(Path::new(TARGET), "Other").unwrap();
+    fs::write(w.dir.join("Bystander.md"), OTHERS).unwrap();
+    drop(held);
+    w.app.finish_move_job();
+    moved(&w);
+    shows_the_other_text(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_an_open_note_changed_when_the_index_changed_meanwhile_shows_the_new_text() {
+    let mut w = with_bystander("stale-index");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    fs::write(w.dir.join("Bystander.md"), OTHERS).unwrap();
+    w.app.vault.count();
+    finish(&mut w, open);
+    assert_eq!(w.app.move_job.rereads, 1);
+    shows_the_other_text(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_an_open_note_changed_under_a_failed_move_shows_the_new_text() {
+    let mut w = with_bystander("stale-error");
+    let file = w.dir.join("Bystander.md");
+    w.app.move_job.hook = Some(Box::new(move || {
+        fs::write(file, OTHERS).unwrap();
+        panic!("the job fails");
+    }));
+    start(&mut w, "Other");
+    w.app.finish_move_job();
+    shows_the_other_text(&mut w);
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_a_button_let_go_during_a_move_is_up_afterwards() {
+    let mut w = window("release");
+    w.hl.frame(&mut w.app, vec![Event::PointerMoved(pos())]);
+    w.hl.frame(&mut w.app, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+    assert!(w.hl.ctx().input(|i| i.pointer.primary_down()));
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    let release = Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
+    let key_up = Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+    let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::End, pos: pos(), force: None };
+    assert_eq!(through_the_hook(&mut w, vec![release.clone(), key_up, touch]).events.len(), 3);
+    hooked(&mut w, vec![release]);
+    finish(&mut w, open);
+    hooked(&mut w, vec![Event::PointerMoved(pos() + egui::vec2(0.0, 80.0))]);
+    assert!(!w.hl.ctx().input(|i| i.pointer.any_down()));
+    assert!(!w.app.move_job.running());
+}
+
+// spec: VAULT-076
+#[test]
+fn vault_076_tabs_of_moved_files_are_not_reopened_after_close_now() {
+    let mut w = window("close-now-tabs");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.move_job_at_end();
+    w.app.remember_open_files();
+    open.send(()).unwrap();
+    crate::ui_test_support::poll_until("the job lets the lock go", || w.app.sync.tree.try_hold().is_some());
+    w.app.vault.as_mut().unwrap().rescan();
+    let saved = w.app.vdata.state.panes[0].clone();
+    assert!(saved.tabs.iter().any(|t| t.file.as_deref() == Some(TARGET)));
+    w.app.tabbar.tabs.clear();
+    w.app.restore_pane_tabs(&saved, 0);
+    assert!(w.app.all_tabs().all(|t| t.view.path().is_none_or(|p| p != Path::new(TARGET))));
+    assert!(!w.dir.join(TARGET).exists());
+    moved(&w);
+}

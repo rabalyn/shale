@@ -524,7 +524,7 @@ impl Completion {
             return false;
         }
         ui.set_width(LONG_WIDTH.min(ui.ctx().content_rect().width() - 40.0).max(200.0));
-        let height = ui.spacing().interact_size.y;
+        let height = crate::link_pages::row_height(ui);
         let can_ask = self.rest().can_ask();
         let mut scroll = std::mem::take(&mut self.scroll);
         let near = scroll.show(ui, (n, MAX_ROWS, height, can_ask), |ui, range| {
@@ -547,7 +547,7 @@ impl Completion {
             job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
         }
         let button = egui::Button::selectable(i == self.sel, job);
-        let r = ui.add(if one_line { button.truncate() } else { button });
+        let r = ui.add(if one_line { button.truncate().min_size(egui::vec2(0.0, crate::link_pages::row_height(ui))) } else { button });
         // the words a screen reader reads: the title and its details, plain text
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row.label()));
         if r.clicked() {

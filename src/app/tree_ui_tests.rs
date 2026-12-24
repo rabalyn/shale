@@ -132,6 +132,7 @@ fn imp_017_a_note_dropped_on_a_folder_a_note_or_the_empty_list_moves_there() {
     w.hl.release(&mut w.app, leaf);
     let root = w.root();
     w.until("Top moved", |_| root.join("Sub/Deep/Top.md").is_file());
+    w.app.finish_move_job();
     assert!(!root.join("Top.md").exists());
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Moved “Top” to “Sub/Deep”")), "{:?}", w.app.toasts);
     // a folder with its content onto the top of the list: the whole folder goes
@@ -142,6 +143,7 @@ fn imp_017_a_note_dropped_on_a_folder_a_note_or_the_empty_list_moves_there() {
     assert!(w.painted("Move “Deep” into the top of the vault"), "{:?}", w.hl.text);
     w.hl.release(&mut w.app, welcome);
     w.until("Deep moved", |_| root.join("Deep/Leaf.md").is_file());
+    w.app.finish_move_job();
     assert_eq!(w.exist(&["Sub/Deep", "Deep/Top.md"]), [false, true]);
     // onto the empty space of the list: the top of the vault
     w.frames(4);
@@ -151,6 +153,7 @@ fn imp_017_a_note_dropped_on_a_folder_a_note_or_the_empty_list_moves_there() {
     assert!(w.painted("Move “Inner” into the top of the vault"), "{:?}", w.hl.text);
     w.hl.release(&mut w.app, empty);
     w.until("Inner moved", |_| root.join("Inner.md").is_file());
+    w.app.finish_move_job();
     assert!(!root.join("Sub/Inner.md").exists());
 }
 

@@ -99,7 +99,7 @@ impl ShaleApp {
     /// Every frame: once after each load of a calendar, write the replies of the events that moved into their meeting notes (TPL-097). Waits for
     /// a frame on which no sync holds the files.
     pub(super) fn replies_tick(&mut self, ctx: &egui::Context) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = &*self.vault else { return };
         let done = (vault.uid, self.calendar.generation);
         let root = vault.root.clone();
         if self.calendar.replies_done == done {
@@ -122,7 +122,7 @@ impl ShaleApp {
 
     /// The replies of the event `key` into the note `rel`, when the event is later than the note's stamps.
     fn replies_note(&mut self, held: &TreeGuard, root: &Path, key: &str, rel: &Path) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = &*self.vault else { return };
         if vault.read_failed(rel) || self.notes.get(rel).is_some_and(|d| d.unreadable.is_some()) {
             return;
         }
