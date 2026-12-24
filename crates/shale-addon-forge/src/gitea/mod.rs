@@ -5,6 +5,7 @@
 //! "Check the account" tells Gitea and Forgejo apart by `/version` (FRG-165). Issues, pull requests, comments, commits and repositories are mapped by `github::map`.
 
 pub(crate) mod map;
+mod words;
 
 use crate::account::Checked;
 use crate::backend::{named_repos, Backend, Cx, Fetch, Listed};
@@ -18,6 +19,7 @@ use shale_source_protocol::{
     ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind, ForgeLabelJoin, ForgeListAnswer,
     ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
+use words::Asked;
 
 /// The Gitea backend: no state, everything it needs is in the [`Cx`].
 pub struct Gitea;
@@ -67,9 +69,9 @@ fn issue_query(cx: &Cx, p: &ForgeListParams, kind: &str) -> Result<String, Forge
     if !f.labels.is_empty() {
         q.push_str(&format!("&labels={}", f.labels.iter().map(|l| encode(l)).collect::<Vec<_>>().join("%2C")));
     }
-    let free: String = f.query.chars().filter(|c| !c.is_control()).collect();
-    if !free.trim().is_empty() {
-        q.push_str(&format!("&q={}", encode(free.trim())));
+    let free = Asked::new(cx.account.kind, &f.query).q;
+    if !free.is_empty() {
+        q.push_str(&format!("&q={}", encode(&free)));
     }
     if f.mine || f.assigned {
         let login = login(cx)?;
@@ -128,14 +130,15 @@ impl Gitea {
             _ => "",
         };
         let extra = if s.extra.is_empty() { String::new() } else { format!("&{}", s.extra) };
-        let reply = cx.get(&format!("/repos/issues/search?q={}&state=all&limit={VIEW_PAGE}&page={}{kind}{extra}", encode(s.text), s.page), etag)?;
+        let asked = Asked::new(cx.account.kind, s.text);
+        let reply = cx.get(&format!("/repos/issues/search?q={}&state=all&limit={VIEW_PAGE}&page={}{kind}{extra}", encode(&asked.q), s.page), etag)?;
         fetched(&reply, || {
             let mut list = array(&reply)?;
             let (mut items, mut details) = (Vec::new(), Vec::new());
             for (index, el) in list.iter_mut().enumerate() {
                 let item_kind = if map::is_plain_issue(el) { ForgeItemKind::Issue } else { ForgeItemKind::Pull };
                 let Some(item_repo) = map::repo_of(el) else { continue };
-                if s.kind.is_some_and(|k| k != item_kind) || s.repo.is_some_and(|r| r != item_repo) {
+                if s.kind.is_some_and(|k| k != item_kind) || s.repo.is_some_and(|r| r != item_repo) || !asked.holds(el, &item_repo) {
                     continue;
                 }
                 map::hoist_pull_request(el);
@@ -149,7 +152,9 @@ impl Gitea {
                 }
             }
             let next_page = next_of(&reply, s.page, VIEW_PAGE, list.len());
-            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
+            let approximate = asked.compares();
+            let total = if approximate { None } else { total_of(&reply) };
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total, stale: false, fetched_at: String::new(), approximate }, details })
         })
     }
 
@@ -172,12 +177,14 @@ impl Gitea {
         let reply = cx.get(&format!("/repos/{repo}/issues?{query}&limit={n}&page={}", p.page), None)?;
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
         let list = array(&reply)?;
-        let (mut items, mut details) = rows(ctx, p.page, &list, |v| map::is_plain_issue(v).then_some(ForgeItemKind::Issue));
+        let asked = Asked::new(cx.account.kind, &p.filter.query);
+        let (mut items, mut details) = rows(ctx, p.page, &list, |v| (map::is_plain_issue(v) && asked.holds(v, &p.repo)).then_some(ForgeItemKind::Issue));
         let local = all_labels_locally(&p.filter);
         if local {
             keep_with_all(&mut items, &mut details, &p.filter.labels);
         }
-        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local };
+        let approximate = local || asked.compares();
+        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if approximate { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate };
         Ok(Fetch::Fresh { value: Listed { answer, details }, etag: if p.page == 1 { validator(&list, n) } else { None } })
     }
 
@@ -195,12 +202,14 @@ impl Gitea {
         fetched(&reply, || {
             let mut list = array(&reply)?;
             list.iter_mut().for_each(map::hoist_pull_request);
-            let (mut items, mut details) = rows(ctx, p.page, &list, |_| Some(ForgeItemKind::Pull));
+            let asked = Asked::new(cx.account.kind, &p.filter.query);
+            let (mut items, mut details) = rows(ctx, p.page, &list, |v| asked.holds(v, &p.repo).then_some(ForgeItemKind::Pull));
             let local = all_labels_locally(&p.filter);
             if local {
                 keep_with_all(&mut items, &mut details, &p.filter.labels);
             }
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local }, details })
+            let approximate = local || asked.compares();
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if approximate { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate }, details })
         })
     }
 

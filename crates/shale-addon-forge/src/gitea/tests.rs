@@ -734,3 +734,6 @@ fn frg_291_a_forge_that_cannot_be_reached_fails_the_list_and_the_favourites_alik
         assert!(e.to_string().contains("could not reach"), "{e}");
     }
 }
+
+#[path = "words_tests.rs"]
+mod words;
