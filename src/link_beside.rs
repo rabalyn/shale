@@ -10,6 +10,8 @@ use std::collections::HashSet;
 pub const REST: f64 = 0.3;
 /// The least width of the card, in points.
 const MIN_WIDTH: f32 = 220.0;
+/// The most width of the card, also where the link preview is set wider: a card of a few short values hides little of the note.
+const MAX_WIDTH: f32 = 380.0;
 /// The least height worth showing, in points.
 const MIN_HEIGHT: f32 = 80.0;
 /// The room between the card and the list or the line, and to the window's edge.
@@ -111,11 +113,11 @@ impl Beside {
     }
 }
 
-/// The most room of the card beside `list`: right of it, else left of it, else none; at most `width` wide, its top at the list's top,
+/// The most room of the card beside `list`: right of it, else left of it, else none; at most `width` and [`MAX_WIDTH`] wide, its top at the list's top,
 /// and never over the list or `line`.
 pub fn place(screen: Rect, list: Rect, line: Rect, width: f32) -> Option<Rect> {
     let inner = screen.shrink(MARGIN);
-    let width = width.max(MIN_WIDTH);
+    let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
     // (a list partly outside the window must not take the card out with it)
     let after = (list.right() + GAP).max(inner.left());
     let before = (list.left() - GAP).min(inner.right());
@@ -154,12 +156,23 @@ mod tests {
         let screen = rect(0.0, 0.0, 1200.0, 800.0);
         let line = rect(100.0, 80.0, 800.0, 16.0);
         let right = place(screen, rect(100.0, 100.0, 420.0, 300.0), line, 400.0).expect("room on the right");
-        assert_eq!((right.left(), right.width(), right.top(), right.bottom()), (524.0, 400.0, 100.0, 792.0));
+        assert_eq!((right.left(), right.width(), right.top(), right.bottom()), (524.0, 380.0, 100.0, 792.0));
         let left = place(screen, rect(700.0, 100.0, 420.0, 300.0), line, 400.0).expect("room on the left");
-        assert_eq!((left.right(), left.width()), (696.0, 400.0));
-        let cut = place(screen, rect(300.0, 100.0, 420.0, 300.0), line, 640.0).expect("less than it wants");
-        assert_eq!((cut.left(), cut.right()), (724.0, 1192.0));
+        assert_eq!((left.right(), left.width()), (696.0, 380.0));
+        let cut = place(screen, rect(400.0, 100.0, 420.0, 300.0), line, 640.0).expect("less than it wants");
+        assert_eq!((cut.left(), cut.right()), (824.0, 1192.0));
         assert_eq!(place(rect(0.0, 0.0, 800.0, 800.0), rect(200.0, 100.0, 420.0, 300.0), line, 400.0), None);
+    }
+
+    // spec: EXT-468
+    #[test]
+    fn ext_468_the_card_is_at_most_380_points_wide_and_no_wider_than_the_preview() {
+        let screen = rect(0.0, 0.0, 1600.0, 800.0);
+        let (list, line) = (rect(100.0, 100.0, 420.0, 300.0), rect(100.0, 80.0, 800.0, 16.0));
+        for (preview, width) in [(640.0, 380.0), (1200.0, 380.0), (300.0, 300.0), (100.0, MIN_WIDTH)] {
+            let card = place(screen, list, line, preview).expect("room for it");
+            assert_eq!(card.width(), width, "preview set to {preview}");
+        }
     }
 
     // spec: EXT-468
