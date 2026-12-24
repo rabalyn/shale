@@ -219,7 +219,7 @@ pub mod feature {
     pub const ENGINES: &str = "engines";
 
     /// The manifest's `[[file_formats]]` and the methods `diagram/open`, `diagram/page`, `diagram/index` and `diagram/close` (EXT-340, EXT-343, EXT-344, #1435, ADR-0083).
-    /// Used only when both sides list it; within a major it changes only by adding (`diagram/edit`, `diagram/save` and `diagram/relink` come with the editing). Like
+    /// Used only when both sides list it; within a major it changes only by adding (`diagram/relink` comes later). Like
     /// `engines` it has no minor of its own and is not one of [`V1_1`].
     pub const DIAGRAMS: &str = "diagrams";
 

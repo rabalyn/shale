@@ -10,7 +10,7 @@
 //! * [`DiagramIndex`] is the params of `diagram/index` and [`DiagramIndexed`] its answer (EXT-363).
 //! * [`DiagramClose`] is the params of `diagram/close`; the answer has no field.
 //!
-//! **Not here yet:** `diagram/edit`, `diagram/save` and `diagram/relink` (EXT-349, EXT-350, EXT-363) and the `new` flag of `diagram/open` are added
+//! **Not here yet:** `diagram/relink` (EXT-363) and the `new` flag of `diagram/open` are added
 //! with the editing (phase 3); they change nothing of what is written here, they only add. The `session` is an id the host gives (the helper keeps
 //! one open file per session); the host closes it with `diagram/close`.
 
@@ -28,8 +28,8 @@ pub const DIAGRAM_PAGE: &str = "diagram/page";
 pub const DIAGRAM_INDEX: &str = "diagram/index";
 /// `diagram/close` (host to helper): forget a session and its input file (EXT-359).
 pub const DIAGRAM_CLOSE: &str = "diagram/close";
-/// Every method of the diagram point as far as it is built; the host sends no other (`diagram/edit`, `diagram/save` and `diagram/relink` come with the editing).
-pub const DIAGRAM_METHODS: [&str; 4] = [DIAGRAM_OPEN, DIAGRAM_PAGE, DIAGRAM_INDEX, DIAGRAM_CLOSE];
+/// Every method of the diagram point as far as it is built; the host sends no other (`diagram/relink` comes later).
+pub const DIAGRAM_METHODS: [&str; 6] = [DIAGRAM_OPEN, DIAGRAM_PAGE, DIAGRAM_INDEX, DIAGRAM_CLOSE, super::DIAGRAM_EDIT, super::DIAGRAM_SAVE];
 
 /// How many `[[file_formats]]` a manifest may declare (EXT-340).
 pub const MAX_FILE_FORMATS: usize = 4;
@@ -220,6 +220,9 @@ pub struct DiagramOpen {
     /// The file to open: a file name inside `in_dir`, never a path.
     pub file: String,
     pub out_dir: String,
+    /// The host wants to edit the file (EXT-477). Without it the add-on shows the file and refuses every change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub editing: bool,
 }
 
 impl Validate for DiagramOpen {

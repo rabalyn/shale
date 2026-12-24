@@ -8,12 +8,13 @@
 //! that order, and a few numbers for each picture written; the bytes of the file, the display lists and the pictures are not kept.
 
 use crate::answer::fit_notes;
+use crate::edit::Editor;
 use crate::links::clean_name;
 use crate::output;
 use crate::scene::picture::PICTURE_BUDGET;
 use crate::scene::{display_page_with, Options, PictureBlob, Rendered};
 use crate::{Diagram, Limits};
-use shale_source_protocol::{DiagramOpened, DiagramPageFile, DiagramPageInfo, PictureMedia, MAX_DISPLAY_LIST_BYTES};
+use shale_source_protocol::{DiagramEdit, DiagramEdited, DiagramOpened, DiagramPageFile, DiagramPageInfo, DiagramSave, DiagramSaved, PictureMedia, MAX_DISPLAY_LIST_BYTES};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -22,7 +23,7 @@ use std::path::PathBuf;
 /// What a cancelled call says.
 pub const CANCELLED: &str = "The call was cancelled.";
 
-/// The reason every file of this add-on opens read-only (the editing is a later phase, #1354).
+/// The reason a file is read-only when the host did not ask to edit it.
 pub const READ_ONLY: &str = "The draw.io add-on shows diagrams only; editing them is not available yet.";
 
 /// A picture written to the output folder.
@@ -40,6 +41,12 @@ pub struct Session {
     answered: HashMap<usize, DiagramPageFile>,
     /// The pictures written, by the hash of their media type and bytes; equal hashes are told apart by reading the file back.
     pictures: HashMap<u64, Vec<Written>>,
+    /// The file as text when the host asked to edit it, else why it is read-only.
+    editor: Result<Editor, String>,
+    /// Counts the edits; names the state of the diagram.
+    revision: u64,
+    /// The files written by `diagram/save`.
+    saves: usize,
     /// How many pictures were written: the number in the next name.
     count: usize,
     /// The bytes of the pictures written.
@@ -71,13 +78,48 @@ impl Session {
 
     /// A session whose pictures may add up to `budget` bytes.
     pub fn with_budget(diagram: Diagram, out_dir: PathBuf, budget: usize) -> Session {
-        Session { diagram, out_dir, answered: HashMap::new(), pictures: HashMap::new(), count: 0, used: 0, budget }
+        Session { diagram, out_dir, answered: HashMap::new(), pictures: HashMap::new(), editor: Err(READ_ONLY.to_string()), revision: 0, saves: 0, count: 0, used: 0, budget }
     }
 
-    /// The answer of `diagram/open`: the pages, the notes of the reader, the reason for the read-only state, the revision 0.
+    /// The answer of `diagram/open`: the pages, the notes of the reader, the reason for the read-only state if there is one, and the revision.
     pub fn opened(&self) -> DiagramOpened {
         let pages = self.diagram.pages.iter().map(|p| DiagramPageInfo { id: p.item_id.clone(), name: clean_name(&p.name) }).collect();
-        DiagramOpened { pages, read_only: Some(READ_ONLY.to_string()), notes: fit_notes(self.diagram.notes()), revision: 0 }
+        DiagramOpened { pages, read_only: self.editor.as_ref().err().cloned(), notes: fit_notes(self.diagram.notes()), revision: self.revision }
+    }
+
+    /// Makes the file editable: `bytes` are the ones the diagram was read from.
+    pub fn edit_from(&mut self, bytes: &[u8]) {
+        self.editor = Editor::new(bytes, &self.diagram, &Limits::STANDARD);
+    }
+
+    fn index_of(&self, id: &str) -> Result<usize, String> {
+        self.diagram.pages.iter().position(|p| p.item_id == id).ok_or_else(|| "The diagram has no such page.".to_string())
+    }
+
+    fn check_revision(&self, revision: u64) -> Result<(), String> {
+        (revision == self.revision).then_some(()).ok_or_else(|| "The diagram has changed in the meantime; the change was not made.".to_string())
+    }
+
+    /// `diagram/edit`: all ops or none. Afterwards the pages are drawn anew.
+    pub fn edit(&mut self, req: &DiagramEdit, cancelled: &dyn Fn() -> bool) -> Result<DiagramEdited, String> {
+        self.check_revision(req.revision)?;
+        let index = self.index_of(&req.page)?;
+        let editor = self.editor.as_mut().map_err(|why| why.clone())?;
+        let done = editor.apply(&mut self.diagram, index, &req.ops, &Limits::STANDARD, cancelled)?;
+        self.revision += 1;
+        self.answered.remove(&index);
+        Ok(DiagramEdited { revision: self.revision, removed: done.removed, inverse: done.inverse })
+    }
+
+    /// `diagram/save`: the file the diagram now is, as a new file of the output folder. No file of the user is touched.
+    pub fn save(&mut self, req: &DiagramSave) -> Result<DiagramSaved, String> {
+        self.check_revision(req.revision)?;
+        let editor = self.editor.as_ref().map_err(|why| why.clone())?;
+        let bytes = editor.save(req.now.as_deref(), &Limits::STANDARD)?;
+        self.saves += 1;
+        let file = format!("saved-{}.drawio", self.saves);
+        output::write_new(&self.out_dir, &file, &bytes)?;
+        Ok(DiagramSaved { revision: self.revision, file, bytes: bytes.len() as u64 })
     }
 
     /// Whether the file has a page with this id.
@@ -88,7 +130,7 @@ impl Session {
     /// The display list of the page `id`, written as a new file of the output folder with the pictures it names: the answer for `diagram/page`.
     /// The page was rendered before: the same answer with the same notes, nothing written. The notes are those of the scene (what is shown as a box, pictures not shown), at most 16. `cancelled` is asked between the steps.
     pub fn page(&mut self, id: &str, cancelled: &dyn Fn() -> bool) -> Result<DiagramPageFile, String> {
-        let index = self.diagram.pages.iter().position(|p| p.item_id == id).ok_or_else(|| "The diagram has no such page.".to_string())?;
+        let index = self.index_of(id)?;
         if let Some(done) = self.answered.get(&index) {
             return Ok(done.clone());
         }
@@ -107,7 +149,8 @@ impl Session {
         if cancelled() {
             return Err(CANCELLED.to_string());
         }
-        let file = format!("page-{}.json", index + 1);
+        // (a page drawn after an edit is a new file: an existing one is never replaced)
+        let file = if self.revision == 0 { format!("page-{}.json", index + 1) } else { format!("page-{}-{}.json", index + 1, self.revision) };
         output::write_new(&self.out_dir, &file, &bytes)?;
         let answer = DiagramPageFile { file, bytes: bytes.len() as u64, notes: fit_notes(notes) };
         self.answered.insert(index, answer.clone());

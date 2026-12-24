@@ -1,7 +1,7 @@
 //! The helper's side of the protocol (DIO-064, DIO-090 to DIO-094, EXT-343 to EXT-345, EXT-359, EXT-360): `serve` reads the host's requests (stdio for the
-//! helper binary, an in-process pipe for the host's tests and for Windows, EXT-008) and answers `ssp/hello`, `ssp/ping`, `tasks/cancel` and the four methods of the
-//! feature `diagrams` that the view needs: `diagram/open`, `diagram/page`, `diagram/index` and `diagram/close`. `diagram/edit`, `diagram/save` and `diagram/relink` are
-//! answered as not supported (the editing is a later phase, #1354). **Nothing is ever written but the output folder of a session, and no file of the input folder is
+//! helper binary, an in-process pipe for the host's tests and for Windows, EXT-008) and answers `ssp/hello`, `ssp/ping`, `tasks/cancel` and the methods of the
+//! feature `diagrams`: `diagram/open`, `diagram/page`, `diagram/index`, `diagram/close`, `diagram/edit` and `diagram/save`. `diagram/relink` is
+//! answered as not supported (a later phase, #1354). **Nothing is ever written but the output folder of a session, and no file of the input folder is
 //! changed** (DIO-094).
 //!
 //! The request loop is the SDK's (`shale_addon_sdk::threaded`, EXT-251): a request runs on a thread of its own, so a ping or a `tasks/cancel` that arrives meanwhile is
@@ -26,7 +26,8 @@ use shale_addon_sdk::hello::{hello as build_hello, V1_1};
 use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::{RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, DiagramClose, DiagramIndex, DiagramIndexed, DiagramOpen, DiagramPage, Hello, IndexedFile, DIAGRAM_CLOSE, DIAGRAM_INDEX, DIAGRAM_OPEN, DIAGRAM_PAGE};
+use shale_source_protocol::{feature, DiagramClose, DiagramEdit, DiagramIndex, DiagramIndexed, DiagramOpen, DiagramPage, DiagramSave, Hello, IndexedFile};
+use shale_source_protocol::{DIAGRAM_CLOSE, DIAGRAM_EDIT, DIAGRAM_INDEX, DIAGRAM_OPEN, DIAGRAM_PAGE, DIAGRAM_SAVE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -44,10 +45,10 @@ pub const MAX_SESSIONS: usize = 16;
 /// The stack of the thread of a request.
 const STACK: usize = 16 * 1024 * 1024;
 
-/// The methods of the editing phase, which this helper does not have (DIO-090).
-const EDITING: [&str; 3] = ["diagram/edit", "diagram/save", "diagram/relink"];
+/// The methods of a later phase, which this helper does not have (DIO-090).
+const LATER: [&str; 1] = ["diagram/relink"];
 
-const NOT_YET: &str = "The draw.io add-on shows diagrams only: editing, saving and relinking are not supported yet.";
+const NOT_YET: &str = "The draw.io add-on cannot relink diagrams yet.";
 const NO_SESSION: &str = "This diagram is not open in the add-on.";
 const TOO_MANY: &str = "Too many diagrams are open in the draw.io add-on at once (at most 16). Close one first.";
 
@@ -122,11 +123,14 @@ impl Reader {
         let limits = Limits::STANDARD;
         let bytes = read_input(&in_dir, &req.file, limits.file_bytes as u64).map_err(internal)?;
         let diagram = Diagram::read(&bytes, &limits).map_err(internal)?;
+        let mut session = Session::new(diagram, out_dir);
+        if req.editing {
+            session.edit_from(&bytes);
+        }
         drop(bytes);
         if cancelled() {
             return Err(internal(CANCELLED));
         }
-        let session = Session::new(diagram, out_dir);
         let opened = session.opened();
         opened.validate().map_err(internal)?;
         let answer = within_message(result(&opened)?)?;
@@ -150,6 +154,26 @@ impl Reader {
         let file = session.page(&req.page, cancelled).map_err(internal)?;
         file.validate().map_err(internal)?;
         within_message(result(&file)?)
+    }
+
+    /// `diagram/edit` (EXT-349): the ops change the diagram of the session, all or none.
+    pub(crate) fn edit(&self, raw: Value, cancelled: &dyn Fn() -> bool) -> Result<Value, RpcError> {
+        let req: DiagramEdit = params(raw)?;
+        req.validate().map_err(invalid)?;
+        let session = self.find(&req.session)?;
+        let answer = locked(&session).edit(&req, cancelled).map_err(internal)?;
+        answer.validate().map_err(internal)?;
+        within_message(result(&answer)?)
+    }
+
+    /// `diagram/save` (EXT-350): the file of the diagram as a new file of the output folder.
+    pub(crate) fn save(&self, raw: Value) -> Result<Value, RpcError> {
+        let req: DiagramSave = params(raw)?;
+        req.validate().map_err(invalid)?;
+        let session = self.find(&req.session)?;
+        let answer = locked(&session).save(&req).map_err(internal)?;
+        answer.validate().map_err(internal)?;
+        within_message(result(&answer)?)
     }
 
     /// `diagram/index` (EXT-363): the pages, texts and links of each file named, which need no session. A file that cannot be read has an error of its own.
@@ -219,7 +243,9 @@ impl Service for Reader {
             DIAGRAM_PAGE => self.page(body, &cancelled),
             DIAGRAM_INDEX => self.index(body, &cancelled),
             DIAGRAM_CLOSE => self.close(body),
-            other if EDITING.contains(&other) => Err(RpcError::new(METHOD_NOT_FOUND, NOT_YET)),
+            DIAGRAM_EDIT => self.edit(body, &cancelled),
+            DIAGRAM_SAVE => self.save(body),
+            other if LATER.contains(&other) => Err(RpcError::new(METHOD_NOT_FOUND, NOT_YET)),
             _ => return Handled::Unknown,
         };
         Handled::Answer(answer)

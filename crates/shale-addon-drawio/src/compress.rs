@@ -4,8 +4,10 @@
 
 use crate::error::Error;
 use base64::alphabet;
+use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
+use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit, TINFLStatus};
 
 /// Standard base64 that forgives what a hand-edited or pretty-printed file may do: missing padding and non-zero trailing bits.
@@ -105,6 +107,24 @@ pub fn zap_gremlins(text: &str) -> String {
 
 /// The XML of a compressed page (DIO-004): `text` is the text of the `<diagram>` element. The inflated bytes are charged to `budget`.
 pub fn unpack_page(text: &str, budget: &mut Budget) -> Result<String, Error> {
+    unpack_exact(text, budget).map(|xml| zap_gremlins(&xml))
+}
+
+/// The text of a compressed page for `xml`, as draw.io writes it: `base64( deflateRaw( encodeURIComponent( xml ) ) )`.
+pub fn pack_page(xml: &str) -> String {
+    let mut encoded = String::with_capacity(xml.len());
+    for b in xml.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            encoded.push(char::from(b));
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    STANDARD.encode(compress_to_vec(encoded.as_bytes(), 6))
+}
+
+/// [`unpack_page`] without the removal of control characters: the XML exactly as it was packed.
+pub fn unpack_exact(text: &str, budget: &mut Budget) -> Result<String, Error> {
     let compact: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     let raw = LENIENT.decode(&compact).map_err(|_| Error::BadBase64)?;
     let max = budget.left();
@@ -120,7 +140,7 @@ pub fn unpack_page(text: &str, budget: &mut Budget) -> Result<String, Error> {
     };
     budget.take(bytes.len())?;
     match percent_decode(&bytes, bytes.len()) {
-        Ok(xml) => Ok(zap_gremlins(&xml)),
+        Ok(xml) => Ok(xml),
         Err(Unpack::TooBig { .. }) => Err(budget.exceeded()),
         Err(Unpack::Damaged) => Err(Error::BadPercent),
     }

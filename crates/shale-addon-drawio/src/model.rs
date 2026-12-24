@@ -595,7 +595,7 @@ fn link_cells(mut parsed: Vec<Parsed>, limits: &Limits, repairs: &mut Repairs) -
 }
 
 /// The page of `raw`: its `<mxGraphModel>` read, linked and given ids.
-fn build_page(raw: &RawPage, item_id: String, index: usize, limits: &Limits, tally: &mut Tally, file_cells: &mut usize) -> Result<Page, Error> {
+pub(crate) fn build_page(raw: &RawPage, item_id: String, index: usize, limits: &Limits, tally: &mut Tally, file_cells: &mut usize) -> Result<Page, Error> {
     let name = Some(plain(raw.name.as_deref().unwrap_or(""))).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Page-{}", index + 1));
     let mut repairs = Repairs::default();
     let (settings, root_id, mut cells) = if raw.xml.trim().is_empty() {

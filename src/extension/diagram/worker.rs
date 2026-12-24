@@ -390,7 +390,7 @@ impl Worker {
         let file_bytes = state.kept.len() as u64;
         let space = self.space.as_ref().ok_or(DiagramError::Closed)?;
         let (input, output) = space.put_session(session, &file, &state.kept).map_err(|e| DiagramError::File(format!("The diagram could not be prepared for the add-on ({e})")))?;
-        let params = DiagramOpen { session: session.to_string(), format: format.decl.id.clone(), in_dir: input.to_string_lossy().into_owned(), file: file.clone(), out_dir: output.to_string_lossy().into_owned() };
+        let params = DiagramOpen { session: session.to_string(), format: format.decl.id.clone(), in_dir: input.to_string_lossy().into_owned(), file: file.clone(), out_dir: output.to_string_lossy().into_owned(), editing: false };
         params.validate().map_err(|e| DiagramError::Rejected(format!("The diagram cannot be opened: {e}")))?;
         let value = self.request(DIAGRAM_OPEN, json!(params), cancel)?;
         let opened: DiagramOpened = serde_json::from_value(value).map_err(|e| rejected_answer(&e.to_string()))?;

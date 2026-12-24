@@ -17,10 +17,10 @@
 //!
 //! - [`server`]: the helper's side of the protocol (`diagram/open`, `diagram/page`, `diagram/index`, `diagram/close`); the binary `shale-source-drawio`
 //!   only serves it on stdio, and Windows serves it in process until the sandboxes are verified (#1046). Its parts: `session` (one open diagram and
-//!   the files written for it), `input` (the safe read of the file), `output` (the new files), `answer` (the size of an answer).
+//!   the files written for it), `edit` (the changes of a diagram as replacements in its text), `input` (the safe read of the file), `output` (the new files), `answer` (the size of an answer).
 //!
 //! The seam is [`Diagram`]: the server reads a file with [`Diagram::read`], asks [`display_page`] for each page and [`index`] for the search, and sends
-//! [`Diagram::notes`] as the notes of `diagram/open` and the notes of a page (what was shown as a box) as the notes of `diagram/page`. Nothing of a diagram is written (the editing is a later phase, #1354).
+//! [`Diagram::notes`] as the notes of `diagram/open` and the notes of a page (what was shown as a box) as the notes of `diagram/page`. No file of a diagram is written: `diagram/save` answers the file as a new one of the output folder, and the host writes it (#1354).
 
 pub mod compress;
 pub mod container;
@@ -37,6 +37,7 @@ pub mod style;
 pub mod xml;
 
 mod answer;
+mod edit;
 mod input;
 mod output;
 mod session;
@@ -52,6 +53,8 @@ pub use scene::{display_page, PictureBlob, Rendered};
 mod compress_tests;
 #[cfg(test)]
 mod container_tests;
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod io_tests;
 #[cfg(test)]

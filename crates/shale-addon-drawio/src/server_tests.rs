@@ -110,11 +110,9 @@ fn dio_090_the_helper_says_hello_with_the_feature_diagrams_and_does_not_know_the
     hello().validate().unwrap();
     assert!(call(&mut host, 2, methods::PING, json!({})).is_ok());
     assert_eq!(call(&mut host, 3, "sync", json!({})).unwrap_err().code, METHOD_NOT_FOUND);
-    for (n, method) in ["diagram/edit", "diagram/save", "diagram/relink"].into_iter().enumerate() {
-        let refused = call(&mut host, 4 + n as i64, method, json!({"session": "s"})).unwrap_err();
-        assert_eq!(refused.code, METHOD_NOT_FOUND, "{method}");
-        assert!(refused.message.contains("not supported"), "{}", refused.message);
-    }
+    let refused = call(&mut host, 4, "diagram/relink", json!({"session": "s"})).unwrap_err();
+    assert_eq!(refused.code, METHOD_NOT_FOUND);
+    assert!(refused.message.contains("cannot relink"), "{}", refused.message);
     stop(host, thread);
 }
 

@@ -225,13 +225,11 @@ fn ext_342_a_format_declared_twice_a_suffix_claimed_twice_or_too_many_formats_ar
 // spec: EXT-343
 #[test]
 fn ext_343_the_diagram_methods_have_their_names_and_belong_to_the_feature_diagrams() {
-    assert_eq!(DIAGRAM_METHODS, ["diagram/open", "diagram/page", "diagram/index", "diagram/close"]);
+    assert_eq!(DIAGRAM_METHODS, ["diagram/open", "diagram/page", "diagram/index", "diagram/close", "diagram/edit", "diagram/save"]);
     assert_eq!(feature::DIAGRAMS, "diagrams");
     assert!(!crate::methods::ALL.iter().any(|m| m.starts_with("diagram/")), "the diagram methods are listed with their point, as the engine methods are");
     assert!(!feature::V1_1.contains(&feature::DIAGRAMS) && !feature::V1_2.contains(&feature::DIAGRAMS) && !feature::V1_3.contains(&feature::DIAGRAMS), "no minor of its own");
-    for later in ["diagram/edit", "diagram/save", "diagram/relink"] {
-        assert!(!DIAGRAM_METHODS.contains(&later), "{later} comes with the editing");
-    }
+    assert!(!DIAGRAM_METHODS.contains(&"diagram/relink"), "comes later");
 }
 
 // spec: EXT-343
@@ -245,7 +243,7 @@ fn ext_343_the_diagram_methods_are_used_only_when_both_sides_list_the_feature() 
 }
 
 fn open() -> DiagramOpen {
-    DiagramOpen { session: "s1".into(), format: "drawio".into(), in_dir: "/spool/in".into(), file: "a.drawio".into(), out_dir: "/spool/out".into() }
+    DiagramOpen { session: "s1".into(), format: "drawio".into(), in_dir: "/spool/in".into(), file: "a.drawio".into(), out_dir: "/spool/out".into(), editing: false }
 }
 
 // spec: EXT-343, EXT-344
