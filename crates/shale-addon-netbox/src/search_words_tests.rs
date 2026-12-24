@@ -1,3 +1,4 @@
+use super::cursor::{At, MAX_FIELD_OFFSET, MAX_PAGE, STREAMS};
 use super::*;
 use crate::fake_server::{account, all_types, FakeNetbox, Fault, URL};
 use serde_json::json;
@@ -7,6 +8,13 @@ use std::collections::BTreeSet;
 /// Only these types chosen.
 fn only(paths: &[&str]) -> Value {
     Value::Object(KINDS.iter().map(|k| (k.setting.to_string(), Value::Bool(paths.contains(&k.path)))).collect())
+}
+
+/// Every type chosen, and these custom fields.
+fn with_fields(names: &[&str]) -> Value {
+    let mut values = all_types();
+    values["custom_fields"] = names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>().into();
+    values
 }
 
 /// One page as the host asks for it.
@@ -357,12 +365,29 @@ fn nbx_018_the_longest_cursor_fits_and_reads_back() {
     let mut cursor = all_streams(&account(URL, all_types()), MAX_ASKED);
     assert_eq!(cursor.streams().count(), 54);
     for stream in cursor.streams().skip(30).collect::<Vec<_>>() {
-        cursor.offsets.insert(stream.number, MAX_OFFSET);
+        cursor.advance(stream, MAX_OFFSET);
     }
-    assert_eq!(cursor.offsets.len(), MAX_REQUESTS);
+    assert_eq!(cursor.begun.len(), MAX_REQUESTS);
     let text = cursor.written(5).unwrap();
     assert!(text.len() <= shale_source_protocol::MAX_LINK_CURSOR, "{}", text.len());
     assert_eq!(Cursor::read(&text, 5, MAX_ASKED), Ok(cursor));
+}
+
+// spec: NBX-019
+#[test]
+fn nbx_019_the_longest_cursor_with_custom_fields_fits_and_reads_back() {
+    let mut cursor = all_streams(&account(URL, with_fields(&["a", "b", "c", "d", "e"])), MAX_ASKED);
+    // (four types are not searched inside sites)
+    let all = STREAMS - MAX_ASKED * 4;
+    assert_eq!(cursor.streams().count(), all);
+    // the last streams have the longest numbers
+    for stream in cursor.streams().skip(all - MAX_REQUESTS).collect::<Vec<_>>() {
+        cursor.begun.insert(stream.number, At { rows: MAX_FIELD_OFFSET, page: MAX_PAGE });
+    }
+    // (more words than a query of the host can hold)
+    let text = cursor.written(9999).unwrap();
+    assert!(text.len() <= shale_source_protocol::MAX_LINK_CURSOR, "{}: {text}", text.len());
+    assert_eq!(Cursor::read(&text, 9999, MAX_ASKED), Ok(cursor));
 }
 
 // spec: NBX-018
@@ -383,7 +408,10 @@ fn nbx_018_a_cursor_that_does_not_fit_is_refused_and_nothing_is_asked() {
         "2;".into(),
         "2;0".into(),
         format!("3;{name}"),
-        format!("2;{}", 1u128 << STREAMS),
+        format!("2;0.{}", 1u128 << (STREAMS - 128)),
+        format!("2;{name}.0"),
+        // a page of ids is only of a stream of a custom field
+        format!("2;{name};{stream}:1:1"),
         format!("2;{}", "9".repeat(40)),
         format!("2;{address_in_site}"),
         format!("2;{third_word}"),

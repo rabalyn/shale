@@ -90,7 +90,13 @@ impl NetboxService {
         match p.action.as_str() {
             "account" => self.keep(&p.account, record),
             // the values of the form, which need not be saved: they are not kept
-            "check" => check::run(net, &AccountConfig::from_record(&p.account, record).map_err(failed)?).map_err(failed),
+            "check" => {
+                // what was learned of the custom fields is learned anew after a check (NBX-020)
+                if let Some(kept) = self.accounts().get(&p.account) {
+                    kept.config.facts().forget_all();
+                }
+                check::run(net, &AccountConfig::from_record(&p.account, record).map_err(failed)?).map_err(failed)
+            }
             other => Err(invalid(format!("no action {other:?}"))),
         }
     }

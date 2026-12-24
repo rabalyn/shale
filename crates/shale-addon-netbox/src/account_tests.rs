@@ -76,3 +76,17 @@ fn nbx_004_the_first_five_types_sites_and_locations_are_searched_unless_the_acco
     assert_eq!(chosen(json!({"search_devices": false, "search_tenants": true})), ["virtual machines", "IP addresses", "prefixes", "VLANs", "sites", "locations", "tenants"]);
     assert!(AccountConfig::from_record("x", &record("no address", json!({}))).is_err());
 }
+
+// spec: NBX-020
+#[test]
+fn nbx_020_the_custom_fields_of_a_record_are_names_each_once_and_at_most_five() {
+    let rows = |names: &[&str]| json!({"custom_fields": names.iter().map(|n| json!({"name": n})).collect::<Vec<_>>()});
+    let custom = account(URL, rows(&[" wing ", "wing", "", "a__b", "a-b", "a&b=1", "B2", "c", "d", "e", "f", "g"])).custom;
+    assert_eq!(custom.names, ["wing", "B2", "c", "d", "e"]);
+    assert_eq!(custom.wrong, ["a__b", "a-b", "a&b=1"]);
+    assert_eq!(custom.left_out, ["f", "g"]);
+    let long = "a".repeat(51);
+    assert!(account(URL, rows(&[long.as_str()])).custom.names.is_empty());
+    // an account saved before has none
+    assert_eq!(account(URL, json!({})).custom, Default::default());
+}
