@@ -165,6 +165,11 @@ impl Plan {
         self.0.lock().unwrap().extend(faults.iter().copied());
     }
 
+    /// The faults that have not come are not coming.
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
     /// The faults that have not come yet.
     pub(crate) fn left(&self) -> usize {
         self.0.lock().unwrap().len()

@@ -25,12 +25,12 @@ fn bounds(item: &DisplayItem) -> Rect {
 
 /// A turned item has no corners to grab: its sides do not follow the axes.
 fn resizable(item: &DisplayItem) -> bool {
-    movable(item) && item.rotation == 0.0
+    item.kind != ItemKind::Edge && !item.fixed.size && item.rotation == 0.0
 }
 
 /// A connector follows its ends and is not dragged.
 fn movable(item: &DisplayItem) -> bool {
-    item.kind != ItemKind::Edge
+    item.kind != ItemKind::Edge && !item.fixed.place
 }
 
 impl DiagramTab {

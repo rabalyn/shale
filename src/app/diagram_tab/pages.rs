@@ -99,6 +99,7 @@ impl DiagramTab {
             }
         }
         if self.current.as_deref() != Some(id.as_str()) {
+            self.leave_page();
             self.hide_current_pictures();
         }
         let Some(session) = &self.session else { return };
@@ -157,6 +158,7 @@ impl DiagramTab {
         if let Some(at) = self.cache.iter().position(|(k, _)| k == id) {
             self.drop_want();
             if self.current.as_deref() != Some(id) {
+                self.leave_page();
                 self.hide_current_pictures();
             }
             let kept = self.cache.remove(at);
@@ -208,6 +210,10 @@ impl DiagramTab {
     /// The person shows or hides a layer of the page shown, for this tab only: nothing of the file changes.
     pub(super) fn set_layer(&mut self, layer: &str, visible: bool) {
         let Some(id) = self.current.clone() else { return };
+        // (an item that is not seen is not selected: nothing is done to it by a key)
+        if !visible && self.selected_item().is_some_and(|i| i.layer == layer) {
+            self.leave_page();
+        }
         self.layer_choice.insert((id, layer.to_string()), visible);
         if let Some(l) = self.shown_mut().and_then(|s| s.page.layers.iter_mut().find(|l| l.id == layer)) {
             l.visible = visible;

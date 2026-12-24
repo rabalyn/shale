@@ -166,7 +166,7 @@ impl Boxes {
                 }
                 self.add(id, *x, *y, extra)?;
             }
-            EditOp::Connect { id, source, target } => {
+            EditOp::Connect { id, source, target, .. } => {
                 self.find(source)?;
                 self.find(target)?;
                 self.add(id, 0.0, 0.0, vec![("from".to_string(), source.clone()), ("to".to_string(), target.clone())])?;
@@ -196,8 +196,12 @@ impl Boxes {
                 op => self.one(op, &mut removed)?,
             }
         }
-        self.revision += 1;
         let now = String::from_utf8(Boxes::text(&self.lines)).map_err(|_| "text")?;
+        // (as the real add-on: ops that change nothing have nothing to take back)
+        if now == before {
+            return Ok((Vec::new(), removed));
+        }
+        self.revision += 1;
         Ok((vec![EditOp::Restore { splices: vec![Splice { at: 0, now, was: before }] }], removed))
     }
 

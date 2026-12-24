@@ -89,12 +89,17 @@ pub enum EditOp {
         width: f64,
         height: f64,
         text: String,
+        /// The layer the shape goes to (EXT-511); none: the first one that is visible and not locked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
     },
     /// A new connector between two items, with the id the host gives.
     Connect {
         id: String,
         source: String,
         target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
     },
     Delete {
         ids: Vec<String>,
@@ -145,15 +150,16 @@ impl Validate for EditOp {
                     _ => Ok(()),
                 }
             }
-            EditOp::Insert { id, x, y, width, height, text, .. } => {
+            EditOp::Insert { id, x, y, width, height, text, layer, .. } => {
                 check_id("edit.id", id)?;
+                layer.iter().try_for_each(|l| check_id("edit.layer", l))?;
                 [x, y, width, height].into_iter().try_for_each(|v| coord("edit.insert", *v))?;
                 if *width <= 0.0 || *height <= 0.0 {
                     return Err(fail("edit.insert", "has no size"));
                 }
                 check_chars("edit.text", text, MAX_TEXT_CHARS, true)
             }
-            EditOp::Connect { id, source, target } => [id, source, target].into_iter().try_for_each(|i| check_id("edit.id", i)),
+            EditOp::Connect { id, source, target, layer } => [id, source, target].into_iter().chain(layer.iter()).try_for_each(|i| check_id("edit.id", i)),
             EditOp::Delete { ids: list } => ids(list),
             EditOp::Restore { splices } => {
                 check_len("edit.splices", splices.len(), MAX_SPLICES)?;

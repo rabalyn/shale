@@ -657,5 +657,173 @@ fn ext_364_a_text_that_is_being_typed_keeps_the_file_from_being_opened_again() {
     w.until("nothing is on its way", |w| tab(w).watch.reopen.is_none());
     // break: the `typing` arm of `holds_edits`
     assert_eq!(w.seen.opens().len(), 1);
-    assert_eq!(tab(&w).doc.as_ref().unwrap().typing.as_ref().map(|t| t.1.as_str()), Some("web"));
+    assert_eq!(tab(&w).doc.as_ref().unwrap().typing.as_ref().map(|t| t.text.as_str()), Some("web"));
+}
+
+fn typing_of(w: &W) -> Option<&str> {
+    tab(w).doc.as_ref().and_then(|d| d.typing.as_ref()).map(|t| t.text.as_str())
+}
+
+/// Selects `a`, opens its text field and types `web` into it.
+fn type_into_a(w: &mut W) {
+    pick(w, "a");
+    w.click(&tr("diagram-text-tip"));
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![Event::Text("web".into())]);
+    assert_eq!(typing_of(w), Some("web"));
+}
+
+// spec: EXT-353
+#[test]
+fn ext_353_a_change_that_changes_nothing_is_no_step_and_leaves_what_can_be_done_again() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-nothing", SaveOut::Good);
+    move_a(&mut w);
+    key(&mut w, Key::Z);
+    w.until("undone", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_redo()));
+    apply(&mut w, "b", 0.0);
+    applied(&mut w);
+    // break: the `inverse.is_empty()` arm of `answered`
+    assert!(tab(&w).doc.as_ref().unwrap().can_redo() && !tab(&w).doc.as_ref().unwrap().can_undo());
+    key(&mut w, Key::Y);
+    w.until("done again", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_undo() && !d.waits()));
+    save(&mut w);
+    assert_eq!(on_disk(&w), MOVED, "{}", toasts(&w));
+    // break: the `!answer.inverse.is_empty()` arm of `Worker::edit` (the two logs differ in length, and the session is brought back before the file is made)
+    assert_eq!(w.seen.opens().len(), 4, "no session is opened once more to bring it back in step");
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_text_in_the_field_goes_to_its_own_page_when_another_is_shown() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-page", SaveOut::Good);
+    type_into_a(&mut w);
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().goto("p2");
+    w.until("the second page", |w| items(w) == ["c"]);
+    let doc = tab(&w).doc.as_ref().unwrap();
+    // break: the `leave_page` calls of `goto` and `page_arrived`
+    assert!(doc.typing.is_none() && doc.selected.is_none() && doc.connecting.is_none());
+    applied(&mut w);
+    save(&mut w);
+    assert!(text_of_file(&w).contains("\na 10 10 text=web\n") && text_of_file(&w).ends_with("page p2\nc 10 10\n"), "{}", text_of_file(&w));
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_text_in_the_field_is_saved_when_the_tab_is_closed_the_vault_left_or_the_program_ends() {
+    for how in ["close", "ask", "leave", "end", "save"] {
+        let _clock = HeldClock::new();
+        let mut w = plan_world(&format!("diagram-edit-field-{how}"), SaveOut::Good);
+        type_into_a(&mut w);
+        assert!(tab(&w).dirty(), "{how}: the text counts");
+        let file = w.vault.join("Plan.boxes");
+        match how {
+            "close" => close(&mut w),
+            // break: `tab.apply_typed()` in `ask_diagrams_to_save`
+            "ask" => w.app.ask_diagrams_to_save(),
+            "leave" => assert!(!w.app.leave_ready(&crate::app::vault_close::Leave::Start)),
+            "end" => assert!(w.app.keep_texts(std::time::Duration::from_secs(30)).is_empty()),
+            // break: `tab.apply_typed()` in `save_diagram`
+            _ => ask_save(&mut w),
+        }
+        if how == "ask" {
+            w.until("asked", |w| w.app.diagram_tabs.saving().next().is_none());
+        }
+        w.until(how, |_| std::fs::read_to_string(&file).unwrap().contains("a 10 10 text=web"));
+    }
+}
+
+// spec: EXT-356
+#[test]
+fn ext_356_text_in_the_field_is_in_the_conflict_copy() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-field-conflict", SaveOut::Good);
+    move_a(&mut w);
+    type_into_a(&mut w);
+    crate::fsutil::write_atomic(&w.vault.join("Plan.boxes"), THEIRS).unwrap();
+    save(&mut w);
+    w.until("a copy", |w| files(&w.vault).len() == 2);
+    let copy = files(&w.vault).into_iter().find(|n| n != "Plan.boxes").unwrap();
+    assert!(std::fs::read_to_string(w.vault.join(&copy)).unwrap().contains("text=web"), "{copy}");
+    assert_eq!(on_disk(&w), THEIRS);
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_text_in_the_field_is_rescued_with_the_other_edits() {
+    let mut w = unsaveable("diagram-edit-field-rescue");
+    let _clock = HeldClock::new();
+    type_into_a(&mut w);
+    let abs = w.vault.join("Plan.boxes");
+    let kept = tab(&w).doc.as_ref().unwrap().rescue(&abs);
+    // break: `typed` in `rescue`
+    assert!(kept.iter().any(|(_, b)| String::from_utf8_lossy(b).contains("\"text\":\"web\"")));
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_a_tool_clicked_while_the_field_is_open_applies_the_text_and_then_works() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-field-tool", SaveOut::Good);
+    type_into_a(&mut w);
+    w.click(&tr("diagram-delete-tip"));
+    // break: the `typed` ask of `tools_bar` (the field's ask replaces the tool's)
+    edited(&mut w, 2, "a is gone", |w| items(w) == ["b"]);
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_a_text_the_add_on_refuses_is_back_in_the_field() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-field-refused", SaveOut::Good);
+    type_into_a(&mut w);
+    w.seen.bad_edit_answer.store(true, Ordering::SeqCst);
+    w.click(&tr("diagram-text-apply"));
+    // break: `self.typing = would_type…` in `answered`
+    w.until("back", |w| typing_of(w) == Some("web") && tab(w).doc.as_ref().is_some_and(|d| d.in_step()));
+    w.hl.frames(&mut w.app, 5);
+    assert_eq!((typing_of(&w), w.seen.edits.load(Ordering::SeqCst)), (Some("web"), 1), "it is not sent again by itself");
+}
+
+// spec: EXT-360, EXT-367
+#[test]
+fn ext_360_after_a_session_that_could_not_be_brought_back_a_later_save_tries_again() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-failed", SaveOut::Good);
+    move_a(&mut w);
+    w.plan.push(&[(shale_source_protocol::DIAGRAM_OPEN, Fault::Die); 4]);
+    w.seen.bad_edit_answer.store(true, Ordering::SeqCst);
+    apply(&mut w, "b", 1.0);
+    w.until("not brought back", |w| tab(w).doc.as_ref().is_some_and(|d| d.failed_to_come_back()));
+    apply(&mut w, "b", 1.0);
+    // break: the `InStep::Failed` arm of `waits` (the autosave never asks again)
+    assert!(!tab(&w).doc.as_ref().unwrap().waits());
+    w.plan.clear();
+    save(&mut w);
+    w.until("written", |w| on_disk(w) != PLAN);
+    assert!(text_of_file(&w).contains("b 201 10"), "{}", text_of_file(&w));
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_kept_changes_that_are_too_large_are_named_and_those_of_a_renamed_file_are_offered() {
+    let _clock = HeldClock::new();
+    let mut w = unsaveable("diagram-edit-kept");
+    let (placed, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    let json = placed.iter().find(|p| p.to_string_lossy().ends_with(".json")).expect("the edits").clone();
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    std::fs::rename(w.vault.join("Plan.boxes"), w.vault.join("Other.boxes")).unwrap();
+    let found = super::recover::find(&w.app.recovery.root, Path::new("Other.boxes"), &w.vault.join("Other.boxes"), PLAN);
+    // break: `renamed(…)` in `find`
+    assert!(matches!(found, Some(super::recover::Found::Offer(_))));
+    std::fs::rename(w.vault.join("Other.boxes"), w.vault.join("Plan.boxes")).unwrap();
+    let mut text = std::fs::read(&json).unwrap();
+    text.resize(5 << 20, b' ');
+    std::fs::write(&json, text).unwrap();
+    open(&mut w);
+    // break: `Read::TooLarge` in `find`
+    w.until("named", |w| toasts(w).contains(&json.display().to_string()));
+    assert!(!w.says(&tr("diagram-recovered")));
 }

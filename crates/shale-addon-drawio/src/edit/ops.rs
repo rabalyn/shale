@@ -7,7 +7,7 @@ use crate::style::Style;
 use crate::xml::{self, Tally};
 use crate::Limits;
 use roxmltree::Node;
-use shale_source_protocol::{EditOp, NewShape, StyleKey};
+use shale_source_protocol::{EditOp, Fixed, NewShape, StyleKey, MAX_TEXT_CHARS};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -16,6 +16,8 @@ pub(super) type Parts = Vec<(Range<usize>, String)>;
 const NO_CELL: &str = "The diagram has no such item.";
 const NOT_MOVABLE: &str = "This item cannot be moved or resized here.";
 const RICH_TEXT: &str = "This label has formatting that the add-on cannot keep, so it is not changed.";
+const LOCKED: &str = "This item is locked in the file, so it is not changed.";
+const NO_LAYER: &str = "Every layer of this page is hidden or locked, so nothing can be added to it.";
 
 /// The elements of the cells of a page by their ids.
 type Elements<'a, 'i> = HashMap<&'a str, Node<'a, 'i>>;
@@ -90,6 +92,81 @@ fn item<'p>(page: &'p Page, id: &str) -> Result<(usize, &'p Cell), String> {
         return Err("A layer cannot be changed like a shape.".to_string());
     }
     Ok(found)
+}
+
+/// Whether each cell is locked in the file, by itself or by one it is in. `own` says it of one cell; each is asked once.
+pub(crate) fn locked_cells(page: &Page, own: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut known: Vec<Option<bool>> = vec![None; page.cells.len()];
+    for start in 0..page.cells.len() {
+        let (mut chain, mut next, mut locked) = (Vec::new(), Some(start), false);
+        while let Some(at) = next {
+            if let Some(found) = known[at] {
+                locked = found;
+                break;
+            }
+            // (the reader cuts loops of parents; a chain is never longer than the page)
+            if chain.len() > page.cells.len() {
+                break;
+            }
+            chain.push(at);
+            next = page.cells[at].parent;
+        }
+        for at in chain.into_iter().rev() {
+            locked = locked || own(at);
+            known[at] = Some(locked);
+        }
+    }
+    known.into_iter().map(|k| k.unwrap_or(false)).collect()
+}
+
+/// What the file lets no one change of `cell` (`locked`, `editable`, `movable`, `resizable`, `deletable`), and whether its text is more than plain text
+/// of a size that is shown in full.
+pub(crate) fn fixed(cell: &Cell, style: &Style, locked: bool, max_chars: usize) -> Fixed {
+    let off = |key: &str| locked || style.boolean(key) == Some(false);
+    let html = style.boolean("html") == Some(true);
+    let rich = cell.wrapper.as_ref().is_some_and(|w| w.placeholders) || (html && !plain_html(&cell.value));
+    let cut = cell.value.chars().nth(max_chars.min(MAX_TEXT_CHARS)).is_some();
+    Fixed { text: off("editable") || rich || cut, place: off("movable"), size: off("resizable"), style: locked, removal: off("deletable") }
+}
+
+/// What is fixed of every cell of the page.
+fn all_fixed(page: &Page, limits: &Limits) -> Vec<Fixed> {
+    let styles: Vec<Style> = page.cells.iter().map(|c| Style::parse(&c.style)).collect();
+    let locked = locked_cells(page, |at| styles[at].boolean("locked") == Some(true));
+    page.cells.iter().zip(&styles).zip(locked).map(|((cell, style), locked)| fixed(cell, style, locked, limits.text_chars)).collect()
+}
+
+/// Refuses the op when it changes something that is fixed.
+fn check_fixed(page: &Page, op: &EditOp, limits: &Limits) -> Result<(), String> {
+    type Asked = fn(&Fixed) -> bool;
+    let (ids, asked): (Vec<&String>, Asked) = match op {
+        EditOp::Move { ids, .. } => (ids.iter().collect(), |f| f.place),
+        EditOp::Resize { id, .. } => (vec![id], |f| f.size),
+        EditOp::SetText { id, .. } => (vec![id], |f| f.text),
+        EditOp::SetStyle { ids, .. } => (ids.iter().collect(), |f| f.style),
+        EditOp::Connect { source, target, .. } => (vec![source, target], |f| f.style),
+        // (what goes with a deleted item is looked at in `delete`)
+        _ => return Ok(()),
+    };
+    let fixed = all_fixed(page, limits);
+    for id in ids {
+        let (at, cell) = item(page, id)?;
+        if asked(&fixed[at]) {
+            let rich = matches!(op, EditOp::SetText { .. }) && !fixed[at].style && Style::parse(&cell.style).boolean("editable") != Some(false);
+            return Err(if rich { RICH_TEXT } else { LOCKED }.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// The layer a new cell goes to: the one asked for when it is not locked, else the first one that is visible and not locked.
+fn new_layer<'p>(page: &'p Page, asked: Option<&str>) -> Result<&'p str, String> {
+    let open = |at: usize| Style::parse(&page.cells[at].style).boolean("locked") != Some(true);
+    let found = match asked {
+        Some(id) => page.layers.iter().find(|&&at| page.cells[at].item_id == id && open(at)),
+        None => page.layers.iter().find(|&&at| page.cells[at].visible && open(at)),
+    };
+    found.map(|&at| page.cells[at].id.as_str()).ok_or_else(|| NO_LAYER.to_string())
 }
 
 fn element<'a, 'i>(elements: &Elements<'a, 'i>, id: &str) -> Result<Node<'a, 'i>, String> {
@@ -179,10 +256,6 @@ fn label_value(style: &str, text: &str) -> String {
 
 fn set_text(src: &str, page: &Page, elements: &Elements<'_, '_>, id: &str, text: &str) -> Result<Parts, String> {
     let (_, cell) = item(page, id)?;
-    let html = Style::parse(&cell.style).boolean("html") == Some(true);
-    if cell.wrapper.as_ref().is_some_and(|w| w.placeholders) || (html && !plain_html(&cell.value)) {
-        return Err(RICH_TEXT.to_string());
-    }
     let node = element(elements, id)?;
     let name = if cell.wrapper.is_some() { "label" } else { "value" };
     Ok(set_attributes(src, node, &[(name, Some(label_value(&cell.style, text)))]))
@@ -260,9 +333,9 @@ fn shape_style(shape: NewShape) -> &'static str {
     }
 }
 
-fn new_vertex(page: &Page, id: &str, shape: NewShape, at: [f64; 4], text: &str) -> Result<String, String> {
+fn new_vertex(page: &Page, layer: Option<&str>, id: &str, shape: NewShape, at: [f64; 4], text: &str) -> Result<String, String> {
     free_id(page, id)?;
-    let layer = &page.cells[*page.layers.first().ok_or("This page has no layer.")?].id;
+    let layer = new_layer(page, layer)?;
     let style = shape_style(shape);
     let [x, y, width, height] = at.map(number);
     Ok(format!(
@@ -272,13 +345,13 @@ fn new_vertex(page: &Page, id: &str, shape: NewShape, at: [f64; 4], text: &str) 
     ))
 }
 
-fn new_edge(page: &Page, id: &str, source: &str, target: &str) -> Result<String, String> {
+fn new_edge(page: &Page, layer: Option<&str>, id: &str, source: &str, target: &str) -> Result<String, String> {
     free_id(page, id)?;
     let ends = [item(page, source)?.1, item(page, target)?.1];
     if source == target || ends.iter().any(|c| c.kind != CellKind::Vertex) {
         return Err("A connector needs two different shapes.".to_string());
     }
-    let layer = &page.cells[*page.layers.first().ok_or("This page has no layer.")?].id;
+    let layer = new_layer(page, layer)?;
     Ok(format!(
         "<mxCell id=\"{id}\" style=\"edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;\" edge=\"1\" parent=\"{}\" source=\"{}\" target=\"{}\"><mxGeometry relative=\"1\" as=\"geometry\"/></mxCell>",
         attribute_text(layer),
@@ -309,18 +382,21 @@ fn going(page: &Page, ids: &[String]) -> Result<Vec<usize>, String> {
     Ok(out)
 }
 
-fn delete(page: &Page, elements: &Elements<'_, '_>, ids: &[String], removed: &mut Vec<String>) -> Result<Parts, String> {
+fn delete(page: &Page, elements: &Elements<'_, '_>, ids: &[String], limits: &Limits) -> Result<Parts, String> {
+    let fixed = all_fixed(page, limits);
     let mut parts = Parts::new();
     for at in going(page, ids)? {
-        let cell = &page.cells[at];
-        parts.push((element(elements, &cell.id)?.range(), String::new()));
-        removed.push(cell.item_id.clone());
+        if fixed[at].removal {
+            return Err(LOCKED.to_string());
+        }
+        parts.push((element(elements, &page.cells[at].id)?.range(), String::new()));
     }
     Ok(parts)
 }
 
-/// The replacements in `xml` that make `op` on `page` (the reader's view of `xml`). The ids of removed cells go to `removed`.
-pub(super) fn parts(xml: &str, page: &Page, op: &EditOp, limits: &Limits, removed: &mut Vec<String>) -> Result<Parts, String> {
+/// The replacements in `xml` that make `op` on `page` (the reader's view of `xml`).
+pub(super) fn parts(xml: &str, page: &Page, op: &EditOp, limits: &Limits) -> Result<Parts, String> {
+    check_fixed(page, op, limits)?;
     let found = xml::parse_counted(xml, limits, &mut Tally::default(), |doc, src| {
         let model = doc.root_element();
         let Some(root) = model.children().find(|c| is_element(c, "root")).filter(|_| src == xml) else { return Err(crate::Error::NotDrawio) };
@@ -330,9 +406,9 @@ pub(super) fn parts(xml: &str, page: &Page, op: &EditOp, limits: &Limits, remove
             EditOp::Resize { id, dx, dy, dw, dh } => resize(src, page, &elements, id, [*dx, *dy, *dw, *dh]),
             EditOp::SetText { id, text } => set_text(src, page, &elements, id, text),
             EditOp::SetStyle { ids, key, value } => set_style(src, page, &elements, ids, *key, value.as_deref()),
-            EditOp::Insert { id, shape, x, y, width, height, text } => new_vertex(page, id, *shape, [*x, *y, *width, *height], text).and_then(|e| after_last(root, e)),
-            EditOp::Connect { id, source, target } => new_edge(page, id, source, target).and_then(|e| after_last(root, e)),
-            EditOp::Delete { ids } => delete(page, &elements, ids, removed),
+            EditOp::Insert { id, shape, x, y, width, height, text, layer } => new_vertex(page, layer.as_deref(), id, *shape, [*x, *y, *width, *height], text).and_then(|e| after_last(root, e)),
+            EditOp::Connect { id, source, target, layer } => new_edge(page, layer.as_deref(), id, source, target).and_then(|e| after_last(root, e)),
+            EditOp::Delete { ids } => delete(page, &elements, ids, limits),
             EditOp::Restore { .. } => Err("A restore is not made here.".to_string()),
         })
     });

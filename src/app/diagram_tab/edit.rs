@@ -29,8 +29,31 @@ enum Kind {
     Redo,
 }
 
+/// The text of an item while it is in the field.
+pub(crate) struct Typing {
+    pub page: String,
+    pub id: String,
+    /// The text the field began with; none for one that was refused, which is a change whatever it says.
+    pub original: Option<String>,
+    pub text: String,
+    /// The add-on did not take it: it stays in the field until the person changes, applies or drops it.
+    pub refused: bool,
+}
+
+impl Typing {
+    fn changed(&self) -> bool {
+        self.original.as_ref() != Some(&self.text)
+    }
+
+    fn step(&self) -> Step {
+        Step { page: self.page.clone(), ops: vec![EditOp::SetText { id: self.id.clone(), text: self.text.clone() }] }
+    }
+}
+
 /// Something that happened to the edits, for a message.
 pub(crate) enum Notice {
+    /// Why something the person asked for is not done, as it is shown.
+    Told(String),
     Failed(String),
     /// An edit was refused; it and what waited behind it, so many changes in all, were not made.
     Dropped(usize, String),
@@ -80,7 +103,7 @@ pub(crate) struct Doc {
     /// The item a connection starts at, while the other end is not picked.
     pub connecting: Option<String>,
     /// The item whose text is being typed, and the text so far.
-    pub typing: Option<(String, String)>,
+    pub typing: Option<Typing>,
     /// How many ids were given.
     given: u64,
 }
@@ -120,13 +143,24 @@ impl Doc {
         }
     }
 
+    /// Something is not in the file: a change, or text in the field that differs from what was there.
     pub(crate) fn dirty(&self) -> bool {
+        self.changed() || self.typed().is_some()
+    }
+
+    /// Changes that were given to the add-on or wait for it.
+    fn changed(&self) -> bool {
         self.flight.is_some() || !self.queue.is_empty() || !self.log.is_empty()
+    }
+
+    /// The text in the field, when it differs: a file is not written and the tab not let go while there is one.
+    pub(crate) fn typed(&self) -> Option<&Typing> {
+        self.typing.as_ref().filter(|t| t.changed())
     }
 
     /// How many changes are not in the file.
     pub(crate) fn unsaved(&self) -> usize {
-        self.log.len() + self.queue.len() + usize::from(self.flight.is_some())
+        self.log.len() + self.queue.len() + usize::from(self.flight.is_some()) + usize::from(self.typed().is_some())
     }
 
     /// No op is on its way, and the session holds what the window holds.
@@ -138,19 +172,21 @@ impl Doc {
         matches!(self.step, InStep::Yes)
     }
 
-    /// A save is on its way or nothing needs one now: the autosave has nothing to do.
+    /// A save is on its way or nothing needs one now: the autosave has nothing to do. After a session that could not be brought back the queue waits for the autosave, which tries again
+    /// at the times of the retry.
     pub(crate) fn waits(&self) -> bool {
-        self.flight.is_some() || !self.queue.is_empty() || self.building.is_some() || matches!(self.step, InStep::Due | InStep::Running(_))
+        let queued = !self.queue.is_empty() && !matches!(self.step, InStep::Failed);
+        self.flight.is_some() || queued || self.building.is_some() || matches!(self.step, InStep::Due | InStep::Running(_)) || self.typed().is_some()
     }
 
     /// The checked file that holds every change.
     pub(crate) fn built(&self) -> Option<&Built> {
-        self.built.as_ref().filter(|b| self.idle() && b.covered == self.log.len())
+        self.built.as_ref().filter(|b| self.idle() && self.typed().is_none() && b.covered == self.log.len())
     }
 
     /// A save that was asked for is on its way.
     pub(crate) fn saving(&self) -> bool {
-        self.want_save && self.dirty()
+        self.want_save && self.changed() && self.typed().is_none()
     }
 
     pub(crate) fn save_wanted(&self) -> bool {
@@ -158,7 +194,7 @@ impl Doc {
     }
 
     pub(crate) fn want_save(&mut self) {
-        self.want_save = self.dirty();
+        self.want_save = self.changed();
     }
 
     pub(crate) fn base_stamp(&self) -> Stamp {
@@ -168,6 +204,11 @@ impl Doc {
     /// The file on disk is not one Shale wrote.
     pub(crate) fn foreign_base(&self) -> bool {
         self.ours != Some(self.base_stamp())
+    }
+
+    #[cfg(test)]
+    pub(super) fn failed_to_come_back(&self) -> bool {
+        matches!(self.step, InStep::Failed)
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -221,9 +262,15 @@ impl Doc {
     /// The answer to the op on its way; the page to show again when it changed.
     fn answered(&mut self, result: Result<Edited, DiagramError>) -> Option<String> {
         let (_, step, kind) = self.flight.take()?;
+        // (what the step would have typed, for the field, should the add-on not take it)
+        let would_type = typed_in(&step).filter(|_| matches!(kind, Kind::New));
         match result {
             Ok(edited) => {
                 self.error = None;
+                // (nothing changed: no step to take back, and what could be done again still can)
+                if edited.inverse.is_empty() {
+                    return None;
+                }
                 let back = Step { page: step.page.clone(), ops: edited.inverse };
                 match kind {
                     Kind::New => {
@@ -249,6 +296,10 @@ impl Doc {
                     Kind::New => {}
                 }
                 self.notices.push(Notice::Dropped(1 + self.queue.len(), e.to_string()));
+                if self.typing.is_none() {
+                    let waiting = self.queue.iter().filter(|(_, k)| matches!(k, Kind::New)).find_map(|(s, _)| typed_in(s));
+                    self.typing = would_type.or(waiting);
+                }
                 self.queue.clear();
                 self.error = Some(e.to_string());
                 self.step = InStep::Due;
@@ -290,7 +341,7 @@ impl Doc {
             self.step = InStep::Due;
             self.resync(session);
         }
-        if self.dirty() && self.idle() && self.building.is_none() && self.built().is_none() {
+        if self.changed() && self.idle() && self.building.is_none() && self.built().is_none() {
             self.building = Some((session.build(utc_stamp(crate::time::now()), self.foreign_base()), self.log.len()));
         }
     }
@@ -322,7 +373,8 @@ impl Doc {
     /// What goes to the recovery folder (DATA-011, EXT-367): the checked file when it holds every change, else the bytes the edits are based on; and the edits, with those bytes
     /// beside them when the first file is not them.
     pub(crate) fn rescue(&self, abs: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
-        let waiting = self.flight.iter().map(|f| &f.1).chain(self.queue.iter().map(|q| &q.0));
+        let typed = self.typed().map(Typing::step);
+        let waiting = self.flight.iter().map(|f| &f.1).chain(self.queue.iter().map(|q| &q.0)).chain(typed.iter());
         let edits = super::recover::text(abs, &self.base, self.log.iter().chain(waiting));
         let mut out = vec![("", self.built().map_or_else(|| self.base.to_vec(), |b| b.bytes.to_vec()))];
         if self.built().is_some() {
@@ -348,6 +400,14 @@ impl Doc {
     }
 }
 
+/// The text a dropped step would have set, to be shown in the field again.
+fn typed_in(step: &Step) -> Option<Typing> {
+    step.ops.iter().find_map(|op| match op {
+        EditOp::SetText { id, text } => Some(Typing { page: step.page.clone(), id: id.clone(), original: None, text: text.clone(), refused: true }),
+        _ => None,
+    })
+}
+
 /// `modified` of the file (EXT-350): the host's time, as draw.io writes it.
 fn utc_stamp(secs: i64) -> String {
     let (y, m, d) = crate::time::civil_from_days(secs.div_euclid(86_400));
@@ -368,6 +428,28 @@ impl DiagramTab {
     /// An edit is accepted: not while the file is on its way to being opened again.
     pub(super) fn takes_edits(&self) -> bool {
         self.watch.reopen.is_none()
+    }
+
+    /// The text in the field becomes a change: before the page is left, the tab closed or anything saved. A text the add-on refused waits for the person.
+    pub(crate) fn apply_typed(&mut self) {
+        let takes = self.takes_edits();
+        let Some(doc) = self.doc.as_mut().filter(|d| takes && d.typing.as_ref().is_some_and(|t| !t.refused)) else { return };
+        let Some(typing) = doc.typing.take() else { return };
+        if typing.changed() {
+            doc.push(typing.step(), Kind::New);
+            self.pump_edits();
+        }
+    }
+
+    /// Before another page is shown: the text is applied to its own page, and what names an item of the page left is let go (ids are unique on a page only).
+    pub(super) fn leave_page(&mut self) {
+        self.apply_typed();
+        if let Some(doc) = self.doc.as_mut() {
+            doc.selected = None;
+            doc.drag = None;
+            doc.resizing = None;
+            doc.connecting = None;
+        }
     }
 
     /// The person's change of the page shown.

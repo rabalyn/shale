@@ -122,6 +122,8 @@ pub struct Scene<'a> {
     /// For each cell that became an item: the cell of its parent item and how many items are above it.
     item_parent: Vec<Option<usize>>,
     item_depth: Vec<usize>,
+    /// Which cells are locked, by themselves or by one they are in (EXT-511).
+    locked: Vec<bool>,
 }
 
 /// A sentence for a limit.
@@ -255,6 +257,7 @@ impl<'a> Scene<'a> {
             vertex::build(self, i, rect, has_children)
         };
         let mut item = item;
+        item.fixed = crate::edit::fixed(&self.page.cells[i], &self.styles[i], self.locked[i], self.limits.text_chars);
         item.parent = parent.map(|p| self.page.cells[p].item_id.clone());
         self.item_parent[i] = parent;
         self.item_depth[i] = parent.map_or(0, |p| self.item_depth[p] + 1);
@@ -347,6 +350,7 @@ pub fn display_page_with(diagram: &Diagram, index: usize, limits: &Limits, optio
     let mut styles: Vec<Style> = page.cells.iter().map(|c| Style::parse(&c.style).with_defaults(c.kind)).collect();
     resolve_inherit(page, &mut styles);
     let layout = place::layout(page, &styles);
+    let locked = crate::edit::locked_cells(page, |at| styles[at].boolean("locked") == Some(true));
     let mut scene = Scene {
         page,
         limits,
@@ -361,6 +365,7 @@ pub fn display_page_with(diagram: &Diagram, index: usize, limits: &Limits, optio
         commands: 0,
         item_parent: vec![None; n],
         item_depth: vec![0; n],
+        locked,
     };
     let layers = layers_of(page)?;
     scene.walk()?;

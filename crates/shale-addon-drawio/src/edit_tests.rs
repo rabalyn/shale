@@ -87,7 +87,11 @@ fn ext_478_each_op_changes_its_own_part_only() {
 fn ext_478_resize_insert_connect_and_delete() {
     let mut file = open(mxfile(&[("a", model(&(vertex("x", "A") + &vertex("y", "B"))))]).as_bytes());
     file.apply(0, &[EditOp::Resize { id: "x".into(), dx: 1.0, dy: 0.0, dw: 10.0, dh: -5.0 }]).unwrap();
-    file.apply(0, &[EditOp::Insert { id: "n1".into(), shape: NewShape::Ellipse, x: 5.0, y: 6.0, width: 70.0, height: 30.0, text: "new".into() }, EditOp::Connect { id: "n2".into(), source: "x".into(), target: "n1".into() }]).unwrap();
+    file.apply(
+        0,
+        &[EditOp::Insert { id: "n1".into(), shape: NewShape::Ellipse, x: 5.0, y: 6.0, width: 70.0, height: 30.0, text: "new".into(), layer: None }, EditOp::Connect { id: "n2".into(), source: "x".into(), target: "n1".into(), layer: None }],
+    )
+    .unwrap();
     let read = Diagram::read(&file.save(), &LIMITS).unwrap();
     let ids: Vec<&str> = read.pages[0].cells.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["1", "x", "y", "n1", "n2"]);
@@ -105,7 +109,9 @@ fn ext_478_resize_insert_connect_and_delete() {
 fn ext_349_one_refused_op_refuses_all_of_the_call() {
     let before = odd_file();
     let mut file = open(before.as_bytes());
-    for bad in [move_one("nothing", 1.0, 1.0), move_one("1", 1.0, 1.0), EditOp::Insert { id: "x".into(), shape: NewShape::Text, x: 0.0, y: 0.0, width: 1.0, height: 1.0, text: String::new() }, EditOp::Delete { ids: vec!["1".into()] }] {
+    for bad in
+        [move_one("nothing", 1.0, 1.0), move_one("1", 1.0, 1.0), EditOp::Insert { id: "x".into(), shape: NewShape::Text, x: 0.0, y: 0.0, width: 1.0, height: 1.0, text: String::new(), layer: None }, EditOp::Delete { ids: vec!["1".into()] }]
+    {
         assert!(file.apply(0, &[move_one("x", 1.0, 1.0), bad.clone()]).is_err(), "{bad:?}");
         assert_eq!(text(&file.save()), before);
     }
@@ -179,8 +185,8 @@ fn random_op(random: &mut Random, diagram: &Diagram, page: usize, serial: usize)
         1 => EditOp::Resize { id: pick(random), dx: by(random), dy: 0.0, dw: by(random), dh: by(random) },
         2 => EditOp::SetText { id: pick(random), text: ["", "a & b", "<x>\n\"y\"", "Größe 😀", "]]>\t'"][random.below(5)].into() },
         3 => EditOp::SetStyle { ids: vec![pick(random)], key: [StyleKey::Fill, StyleKey::StrokeWidth, StyleKey::Dashed][random.below(3)], value: [None, Some("1".to_string())][random.below(2)].clone() },
-        4 => EditOp::Insert { id: format!("r{serial}"), shape: NewShape::Rounded, x: by(random), y: by(random), width: 40.0, height: 30.0, text: "n".into() },
-        5 => EditOp::Connect { id: format!("e{serial}"), source: pick(random), target: pick(random) },
+        4 => EditOp::Insert { id: format!("r{serial}"), shape: NewShape::Rounded, x: by(random), y: by(random), width: 40.0, height: 30.0, text: "n".into(), layer: None },
+        5 => EditOp::Connect { id: format!("e{serial}"), source: pick(random), target: pick(random), layer: None },
         _ => EditOp::Delete { ids: vec![pick(random)] },
     }
 }
@@ -276,4 +282,87 @@ fn ext_477_the_helper_edits_only_when_asked_and_writes_only_new_files() {
     assert_eq!(written.len() as u64, saved.bytes);
     assert_eq!(text(&written), before.replace(" x=\"1\"", " x=\"2\""));
     assert_eq!(std::fs::read(input.join("a.drawio")).unwrap(), before.as_bytes(), "the file that was read is as it was");
+}
+
+/// A page with a box per thing a file can lock, and a locked and a hidden layer.
+fn locked_file() -> String {
+    let one = |id: &str, style: &str, parent: &str| format!("<mxCell id=\"{id}\" value=\"{id}\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"><mxGeometry x=\"1\" y=\"2\" width=\"30\" height=\"20\" as=\"geometry\"/></mxCell>");
+    let cells = [one("noedit", "editable=0;", "1"), one("nomove", "movable=0;", "1"), one("nosize", "resizable=0;", "1"), one("nodel", "deletable=0;", "1"), one("own", "locked=1;", "1"), one("free", "", "1")].concat();
+    let layers = "<mxCell id=\"L\" style=\"locked=1;\" parent=\"0\"/><mxCell id=\"H\" visible=\"0\" parent=\"0\"/>";
+    mxfile(&[("a", model(&(cells + layers + &one("inlocked", "", "L"))))])
+}
+
+fn set_text(id: &str) -> EditOp {
+    EditOp::SetText { id: id.into(), text: "changed".into() }
+}
+
+// spec: EXT-511
+#[test]
+fn ext_511_what_the_file_locks_is_refused_and_the_rest_is_changed() {
+    let before = locked_file();
+    let mut file = open(before.as_bytes());
+    let style = |id: &str| EditOp::SetStyle { ids: vec![id.into()], key: StyleKey::Fill, value: Some("#ff0000".into()) };
+    let resize = |id: &str| EditOp::Resize { id: id.into(), dx: 0.0, dy: 0.0, dw: 1.0, dh: 0.0 };
+    let delete = |id: &str| EditOp::Delete { ids: vec![id.into()] };
+    let mut refused = vec![set_text("noedit"), move_one("nomove", 1.0, 0.0), resize("nosize"), delete("nodel")];
+    for id in ["own", "inlocked"] {
+        refused.extend([set_text(id), move_one(id, 1.0, 0.0), resize(id), style(id), delete(id), EditOp::Connect { id: "c".into(), source: "free".into(), target: id.into(), layer: None }]);
+    }
+    for op in refused {
+        // break: the `check_fixed` call of `parts`, the `removal` check of `delete`
+        assert!(file.apply(0, std::slice::from_ref(&op)).is_err(), "{op:?}");
+    }
+    assert_eq!(text(&file.save()), before);
+    for op in [move_one("noedit", 1.0, 0.0), set_text("nomove"), style("nosize"), move_one("nodel", 1.0, 0.0), delete("free")] {
+        file.apply(0, std::slice::from_ref(&op)).unwrap_or_else(|e| panic!("{op:?}: {e}"));
+    }
+}
+
+// spec: EXT-511
+#[test]
+fn ext_511_a_new_shape_goes_to_a_layer_that_is_seen_and_not_locked() {
+    let locked_first = "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"L\" style=\"locked=1;\" parent=\"0\"/><mxCell id=\"H\" visible=\"0\" parent=\"0\"/><mxCell id=\"2\" parent=\"0\"/></root></mxGraphModel>".to_string();
+    let insert = |layer: Option<&str>| EditOp::Insert { id: "n".into(), shape: NewShape::Rectangle, x: 0.0, y: 0.0, width: 10.0, height: 10.0, text: String::new(), layer: layer.map(str::to_string) };
+    let mut file = open(mxfile(&[("a", locked_first.clone())]).as_bytes());
+    file.apply(0, &[insert(None)]).unwrap();
+    // break: the `visible && open` condition of `new_layer`
+    assert!(text(&file.save()).contains("parent=\"2\"><mxGeometry"), "{}", text(&file.save()));
+    let mut file = open(mxfile(&[("a", locked_first)]).as_bytes());
+    assert!(file.apply(0, &[insert(Some("L"))]).is_err());
+    let all_locked = mxfile(&[("a", "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"L\" style=\"locked=1;\" parent=\"0\"/></root></mxGraphModel>".to_string())]);
+    assert!(open(all_locked.as_bytes()).apply(0, &[insert(None)]).is_err());
+}
+
+// spec: EXT-511
+#[test]
+fn ext_511_a_label_that_is_shown_cut_is_not_given_another_text() {
+    let long = "x".repeat(LIMITS.text_chars.min(shale_source_protocol::MAX_TEXT_CHARS) + 1);
+    let mut file = open(mxfile(&[("a", model(&(vertex("long", &long) + &vertex("short", "s"))))]).as_bytes());
+    // break: `|| cut` in `fixed`
+    assert!(file.apply(0, &[set_text("long")]).is_err());
+    file.apply(0, &[set_text("short")]).unwrap();
+}
+
+// spec: EXT-512
+#[test]
+fn ext_512_a_file_that_names_another_encoding_is_not_changed() {
+    let body = mxfile(&[("a", model(&vertex("x", "A")))]);
+    let with = |declaration: &str| format!("{declaration}\n{body}").into_bytes();
+    let editable = |bytes: &[u8]| Editor::new(bytes, &Diagram::read(bytes, &LIMITS).unwrap(), &LIMITS).is_ok();
+    // break: the `utf8_declared` check of `Editor::new`
+    assert!(!editable(&with("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>")));
+    assert!(!editable(&with("<?xml version='1.0' encoding = 'windows-1252' ?>")));
+    for named in ["<?xml version=\"1.0\"?>", "<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<?xml version=\"1.0\" encoding='UTF-8' standalone=\"no\"?>"] {
+        assert!(editable(&with(named)), "{named}");
+    }
+}
+
+// spec: EXT-353, EXT-355
+#[test]
+fn ext_353_taking_an_insert_back_reports_the_cell_as_removed() {
+    let mut file = open(mxfile(&[("a", model(&vertex("x", "A")))]).as_bytes());
+    let insert = EditOp::Insert { id: "n".into(), shape: NewShape::Rectangle, x: 0.0, y: 0.0, width: 10.0, height: 10.0, text: String::new(), layer: None };
+    let done = file.apply(0, &[insert]).unwrap();
+    // break: `removed` of `Editor::apply` taken from the deletes only
+    assert_eq!(file.apply(0, &done.inverse).unwrap().removed, ["n"]);
 }

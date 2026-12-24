@@ -16,6 +16,9 @@ pub(super) const BASE: &str = ".unsaved-base";
 const DONE: &str = ".applied";
 const MAX_TEXT: u64 = 4 << 20;
 const MAX_STEPS: usize = 2000;
+/// How far the whole recovery folder is looked through for the edits of a file that has another name by now: entries seen, and files of edits read.
+const MAX_ENTRIES: usize = 20_000;
+const MAX_CANDIDATES: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -55,13 +58,22 @@ fn number(found: &str) -> u32 {
     found.strip_suffix(".json").and_then(|s| s.strip_suffix(')')).and_then(|s| s.rsplit_once(" (")).and_then(|(_, n)| n.parse().ok()).unwrap_or(1)
 }
 
-/// The newest edits kept for the file `abs` (`rel` in the vault) that can still be applied: the bytes they start from are those on disk (`disk`) or a copy beside them.
-pub(super) fn find(recovery: &Path, rel: &Path, abs: &Path, disk: &[u8]) -> Option<Offer> {
+/// What the recovery folder has for the diagram that is open.
+pub(crate) enum Found {
+    Offer(Offer),
+    /// Edits that are too large or too many to be offered: where they are.
+    Kept(PathBuf),
+}
+
+/// The newest edits kept for the file `abs` (`rel` in the vault) that can still be applied: the bytes they start from are those on disk (`disk`) or a copy beside them. Edits that cannot
+/// be offered are named. Without edits of this name, those of a file that is gone and started from these bytes are looked for (the file was renamed).
+pub(super) fn find(recovery: &Path, rel: &Path, abs: &Path, disk: &[u8]) -> Option<Found> {
     let rel = crate::recovery::safe_rel(rel);
     let name = rel.file_name()?.to_string_lossy().into_owned();
     let prefix = format!("{name}{}", EDITS.trim_end_matches(".json"));
     let mut days: Vec<PathBuf> = std::fs::read_dir(recovery).ok()?.flatten().map(|e| e.path()).collect();
     days.sort();
+    let mut kept = None;
     for day in days.into_iter().rev() {
         let folder = rel.parent().map_or_else(|| day.clone(), |p| day.join(p));
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
@@ -71,23 +83,73 @@ pub(super) fn find(recovery: &Path, rel: &Path, abs: &Path, disk: &[u8]) -> Opti
             if done(&json).exists() {
                 continue;
             }
-            if let Some(offer) = read(&json, &folder, &name, abs, disk) {
-                return Some(offer);
+            match read(&json) {
+                Read::Saved(saved) if saved.file == file_name(abs) => match offer(saved, &json, &folder, &name, disk) {
+                    Some(offer) => return Some(offer),
+                    None => kept = kept.or(Some(json)),
+                },
+                Read::TooLarge => kept = kept.or(Some(json)),
+                _ => {}
             }
+        }
+    }
+    renamed(recovery, disk).or(kept.map(Found::Kept))
+}
+
+/// Edits, under any name, that start from the bytes `disk` and belong to a file that is not there any more.
+fn renamed(recovery: &Path, disk: &[u8]) -> Option<Found> {
+    let token = Stamp::of_bytes(disk).token();
+    let marker = EDITS.trim_end_matches(".json");
+    let (mut folders, mut seen, mut candidates) = (vec![recovery.to_path_buf()], 0, Vec::new());
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten().take(MAX_ENTRIES - seen) {
+            seen += 1;
+            let is_edits = entry.file_name().to_str().is_some_and(|n| n.contains(marker) && n.ends_with(".json"));
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => folders.push(entry.path()),
+                Ok(t) if t.is_file() && is_edits => candidates.push(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    // (the newest day first)
+    candidates.sort();
+    for json in candidates.iter().rev().take(MAX_CANDIDATES) {
+        let Read::Saved(saved) = read(json) else { continue };
+        if saved.base == token && !Path::new(&saved.file).exists() && !done(json).exists() {
+            let (folder, name) = (json.parent()?, Path::new(&saved.file).file_name()?.to_string_lossy().into_owned());
+            return offer(saved, json, folder, &name, disk);
         }
     }
     None
 }
 
-fn read(json: &Path, folder: &Path, name: &str, abs: &Path, disk: &[u8]) -> Option<Offer> {
-    let saved: Saved = serde_json::from_slice(&crate::limits::read_capped(json, MAX_TEXT).ok()?).ok()?;
-    let usable = saved.version == 1 && saved.file == file_name(abs) && !saved.edits.is_empty() && saved.edits.len() <= MAX_STEPS;
-    if !usable || saved.edits.iter().any(|s| s.ops.is_empty() || s.ops.iter().any(|o| o.validate().is_err())) {
+enum Read {
+    Saved(Saved),
+    /// More text than is read.
+    TooLarge,
+    Unusable,
+}
+
+fn read(json: &Path) -> Read {
+    let Ok(text) = crate::limits::read_capped(json, MAX_TEXT) else {
+        return if std::fs::metadata(json).is_ok_and(|m| m.len() > MAX_TEXT) { Read::TooLarge } else { Read::Unusable };
+    };
+    serde_json::from_slice::<Saved>(&text).ok().filter(|s| s.version == 1).map_or(Read::Unusable, Read::Saved)
+}
+
+/// The edits of `saved` when they can be applied; `Kept` when there are too many of them.
+fn offer(saved: Saved, json: &Path, folder: &Path, name: &str, disk: &[u8]) -> Option<Found> {
+    if saved.edits.len() > MAX_STEPS {
+        return Some(Found::Kept(json.to_path_buf()));
+    }
+    if saved.edits.is_empty() || saved.edits.iter().any(|s| s.ops.is_empty() || s.ops.iter().any(|o| o.validate().is_err())) {
         return None;
     }
     let base: Arc<[u8]> = if Stamp::of_bytes(disk).token() == saved.base { disk.into() } else { base_beside(folder, name, &saved.base)?.into() };
     let steps = saved.edits.into_iter().map(|s| Step { page: s.page, ops: s.ops }).collect();
-    Some(Offer { json: json.to_path_buf(), base, steps })
+    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps }))
 }
 
 /// The copy of the bytes with the fingerprint `token` among the recovery files of the diagram `name`.

@@ -11,6 +11,8 @@
 
 mod ops;
 
+pub(crate) use ops::{fixed, locked_cells};
+
 use crate::compress::{pack_page, unpack_exact, Budget};
 use crate::container::{self, is_element, Kind, RawPage};
 use crate::model::{self, Page};
@@ -18,9 +20,21 @@ use crate::xml::{self, Tally};
 use crate::{Diagram, Limits};
 use roxmltree::Node;
 use shale_source_protocol::{EditOp, Splice, MAX_EDIT_OPS, MAX_SPLICE_BYTES};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// Why a `.drawio.svg` or `.drawio.png` is not edited (the picture of an SVG would be stale; a PNG is view only).
+const ENCODING: &str = "This file says it is written in another encoding than UTF-8, so the add-on does not change it.";
+
+/// Whether the XML declaration of `text`, if it has one, names UTF-8 or no encoding: what is added to the file is written as UTF-8.
+fn utf8_declared(text: &str) -> bool {
+    let Some(declaration) = text.strip_prefix("<?xml").and_then(|t| t.split_once("?>")).map(|(d, _)| d) else { return true };
+    let Some((_, after)) = declaration.split_once("encoding") else { return true };
+    let value = after.trim_start().strip_prefix('=').map(str::trim_start).unwrap_or_default();
+    let name = value.chars().skip(1).take_while(|c| !matches!(c, '"' | '\'')).collect::<String>();
+    name.eq_ignore_ascii_case("utf-8")
+}
+
 const PICTURE_FILE: &str = "This diagram is inside a picture file, which the add-on shows but cannot change.";
 const DOCTYPE: &str = "This file has a document type declaration, which the add-on does not edit.";
 const DAMAGED: &str = "This page has cells without an id of their own, or cells whose parent does not exist. The add-on shows it but does not change it.";
@@ -156,6 +170,9 @@ impl Editor {
         }
         let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
         let text = std::str::from_utf8(&bytes[if bom { 3 } else { 0 }..]).map_err(|_| PACKING.to_string())?.to_string();
+        if !utf8_declared(&text) {
+            return Err(ENCODING.to_string());
+        }
         let (places, modified) = places(&text, &found.pages, limits).map_err(|e| e.to_string())?;
         if places.len() != diagram.pages.len() {
             return Err(PACKING.to_string());
@@ -186,14 +203,14 @@ impl Editor {
         }
         let mut xml = text.current.clone();
         let mut page = diagram.pages[index].clone();
-        let (mut removed, mut inverse, mut size) = (Vec::new(), Vec::new(), 0usize);
+        let (mut inverse, mut size) = (Vec::new(), 0usize);
         for op in ops {
             if cancelled() {
                 return Err(crate::session::CANCELLED.to_string());
             }
             let parts = match op {
                 EditOp::Restore { splices } => restoring(&xml, splices)?,
-                other => ops::parts(&xml, &page, other, limits, &mut removed)?,
+                other => ops::parts(&xml, &page, other, limits)?,
             };
             if parts.is_empty() {
                 continue;
@@ -212,7 +229,9 @@ impl Editor {
         }
         self.check_size(diagram, index, &xml, &page, limits)?;
         inverse.reverse();
-        removed.retain(|id| !page.cells.iter().any(|c| &c.item_id == id));
+        // what is gone, whatever op took it: a delete, or a restore that takes an insert back
+        let there: HashSet<&str> = page.cells.iter().map(|c| c.item_id.as_str()).collect();
+        let removed = diagram.pages[index].cells.iter().filter(|c| !there.contains(c.item_id.as_str())).map(|c| c.item_id.clone()).collect();
         diagram.pages[index] = page;
         self.pages[index].current = xml;
         Ok(Applied { removed, inverse })

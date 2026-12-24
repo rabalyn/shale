@@ -326,7 +326,13 @@ impl DiagramTab {
     pub(super) fn start_doc(&mut self, opened: &Opened, env: &Env) {
         let editable = opened.read_only.is_none() && self.meta.as_ref().is_some_and(|m| !m.read_only_suffix);
         self.doc = editable.then(|| super::edit::Doc::new(std::sync::Arc::clone(&opened.base), super::written::read(env.data, env.abs)));
-        self.offer = self.doc.as_ref().and_then(|_| super::recover::find(env.recovery, &self.rel, env.abs, &opened.base));
+        self.offer = None;
+        let Some(doc) = self.doc.as_mut() else { return };
+        match super::recover::find(env.recovery, &self.rel, env.abs, &opened.base) {
+            Some(super::recover::Found::Offer(offer)) => self.offer = Some(offer),
+            Some(super::recover::Found::Kept(json)) => doc.notices.push(super::edit::Notice::Told(crate::i18n::tr_args("diagram-edits-kept", &[("path", &json.display().to_string())]))),
+            None => {}
+        }
     }
 
     /// Why the diagram is read-only, when it is.

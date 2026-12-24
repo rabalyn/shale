@@ -20,6 +20,7 @@ impl ShaleApp {
     /// is (EXT-356). The caller holds the tree lock.
     pub(crate) fn save_diagram(&mut self, tree: &TreeGuard, rel: &Path) {
         if let Some(tab) = self.diagram_tabs.tab_mut(rel) {
+            tab.apply_typed();
             if let (Some(doc), Some(session)) = (tab.doc.as_mut(), tab.session.as_ref()) {
                 doc.want_save();
                 doc.start_build(session);
@@ -30,6 +31,7 @@ impl ShaleApp {
 
     pub(super) fn ask_diagrams_to_save(&mut self) {
         for tab in self.diagram_tabs.all_mut() {
+            tab.apply_typed();
             if let (Some(doc), Some(session)) = (tab.doc.as_mut(), tab.session.as_ref()) {
                 doc.want_save();
                 if doc.save_wanted() {
@@ -126,6 +128,9 @@ impl ShaleApp {
     /// "Save my version as a separate file" (EXT-367): the checked file under a new name next to the original, which stays as it is; an existing file is never replaced.
     pub(crate) fn save_diagram_separately(&mut self, rel: &Path) {
         let tree = self.hold_sync_tree_following();
+        if let Some(tab) = self.diagram_tabs.tab_mut(rel) {
+            tab.apply_typed();
+        }
         let built = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_ref()).and_then(|d| d.built().cloned());
         let Some(built) = built else {
             self.toast(tr_args("diagram-not-checked", &[("name", rel_to_string(rel).as_str())]));
@@ -150,7 +155,12 @@ impl ShaleApp {
     /// Each frame before the autosave: the answers of the add-ons about edits, of every tab, shown or not.
     pub(crate) fn look_at_diagrams(&mut self) {
         let mut notices = Vec::new();
+        let shown: std::collections::HashSet<PathBuf> = self.all_tabs().filter_map(|t| if let View::Diagram(p) = &t.view { Some(p.clone()) } else { None }).collect();
         for tab in self.diagram_tabs.all_mut() {
+            // (a tab that was closed has no field any more)
+            if !shown.contains(&tab.rel) {
+                tab.apply_typed();
+            }
             tab.pump_edits();
             let dirty = tab.dirty();
             if let Some(doc) = tab.doc.as_mut() {
@@ -165,6 +175,7 @@ impl ShaleApp {
         }
         for (name, notice) in notices {
             self.toast(match notice {
+                Notice::Told(why) => why,
                 Notice::Failed(why) => tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]),
                 Notice::Dropped(count, why) => tr_args("diagram-dropped", &[("name", name.as_str()), ("count", count.to_string().as_str()), ("why", why.as_str())]),
             });

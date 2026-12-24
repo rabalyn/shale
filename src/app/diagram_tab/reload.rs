@@ -101,6 +101,7 @@ impl DiagramTab {
             shown.stale = true;
         }
         if keep.is_none() {
+            self.leave_page();
             self.current = None;
         }
         match (target, page) {

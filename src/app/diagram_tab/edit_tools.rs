@@ -1,7 +1,7 @@
 //! The controls that change a diagram beyond moving it (EXT-343, EXT-344, EXT-346): delete, text, style, insert and connect in the toolbar, and the resize of a selected item. Each
 //! control sends one op; the page is read again from the add-on, so what is shown is what is saved.
 
-use super::edit::Doc;
+use super::edit::{Doc, Notice, Typing};
 use super::tab::DiagramTab;
 use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Ui, Vec2};
@@ -136,12 +136,14 @@ impl DiagramTab {
         let connecting = self.doc.as_ref().is_some_and(|d| d.connecting.is_some());
         let mut ask = None;
         ui.add_enabled_ui(takes, |ui| insert_menu(ui, &mut ask));
+        let fixed = self.selected_item().map(|i| i.fixed).unwrap_or_default();
         ui.add_enabled_ui(takes && selected, |ui| {
-            style_menu(ui, &mut ask);
-            let tools = [(tr("diagram-text"), tr("diagram-text-tip"), Ask::Type), (tr("diagram-connect"), tr("diagram-connect-tip"), Ask::Connect), (tr("diagram-delete"), tr("diagram-delete-tip"), Ask::Delete)];
-            for (text, tip, what) in tools {
-                let b = ui.button(text);
-                b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            ui.add_enabled_ui(!fixed.style, |ui| style_menu(ui, &mut ask));
+            let tools =
+                [(tr("diagram-text"), tr("diagram-text-tip"), true, Ask::Type), (tr("diagram-connect"), tr("diagram-connect-tip"), !fixed.style, Ask::Connect), (tr("diagram-delete"), tr("diagram-delete-tip"), !fixed.removal, Ask::Delete)];
+            for (text, tip, open, what) in tools {
+                let b = ui.add_enabled(open, egui::Button::new(text));
+                b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, &tip));
                 if b.on_hover_text(&tip).clicked() {
                     ask = Some(what);
                 }
@@ -150,26 +152,39 @@ impl DiagramTab {
         if connecting {
             ui.label(tr("diagram-connect-pick"));
         }
-        self.typing_field(ui, &mut ask);
+        // (a click on a tool also takes the focus from the field: the text is applied first, then the tool works)
+        let mut typed = None;
+        self.typing_field(ui, &mut typed);
+        if let Some(ask) = typed {
+            self.tool(ask);
+        }
         if let Some(ask) = ask {
+            self.apply_typed();
             self.tool(ask);
         }
     }
 
     /// The field of the text of an item while it is typed. Leaving the field keeps what was typed, as Ctrl+Enter does; Escape and the button drop it.
     fn typing_field(&mut self, ui: &mut Ui, ask: &mut Option<Ask>) {
-        let Some((_, text)) = self.doc.as_mut().and_then(|d| d.typing.as_mut()) else { return };
+        let Some(typing) = self.doc.as_mut().and_then(|d| d.typing.as_mut()) else { return };
         let id = ui.make_persistent_id("diagram-text-field");
         let had = ui.memory(|m| m.has_focus(id));
         // (taken before the field, or Ctrl+Enter would become a new line in it)
         let done = had && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         let left = had && ui.input(|i| i.key_pressed(Key::Escape));
-        let field = ui.add(egui::TextEdit::multiline(text).id(id).desired_rows(1).desired_width(220.0).hint_text(tr("diagram-text")));
+        let field = ui.add(egui::TextEdit::multiline(&mut typing.text).id(id).desired_rows(1).desired_width(220.0).hint_text(tr("diagram-text")));
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, tr("diagram-text-field")));
-        if ui.memory(|m| m.focused().is_none()) && !left {
+        if field.changed() {
+            typing.refused = false;
+        }
+        if ui.memory(|m| m.focused().is_none()) && !left && !typing.refused {
             field.request_focus();
         }
-        if done || (field.lost_focus() && !left) || ui.button(tr("diagram-text-apply")).clicked() {
+        let apply = ui.button(tr("diagram-text-apply")).clicked();
+        if apply {
+            typing.refused = false;
+        }
+        if done || (field.lost_focus() && !left) || apply {
             *ask = Some(Ask::Typed);
         }
         if ui.button(tr("diagram-drop-text")).clicked() || left {
@@ -182,8 +197,10 @@ impl DiagramTab {
             Ask::Delete => self.delete_selected(),
             Ask::Type => self.start_typing(),
             Ask::Connect => {
-                if let Some(doc) = self.doc.as_mut() {
-                    doc.connecting = doc.selected.clone();
+                if self.open_layer().is_some() {
+                    if let Some(doc) = self.doc.as_mut() {
+                        doc.connecting = doc.selected.clone();
+                    }
                 }
             }
             Ask::Insert(shape) => self.insert(shape),
@@ -192,11 +209,7 @@ impl DiagramTab {
                     self.apply(vec![EditOp::SetStyle { ids: vec![id], key, value: value.map(str::to_string) }]);
                 }
             }
-            Ask::Typed => {
-                if let Some((id, text)) = self.doc.as_mut().and_then(|d| d.typing.take()) {
-                    self.apply(vec![EditOp::SetText { id, text }]);
-                }
-            }
+            Ask::Typed => self.apply_typed(),
             Ask::DropTyped => {
                 if let Some(doc) = self.doc.as_mut() {
                     doc.typing = None;
@@ -206,15 +219,43 @@ impl DiagramTab {
     }
 
     pub(super) fn start_typing(&mut self) {
-        let Some((id, text)) = self.selected_item().map(|i| (i.id.clone(), label(i))) else { return };
-        if let Some(doc) = self.doc.as_mut().filter(|_| self.watch.reopen.is_none()) {
-            doc.typing = Some((id, text));
+        let Some((id, text, fixed)) = self.selected_item().map(|i| (i.id.clone(), label(i), i.fixed.text)) else { return };
+        if fixed {
+            self.tell(tr("diagram-text-fixed"));
+            return;
+        }
+        let Some(page) = self.current.clone() else { return };
+        // (a text that is in the field already is kept: it becomes a change, or stays when it was refused)
+        self.apply_typed();
+        let takes = self.takes_edits();
+        if let Some(doc) = self.doc.as_mut().filter(|d| takes && d.typing.is_none()) {
+            doc.typing = Some(Typing { page, id, original: Some(text.clone()), text, refused: false });
         }
     }
 
+    /// Says why something is not done.
+    fn tell(&mut self, why: String) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.notices.push(Notice::Told(why));
+        }
+    }
+
+    /// The layer of the page shown that a new item goes to: the first that is seen and not locked. Without one the person is told.
+    fn open_layer(&mut self) -> Option<String> {
+        let found = self.shown()?.page.layers.iter().find(|l| l.visible && !l.locked).map(|l| l.id.clone());
+        if found.is_none() {
+            self.tell(tr("diagram-no-layer"));
+        }
+        found
+    }
+
     pub(super) fn delete_selected(&mut self) {
-        let Some(id) = self.selected_item().map(|i| i.id.clone()) else { return };
+        let Some((id, fixed)) = self.selected_item().map(|i| (i.id.clone(), i.fixed.removal)) else { return };
         if !self.takes_edits() {
+            return;
+        }
+        if fixed {
+            self.tell(tr("diagram-item-locked"));
             return;
         }
         if let Some(doc) = self.doc.as_mut() {
@@ -231,6 +272,7 @@ impl DiagramTab {
         if !self.takes_edits() {
             return;
         }
+        let Some(layer) = self.open_layer() else { return };
         let id = self.new_id();
         if let Some(doc) = self.doc.as_mut() {
             doc.selected = Some(id.clone());
@@ -238,7 +280,7 @@ impl DiagramTab {
         let (x, y) = (f64::from(middle.x.round()), f64::from(middle.y.round()));
         // (a text shape without a text would not be seen)
         let text = if shape == NewShape::Text { tr("diagram-shape-text") } else { String::new() };
-        self.apply(vec![EditOp::Insert { id, shape, x, y, width: f64::from(NEW_SIZE.x), height: f64::from(NEW_SIZE.y), text }]);
+        self.apply(vec![EditOp::Insert { id, shape, x, y, width: f64::from(NEW_SIZE.x), height: f64::from(NEW_SIZE.y), text, layer: Some(layer) }]);
     }
 
     /// An id no item of the file has: the host gives the ids (EXT-350), made from the time and a count.
@@ -252,8 +294,9 @@ impl DiagramTab {
     pub(super) fn connect_to(&mut self, target: Option<String>) {
         let Some(source) = self.doc.as_mut().and_then(|d| d.connecting.take()) else { return };
         let Some(target) = target.filter(|t| *t != source) else { return };
+        let Some(layer) = self.open_layer() else { return };
         let id = self.new_id();
-        self.apply(vec![EditOp::Connect { id, source, target }]);
+        self.apply(vec![EditOp::Connect { id, source, target, layer: Some(layer) }]);
     }
 
     /// Delete removes the selected item, Escape leaves a connection that was started.

@@ -114,11 +114,11 @@ fn ext_343_every_change_of_the_window_is_made_by_the_real_drawio_add_on_and_pass
     let mut w = world("all-ops", SMALL);
     open(&mut w, "a");
     let steps: [(&str, EditOp, &str); 6] = [
-        ("insert", EditOp::Insert { id: "n".into(), shape: NewShape::Rounded, x: 100.0, y: 10.0, width: 40.0, height: 30.0, text: String::new() }, "id=\"n\""),
+        ("insert", EditOp::Insert { id: "n".into(), shape: NewShape::Rounded, x: 100.0, y: 10.0, width: 40.0, height: 30.0, text: String::new(), layer: None }, "id=\"n\""),
         ("text", EditOp::SetText { id: "n".into(), text: "New <text> & more".into() }, "New"),
         ("style", EditOp::SetStyle { ids: vec!["n".into()], key: StyleKey::Fill, value: Some("#ff0000".into()) }, "fillColor=#ff0000"),
         ("resize", EditOp::Resize { id: "n".into(), dx: 0.0, dy: 0.0, dw: 17.0, dh: 0.0 }, "width=\"57\""),
-        ("connect", EditOp::Connect { id: "c".into(), source: "a".into(), target: "n".into() }, "target=\"n\""),
+        ("connect", EditOp::Connect { id: "c".into(), source: "a".into(), target: "n".into(), layer: None }, "target=\"n\""),
         ("delete", EditOp::Delete { ids: vec!["n".into()] }, "id=\"a\""),
     ];
     for (what, op, written) in steps {
@@ -132,4 +132,86 @@ fn ext_343_every_change_of_the_window_is_made_by_the_real_drawio_add_on_and_pass
     }
     let file = std::fs::read_to_string(w.vault.join("Plan.drawio")).unwrap();
     assert!(!file.contains("id=\"n\""), "the deleted box is gone: {file}");
+}
+
+fn do_op(w: &mut W, op: EditOp) {
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().apply(vec![op]);
+    settled(w);
+}
+
+fn step_back(w: &mut W, again: bool) {
+    let tab = w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap();
+    if again {
+        tab.redo();
+    } else {
+        tab.undo();
+    }
+    settled(w);
+}
+
+fn saved(w: &mut W, what: &str) -> String {
+    save(w);
+    assert!(!w.app.diagram_tabs.get(Path::new("Plan.drawio")).unwrap().dirty(), "{what}: written: {}", said(w));
+    std::fs::read_to_string(w.vault.join("Plan.drawio")).unwrap()
+}
+
+// spec: EXT-353, EXT-355
+#[test]
+fn ext_353_taking_back_what_was_saved_and_doing_it_again_can_be_saved() {
+    let _clock = HeldClock::new();
+    let mut w = world("undo-saved", SMALL);
+    open(&mut w, "a");
+    do_op(&mut w, EditOp::Insert { id: "n".into(), shape: NewShape::Rounded, x: 100.0, y: 10.0, width: 40.0, height: 30.0, text: String::new(), layer: None });
+    assert!(saved(&mut w, "insert").contains("id=\"n\""));
+    step_back(&mut w, false);
+    // break: `removed` of `Editor::apply` taken from the deletes only
+    assert!(!saved(&mut w, "undo of the insert").contains("id=\"n\""));
+    do_op(&mut w, EditOp::Delete { ids: vec!["a".into()] });
+    assert!(!saved(&mut w, "delete").contains("id=\"a\""));
+    step_back(&mut w, false);
+    assert!(saved(&mut w, "undo of the delete").contains("id=\"a\""));
+    step_back(&mut w, true);
+    assert!(!saved(&mut w, "redo of the delete").contains("id=\"a\""));
+}
+
+/// A box that is locked, one with a formatted text, and one that is free.
+const LOCKED: &[u8] = b"<mxfile>\n<diagram id=\"p1\" name=\"One\">\n<mxGraphModel><root>\n<mxCell id=\"0\"/>\n<mxCell id=\"1\" parent=\"0\"/>\n<mxCell id=\"2\" parent=\"0\"/>\n<mxCell id=\"locked\" value=\"L\" style=\"locked=1;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"10\" y=\"10\" width=\"40\" height=\"30\" as=\"geometry\"/></mxCell>\n<mxCell id=\"rich\" value=\"&lt;b&gt;R&lt;/b&gt;&lt;i&gt;i&lt;/i&gt;\" style=\"html=1;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"100\" y=\"10\" width=\"40\" height=\"30\" as=\"geometry\"/></mxCell>\n<mxCell id=\"free\" value=\"F\" vertex=\"1\" parent=\"2\"><mxGeometry x=\"200\" y=\"10\" width=\"40\" height=\"30\" as=\"geometry\"/></mxCell>\n</root></mxGraphModel>\n</diagram>\n</mxfile>\n";
+
+fn select(w: &mut W, id: &str) {
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().doc.as_mut().unwrap().selected = Some(id.into());
+}
+
+fn doc(w: &W) -> &super::edit::Doc {
+    w.app.diagram_tabs.get(Path::new("Plan.drawio")).and_then(|t| t.doc.as_ref()).expect("the edits")
+}
+
+// spec: EXT-511
+#[test]
+fn ext_511_a_text_that_cannot_be_changed_opens_no_field_and_a_locked_item_is_not_deleted() {
+    let _clock = HeldClock::new();
+    let mut w = world("locked", LOCKED);
+    open(&mut w, "free");
+    for id in ["rich", "locked"] {
+        select(&mut w, id);
+        w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().start_typing();
+        // break: the `fixed` arm of `start_typing`; `item.fixed = …` of `Scene::emit`
+        assert!(doc(&w).typing.is_none(), "{id}");
+    }
+    w.until("told why", |w| said(w).contains(&crate::i18n::tr("diagram-text-fixed")));
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().delete_selected();
+    settled(&mut w);
+    w.until("told it is locked", |w| said(w).contains(&crate::i18n::tr("diagram-item-locked")));
+    assert!(!w.app.diagram_tabs.get(Path::new("Plan.drawio")).unwrap().dirty());
+}
+
+// spec: EXT-511
+#[test]
+fn ext_511_the_item_of_a_layer_that_is_hidden_is_not_selected_any_more() {
+    let _clock = HeldClock::new();
+    let mut w = world("hidden-layer", LOCKED);
+    open(&mut w, "free");
+    select(&mut w, "free");
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.drawio")).unwrap().set_layer("2", false);
+    // break: the `!visible` arm of `set_layer`
+    assert_eq!(doc(&w).selected, None);
 }

@@ -425,12 +425,49 @@ pub struct DisplayItem {
     /// Only an item of the kind `edge` has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge: Option<EdgeEnds>,
+    /// What the add-on does not change of this item (EXT-511).
+    #[serde(default, skip_serializing_if = "Fixed::is_free")]
+    pub fixed: Fixed,
+}
+
+/// What of an item cannot be changed: the host offers none of it, and the add-on refuses it (EXT-511).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fixed {
+    /// The text: the file locks it, or it has more than the text shows (formatting, placeholders, a cut).
+    pub text: bool,
+    pub place: bool,
+    pub size: bool,
+    pub style: bool,
+    pub removal: bool,
+}
+
+impl Fixed {
+    pub fn is_free(&self) -> bool {
+        *self == Fixed::default()
+    }
 }
 
 impl DisplayItem {
     /// An item with no paint, text, port or link, opaque and not rotated.
     pub fn new(id: &str, layer: &str, kind: ItemKind, bounds: [f64; 4]) -> DisplayItem {
-        DisplayItem { id: id.to_string(), parent: None, layer: layer.to_string(), kind, bounds, rotation: 0.0, opacity: 1.0, paths: Vec::new(), texts: Vec::new(), picture: None, ports: Vec::new(), link: None, tooltip: None, edge: None }
+        DisplayItem {
+            id: id.to_string(),
+            parent: None,
+            layer: layer.to_string(),
+            kind,
+            bounds,
+            rotation: 0.0,
+            opacity: 1.0,
+            paths: Vec::new(),
+            texts: Vec::new(),
+            picture: None,
+            ports: Vec::new(),
+            link: None,
+            tooltip: None,
+            edge: None,
+            fixed: Fixed::default(),
+        }
     }
 }
 

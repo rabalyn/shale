@@ -59,7 +59,10 @@ impl Worker {
         self.call(session, cancel, |w| {
             let answer = w.edit_once(session, page, ops, cancel)?;
             let state = w.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
-            state.log.push(Entry { page: page.to_string(), ops: ops.to_vec(), removed: answer.removed, inverse: answer.inverse.clone() });
+            // (ops that changed nothing are no step: the window keeps none either, and the two logs have to be of one length)
+            if !answer.inverse.is_empty() {
+                state.log.push(Entry { page: page.to_string(), ops: ops.to_vec(), removed: answer.removed, inverse: answer.inverse.clone() });
+            }
             Ok(Edited { inverse: answer.inverse })
         })
     }
