@@ -1,4 +1,4 @@
-//! The diagrams of the add-ons' file formats in the vault's link index (EXT-363, DRAW-016, #1439). **View only: nothing here reads a diagram file, and nothing writes, moves or removes one.**
+//! The diagrams of the add-ons' file formats in the vault's link index (EXT-363, DRAW-016, #1439). **Nothing here reads a diagram file, and nothing here writes, moves or removes one** (a diagram is written by the editor's save, `app::diagram_save`).
 //! The texts and links of a diagram come from the add-on's `diagram/index` (`extension::diagram`), through the window, as plain lines ([`crate::diagram_links`]); the vault only keeps them
 //! like the lines of a drawing: a [`NoteIndex`] with links and what they resolve to, so that backlinks, the graph, the Outgoing panel and the search read a diagram like a drawing.
 //!

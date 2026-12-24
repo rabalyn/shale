@@ -1,7 +1,7 @@
 //! When an open diagram must be opened again (#1438, EXT-364, EXT-360): the file of a diagram that is open changed on disk (another program saved it, a sync brought a new version),
 //! and the tab says what to do. The decision is a pure function of two fingerprints of the file, the one the diagram was opened with and the one it has now, as the vault's
 //! [`FileStamp`] makes them (modification time, size, and the inode and change time on Unix or the file index on Windows), so a change inside one tick of the clock is seen too (DATA-002).
-//! Phase 2 is view only: there are no unsaved edits to lose, so a changed file is simply opened again ([`Session::reopen`](super::Session::reopen)).
+//! A changed file is opened again ([`Session::reopen`](super::Session::reopen)); the tab does not ask for that while it holds edits.
 
 use crate::vault::FileStamp;
 

@@ -92,6 +92,8 @@ With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio` or `.dio` file o
 - **Connect**: select an item, press **Connect** and click the other one.
 - **Delete** (also the Delete key) removes the selected item. **Undo** and **Redo** work as in a drawing.
 
+What the file locks (a cell or a layer) cannot be changed, and a new shape goes to a layer that is shown and not locked. A file that names another encoding than UTF-8 is shown and not changed. A page with a very large amount of text or pictures shows a part of it and says so.
+
 Edits are saved after a short rest, or at once with **Save**. Only what you changed is rewritten; the rest of the file stays as it was. When the file holds something Shale did not write, a copy of it goes into the vault's trash before the first change. When another program changed the file meanwhile, its version stays and yours is written next to it as a conflict copy. When a change cannot be saved, the file stays as it was, and closing the tab or quitting asks first; kept changes are offered again the next time you open the diagram.
 
 `.drawio.svg` and `.drawio.png` files are shown, not changed. Links in diagrams are not rewritten when you rename a note: the message of the rename names the diagrams that still point at the old name.

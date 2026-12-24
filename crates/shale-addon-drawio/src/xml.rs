@@ -7,10 +7,9 @@
 //! - **Depth.** roxmltree reads an element inside an element by calling itself, so the same scan counts how deep the tags nest, without a stack,
 //!   and refuses a document over [`Limits::xml_depth`] before roxmltree builds the tree.
 //! - **Nodes.** roxmltree stops at [`Limits::xml_nodes`] nodes.
-//! - **Attributes and namespaces** (DIO-021). roxmltree compares each attribute with all the ones before it in the element and copies the
-//!   namespaces of the parent for every element that declares one, so a few million attributes or declarations take hours. The same scan counts
-//!   them before roxmltree runs: attributes are the quoted values of a tag, declarations are the names `xmlns` and `xmlns:…` outside quotes; the
-//!   limits are per element, per file (one [`Tally`] over every document of a file) and per document (namespaces).
+//! - **Attributes and namespaces** (DIO-021). The same scan counts them before the tree is built: attributes are the quoted values of a tag,
+//!   declarations are the names `xmlns` and `xmlns:…` outside quotes; the limits are per element, per file (one [`Tally`] over every document of a
+//!   file) and per document (namespaces).
 //!
 //! A `.drawio.svg` can be large and need not be read in full: [`root_element`] reads only the start tag of the root element.
 

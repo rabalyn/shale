@@ -43,7 +43,7 @@ pub enum View {
     Base(PathBuf),
     /// a text or source code file, read-only (EDIT-202); its state is `ShaleApp::text_tabs`
     Text(PathBuf),
-    /// a diagram whose file format an add-on provides, view only (EXT-378); its state is `ShaleApp::diagram_tabs`
+    /// a diagram whose file format an add-on provides, shown and, where the add-on can, edited (EXT-378, EXT-477); its state is `ShaleApp::diagram_tabs`
     Diagram(PathBuf),
     Tasks,
     /// a graph view with its id (LINK-070): `main` is the graph tab of the ribbon; its state is in `ShaleApp::graphs`

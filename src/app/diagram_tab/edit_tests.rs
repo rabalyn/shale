@@ -380,6 +380,25 @@ fn ext_367_the_folders_of_shale_are_read_on_a_job_when_a_diagram_is_opened_or_op
     w.until("read", |w| tab(w).watch.reading.is_none() && tab(w).watch.reopen.is_none() && tab(w).doc.is_some());
 }
 
+// spec: EXT-367
+#[test]
+fn ext_367_a_diagram_with_edits_that_is_renamed_or_whose_folder_is_renamed_saves_them_at_its_new_path() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-rename", SaveOut::Good);
+    w.app.create_folder(Path::new(""), "Old").expect("a folder");
+    move_a(&mut w);
+    let into = w.app.move_into(Path::new("Plan.boxes"), Path::new("Old"));
+    let into = into.expect("the folder is there");
+    w.app.rename(Path::new("Old"), "New").expect("the folder is renamed");
+    let folder = Path::new("New").join(into.file_name().unwrap());
+    w.app.rename(&folder, "Other.boxes").expect("the file is renamed");
+    let to = Path::new("New").join("Other.boxes");
+    let abs = w.vault.join(&to);
+    // break: the diagram tabs of `move_buffers`
+    w.until("saved at the new path", |w| std::fs::read(&abs).is_ok_and(|b| b == MOVED) && w.app.diagram_tabs.get(&to).is_some_and(|t| !t.dirty()));
+    assert!(!w.vault.join("Plan.boxes").exists() && !w.vault.join("Old").exists() && !w.vault.join(&into).exists());
+}
+
 // spec: EXT-360
 #[test]
 fn ext_360_the_add_on_does_not_open_a_session_again_that_holds_edits() {
