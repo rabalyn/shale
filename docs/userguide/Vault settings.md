@@ -11,6 +11,7 @@ Shale keeps settings in two places:
 |---|---|---|
 | `<vault>/.shale/settings.json` | address books, bibliography file, your own callout types ([[Callouts#Your own types]]), git sync, which computer syncs the Zammad tickets ([[Zammad]]), the Paperless server ([[Paperless]]), what is published as a website and to an XWiki (`xwiki`: address, user, home folder, target and rules, never the password; [[Publishing a vault]]) | yes (git sync commits it, [[Git sync]]) |
 | `<vault>/.shale/state.json` | open tabs with their cursor, scroll and view and which are pinned, the folded blocks of your notes, the toolbar's colours, last import folders (mail and events, posts, your own files), recent tags, the last LaTeX export choices | yes, but it is only session state |
+| `<vault>/.shale/groups-seen.json` | what this computer last knew of each person and group note, to mark the group lists after a change from elsewhere ([[Tags and people]]) | no, this computer only; git sync leaves it out |
 | `~/.config/shale/config.toml` | the program itself: appearance, calendars, mail and Feeds accounts, keybindings, the list of known vaults with their names | no, this computer only |
 
 - The files carry a format version and are upgraded on load. A file that cannot be read is

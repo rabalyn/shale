@@ -465,6 +465,8 @@ impl ShaleApp {
                         let p = ignore::file_pattern(&f.path).ok_or("a file that cannot be a rule")?;
                         d.add_own(&p)?;
                     }
+                    // never excludable (SYNC-226)
+                    guard::Why::NotATrail => {}
                 }
             }
             Ok(Some(format!("{} file(s) are excluded: they are not synced.", held.len())))

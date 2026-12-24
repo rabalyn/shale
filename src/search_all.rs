@@ -348,6 +348,35 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
     Ok(())
 }
 
+/// PPL-069: a value that waits is found as text of the note it belongs to: every text term of the query is in it or in the note's name, and
+/// at least one is in the value. The hit names the field and says that the value is not accepted.
+pub fn waiting_hits(notes: &Snapshot, waiting: &[crate::people::waiting::Entry], query: &Query, cancel: &AtomicBool) -> Vec<Hit> {
+    use crate::people::waiting::{title, What};
+    let checked = &*query.check();
+    let Some(expr) = checked.expr().filter(|_| query.listed().contains(Kind::NOTES) && !waiting.is_empty()) else { return Vec::new() };
+    let needles = expr.needles();
+    let mut run = Run::new(notes, cancel, Budget::standard());
+    let mut out = Vec::new();
+    for e in waiting {
+        let (What::Stored { field, value, .. } | What::New { field, value, .. }) = &e.what else { continue };
+        let name = title(&e.note);
+        let (mut in_value, mut all) = (false, !needles.is_empty());
+        for needle in &needles {
+            let found = run.find_needle(value, *needle).ok().flatten().is_some();
+            in_value |= found;
+            all &= found || run.find_needle(&name, *needle).ok().flatten().is_some();
+        }
+        if in_value && all {
+            let open = Action::Open { rel: e.note.clone(), new_tab: false };
+            out.push(Hit::new(NOTES, format!("{field}: {value}"), format!("{name}  ·  not accepted yet"), open));
+            if out.len() >= query.limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// One line of a note that a query block lists under it (QUERY-049): its text as the search lists
 /// it (trimmed and cut), the found text marked in it, and where it is in the note.
 #[derive(Clone, Debug, PartialEq, Eq)]

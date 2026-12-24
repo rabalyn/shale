@@ -1043,7 +1043,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
   job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
-  they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
+  they wait for a sync (SYNC-129: a block line that two computers marked differently is settled by day and meaning, anything else is a
+  conflict copy); what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
 - **Text typed in an open dialog is kept** (DATA-033, #1509): the capture window (also one opened from the answers of a template's questions or a text handed in), a question asked in the command palette (once something is answered or typed), the event dialog, the formula builder, a rename, a new folder, the details of a Paperless upload and the "Lift headings?" question refuse a switch, Close and "back to the start screen" while they hold what you typed (a message names the dialog; a vault that has loaded waits for the dialog), and the end of the program, a close or a logout, writes the text to the recovery folder as `open-dialog.txt`. What is typed in account dialogs (calendars, mail, feeds, add-on sign-in, "Turn on sync") and the import dialog is never written. No other dialog replaces such a dialog (DATA-036, #1519): dropped files, a paste that asks, a click on Settings and F1 are refused with a message that names the open dialog.
 - **A close that would lose text is held** (DATA-037, #1533): when a text can be saved neither to its file nor to the recovery folder (a full disk), closing the window is cancelled and a dialog lists every such text with its reason. **Try again**, **Save a copy elsewhere…** (a new folder in a folder you choose, never into one that is there), **Close without them** (asked twice, naming what is lost) or **Cancel**. The window can always be closed. A text that was put into the recovery folder or a copy is not written a second time at the end. Texts come before the chat's question about held messages. A logout asks nothing; the macOS app menu's Quit cannot be held.
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
@@ -1051,7 +1052,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
   them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
   key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
-  you wrote. An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
+  you wrote. Replies are the exception: after a calendar loads, the reply words on the attendee lines and the group block lines of the note
+  follow an event with a later `LAST-MODIFIED` by themselves, lines you edited stay (TPL-097; it needs a server or program that moves that time
+  when only a reply changes, which Radicale does not do by itself). An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
 - **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
   (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
   one undo step.
@@ -1115,8 +1118,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 ![Unlinked notes](userguide/z_media/screenshots/unlinked.webp)
 
 - The **Unlinked notes** tab (the ribbon icon of two circles with a broken line, after Keymap) lists the notes and drawings that no link connects (NAV-072, #725). A switch shows one group at a time: **Orphans** (no link in or out) and **No backlinks** (nothing links to the file; it may link out). It uses the rule of the search words `orphan` and `no-backlinks` (QUERY-031): a link to itself, a red link and a link to an image, a PDF or another file do not count, a link from a drawing does. Notes and drawings below the vault's **source folders** (the folders that outside sources fill: saved chats, Zammad tickets and contacts, the web clipper's folder and the saved posts; the person's own address book and the Import dialog's folder are not) and the notes imported from a mail or an event (the property `imported`, IMP-076; older notes without it stay) are left out of both groups and of the search words, as are the notes and drawings below the vault's template folders (`templates/notes`, `templates/tex`; #1357; without a count), and a line says how many files the list leaves out (NAV-076, #891).
+- A third entry, **To approve**, lists the values that wait for your answer (a property two computers set differently, new data of a source, marked group lines), with answers one by one or several at once and undo (NAV-083 to NAV-085, PPL-060 to PPL-069, #1499).
 - The sort button orders by **date changed** (the default, newest first, or oldest first) or by **name** (NAV-073). *Date changed* is the `modified:` property of the note (the day its body was last changed, VAULT-046), else the file's time; a drawing uses the file's time.
 - A click on a name opens the note or the drawing; with none, the view says so. The list is made once per state of the vault and only the rows in view are drawn. The tab comes back after a restart with its switch and sort (NAV-074).
+
+![The To approve list](userguide/z_media/screenshots/to-approve.webp)
 
 ## Linked notes and the graph
 
@@ -2071,6 +2077,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   room, its encryption, the file and its size, and the personal-data check of #835, which also looks for the names and street addresses of your own contacts, #1498). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  A message that waits for the connection goes out when it is back, also after a restart and in rooms you do not open (CHAT-584); one
+  that is more than a day old, or of unknown age, holds its room until you choose **Send** or **Delete…** (CHAT-583, #1548).
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
   server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
   message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
@@ -2592,6 +2600,17 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   built site and looks for a published and an unpublished word). Hugo 0.158 or newer.
 
 ## Git sync
+
+- **List of private notes** (SYNC-215 to SYNC-226, #1444, ADR-0084): for notes that git ignores (address books, private types), an encrypted list in the repository says which computer changed one and on which day; the history panel and the command **Differing private notes** show where another computer has a newer or different version. No note is changed or sent. The key is made once and typed into each computer.
+
+  ![Settings → Add-ons → Sync: the list of private notes, switched on](userguide/z_media/screenshots/settings-trail.webp)
+  ![Settings → Add-ons → Sync: the list of private notes, switched on, light theme](userguide/z_media/screenshots/settings-trail-light.webp)
+  ![Switching the list on: a new key, or the code of the first device](userguide/z_media/screenshots/trail-key.webp)
+  ![Switching the list on: a new key, or the code of the first device, light theme](userguide/z_media/screenshots/trail-key-light.webp)
+  ![The code to type into the other devices (a made-up sample)](userguide/z_media/screenshots/trail-code.webp)
+  ![The code to type into the other devices (a made-up sample), light theme](userguide/z_media/screenshots/trail-code-light.webp)
+  ![Asking before a new key is made](userguide/z_media/screenshots/trail-new-key.webp)
+  ![Stopping on this device](userguide/z_media/screenshots/trail-stop.webp)
 
 - Needs `git`; without it Shale can install one (see the next point). **Turn on sync** (Settings → Add-ons → Sync) is a short wizard that
   asks how you want to keep your notes safe: **History on this device only** (the file history, outside the vault, no server and

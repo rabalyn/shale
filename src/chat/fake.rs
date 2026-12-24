@@ -900,8 +900,8 @@ impl FakeSource {
                             }
                         }
                     }
-                    // the made-up server has no one to tell that the person types or has read
-                    ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } => {}
+                    // the made-up server has no one to tell that the person types or has read, and it holds nothing back (CHAT-583)
+                    ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } | ChatCommand::Held { .. } => {}
                     ChatCommand::ResolveIdentity { .. } => resolved_identity = true,
                     // the made-up source has no add-on and no store: it never knows (the path of a message in doubt follows at once)
                     ChatCommand::StoredIds { ask, .. } => send(ChatUpdate::StoredIds { ask, answer: super::StoredAnswer::Never }),
@@ -1571,6 +1571,7 @@ mod tests {
                 | ChatCommand::Typing { .. }
                 | ChatCommand::MarkRead { .. }
                 | ChatCommand::StoredIds { .. }
+                | ChatCommand::Held { .. }
                 | ChatCommand::ResolveIdentity { .. } => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());

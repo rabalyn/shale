@@ -364,6 +364,7 @@ pub fn notice_of(update: &ChatUpdate) -> Option<ChatNotice> {
         ChatUpdate::FavouriteFailed { room, why } => ChatNotice::FavouriteFailed { room: room.clone(), why: why.clone() },
         ChatUpdate::KeysArrived { rooms } => ChatNotice::KeysArrived { rooms: rooms.clone() },
         ChatUpdate::ArchiveTouched { room, events } => ChatNotice::ArchiveTouched { room: room.clone(), events: events.clone() },
+        ChatUpdate::Held { room, count, set } => ChatNotice::Held { room: room.clone(), count: *count, set: *set },
         ChatUpdate::Error(message) => ChatNotice::Error { message: message.clone() },
         // the number is the caller's to put on the notice (`service::on_update`)
         ChatUpdate::Outcome { update, .. } => return notice_of(update),
@@ -398,6 +399,7 @@ pub fn command_from_proto(cmd: &ChatCmd, read_blob: &dyn Fn(&BlobHandle) -> Resu
             },
         },
         ChatCmd::SetFavourite { room, on } => ChatCommand::SetFavourite { room: room.clone(), on: *on },
+        ChatCmd::Held { room, send, set } => ChatCommand::Held { room: room.clone(), send: *send, set: *set },
         ChatCmd::UploadLimit => ChatCommand::UploadLimit,
         ChatCmd::ResolveIdentity { user, action } => ChatCommand::ResolveIdentity {
             user: user.clone(),

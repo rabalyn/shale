@@ -22,7 +22,7 @@ mod write;
 pub use convert::{convert, Conversion};
 pub use links::{segments, Segment};
 pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
-pub use write::{editable, write, Value};
+pub use write::{editable, scalar, write, Value};
 
 /// What a note's front matter describes (EDIT-062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

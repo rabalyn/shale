@@ -446,3 +446,15 @@ fn ext_171_a_failure_of_no_account_is_told_to_every_account_the_host_named() {
     assert!(format!("{:?}", told.notice).contains("the list is damaged"));
     service.shutdown();
 }
+
+// spec: EXT-500, CHAT-584
+#[test]
+fn ext_500_only_a_host_that_lists_chat_held_has_the_queues_held_for_it() {
+    let host = |features: &[&str]| Some(Negotiated { version: ProtocolVersion::CURRENT, features: features.iter().map(ToString::to_string).collect() });
+    let asks = |negotiated| opening(negotiated, "a1".to_string()).iter().any(|c| matches!(c, Command::AskAboutWaiting));
+    assert!(asks(host(&[feature::CHAT_HELD])));
+    assert!(!asks(host(&["chat"])), "an older host");
+    assert!(!asks(None), "no hello");
+    let both = opening(host(&[feature::CHAT_HELD]), "a1".to_string());
+    assert!(matches!(both.as_slice(), [Command::AskAboutWaiting, Command::ChatStart { .. }]), "asked before the chat starts");
+}

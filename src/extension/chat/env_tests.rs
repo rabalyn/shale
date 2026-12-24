@@ -427,6 +427,7 @@ impl Watch {
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
             ChatUpdate::UploadLimit(limit) => self.upload_limit = Some(limit),
+            ChatUpdate::Held { .. } => {}
             // a notice of an earlier connection, and a command the add-on stopped before it answered: what the inside says
             ChatUpdate::Earlier(inner) | ChatUpdate::Unanswered(inner) => self.take(*inner),
             // the end of a connection says nothing of what the account holds; the tests that restart the add-on look at the notices that follow it

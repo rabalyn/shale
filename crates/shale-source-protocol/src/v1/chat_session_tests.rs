@@ -37,7 +37,7 @@ fn ext_162_the_features_of_1_2_are_plain_names_and_a_1_2_pair_agrees_on_all_of_t
     let n = negotiate(&ours, &ours).unwrap();
     assert_eq!(n.version, ProtocolVersion::V1_2);
     let support = ChatSupport::of(&n);
-    assert_eq!(support, ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false });
+    assert_eq!(support, ChatSupport { timeline: true, send: true, trust: true, media: true, session_secret: true, net_allow: true, stored: false, held: false });
     assert!(support.any());
 }
 

@@ -62,6 +62,7 @@ impl ShaleApp {
             }
             return;
         }
+        self.trail_panel(ui);
         self.history_list(ui);
     }
 

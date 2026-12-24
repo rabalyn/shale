@@ -174,8 +174,9 @@ fn stamp(root: &Path) -> u64 {
             }
             let Ok(meta) = entry.metadata() else { continue };
             let path = entry.path();
-            // what the personal data check remembers about the files is written by the reading itself (SITE-099)
-            if path.ends_with(Path::new(".shale").join(SCAN_CACHE_FILE)) {
+            // what the personal data check remembers about the files is written by the reading itself (SITE-099), and what this device knows of
+            // the people and groups is written by a window beside a command (PPL-048): neither is read, so neither is a change of the vault
+            if [SCAN_CACHE_FILE, crate::device_local::GROUPS_SEEN_FILE].iter().any(|f| path.ends_with(Path::new(".shale").join(f))) {
                 continue;
             }
             let mut h = DefaultHasher::new();
@@ -252,6 +253,20 @@ mod tests {
             Ok(dir.join("A.md").exists())
         });
         (got, reads)
+    }
+
+    // spec: DATA-040, PPL-048
+    #[test]
+    fn data_040_the_two_files_that_say_nothing_about_the_vault_do_not_change_its_stamp() {
+        let d = vault("one-state-own-files");
+        std::fs::create_dir(d.join(".shale")).unwrap();
+        let before = stamp(&d);
+        for name in [SCAN_CACHE_FILE, crate::device_local::GROUPS_SEEN_FILE] {
+            std::fs::write(d.join(".shale").join(name), "{}").unwrap();
+            assert_eq!(stamp(&d), before, "{name}");
+        }
+        std::fs::write(d.join(".shale").join("settings.json"), "{}").unwrap();
+        assert_ne!(stamp(&d), before);
     }
 
     // spec: DATA-040

@@ -247,6 +247,7 @@ start-create-empty-hover = A new vault with nothing in it
 
 # templates #1215 (people of Update from event)
 tpl-event-removed = removed from the event
+tpl-event-reply-failed = The replies were not written into “{ $name }”: { $why }
 tpl-event-person-header = { $title } · person { $i } of { $n }
 tpl-event-person-added = { $name } is invited now: add them to the attendees?
 tpl-event-person-add = Add them to the attendees
@@ -1363,3 +1364,17 @@ change-type-off-synced = This note belongs to a synced address book
 change-type-move = Move the note to an address book?
 change-type-move-to = Move to { $name } ({ $folder })
 change-type-stay = Leave it here
+
+## Waiting changes (PPL-060, NAV-083)
+waiting-problem-link = The waiting file is a link and is not read.
+waiting-problem-content = The waiting file cannot be read.
+waiting-take = Take new value
+waiting-keep = Keep mine
+waiting-leave-empty = Leave empty
+waiting-add-number = Add as second number
+waiting-add-address = Add as second address
+waiting-update-list = Update the list
+waiting-keep-list = Keep as it is
+waiting-remove-here = Remove here too
+waiting-keep-person = Keep this person
+waiting-discard = Discard

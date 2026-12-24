@@ -192,10 +192,10 @@ impl Frame {
         (self.props != PropertiesView::Raw && self.folded.iter().any(|&i| self.blocks[i].header == b.header && self.blocks[i].kind == FoldKind::Front)).then_some(b)
     }
 
-    /// Whether the folded front matter is drawn as a card (EDIT-081): the editor then measures the card
+    /// Whether the folded front matter is drawn as a card (EDIT-081, and NAV-085 when a value of the note `waits`): the editor then measures the card
     /// ([`crate::properties_ui::card_height`]) and gives that to [`Frame::veiled`].
-    pub fn shows_card(&self) -> bool {
-        self.props == PropertiesView::Card && self.front_summary().is_some()
+    pub fn shows_card(&self, waits: bool) -> bool {
+        (self.props == PropertiesView::Card || waits) && self.front_summary().is_some()
     }
 
     /// The bytes of the first line of `text` while a summary or a card is painted over it, with the
