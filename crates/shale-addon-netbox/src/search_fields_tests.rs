@@ -116,6 +116,8 @@ fn nbx_019_the_words_are_compared_with_the_fields_of_the_account() {
     let net = lab();
     assert_eq!(titles(&page(&net, &rooms(&["wing"]), "north 224", "")), ["224"]);
     assert!(page(&net, &rooms(&["code"]), "north 224", "").hits.is_empty(), "`wing` is not set");
+    // no word is in the name: each field holds one of them, and `secret` is not searched but compared with
+    assert_eq!(titles(&page(&net, &rooms(&["wing", "secret"]), "north hush", "")), ["224"]);
 }
 
 // spec: NBX-019
@@ -213,8 +215,10 @@ fn nbx_020_without_the_definitions_a_form_is_probed_with_a_random_word() {
 fn nbx_020_a_type_without_an_object_is_neither_probed_nor_remembered() {
     let mut net = unnamed();
     let account = account(URL, values(&["dcim/racks"], &["wing"]));
-    page(&net, &account, "north", "");
+    assert_eq!(page(&net, &account, "north", "").next, None);
     assert_eq!(filters(&net, 0), Vec::<String>::new());
+    let objects = asked_since(&net, 0).into_iter().filter(|u| u.starts_with("dcim/racks/?limit=1&")).count();
+    assert_eq!(objects, 1, "one request says that the type has no object");
     net.put("dcim/racks", json!({"id": 9, "name": "maple", "custom_fields": {"wing": "north"}}));
     net.define("wing", "text", "loose", &["dcim.location", "dcim.rack"]);
     assert_eq!(titles(&page(&net, &account, "north", "")), ["maple"]);
