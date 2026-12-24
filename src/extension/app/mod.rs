@@ -506,7 +506,7 @@ impl AddonsApp {
 
     /// The capabilities of a downloaded add-on's manifest; none while there is no manifest (a shipped helper).
     pub fn capabilities(&self, id: &str) -> Option<Capabilities> {
-        self.env.installer.manifest(id).map(|m| m.capabilities)
+        self.env.installer.manifest(id).map(|m| m.granted())
     }
 
     /// Where a started add-on is; none while it was never started or was stopped.
@@ -545,7 +545,7 @@ impl AddonsApp {
         let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
         let mut config = Config::new(id, waker.clone());
         config.allow_experimental = self.env.allow_experimental;
-        config.timing = self.env.timing.clone();
+        config.timing = self.env.timing.clone().allowing_storage(self.capabilities(id).is_some_and(|c| c.storage));
         // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and the services (EXT-101 to EXT-103), and answers
         // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());

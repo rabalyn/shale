@@ -62,6 +62,9 @@ pub struct Capabilities {
     pub archive: bool,
     #[serde(default)]
     pub compose: bool,
+    /// The manifest has a `[storage]` table (EXT-490): set by [`Manifest::granted`], never read from `[capabilities]`.
+    #[serde(skip)]
+    pub storage: bool,
 }
 
 /// An action as the manifest declares it (EXT-013): the host draws it and confirms a destructive one.
@@ -153,6 +156,9 @@ pub struct Manifest {
     /// What the add-on keeps on this computer (feature `device-state`, EXT-486, TOML `[[state]]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub state: Vec<super::StateDecl>,
+    /// The databases the add-on keeps in its own folder (EXT-490, TOML `[storage]`): without it the folder cannot be written; an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<super::StorageDecl>,
     /// The engines of the add-on (feature `engines`, EXT-220, TOML `[[engines]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engines: Vec<EngineDecl>,
@@ -192,6 +198,11 @@ impl Manifest {
     /// Whether the add-on's accounts have something to sync (EXT-456): unless `account_schema.sync = false`.
     pub fn syncs_accounts(&self) -> bool {
         self.account_schema.as_ref().is_none_or(|s| s.sync)
+    }
+
+    /// What the add-on may do: the `[capabilities]` and whether it has a `[storage]` (EXT-490).
+    pub fn granted(&self) -> Capabilities {
+        Capabilities { storage: self.storage.is_some(), ..self.capabilities.clone() }
     }
 
     /// The declared families of the add-on (EXT-111): the `note_layout` when there is one, then the `note_layouts`, in order. The first is
@@ -481,6 +492,7 @@ pub(crate) mod fixtures {
             sinks: vec![],
             importers: vec![],
             state: vec![],
+            storage: None,
             engines: vec![],
             templates: vec![],
             catalogue: None,

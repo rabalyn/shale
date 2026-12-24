@@ -8,7 +8,7 @@ use crate::extension::host::Status;
 use crate::extension::package::installer::Kind;
 use crate::extension::services::banner::{banner, Banner};
 use crate::vault_state::VaultSettings;
-use shale_source_protocol::Capabilities;
+use shale_source_protocol::{Capabilities, Manifest};
 
 /// What the page says first while this system installs add-ons in the app: they come with Shale (EXT-083, EXT-027).
 pub const SHIPS_WITH_SHALE: &str = "Add-ons ship with Shale for now: the ones listed here come with this version and update with it. Installing more from a signed list is not built yet.";
@@ -118,6 +118,15 @@ pub fn capability_words(caps: &Capabilities) -> String {
     }
 }
 
+/// What a manifest lets an add-on do, in words: [`capability_words`] and what its `[storage]` adds (EXT-490).
+pub fn permission_words(manifest: &Manifest) -> String {
+    let words = capability_words(&manifest.capabilities);
+    match &manifest.storage {
+        Some(s) => format!("{words}; keeps files of its own on this computer (up to {})", crate::data_usage::human_bytes(s.max_size)),
+        None => words,
+    }
+}
+
 /// Why an add-on that is not here cannot be installed on this system (EXT-036, EXT-037, EXT-027).
 fn why_not(kind: Kind) -> String {
     kind.refusal().map(str::to_string).unwrap_or_else(|| SHIPS_WITH_SHALE_WHY.to_string())
@@ -152,7 +161,7 @@ impl Page {
                     name,
                     version: s.version.clone(),
                     source: if app.ships(&s.id) { Source::Ships } else { Source::Downloaded },
-                    capabilities: app.capabilities(&s.id).map(|c| capability_words(&c)).unwrap_or_else(|| CAPABILITIES_UNKNOWN.to_string()),
+                    capabilities: app.manifest(&s.id).map(|m| permission_words(&m)).unwrap_or_else(|| CAPABILITIES_UNKNOWN.to_string()),
                     grant: GrantView::of(vault.map(|v| &v.addon_grants), &s.id),
                     enabled: on,
                     can_start: on && matches!(status, None | Some(Status::Stopped)),

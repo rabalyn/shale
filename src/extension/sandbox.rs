@@ -9,11 +9,19 @@ use crate::sandbox::{Policy, Support};
 use shale_source_protocol::Capabilities;
 use std::path::Path;
 
-/// The policy of the helper `exe` of an extension whose manifest asks for `caps`, with `data` as its folder. A manifest
+/// The policy of the helper `exe` of an extension whose manifest asks for `caps`, with `data` as its folder, which it can write only with `caps.storage`. A manifest
 /// that wants the network gets it on any port (the manifest names no ports yet: EXT-009; on Windows a container cannot do that,
 /// so such an extension is refused there with the reason, EXT-068).
 pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
-    crate::sandbox::policies::extension_helper(exe, data, caps.network, &[])
+    let mut policy = crate::sandbox::policies::extension_helper(exe, data, caps.network, &[]);
+    // without `[storage]` the folder is for reading only (EXT-490). Windows keeps the container's permission on it (EXT-068).
+    #[cfg(not(windows))]
+    if !caps.storage {
+        let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
+        policy.write.retain(|w| *w != data);
+        policy.kept.retain(|k| *k != data);
+    }
+    policy
 }
 
 /// Why a helper under `policy` may not be started on a system that can do `support`, or `None` when it may: the

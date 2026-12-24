@@ -59,8 +59,8 @@ struct Brokered {
 }
 
 impl Launchers for Brokered {
-    fn launcher(&self, id: &str, helper: PathBuf, _caps: shale_source_protocol::Capabilities) -> std::io::Result<Box<dyn Launcher>> {
-        Ok(Box::new(BrokeredLauncher::new(id, helper, self.data_root.clone())))
+    fn launcher(&self, id: &str, helper: PathBuf, caps: shale_source_protocol::Capabilities) -> std::io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(BrokeredLauncher::new(id, helper, self.data_root.clone()).storage(caps.storage)))
     }
 }
 

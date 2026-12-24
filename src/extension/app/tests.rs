@@ -5,7 +5,7 @@
 #![cfg(test)]
 
 use super::grant::{revoke, GrantView, WriteGrant};
-use super::page::{capability_words, name_of, Page, Source, State, CAPABILITIES_UNKNOWN};
+use super::page::{capability_words, name_of, permission_words, Page, Source, State, CAPABILITIES_UNKNOWN};
 use super::requires::{needs, notice, record, Fix};
 use super::testkit::{fixture, linux, plain, quick, strings, wait_for, waker, VERSION};
 use super::{shipped_dir, Check};
@@ -14,6 +14,7 @@ use crate::extension::package::installer::Kind;
 use crate::extension::supervise::Timing;
 use crate::vault_state::{VaultData, VaultSettings};
 use shale_source_protocol::Capabilities;
+use shale_source_protocol::Manifest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -292,6 +293,15 @@ fn ext_087_the_page_says_why_nothing_is_installed_where_the_build_ships_its_add_
     assert_eq!(capability_words(&Capabilities::default()), "none: it cannot reach the network or start programs");
     assert_eq!(name_of("git-sync"), "Git sync");
     assert_eq!(name_of("zammad"), "Zammad");
+}
+
+// spec: EXT-490
+#[test]
+fn ext_490_the_permissions_of_an_add_on_with_storage_say_that_it_keeps_files_and_how_much() {
+    let manifest = |tail: &str| toml::from_str::<Manifest>(&format!("id = \"x\"\nname = \"X\"\nversion = \"1.0.0\"\nfamilies = [\"chat\"]\nprotocol = {{ min = \"1.0\", max = \"1.0\" }}\n{tail}")).unwrap();
+    let plain = "none: it cannot reach the network or start programs";
+    assert_eq!(permission_words(&manifest("")), plain);
+    assert_eq!(permission_words(&manifest("[storage]\nfiles = [\"*.db\"]\nmax_size = 1073741824")), format!("{plain}; keeps files of its own on this computer (up to 1.0 GB)"));
 }
 
 // ---------------------------------------------------------------- EXT-039: the words

@@ -62,6 +62,37 @@ pub fn check_state_decls(list: &[StateDecl]) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The most bytes a `[storage]` may name, and the most patterns it may list.
+pub const MAX_STORAGE_SIZE: u64 = 16 << 30;
+pub const MAX_STORAGE_FILES: usize = 16;
+
+/// The `[storage]` of a manifest (EXT-490): the files the add-on keeps in its own folder and how big they may get.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageDecl {
+    /// Paths below the add-on's folder, with `/`; `*` is any run of characters within one name.
+    pub files: Vec<String>,
+    /// The bytes of all of them that the person is told of.
+    pub max_size: u64,
+}
+
+/// A `[storage]` table: at least one pattern, each a path inside the folder, and a size within the limit.
+pub fn check_storage_decl(decl: &StorageDecl) -> Result<(), ValidationError> {
+    if decl.files.is_empty() {
+        return Err(fail("manifest.storage.files", "names no file".to_string()));
+    }
+    check_len("manifest.storage.files", decl.files.len(), MAX_STORAGE_FILES)?;
+    for f in &decl.files {
+        let name = |n: &str| !n.is_empty() && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.*".contains(&b));
+        if f.len() > 256 || !f.split('/').all(name) {
+            return Err(fail("manifest.storage.files", format!("{f:?} is not a path inside the add-on's folder")));
+        }
+    }
+    if decl.max_size == 0 || decl.max_size > MAX_STORAGE_SIZE {
+        return Err(fail("manifest.storage.max_size", format!("is 0 or more than {MAX_STORAGE_SIZE}")));
+    }
+    Ok(())
+}
+
 /// The params of `device/state`. `account` is left out for what belongs to the add-on as a whole; `vault` is the opaque id
 /// the host sent with the run, left out where the run has none.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,6 +214,34 @@ mod tests {
             assert!(check_state_decls(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
         }
         assert!(check_state_decls(&[decl("a", 1), decl("a", 2)]).is_err(), "twice");
+    }
+
+    // spec: EXT-490
+    #[test]
+    fn ext_490_a_storage_names_paths_inside_the_folder_and_a_size_within_the_limit() {
+        let storage = |files: &[&str], max_size| StorageDecl { files: files.iter().map(|f| f.to_string()).collect(), max_size };
+        check_storage_decl(&storage(&["*/matrix-sdk-*.sqlite3", "a.db"], MAX_STORAGE_SIZE)).unwrap();
+        let many = vec!["a"; MAX_STORAGE_FILES + 1];
+        for bad in [storage(&[], 1), storage(&many, 1), storage(&["a"], 0), storage(&["a"], MAX_STORAGE_SIZE + 1)] {
+            assert!(check_storage_decl(&bad).is_err(), "{bad:?}");
+        }
+        for path in ["", "/etc/passwd", "../x", "a/../x", "a//b", "a/.", "c:x", "a\\b", "a/"] {
+            assert!(check_storage_decl(&storage(&[path], 1)).is_err(), "{path:?}");
+        }
+    }
+
+    // spec: EXT-490
+    #[test]
+    fn ext_490_only_the_storage_table_grants_a_folder_to_write_and_validation_reads_it() {
+        use crate::validate::Validate;
+        let text = |tail: &str| format!("id = \"x\"\nname = \"X\"\nversion = \"1.0.0\"\nfamilies = [\"chat\"]\nprotocol = {{ min = \"1.0\", max = \"1.0\" }}\n{tail}");
+        let read = |tail: &str| toml::from_str::<crate::v1::Manifest>(&text(tail)).unwrap();
+        let without = read("[capabilities]\nnetwork = true\nstorage = true\n");
+        assert!(without.storage.is_none() && !without.granted().storage, "[capabilities] cannot say it");
+        let with = read("[capabilities]\nnetwork = true\n[storage]\nfiles = [\"*.db\"]\nmax_size = 10\n");
+        assert!(with.granted().storage && with.granted().network);
+        with.validate().unwrap();
+        assert!(read("[storage]\nfiles = [\"../x\"]\nmax_size = 10\n").validate().is_err());
     }
 
     #[test]

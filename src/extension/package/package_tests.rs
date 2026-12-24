@@ -509,7 +509,7 @@ fn ext_082_the_last_seen_version_is_kept_in_the_state_and_a_damaged_state_is_not
 #[test]
 fn ext_028_widening_names_what_was_off_and_is_on_now() {
     let none = Capabilities::default();
-    let all = Capabilities { network: true, oauth: true, programs: true, notify: true, archive: true, compose: true };
+    let all = Capabilities { network: true, oauth: true, programs: true, notify: true, archive: true, compose: true, storage: false };
     assert_eq!(widened(&none, &all), ["network", "oauth", "programs", "notify", "archive", "compose"]);
     assert!(widened(&all, &none).is_empty(), "less is not asked");
     assert!(widened(&all, &all).is_empty());
@@ -552,6 +552,25 @@ fn ext_442_an_update_that_drops_read_only_or_adds_a_post_path_asks_again() {
     let Outcome::AsksAgain(staged) = install_reading(&env, "v3", NEXT, "") else { panic!("dropping read_only should ask") };
     assert_eq!(staged.added, ["read_only"]);
     assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE), "the old version is still the one in use");
+}
+
+// spec: EXT-028, EXT-490
+#[test]
+fn ext_490_an_update_that_adds_or_widens_the_storage_asks_again() {
+    let env = Env::new("490-ask");
+    let storage = |files: &str, size: u64| format!("[storage]\nfiles = [{files}]\nmax_size = {size}");
+    assert!(matches!(install(&env, "v1", "zammad", SHALE, "", false).unwrap(), Outcome::Installed(_)));
+    let Outcome::AsksAgain(staged) = install(&env, "v2", "zammad", NEXT, &storage("\"a.db\"", 10), false).unwrap() else { panic!("a new storage should ask") };
+    assert_eq!(staged.added, ["storage"]);
+    env.store().discard(*staged);
+    assert!(matches!(install(&env, "v3", "zammad", NEXT, &storage("\"a.db\"", 10), true).unwrap(), Outcome::Installed(_)));
+    // the same and less is not asked
+    assert!(matches!(install(&env, "v4", "zammad", SHALE, &storage("\"a.db\"", 5), false).unwrap(), Outcome::Installed(_)));
+    for (tag, wider) in [("v5", storage("\"a.db\"", 6)), ("v6", storage("\"a.db\", \"b.db\"", 5))] {
+        let Outcome::AsksAgain(staged) = install(&env, tag, "zammad", NEXT, &wider, false).unwrap() else { panic!("{wider} should ask") };
+        assert_eq!(staged.added, ["storage"]);
+        env.store().discard(*staged);
+    }
 }
 
 #[test]
@@ -657,8 +676,8 @@ fn ext_081_a_package_is_in_a_program_folder_apart_from_the_data_folder_of_its_ad
     let helper = store.helper("zammad", linux()).unwrap();
     assert_eq!(helper, store.program_dir("zammad", SHALE).join("shale-source-zammad"));
     assert!(!work.exists(), "installing makes no data folder: the helper's first start does");
-    // the sandbox policy of the helper writes only its data folder and reads the program
-    let policy = crate::extension::sandbox::policy(&helper, &work, &Capabilities::default());
+    // the sandbox policy of a helper with `[storage]` writes only its data folder and reads the program
+    let policy = crate::extension::sandbox::policy(&helper, &work, &Capabilities { storage: true, ..Capabilities::default() });
     let abs = |p: &Path| std::path::absolute(p).unwrap();
     assert!(policy.write.iter().all(|w| !abs(&helper).starts_with(w)), "the program is not writable: {:?}", policy.write);
     assert!(policy.write.contains(&abs(&work)));

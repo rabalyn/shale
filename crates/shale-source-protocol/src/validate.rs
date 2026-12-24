@@ -209,6 +209,9 @@ impl Validate for Manifest {
         crate::v1::check_link_manifest(self)?;
         crate::v1::check_importers(&self.importers)?;
         crate::v1::check_state_decls(&self.state)?;
+        if let Some(storage) = &self.storage {
+            crate::v1::check_storage_decl(storage)?;
+        }
         crate::v1::check_engines(&self.engines)?;
         crate::v1::check_engine_programs(&self.capabilities, &self.engines)?;
         if let Some(c) = &self.catalogue {
@@ -428,6 +431,7 @@ mod tests {
             sinks: vec![],
             importers: vec![],
             state: vec![],
+            storage: None,
             engines: vec![],
             templates: vec![],
             catalogue: None,
