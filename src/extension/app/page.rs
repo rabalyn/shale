@@ -122,7 +122,7 @@ pub fn capability_words(caps: &Capabilities) -> String {
 pub fn permission_words(manifest: &Manifest) -> String {
     let words = capability_words(&manifest.capabilities);
     match &manifest.storage {
-        Some(s) => format!("{words}; keeps files of its own on this computer (up to {})", crate::data_usage::human_bytes(s.max_size)),
+        Some(s) => format!("{words}; keeps files of its own on this computer (up to {}): {}", crate::data_usage::human_bytes(s.max_size), s.why),
         None => words,
     }
 }

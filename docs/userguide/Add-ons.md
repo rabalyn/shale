@@ -29,7 +29,7 @@ Each add-on has one entry:
   add-on runs (Zammad, CalDAV, [[NetBox]] and [[Immich]] need no network of their own: they reach your server only through Shale); an add-on without that file shows "not
   known until it runs" and runs with the narrowest sandbox.
   An add-on cannot keep files of its own unless its permissions say so: then they end with "keeps files of its own on this
-  computer" and how much. Today that is only Matrix, for the databases of your chat (up to 1 GB, readable by you only). An
+  computer", how much and what they are. Today that is only Matrix, for the databases of your chat (up to 1 GB, readable by you only). An
   update that asks for this anew, or for more, asks you first.
 - **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
   that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**

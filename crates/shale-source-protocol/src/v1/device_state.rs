@@ -65,14 +65,27 @@ pub fn check_state_decls(list: &[StateDecl]) -> Result<(), ValidationError> {
 /// The most bytes a `[storage]` may name, and the most patterns it may list.
 pub const MAX_STORAGE_SIZE: u64 = 16 << 30;
 pub const MAX_STORAGE_FILES: usize = 16;
+const MAX_STORAGE_WHY: usize = 200;
 
 /// The `[storage]` of a manifest (EXT-490): the files the add-on keeps in its own folder and how big they may get.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageDecl {
-    /// Paths below the add-on's folder, with `/`; `*` is any run of characters within one name.
-    pub files: Vec<String>,
+    /// What the files are, in one line, shown to the person.
+    pub why: String,
     /// The bytes of all of them that the person is told of.
     pub max_size: u64,
+    /// The files, at least one.
+    pub files: Vec<StorageFile>,
+}
+
+/// One `[[storage.files]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageFile {
+    /// A path below the add-on's folder, with `/`; `*` is any run of characters within one name.
+    pub glob: String,
+    /// `sqlite`: a database, whose `-wal`, `-shm` and `-journal` belong to it. Absent or unknown: a file of any content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// A `[storage]` table: at least one pattern, each a path inside the folder, and a size within the limit.
@@ -81,7 +94,11 @@ pub fn check_storage_decl(decl: &StorageDecl) -> Result<(), ValidationError> {
         return Err(fail("manifest.storage.files", "names no file".to_string()));
     }
     check_len("manifest.storage.files", decl.files.len(), MAX_STORAGE_FILES)?;
-    for f in &decl.files {
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+    if decl.why.trim().is_empty() || decl.why.chars().count() > MAX_STORAGE_WHY || decl.why.chars().any(hidden) {
+        return Err(fail("manifest.storage.why", format!("is not one plain line of at most {MAX_STORAGE_WHY} characters")));
+    }
+    for f in decl.files.iter().map(|f| &f.glob) {
         let name = |n: &str| !n.is_empty() && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.*".contains(&b));
         if f.len() > 256 || !f.split('/').all(name) {
             return Err(fail("manifest.storage.files", format!("{f:?} is not a path inside the add-on's folder")));
@@ -219,7 +236,7 @@ mod tests {
     // spec: EXT-490
     #[test]
     fn ext_490_a_storage_names_paths_inside_the_folder_and_a_size_within_the_limit() {
-        let storage = |files: &[&str], max_size| StorageDecl { files: files.iter().map(|f| f.to_string()).collect(), max_size };
+        let storage = |files: &[&str], max_size| StorageDecl { why: "keys".into(), max_size, files: files.iter().map(|f| StorageFile { glob: f.to_string(), kind: None }).collect() };
         check_storage_decl(&storage(&["*/matrix-sdk-*.sqlite3", "a.db"], MAX_STORAGE_SIZE)).unwrap();
         let many = vec!["a"; MAX_STORAGE_FILES + 1];
         for bad in [storage(&[], 1), storage(&many, 1), storage(&["a"], 0), storage(&["a"], MAX_STORAGE_SIZE + 1)] {
@@ -227,6 +244,9 @@ mod tests {
         }
         for path in ["", "/etc/passwd", "../x", "a/../x", "a//b", "a/.", "c:x", "a\\b", "a/"] {
             assert!(check_storage_decl(&storage(&[path], 1)).is_err(), "{path:?}");
+        }
+        for why in [String::new(), " ".into(), "a\nb".into(), "a\u{202e}b".into(), "a".repeat(MAX_STORAGE_WHY + 1)] {
+            assert!(check_storage_decl(&StorageDecl { why: why.clone(), ..storage(&["a"], 1) }).is_err(), "{why:?}");
         }
     }
 
@@ -238,10 +258,10 @@ mod tests {
         let read = |tail: &str| toml::from_str::<crate::v1::Manifest>(&text(tail)).unwrap();
         let without = read("[capabilities]\nnetwork = true\nstorage = true\n");
         assert!(without.storage.is_none() && !without.granted().storage, "[capabilities] cannot say it");
-        let with = read("[capabilities]\nnetwork = true\n[storage]\nfiles = [\"*.db\"]\nmax_size = 10\n");
+        let with = read("[capabilities]\nnetwork = true\n[storage]\nwhy = \"keys\"\nmax_size = 10\n[[storage.files]]\nglob = \"*.db\"\nkind = \"sqlite\"\n");
         assert!(with.granted().storage && with.granted().network);
         with.validate().unwrap();
-        assert!(read("[storage]\nfiles = [\"../x\"]\nmax_size = 10\n").validate().is_err());
+        assert!(read("[storage]\nwhy = \"keys\"\nmax_size = 10\n[[storage.files]]\nglob = \"../x\"\n").validate().is_err());
     }
 
     #[test]

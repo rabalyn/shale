@@ -13,14 +13,19 @@ use std::path::Path;
 /// that wants the network gets it on any port (the manifest names no ports yet: EXT-009; on Windows a container cannot do that,
 /// so such an extension is refused there with the reason, EXT-068).
 pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
-    let mut policy = crate::sandbox::policies::extension_helper(exe, data, caps.network, &[]);
+    let policy = crate::sandbox::policies::extension_helper(exe, data, caps.network, &[]);
     // without `[storage]` the folder is for reading only (EXT-490). Windows keeps the container's permission on it (EXT-068).
     #[cfg(not(windows))]
-    if !caps.storage {
-        let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
-        policy.write.retain(|w| *w != data);
-        policy.kept.retain(|k| *k != data);
-    }
+    let policy = if caps.storage { policy } else { read_only_folder(policy, data) };
+    policy
+}
+
+/// `policy` without the right to write `data`, which it still reads (EXT-490).
+#[cfg(not(windows))]
+fn read_only_folder(mut policy: Policy, data: &Path) -> Policy {
+    let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
+    policy.write.retain(|w| *w != data);
+    policy.kept.retain(|k| *k != data);
     policy
 }
 

@@ -301,7 +301,7 @@ fn ext_490_the_permissions_of_an_add_on_with_storage_say_that_it_keeps_files_and
     let manifest = |tail: &str| toml::from_str::<Manifest>(&format!("id = \"x\"\nname = \"X\"\nversion = \"1.0.0\"\nfamilies = [\"chat\"]\nprotocol = {{ min = \"1.0\", max = \"1.0\" }}\n{tail}")).unwrap();
     let plain = "none: it cannot reach the network or start programs";
     assert_eq!(permission_words(&manifest("")), plain);
-    assert_eq!(permission_words(&manifest("[storage]\nfiles = [\"*.db\"]\nmax_size = 1073741824")), format!("{plain}; keeps files of its own on this computer (up to 1.0 GB)"));
+    assert_eq!(permission_words(&manifest("[storage]\nwhy = \"Keys\"\nmax_size = 1073741824\n[[storage.files]]\nglob = \"*.db\"")), format!("{plain}; keeps files of its own on this computer (up to 1.0 GB): Keys"));
 }
 
 // ---------------------------------------------------------------- EXT-039: the words
