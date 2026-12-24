@@ -867,8 +867,8 @@ impl LinkAssist {
         self.set_cursor_byte(ui, text, start + link.len());
         self.dms.open = false;
         ui.ctx().request_repaint();
-        // the app decides link or download from the note and the vault's setting (DMS-039); the link written above is the placeholder
-        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), flip: std::mem::take(&mut self.dms.flip) }))
+        // the app decides link or download from the note and the vault's setting (DMS-039); the link as written above is the placeholder (DMS-069)
+        (true, Some(EditorAction::PaperlessPick { id: row.id, title: row.title.clone(), link, flip: std::mem::take(&mut self.dms.flip) }))
     }
 
     /// The `[[x ` list of an add-on, when the query is one (EXT-024): the list is drawn and a pick writes its link (`changed` and `action` say so), and the query is none of the notes' list

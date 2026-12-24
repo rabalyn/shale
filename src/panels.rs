@@ -1145,7 +1145,7 @@ impl ShaleApp {
                 }
             }
             Modal::LinkConsent { request, note, vault } => keep = self.link_consent(&ctx, request, note, vault),
-            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link.as_deref()),
+            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link),
             Modal::AddonConsent(ask) => {
                 let ask = ask.clone();
                 let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {
