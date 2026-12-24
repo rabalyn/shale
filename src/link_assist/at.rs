@@ -36,11 +36,19 @@ struct Place {
     ch: usize,
     around: Range<usize>,
     was: String,
+    /// the bytes of the front matter above, which `range` and `around` move with; none for a selection inside it
+    head: Option<usize>,
+}
+
+/// The bytes of the front matter `text` begins with.
+fn front_len(text: &str) -> usize {
+    text.split_inclusive('\n').take(markdown::front_matter_lines(text)).map(str::len).sum()
 }
 
 impl Place {
     fn new(note: &Path, text: &str, range: Range<usize>) -> Place {
-        let mut from = range.start.saturating_sub(AROUND);
+        let head = Some(front_len(text)).filter(|&head| range.start >= head);
+        let mut from = range.start.saturating_sub(AROUND).max(head.unwrap_or(0));
         while !text.is_char_boundary(from) {
             from -= 1;
         }
@@ -48,7 +56,20 @@ impl Place {
         while !text.is_char_boundary(to) {
             to += 1;
         }
-        Place { note: note.to_path_buf(), ch: markdown::byte_to_char(text, range.start), range, around: from..to, was: text[from..to].to_string() }
+        Place { note: note.to_path_buf(), ch: markdown::byte_to_char(text, range.start), range, around: from..to, was: text[from..to].to_string(), head }
+    }
+
+    /// The place in `text`, moved by what the front matter above it grew or shrank: an autosave that stamps `created:` and `modified:` while the list is open
+    /// leaves the body as it was. None when the text around the place is another one.
+    fn moved_to(&self, text: &str) -> Option<Place> {
+        let old = self.head?;
+        let new = front_len(text);
+        let moved = |range: &Range<usize>| range.start - old + new..range.end - old + new;
+        let around = moved(&self.around);
+        (text.get(around.clone()) == Some(self.was.as_str())).then(|| {
+            let range = moved(&self.range);
+            Place { ch: markdown::byte_to_char(text, range.start), range, around, was: self.was.clone(), note: self.note.clone(), head: Some(new) }
+        })
     }
 
     fn unchanged(&self, text: &str) -> bool {
@@ -111,7 +132,11 @@ impl LinkAssist {
             return (false, None);
         }
         let place = match at.place.clone() {
-            Some(place) => place,
+            Some(place) => {
+                let place = place.moved_to(text).unwrap_or(place);
+                at.place = Some(place.clone());
+                place
+            }
             None => {
                 let place = self.selected_place(ui, note, text);
                 at.query = text[place.range.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
