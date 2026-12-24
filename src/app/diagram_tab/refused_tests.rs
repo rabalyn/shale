@@ -1,0 +1,167 @@
+//! A text the add-on does not take (EXT-367): it stays in the field with the reason, holds back nothing else that was changed, is asked about when the diagram is left, and is kept
+//! apart from the other edits in the recovery folder. Under the checks, `break:` names the line whose removal makes the test fail.
+
+use super::edit_tests::{apply, close, move_a, on_disk, open, plan_world, save, tab, type_into_a, typing_of, MOVED, PLAN};
+use super::ui_tests::W;
+use crate::extension::diagram::testkit::SaveOut;
+use crate::i18n::tr;
+use crate::ui_test_support::HeldClock;
+use std::path::Path;
+use test_dir::TestDir;
+
+/// What the protocol says of a text that is too long.
+const WHY: &str = "edit.text";
+
+/// Longer than the protocol takes.
+fn long() -> String {
+    "x".repeat(10_001)
+}
+
+/// A text for `a` that was applied and refused.
+fn refuse_a_text(w: &mut W) {
+    type_into_a(w);
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().doc.as_mut().unwrap().typing.as_mut().unwrap().text = long();
+    // (the field grows with the text: the button is where the next frames put it)
+    w.hl.frames(&mut w.app, 2);
+    w.click(&tr("diagram-text-apply"));
+    w.until("refused", |w| tab(w).doc.as_ref().is_some_and(|d| d.in_step() && d.typing.as_ref().is_some_and(|t| t.refused.is_some())));
+}
+
+/// `b` moved by one, and the change applied.
+fn move_b(w: &mut W) {
+    apply(w, "b", 1.0);
+    w.until("b moved", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_undo()));
+}
+
+fn text_on_disk(w: &W) -> String {
+    String::from_utf8(on_disk(w)).unwrap()
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_a_refused_text_does_not_hold_back_the_save_of_other_changes_and_stays_with_its_reason() {
+    let mut w = plan_world("diagram-refused-save", SaveOut::Good);
+    refuse_a_text(&mut w);
+    move_b(&mut w);
+    // break: `typed()` back in `waits`, `built` or `saving`
+    w.until("written by the autosave", |w| text_on_disk(w).contains("b 201 10"));
+    assert!(tab(&w).dirty(), "the text is not in the file");
+    assert_eq!(typing_of(&w).map(str::len), Some(10_001));
+    // break: the reason under the field in `typing_field`
+    assert!(w.says(WHY), "the reason stays after another change and its save");
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_a_text_that_is_still_typed_does_not_hold_back_the_save_of_other_changes() {
+    let mut w = plan_world("diagram-refused-unfinished", SaveOut::Good);
+    type_into_a(&mut w);
+    move_b(&mut w);
+    // break: `typed()` back in `waits`, `built` or `saving`
+    w.until("written by the autosave", |w| text_on_disk(w).contains("b 201 10"));
+    assert_eq!(typing_of(&w), Some("web"));
+    assert!(tab(&w).dirty() && !text_on_disk(&w).contains("text=web"));
+    save(&mut w);
+    assert!(text_on_disk(&w).contains("text=web"), "{}", text_on_disk(&w));
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_a_refused_text_is_asked_about_when_the_tab_is_closed_the_vault_switched_or_the_program_ends() {
+    for how in ["close", "switch", "quit"] {
+        let _clock = HeldClock::new();
+        let mut w = plan_world(&format!("diagram-refused-ask-{how}"), SaveOut::Good);
+        let recovery = TestDir::new("diagram-refused-ask-kept");
+        w.app.recovery.root = recovery.to_path_buf();
+        refuse_a_text(&mut w);
+        move_a(&mut w);
+        save(&mut w);
+        assert_eq!(on_disk(&w), MOVED, "{how}");
+        // break: the refused text in `diagrams_failed`; the question of `prepare_vault_switch`
+        match how {
+            "close" => close(&mut w),
+            "switch" => assert!(!w.app.prepare_vault_switch()),
+            _ => assert!(w.app.diagrams_hold_the_close(&w.hl.ctx().clone())),
+        }
+        w.hl.frames(&mut w.app, 2);
+        assert!(w.says(&tr("diagram-ask-title")), "{how}");
+    }
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_after_a_refused_text_and_more_changes_everything_is_offered_at_the_next_opening_and_can_be_saved() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-refused-offer", SaveOut::Good);
+    let recovery = TestDir::new("diagram-refused-offer-kept");
+    w.app.recovery.root = recovery.to_path_buf();
+    refuse_a_text(&mut w);
+    move_a(&mut w);
+    move_b(&mut w);
+    let (_, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    assert_eq!(on_disk(&w), PLAN);
+    open(&mut w);
+    // break: the refused text back among the edits of `rescue`
+    assert!(w.says(&tr("diagram-recovered")));
+    w.click(&tr("diagram-recovered-apply-tip"));
+    w.until("saved", |w| text_on_disk(w).contains("b 201 10"));
+    assert!(text_on_disk(&w).contains("a 15 17"), "{}", text_on_disk(&w));
+    assert_eq!(typing_of(&w).map(str::len), Some(10_001), "the refused text is shown again");
+    assert!(w.says(WHY));
+}
+
+/// Edits in the recovery folder with `bad` between a move of `a` and one of `b`; the diagram is opened again and they are applied.
+fn offered_with(tag: &str, bad: serde_json::Value) -> (W, TestDir) {
+    let mut w = plan_world(tag, SaveOut::Good);
+    let recovery = TestDir::new(&format!("{tag}-kept"));
+    w.app.recovery.root = recovery.to_path_buf();
+    move_a(&mut w);
+    move_b(&mut w);
+    let (placed, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    let json = placed.iter().find(|p| p.to_string_lossy().ends_with(".json")).expect("the edits").clone();
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    saved["edits"].as_array_mut().unwrap().insert(1, serde_json::json!({"page": "p1", "ops": [bad]}));
+    let page = saved["edits"][0]["page"].clone();
+    saved["edits"][1]["page"] = page;
+    std::fs::write(&json, serde_json::to_vec(&saved).unwrap()).unwrap();
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    open(&mut w);
+    assert!(w.says(&tr("diagram-recovered")));
+    w.click(&tr("diagram-recovered-apply-tip"));
+    w.until("the good part is saved", |w| text_on_disk(w).contains("a 15 17"));
+    (w, recovery)
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_kept_edits_with_a_step_that_cannot_be_applied_are_applied_up_to_it_and_the_rest_is_named() {
+    let _clock = HeldClock::new();
+    for (tag, bad) in [("diagram-refused-invalid", serde_json::json!({"op": "set_text", "id": "a", "text": long()})), ("diagram-refused-unknown", serde_json::json!({"op": "move", "ids": ["zz"], "dx": 1.0, "dy": 0.0}))] {
+        // break: the prefix taken in `offer` (invalid op); the `Some` arm of the rebase reply (an op the add-on refuses)
+        let (w, _recovery) = offered_with(tag, bad);
+        assert!(text_on_disk(&w).contains("b 200 10"), "what comes after the bad step is not applied: {}", text_on_disk(&w));
+        let said = super::edit_tests::toasts(&w);
+        assert!(said.contains(".unsaved-edits") && said.contains('2'), "{tag}: {said}");
+    }
+}
+
+// spec: EXT-367, EXT-356
+#[test]
+fn ext_367_a_refused_text_of_a_diagram_that_became_a_conflict_copy_is_kept_in_the_recovery_folder() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-refused-conflict", SaveOut::Good);
+    let recovery = TestDir::new("diagram-refused-conflict-kept");
+    w.app.recovery.root = recovery.to_path_buf();
+    refuse_a_text(&mut w);
+    move_a(&mut w);
+    crate::fsutil::write_atomic(&w.vault.join("Plan.boxes"), b"boxes\na 99 99\nb 200 10\npage p2\nc 10 10\n").unwrap();
+    save(&mut w);
+    // break: `let_go_of_diagram` forgetting the tab without the text
+    let said = super::edit_tests::toasts(&w);
+    let kept = w.app.recovery.root.join(crate::today::today_string()).join("Plan.boxes.unsaved-text.txt");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap_or_default(), long(), "{said}");
+    assert!(said.contains(&kept.display().to_string()), "{said}");
+}

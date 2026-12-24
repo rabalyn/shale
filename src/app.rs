@@ -2032,6 +2032,7 @@ impl ShaleApp {
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             let bad = rel_to_string(&bad);
             self.toast(format!("“{bad}” has changes that could not be saved, so the vault is not switched"));
+            self.ask_about_unsaved_diagrams();
             return false;
         }
         true

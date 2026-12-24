@@ -109,7 +109,7 @@ impl ShaleApp {
         });
         if let Some(copy) = conflict {
             // the copy holds the edits: the tab takes the other version from the disk
-            self.diagram_tabs.forget(rel);
+            self.let_go_of_diagram(rel);
             self.toast(conflict_message(&name, &rel_to_string(&copy)));
         } else if message.is_none() && kept.is_none() {
             self.history.note_saved(rel);
@@ -144,7 +144,7 @@ impl ShaleApp {
         };
         match crate::vault::write_conflict_copy(&tree, &v.root, rel, &built.bytes) {
             Ok(copy) => {
-                self.diagram_tabs.forget(rel);
+                self.let_go_of_diagram(rel);
                 self.toast(tr_args("diagram-saved-separately", &[("copy", rel_to_string(&copy).as_str())]));
             }
             Err(e) => {
@@ -152,6 +152,24 @@ impl ShaleApp {
                 self.toast(tr_args("diagram-save-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]));
             }
         }
+    }
+
+    /// Forgets the tab of `rel` after its changes went into another file. A text that is in no change goes to the recovery folder first; when that does not work the tab stays.
+    fn let_go_of_diagram(&mut self, rel: &Path) {
+        let text = self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).and_then(|d| d.held_text());
+        if let Some(text) = text {
+            let mut kept = rel.as_os_str().to_os_string();
+            kept.push(crate::app::diagram_tab::recover::LONG_TEXT);
+            let name = rel_to_string(rel);
+            match self.place_text(&format!("diagram-text-{name}"), Path::new(&kept), &text) {
+                Ok(file) => self.toast(tr_args("diagram-text-kept", &[("name", name.as_str()), ("where", &file.display().to_string())])),
+                Err(why) => {
+                    self.toast(tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]));
+                    return;
+                }
+            }
+        }
+        self.diagram_tabs.forget(rel);
     }
 
     /// Each frame before the autosave: the answers of the add-ons about edits, of every tab, shown or not.
@@ -164,9 +182,8 @@ impl ShaleApp {
                 tab.apply_typed();
             }
             tab.pump_edits();
-            let dirty = tab.dirty();
             if let Some(doc) = tab.doc.as_mut() {
-                doc.retry.look(dirty, doc.last_edit);
+                doc.retry.look(doc.changed(), doc.last_edit);
                 if doc.save_wanted() {
                     if let Some(session) = tab.session.as_ref() {
                         doc.start_build(session);

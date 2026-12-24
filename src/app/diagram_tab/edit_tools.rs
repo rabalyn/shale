@@ -4,8 +4,11 @@
 use super::edit::{Doc, Notice, Typing};
 use super::tab::DiagramTab;
 use crate::i18n::{tr, tr_args};
-use eframe::egui::{self, Color32, Key, Modifiers, Rect, Ui, Vec2};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, RichText, Ui, Vec2};
 use shale_source_protocol::{DisplayItem, EditOp, NewShape, StyleKey};
+
+/// The most height of the field of a text; more lines scroll.
+const TEXT_FIELD_HEIGHT: f32 = 96.0;
 
 /// The colours offered for the fill, the line and the text.
 const COLOURS: [&str; 8] = ["none", "#ffffff", "#000000", "#dae8fc", "#d5e8d4", "#ffe6cc", "#f8cecc", "#e1d5e7"];
@@ -172,23 +175,28 @@ impl DiagramTab {
         // (taken before the field, or Ctrl+Enter would become a new line in it)
         let done = had && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         let left = had && ui.input(|i| i.key_pressed(Key::Escape));
-        let field = ui.add(egui::TextEdit::multiline(&mut typing.text).id(id).desired_rows(1).desired_width(220.0).hint_text(tr("diagram-text")));
+        // (a long text scrolls: a field as tall as the text would push the buttons below it out of the window)
+        let text = egui::TextEdit::multiline(&mut typing.text).id(id).desired_rows(1).desired_width(220.0).hint_text(tr("diagram-text"));
+        let field = egui::ScrollArea::vertical().id_salt("diagram-text-scroll").max_height(TEXT_FIELD_HEIGHT).max_width(240.0).show(ui, |ui| ui.add(text)).inner;
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, tr("diagram-text-field")));
         if field.changed() {
-            typing.refused = false;
+            typing.refused = None;
         }
-        if ui.memory(|m| m.focused().is_none()) && !left && !typing.refused {
+        if ui.memory(|m| m.focused().is_none()) && !left && typing.refused.is_none() {
             field.request_focus();
         }
         let apply = ui.button(tr("diagram-text-apply")).clicked();
         if apply {
-            typing.refused = false;
+            typing.refused = None;
         }
         if done || (field.lost_focus() && !left) || apply {
             *ask = Some(Ask::Typed);
         }
         if ui.button(tr("diagram-drop-text")).clicked() || left {
             *ask = Some(Ask::DropTyped);
+        }
+        if let Some(why) = &typing.refused {
+            ui.label(RichText::new(tr_args("diagram-text-refused", &[("why", why.as_str())])).color(crate::theme::palette().link_missing));
         }
     }
 
@@ -229,7 +237,7 @@ impl DiagramTab {
         self.apply_typed();
         let takes = self.takes_edits();
         if let Some(doc) = self.doc.as_mut().filter(|d| takes && d.typing.is_none()) {
-            doc.typing = Some(Typing { page, id, original: Some(text.clone()), text, refused: false });
+            doc.typing = Some(Typing { page, id, original: Some(text.clone()), text, refused: None });
         }
     }
 

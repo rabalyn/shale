@@ -1,7 +1,7 @@
 //! Edits of a diagram that could not be saved (EXT-367): the form they have in the recovery folder, and finding them again when the diagram is opened. The recovery folder is
 //! not Shale's alone, so what is read from it is held to limits and every op is checked before it is offered.
 
-use super::edit::Step;
+use super::edit::{Step, Typing};
 use crate::vault::Stamp;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::validate::Validate;
@@ -12,6 +12,11 @@ use std::sync::Arc;
 /// Added to the diagram's file name: the edits, and the bytes they start from when the recovery copy under the name itself is not them.
 pub(super) const EDITS: &str = ".unsaved-edits.json";
 pub(super) const BASE: &str = ".unsaved-base";
+/// Texts too long to be among the edits, as plain text.
+pub(in crate::app) const LONG_TEXT: &str = ".unsaved-text.txt";
+/// The longest text that is kept with the edits, and so shown again.
+pub(super) const MAX_HELD_TEXT: usize = 256 << 10;
+const MAX_HELD_TEXTS: usize = 64;
 /// Beside a file of edits that were applied and written: it is not offered again.
 const DONE: &str = ".applied";
 const MAX_TEXT: u64 = 4 << 20;
@@ -27,6 +32,20 @@ struct Saved {
     file: String,
     base: String,
     edits: Vec<SavedStep>,
+    /// Texts that are in no edit: they are shown in the field again, never applied by themselves when the add-on refused them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    texts: Vec<SavedText>,
+    /// How many texts are in the file beside this one.
+    #[serde(default)]
+    long_texts: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedText {
+    page: String,
+    id: String,
+    text: String,
+    refused: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -40,6 +59,11 @@ pub(crate) struct Offer {
     pub(super) json: PathBuf,
     pub(super) base: Arc<[u8]>,
     pub(super) steps: Vec<Step>,
+    /// The steps from the first one that cannot be applied on, and why it cannot.
+    pub(super) rest: Vec<Step>,
+    pub(super) why: String,
+    pub(super) texts: Vec<Typing>,
+    pub(super) long_texts: usize,
 }
 
 /// The name a file has in the JSON.
@@ -47,9 +71,10 @@ fn file_name(abs: &Path) -> String {
     crate::known_vaults::canonical(abs).to_string_lossy().into_owned()
 }
 
-pub(super) fn text<'a>(abs: &Path, base: &[u8], steps: impl Iterator<Item = &'a Step>) -> Vec<u8> {
+pub(super) fn text<'a>(abs: &Path, base: &[u8], steps: impl Iterator<Item = &'a Step>, texts: &[Typing], long_texts: usize) -> Vec<u8> {
     let edits = steps.map(|s| SavedStep { page: s.page.clone(), ops: s.ops.clone() }).collect();
-    let saved = Saved { version: 1, file: file_name(abs), base: Stamp::of_bytes(base).token(), edits };
+    let texts = texts.iter().map(|t| SavedText { page: t.page.clone(), id: t.id.clone(), text: t.text.clone(), refused: t.refused.clone() }).collect();
+    let saved = Saved { version: 1, file: file_name(abs), base: Stamp::of_bytes(base).token(), edits, texts, long_texts };
     serde_json::to_vec(&saved).unwrap_or_default()
 }
 
@@ -139,17 +164,20 @@ fn read(json: &Path) -> Read {
     serde_json::from_slice::<Saved>(&text).ok().filter(|s| s.version == 1).map_or(Read::Unusable, Read::Saved)
 }
 
-/// The edits of `saved` when they can be applied; `Kept` when there are too many of them.
+/// The edits of `saved` when something of them can be applied or shown: the steps up to the first that cannot be, and the rest apart; `Kept` when there are too many of them.
 fn offer(saved: Saved, json: &Path, folder: &Path, name: &str, disk: &[u8]) -> Option<Found> {
-    if saved.edits.len() > MAX_STEPS {
+    if saved.edits.len() > MAX_STEPS || saved.texts.len() > MAX_HELD_TEXTS {
         return Some(Found::Kept(json.to_path_buf()));
     }
-    if saved.edits.is_empty() || saved.edits.iter().any(|s| s.ops.is_empty() || s.ops.iter().any(|o| o.validate().is_err())) {
+    if saved.edits.is_empty() && saved.texts.is_empty() && saved.long_texts == 0 {
         return None;
     }
     let base: Arc<[u8]> = if Stamp::of_bytes(disk).token() == saved.base { disk.into() } else { base_beside(folder, name, &saved.base)?.into() };
-    let steps = saved.edits.into_iter().map(|s| Step { page: s.page, ops: s.ops }).collect();
-    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps }))
+    let mut steps: Vec<Step> = saved.edits.into_iter().map(|s| Step { page: s.page, ops: s.ops }).collect();
+    let bad = steps.iter().enumerate().find_map(|(at, s)| if s.ops.is_empty() { Some((at, String::new())) } else { s.ops.iter().find_map(|o| o.validate().err()).map(|e| (at, e.to_string())) });
+    let (rest, why) = bad.map_or_else(|| (Vec::new(), String::new()), |(at, why)| (steps.split_off(at), why));
+    let texts = saved.texts.into_iter().map(|t| Typing { page: t.page, id: t.id, original: None, text: t.text, refused: t.refused }).collect();
+    Some(Found::Offer(Offer { json: json.to_path_buf(), base, steps, rest, why, texts, long_texts: saved.long_texts }))
 }
 
 /// The copy of the bytes with the fingerprint `token` among the recovery files of the diagram `name`.

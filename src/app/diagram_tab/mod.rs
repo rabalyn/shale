@@ -32,6 +32,8 @@ mod edit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod refused_tests;
+#[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
 mod ui_tests;
@@ -162,7 +164,7 @@ impl DiagramTabs {
 
     /// When each diagram that waits for a save is due (not one whose answer is on its way: that wakes the window).
     pub(super) fn due(&self, wait: Duration, limit: Duration) -> impl Iterator<Item = (PathBuf, Instant)> + '_ {
-        self.dirty().filter_map(move |(rel, t)| t.doc.as_ref().filter(|d| !d.waits()).map(|d| (rel.clone(), if d.save_wanted() { d.last_edit } else { d.retry.due(d.last_edit, wait, limit) })))
+        self.dirty().filter_map(move |(rel, t)| t.doc.as_ref().filter(|d| d.changed() && !d.waits()).map(|d| (rel.clone(), if d.save_wanted() { d.last_edit } else { d.retry.due(d.last_edit, wait, limit) })))
     }
 
     /// The tab of `rel` is made anew with its next frame, from the file on disk.

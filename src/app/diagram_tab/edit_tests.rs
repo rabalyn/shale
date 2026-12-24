@@ -15,62 +15,62 @@ use test_dir::TestDir;
 
 /// A guard against a hang, not a time that is measured.
 const LONG: std::time::Duration = std::time::Duration::from_secs(120);
-const PLAN: &[u8] = b"boxes\n# kept comment\na 10 10\nb 200 10\npage p2\nc 10 10\n";
-const MOVED: &[u8] = b"boxes\n# kept comment\na 15 17\nb 200 10\npage p2\nc 10 10\n";
+pub(super) const PLAN: &[u8] = b"boxes\n# kept comment\na 10 10\nb 200 10\npage p2\nc 10 10\n";
+pub(super) const MOVED: &[u8] = b"boxes\n# kept comment\na 15 17\nb 200 10\npage p2\nc 10 10\n";
 const THEIRS: &[u8] = b"boxes\na 99 99\nb 200 10\npage p2\nc 10 10\n";
 
-fn script(save: SaveOut) -> Script {
+pub(super) fn script(save: SaveOut) -> Script {
     Script { save, ..Script::default() }
 }
 
-fn tab(w: &W) -> &DiagramTab {
+pub(super) fn tab(w: &W) -> &DiagramTab {
     w.app.diagram_tabs.get(Path::new("Plan.boxes")).expect("the tab")
 }
 
-fn open(w: &mut W) {
+pub(super) fn open(w: &mut W) {
     w.app.open(Path::new("Plan.boxes"), false);
     w.until("the page is shown", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_some_and(|t| t.shown().is_some() && t.doc.is_some()));
 }
 
-fn plan_world(tag: &str, save: SaveOut) -> W {
+pub(super) fn plan_world(tag: &str, save: SaveOut) -> W {
     let mut w = world(tag, &[("Plan.boxes", PLAN)], true, script(save));
     open(&mut w);
     w
 }
 
 /// The box `a` moved by 5 and 7.
-fn move_a(w: &mut W) {
+pub(super) fn move_a(w: &mut W) {
     w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().apply(vec![EditOp::Move { ids: vec!["a".into()], dx: 5.0, dy: 7.0 }]);
     w.until("the change is applied", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| !d.waits()));
 }
 
 /// Asks for a save and waits until it is over, written or not.
-fn save(w: &mut W) {
+pub(super) fn save(w: &mut W) {
     ask_save(w);
     w.until("the save is over", |w| !saving(w));
 }
 
-fn ask_save(w: &mut W) {
+pub(super) fn ask_save(w: &mut W) {
     let tree = w.app.hold_sync_tree_following().expect("the tree is free");
     w.app.save_diagram(&tree, Path::new("Plan.boxes"));
 }
 
-fn saving(w: &W) -> bool {
+pub(super) fn saving(w: &W) -> bool {
     w.app.diagram_tabs.saving().next().is_some()
 }
 
-fn on_disk(w: &W) -> Vec<u8> {
+pub(super) fn on_disk(w: &W) -> Vec<u8> {
     std::fs::read(w.vault.join("Plan.boxes")).unwrap()
 }
 
 /// The names of the files of the vault, but for the app's own folders.
-fn files(folder: &Path) -> Vec<String> {
+pub(super) fn files(folder: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
     out.sort();
     out
 }
 
-fn toasts(w: &W) -> String {
+pub(super) fn toasts(w: &W) -> String {
     w.app.toasts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n")
 }
 
@@ -289,7 +289,7 @@ fn ext_356_the_same_file_edited_in_two_windows_keeps_both_edits() {
     assert!(String::from_utf8(std::fs::read(a.vault.join(copy)).unwrap()).unwrap().contains("b 201 10"));
 }
 
-fn apply(w: &mut W, id: &str, dx: f64) {
+pub(super) fn apply(w: &mut W, id: &str, dx: f64) {
     w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().apply(vec![EditOp::Move { ids: vec![id.into()], dx, dy: 0.0 }]);
 }
 
@@ -534,7 +534,7 @@ fn unsaveable(tag: &str) -> W {
     w
 }
 
-fn close(w: &mut W) {
+pub(super) fn close(w: &mut W) {
     let at = w.app.tabbar.active;
     w.app.close_tab(at);
     w.hl.frames(&mut w.app, 2);
@@ -616,12 +616,12 @@ fn middle(w: &W, id: &str) -> Pos2 {
     t.camera.view(t.canvas).to_screen(Pos2::new(x + width / 2.0, y + height / 2.0))
 }
 
-fn pick(w: &mut W, id: &str) {
+pub(super) fn pick(w: &mut W, id: &str) {
     let at = middle(w, id);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
 }
 
-fn items(w: &W) -> Vec<String> {
+pub(super) fn items(w: &W) -> Vec<String> {
     tab(w).shown().map_or_else(Vec::new, |s| s.page.items.iter().map(|i| i.id.clone()).collect())
 }
 
@@ -727,12 +727,12 @@ fn ext_364_a_text_that_is_being_typed_keeps_the_file_from_being_opened_again() {
     assert_eq!(tab(&w).doc.as_ref().unwrap().typing.as_ref().map(|t| t.text.as_str()), Some("web"));
 }
 
-fn typing_of(w: &W) -> Option<&str> {
+pub(super) fn typing_of(w: &W) -> Option<&str> {
     tab(w).doc.as_ref().and_then(|d| d.typing.as_ref()).map(|t| t.text.as_str())
 }
 
 /// Selects `a`, opens its text field and types `web` into it.
-fn type_into_a(w: &mut W) {
+pub(super) fn type_into_a(w: &mut W) {
     pick(w, "a");
     w.click(&tr("diagram-text-tip"));
     w.hl.frames(&mut w.app, 2);

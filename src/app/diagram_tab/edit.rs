@@ -4,9 +4,10 @@
 
 use super::tab::{DiagramTab, Why};
 use crate::extension::diagram::{Built, DiagramError, Edited, Reply, Session};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::scheduler::Retry;
 use crate::vault::Stamp;
+use shale_source_protocol::validate::Validate;
 use shale_source_protocol::EditOp;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -36,8 +37,8 @@ pub(crate) struct Typing {
     /// The text the field began with; none for one that was refused, which is a change whatever it says.
     pub original: Option<String>,
     pub text: String,
-    /// The add-on did not take it: it stays in the field until the person changes, applies or drops it.
-    pub refused: bool,
+    /// Why the add-on did not take it: it stays in the field until the person changes, applies or drops it.
+    pub refused: Option<String>,
 }
 
 impl Typing {
@@ -45,10 +46,17 @@ impl Typing {
         self.original.as_ref() != Some(&self.text)
     }
 
+    fn copy(&self) -> Typing {
+        Typing { page: self.page.clone(), id: self.id.clone(), original: self.original.clone(), text: self.text.clone(), refused: self.refused.clone() }
+    }
+
     fn step(&self) -> Step {
         Step { page: self.page.clone(), ops: vec![EditOp::SetText { id: self.id.clone(), text: self.text.clone() }] }
     }
 }
+
+/// A step the add-on refuses to apply again, after so many that it took.
+pub(crate) type Stopped = Option<(usize, String)>;
 
 /// Something that happened to the edits, for a message.
 pub(crate) enum Notice {
@@ -63,7 +71,7 @@ pub(crate) enum Notice {
 enum InStep {
     Yes,
     Due,
-    Running(Reply<()>),
+    Running(Reply<Stopped>),
     Failed,
 }
 
@@ -104,6 +112,10 @@ pub(crate) struct Doc {
     pub connecting: Option<String>,
     /// The item whose text is being typed, and the text so far.
     pub typing: Option<Typing>,
+    /// Texts that were not taken while the field held another one: each comes into the field when it is free.
+    aside: VecDeque<Typing>,
+    /// The log was taken from the recovery folder and the add-on has not applied it yet.
+    restoring: bool,
     /// How many ids were given.
     given: u64,
 }
@@ -139,28 +151,58 @@ impl Doc {
             resizing: None,
             connecting: None,
             typing: None,
+            aside: VecDeque::new(),
+            restoring: false,
             given: 0,
         }
     }
 
-    /// Something is not in the file: a change, or text in the field that differs from what was there.
+    /// Something is not in the file: a change, or text in the field that differs from what was there. Such a text never holds back the save of the changes.
     pub(crate) fn dirty(&self) -> bool {
-        self.changed() || self.typed().is_some()
+        self.changed() || self.typed().is_some() || !self.aside.is_empty()
     }
 
     /// Changes that were given to the add-on or wait for it.
-    fn changed(&self) -> bool {
+    pub(in crate::app) fn changed(&self) -> bool {
         self.flight.is_some() || !self.queue.is_empty() || !self.log.is_empty()
     }
 
-    /// The text in the field, when it differs: a file is not written and the tab not let go while there is one.
+    /// The text in the field, when it differs: the tab is not let go while there is one.
     pub(crate) fn typed(&self) -> Option<&Typing> {
         self.typing.as_ref().filter(|t| t.changed())
     }
 
     /// How many changes are not in the file.
     pub(crate) fn unsaved(&self) -> usize {
-        self.log.len() + self.queue.len() + usize::from(self.flight.is_some()) + usize::from(self.typed().is_some())
+        self.log.len() + self.queue.len() + usize::from(self.flight.is_some()) + usize::from(self.typed().is_some()) + self.aside.len()
+    }
+
+    /// Why a text of the person was not taken, while there is one.
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        self.typing.iter().chain(&self.aside).find_map(|t| t.refused.as_deref())
+    }
+
+    /// The texts that are in no change: the field's when it differs, and those that wait for the field.
+    fn held_texts(&self) -> impl Iterator<Item = &Typing> {
+        self.typed().into_iter().chain(&self.aside)
+    }
+
+    /// The same as plain text, for the recovery folder; none when there is no such text.
+    pub(crate) fn held_text(&self) -> Option<Vec<u8>> {
+        let texts: Vec<&str> = self.held_texts().map(|t| t.text.as_str()).collect();
+        (!texts.is_empty()).then(|| texts.join("\n\n").into_bytes())
+    }
+
+    /// Into the field when it is free, else behind it.
+    fn hold_back(&mut self, text: Typing) {
+        self.aside.push_back(text);
+        self.next_held();
+    }
+
+    fn next_held(&mut self) {
+        if self.typing.is_none() {
+            self.typing = self.aside.pop_front();
+        }
     }
 
     /// No op is on its way, and the session holds what the window holds.
@@ -176,17 +218,17 @@ impl Doc {
     /// at the times of the retry.
     pub(crate) fn waits(&self) -> bool {
         let queued = !self.queue.is_empty() && !matches!(self.step, InStep::Failed);
-        self.flight.is_some() || queued || self.building.is_some() || matches!(self.step, InStep::Due | InStep::Running(_)) || self.typed().is_some()
+        self.flight.is_some() || queued || self.building.is_some() || matches!(self.step, InStep::Due | InStep::Running(_))
     }
 
     /// The checked file that holds every change.
     pub(crate) fn built(&self) -> Option<&Built> {
-        self.built.as_ref().filter(|b| self.idle() && self.typed().is_none() && b.covered == self.log.len())
+        self.built.as_ref().filter(|b| self.idle() && b.covered == self.log.len())
     }
 
     /// A save that was asked for is on its way.
     pub(crate) fn saving(&self) -> bool {
-        self.want_save && self.changed() && self.typed().is_none()
+        self.want_save && self.changed()
     }
 
     pub(crate) fn save_wanted(&self) -> bool {
@@ -262,8 +304,6 @@ impl Doc {
     /// The answer to the op on its way; the page to show again when it changed.
     fn answered(&mut self, result: Result<Edited, DiagramError>) -> Option<String> {
         let (_, step, kind) = self.flight.take()?;
-        // (what the step would have typed, for the field, should the add-on not take it)
-        let would_type = typed_in(&step).filter(|_| matches!(kind, Kind::New));
         match result {
             Ok(edited) => {
                 self.error = None;
@@ -289,23 +329,59 @@ impl Doc {
             }
             Err(e) => {
                 let page = step.page.clone();
+                let why = e.to_string();
+                // (what the step and those behind it would have typed, for the field)
+                let new = std::iter::once((&step, kind)).chain(self.queue.iter().map(|(s, k)| (s, *k))).filter(|(_, k)| matches!(k, Kind::New));
+                let texts: Vec<Typing> = new.filter_map(|(s, _)| typed_in(s, &why)).collect();
                 // (whether the add-on made the op is not known: the session is brought back to `log`. An undo or redo step stays where it was, and what waited behind it is based on it)
                 match kind {
                     Kind::Undo => self.undo.push(step),
                     Kind::Redo => self.redo.push(step),
                     Kind::New => {}
                 }
-                self.notices.push(Notice::Dropped(1 + self.queue.len(), e.to_string()));
-                if self.typing.is_none() {
-                    let waiting = self.queue.iter().filter(|(_, k)| matches!(k, Kind::New)).find_map(|(s, _)| typed_in(s));
-                    self.typing = would_type.or(waiting);
-                }
+                self.notices.push(Notice::Dropped(1 + self.queue.len(), why.clone()));
+                texts.into_iter().for_each(|t| self.hold_back(t));
                 self.queue.clear();
-                self.error = Some(e.to_string());
+                self.error = Some(why);
                 self.step = InStep::Due;
                 Some(page)
             }
         }
+    }
+
+    /// The steps from the recovery folder that are not applied, and why: the texts they would have set are shown, and the file that keeps them all is named.
+    fn leave_out(&mut self, rest: &[Step], why: &str) {
+        if rest.is_empty() {
+            return;
+        }
+        rest.iter().filter_map(|s| typed_in(s, why)).for_each(|t| self.hold_back(t));
+        let file = self.recovered.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        self.notices.push(Notice::Told(tr_args("diagram-recovered-part", &[("count", rest.len().to_string().as_str()), ("file", file.as_str()), ("why", why)])));
+    }
+
+    /// The add-on holds the log, or refuses a step of it.
+    fn rebased(&mut self, result: Result<Stopped, DiagramError>) {
+        let restoring = std::mem::take(&mut self.restoring);
+        let why = match result {
+            Ok(None) => {
+                self.step = InStep::Yes;
+                return;
+            }
+            // (kept edits: what the add-on took is what there is, and the file in the recovery folder keeps the rest)
+            Ok(Some((applied, why))) if restoring => {
+                let rest = self.log.split_off(applied.min(self.log.len()));
+                self.step = InStep::Yes;
+                self.leave_out(&rest, &why);
+                return;
+            }
+            Ok(Some((_, why))) => why,
+            Err(e) => {
+                self.restoring = restoring;
+                e.to_string()
+            }
+        };
+        self.step = InStep::Failed;
+        self.lost(why);
     }
 
     fn built_answered(&mut self, result: Result<Built, DiagramError>) {
@@ -349,17 +425,13 @@ impl Doc {
     /// Takes in the replies and sends the next op; the pages to show again.
     fn pump(&mut self, session: &Session) -> Option<String> {
         let mut page = None;
+        self.next_held();
         if let Some(result) = self.flight.as_mut().and_then(|f| f.0.poll()) {
             page = self.answered(result);
         }
         if let InStep::Running(reply) = &mut self.step {
-            match reply.poll() {
-                None => {}
-                Some(Ok(())) => self.step = InStep::Yes,
-                Some(Err(e)) => {
-                    self.step = InStep::Failed;
-                    self.lost(e.to_string());
-                }
+            if let Some(result) = reply.poll() {
+                self.rebased(result);
             }
         }
         self.resync(session);
@@ -371,14 +443,21 @@ impl Doc {
     }
 
     /// What goes to the recovery folder (DATA-011, EXT-367): the checked file when it holds every change, else the bytes the edits are based on; and the edits, with those bytes
-    /// beside them when the first file is not them.
+    /// beside them when the first file is not them. A change the add-on cannot take, and a text that is in no change, are kept apart from the edits, so that they spoil none.
     pub(crate) fn rescue(&self, abs: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
-        let typed = self.typed().map(Typing::step);
-        let waiting = self.flight.iter().map(|f| &f.1).chain(self.queue.iter().map(|q| &q.0)).chain(typed.iter());
-        let edits = super::recover::text(abs, &self.base, self.log.iter().chain(waiting));
+        let waiting = self.flight.iter().map(|f| &f.1).chain(self.queue.iter().map(|q| &q.0));
+        let (good, bad): (Vec<&Step>, Vec<&Step>) = waiting.partition(|s| s.ops.iter().all(|o| o.validate().is_ok()));
+        let why = tr("diagram-text-not-sent");
+        let mut texts: Vec<Typing> = bad.iter().filter_map(|s| typed_in(s, &why)).collect();
+        texts.extend(self.held_texts().map(Typing::copy));
+        let (long, texts): (Vec<Typing>, Vec<Typing>) = texts.into_iter().partition(|t| t.text.len() > super::recover::MAX_HELD_TEXT);
+        let edits = super::recover::text(abs, &self.base, self.log.iter().chain(good), &texts, long.len());
         let mut out = vec![("", self.built().map_or_else(|| self.base.to_vec(), |b| b.bytes.to_vec()))];
         if self.built().is_some() {
             out.push((super::recover::BASE, self.base.to_vec()));
+        }
+        if !long.is_empty() {
+            out.push((super::recover::LONG_TEXT, long.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join("\n\n").into_bytes()));
         }
         out.push((super::recover::EDITS, edits));
         out
@@ -395,15 +474,22 @@ impl Doc {
         self.redo.clear();
         self.built = None;
         self.step = InStep::Due;
+        self.restoring = true;
         self.want_save = true;
         self.last_edit = crate::scheduler::now();
+        offer.texts.into_iter().for_each(|t| self.hold_back(t));
+        if offer.long_texts > 0 {
+            let file = self.recovered.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+            self.notices.push(Notice::Told(tr_args("diagram-recovered-long", &[("file", file.as_str())])));
+        }
+        self.leave_out(&offer.rest, &offer.why);
     }
 }
 
-/// The text a dropped step would have set, to be shown in the field again.
-fn typed_in(step: &Step) -> Option<Typing> {
+/// The text a step that is not made would have set, to be shown in the field again.
+fn typed_in(step: &Step, why: &str) -> Option<Typing> {
     step.ops.iter().find_map(|op| match op {
-        EditOp::SetText { id, text } => Some(Typing { page: step.page.clone(), id: id.clone(), original: None, text: text.clone(), refused: true }),
+        EditOp::SetText { id, text } => Some(Typing { page: step.page.clone(), id: id.clone(), original: None, text: text.clone(), refused: Some(why.to_string()) }),
         _ => None,
     })
 }
@@ -433,7 +519,7 @@ impl DiagramTab {
     /// The text in the field becomes a change: before the page is left, the tab closed or anything saved. A text the add-on refused waits for the person.
     pub(crate) fn apply_typed(&mut self) {
         let takes = self.takes_edits();
-        let Some(doc) = self.doc.as_mut().filter(|d| takes && d.typing.as_ref().is_some_and(|t| !t.refused)) else { return };
+        let Some(doc) = self.doc.as_mut().filter(|d| takes && d.typing.as_ref().is_some_and(|t| t.refused.is_none())) else { return };
         let Some(typing) = doc.typing.take() else { return };
         if typing.changed() {
             doc.push(typing.step(), Kind::New);

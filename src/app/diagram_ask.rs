@@ -12,7 +12,7 @@ use std::path::PathBuf;
 impl ShaleApp {
     /// The diagrams with edits that a save could not write, and how many changes each holds.
     fn diagrams_failed(&self) -> Vec<(PathBuf, usize)> {
-        self.diagram_tabs.dirty().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.error.is_some()).map(|d| (r.clone(), d.unsaved()))).collect()
+        self.diagram_tabs.dirty().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.error.is_some() || d.refusal().is_some()).map(|d| (r.clone(), d.unsaved()))).collect()
     }
 
     /// A closed tab whose save did not work is asked about.
@@ -23,6 +23,14 @@ impl ShaleApp {
         let closed = self.diagrams_failed().into_iter().find(|(r, _)| !self.all_tabs().any(|t| matches!(&t.view, super::View::Diagram(p) if p == r)));
         if let Some((rel, _)) = closed {
             self.diagram_tabs.question = Some(Question { rels: vec![rel], quit: false });
+        }
+    }
+
+    /// The vault is not left while a diagram holds what could not be saved: the question says so (EXT-367).
+    pub(crate) fn ask_about_unsaved_diagrams(&mut self) {
+        let rels: Vec<PathBuf> = self.diagrams_failed().into_iter().map(|(r, _)| r).collect();
+        if !rels.is_empty() && self.diagram_tabs.question.is_none() {
+            self.diagram_tabs.question = Some(Question { rels, quit: false });
         }
     }
 

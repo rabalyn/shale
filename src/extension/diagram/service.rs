@@ -161,7 +161,7 @@ pub(super) enum Command {
         session: String,
         base: Arc<[u8]>,
         steps: Vec<(String, Vec<EditOp>)>,
-        answer: Answer<()>,
+        answer: Answer<Option<(usize, String)>>,
         cancel: Cancel,
     },
     Build {
@@ -308,7 +308,7 @@ impl Session {
 
     /// Brings the session to `base` and `steps` (page and ops), whatever it held: it is opened again in the helper and the steps are applied one by one (EXT-360). Used when the
     /// window cannot tell whether an edit was made.
-    pub fn rebase(&self, base: Arc<[u8]>, steps: Vec<(String, Vec<EditOp>)>) -> Reply<()> {
+    pub fn rebase(&self, base: Arc<[u8]>, steps: Vec<(String, Vec<EditOp>)>) -> Reply<Option<(usize, String)>> {
         let (answer, reply, cancel) = make_reply(&self.waker);
         self.send(Command::Rebase { session: self.id.clone(), base, steps, answer, cancel });
         reply
