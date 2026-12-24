@@ -13,7 +13,7 @@ pub(crate) fn linked(root: &Path) -> String {
         store::Record { note: PathBuf::from("Adressbuch/Anna.md"), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind: store::Kind::Field { value: VALUE.into(), against: "Kiel".into() } };
     let (file, _) = store::add(TreeGuard::shared_test(), root, Path::new("Adressbuch"), &record).unwrap();
     let path = crate::vault::rel_to_string(&file);
-    assert!(std::fs::read_to_string(root.join(&file)).unwrap().contains(VALUE), "the file holds the value");
+    assert!(String::from_utf8(crate::fsutil::read(root.join(&file)).unwrap()).unwrap().contains(VALUE), "the file holds the value");
     let name = path.rsplit('/').next().unwrap();
     format!("# Home\n\n[[Anna]]\n\n![[{name}]]\n\n![[{path}]]\n\n[a]({path})\n\n![b]({path})\n")
 }
