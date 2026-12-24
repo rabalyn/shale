@@ -23,6 +23,10 @@ drawings that no link connects, so you can link them, merge them or let them go.
 - The same two groups are the search words `orphan` and `no-backlinks` ([[Search syntax]]), which leave out the source folders and the imported notes too and also work in the
   sidebar, the quick switcher and the lanes of a [[Boards]] board.
 
+# To approve
+
+The third entry of the switch lists the values that wait for your answer, see [[Tags and people#Values that wait for your answer]]. It can be filtered by source and sorted by day or name, and the tab remembers it.
+
 An Unlinked notes tab comes back after a restart with its switch and its sort, see [[Tabs]]. How the notes link: [[Notes and links]],
 [[Graph and backlinks]].
 

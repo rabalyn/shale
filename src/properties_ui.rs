@@ -15,6 +15,7 @@ mod colour;
 mod contact;
 mod edit;
 pub mod links;
+pub mod waiting;
 pub use edit::set_week_monday;
 
 /// The filled, rounded box the front matter is drawn in.
@@ -54,6 +55,8 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
         let (mut toggled, mut edit_toggled) = (false, false);
         // an edited card is as high as its rows: the menus and the add field must not scroll out of reach
         let height = (!editing).then(|| clip_height(ui, lines) - 16.0);
+        // first, so that a card that is cut off by its height still shows them (NAV-085)
+        waiting::rows(ui, rel, out);
         match (view, &card) {
             (PropertiesView::Raw, _) | (_, None) => raw_lines(ui, raw),
             (PropertiesView::Folded, Some(c)) => {
@@ -101,6 +104,7 @@ pub fn card(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, max: Option<f32>
     let editing = edit::is_on(ui.ctx(), rel);
     boxed(ui, rel, |ui| {
         scrolling(ui, max.map(|m| m - 16.0), rel, |ui| {
+            waiting::rows(ui, rel, out);
             if editing {
                 edit::rows(ui, &c, text, vault, rel, out);
             } else {
