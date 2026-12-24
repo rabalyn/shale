@@ -838,6 +838,8 @@ enum Art {
     Inline(Option<egui::TextureHandle>),
     /// a drawing and its path (its pictures are found from there)
     Scene(Arc<crate::drawing::Scene>, std::path::PathBuf),
+    /// a page of a diagram an add-on's format opens (EXT-388), painted from its display list
+    Diagram(Arc<crate::diagram_embed::Embedded>),
     /// first page of a PDF, and its page count
     Pdf(egui::TextureHandle, usize),
     /// the player of a sound file (MEDIA-001): the file, and the card's number among the embeds
@@ -874,7 +876,7 @@ fn edits_the_note(a: &crate::reader::ReaderAction) -> bool {
 /// What the editor asks the app to do.
 pub enum EditorAction {
     /// a document of the Paperless list was picked and its link written: download it when the note or the vault says so (DMS-039)
-    PaperlessPick { id: u64, title: String, flip: bool },
+    PaperlessPick { id: u64, title: String, link: String, flip: bool },
     /// a file of a link source was picked for download and its web link written: fetch it (EXT-441)
     LinkDownload(Box<crate::link_file::Request>),
     OpenLink {

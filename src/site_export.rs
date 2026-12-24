@@ -36,6 +36,8 @@ mod boards_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+mod diagram_embed_tests;
+#[cfg(test)]
 mod diagram_tests;
 #[cfg(test)]
 mod drawing_privacy_tests;

@@ -47,3 +47,24 @@ pub fn min_scale(k: f32, size: f32) -> f32 {
     }
     MIN_BOX / size * if k < 0.0 { -1.0 } else { 1.0 }
 }
+
+/// A click on a unit of elements (one element, or a whole group): with `toggle` (Shift) it is added
+/// to the selection, or taken from it when it is all there; otherwise it becomes the selection.
+pub fn pick(selection: &mut Vec<String>, unit: Vec<String>, toggle: bool) {
+    if !toggle {
+        *selection = unit;
+    } else if unit.iter().all(|id| selection.contains(id)) {
+        selection.retain(|id| !unit.contains(id));
+    } else {
+        add(selection, unit);
+    }
+}
+
+/// Adds what is not yet selected.
+pub fn add(selection: &mut Vec<String>, ids: Vec<String>) {
+    for id in ids {
+        if !selection.contains(&id) {
+            selection.push(id);
+        }
+    }
+}

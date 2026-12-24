@@ -223,6 +223,30 @@ fn ext_220_a_package_with_a_bad_engine_is_not_installed() {
     assert!(twice.contains("declared twice"), "{twice}");
 }
 
+// spec: EXT-342
+#[test]
+fn ext_342_a_package_with_a_bad_file_format_is_not_installed() {
+    let env = Env::new("342");
+    let format = |extra: &str| {
+        format!(
+            "{}[[file_formats]]\nid = \"drawio\"\nname = \"draw.io\"\nkind = \"diagram\"\nsuffixes = [\".drawio\", \".drawio.svg\"]\nlimits = {{ max_bytes = 1000000, max_pages = 10, max_items = 1000 }}\n{extra}",
+            good_manifest("wiki", SHALE, "")
+        )
+    };
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert_eq!(try_install("good", &format("")).unwrap().manifest.file_formats.len(), 1);
+    let ceiling = try_install("ceiling", &format("").replace("max_pages = 10", "max_pages = 201")).unwrap_err();
+    assert!(ceiling.contains("file_formats.limits.max_pages"), "{ceiling}");
+    let kind = try_install("kind", &format("").replace("kind = \"diagram\"", "kind = \"map\"")).unwrap_err();
+    assert!(kind.contains("file_formats.kind"), "{kind}");
+    let owned = try_install("owned", &format("").replace("\".drawio\"", "\".svg\"")).unwrap_err();
+    assert!(owned.contains("file_formats.suffixes") && owned.contains("opens itself"), "{owned}");
+}
+
 #[test]
 fn ext_026_a_damaged_package_a_wrong_checksum_file_and_missing_files_install_nothing() {
     let env = Env::new("026-sum");

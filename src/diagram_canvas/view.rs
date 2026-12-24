@@ -1,5 +1,6 @@
 //! The view of a canvas: the world to screen transform, the camera that pans and zooms it (fit on
-//! open, the wheel, the zoom buttons), the dotted grid and the zoom controls.
+//! open, the wheel, the zoom buttons), the view that fits a content into a rect, the canvas
+//! background, the dotted grid and the zoom controls.
 
 use super::chrome::{panel_frame, UiRects};
 use eframe::egui::{self, Color32, Pos2, Rect, Ui, Vec2};
@@ -22,6 +23,24 @@ impl View {
 
     pub fn to_world(self, p: Pos2) -> Pos2 {
         ((p - self.origin) / self.zoom - self.offset).to_pos2()
+    }
+}
+
+/// The view that shows `content` (world coordinates) in the middle of `rect` (screen), grown by
+/// `margin` world units on every side, at the zoom that fits it but at most `max_zoom`.
+pub fn fit_rect(content: Rect, rect: Rect, margin: f32, max_zoom: f32) -> View {
+    let b = content.expand(margin);
+    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(max_zoom);
+    let shown = b.size() * zoom;
+    View { origin: rect.center() - shown / 2.0, offset: -b.min.to_vec2(), zoom }
+}
+
+/// The colour of the canvas under a diagram: near black on a dark theme, white on a light one.
+pub fn canvas_background(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(18, 18, 18)
+    } else {
+        Color32::WHITE
     }
 }
 

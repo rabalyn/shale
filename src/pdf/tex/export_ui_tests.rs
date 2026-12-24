@@ -1428,3 +1428,145 @@ fn ext_275_the_export_dialog_with_the_engine_latex_shows_the_note_of_the_missing
     t.hl.frames(&mut t.app, 3);
     assert!(matches!(&t.app.modal, Some(Modal::Settings { .. })), "Settings opens on the page of the add-on");
 }
+
+/// The dialog of an export of `Plan.md`, a book or a board with `LaTeX` chosen, and a source for `.fake` diagrams that stands for the add-on's helper.
+fn diagram_export(tag: &str, what: &str) -> (T, Box<ExportDialog>, std::sync::Arc<crate::diagram_embed::test_source::FakeSource>, crate::diagram_embed::UseService) {
+    let mut t = T::new(tag, managed_missing(&[]));
+    put_set(&t);
+    let source = crate::diagram_embed::test_source::FakeSource::new();
+    let service = crate::diagram_embed::Service::new(crate::diagram_embed::Bounds::STANDARD, crate::diagram_embed::Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let own = crate::diagram_embed::use_service(service);
+    std::fs::write(t.dir.join("Plan.fake"), b"page").unwrap();
+    let embed = "![[Plan.fake]]\n\n![[Plan.fake]]\n";
+    match what {
+        "note" => open_on(&mut t, "Plan.md", &format!("---\nauthor: Ada\n---\n# Plan\n\n{embed}")),
+        "book" => {
+            std::fs::create_dir_all(t.dir.join("Book")).unwrap();
+            std::fs::write(t.dir.join("Book/index.md"), "---\ntitle: The Book\nauthor: Ada\n---\nIntro\n").unwrap();
+            std::fs::write(t.dir.join("Book/One.md"), format!("# One\n\n{embed}")).unwrap();
+            t.app.vault.as_mut().unwrap().rescan();
+            t.app.open_export_folder_dialog(Path::new("Book"));
+            t.hl.frames(&mut t.app, 3);
+        }
+        _ => {
+            std::fs::write(t.dir.join("Alpha.md"), format!("---\nstatus: todo\n---\n{embed}")).unwrap();
+            std::fs::write(t.dir.join("Sprint.md"), "---\ntype: board\nauthor: Ada\n---\n# Sprint\n\n## Todo\nquery: status:todo\n").unwrap();
+            t.app.vault.as_mut().unwrap().rescan();
+            t.app.open_export_dialog(Path::new("Sprint.md"));
+            t.hl.frames(&mut t.app, 3);
+        }
+    }
+    click(&mut t, "engine:latex");
+    let d = match t.app.modal.take() {
+        Some(Modal::Export(d)) => d,
+        _ => panic!("the dialog"),
+    };
+    (t, d, source, own)
+}
+
+/// The window's part of each frame until the document went to the compiler.
+fn until_compiling(t: &mut T, d: &mut ExportDialog) {
+    let ctx = eframe::egui::Context::default();
+    crate::ui_test_support::poll_until("the document goes to the compiler", || {
+        let _ = t.app.tex_export_tick(d, &ctx);
+        let tex = d.tex.as_ref().unwrap();
+        tex.job.is_some() || tex.failure.is_some() || d.error.is_some()
+    });
+    assert_eq!(d.error, None);
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_a_latex_export_of_a_note_a_book_or_a_board_does_not_wait_for_the_diagram_helper_on_the_window_thread() {
+    use std::sync::atomic::Ordering;
+    for what in ["note", "book", "board"] {
+        let (mut t, mut d, source, _own) = diagram_export(&format!("dlg-diagram-{what}"), what);
+        source.hold.store(true, Ordering::SeqCst);
+        // break: `drawn` asking the helper itself inside `Prepared::during` (the call would not return while the helper is held)
+        t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+        let tex = d.tex.as_ref().unwrap();
+        assert!(tex.working() && tex.job.is_none() && source.hold.load(Ordering::SeqCst), "{what}");
+        assert!(!tex.can_export(d.busy()), "{what}");
+        crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+        source.hold.store(false, Ordering::SeqCst);
+        until_compiling(&mut t, &mut d);
+        assert_eq!(source.fetched(), 1, "{what}: two embeds of one page are asked for once");
+    }
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_the_fetch_of_diagrams_for_a_latex_export_can_be_cancelled() {
+    use std::sync::atomic::Ordering;
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-cancel", "note");
+    source.hold.store(true, Ordering::SeqCst);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+    // the dialog is closed (break: no `cancel` when the fetch is dropped, or a fetch that does not look at it)
+    drop(d);
+    crate::ui_test_support::poll_until("the call to the helper is cancelled", || source.saw_cancel.load(Ordering::SeqCst) == 1);
+    crate::ui_test_support::poll_until("the task ends", || !t.app.busy.is_running(&super::dialog::TEX_EXPORT));
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_diagram_that_fails_is_asked_for_once_in_a_latex_export() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-failed", "note");
+    source.set(crate::diagram_embed::test_source::Mode::Broken);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    // break: `Prepared::fetch` not keeping a failure (the document would ask again and again)
+    until_compiling(&mut t, &mut d);
+    assert_eq!(source.fetched(), 1);
+}
+
+// spec: DATA-040, EXT-393
+#[test]
+fn data_040_a_diagram_that_changes_while_it_is_fetched_is_fetched_again_before_the_document_is_made() {
+    use std::sync::atomic::Ordering;
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-changed", "note");
+    source.hold.store(true, Ordering::SeqCst);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+    std::fs::write(t.dir.join("Plan.fake"), b"page, changed").unwrap();
+    source.hold.store(false, Ordering::SeqCst);
+    // break: `Prepared::take` not comparing the stamp of the file
+    until_compiling(&mut t, &mut d);
+    assert_eq!(source.fetched(), 2);
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_latex_export_of_a_diagram_that_keeps_changing_ends_and_writes_nothing() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-keeps-changing", "note");
+    *source.grows.lock().unwrap() = Some(t.dir.join("Plan.fake"));
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let ctx = eframe::egui::Context::default();
+    // break: no end of the refetch rounds (the export would fetch again and again)
+    crate::ui_test_support::poll_until("the export gives up", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some() || source.fetched() > 6
+    });
+    assert!(d.error.as_deref().is_some_and(|e| e.starts_with("Plan.fake keeps changing")), "{:?} after {}", d.error, source.fetched());
+    let tex = d.tex.as_ref().unwrap();
+    assert!(source.fetched() == 3 && tex.job.is_none() && !tex.working(), "{}", source.fetched());
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_busy_files_after_the_fetch_keep_the_fetched_diagrams_for_the_next_try() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-busy", "note");
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let held = t.app.sync.tree.try_hold().expect("the files are free");
+    let ctx = eframe::egui::Context::default();
+    crate::ui_test_support::poll_until("the busy files are said", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some()
+    });
+    drop(held);
+    d.error = None;
+    // break: `prepared` taken out of the dialog before the lock is held
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    assert!(d.tex.as_ref().unwrap().job.is_some(), "the document went to the compiler without a second fetch");
+    assert_eq!(source.fetched(), 1);
+}

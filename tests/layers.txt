@@ -57,7 +57,10 @@ cursor_style shared
 data_usage feature
 device_local base
 diag shared
+diagram shared
 diagram_canvas shared
+diagram_embed shared
+diagram_links shared
 dialog shared
 digest base
 dms feature
@@ -134,7 +137,6 @@ link_list shared
 link_pages shared
 link_picture shared
 link_prefix shared
-note_entries shared
 link_preview shared
 link_row shared
 link_search shared
@@ -153,6 +155,7 @@ netguard base
 netlimits base
 note_blocks shared
 note_create shared
+note_entries shared
 note_props shared
 note_rules shared
 note_types shared

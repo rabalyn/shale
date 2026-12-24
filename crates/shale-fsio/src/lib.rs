@@ -295,6 +295,56 @@ pub fn open_read(path: impl AsRef<Path>) -> io::Result<File> {
     open_retrying(path).map_err(|e| named(path, e))
 }
 
+/// Open the file `name` of the folder `dir` for reading in a way a hostile writer of the folder cannot redirect (#1438). `name` must be one plain part.
+///
+/// **Unix:** the folder is opened first (`O_DIRECTORY | O_NOFOLLOW`), then the file relative to that descriptor (`openat` with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`), so a folder or a
+/// file swapped for a link after the open is not followed, and a FIFO or another special file put in the place does not block the open. The caller asks the **descriptor** (`File::metadata`)
+/// whether it is a regular file and how big it is, and reads from it.
+///
+/// **Elsewhere:** the folder and the file are looked at with `symlink_metadata` and refused when they are links, then the file is opened by its path. A link put in the place between the look
+/// and the open is **not** caught there; that window stays open on those systems.
+pub fn open_in_folder_no_follow(dir: &Path, name: &str) -> io::Result<File> {
+    let bad = name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']);
+    if bad {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{name:?} is not a plain file name")));
+    }
+    #[cfg(unix)]
+    {
+        open_in_folder_unix(dir, name).map_err(|e| named(&dir.join(name), e))
+    }
+    #[cfg(not(unix))]
+    {
+        let is_link = |p: &Path| fs::symlink_metadata(p).map(|m| m.file_type().is_symlink());
+        if is_link(dir).map_err(|e| named(dir, e))? || is_link(&dir.join(name)).map_err(|e| named(&dir.join(name), e))? {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is a link", dir.join(name).display())));
+        }
+        open_read(dir.join(name))
+    }
+}
+
+#[cfg(unix)]
+fn open_in_folder_unix(dir: &Path, name: &str) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let c_dir = CString::new(dir.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the folder name has a NUL"))?;
+    let c_name = CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the file name has a NUL"))?;
+    // SAFETY: `c_dir` is a NUL-terminated string that lives through the call; the descriptor it returns is owned at once.
+    let dfd = unsafe { libc::open(c_dir.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    if dfd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `dfd` is a valid descriptor that nothing else owns.
+    let folder = unsafe { OwnedFd::from_raw_fd(dfd) };
+    // SAFETY: both strings are NUL-terminated and live through the call, and `folder` is open.
+    let fd = unsafe { libc::openat(std::os::fd::AsRawFd::as_raw_fd(&folder), c_name.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a valid descriptor that nothing else owns.
+    Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
 /// Open a file to add lines at its end; it is made when missing. What is there is never changed.
 pub fn open_append(path: &Path) -> io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)

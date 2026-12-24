@@ -571,8 +571,8 @@ impl ShaleApp {
             ui.label(muted("Open a note to see its links."));
             return;
         };
-        // the note of a ticket that a view shows is read, never changed from here (EXT-126)
-        let writable = self.current_path().as_deref() == Some(rel.as_path());
+        // the note of a ticket that a view shows is read, never changed from here (EXT-126); nor is a diagram, which is only read (EXT-363)
+        let writable = self.current_path().as_deref() == Some(rel.as_path()) && !self.vault.as_ref().is_some_and(|v| v.has_diagram(&rel));
         match panel {
             RightPanel::Backlinks => self.backlinks_panel(ui, &rel),
             RightPanel::Outgoing => self.outgoing_panel(ui, &rel, writable),
@@ -1145,7 +1145,7 @@ impl ShaleApp {
                 }
             }
             Modal::LinkConsent { request, note, vault } => keep = self.link_consent(&ctx, request, note, vault),
-            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link.as_deref()),
+            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link),
             Modal::AddonConsent(ask) => {
                 let ask = ask.clone();
                 let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {
@@ -1460,7 +1460,7 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
                 crate::pdf::export_dialog::DialogResult::Open if d.fonts_wait.is_some() => d.error = if d.book.is_some() { self.start_book_export(d, &ctx) } else { self.start_note_export(d, &ctx) }.err(),
                 // a note's or a folder's export through LaTeX (TEX-016, BOOK-013)
-                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.start_tex_export(d, &ctx).err(),
+                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.press_tex_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Export if d.book.is_some() => d.error = self.start_book_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Cancel if d.book.as_ref().is_some_and(|b| b.working()) => {
                     // Cancel stops the export that is running, and a second one closes the dialog

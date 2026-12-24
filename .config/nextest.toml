@@ -32,6 +32,7 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 archive.include = [
   { path = "release/shale-source-caldav.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-dokuwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-drawio.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-forge.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-immich.toml", relative-to = "target", on-missing = "error" },
   { path = "release/shale-source-latex.toml", relative-to = "target", on-missing = "error" },

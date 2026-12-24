@@ -87,7 +87,7 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, cancel: &Can
         vault.set_libraries(libraries);
         // no window gives the colours of the people here (PPL-019)
         crate::people::colour::export::use_vault(&vault);
-        let export = plan::build_with(&vault, web_images)?;
+        let export = plan::build_with(&vault, web_images, cancel)?;
         let staged = if args.dry_run { None } else { Some(write::stage(&export, &args.out)?) };
         Ok::<_, String>((export, staged))
     })?;
@@ -98,6 +98,8 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, cancel: &Can
         let _ = writeln!(out, "{why}.");
     }
     if let Some(staged) = staged {
+        // the last look before an earlier export is replaced
+        plan::refuse_stopped(cancel)?;
         staged.move_in(&export)?;
     } else {
         for (note, content) in &export.notes {

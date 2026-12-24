@@ -307,6 +307,8 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin { keys: "T", systems: "lwm", label: "Text", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "0", systems: "lwm", label: "Eraser", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "E", systems: "lwm", label: "Eraser", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+G", systems: "lwm", label: "Group", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Shift+G", systems: "lwm", label: "Ungroup", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "Ctrl+D", systems: "lwm", label: "Duplicate", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "Ctrl+A", systems: "lwm", label: "Shapes: select all", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "Space", systems: "lwm", label: "Hold: pan", scope: Where::Drawing, cat: Category::Draw, note: "" },

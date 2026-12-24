@@ -230,7 +230,8 @@ impl LinkAssist {
                     }
                     None => (crate::dms::completion::pick_text(&row, self.dms.base()), row.title.clone()),
                 };
-                (link, Some(EditorAction::PaperlessPick { id: row.id, title, flip: std::mem::take(&mut self.dms.flip) }))
+                let pick = EditorAction::PaperlessPick { id: row.id, title, link: String::new(), flip: std::mem::take(&mut self.dms.flip) };
+                (link, Some(pick))
             }
         };
         let before = text.clone();
@@ -242,6 +243,7 @@ impl LinkAssist {
             EditorAction::CreateLinkedNote { name, .. } => EditorAction::CreateLinkedNote { name, cursor: end },
             // the link as it is written (a table row has `\|`) is what the file of a download replaces
             EditorAction::LinkDownload(d) => EditorAction::LinkDownload(Box::new(crate::link_file::Request { placeholder: link.clone(), ..*d })),
+            EditorAction::PaperlessPick { id, title, flip, .. } => EditorAction::PaperlessPick { id, title, link: link.clone(), flip },
             other => other,
         });
         let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, place.range.start + link.len())));
