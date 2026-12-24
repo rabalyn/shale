@@ -18,7 +18,7 @@ pub(super) const SOURCE: &str = "template-merge";
 const ASK: &str = "ask";
 
 /// The keys that Shale itself writes into the notes it makes of mail and events: ids of the other side, never the person's to change.
-const HOST_KEYS: [&str; 7] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid", "event-stamp", "event-data"];
+const HOST_KEYS: [&str; 8] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid", "event-stamp", "event-data", "event-reply-stamp"];
 
 /// What is done with the decisions of the questions.
 pub(crate) type MergeDone = Box<dyn FnOnce(&mut ShaleApp, Vec<Decision>) + Send>;

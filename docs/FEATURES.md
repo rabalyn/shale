@@ -1043,7 +1043,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
   job, only notes the vault's backlinks name (PPL-046). A switch, Close and "back to the start screen" wait for the updates that run or wait, as
-  they wait for a sync; what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
+  they wait for a sync (SYNC-129: a block line that two computers marked differently is settled by day and meaning, anything else is a
+  conflict copy); what could not be done is named in a message, or at the end of the program written to the recovery folder (PPL-057, #1431).
 - **Text typed in an open dialog is kept** (DATA-033, #1509): the capture window (also one opened from the answers of a template's questions or a text handed in), a question asked in the command palette (once something is answered or typed), the event dialog, the formula builder, a rename, a new folder, the details of a Paperless upload and the "Lift headings?" question refuse a switch, Close and "back to the start screen" while they hold what you typed (a message names the dialog; a vault that has loaded waits for the dialog), and the end of the program, a close or a logout, writes the text to the recovery folder as `open-dialog.txt`. What is typed in account dialogs (calendars, mail, feeds, add-on sign-in, "Turn on sync") and the import dialog is never written. No other dialog replaces such a dialog (DATA-036, #1519): dropped files, a paste that asks, a click on Settings and F1 are refused with a message that names the open dialog.
 - **A close that would lose text is held** (DATA-037, #1533): when a text can be saved neither to its file nor to the recovery folder (a full disk), closing the window is cancelled and a dialog lists every such text with its reason. **Try again**, **Save a copy elsewhere…** (a new folder in a folder you choose, never into one that is there), **Close without them** (asked twice, naming what is lost) or **Cancel**. The window can always be closed. A text that was put into the recovery folder or a copy is not written a second time at the end. Texts come before the chat's question about held messages. A logout asks nothing; the macOS app menu's Quit cannot be held.
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
@@ -1051,7 +1052,9 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has
   them. The note keeps `event:` and a snapshot of what it wrote, so **Update from event** later asks only about what really changed, key by
   key and person by person (new people: Add or Skip; people no longer invited: strike through, remove or keep), and never touches a line
-  you wrote. An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
+  you wrote. Replies are the exception: after a calendar loads, the reply words on the attendee lines and the group block lines of the note
+  follow an event with a later `LAST-MODIFIED` by themselves, lines you edited stay (TPL-097; it needs a server or program that moves that time
+  when only a reply changes, which Radicale does not do by itself). An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
 - **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
   (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
   one undo step.

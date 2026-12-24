@@ -246,6 +246,7 @@ start-create-empty-hover = Ein neuer Vault ohne Inhalt
 
 # templates #1215 (people of Update from event)
 tpl-event-removed = aus dem Termin entfernt
+tpl-event-reply-failed = Die Antworten wurden nicht in „{ $name }“ geschrieben: { $why }
 tpl-event-person-header = { $title } · Person { $i } von { $n }
 tpl-event-person-added = { $name } ist jetzt eingeladen: zu den Teilnehmenden hinzufügen?
 tpl-event-person-add = Zu den Teilnehmenden hinzufügen

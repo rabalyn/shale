@@ -9,6 +9,9 @@ use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
 pub mod action;
+mod block_merge;
+#[cfg(test)]
+mod block_merge_sync_tests;
 mod conflict_file;
 mod copy_undo;
 mod cycle;

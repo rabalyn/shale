@@ -445,6 +445,7 @@ mod template_event;
 mod template_event_people;
 #[cfg(test)]
 mod template_event_people_tests;
+mod template_event_replies;
 mod template_merge;
 mod template_people;
 pub(crate) mod templates;

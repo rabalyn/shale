@@ -179,12 +179,12 @@ pub(crate) struct Edits {
 }
 
 /// The words of the headings that make a list an attendee list, compared without case.
-fn heading_names() -> Vec<String> {
+pub(super) fn heading_names() -> Vec<String> {
     crate::i18n::tr_all("link-attendees-heading").iter().map(|h| h.trim().to_lowercase()).collect()
 }
 
 /// Where the content of a list line starts: (the end of the quote marks, the end of the list marker, is it a list line).
-fn split_prefix(line: &str) -> (usize, usize, bool) {
+pub(super) fn split_prefix(line: &str) -> (usize, usize, bool) {
     let t = line.trim_start_matches([' ', '>']);
     let quote = line.len() - t.len();
     let digits = t.bytes().take_while(u8::is_ascii_digit).count();
@@ -199,7 +199,7 @@ fn split_prefix(line: &str) -> (usize, usize, bool) {
 }
 
 /// The list lines of `text` that are attendee lines (LINK-043, LINK-044), by line number.
-fn attendee_lines(text: &str, names: &[String]) -> Vec<usize> {
+pub(super) fn attendee_lines(text: &str, names: &[String]) -> Vec<usize> {
     let front = markdown::front_matter_lines(text);
     text.split('\n')
         .enumerate()

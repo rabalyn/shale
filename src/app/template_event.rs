@@ -37,7 +37,7 @@ fn reply_code(reply: Reply) -> &'static str {
 }
 
 /// The word for a reply code in the language of the window.
-fn code_word(code: &str) -> String {
+pub(super) fn code_word(code: &str) -> String {
     match code {
         "accepted" => tr("tpl-event-reply-accepted"),
         "declined" => tr("tpl-event-reply-declined"),
@@ -47,7 +47,7 @@ fn code_word(code: &str) -> String {
 }
 
 /// The words a reply code may have been written with, in any language (a note keeps the language it was made in).
-fn code_words(code: &str) -> Vec<String> {
+pub(super) fn code_words(code: &str) -> Vec<String> {
     match code {
         "accepted" => crate::i18n::tr_all("tpl-event-reply-accepted"),
         "declined" => crate::i18n::tr_all("tpl-event-reply-declined"),
@@ -96,7 +96,7 @@ impl ShaleApp {
     }
 
     /// The settings the calendar store reads for the own addresses (CAL-047).
-    fn sync_own_addresses(&mut self) {
+    pub(super) fn sync_own_addresses(&mut self) {
         self.calendar.own_extra = self.cfg.calendar.calendar_own_addresses.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     }
 

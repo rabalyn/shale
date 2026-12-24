@@ -12,6 +12,8 @@ pub const KEY: &str = "event";
 pub const STAMP: &str = "event-stamp";
 /// The key that holds the snapshot: the values of the event that the template wrote into the front matter, as one line of JSON (TPL-086).
 pub const DATA: &str = "event-data";
+/// The key that holds the stamp of the event whose replies were written last (TPL-097); `event-stamp` stays what "Update from event" compares.
+pub const REPLY_STAMP: &str = "event-reply-stamp";
 /// The label of the one question a template asks for its event (TPL-081); the step shows it as the palette's own message.
 pub const LABEL: &str = "event";
 
@@ -278,4 +280,42 @@ pub fn people_changes(note: &str, current: &EventValues) -> PeopleChange {
     }
     change.removed = before.into_iter().filter(|b| !current.people.iter().any(|n| n.key == b.key)).collect();
     change
+}
+
+/// What orders two stamps `SEQUENCE/LAST-MODIFIED` (TPL-097): the time first, then the number; none without a time of the form `YYYYMMDDTHHMMSSZ`
+/// or with a number that does not read.
+fn order_of(stamp: &str) -> Option<(&str, u64)> {
+    let (seq, modified) = stamp.split_once('/')?;
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let well_formed = modified.len() == 16 && modified.get(..8).is_some_and(digits) && modified.get(8..9) == Some("T") && modified.get(9..15).is_some_and(digits) && modified.ends_with('Z');
+    if !well_formed {
+        return None;
+    }
+    Some((modified, if seq.is_empty() { 0 } else { seq.parse().ok()? }))
+}
+
+/// Is the stamp `event` later than the stamps the note was made or last answered with (the later of `event-stamp` and `event-reply-stamp`, TPL-097)?
+/// Never when either side has no stamp that reads: a device with an old calendar never turns a reply back.
+pub fn reply_stamp_is_later(note: &str, event: &str) -> bool {
+    let (made, answered) = (value_of(note, STAMP), value_of(note, REPLY_STAMP));
+    let known = [&made, &answered].into_iter().filter_map(|s| order_of(s.as_deref()?)).max();
+    match (order_of(event), known) {
+        (Some(new), Some(old)) => new > old,
+        _ => false,
+    }
+}
+
+/// `note` with the replies of `moved` (the person's key, the new reply code) in the snapshot and `stamp` as the reply stamp (TPL-097). Only those
+/// replies change in `event-data`: `event-stamp`, the keys and who is invited stay, also what a newer Shale may have added to the JSON.
+pub fn with_replies(note: &str, moved: &[(String, String)], stamp: &str) -> String {
+    let Some(mut data) = value_of(note, DATA).and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) else { return note.to_string() };
+    for person in data.get_mut("people").and_then(|p| p.as_array_mut()).into_iter().flatten() {
+        let Some(fields) = person.as_array_mut() else { continue };
+        let reply = fields.first().and_then(|k| k.as_str()).and_then(|k| moved.iter().find(|(key, _)| key == k)).map(|(_, r)| r.clone());
+        if let (Some(reply), Some(slot)) = (reply, fields.get_mut(3)) {
+            *slot = serde_json::Value::String(reply);
+        }
+    }
+    let out = properties::write(note, DATA, &Value::Text(data.to_string()));
+    properties::write(&out, REPLY_STAMP, &Value::Text(stamp.to_string()))
 }
