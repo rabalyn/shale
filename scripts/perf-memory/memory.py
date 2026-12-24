@@ -3,11 +3,11 @@
 
     memory.py list [--stage N]                     the points
     memory.py estimate [--stage N | --points A1,D2]   runs and time of a selection (the table's estimates)
-    memory.py start --stage N --binary FILE --addons DIR --data FILE [...]    detach a stage under a sleep lock, one instance at a time
+    memory.py start --stage N --binary FILE --addons DIR --data FILE [...]    run a stage as a user service of its own, under a sleep lock, one at a time
     memory.py run   (same arguments)               the same in the foreground
     memory.py dry-run [--stage N] --binary FILE --addons DIR   every point once at its smallest size, into a data file of its own
     memory.py status [--list]                      one line: stage, done / failed / skipped / left, the current run, time left, alive
-    memory.py stop                                 end the stage after cleaning up (only the recorded process)
+    memory.py stop                                 end the stage after cleaning up (only the recorded service or process)
     memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
     memory.py tex                                  copy the TeX Live of the local test image into the state folder (the LaTeX points need it; nothing is built or downloaded)
     memory.py estimate --measured                  the measured minutes, seeding minutes and servers' memory of a result file next to the estimates
@@ -41,6 +41,7 @@ import memsample  # noqa: E402
 import needs  # noqa: E402
 import runenv  # noqa: E402
 import runone  # noqa: E402
+import service  # noqa: E402
 import stacks  # noqa: E402
 import state  # noqa: E402
 import texprep  # noqa: E402
@@ -336,6 +337,7 @@ class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.state_dir)
+        self.crashes = None  # service.CrashLog when this stage is a service (DEV-225)
         self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes, self.vaults = None, {}, None, {}, None, {}, {}
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
@@ -365,7 +367,7 @@ class Stage:
             self.cfg["guards"]["extra_paths"] = podman_storage()
         runenv.remove_stale(self.a.run_dir)
         runenv.guard_signals()
-        final = "finished"
+        final = "crashed: see harness.log"
         try:
             final = self.loop(folders)
         except (KeyboardInterrupt, runenv.Interrupted):
@@ -379,6 +381,8 @@ class Stage:
             leftover = folders.cleanup()
             lock.release()
             self.update(state=final + (f" (not removed: {len(leftover)} folder(s) that are not ours any more)" if leftover else ""), current=None)
+        if self.crashes:
+            self.crashes.ended()
         return 0 if final == "finished" else 1
 
     def loop(self, folders):
@@ -387,6 +391,14 @@ class Stage:
         records = memdata.load(a.data) if os.path.exists(a.data) else []
         build = drivers.build_info(a.binary, self.sdir, {"version": a.build_version, "commit": a.build_commit, "profile": a.build_profile})
         todo = plan(self.points, cfg["run"], records, build, a.retry_failed)
+        gave_up = self.crashes.given_up() if self.crashes else []
+        if "" in gave_up:
+            return f"stopped: the measurement crashed {service.MAX_CRASHES} times outside a point; see harness.log"
+        left_out = sorted({p["id"] for p, _ in todo if p["id"] in gave_up})
+        if left_out:
+            todo = [(p, n) for p, n in todo if p["id"] not in gave_up]
+            print(f"memory.py: left out after {service.MAX_CRASHES} crashes of the measurement at the point: {', '.join(left_out)}", flush=True)
+            self.update(crashed_out=left_out)
         wanted = {(p["id"], n, json.dumps(runone.point_params(p, cfg["run"]), sort_keys=True)) for p in self.points for n in range(1, p["runs"] + 1)}
         self.refresh(records, todo, wanted)
         vaults = self.vaults = {}
@@ -395,12 +407,16 @@ class Stage:
         self.announce_images(todo)
         for i, (p, n) in enumerate(todo):
             self.update(current={"point": p["id"], "run": n, "since": time.time()})
+            if self.crashes:
+                self.crashes.at(p["id"])
             if n == 1 or p["id"] not in self.attempts:
                 self.begin_point(p)
             rec = self.one(folders, p, n, vaults, build)
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
             safe_append(a.data, rec[0])
             records.append(rec[0])
+            if self.crashes:
+                self.crashes.passed()
             self.refresh(records, todo[i + 1 :], wanted)
             self.outcomes[(p["id"], n)] = "capped" if needs.is_joint(p) and capped_run(rec[0]) else rec[0]["outcome"]
             if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
@@ -760,7 +776,16 @@ def cmd_run(a, dry=False):
         if os.path.exists(a.data):
             os.unlink(a.data)
     label = "dry run" if dry else f"stage {a.stage}" if a.stage else "points " + ",".join(p["id"] for p in points)
-    code = Stage(a, cfg, points, label).run()
+    stage, lock = Stage(a, cfg, points, label), None
+    if getattr(a, "service_unit", None):
+        stage.crashes = service.CrashLog(stage.sdir, a.service_unit)
+        lock = sleep_lock() if a.sleep_lock else None
+    code = stage.run()
+    if lock:
+        lock.stdin.close()
+        lock.wait()
+    if stage.crashes:
+        return 0  # an orderly end: the manager must not start it again (only a crash leaves with another status)
     if dry:
         code = max(code, print_dry_summary(a.data))
     return code
@@ -776,28 +801,43 @@ def print_dry_summary(path):
     return 1 if bad else 0
 
 
-def cmd_start(a, argv):
-    """Detach `run` (new session, own log, one instance) under a sleep lock; refuses when the lock is refused unless --without-sleep-lock."""
+def inhibit_cmd(why):
+    return ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
+
+
+def sleep_lock():
+    """The sleep lock of a service: a child that holds it for as long as its input is open, so it is gone when this process ends, however it ends."""
+    return subprocess.Popen(inhibit_cmd("Shale memory measurement") + ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+
+def cmd_start(a, argv, launch=subprocess.run, ask=service.running):
+    """Start `run` as a user service of its own (DEV-225); refuses when the sleep lock is refused unless --without-sleep-lock."""
     cfg, _ = prepare(a)
     sdir = state.state_dir(a.state_dir)
-    if state.InstanceLock(sdir).held_elsewhere():
-        print("a stage is already running here (the instance lock is held):", state.status_line(state.read_status(sdir)))
+    if state.InstanceLock(sdir).held_elsewhere() or ask(sdir):
+        print("a stage is already running here:", state.status_line(state.read_status(sdir)))
         return 4
-    why = "Shale memory measurement, stage " + str(a.stage)
-    inhibit = ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
     if not a.without_sleep_lock:
         try:
-            ok = subprocess.run(inhibit + ["true"], capture_output=True, timeout=30).returncode == 0
+            ok = subprocess.run(inhibit_cmd("Shale memory measurement") + ["true"], capture_output=True, timeout=30).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if not ok:
             print("memory.py: the sleep lock (systemd-inhibit) was refused, so the machine could fall asleep during the night; not started. --without-sleep-lock starts anyway.")
             return 5
-    cmd = (inhibit if not a.without_sleep_lock else []) + [sys.executable, os.path.abspath(__file__), "run"] + argv
+    unit = service.unit_name()
+    run = [sys.executable, os.path.abspath(__file__), "run"] + argv + ["--service-unit", unit] + ([] if a.without_sleep_lock else ["--sleep-lock"])
     log = os.path.join(sdir, "harness.log")
-    with open(log, "ab") as out:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-    print(f"started (process {proc.pid}); log: {log}; `memory.py status` shows the progress")
+    service.record(sdir, unit)
+    try:
+        r = launch(service.command(unit, run, log, os.getcwd(), sdir, os.environ), capture_output=True, text=True, timeout=60)
+        why = "" if r.returncode == 0 else r.stderr.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        why = str(e)
+    if why:
+        print("memory.py: not started, systemd-run failed: " + why)
+        return 6
+    print(f"started ({unit}); log: {log}; `memory.py status` shows the progress")
     return 0
 
 
@@ -806,6 +846,11 @@ def cmd_status(a):
     sdir = state.state_dir(a.state_dir)
     st = state.read_status(sdir)
     print(state.status_line(st))
+    unit = service.recorded(sdir)
+    if unit:
+        print(f"service {unit}: {service.unit_state(unit) or 'state unknown'}")
+    if st and st.get("crashed_out"):
+        print("left out after repeated crashes: " + ", ".join(st["crashed_out"]))
     if a.list and st:
         print("\n".join(f"  {k}: {v}" for k, v in sorted(st.get("points", {}).items())))
     return 0
@@ -833,7 +878,8 @@ def cmd_publish(a):
 
 def cmd_stop(a):
     cfg = load_cfg()
-    print(state.stop(state.read_status(state.state_dir(a.state_dir))))
+    sdir = state.state_dir(a.state_dir)
+    print(service.stop(sdir) or state.stop(state.read_status(sdir)))
     return 0
 
 
@@ -852,6 +898,9 @@ def main(argv=None):
     for name in ("run", "start", "dry-run"):
         s = sub.add_parser(name)
         add_run_args(s)
+        if name == "run":
+            s.add_argument("--service-unit", help=argparse.SUPPRESS)
+            s.add_argument("--sleep-lock", action="store_true", help=argparse.SUPPRESS)
         if name == "start":
             s.add_argument("--without-sleep-lock", action="store_true", help="start although the sleep lock was refused")
     s = sub.add_parser("status")

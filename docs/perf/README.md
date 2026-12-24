@@ -702,8 +702,11 @@ only the helper it needs beside a copy of `shale`, where a shipped helper is fou
 Give `--build-version/--build-commit/--build-profile` (else the version is read from `shale --version`). The sizes are the table's; `dry-run` runs every point once
 at the small sizes of `[dry_run]` with shortened settling into its own data file and lists ok, failed and skipped per point.
 
-**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
-time through a lock file there) and runs it under `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
+**Unattended.** `start` runs the stage as a systemd user service of its own (`shale-memory-….service`, DEV-225), so it does not end with the program or
+terminal that started it, goes on when the kernel ends one of its processes for memory, and is started again after a crash, continuing with what is missing (a
+point at which it crashed three times is left out until the next `start`; a reboot ends the service: run `start` again). `status` shows the service, `stop` stops
+it and nothing else. The log is `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
+time through a lock file there, and the service holds `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
 awake:** it belongs to the process and is gone when the process ends; no system or desktop setting is changed. If the lock is refused, `start` does not start and says
 so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
 resume key is point, run, parameters, Shale version and commit, so two builds are never mixed); a failed or hung run is recorded and the stage goes on;
