@@ -287,6 +287,14 @@ switch it on, and it needs sync with a server.
   Shale shows a code of 56 characters. Type or paste it once into each of your other computers (**Use this key**).
   **Show the code** shows it again. The key is kept in the system keyring; without any keyring it is kept in a file that
   only you can read.
+  Two copies of one vault on one computer share this key.
+
+  ![[settings-trail.webp]]
+  ![[settings-trail-light.webp]]
+  ![[trail-key.webp]]
+  ![[trail-key-light.webp]]
+  ![[trail-code.webp]]
+  ![[trail-code-light.webp]]
 - **What is listed:** `.md` files that git ignores and that lie in an address book or are of a private type (an e-mail, an
   event, a post, a person, a Zammad ticket). No chats, no attachments, nothing that is synced.
 - **Where you see it:** the file history panel of a listed note has a part **On your devices** with each change and whether
@@ -294,8 +302,12 @@ switch it on, and it needs sync with a server.
 - **What others can see:** anyone who can read the repository sees how many computers take part, when a sync found a
   change, the rough size of each list and a key number. If your key leaks, they can also test guesses of note names and
   texts. **New key** makes the older lists unreadable for a computer until it has the new key.
+
+  ![[trail-new-key.webp]]
 - **Stop on this device** forgets the key. You can have this computer's list removed too; its old versions stay in the
   history of the repository.
+
+  ![[trail-stop.webp]]
 
 ## Forgejo
 
