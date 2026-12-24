@@ -53,7 +53,7 @@ impl DiagramTab {
     pub(super) fn ui(&mut self, ui: &mut Ui, env: &Env, keys_ok: bool) -> Vec<Out> {
         let mut out = Vec::new();
         let draw = match &self.stage {
-            Stage::Stamping(_) | Stage::Opening(_) => Draw::Opening,
+            Stage::Stamping(_) | Stage::Opening(_) | Stage::Reading(_) => Draw::Opening,
             Stage::Open => Draw::Open,
             Stage::Error(why) => Draw::Error(why.clone()),
             Stage::Unavailable(why) => Draw::Unavailable(why.clone()),
@@ -106,7 +106,7 @@ impl DiagramTab {
     pub(super) fn cancel_opening(&mut self) {
         match &self.stage {
             Stage::Opening(reply) => reply.cancel(),
-            Stage::Stamping(_) => self.stage = Stage::Error(tr("diagram-cancelled")),
+            Stage::Stamping(_) | Stage::Reading(_) => self.stage = Stage::Error(tr("diagram-cancelled")),
             _ => {}
         }
     }

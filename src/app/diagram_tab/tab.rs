@@ -7,7 +7,7 @@ use super::pictures::Pictures;
 use crate::diagram::PageIndex;
 use crate::diagram_canvas::Camera;
 use crate::extension::diagram::{DiagramError, Diagrams, Format, Formats, Match, Opened, Opening, PageRead, Reply, Session, Source, Unavailable};
-use crate::vault::FileStamp;
+use crate::vault::{FileStamp, Stamp};
 use eframe::egui::{Context, Rect};
 use shale_source_protocol::DisplayPage;
 use std::collections::HashMap;
@@ -27,6 +27,8 @@ pub(super) enum Stage {
     Stamping(Receiver<Result<Option<FileStamp>, String>>),
     /// `diagram/open` is on its way.
     Opening(Reply<Opened>),
+    /// What the data folder and the recovery folder hold for the diagram is read on a job before it is shown.
+    Reading(Receiver<Result<Looked, String>>),
     Open,
     /// The sentence the person reads, and "Try again".
     Error(String),
@@ -75,6 +77,18 @@ pub(super) struct Want {
     pub why: Why,
 }
 
+/// The answer of `diagram/open` with what [`DiagramTab::look_up`] read for it.
+pub(in crate::app) struct Looked {
+    pub opened: Opened,
+    pub files: DocFiles,
+}
+
+/// What the folders of Shale hold for a diagram that may be edited: the fingerprint of what Shale wrote last, and edits that were not saved.
+pub(in crate::app) struct DocFiles {
+    ours: Option<Stamp>,
+    found: Option<super::recover::Found>,
+}
+
 /// What the tab says besides the diagram.
 #[derive(Default)]
 pub(super) struct Notes {
@@ -97,6 +111,8 @@ pub(in crate::app) struct Watch {
     /// The check was asked for by the person (Reload): the file is opened again whatever it looks like.
     pub force: bool,
     pub reopen: Option<(Reply<Opened>, Option<FileStamp>)>,
+    /// The file was opened again and the folders of Shale are being read for it.
+    pub reading: Option<Receiver<Result<Looked, String>>>,
 }
 
 /// What the tab asks the window to do (the window owns the opener, the settings and the toasts).
@@ -252,6 +268,7 @@ impl DiagramTab {
         self.notes = Notes::default();
         self.watch.check = None;
         self.watch.reopen = None;
+        self.watch.reading = None;
     }
 
     /// Starts (again) with the format `found`: the fingerprint of the file first, then `diagram/open`.
@@ -297,6 +314,15 @@ impl DiagramTab {
                     stale
                 }
             },
+            Stage::Reading(rx) => {
+                match rx.try_recv() {
+                    Err(TryRecvError::Empty) => {}
+                    Ok(Ok(looked)) => self.finish_open(looked.opened, Some(looked.files)),
+                    Ok(Err(why)) => self.stage = Stage::Error(why),
+                    Err(TryRecvError::Disconnected) => self.stage = Stage::Error(crate::i18n::tr("diagram-cancelled")),
+                }
+                false
+            }
             _ => false,
         }
     }
@@ -309,30 +335,54 @@ impl DiagramTab {
         self.stage = Stage::Opening(reply);
     }
 
-    /// `diagram/open` answered: the first page (the one that was shown before when it is still there) is asked for.
+    /// `diagram/open` answered: for a diagram that may be edited the folders of Shale are read first.
     fn opened_with(&mut self, opened: Opened, env: &Env) {
+        if self.editable(&opened) {
+            self.stage = Stage::Reading(self.look_up(opened, env));
+        } else {
+            self.finish_open(opened, None);
+        }
+    }
+
+    /// The first page (the one that was shown before when it is still there) is asked for.
+    fn finish_open(&mut self, opened: Opened, files: Option<DocFiles>) {
         let wanted = self.resume.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let Some(first) = wanted.or_else(|| opened.pages.first().map(|p| p.id.clone())) else {
             self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages"));
             return;
         };
-        self.start_doc(&opened, env);
+        self.start_doc(&opened, files);
         self.opened = Some(opened);
         self.stage = Stage::Open;
         self.request_page(first, Why::Switch);
     }
 
-    /// The edits start from the bytes that were opened.
-    pub(super) fn start_doc(&mut self, opened: &Opened, env: &Env) {
-        let editable = opened.read_only.is_none() && self.meta.as_ref().is_some_and(|m| !m.read_only_suffix);
-        self.doc = editable.then(|| super::edit::Doc::new(std::sync::Arc::clone(&opened.base), super::written::read(env.data, env.abs)));
+    pub(super) fn editable(&self, opened: &Opened) -> bool {
+        opened.read_only.is_none() && self.meta.as_ref().is_some_and(|m| !m.read_only_suffix)
+    }
+
+    /// Reads on a job what [`Self::start_doc`] needs from the data folder and the recovery folder: either can be on a disk that is slow.
+    pub(super) fn look_up(&self, opened: Opened, env: &Env) -> Receiver<Result<Looked, String>> {
+        let (data, recovery, rel, abs, ctx) = (env.data.to_path_buf(), env.recovery.to_path_buf(), self.rel.clone(), env.abs.to_path_buf(), env.ctx.clone());
+        let read = move || {
+            let files = DocFiles { ours: super::written::read(&data, &abs), found: super::recover::find(&recovery, &rel, &abs, &opened.base) };
+            Looked { opened, files }
+        };
+        crate::jobs::spawn(read, move || ctx.request_repaint())
+    }
+
+    /// The edits start from the bytes that were opened; `files` is none for a diagram that is only looked at.
+    pub(super) fn start_doc(&mut self, opened: &Opened, files: Option<DocFiles>) {
         self.offer = None;
-        let Some(doc) = self.doc.as_mut() else { return };
-        match super::recover::find(env.recovery, &self.rel, env.abs, &opened.base) {
+        self.doc = None;
+        let Some(files) = files else { return };
+        let mut doc = super::edit::Doc::new(std::sync::Arc::clone(&opened.base), files.ours);
+        match files.found {
             Some(super::recover::Found::Offer(offer)) => self.offer = Some(offer),
             Some(super::recover::Found::Kept(json)) => doc.notices.push(super::edit::Notice::Told(crate::i18n::tr_args("diagram-edits-kept", &[("path", &json.display().to_string())]))),
             None => {}
         }
+        self.doc = Some(doc);
     }
 
     /// Why the diagram is read-only, when it is.

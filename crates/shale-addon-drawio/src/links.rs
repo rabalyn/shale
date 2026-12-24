@@ -2,6 +2,7 @@
 //! (EXT-361). `index` gives the texts and the links of every page for the search, the backlinks and the graph (EXT-363), within the limits of the
 //! protocol. Nothing is opened or fetched here.
 
+use crate::answer::MAX_ANSWER;
 use crate::limits::Limits;
 use crate::model::{Cell, Diagram};
 use crate::scene::text::Names;
@@ -35,6 +36,11 @@ pub fn attach(item: &mut DisplayItem, cell: &Cell) {
 
 /// For each page: its id and name, the texts of its cells (placeholders put in) and their links, in the order of the cells.
 pub fn index(diagram: &Diagram, limits: &Limits) -> Vec<IndexedPage> {
+    index_within(diagram, limits, MAX_ANSWER, &|| false)
+}
+
+/// [`index`], which stops collecting when the texts and links have together `room` bytes: more never fits in an answer.
+pub(crate) fn index_within(diagram: &Diagram, limits: &Limits, mut room: usize, cancelled: &dyn Fn() -> bool) -> Vec<IndexedPage> {
     let count = diagram.pages.len();
     diagram
         .pages
@@ -45,15 +51,20 @@ pub fn index(diagram: &Diagram, limits: &Limits) -> Vec<IndexedPage> {
             let mut texts: Vec<String> = Vec::new();
             let mut links: Vec<String> = Vec::new();
             for (i, cell) in page.cells.iter().enumerate() {
+                if room == 0 || cancelled() {
+                    break;
+                }
                 if texts.len() < MAX_DISPLAY_ITEMS {
                     let style = Style::parse(&cell.style).with_defaults(cell.kind);
                     let text: String = names.label(i, &style, limits).text().chars().take(MAX_TEXT_CHARS).collect();
                     if !text.trim().is_empty() {
+                        room = room.saturating_sub(text.len() + 1);
                         texts.push(text);
                     }
                 }
                 if let Some(link) = cell.wrapper.as_ref().and_then(|w| w.link.as_deref()).and_then(clean_link) {
                     if links.len() < MAX_DISPLAY_ITEMS {
+                        room = room.saturating_sub(link.len() + 1);
                         links.push(link);
                     }
                 }

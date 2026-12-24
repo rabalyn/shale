@@ -1,12 +1,12 @@
 //! The page source over the test helper `testboxes` (EXT-362, EXT-388, EXT-389): a fetch is a session of its own that is closed at once, the page is picked by its name, the pictures come with
 //! it, a cancel reaches the helper, and what the formats say is told in the words of EXT-365. Nothing is waited for by the clock (DEV-130).
 
-use super::pages::DiagramPages;
+use super::pages::{wanted_pictures, DiagramPages};
 use super::service::Diagrams;
 use super::testkit::{format, make, PageOut, Plan, Script, Seen};
 use crate::diagram_embed::{Ask, Claim, PageSel, PageSource};
 use crate::ui_test_support::poll_until;
-use shale_source_protocol::PictureMedia;
+use shale_source_protocol::{DisplayItem, DisplayPage, ItemKind, Picture, PictureMedia};
 use std::path::PathBuf;
 use std::sync::Arc;
 use test_dir::TestDir;
@@ -103,4 +103,17 @@ fn ext_388_a_page_is_found_by_its_name_without_the_spaces_round_it() {
     let r = rig("pages-source-trimmed", Script { pages: vec![("p1", "Plan "), ("p2", "Other")], ..Script::default() });
     let got = r.pages.fetch(&ask(PageSel::of(Some(" Plan"))), &|| false).unwrap();
     assert_eq!(got.page.id, "p1", "the link says Plan, the page is called \"Plan \"");
+}
+
+// spec: EXT-360
+#[test]
+fn ext_360_the_pictures_of_a_page_are_asked_for_up_to_their_size_together() {
+    let item = |n: usize, file: &str, bytes: u64| {
+        let mut it = DisplayItem::new(&format!("i{n}"), "l", ItemKind::Picture, [0.0, 0.0, 1.0, 1.0]);
+        it.picture = Some(Picture { file: file.to_string(), media: PictureMedia::Png, bytes, rect: None });
+        it
+    };
+    let page = DisplayPage { version: 1, id: "p".into(), name: "P".into(), size: [1.0, 1.0], background: None, layers: Vec::new(), items: vec![item(0, "a", 60), item(1, "a", 60), item(2, "b", 50), item(3, "c", 40), item(4, "d", 1)] };
+    let asked: Vec<&str> = wanted_pictures(&page, 100).iter().map(|p| p.file.as_str()).collect();
+    assert_eq!(asked, ["a", "c"], "a file twice counts once, one that does not fit is left, a later smaller one fits");
 }

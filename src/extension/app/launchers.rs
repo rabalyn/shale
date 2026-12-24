@@ -15,6 +15,27 @@ pub(super) struct Processes {
     pub(super) data_root: PathBuf,
 }
 
+/// The memory a helper that reads files of a format may map (as much as the media and Mermaid helpers may).
+const FORMAT_HELPER_ADDRESS_SPACE: u64 = 4 << 30;
+
+impl Processes {
+    fn process(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<ProcessLauncher> {
+        let mut launcher = ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps);
+        for dir in read {
+            launcher = launcher.reads(dir);
+        }
+        for dir in write {
+            launcher = launcher.writes(dir);
+        }
+        Ok(launcher)
+    }
+
+    /// [`Processes::process`] for a helper that reads the files of a format: its memory has a limit.
+    fn format_process(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<ProcessLauncher> {
+        Ok(self.process(id, helper, caps, read, write)?.address_space(FORMAT_HELPER_ADDRESS_SPACE))
+    }
+}
+
 impl Launchers for Processes {
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
         // a chat helper has no network of its own: it reaches the account's servers through the connection broker (EXT-173)
@@ -26,14 +47,11 @@ impl Launchers for Processes {
     }
 
     fn sink_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
-        let mut launcher = ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps);
-        for dir in read {
-            launcher = launcher.reads(dir);
-        }
-        for dir in write {
-            launcher = launcher.writes(dir);
-        }
-        Ok(Box::new(launcher))
+        Ok(Box::new(self.process(id, helper, caps, read, write)?))
+    }
+
+    fn format_launcher(&self, id: &str, helper: PathBuf, caps: Capabilities, read: Vec<PathBuf>, write: Vec<PathBuf>) -> io::Result<Box<dyn Launcher>> {
+        Ok(Box::new(self.format_process(id, helper, caps, read, write)?))
     }
 
     fn importer(&self, id: &str, helper: PathBuf, caps: Capabilities, input: &Path) -> io::Result<Box<dyn Launcher>> {
@@ -248,5 +266,20 @@ mod tests {
         let p = Processes { data_root: PathBuf::from("data-root") };
         assert!(p.launcher("zammad", PathBuf::from("shale-source-zammad"), Capabilities::default()).is_ok());
         assert!(p.launcher("../zammad", PathBuf::from("x"), Capabilities::default()).is_err());
+    }
+
+    // spec: EXT-031, EXT-360
+    #[test]
+    fn ext_360_a_helper_that_reads_a_file_format_has_a_limit_on_its_memory_and_another_has_none() {
+        let dir = test_dir::TestDir::new("format-helper");
+        let processes = Processes { data_root: dir.to_path_buf() };
+        let exe = std::env::current_exe().unwrap();
+        let made = |format: bool| {
+            let (caps, id) = (Capabilities::default(), "a");
+            let launcher = if format { processes.format_process(id, exe.clone(), caps, Vec::new(), Vec::new()) } else { processes.process(id, exe.clone(), caps, Vec::new(), Vec::new()) };
+            launcher.unwrap().policy(&dir).budget.address_space
+        };
+        assert_eq!(made(true), Some(4 << 30));
+        assert_eq!(made(false), None);
     }
 }

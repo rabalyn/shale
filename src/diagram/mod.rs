@@ -4,7 +4,7 @@
 //! [`Look`]), so the tab of a diagram, an embed and an export can call the same functions (EXT-362).
 //!
 //! The entry points: [`PageIndex::new`] (once per page: the boxes of the items for culling and hit tests, the page bounds, the
-//! curve detail), [`page_shapes`] and [`paint_page`] (the shapes of the visible items in paint order), [`hit_test`] (the topmost
+//! curve detail), the shapes and [`paint_page`] (the shapes of the visible items in paint order), [`hit_test`] (the topmost
 //! item under a point, with its link and tooltip), [`fit_page`] (the view that shows the page), [`decode_picture`] (the bytes of a
 //! picture file to an image for a texture) and the colour sets [`Look::paper`] (print and export) and
 //! [`Look::from_palette`] (the screen).
@@ -50,6 +50,7 @@ pub use colors::Look;
 pub use fill::solid_polygon;
 pub use hit::hit_test;
 pub use index::{fit_page, PageIndex};
+#[cfg(test)]
 #[cfg(test)]
 pub use paint::page_shapes;
 pub use paint::{paint_page, PageView};

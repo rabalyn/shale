@@ -356,6 +356,30 @@ fn ext_364_a_file_is_not_opened_again_under_edits_and_no_edit_is_taken_while_it_
     assert!(!tab(&w).dirty());
 }
 
+// spec: EXT-367
+#[test]
+fn ext_367_the_folders_of_shale_are_read_on_a_job_when_a_diagram_is_opened_or_opened_again() {
+    use super::tab::Stage;
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-lookup", SaveOut::Good);
+    w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
+    w.app.open(Path::new("Plan.boxes"), false);
+    w.until("answered", |w| matches!(tab(w).stage, Stage::Reading(_) | Stage::Open));
+    // break: `opened_with` calls `finish_open` with what it reads itself
+    assert!(matches!(tab(&w).stage, Stage::Reading(_)) && tab(&w).doc.is_none());
+    w.until("shown", |w| tab(w).shown().is_some() && tab(w).doc.is_some());
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(crate::vault::FileStamp::of(&w.vault.join("Plan.boxes")))).unwrap();
+    let watch = &mut w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().watch;
+    (watch.check, watch.force) = (Some(rx), true);
+    w.until("answered", |w| tab(w).watch.reading.is_some());
+    apply(&mut w, "a", 5.0);
+    // break: `reading` in `takes_edits`
+    assert!(!tab(&w).dirty());
+    w.until("read", |w| tab(w).watch.reading.is_none() && tab(w).watch.reopen.is_none() && tab(w).doc.is_some());
+}
+
 // spec: EXT-360
 #[test]
 fn ext_360_the_add_on_does_not_open_a_session_again_that_holds_edits() {

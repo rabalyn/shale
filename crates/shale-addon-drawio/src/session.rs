@@ -134,13 +134,23 @@ impl Session {
         if let Some(done) = self.answered.get(&index) {
             return Ok(done.clone());
         }
-        let options = Options { picture_budget: self.budget.saturating_sub(self.used), ..Options::default() };
-        let Rendered { mut page, pictures, notes } = display_page_with(&self.diagram, index, &Limits::STANDARD, &options).map_err(|e| e.to_string())?;
+        // (the scene's budget is of one page; what the session has written already is counted when the pictures are stored, where one written before costs nothing)
+        let options = Options { picture_budget: self.budget, ..Options::default() };
+        let Rendered { mut page, pictures, mut notes } = display_page_with(&self.diagram, index, &Limits::STANDARD, &options).map_err(|e| e.to_string())?;
         let names = self.store_pictures(pictures, cancelled)?;
+        let mut over = 0usize;
         for item in &mut page.items {
-            if let Some(picture) = &mut item.picture {
-                picture.file = names.get(&picture.file).cloned().ok_or_else(|| "A picture of the page is missing.".to_string())?;
+            let Some(picture) = &mut item.picture else { continue };
+            match names.get(&picture.file).ok_or_else(|| "A picture of the page is missing.".to_string())? {
+                Some(name) => picture.file.clone_from(name),
+                None => {
+                    item.picture = None;
+                    over += 1;
+                }
             }
+        }
+        if over > 0 {
+            notes.push(format!("{over} {} not shown: the pictures of the file add up to more than can be shown.", if over == 1 { "picture is" } else { "pictures are" }));
         }
         let bytes = serde_json::to_vec(&page).map_err(|_| "The page could not be written.".to_string())?;
         if bytes.len() as u64 > MAX_DISPLAY_LIST_BYTES {
@@ -157,8 +167,8 @@ impl Session {
         Ok(answer)
     }
 
-    /// Writes the pictures of a page that are not in the folder yet; the names the scene gave, by the names of the session.
-    fn store_pictures(&mut self, blobs: Vec<PictureBlob>, cancelled: &dyn Fn() -> bool) -> Result<HashMap<String, String>, String> {
+    /// Writes the pictures of a page that are not in the folder yet; the names the scene gave, by the names of the session (none for one that is over the session's budget).
+    fn store_pictures(&mut self, blobs: Vec<PictureBlob>, cancelled: &dyn Fn() -> bool) -> Result<HashMap<String, Option<String>>, String> {
         let mut names = HashMap::new();
         for blob in blobs {
             if cancelled() {
@@ -171,17 +181,20 @@ impl Session {
     }
 
     /// The name of the file that holds this picture: one written before when it holds the same bytes, else a new one.
-    fn store_picture(&mut self, blob: &PictureBlob) -> Result<String, String> {
+    fn store_picture(&mut self, blob: &PictureBlob) -> Result<Option<String>, String> {
         let key = digest(blob);
         let same = self.pictures.get(&key).and_then(|list| list.iter().find(|w| w.media == blob.media && w.len == blob.bytes.len() && output::has_content(&self.out_dir, &w.name, &blob.bytes)));
         if let Some(found) = same {
-            return Ok(found.name.clone());
+            return Ok(Some(found.name.clone()));
+        }
+        if blob.bytes.len() > self.budget.saturating_sub(self.used) {
+            return Ok(None);
         }
         let name = format!("picture-{}.{}", self.count + 1, extension_of(&blob.name));
         output::write_new(&self.out_dir, &name, &blob.bytes)?;
         self.count += 1;
         self.used = self.used.saturating_add(blob.bytes.len());
         self.pictures.entry(key).or_default().push(Written { media: blob.media.clone(), name: name.clone(), len: blob.bytes.len() });
-        Ok(name)
+        Ok(Some(name))
     }
 }

@@ -14,9 +14,9 @@
 //! Every request that makes no sense (an unknown session, a page that is not there, a path that is not absolute, a name with a separator, a method of a later phase) is an
 //! error answer with a sentence, never a panic.
 
-use crate::answer::{fit_index, sentence, within_message};
+use crate::answer::{fit_index, sentence, within_message, MAX_ANSWER};
 use crate::input::read_input;
-use crate::links::index;
+use crate::links::index_within;
 use crate::output;
 use crate::session::{Session, CANCELLED};
 use crate::{Diagram, Limits};
@@ -188,7 +188,10 @@ impl Reader {
             if cancelled() {
                 return Err(internal(CANCELLED));
             }
-            files.push(index_file(&in_dir, name));
+            files.push(index_file(&in_dir, name, cancelled));
+        }
+        if cancelled() {
+            return Err(internal(CANCELLED));
         }
         let answer = DiagramIndexed { files: fit_index(files) };
         answer.validate_for(&req).map_err(internal)?;
@@ -205,7 +208,7 @@ impl Reader {
 }
 
 /// The index of one file: its pages, or the sentence why it cannot be read. A file whose index the protocol would refuse is an error file.
-fn index_file(dir: &Path, name: &str) -> IndexedFile {
+fn index_file(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> IndexedFile {
     let failed = |why: String| IndexedFile { file: name.to_string(), pages: Vec::new(), error: Some(sentence(&why)) };
     let limits = Limits::STANDARD;
     let bytes = match read_input(dir, name, limits.file_bytes as u64) {
@@ -217,7 +220,7 @@ fn index_file(dir: &Path, name: &str) -> IndexedFile {
         Err(e) => return failed(e.to_string()),
     };
     drop(bytes);
-    let mut one = DiagramIndexed { files: vec![IndexedFile { file: name.to_string(), pages: index(&diagram, &limits), error: None }] };
+    let mut one = DiagramIndexed { files: vec![IndexedFile { file: name.to_string(), pages: index_within(&diagram, &limits, MAX_ANSWER, cancelled), error: None }] };
     match (one.validate(), one.files.pop()) {
         (Ok(()), Some(file)) => file,
         _ => failed("The texts of this file cannot be indexed.".to_string()),

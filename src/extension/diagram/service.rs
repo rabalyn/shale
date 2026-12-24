@@ -8,6 +8,7 @@
 
 use super::error::DiagramError;
 use super::formats::{Disabled, Format, Match};
+use super::index_run::Slow;
 use super::worker::Worker;
 use crate::busy::Cancel;
 use crate::chat::Waker;
@@ -53,6 +54,7 @@ pub(super) struct Shared {
     pub(super) clock: ClockMaker,
     pub(super) rules: Rules,
     pub(super) disabled: Disabled,
+    pub(super) slow: Slow,
     pub(super) next: AtomicU64,
     /// The run folders of earlier processes have been looked at ([`super::files::sweep`]).
     pub(super) swept: AtomicBool,
@@ -370,7 +372,17 @@ impl Diagrams {
     /// The service over `data_root` (`userdirs::data_dir()`): `make` makes the launcher of a helper (the sandbox of EXT-031 with the folders it may read and write), `waker` is called when a
     /// reply is ready.
     pub fn new(data_root: PathBuf, make: MakeLauncher, waker: Waker) -> Diagrams {
-        let shared = Shared { data_root, make, waker, clock: Arc::new(|| Box::new(WallClock::start()) as Box<dyn Clock>), rules: Rules::default(), disabled: Disabled::default(), next: AtomicU64::new(1), swept: AtomicBool::new(false) };
+        let shared = Shared {
+            data_root,
+            make,
+            waker,
+            clock: Arc::new(|| Box::new(WallClock::start()) as Box<dyn Clock>),
+            rules: Rules::default(),
+            disabled: Disabled::default(),
+            slow: Slow::default(),
+            next: AtomicU64::new(1),
+            swept: AtomicBool::new(false),
+        };
         Diagrams { shared: Arc::new(shared), workers: Mutex::new(HashMap::new()) }
     }
 
@@ -378,7 +390,7 @@ impl Diagrams {
     pub fn system(data_root: &Path, waker: Waker) -> Diagrams {
         let root = data_root.to_path_buf();
         let launch_root = root.clone();
-        let make: MakeLauncher = Arc::new(move |id, helper, caps, read, write| crate::extension::app::system_launchers(&launch_root).sink_launcher(id, helper, caps, read, write));
+        let make: MakeLauncher = Arc::new(move |id, helper, caps, read, write| crate::extension::app::system_launchers(&launch_root).format_launcher(id, helper, caps, read, write));
         Diagrams::new(root, make, waker)
     }
 

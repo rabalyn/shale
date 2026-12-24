@@ -44,7 +44,7 @@ impl Worker {
             Err(DiagramError::Cancelled) => {}
             // a helper that cannot be started or lacks the feature fails every file the same way: the run ends here, its files are unavailable, and no more starts are tried
             Err(e @ (DiagramError::Start(_) | DiagramError::Feature(_))) => {
-                let rest: Vec<IndexFile> = step.into_iter().chain(run.singles.drain(..)).chain(run.files.drain(..)).collect();
+                let rest: Vec<IndexFile> = step.into_iter().chain(run.singles.drain(..)).chain(run.files.drain(..)).chain(run.last.drain(..)).collect();
                 run.tell(IndexEvent::Files(rest.into_iter().map(|f| (f.key, IndexOutcome::Unavailable(e.to_string()))).collect()));
                 run.tell(IndexEvent::Done);
                 self.index_over();
@@ -56,7 +56,12 @@ impl Worker {
                     run.singles.push_front(file);
                 }
             }
-            Err(e) => run.tell(IndexEvent::Files(step.into_iter().map(|f| (f.key, alone_outcome(&e))).collect())),
+            Err(e) => {
+                if matches!(e, DiagramError::Timeout(_)) {
+                    step.iter().for_each(|f| self.shared.slow.add(&run.format, &f.digest));
+                }
+                run.tell(IndexEvent::Files(step.into_iter().map(|f| (f.key, alone_outcome(&e))).collect()));
+            }
         }
         self.indexes.push_front(run);
     }

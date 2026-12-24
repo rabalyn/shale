@@ -7,7 +7,8 @@
 use super::{DiagramError, Diagrams, Formats, Opened, Opening, Source, Unavailable};
 use crate::diagram_embed::{Ask, Claim, Fetched, PageSel, PageSource, Usable};
 use crate::i18n::{tr, tr_args};
-use shale_source_protocol::PictureMedia;
+use shale_source_protocol::{DisplayPage, Picture, PictureMedia, MAX_PICTURE_BYTES};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -18,6 +19,21 @@ const GIVE_UP: Duration = Duration::from_secs(60);
 
 /// The most picture files of one page that are asked for.
 const MAX_PICTURE_FILES: usize = 256;
+
+/// The picture files of `page` that are asked for, each once: at most [`MAX_PICTURE_FILES`] and, by the sizes the page names, at most `budget` bytes together (EXT-360; the
+/// host of the helper's answers holds each to its size). A file that does not fit is not asked for and is painted as failed.
+pub fn wanted_pictures(page: &DisplayPage, budget: u64) -> Vec<&Picture> {
+    let mut out: Vec<&Picture> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut left = budget;
+    for pic in page.items.iter().filter_map(|i| i.picture.as_ref()) {
+        if out.len() < MAX_PICTURE_FILES && seen.insert(pic.file.as_str()) && pic.bytes <= left {
+            left -= pic.bytes;
+            out.push(pic);
+        }
+    }
+    out
+}
 
 pub struct DiagramPages {
     diagrams: Arc<Diagrams>,
@@ -90,10 +106,8 @@ impl PageSource for DiagramPages {
         let page = session.page(&id).wait(cancelled, GIVE_UP).map(|read| read.page).map_err(|e| self.said(e))?;
         // every picture is asked for at once; one that cannot be had is left out (it is painted as failed), the page is still there
         let mut files: Vec<(String, PictureMedia, _)> = Vec::new();
-        for pic in page.items.iter().filter_map(|i| i.picture.as_ref()) {
-            if files.len() < MAX_PICTURE_FILES && !files.iter().any(|(f, _, _)| *f == pic.file) {
-                files.push((pic.file.clone(), pic.media.clone(), session.picture(&pic.file, pic.bytes)));
-            }
+        for pic in wanted_pictures(&page, MAX_PICTURE_BYTES) {
+            files.push((pic.file.clone(), pic.media.clone(), session.picture(&pic.file, pic.bytes)));
         }
         let mut pictures = Vec::new();
         for (file, media, mut reply) in files {

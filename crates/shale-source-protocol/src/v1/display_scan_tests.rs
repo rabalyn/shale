@@ -4,7 +4,7 @@ use super::*;
 use crate::v1::{DisplayItem, DisplayPage, ItemKind};
 
 fn small() -> DisplayLimits {
-    DisplayLimits { items: 3, commands: 4, text_chars: 10 }
+    DisplayLimits { items: 3, commands: 4, text_chars: 10, ..DisplayLimits::STANDARD }
 }
 
 fn refused(text: &str, limits: &DisplayLimits) -> ValidationError {

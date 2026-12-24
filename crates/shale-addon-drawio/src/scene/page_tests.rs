@@ -312,6 +312,50 @@ fn dio_087_a_page_over_a_limit_is_an_error_with_a_plain_sentence_and_nothing_of_
     assert!(!commands.contains("secret"));
 }
 
+// spec: DIO-093, DIO-087
+#[test]
+fn dio_093_the_texts_and_the_size_of_a_page_are_counted_while_it_is_built() {
+    let five: String = (0..5).map(|n| shape(&format!("abcd{n}"), "", 0.0, 0.0, 10.0, 10.0)).collect();
+    let d = diagram(&five);
+    let cut = display_page_with(&d, 0, &small(), &Options { max_text_chars: 12, ..Options::default() }).unwrap();
+    let texts: Vec<String> = cut.page.items.iter().flat_map(|i| i.texts.iter()).flat_map(|t| t.runs.iter()).map(|r| r.text.clone()).collect();
+    assert_eq!(texts, ["abcd0", "abcd1", "ab", "", ""]);
+    // a shape whose text was cut cannot have its text changed: saving would keep the cut one
+    assert_eq!(cut.page.items.iter().map(|i| i.fixed.text).collect::<Vec<_>>(), [false, false, true, true, true]);
+    assert!(cut.notes.iter().any(|n| n.starts_with("3 texts are cut or left out")), "{:?}", cut.notes);
+    let big = display_page_with(&d, 0, &small(), &Options { max_bytes: 700, ..Options::default() }).unwrap_err().to_string();
+    assert_eq!(big, "This page is too large to show: it has more drawing than can be sent.");
+}
+
+// spec: DIO-092, DIO-093
+#[test]
+fn dio_093_the_index_stops_collecting_when_no_answer_could_hold_more_and_when_it_is_cancelled() {
+    let many: String = (0..30).map(|n| shape(&format!("s{n:02}"), "", 0.0, 0.0, 1.0, 1.0)).collect();
+    let d = diagram(&many);
+    let asked = std::cell::Cell::new(0);
+    let never = || false;
+    assert_eq!(crate::links::index_within(&d, &small(), 20, &never)[0].texts, ["s00", "s01", "s02", "s03", "s04"]);
+    let third = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert_eq!(crate::links::index_within(&d, &small(), 1 << 20, &third)[0].texts.len(), 2);
+}
+
+// spec: DIO-077, DIO-055
+#[test]
+fn dio_077_the_lookups_of_a_page_are_counted_for_the_cells_own_attributes_as_well() {
+    let label = "%id%".repeat(20_000);
+    let cells: String = (0..6).map(|n| format!("<object id=\"c{n}\" placeholders=\"1\" label=\"{label}\"><mxCell vertex=\"1\" parent=\"1\"><mxGeometry width=\"10\" height=\"10\" as=\"geometry\"/></mxCell></object>")).collect();
+    let d = diagram(&cells);
+    let page = &d.pages[0];
+    let names = crate::scene::text::Names::new(page, 1, 1);
+    let limits = crate::limits::Limits::STANDARD;
+    let texts: Vec<String> = page.cells.iter().enumerate().filter(|(_, c)| c.wrapper.is_some()).map(|(i, c)| names.label(i, &crate::style::Style::parse(&c.style), &limits).text()).collect();
+    assert!(texts[0].starts_with("c0c0"), "{}", &texts[0][..8]);
+    assert!(texts[5].starts_with("%id%"), "the page has had its share of lookups: {}", &texts[5][..8]);
+}
+
 fn total(r: &crate::scene::Rendered) -> (usize, usize, usize) {
     (r.page.items.len(), commands(r), r.page.items.iter().map(|i| i.texts.len()).sum())
 }

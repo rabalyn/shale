@@ -36,6 +36,8 @@ pub const DISPLAY_VERSION: u32 = 1;
 pub const MAX_DISPLAY_ITEMS: usize = 20_000;
 /// The most path commands of one page, all items together (EXT-360).
 pub const MAX_DISPLAY_COMMANDS: usize = 500_000;
+/// The most characters all texts of one page may have together.
+pub const MAX_PAGE_TEXT_CHARS: usize = 1_000_000;
 /// The most characters of one text, all its runs together (EXT-360).
 pub const MAX_TEXT_CHARS: usize = 10_000;
 /// The deepest nesting of parents: an item with 64 ancestors is the deepest (EXT-348).
@@ -66,11 +68,12 @@ pub struct DisplayLimits {
     pub items: usize,
     pub commands: usize,
     pub text_chars: usize,
+    pub page_text_chars: usize,
 }
 
 impl DisplayLimits {
-    /// 20,000 items, 500,000 path commands and 10,000 characters per text (EXT-360).
-    pub const STANDARD: DisplayLimits = DisplayLimits { items: MAX_DISPLAY_ITEMS, commands: MAX_DISPLAY_COMMANDS, text_chars: MAX_TEXT_CHARS };
+    /// 20,000 items, 500,000 path commands, 10,000 characters per text and 1,000,000 per page (EXT-360).
+    pub const STANDARD: DisplayLimits = DisplayLimits { items: MAX_DISPLAY_ITEMS, commands: MAX_DISPLAY_COMMANDS, text_chars: MAX_TEXT_CHARS, page_text_chars: MAX_PAGE_TEXT_CHARS };
 }
 
 open_enum! {
@@ -603,7 +606,8 @@ impl DisplayItem {
         Ok(())
     }
 
-    fn check_texts(&self, limits: &DisplayLimits) -> Result<(), ValidationError> {
+    fn check_texts(&self, limits: &DisplayLimits) -> Result<usize, ValidationError> {
+        let mut all = 0usize;
         if self.texts.len() > MAX_ITEM_PARTS {
             return Err(self.problem("texts", format!("are more than {MAX_ITEM_PARTS}")));
         }
@@ -639,8 +643,9 @@ impl DisplayItem {
                     }
                 }
             }
+            all = all.saturating_add(chars);
         }
-        Ok(())
+        Ok(all)
     }
 
     /// The picture, the ports, the link, the tooltip and the waypoints of an edge.
@@ -732,13 +737,17 @@ impl DisplayPage {
         // every port of every item once, so that an edge end is checked in constant time
         let ports: HashSet<(usize, &str)> = self.items.iter().enumerate().flat_map(|(i, it)| it.ports.iter().map(move |p| (i, p.id.as_str()))).collect();
         let mut commands = 0usize;
+        let mut chars = 0usize;
         for item in &self.items {
             if !layers.contains(item.layer.as_str()) {
                 return Err(item.problem("layer", format!("{:?} is not a layer of the page", item.layer)));
             }
             item.check_geometry()?;
             item.check_paths(limits, &mut commands)?;
-            item.check_texts(limits)?;
+            chars = chars.saturating_add(item.check_texts(limits)?);
+            if chars > limits.page_text_chars {
+                return Err(item.problem("texts", format!("make the texts of the page longer than {} characters", limits.page_text_chars)));
+            }
             item.check_parts()?;
             Self::check_ends(item, &index, &ports)?;
         }

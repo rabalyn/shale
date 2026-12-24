@@ -1412,6 +1412,7 @@ diagram-edits-kept = Unsaved changes of this diagram are too large to be applied
 diagram-text-fixed = The text of this item cannot be changed here: the file locks it, or it has more than plain text.
 diagram-item-locked = This item is locked in the file.
 diagram-no-layer = Every layer of this page is hidden or locked, so nothing can be added to it.
+diagram-texts-not-drawn = Some texts are not shown: the page has too much text to draw at once.
 diagram-drop-text = Discard text
 diagram-connect = Connect
 diagram-connect-tip = Draw a connector from the selected item to another one

@@ -4,7 +4,7 @@
 //! person) is skipped, and so is an item whose box is off the screen. An item of the kind `placeholder`, a kind this Shale does not know, and a picture
 //! item with no picture is a dashed box of its bounds with its texts.
 //!
-//! [`page_shapes`] gives the shapes and [`paint_page`] adds them to a painter; both take the page, its index, the view, the [`Look`], the hidden layers
+//! [`frame_shapes`] gives the shapes and [`paint_page`] adds them to a painter; both take the page, its index, the view, the [`Look`], the hidden layers
 //! and a function that says what became of each picture. The work of a frame is bounded: [`FILL_WORK_PER_PAGE`] for fills, [`MAX_DASHES_PER_PAGE`] for
 //! dashes, and the caps of the points (see the modules `path`, `fill` and `stroke`).
 
@@ -15,11 +15,14 @@ use super::index::{rect_of, PageIndex};
 use super::path::{corners, flatten, Part, Spin};
 use super::pictures::{picture_shapes, PictureEnv, PictureState};
 use super::stroke::{dash_pattern, dashed_box, stroke_part, StrokeSpec, MAX_DASHES_PER_PAGE, MIN_WIDTH_PX};
-use super::text::{text_shapes, TextEnv};
+use super::text::{laid_out_chars, text_shapes, TextEnv};
 use crate::diagram_canvas::View;
-use eframe::egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use shale_source_protocol as proto;
 use std::collections::HashSet;
+
+/// The most characters of text one frame lays out; texts beyond it are left out and the person is told.
+pub const MAX_TEXT_CHARS_PER_FRAME: usize = 200_000;
 
 /// Everything the painter needs to know about a page and how it is shown.
 pub struct PageView<'a> {
@@ -44,12 +47,19 @@ pub(super) fn is_boxed(item: &proto::DisplayItem) -> bool {
     matches!(item.kind, proto::ItemKind::Placeholder | proto::ItemKind::Other(_)) || (item.kind == proto::ItemKind::Picture && item.picture.is_none())
 }
 
-/// The shapes of the page that can be seen in `visible` (screen), in paint order.
+/// [`frame_shapes`] without what it says about left out texts.
+#[cfg(test)]
 pub fn page_shapes(painter: &Painter, pv: &PageView, visible: Rect) -> Vec<Shape> {
+    frame_shapes(painter, pv, visible).0
+}
+
+/// The shapes of the page that can be seen in `visible` (screen), in paint order, and whether a text was left out because the frame had laid out
+/// its share of characters.
+pub fn frame_shapes(painter: &Painter, pv: &PageView, visible: Rect) -> (Vec<Shape>, bool) {
     let mut out = Vec::new();
     ground(pv, &mut out);
     let hidden = hidden_ids(pv.page, pv.hidden_layers);
-    let mut ctx = Ctx { painter, pv, fill: FILL_WORK_PER_PAGE, dashes: MAX_DASHES_PER_PAGE };
+    let mut ctx = Ctx { painter, pv, fill: FILL_WORK_PER_PAGE, dashes: MAX_DASHES_PER_PAGE, chars: MAX_TEXT_CHARS_PER_FRAME, left_out: false };
     for (i, item) in pv.page.items.iter().enumerate() {
         let Some(b) = pv.index.item_box(i) else { continue };
         let on_screen = Rect::from_min_max(pv.view.to_screen(b.min), pv.view.to_screen(b.max)).expand(2.0).intersects(visible);
@@ -57,12 +67,17 @@ pub fn page_shapes(painter: &Painter, pv: &PageView, visible: Rect) -> Vec<Shape
             ctx.item(item, &mut out);
         }
     }
-    out
+    (out, ctx.left_out)
 }
 
-/// Paint the page with `painter`; what is outside its clip rectangle is not made.
+/// Paint the page with `painter`; what is outside its clip rectangle is not made. When a text was left out, a line in the corner says so.
 pub fn paint_page(painter: &Painter, pv: &PageView) {
-    painter.extend(page_shapes(painter, pv, painter.clip_rect()));
+    let (shapes, left_out) = frame_shapes(painter, pv, painter.clip_rect());
+    painter.extend(shapes);
+    if left_out {
+        let at = painter.clip_rect().left_bottom() + Vec2::new(6.0, -6.0);
+        painter.text(at, Align2::LEFT_BOTTOM, crate::i18n::tr("diagram-texts-not-drawn"), FontId::proportional(13.0), pv.look.text);
+    }
 }
 
 /// The page itself: its background (its own colour, or the ground of the look) and a thin edge.
@@ -110,6 +125,9 @@ struct Ctx<'a> {
     fill: usize,
     /// What is left of the dashes of this frame.
     dashes: usize,
+    /// What is left of the characters of this frame.
+    chars: usize,
+    left_out: bool,
 }
 
 impl Ctx<'_> {
@@ -131,6 +149,12 @@ impl Ctx<'_> {
         }
         let env = TextEnv { painter: self.painter, view: self.pv.view, look: self.pv.look, spin, opacity: item.opacity };
         for tb in &item.texts {
+            let n = laid_out_chars(tb, self.pv.view.zoom);
+            if n > self.chars {
+                self.left_out = true;
+                continue;
+            }
+            self.chars -= n;
             text_shapes(&env, tb, out);
         }
     }

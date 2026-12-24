@@ -64,7 +64,9 @@ impl Embedded {
             kept.insert(file, Pic { bytes: Arc::new(data), image });
         }
         let index = PageIndex::new(&page);
-        let cost = Cost { items: page.items.len(), bytes: page.items.len().saturating_mul(ITEM_BYTES).saturating_add(bytes) };
+        // the items as structures, and what they hold (the commands, the texts) as long as the list is
+        let held = page.items.len().saturating_mul(ITEM_BYTES).saturating_add(list_bytes(&page));
+        let cost = Cost { items: page.items.len(), bytes: held.saturating_add(bytes) };
         Embedded { page, index, pictures: kept, textures: Mutex::new(HashMap::new()), cost }
     }
 
@@ -85,4 +87,22 @@ impl Embedded {
         let handle = textures.entry(pic.file.clone()).or_insert_with(|| crate::limits::load_texture(ctx, format!("diagram-embed-{}", pic.file), (**image).clone(), TextureOptions::LINEAR));
         PictureState::Ready(handle.id())
     }
+}
+
+/// The bytes of the display list of `page`, written out and counted, not kept.
+fn list_bytes(page: &DisplayPage) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // (a page was read from this form; were it not writable it would count as what was written)
+    let _ = serde_json::to_writer(&mut count, page);
+    count.0
 }

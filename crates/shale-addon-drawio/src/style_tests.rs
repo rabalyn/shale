@@ -142,3 +142,12 @@ fn dio_044_the_colour_of_a_key_is_read_from_the_style() {
     assert_eq!(style.colour("gradientColor"), Some(Colour::Rgb(255, 0, 0)));
     assert_eq!((style.colour("labelBackgroundColor"), style.colour("missing")), (None, None));
 }
+
+// spec: DIO-040
+#[test]
+fn dio_040_a_style_keeps_a_limited_number_of_bare_names_and_always_the_ones_it_knows() {
+    let many: String = (0..1000).map(|n| format!("n{n};n{n};")).collect();
+    let style = Style::parse(&format!("{many}ellipse;ellipse;"));
+    assert_eq!(style.names().len(), crate::style::MAX_UNKNOWN_NAMES + 1);
+    assert!(style.has_name("ellipse") && style.get("shape") == Some("ellipse"));
+}

@@ -218,7 +218,7 @@ fn ext_347_what_the_host_does_not_know_stays_open_and_does_not_refuse_the_list()
 fn ext_348_a_good_list_is_accepted_with_a_page_item_count_at_the_limit() {
     valid().validate().unwrap();
     assert_eq!((MAX_DISPLAY_ITEMS, MAX_DISPLAY_COMMANDS, MAX_TEXT_CHARS), (20_000, 500_000, 10_000), "the limits of EXT-360");
-    assert_eq!(DisplayLimits::STANDARD, DisplayLimits { items: 20_000, commands: 500_000, text_chars: 10_000 });
+    assert_eq!(DisplayLimits::STANDARD, DisplayLimits { items: 20_000, commands: 500_000, text_chars: 10_000, page_text_chars: 1_000_000 });
     assert_eq!(MAX_DISPLAY_LIST_BYTES, 64 << 20);
     let full = many(MAX_DISPLAY_ITEMS, plain);
     full.validate().unwrap();
@@ -266,6 +266,23 @@ fn ext_348_the_path_commands_of_all_items_together_are_limited() {
     let mut paths = valid();
     item(&mut paths, "a").paths = vec![PathShape { cmds: vec![PathCmd::Move(0.0, 0.0)], fill: None, stroke: None }; 6];
     assert_eq!(paths.validate_with(&five).unwrap_err().field, "items[a].paths");
+}
+
+// spec: EXT-360
+#[test]
+fn ext_360_the_texts_of_a_page_have_together_at_most_the_characters_of_the_limit() {
+    let eight = DisplayLimits { page_text_chars: 8, ..DisplayLimits::STANDARD };
+    let mut p = valid();
+    let text = item(&mut p, "a").texts[0].clone();
+    let set = |texts: &[&str]| {
+        let mut p = valid();
+        p.items.iter_mut().for_each(|i| i.texts.clear());
+        item(&mut p, "a").texts = texts.iter().map(|t| TextBox { runs: vec![run(t)], ..text.clone() }).collect();
+        p
+    };
+    set(&["1234", "5678"]).validate_with(&eight).unwrap();
+    let why = set(&["1234", "5678", "9"]).validate_with(&eight).unwrap_err();
+    assert!(why.reason.contains("page longer than 8"), "{why:?}");
 }
 
 // spec: EXT-348, EXT-360

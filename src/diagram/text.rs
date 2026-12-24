@@ -106,10 +106,23 @@ pub fn placement(tb: &proto::TextBox, view: &View, spin: &Spin, galley_height: f
     (centre + Rot2::from_angle(angle) * offset, angle)
 }
 
+/// Whether the text box is large enough on the screen to be laid out at `zoom`.
+fn readable(tb: &proto::TextBox, zoom: f32) -> bool {
+    let biggest = largest_run(tb) as f32 * zoom;
+    !biggest.is_nan() && biggest >= MIN_TEXT_PX
+}
+
+/// The characters [`text_shapes`] lays out for `tb` at `zoom`: none when it is too small to be read.
+pub fn laid_out_chars(tb: &proto::TextBox, zoom: f32) -> usize {
+    if !readable(tb, zoom) {
+        return 0;
+    }
+    tb.runs.iter().map(|r| r.text.chars().count()).sum()
+}
+
 /// The shapes of the text box `tb`, added to `out`.
 pub fn text_shapes(env: &TextEnv, tb: &proto::TextBox, out: &mut Vec<Shape>) {
-    let biggest = largest_run(tb) as f32 * env.view.zoom;
-    if biggest.is_nan() || biggest < MIN_TEXT_PX {
+    if !readable(tb, env.view.zoom) {
         return;
     }
     let width_px = tb.rect[2] as f32 * env.view.zoom;

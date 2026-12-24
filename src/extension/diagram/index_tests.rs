@@ -241,3 +241,15 @@ fn ext_363_a_batch_that_failed_is_tried_one_file_for_each_step_and_a_file_that_t
     assert!(matches!(outcome(&all, "a.boxes"), IndexOutcome::Unavailable(_)), "no answer in time is not the file's doing: {all:?}");
     assert!(matches!(outcome(&all, "b.boxes"), IndexOutcome::Indexed(_)) && matches!(outcome(&all, "c.boxes"), IndexOutcome::Indexed(_)));
 }
+
+// spec: EXT-363
+#[test]
+fn ext_363_a_file_that_got_no_answer_in_time_alone_is_asked_last_from_then_on() {
+    let rig = rig("diagram-index-slow", Script::default(), &[(DIAGRAM_INDEX, Fault::Hang), (DIAGRAM_INDEX, Fault::Hang)]);
+    let files = || vec![rig.file("a.boxes", b"a"), rig.file("b.boxes", b"b"), rig.file("c.boxes", b"c")];
+    let (_, all) = finish(&mut rig.run(files()));
+    assert!(matches!(outcome(&all, "a.boxes"), IndexOutcome::Unavailable(_)), "{all:?}");
+    let (batches, all) = finish(&mut rig.run(files()));
+    assert_eq!(batches, [vec!["b.boxes", "c.boxes"], vec!["a.boxes"]], "the others first, in a batch of their own");
+    assert!(all.iter().all(|(_, o)| matches!(o, IndexOutcome::Indexed(_))), "it is still asked: {all:?}");
+}

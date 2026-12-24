@@ -483,3 +483,14 @@ fn ext_470_more_embeds_than_the_table_holds_are_not_tried_and_the_ones_in_it_are
     }
     assert_eq!(r.source.fetched(), 2, "the count of fetches stops growing");
 }
+
+// spec: EXT-389
+#[test]
+fn ext_389_the_cost_of_a_page_grows_with_what_its_items_hold() {
+    let cost = |words: usize| {
+        let mut page = page_of("p", "P", 1);
+        page.items[0].link = Some("x".repeat(words));
+        Embedded::new(Fetched { page, pictures: Vec::new() }).cost().bytes
+    };
+    assert_eq!(cost(10_000) - cost(1), 9_999);
+}

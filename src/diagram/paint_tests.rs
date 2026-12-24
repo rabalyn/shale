@@ -1,4 +1,6 @@
+use super::paint::frame_shapes;
 use super::stroke::{dash_pattern, stroke_part, StrokeSpec, MAX_DASHES_PER_PART};
+use super::test_pages::text_box;
 use super::test_pages::{filled_rect, line_color, line_stroke, page, path, path_fills, points, poly_cmds, rect_cmds, rgb, role, screen, shape, shapes_of, shapes_with, view1};
 use super::{fit_page, page_shapes, paint_page, Look, PageIndex, PageView, PictureState};
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Vec2};
@@ -382,4 +384,41 @@ fn ext_372_trimming_a_line_follows_the_corners() {
     assert_eq!(trim(&l, 5.0, 5.0), vec![Pos2::new(5.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 5.0)]);
     assert_eq!(trim(&l, 12.0, 0.0), vec![Pos2::new(10.0, 2.0), Pos2::new(10.0, 10.0)]);
     assert!(trim(&l, 10.0, 10.0).is_empty() && trim(&l, 15.0, 15.0).is_empty());
+}
+
+// spec: EXT-360, EXT-368
+#[test]
+fn ext_360_a_frame_lays_out_a_bounded_number_of_characters_and_says_when_it_leaves_texts_out() {
+    let p = |n: usize| {
+        let items = (0..n)
+            .map(|i| {
+                let mut it = filled_rect(&format!("t{i}"), [10.0, 10.0, 50.0, 50.0], rgb(255, 0, 0));
+                it.texts = vec![text_box([10.0, 10.0, 50.0, 50.0], &"x".repeat(10_000), 12.0)];
+                it
+            })
+            .collect();
+        page(items)
+    };
+    let drawn = |n: usize| {
+        let p = p(n);
+        let index = PageIndex::new(&p);
+        let ctx = egui::Context::default();
+        let (mut texts, mut left_out, mut painted) = (0usize, false, 0usize);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let hidden = no_hidden();
+            let pv = PageView { page: &p, index: &index, view: view1(), look: &Look::dark(), hidden_layers: &hidden, pictures: &none };
+            let (shapes, out) = frame_shapes(ui.painter(), &pv, screen());
+            texts = shapes.iter().filter(|s| matches!(s, Shape::Text(_))).count();
+            left_out = out;
+            paint_page(ui.painter(), &pv);
+            ui.painter().for_each_shape(|s| painted += usize::from(matches!(s.shape, Shape::Text(_))));
+        })
+        .textures_delta
+        .clear();
+        (texts, left_out, painted)
+    };
+    assert_eq!(drawn(20), (20, false, 20));
+    // one more than fits: it is left out, and the line that says so is painted instead
+    assert_eq!(drawn(21), (20, true, 21));
+    assert_eq!(drawn(25), (20, true, 21));
 }

@@ -427,7 +427,7 @@ impl DiagramTab {
 
     /// An edit is accepted: not while the file is on its way to being opened again.
     pub(super) fn takes_edits(&self) -> bool {
-        self.watch.reopen.is_none()
+        self.watch.reopen.is_none() && self.watch.reading.is_none()
     }
 
     /// The text in the field becomes a change: before the page is left, the tab closed or anything saved. A text the add-on refused waits for the person.

@@ -707,7 +707,7 @@ fn ext_382_a_reopen_while_the_person_is_switching_asks_for_the_page_the_person_c
     tab.goto("p2");
     assert_eq!(tab.target.as_deref(), Some("p2"));
     let opened = tab.opened.clone().unwrap();
-    rig.env_for(Path::new("a.boxes"), |env| tab.reopened(opened, env));
+    tab.reopened(opened, None);
     assert_eq!(tab.target.as_deref(), Some("p2"), "the switch of the person is not cancelled");
     let want = tab.want.as_ref().expect("a page is on its way");
     assert_eq!((want.id.as_str(), want.why), ("p2", Why::Switch));
@@ -728,7 +728,7 @@ fn ext_382_a_reopen_without_the_page_the_person_chose_drops_the_switch_and_reloa
     tab.goto("p2");
     let mut opened = tab.opened.clone().unwrap();
     opened.pages.retain(|p| p.id == "p1");
-    rig.env_for(Path::new("a.boxes"), |env| tab.reopened(opened, env));
+    tab.reopened(opened, None);
     assert!(tab.target.is_none(), "the page is gone: nobody waits for it");
     let want = tab.want.as_ref().expect("the page shown is read again");
     assert_eq!((want.id.as_str(), want.why), ("p1", Why::Reload));
@@ -762,7 +762,8 @@ fn ext_380_the_pictures_of_a_page_that_is_asked_for_again_are_loading_and_failed
 // spec: EXT-380
 #[test]
 fn ext_380_a_failed_request_and_a_file_over_the_limit_are_failed_pictures_and_a_released_page_is_loading() {
-    use super::pictures::{Pictures, MAX_PICTURES};
+    use super::pictures::Pictures;
+    const MAX_PICTURES: usize = 256;
     use crate::diagram::PictureState;
     use shale_source_protocol::{Picture, PictureMedia};
     let pic = |name: &str| Picture { file: name.to_string(), bytes: 1, media: PictureMedia::Png, rect: None };

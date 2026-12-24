@@ -1410,6 +1410,7 @@ diagram-edits-kept = Ungespeicherte Änderungen dieses Diagramms sind zu groß, 
 diagram-text-fixed = Der Text dieses Elements kann hier nicht geändert werden: Die Datei sperrt ihn, oder er ist mehr als reiner Text.
 diagram-item-locked = Dieses Element ist in der Datei gesperrt.
 diagram-no-layer = Alle Ebenen dieser Seite sind ausgeblendet oder gesperrt, daher kann nichts hinzugefügt werden.
+diagram-texts-not-drawn = Einige Texte fehlen: Die Seite hat zu viel Text, um ihn auf einmal zu zeichnen.
 diagram-drop-text = Text verwerfen
 diagram-connect = Verbinden
 diagram-connect-tip = Einen Verbinder vom ausgewählten Element zu einem anderen ziehen

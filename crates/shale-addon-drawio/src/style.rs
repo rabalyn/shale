@@ -59,6 +59,9 @@ pub const EDGE_DEFAULTS: &[(&str, &str)] = &[
     ("html", "0"),
 ];
 
+/// How many bare names a style keeps before one the stylesheet table does not know is no longer kept.
+pub const MAX_UNKNOWN_NAMES: usize = 64;
+
 /// The keys of a named style of the stylesheet; none for a name this table does not know.
 fn stylesheet(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
@@ -226,8 +229,12 @@ impl Style {
             if name.is_empty() {
                 continue;
             }
-            style.names.push(name.to_string());
-            for (key, value) in stylesheet(name) {
+            let sheet = stylesheet(name);
+            // a name is kept once, and of the names the table does not know only the first [`MAX_UNKNOWN_NAMES`]
+            if !style.has_name(name) && (!sheet.is_empty() || style.names.len() < MAX_UNKNOWN_NAMES) {
+                style.names.push(name.to_string());
+            }
+            for (key, value) in sheet {
                 style.values.insert((*key).to_string(), (*value).to_string());
             }
         }

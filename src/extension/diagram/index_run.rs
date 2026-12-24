@@ -7,7 +7,8 @@
 //!   cancels the run.
 //! * The worker (`worker/index.rs`) takes **one batch at a time** between the commands of the open diagrams, so a page call waits for at most one small batch. A batch has at most
 //!   [`BATCH_FILES`] files and [`BATCH_BYTES`] bytes (the answer may be 1 MiB). A batch that fails (a call that times out, a helper that ends, an answer that is refused) is split and each
-//!   file is tried **alone once**, one file for each step of the worker; a file that fails alone by its own doing is [`IndexOutcome::Failed`] (the caller keeps that until the file or the add-on's version
+//!   file is tried **alone once**, one file for each step of the worker; a file that got no answer in time alone is remembered for the session (by its digest and the add-on's version) and
+//!   asked last in later runs, so that the other files are indexed first; a file that fails alone by its own doing is [`IndexOutcome::Failed`] (the caller keeps that until the file or the add-on's version
 //!   changes), one that fails for any other reason is [`IndexOutcome::Unavailable`] (never kept). A helper that cannot be started or lacks the feature ends the run at once. The others go on.
 //! * The helper is ended when the last run and the last session of the worker are over.
 
@@ -16,9 +17,9 @@ use super::service::{Command, Diagrams, Source};
 use crate::busy::Cancel;
 use crate::chat::Waker;
 use shale_source_protocol::IndexedFile;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most files of one batch.
 pub const BATCH_FILES: usize = 16;
@@ -64,6 +65,8 @@ pub(super) struct IndexRun {
     pub(super) files: VecDeque<IndexFile>,
     /// Files of a batch that failed as a whole, to be tried one at a time, one for each step of the worker (so that the commands of the open diagrams and Cancel are looked at between them).
     pub(super) singles: VecDeque<IndexFile>,
+    /// Files that got no answer in time before: asked after all others, one at a time.
+    pub(super) last: VecDeque<IndexFile>,
     pub(super) tx: Sender<IndexEvent>,
     pub(super) waker: Waker,
     pub(super) cancel: Cancel,
@@ -72,10 +75,15 @@ pub(super) struct IndexRun {
 impl IndexRun {
     /// The next step's files and whether they are a file on its own (after a batch failed): the first of `singles`, else a batch.
     pub(super) fn take_step(&mut self) -> (Vec<IndexFile>, bool) {
-        match self.singles.pop_front() {
-            Some(one) => (vec![one], true),
-            None => (self.take_batch(), false),
+        if let Some(one) = self.singles.pop_front() {
+            return (vec![one], true);
         }
+        if self.files.is_empty() {
+            if let Some(slow) = self.last.pop_front() {
+                return (vec![slow], true);
+            }
+        }
+        (self.take_batch(), false)
     }
 
     /// The next batch: files from the front while there are at most [`BATCH_FILES`] of them and their bytes are at most [`BATCH_BYTES`] (the first file is always taken).
@@ -97,6 +105,24 @@ impl IndexRun {
         let _ = self.tx.send(event);
         (self.waker)();
     }
+}
+
+/// The files of this session that got no answer in time when they were asked alone, by add-on, version and digest.
+#[derive(Default)]
+pub(super) struct Slow(Mutex<HashSet<(String, String, String)>>);
+
+impl Slow {
+    pub(super) fn add(&self, format: &Format, digest: &str) {
+        lock(&self.0).insert((format.addon.clone(), format.version.clone(), digest.to_string()));
+    }
+
+    fn has(&self, format: &Format, digest: &str) -> bool {
+        lock(&self.0).contains(&(format.addon.clone(), format.version.clone(), digest.to_string()))
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A run that is under way. Dropping it cancels it.
@@ -136,7 +162,8 @@ impl Diagrams {
     pub fn index(&self, format: &Format, files: Vec<IndexFile>) -> IndexJob {
         let (tx, events) = channel();
         let cancel = Cancel::default();
-        let run = IndexRun { format: format.clone(), files: files.into(), singles: VecDeque::new(), tx, waker: Arc::clone(&self.shared.waker), cancel: cancel.clone() };
+        let (last, files): (VecDeque<IndexFile>, VecDeque<IndexFile>) = files.into_iter().partition(|f| self.shared.slow.has(format, &f.digest));
+        let run = IndexRun { format: format.clone(), files, singles: VecDeque::new(), last, tx, waker: Arc::clone(&self.shared.waker), cancel: cancel.clone() };
         self.send_to_worker(&format.addon, Command::Index(Box::new(run)));
         IndexJob { events, cancel, over: false }
     }

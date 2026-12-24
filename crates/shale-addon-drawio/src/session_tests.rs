@@ -167,3 +167,16 @@ fn dio_064_a_page_with_a_shape_that_is_not_drawn_answers_its_note_and_asking_aga
     assert_eq!(s.page("p1", &|| false).unwrap().notes, first.notes, "the cached answer keeps the notes");
     assert!(s.page("p2", &|| false).unwrap().notes.is_empty(), "a clean page has none");
 }
+
+// spec: DIO-091
+#[test]
+fn dio_091_a_picture_that_was_written_for_an_earlier_page_costs_nothing_again() {
+    let d = TestDir::new("drawio-session-reused");
+    let (a, b) = (tiny_png(1, 1), tiny_png(2, 2));
+    // the budget holds two pictures: the second page names one that is written already and a new one
+    let both = format!("{}{}", picture_cell("a", &a), picture_cell("b", &b));
+    let mut s = session(&[("One", picture_cell("a", &a)), ("Two", both)], a.len() * 2 + 10, &d);
+    s.page("p1", &|| false).unwrap();
+    let two = written(&d, &s.page("p2", &|| false).unwrap().file);
+    assert_eq!((picture_of(&two, "a"), picture_of(&two, "b")), (Some("picture-1.png"), Some("picture-2.png")));
+}

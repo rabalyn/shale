@@ -23,6 +23,7 @@
 use crate::limits::Limits;
 use crate::model::Cell;
 use crate::style::{parse_colour, Colour, Style};
+use std::borrow::Cow;
 
 /// A piece of text with one look.
 #[derive(Clone, Debug, PartialEq)]
@@ -687,23 +688,27 @@ pub fn html_label(text: &str, limits: &Limits) -> Label {
 
 /// The text with each `%name%` that `lookup` knows replaced by the value, at most `max_chars` characters in all; the flag says the result
 /// was cut. A `%` that starts no known name stays (DIO-055). The name has at most 64 bytes and no white space, `<`, `>` or `&`.
-pub fn expand_placeholders<F: Fn(&str) -> Option<String>>(text: &str, lookup: F, max_chars: usize) -> (String, bool) {
+pub fn expand_placeholders<R: AsRef<str>, F: Fn(&str) -> Option<R>>(text: &str, lookup: F, max_chars: usize) -> (String, bool) {
     let mut out = String::new();
     let mut count = 0usize;
     let mut cut = false;
-    let mut add = |piece: &str, out: &mut String| {
+    let mut add = |piece: &str, out: &mut String| -> bool {
         for c in piece.chars() {
             if count >= max_chars {
                 cut = true;
-                return;
+                return false;
             }
             out.push(c);
             count += 1;
         }
+        true
     };
     let mut rest = text;
     while let Some(start) = rest.find('%') {
-        add(&rest[..start], &mut out);
+        // nothing more can be added: the rest is not read and no further name is looked up
+        if !add(&rest[..start], &mut out) {
+            return (out, true);
+        }
         let after_percent = &rest[start + 1..];
         let end = after_percent.as_bytes().iter().take(65).position(|&b| b == b'%');
         let found = end.and_then(|e| {
@@ -713,7 +718,7 @@ pub fn expand_placeholders<F: Fn(&str) -> Option<String>>(text: &str, lookup: F,
         });
         match found {
             Some((value, used)) => {
-                add(&value, &mut out);
+                add(value.as_ref(), &mut out);
                 rest = &after_percent[used..];
             }
             None => {
@@ -749,9 +754,14 @@ pub fn cell_label(cell: &Cell, style: &Style, limits: &Limits) -> Label {
 /// [`cell_label`] with a second place to look for a `%name%`: the attributes of the cell come first, then `elsewhere` (the parents of the cell up
 /// to the root, then `page`, `pagenumber` and `pagecount`, DIO-077). A name neither knows stays as written.
 pub fn cell_label_with<F: Fn(&str) -> Option<String>>(cell: &Cell, style: &Style, limits: &Limits, elsewhere: F) -> Label {
+    label_of(cell, style, limits, |name| cell.attribute(name).map(Cow::Borrowed).or_else(|| elsewhere(name).map(Cow::Owned)))
+}
+
+/// [`cell_label`] with `lookup` as the only place a `%name%` is looked for.
+pub(crate) fn label_of<'c, F: Fn(&str) -> Option<Cow<'c, str>>>(cell: &Cell, style: &Style, limits: &Limits, lookup: F) -> Label {
     let base = base_look(style);
     let expand = cell.wrapper.as_ref().is_some_and(|w| w.placeholders);
-    let (text, cut) = if expand { expand_placeholders(&cell.value, |name| cell.attribute(name).map(str::to_string).or_else(|| elsewhere(name)), limits.label_source_chars) } else { (cell.value.clone(), false) };
+    let (text, cut) = if expand { expand_placeholders(&cell.value, lookup, limits.label_source_chars) } else { (cell.value.clone(), false) };
     let mut label = if style.boolean("html") == Some(true) { read_html(&text, base, limits) } else { read_plain(&text, &base, limits) };
     label.truncated |= cut;
     label

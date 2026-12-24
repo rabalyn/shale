@@ -8,14 +8,11 @@
 //! A page that is not the one shown holds no textures ([`Pictures::release`]), so a tab never holds more than [`MAX_TEXTURE_BYTES`]. A second `Gone` is [`Pictures::give_up`]: the old picture stays when there is one, else the file is `Failed`, and the tab says so.
 
 use crate::diagram::{decode_picture, PictureState};
-use crate::extension::diagram::{DiagramError, Reply, Session};
+use crate::extension::diagram::{wanted_pictures, DiagramError, Reply, Session};
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use shale_source_protocol::{DisplayPage, Picture, PictureMedia};
+use shale_source_protocol::{DisplayPage, Picture, PictureMedia, MAX_PICTURE_BYTES};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
-
-/// The most distinct picture files of one page that are asked for; the rest are painted as failed.
-pub(super) const MAX_PICTURES: usize = 256;
 
 /// How many pictures are decoded at the same time.
 pub(super) const MAX_DECODING: usize = 3;
@@ -83,7 +80,7 @@ pub(super) struct Polled {
 #[derive(Default)]
 pub(super) struct Pictures {
     slots: HashMap<String, Slot>,
-    /// The pictures of the page were asked for ([`Pictures::start`]): a file with no slot is then one over [`MAX_PICTURES`], which is failed. Before that (a page that was let go and is
+    /// The pictures of the page were asked for ([`Pictures::start`]): a file with no slot is then one over the limits of [`wanted_pictures`], which is failed. Before that (a page that was let go and is
     /// asked for again) every picture is still on its way.
     started: bool,
     /// The request for the page failed: its pictures will not come.
@@ -91,15 +88,12 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    /// Asks the session for every picture of `page` (at most [`MAX_PICTURES`] files). `old` is what the page showed before (a reload or the second ask after `Gone`): a picture it had
+    /// Asks the session for every picture of `page` (those of [`wanted_pictures`]). `old` is what the page showed before (a reload or the second ask after `Gone`): a picture it had
     /// stays on screen until its new bytes are decoded.
     pub(super) fn start(page: &DisplayPage, session: &Session, old: Option<Pictures>) -> Pictures {
         let mut old = old.map(|o| o.slots).unwrap_or_default();
         let mut slots: HashMap<String, Slot> = HashMap::new();
-        for p in page.items.iter().filter_map(|item| item.picture.as_ref()) {
-            if slots.len() >= MAX_PICTURES || slots.contains_key(&p.file) {
-                continue;
-            }
+        for p in wanted_pictures(page, MAX_PICTURE_BYTES) {
             let keep = match old.remove(&p.file) {
                 Some(Slot::Ready(held)) | Some(Slot::Fetching { keep: Some(held), .. }) | Some(Slot::Gone { keep: Some(held) }) => Some(held),
                 Some(Slot::Queued { keep, .. }) | Some(Slot::Decoding { keep, .. }) => keep,

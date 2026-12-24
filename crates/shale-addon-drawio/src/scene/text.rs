@@ -10,9 +10,10 @@ use crate::limits::Limits;
 use crate::model::{Page, Rect};
 use crate::style::Style;
 use shale_source_protocol::{Run, TextAlign, TextBox, VerticalAlign, MAX_ITEM_PARTS, MAX_TEXT_CHARS};
+use std::borrow::Cow;
 use std::cell::Cell as Counter;
 
-/// The most `%name%` lookups of one page that walk the parents: a hostile file cannot make this more than linear.
+/// The most `%name%` lookups of one page, on the cell itself or its parents: a hostile file cannot make this more than linear.
 const MAX_LOOKUPS: usize = 100_000;
 
 /// Where a label finds the values of its placeholders.
@@ -29,26 +30,29 @@ impl<'a> Names<'a> {
     }
 
     /// The value of `name` for the cell at `index`, from its parents and the page; none for a name nobody knows.
-    fn find(&self, index: usize, name: &str, limits: &Limits) -> Option<String> {
+    fn find(&self, index: usize, name: &str, limits: &Limits) -> Option<Cow<'a, str>> {
         if self.lookups.get() >= MAX_LOOKUPS {
             return None;
         }
         self.lookups.set(self.lookups.get() + 1);
+        if let Some(own) = self.page.cells.get(index).and_then(|c| c.attribute(name)) {
+            return Some(Cow::Borrowed(own));
+        }
         if name != "id" {
             let mut at = self.page.cells.get(index).and_then(|c| c.parent);
             for _ in 0..=limits.parent_depth {
                 let Some(j) = at else { break };
                 let parent = &self.page.cells[j];
                 if let Some(v) = parent.attribute(name) {
-                    return Some(v.to_string());
+                    return Some(Cow::Borrowed(v));
                 }
                 at = parent.parent;
             }
         }
         match name {
-            "page" => Some(self.page.name.clone()),
-            "pagenumber" => Some(self.page_number.to_string()),
-            "pagecount" => Some(self.page_count.to_string()),
+            "page" => Some(Cow::Borrowed(self.page.name.as_str())),
+            "pagenumber" => Some(Cow::Owned(self.page_number.to_string())),
+            "pagecount" => Some(Cow::Owned(self.page_count.to_string())),
             _ => None,
         }
     }
@@ -56,7 +60,7 @@ impl<'a> Names<'a> {
     /// The label of the cell at `index`.
     pub fn label(&self, index: usize, style: &Style, limits: &Limits) -> Label {
         let cell = &self.page.cells[index];
-        label::cell_label_with(cell, style, limits, |name| self.find(index, name, limits))
+        label::label_of(cell, style, limits, |name| self.find(index, name, limits))
     }
 }
 

@@ -250,3 +250,15 @@ fn dio_053_markup_around_a_short_text_does_not_cost_the_text() {
     let long = format!("{}x", "<b></b>".repeat(20_000));
     assert!(html(&long).truncated);
 }
+
+// spec: DIO-055
+#[test]
+fn dio_055_no_name_is_looked_up_once_the_text_has_its_share_of_characters() {
+    let asked = std::cell::Cell::new(0);
+    let lookup = |_: &str| {
+        asked.set(asked.get() + 1);
+        Some("value")
+    };
+    assert_eq!(expand_placeholders(&"%a% ".repeat(1000), lookup, 8), ("value va".to_string(), true));
+    assert_eq!(asked.get(), 2);
+}

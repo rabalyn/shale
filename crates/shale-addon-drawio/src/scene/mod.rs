@@ -26,7 +26,7 @@ use crate::style::{Colour, Style};
 use picture::Pictures;
 use place::Layout;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{Color, DisplayItem, DisplayLayer, DisplayPage, Paint, PathCmd, DISPLAY_VERSION, MAX_DISPLAY_COMMANDS, MAX_DISPLAY_DEPTH, MAX_DISPLAY_ITEMS, MAX_DISPLAY_LAYERS};
+use shale_source_protocol::{Color, DisplayItem, DisplayLayer, DisplayPage, Paint, PathCmd, DISPLAY_VERSION, MAX_DISPLAY_COMMANDS, MAX_DISPLAY_DEPTH, MAX_DISPLAY_ITEMS, MAX_DISPLAY_LAYERS, MAX_DISPLAY_LIST_BYTES, MAX_PAGE_TEXT_CHARS};
 use std::collections::{BTreeMap, HashSet};
 use text::Names;
 
@@ -51,11 +51,15 @@ pub struct Options {
     pub max_items: usize,
     /// The most path commands of the page (500,000).
     pub max_commands: usize,
+    /// The most characters of all texts of the page (1,000,000); texts beyond are cut and noted.
+    pub max_text_chars: usize,
+    /// The most bytes the list of the page may come to (64 MiB), counted while it is built.
+    pub max_bytes: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { picture_budget: picture::PICTURE_BUDGET, max_items: MAX_DISPLAY_ITEMS, max_commands: MAX_DISPLAY_COMMANDS }
+        Options { picture_budget: picture::PICTURE_BUDGET, max_items: MAX_DISPLAY_ITEMS, max_commands: MAX_DISPLAY_COMMANDS, max_text_chars: MAX_PAGE_TEXT_CHARS, max_bytes: MAX_DISPLAY_LIST_BYTES as usize }
     }
 }
 
@@ -64,6 +68,8 @@ impl Default for Options {
 pub struct Notes {
     unsupported: BTreeMap<String, usize>,
     pub dangling: usize,
+    /// Items whose text was cut because the page had its share of characters.
+    pub texts_cut: usize,
 }
 
 impl Notes {
@@ -92,6 +98,10 @@ impl Notes {
         if self.dangling > 0 {
             let (n, c) = (self.dangling, if self.dangling == 1 { "connector with an end" } else { "connectors with an end" });
             out.push(format!("{n} {c} that is attached to nothing and has no point {} left out.", if n == 1 { "is" } else { "are" }));
+        }
+        if self.texts_cut > 0 {
+            let (n, t) = (self.texts_cut, if self.texts_cut == 1 { "text is" } else { "texts are" });
+            out.push(format!("{n} {t} cut or left out: the page has more text than can be shown."));
         }
         if pictures.remote > 0 {
             let (n, p) = (pictures.remote, if pictures.remote == 1 { "picture at a web address or file" } else { "pictures at web addresses or files" });
@@ -124,11 +134,37 @@ pub struct Scene<'a> {
     item_depth: Vec<usize>,
     /// Which cells are locked, by themselves or by one they are in (EXT-511).
     locked: Vec<bool>,
+    text_chars_left: usize,
+    bytes: usize,
 }
 
 /// A sentence for a limit.
 fn too_much(what: &str) -> Error {
     Error::Display(format!("This page is too large to show: it has {what}."))
+}
+
+/// Cuts the texts of `item` to what is `left` of the characters of the page. Whether anything was cut.
+fn cut_texts(item: &mut DisplayItem, left: &mut usize) -> bool {
+    let mut cut = false;
+    for run in item.texts.iter_mut().flat_map(|t| t.runs.iter_mut()) {
+        match run.text.char_indices().nth(*left) {
+            Some((at, _)) => {
+                run.text.truncate(at);
+                *left = 0;
+                cut = true;
+            }
+            None => *left -= run.text.chars().count(),
+        }
+    }
+    cut
+}
+
+/// About the bytes `item` takes in the list: its strings and a fixed share for every command, text, run and port.
+fn bytes_of(item: &DisplayItem) -> usize {
+    let strings = item.link.as_ref().map_or(0, String::len) + item.tooltip.as_ref().map_or(0, String::len);
+    let runs: usize = item.texts.iter().flat_map(|t| t.runs.iter()).map(|r| r.text.len() + 40).sum();
+    let commands: usize = item.paths.iter().map(|p| p.cmds.len() * 24 + 60).sum();
+    200 + strings + runs + commands + item.texts.len() * 100 + item.ports.len() * 40
 }
 
 /// The commands of an item, `NaN` and the far away held at the limit: the list is always valid.
@@ -195,6 +231,14 @@ impl<'a> Scene<'a> {
         self.commands += item.paths.iter().map(|p| p.cmds.len()).sum::<usize>();
         if self.commands > self.options.max_commands {
             return Err(too_much(&format!("more than {} drawing commands", self.options.max_commands)));
+        }
+        if cut_texts(&mut item, &mut self.text_chars_left) {
+            item.fixed.text = true;
+            self.notes.texts_cut += 1;
+        }
+        self.bytes = self.bytes.saturating_add(bytes_of(&item));
+        if self.bytes > self.options.max_bytes {
+            return Err(too_much("more drawing than can be sent"));
         }
         self.items.push(item);
         Ok(())
@@ -363,6 +407,8 @@ pub fn display_page_with(diagram: &Diagram, index: usize, limits: &Limits, optio
         notes: Notes::default(),
         options: *options,
         commands: 0,
+        text_chars_left: options.max_text_chars,
+        bytes: 0,
         item_parent: vec![None; n],
         item_depth: vec![0; n],
         locked,
