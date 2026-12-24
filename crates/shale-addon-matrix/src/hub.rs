@@ -362,13 +362,30 @@ impl Hub {
         self.forget(record).await
     }
 
-    /// Remove an account here only: the store, the keyring entries and the list entry. The device stays on the
-    /// server (the person can end it in the account service).
+    /// Remove an account here only; the device stays on the server (the person can end it in the account service). The removal is noted
+    /// on the disk first (CHAT-585): from then on the account is none any more, and a quit at any later step is finished at the next
+    /// start. The list entry stays until the host has cleared the keyring entries ([`Hub::finish_removal`]).
     pub(super) async fn forget(&self, record: &Record) -> Result<(), String> {
         self.release_and_wait(&record.id).await;
+        self.layout.mark_store_for_removal(&record.id)?;
         self.services.sessions.clear(&record.id);
-        self.remove_store(&record.id).await?;
-        self.layout.remove(&record.id)
+        // (a store that stays is tried again by `finish_removal`, which says why)
+        let _ = self.remove_store(&record.id).await;
+        Ok(())
+    }
+
+    /// The host has cleared the keyring entries of a removed account: what is left of its store goes, then its list entry. An account
+    /// that is not noted for removal is never touched.
+    pub(super) async fn finish_removal(&self, id: &str) -> Result<(), String> {
+        match self.layout.removal_of(id)? {
+            None => Ok(()),
+            Some(false) => Err("This account is not being removed.".to_string()),
+            Some(true) if super::accounts::local_id(id) != id => Err("The list of accounts names a store that is none.".to_string()),
+            Some(true) => {
+                self.remove_store(id).await?;
+                self.layout.remove(id)
+            }
+        }
     }
 
     /// [`Hub::release`], and the task that watches the client has ended when this returns: `abort` only asks for it, and the
