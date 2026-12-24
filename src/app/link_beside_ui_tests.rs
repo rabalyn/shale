@@ -332,7 +332,7 @@ fn ext_468_the_list_only_grows_while_open_so_the_card_keeps_its_side() {
     let mut w = W::new("beside-grow", "qbm", 1);
     let titles = ["a.jpg", "Thing 2 in the far corner of the long hall beside the second door.jpg", "c.jpg"];
     let found: Vec<Value> = titles.iter().enumerate().map(|(n, t)| json!({"title": t, "url": address(n + 1), "file": true})).collect();
-    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![json!({"hits": found}), json!({"hits": found})]);
+    w.script.answer(shale_source_protocol::LINK_SEARCH, (0..4).map(|_| json!({"hits": found})).collect());
     w.hl.set_size(Vec2::new(1500.0, 900.0));
     let typed = format!("[[{} rack", w.letter);
     w.type_text(&typed);
@@ -357,10 +357,16 @@ fn ext_468_the_list_only_grows_while_open_so_the_card_keeps_its_side() {
         }
     }
     assert!(side.is_some(), "the long row widened the list: {narrow} {widest}");
-    // closed and opened again it starts at its own width
+    // typing on: while the new words are looked for there are no rows, and the list keeps its width
+    w.type_text("s");
+    for _ in 0..12 {
+        w.hl.frames(&mut w.app, 1);
+        assert!(w.list().width() >= widest - 0.5, "it got narrower: {} after {widest}", w.list().width());
+    }
+    // closed and opened again for other words it starts at its own width
     w.press(Key::Escape);
     w.type_text("\n[[");
-    w.type_text(&format!("{} rack", w.letter));
+    w.type_text(&format!("{} shed", w.letter));
     w.until("a.jpg");
     assert!(w.list().width() < widest - 20.0, "{} {widest}", w.list().width());
 }
