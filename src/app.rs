@@ -410,6 +410,8 @@ mod chat_archive_wait;
 #[cfg(test)]
 mod chat_archive_wait_tests;
 #[cfg(test)]
+mod chat_list_keys_tests;
+#[cfg(test)]
 mod chat_questions_tests;
 #[cfg(test)]
 mod chat_tests;
@@ -4567,7 +4569,7 @@ impl ShaleApp {
         }
         // the buttons of the chat's input box come first as well, while that box has the keyboard (CHAT-522)
         if std::mem::take(&mut self.chat.composer.focused) {
-            if let Some(a) = ui.input_mut(|i| self.keymap.poll(i, Scope::CHAT_BOX)) {
+            if let Some(a) = self.chat_box_key(ui) {
                 self.chat.composer.press(a);
             }
         } else {
