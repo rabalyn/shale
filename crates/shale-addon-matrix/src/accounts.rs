@@ -81,9 +81,9 @@ impl Layout {
         self.root.join(id)
     }
 
-    /// The accounts, in the order they signed in.
+    /// The accounts, in the order they signed in. One whose removal is decided is none any more (CHAT-585).
     pub fn accounts(&self) -> Result<Vec<Record>, String> {
-        let mut entries: Vec<Value> = self.records.read(ACCOUNTS)?.into_values().filter(|e| e.get("user_id").is_some()).collect();
+        let mut entries: Vec<Value> = self.records.read(ACCOUNTS)?.into_values().filter(|e| e.get("user_id").is_some() && e[REMOVE] != true).collect();
         entries.sort_by_key(|e| e[SINCE].as_u64().unwrap_or(u64::MAX));
         entries.into_iter().map(|e| serde_json::from_value(e).map_err(|e| format!("an account of the Matrix client is damaged: {e}"))).collect()
     }
@@ -138,7 +138,8 @@ impl Layout {
         }
     }
 
-    /// Note that the store of `id` could not be removed now, so that [`Layout::finish_pending_removals`] does it at the next start.
+    /// Note that the account of `id` and its store are to be removed (CHAT-585, CHAT-227): the note is on the disk until the removal is
+    /// finished, by the host's `forgotten` for an account and by [`Layout::finish_pending_removals`] for a store that never was one.
     pub fn mark_store_for_removal(&self, id: &str) -> Result<(), String> {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let mut entry = self.records.read(ACCOUNTS)?.remove(id).unwrap_or_else(|| serde_json::json!({ "id": id }));
@@ -146,9 +147,14 @@ impl Layout {
         self.records.write(ACCOUNTS, Entries::from([(id.to_string(), entry)]), Vec::new()).map_err(|e| format!("the removal cannot be noted: {e}"))
     }
 
-    /// Remove the stores that an earlier removal left behind (one try each, before the first command). A store that is
-    /// gone takes its entry of the list with it: its secrets went when the person forgot the account. Returns
-    /// what could not be removed yet, with why.
+    /// Whether the entry of `id` is noted for removal; `None` when there is no entry.
+    pub fn removal_of(&self, id: &str) -> Result<Option<bool>, String> {
+        Ok(self.records.read(ACCOUNTS)?.get(id).map(|e| e[REMOVE] == true))
+    }
+
+    /// Remove the stores that an earlier sign-in left behind (one try each, before the first command). A store that is
+    /// gone takes its entry of the list with it. The entry of an account is not touched here: the host still has to clear its keyring
+    /// entries and then asks for the rest (CHAT-585). Returns what could not be removed yet, with why.
     pub fn finish_pending_removals(&self) -> Vec<String> {
         let entries = match self.records.read(ACCOUNTS) {
             Ok(entries) => entries,
@@ -156,7 +162,7 @@ impl Layout {
         };
         let mut failed = vec![];
         // only a name that is a folder of its own in the data folder is ever removed
-        for (id, _) in entries.iter().filter(|(id, e)| e[REMOVE] == true && local_id(id) == **id) {
+        for (id, _) in entries.iter().filter(|(id, e)| e[REMOVE] == true && e.get("user_id").is_none() && local_id(id) == **id) {
             match self.try_remove_store(id) {
                 Ok(()) => {
                     let _ = self.remove(id);
@@ -317,7 +323,8 @@ mod tests {
             std::fs::create_dir_all(layout.store_dir(id)).unwrap();
             std::fs::write(layout.store_dir(id).join("x.sqlite3"), b"x").unwrap();
         }
-        // a1 was forgotten, a3 was the store of a sign-in that failed; a2 is an account of the person's
+        // a1 and a3 were stores of sign-ins that failed (a1 with no record left); a2 is an account of the person's
+        layout.remove("a1").unwrap();
         layout.mark_store_for_removal("a1").unwrap();
         layout.mark_store_for_removal("a3").unwrap();
         assert!(layout.finish_pending_removals().is_empty());
