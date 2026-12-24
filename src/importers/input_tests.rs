@@ -125,7 +125,8 @@ fn ext_145_the_helper_gets_the_unpacked_folder_read_only_and_no_other_path() {
     let said = kit.script.runs.lock().unwrap()[0].clone();
     assert_eq!(Path::new(&said.input), input, "the helper is told the very folder the sandbox opens");
     assert!(input.starts_with(&kit.system.temp), "an archive is unpacked below the private temporary folders: {}", input.display());
-    assert!(Path::new(&said.output).starts_with(&kit.system.temp), "the output folder is a private temporary folder, not the add-on's own (EXT-480)");
+    let outputs = if cfg!(windows) { kit.system.temp.clone() } else { crate::extension::launch::host_dir(&kit.system.data_root, "wiki") };
+    assert!(Path::new(&said.output).starts_with(&outputs), "the output folder is in the core's own place, not the add-on's (EXT-480): {}", said.output);
     assert_eq!((said.folder_name.as_str(), said.source_name.as_str(), said.importer.as_str()), ("Wiki", "wiki.tar", "import"));
 }
 

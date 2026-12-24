@@ -33,7 +33,8 @@ pub(crate) struct Script {
     pub entries: Mutex<Vec<Proposal>>,
     /// files it writes into the output folder before it answers: the path below it, and the bytes
     pub blobs: Mutex<Vec<(String, Vec<u8>)>>,
-    /// the written files are marked executable (Unix)
+    /// the written files are marked executable
+    #[cfg(unix)]
     pub executable: std::sync::atomic::AtomicBool,
     pub summary: Mutex<ImporterSummary>,
     /// the run is answered with this error

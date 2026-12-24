@@ -88,7 +88,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0084](0084-trail-of-private-notes.md) | A trail for private notes that are not synced (#1444): how two devices know the same note, and a plain list, a keyed hash, an encrypted list or the notes themselves encrypted; what each gives away | Accepted (option C) |
 | [0085](0085-link-sources-and-cards.md) | Link sources and link cards: an add-on answers a search after `[[x ` and says what an address leads to; plain web links, cards in memory only, read only enforced by the host, downloads written by Shale; NetBox and Immich first (#1584, #1585, #1586) | Proposed |
 | [0086](0086-changes-that-wait-for-an-answer.md) | Changes that wait for the person's answer (#1499): one place to approve or decline; only what is written nowhere else is stored, one file for each question in the address book itself, so it syncs exactly when the book does; an answer counts on all devices | Accepted |
-| [0087](0087-addon-state-on-the-device.md) | What an add-on keeps on the computer goes over the protocol (#1395): `device/state`, documents declared in the manifest and written by the core; damaged is never empty; only declared SDK databases stay with the add-on | Proposed |
+| [0087](0087-addon-state-on-the-device.md) | What an add-on keeps on the computer goes over the protocol (#1395): `device/state`, documents declared in the manifest and written by the core; damaged is never empty; only declared SDK databases stay with the add-on | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

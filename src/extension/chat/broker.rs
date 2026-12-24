@@ -107,8 +107,8 @@ mod tests {
     // spec: EXT-481
     #[test]
     fn ext_481_the_host_and_the_helper_agree_on_the_exchange_folder() {
-        use shale_addon_matrix::{net, service};
-        assert_eq!((EXCHANGE_VARIABLE, IN, OUT), (net::EXCHANGE_VARIABLE, service::IN, service::OUT));
+        // the add-on's crate holds the same three texts (its net_tests): the host does not link it here (CHAT-001)
+        assert_eq!((EXCHANGE_VARIABLE, IN, OUT), ("SHALE_EXCHANGE", "in", "out"));
     }
 
     // spec: EXT-173, EXT-178

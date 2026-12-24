@@ -190,3 +190,35 @@ fn ext_482_a_link_in_the_place_of_a_note_text_is_not_followed() {
     std::os::unix::fs::symlink(d.join("other"), d.join("note")).unwrap();
     assert!(super::run::proposed_bytes(&d.join("note"), 8, &crate::digest::sha256_hex(b"proposed")).is_err());
 }
+
+// spec: EXT-480
+#[cfg(not(windows))]
+#[test]
+fn ext_480_the_output_folder_of_an_importer_is_in_the_cores_place_and_what_a_killed_run_left_is_removed() {
+    use super::start::{start, Request};
+    let kit = Kit::new("output-place");
+    kit.script.proposes(vec![note("A.md", "one")]);
+    let place = crate::extension::launch::host_dir(&kit.system.data_root, "wiki");
+    let base = crate::fsutil::private_temp_root_in(
+        &{
+            std::fs::create_dir_all(&place).unwrap();
+            place.clone()
+        },
+        "shale-importer-out",
+    )
+    .unwrap();
+    let (old, new) = (base.join("run-old"), base.join("run-new"));
+    for d in [&old, &new] {
+        std::fs::create_dir(d).unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 60 * 60);
+    std::fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
+    let importer = kit.importer();
+    let source = kit.dir.join("src");
+    std::fs::create_dir_all(&source).unwrap();
+    let request = Request { importer: &importer, source: &source, vault_root: &kit.vault, folder: Path::new("Wiki"), dry_run: false };
+    start(&kit.system.world(), &request, &mut Quiet::default()).unwrap();
+    assert!(!old.exists() && new.exists(), "only what is older than a week goes");
+    let left: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["run-new"], "the run's own folder is gone");
+}

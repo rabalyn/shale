@@ -167,7 +167,12 @@ pub fn copy_new_scratch(src: &Path, dest: &Path) -> io::Result<()> {
 /// so that nothing a helper marks executable becomes executable.
 pub fn copy_new_plain(src: &Path, dest: &Path) -> io::Result<()> {
     let mut from = File::open(src).map_err(|e| named(src, e))?;
-    create_new_with(dest, Perms::Normal, true, None, None, |f| io::copy(&mut from, f).map(|_| ()))
+    copy_new_plain_from(&mut from, dest)
+}
+
+/// [`copy_new_plain`] of what `from` gives: for a caller that opened the source itself (no link followed) or that bounds what is read.
+pub fn copy_new_plain_from(from: &mut dyn io::Read, dest: &Path) -> io::Result<()> {
+    create_new_with(dest, Perms::Normal, true, None, None, |f| io::copy(from, f).map(|_| ()))
 }
 
 fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {

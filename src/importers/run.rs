@@ -308,8 +308,6 @@ impl Limits {
     }
 }
 
-/// The file `rel` of the output folder `output` that a helper named: below the folder, with no link on the way, a plain file of `size`
-/// bytes (at most `max`) whose SHA-256 is `sha256`. The helper writes the output folder, so none of it is taken on trust.
 /// The bytes of the file `path` of the output folder, which are what was proposed: a link is not followed, and the size and SHA-256
 /// are those of the very bytes that are returned, so that a file the helper changed after [`checked_file`] looked at it is not used
 /// (EXT-482).
@@ -322,6 +320,8 @@ pub(super) fn proposed_bytes(path: &Path, size: u64, sha256: &str) -> Result<Vec
     Ok(bytes)
 }
 
+/// The file `rel` of the output folder `output` that a helper named: below the folder, with no link on the way, a plain file of `size`
+/// bytes (at most `max`) whose SHA-256 is `sha256`. The helper writes the output folder, so none of it is taken on trust.
 fn checked_file(output: &Path, rel: &str, size: u64, sha256: &str, max: u64) -> Result<PathBuf, Stop> {
     if size > max {
         return Err(failed(format!("{rel} is larger than {} MB: refused", max >> 20)));
