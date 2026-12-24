@@ -730,6 +730,8 @@ something it takes Shale first, then a server, and only then the desktop's progr
 (an open bar in the charts, never averaged). A run in which a test server lost a process, the machine ran short or
 Shale was swapped is `void`. Both are made once more; void twice is "not measurable on this machine".
 
+**Growth (DEV-232).** Each settled value records `growth_kb_per_min`; A2, F1 and F2 settle for 5 minutes.
+
 **Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
 `prefill.py` made; `status` says whether a stage does.
 

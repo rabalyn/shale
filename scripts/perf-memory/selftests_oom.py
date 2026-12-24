@@ -383,3 +383,23 @@ def the_folder_of_kept_copies_reaches_the_stage_and_is_shown():
         if before is not None:
             os.environ[memory.PREFILLED] = before
     assert memdata.validate(run_of(prefilled={"mail": "yes"}), words=[]) == []
+
+
+# spec: DEV-232
+@test
+def three_points_settle_for_five_minutes_and_the_growth_is_written_down():
+    """A2, F1, F2 get a 300 s window and as much more time to settle (not in a dry run, no other point); a settled value says its window and its growth per minute"""
+    cfg = memory.load_cfg()
+    base = cfg["sampler"]
+    long = memory.point_cfg(cfg, {"id": "A2"})["sampler"]
+    assert long["settle_window_s"] == 300 and long["settle_timeout_s"] == base["settle_timeout_s"] + 300 - base["settle_window_s"], long
+    assert all(memory.point_cfg(cfg, {"id": i})["sampler"]["settle_window_s"] == 300 for i in ("F1", "F2"))
+    assert memory.point_cfg(cfg, {"id": "A1"}) is cfg
+    dry, _ = memory.apply_dry(cfg, [])
+    assert memory.point_cfg(dry, {"id": "A2"}) is dry
+    assert cfg["sampler"]["settle_window_s"] == base["settle_window_s"], "the table is not changed"
+    # 1 % of quiet lets a slow growth pass: 1 kB a second
+    rows = [{"t": float(t), "total": 1000000 + t, "kinds": {"shale": 1000000 + t}, "cpu": 0, "n": 1, "unreadable": 0} for t in range(0, 401)]
+    got = memsample.find_settled(rows, {**long, "settle_pss_tolerance": 0.01})
+    assert got["state"] == "settled" and got["values"]["growth_kb_per_min"] == 60 and got["values"]["window_s"] == 300, got
+    assert memsample.growth_kb_per_min(rows[:1]) == 0

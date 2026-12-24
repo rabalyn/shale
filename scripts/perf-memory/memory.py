@@ -130,6 +130,7 @@ def select(cfg, ids=None, stage=None):
 def apply_dry(cfg, points):
     """A copy of the table for the dry run: one run of each point at the small sizes, the shortened sampler and stop time."""
     out = copy.deepcopy(cfg)
+    out["dry"] = True
     sizes = cfg["dry_run"]["sizes"]
     out["sampler"].update({k: v for k, v in cfg["dry_run"].items() if k in out["sampler"]})
     out["run"]["stop_s"] = cfg["dry_run"]["stop_s"]
@@ -248,8 +249,23 @@ def make_spec(a, cfg, p, run_no, vault_src, run_dir, build, extra=None):
     return {"point": p, "run_no": run_no, "cfg": cfg, "binary": a.binary, "addons": a.addons, "tools": dict(t.split("=", 1) for t in a.tool), "vault_src": vault_src, "run_dir": run_dir, "build": build, "series_dir": a.series, **(extra or {})}
 
 
+# the base, everything small and everything medium: their settled phase is long, so growth shows (DEV-232)
+LONG_SETTLE_POINTS = ("A2", "F1", "F2")
+LONG_SETTLE_S = 300
+
+
+def point_cfg(cfg, p):
+    """The table as it counts for one point: a settled window of 5 minutes for `LONG_SETTLE_POINTS` (not in a dry run), with a settle timeout that leaves it room."""
+    if cfg.get("dry") or p["id"] not in LONG_SETTLE_POINTS:
+        return cfg
+    s = cfg["sampler"]
+    more = max(0, LONG_SETTLE_S - s["settle_window_s"])
+    return {**cfg, "sampler": {**s, "settle_window_s": s["settle_window_s"] + more, "settle_timeout_s": s["settle_timeout_s"] + more}}
+
+
 def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
     """Make one run (and repeat it when a build disturbed it): (record, guard kind or None). `extra`: more of the spec (an account point's stack copy and kept profile)."""
+    cfg = point_cfg(cfg, p)
     g = cfg["guards"]
     limit = cfg["run"]["stop_s"] + 3 * cfg["sampler"]["settle_timeout_s"] + g["start_timeout_s"] + g["quit_timeout_s"] + 600
     notes = []

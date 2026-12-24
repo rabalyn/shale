@@ -306,6 +306,15 @@ def window_values(rows):
     return {"total_kb": int(statistics.median(r["total"] for r in rows)), "kinds_kb": {k: int(statistics.median(r["kinds"].get(k, 0) for r in rows)) for k in kinds}}
 
 
+def growth_kb_per_min(rows):
+    """The slope of the total PSS over the samples (least squares), in kB per minute: what "settled" lets pass is written down (DEV-232)."""
+    if len(rows) < 2:
+        return 0
+    mt, mv = statistics.fmean(r["t"] for r in rows), statistics.fmean(r["total"] for r in rows)
+    spread = sum((r["t"] - mt) ** 2 for r in rows)
+    return round(sum((r["t"] - mt) * (r["total"] - mv) for r in rows) / spread * 60) if spread else 0
+
+
 def find_settled(series, p, final=True):
     """The settled value: the first stretch of `settle_quiet_s` that is quiet, then `settle_window_s` of samples, the median of them.
 
@@ -328,7 +337,7 @@ def find_settled(series, p, final=True):
                 return {"state": "waiting", "quiet_at_s": round(t0, 1)}
             usable = [r for r in window if r["total"] is not None]
             if usable:
-                return {"state": "settled", "quiet_at_s": round(t0, 1), "window_s": round(window[-1]["t"] - t0, 1), "values": window_values(usable)}
+                return {"state": "settled", "quiet_at_s": round(t0, 1), "window_s": round(window[-1]["t"] - t0, 1), "values": {**window_values(usable), "window_s": round(window[-1]["t"] - t0, 1), "growth_kb_per_min": growth_kb_per_min(usable)}}
     last = [r for r in rows if r["total"] is not None and rows[-1]["t"] - r["t"] <= p["settle_window_s"]]
     return {"state": "did-not-settle", "reason": "the memory or the processor use did not become quiet", "values": window_values(last) if last else None}
 
