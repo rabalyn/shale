@@ -325,3 +325,65 @@ fn ext_469_a_resting_pointer_changes_nothing_as_rows_arrive_and_scroll() {
     w.press(Key::Enter);
     assert!(w.text().contains(&format!("[Thing 31]({})", address(31))), "{}", w.text());
 }
+
+// spec: EXT-468
+#[test]
+fn ext_468_the_list_only_grows_while_open_so_the_card_keeps_its_side() {
+    let mut w = W::new("beside-grow", "qbm", 1);
+    let titles = ["a.jpg", "Thing 2 in the far corner of the long hall beside the second door.jpg", "c.jpg"];
+    let found: Vec<Value> = titles.iter().enumerate().map(|(n, t)| json!({"title": t, "url": address(n + 1), "file": true})).collect();
+    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![json!({"hits": found}), json!({"hits": found})]);
+    w.hl.set_size(Vec2::new(1500.0, 900.0));
+    let typed = format!("[[{} rack", w.letter);
+    w.type_text(&typed);
+    w.until("a.jpg");
+    // (the rows on Download say what will be saved, after the words of the highlighted one)
+    for pressed in [true, false] {
+        let event = Event::Key { key: Key::L, physical_key: None, pressed, repeat: false, modifiers: Modifiers::ALT | Modifiers::SHIFT };
+        w.hl.frame(&mut w.app, vec![event]);
+    }
+    w.hl.frames(&mut w.app, 4);
+    let (narrow, mut widest) = (w.list().width(), w.list().width());
+    let mut side = None;
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::ArrowUp, Key::ArrowUp] {
+        w.press(key);
+        w.hl.frames(&mut w.app, 12);
+        let list = w.list();
+        assert!(list.width() >= widest - 0.5, "it got narrower: {} after {widest}", list.width());
+        widest = widest.max(list.width());
+        if list.width() > narrow + 20.0 {
+            let right = w.area(egui::Id::unique("link-beside")).left() >= list.right();
+            assert_eq!(*side.get_or_insert(right), right, "the card changed sides");
+        }
+    }
+    assert!(side.is_some(), "the long row widened the list: {narrow} {widest}");
+    // closed and opened again it starts at its own width
+    w.press(Key::Escape);
+    w.type_text("\n[[");
+    w.type_text(&format!("{} rack", w.letter));
+    w.until("a.jpg");
+    assert!(w.list().width() < widest - 20.0, "{} {widest}", w.list().width());
+}
+
+// spec: EXT-468
+#[test]
+fn ext_468_a_window_narrower_than_the_kept_width_keeps_the_list_inside() {
+    let mut w = W::new("beside-shrink", "qbn", 1);
+    let title = "Thing 1 in the far corner of the long hall beside the second door";
+    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![json!({"hits": [{"title": title, "url": address(1)}, {"title": "b", "url": address(2)}]})]);
+    w.hl.set_size(Vec2::new(1500.0, 900.0));
+    let typed = format!("[[{} rack", w.letter);
+    w.type_text(&typed);
+    w.until(title);
+    w.hl.frames(&mut w.app, 4);
+    let wide = w.list().width();
+    // the rows are gone (the typed text finds nothing long any more), the window becomes narrower than the list was
+    w.script.answer(shale_source_protocol::LINK_SEARCH, vec![json!({"hits": [{"title": "b", "url": address(2)}]})]);
+    w.type_text("x");
+    w.until_that("the short row", |w| !w.painted(title));
+    assert!(w.list().width() >= wide - 0.5, "typing more does not narrow it");
+    w.hl.set_size(Vec2::new(wide - 20.0, 900.0));
+    w.hl.frames(&mut w.app, 6);
+    let list = w.list();
+    assert!(list.width() < wide - 20.0 && list.right() <= wide - 20.0 && list.left() >= 0.0, "{list:?} in {}", wide - 20.0);
+}

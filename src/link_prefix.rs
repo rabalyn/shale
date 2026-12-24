@@ -388,6 +388,8 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// the widest the open list has been: it does not get narrower while it is open (EXT-468); 0 before it is drawn
+    width: f32,
     /// what there is after the source's rows
     pub rest: Rest,
     scroll: Scroll,
@@ -572,6 +574,7 @@ impl Open {
         self.listing = Listing::default();
         self.rest = Rest::Unknown;
         self.scroll.top();
+        self.width = 0.0;
         self.notes.clear();
         self.download = false;
         if let Some(source) = self.source.take() {
@@ -584,9 +587,13 @@ impl Open {
     pub fn popup(&mut self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> Drawn {
         let (mut clicked, mut used, mut over) = (None, false, None);
         let p = theme::palette();
+        // (a window that became narrower than the kept width: the list begins with its own again)
+        if self.width > ui.ctx().content_rect().width() - 40.0 {
+            self.width = 0.0;
+        }
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(260.0);
+                ui.set_min_width(self.width.max(260.0));
                 if let Some(query) = search {
                     search_field(ui, id, query);
                 }
@@ -606,6 +613,7 @@ impl Open {
                 }
                 used |= self.draw_choice(ui);
                 ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
+                self.width = ui.min_rect().width();
             });
         });
         // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)
