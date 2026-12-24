@@ -57,7 +57,7 @@ fn nbx_004_at_most_five_rows_of_a_type_and_twenty_in_all_are_kept() {
         }
     }
     assert_eq!(searched(&net, all_types(), "n").unwrap().hits.len(), 20);
-    assert_eq!(searched(&net, json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_sites": false}), "n").unwrap().hits.len(), 5);
+    assert_eq!(searched(&net, json!({"search_virtual_machines": false, "search_ip_addresses": false, "search_prefixes": false, "search_vlans": false, "search_sites": false, "search_locations": false}), "n").unwrap().hits.len(), 5);
 }
 
 // spec: NBX-004
@@ -117,6 +117,35 @@ fn nbx_006_a_display_url_of_another_place_is_not_taken() {
         let mut net = FakeNetbox::new(URL);
         net.put("dcim/devices", json!({"id": 1, "name": "a", "display_url": said}));
         assert_eq!(searched(&net, json!({}), "a").unwrap().hits[0].url, format!("{URL}/dcim/devices/1/"), "{said}");
+    }
+}
+
+// spec: NBX-005
+#[test]
+fn nbx_005_rooms_of_one_name_are_told_apart_by_site_and_parent() {
+    let mut net = FakeNetbox::new(URL);
+    for (id, site, parent) in [(1, "Berlin", json!({"name": "Floor 1"})), (2, "Berlin", json!({"name": "Floor 2"})), (3, "Bonn", json!(null))] {
+        net.put("dcim/locations", json!({"id": id, "name": "Room 12", "status": {"label": "Active"}, "site": {"name": site}, "parent": parent}));
+    }
+    let answer = searched(&net, json!({}), "room").unwrap();
+    let rows: Vec<(&str, &str, &str)> = answer.hits.iter().map(|h| (h.title.as_str(), h.kind.as_str(), h.detail.as_str())).collect();
+    assert_eq!(rows, [("Room 12", "Location", "Active · Berlin · Floor 1"), ("Room 12", "Location", "Active · Berlin · Floor 2"), ("Room 12", "Location", "Active · Bonn")]);
+    assert_eq!(answer.hits[0].url, format!("{URL}/dcim/locations/1/"));
+}
+
+// spec: NBX-008
+#[test]
+fn nbx_008_a_token_that_may_not_view_locations_still_gets_the_other_types() {
+    let mut net = filled(URL);
+    net.faults.insert("dcim/locations/", Fault::Status(403));
+    for paged in [None, Some("")] {
+        let before = net.urls().len();
+        let answer = run(&net, &account(URL, json!({})), "core", 20, paged).unwrap();
+        assert!(net.urls()[before..].iter().any(|u| u.starts_with(&format!("{URL}/api/dcim/locations/?q=core&"))), "locations are asked");
+        assert_eq!(answer.hits.len(), 6, "{paged:?}: {:?}", titles(&answer));
+        assert!(answer.hits.iter().all(|h| h.kind != "Location"));
+        // nothing was listed of it, so it is not asked for again
+        assert_eq!((answer.next, answer.capped), (None, false));
     }
 }
 
@@ -315,7 +344,7 @@ fn nbx_011_a_type_that_failed_keeps_its_place_and_a_count_without_rows_says_that
 fn nbx_011_a_cursor_that_is_not_one_of_the_add_on_is_refused_and_nothing_is_asked() {
     let net = filled(URL);
     let account = account(URL, all_types());
-    for bad in ["x", "0", "0:", "0:-1", "0:+1", "10:0", "1:0;0:0", "0:0;0:0", "0:0;", "0:99999999999", "s3cret:1"] {
+    for bad in ["x", "0", "0:", "0:-1", "0:+1", "11:0", "1:0;0:0", "0:0;0:0", "0:0;", "0:99999999999", "s3cret:1"] {
         let e = run(&net, &account, "n", 20, Some(bad)).unwrap_err();
         assert!(!e.contains(bad) || bad.len() < 3, "{e}");
     }

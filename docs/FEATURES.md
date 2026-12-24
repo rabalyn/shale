@@ -2118,7 +2118,7 @@ The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, 
 
 The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) searches and describes the objects of your NetBox servers. It only reads.
 
-- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
+- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations (rooms, NBX-012) and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
 - **Card** (NBX-007): the fields of the object that have a value, its status and tags; no comments or custom fields.
 - **Accounts** (NBX-002, NBX-003, NBX-009): several servers, also below a path; a token without write permission is enough, both kinds of token; **Check the account** names the version and what may be viewed. The token is in the system keyring, and the add-on never sees it.
 

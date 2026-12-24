@@ -42,6 +42,9 @@ fn nbx_005_a_row_tells_status_and_site_or_what_an_address_is_on() {
     assert_eq!(k.detail(&json!({"scope_type": "dcim.region", "scope": {"name": "EU"}})), "");
     assert_eq!(k.detail(&json!({"status": {"label": "Active"}, "assigned_object": {"name": "eth0", "virtual_machine": {"name": "vm1"}}})), "eth0 on vm1");
     assert_eq!(k.detail(&json!({"assigned_object": {"name": "eth0"}})), "eth0");
+    let room = kind("dcim/locations");
+    assert_eq!(room.detail(&json!({"status": {"label": "Planned"}, "site": {"name": "Berlin"}, "parent": {"name": "Floor 2"}})), "Planned · Berlin · Floor 2");
+    assert_eq!(room.detail(&json!({"status": {"label": "Active"}, "site": {"name": "Berlin"}, "parent": null})), "Active · Berlin");
     let vlans = kind("ipam/vlans");
     assert_eq!(vlans.detail(&json!({"vid": 100, "status": {"label": "Active"}})), "VLAN 100 · Active");
     assert_eq!(vlans.detail(&json!({"vid": 7})), "VLAN 7");

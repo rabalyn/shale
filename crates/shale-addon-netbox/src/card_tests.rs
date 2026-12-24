@@ -50,6 +50,20 @@ fn nbx_007_a_device_card_has_its_fields_and_no_comment_or_custom_field() {
 
 // spec: NBX-007
 #[test]
+fn nbx_007_a_location_card_has_its_fields_and_leaves_out_what_is_empty() {
+    let net = filled(URL);
+    let card = card_of(&net, "dcim/locations/7");
+    assert_eq!((card.title.as_str(), card.kind.as_str(), card.state.as_str()), ("core-room", "Location", "Active"));
+    // (no devices: a count of nothing is not shown)
+    assert_eq!(pairs(&card), [("site", "Berlin"), ("parent", "core-floor"), ("facility", "F-1"), ("tenant", "Ops"), ("description", "The core of it"), ("rack_count", "2")]);
+    assert_eq!(card.tags, ["prod"]);
+    let mut bare = FakeNetbox::new(URL);
+    bare.put("dcim/locations", json!({"id": 1, "name": "Room", "site": {"name": "Bonn"}, "parent": null, "facility": "", "tenant": null, "rack_count": 0, "device_count": 3}));
+    assert_eq!(pairs(&card_of(&bare, "dcim/locations/1")), [("site", "Bonn"), ("device_count", "3")]);
+}
+
+// spec: NBX-007
+#[test]
 fn nbx_007_each_type_gives_a_card_with_one_request() {
     let net = filled(URL);
     for (id, kind) in (1..).zip(KINDS.iter()) {
