@@ -69,6 +69,12 @@ impl ShaleApp {
         BufferKind::ALL.iter().flat_map(|k| self.dirty_of(*k)).collect()
     }
 
+    /// Every path an open buffer of any kind has.
+    pub(super) fn buffer_paths(&self) -> Vec<PathBuf> {
+        let notes = self.notes.keys().chain(self.drawings.keys()).chain(self.text_tabs.keys());
+        notes.chain(self.diagram_tabs.paths()).cloned().collect()
+    }
+
     /// The first unsaved buffer at or below `below` (the whole vault for the empty path), notes before drawings before text files.
     pub(crate) fn first_dirty_buffer(&self, below: &Path) -> Option<PathBuf> {
         BufferKind::ALL.iter().find_map(|k| self.dirty_of(*k).into_iter().find(|p| p.starts_with(below)))

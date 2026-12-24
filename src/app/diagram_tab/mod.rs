@@ -216,6 +216,10 @@ impl DiagramTabs {
     }
 
     /// A file or folder moved: the tab goes with its file and keeps its session, page, view and layers.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.tabs.keys()
+    }
+
     pub(crate) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
         for k in self.tabs.keys().cloned().collect::<Vec<_>>() {
             let Some(to) = remap(&k) else { continue };

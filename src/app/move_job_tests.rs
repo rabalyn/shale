@@ -730,3 +730,87 @@ fn vault_072_an_open_note_changed_by_another_program_is_rewritten_from_its_new_t
     assert_eq!(read(&w, LINKER), "see [[Other]] here\nby somebody else\n");
     assert_eq!(notes_on_disk(&w), files);
 }
+
+/// A window with the folder `V` and two open notes in it.
+fn with_open_folder(tag: &str) -> W {
+    let mut w = W::new(&format!("move-job-{tag}"));
+    fs::create_dir_all(w.dir.join("V")).unwrap();
+    fs::write(w.dir.join("V/A.md"), "a\n").unwrap();
+    fs::write(w.dir.join("V/B.md"), "b\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new("V/A.md"), true);
+    w.app.open(Path::new("V/B.md"), true);
+    w.quiet();
+    w
+}
+
+/// Rename the folder `V` to `W`; the job ends with an error after `change` was done to the disk.
+fn fail_after(w: &mut W, change: impl FnOnce(PathBuf) + Send + 'static) {
+    let root = w.dir.to_path_buf();
+    w.app.move_job.fail = true;
+    w.app.move_job.after = Some(Box::new(move || change(root)));
+    w.app.start_rename(Path::new("V"), "W").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+}
+
+fn open_paths(w: &W) -> Vec<PathBuf> {
+    // (without the page a new vault opens with)
+    let mut paths: Vec<PathBuf> = w.app.buffer_paths().into_iter().filter(|p| p.starts_with("V") || p.starts_with("W")).collect();
+    paths.sort();
+    paths
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_move_that_reports_an_error_after_it_moved_is_followed() {
+    let mut w = with_open_folder("error-after");
+    fail_after(&mut w, |_| {});
+    assert_eq!(open_paths(&w), [Path::new("W").join("A.md"), Path::new("W").join("B.md")]);
+    assert_eq!(w.app.current_path(), Some(Path::new("W").join("B.md")));
+    assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_folder_moved_in_part_is_followed_file_by_file() {
+    let mut w = with_open_folder("split");
+    fail_after(&mut w, |root| {
+        fs::create_dir_all(root.join("V")).unwrap();
+        fs::rename(root.join("W").join("B.md"), root.join("V").join("B.md")).unwrap();
+    });
+    assert_eq!(open_paths(&w), [Path::new("V").join("B.md"), Path::new("W").join("A.md")]);
+    type_and_save(&mut w, "V/B.md");
+    assert!(read(&w, "V/B.md").contains("typed"));
+    assert!(!w.dir.join("W").join("B.md").exists());
+}
+
+/// The file of the open note `B` is at neither path: the buffer, at `kept`, keeps its tab and its text, and no save makes a file.
+fn no_file_is_made_at(w: &mut W, kept: &str) {
+    let path = PathBuf::from(kept);
+    assert!(w.app.vault.as_ref().unwrap().unplaced.contains(&path), "{kept}: {:?}", w.app.vault.as_ref().unwrap().unplaced);
+    assert_eq!(w.app.current_path(), Some(path.clone()), "the tab stays");
+    type_into(w, kept, "kept");
+    assert!(w.app.flush_all().is_err());
+    assert!(w.app.notes[&path].dirty && w.app.notes[&path].text.contains("kept"));
+    assert!(!w.dir.join("V").join("B.md").exists() && !w.dir.join("W").join("B.md").exists());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place() {
+    let mut w = with_open_folder("unplaced");
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    no_file_is_made_at(&mut w, "W/B.md");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place_after_a_move_in_part() {
+    let mut w = with_open_folder("unplaced-part");
+    fail_after(&mut w, |root| {
+        fs::create_dir_all(root.join("V")).unwrap();
+        fs::remove_file(root.join("W").join("B.md")).unwrap();
+    });
+    no_file_is_made_at(&mut w, "V/B.md");
+}

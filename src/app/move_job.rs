@@ -50,6 +50,27 @@ struct Plan {
 /// The links of the open notes, by the path each note has after the move.
 type OpenLinks = Vec<(PathBuf, Wanted)>;
 
+/// Where the file of an open buffer is after a move that failed.
+enum Place {
+    Old,
+    New,
+    /// at both paths, at neither, or one of them cannot be looked at
+    Unknown,
+}
+
+fn place(old: &Path, new: &Path) -> Place {
+    let there = |p: &Path| match p.symlink_metadata() {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    };
+    match (there(old), there(new)) {
+        (Some(true), Some(false)) => Place::Old,
+        (Some(false), Some(true)) => Place::New,
+        _ => Place::Unknown,
+    }
+}
+
 /// What the person is told when it is done.
 enum Tell {
     Renamed { notice: Option<String> },
@@ -87,6 +108,9 @@ pub(crate) struct MoveJob {
     /// What a test does on the job's thread after the move, outside its net: a panic here loses the job.
     #[cfg(test)]
     pub(crate) after: Option<Box<dyn FnOnce() + Send>>,
+    /// The next job ends with an error, whatever it did.
+    #[cfg(test)]
+    pub(crate) fail: bool,
     /// The next thread of a job can not be started.
     #[cfg(test)]
     pub(crate) no_thread: bool,
@@ -293,6 +317,8 @@ impl ShaleApp {
         let books = self.vdata.settings.book_folders();
         #[cfg(test)]
         let (hook, after) = (self.move_job.hook.take(), self.move_job.after.take());
+        #[cfg(test)]
+        let fail = std::mem::take(&mut self.move_job.fail);
         let done = self.move_thread((vault, tree.clone()), move |(mut vault, tree)| {
             // the one rename routine, with its journal; a panic in it gives the window back and leaves the journal
             let run = catch_unwind(AssertUnwindSafe(|| {
@@ -306,6 +332,8 @@ impl ShaleApp {
                 vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links).map_err(|e| e.to_string())
             }));
             let result = run.unwrap_or_else(|_| Err(tr("move-job-panicked")));
+            #[cfg(test)]
+            let result = if fail { Err("made to fail".to_string()) } else { result };
             // (also after an error: the files may have moved all the same)
             tree.moved();
             if result.is_err() {
@@ -469,6 +497,7 @@ impl ShaleApp {
 
     fn move_finish(&mut self, plan: Plan, tree: &TreeGuard, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, open: OpenLinks) {
         let Plan { rel, to, is_dir, tell, claims, .. } = plan;
+        let places = if result.is_err() { self.buffer_places(&rel, &to, is_dir) } else { Vec::new() };
         // an error can come after the files moved (a lost connection): the disk says
         let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
         if let Err(why) = &result {
@@ -477,6 +506,7 @@ impl ShaleApp {
         }
         let mut changed = result.unwrap_or_default();
         let mut failed = if happened { self.follow_move(Some(tree), &rel, &to, is_dir, &changed.changed, failed) } else { failed };
+        self.settle_places(happened, places);
         self.settle_waiting(Some(tree));
         // (after the follow: a tab of a moved file has its new path by now)
         self.settle_after_swap();
@@ -485,6 +515,34 @@ impl ShaleApp {
             // (after the reload above: the buffers without edits hold what the disk holds)
             self.rewrite_open_notes(tree, claims.as_ref(), open, &mut changed.changed, &mut failed);
             self.tell_done(tree, (rel, to), tell, &changed, &failed);
+        }
+    }
+
+    /// The buffers a move was about, each with the path it was to get and where its file is now.
+    fn buffer_places(&self, rel: &Path, to: &Path, is_dir: bool) -> Vec<(PathBuf, PathBuf, Place)> {
+        let Some(v) = self.vault.as_ref() else { return Vec::new() };
+        let target = |old: &Path| match old.strip_prefix(rel) {
+            Ok(rest) if rest.as_os_str().is_empty() => Some(to.to_path_buf()),
+            Ok(rest) if is_dir => Some(to.join(rest)),
+            _ => None,
+        };
+        let moving = self.buffer_paths().into_iter().filter_map(|old| target(&old).map(|new| (old, new)));
+        moving.map(|(old, new)| (place(&v.abs(&old), &v.abs(&new)), old, new)).map(|(at, old, new)| (old, new, at)).collect()
+    }
+
+    /// After a move that failed, when the whole did not move (a folder of which a part did): each buffer goes where its own file is. Where that
+    /// cannot be told the buffer stays, and no save makes a file for it; so also when the whole moved and the file is not there.
+    fn settle_places(&mut self, happened: bool, places: Vec<(PathBuf, PathBuf, Place)>) {
+        for (old, new, at) in places {
+            match at {
+                Place::New if !happened => self.after_move(&old, &new, false, &[]),
+                Place::Unknown => {
+                    if let Some(v) = self.vault.as_mut() {
+                        v.unplaced.insert(if happened { new } else { old });
+                    }
+                }
+                _ => {}
+            }
         }
     }
 

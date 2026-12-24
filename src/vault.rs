@@ -845,6 +845,8 @@ pub struct Vault {
     pub failed_rewrites: Vec<(PathBuf, String)>,
     /// The notes a move job leaves to the window (VAULT-072), set on the job's copy of the index only.
     pub(crate) claims: Option<move_claims::Claims>,
+    /// Paths of open buffers of which a failed move could not tell where the file is now (VAULT-072): nothing creates a file there.
+    pub(crate) unplaced: std::collections::HashSet<PathBuf>,
     /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
     pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
@@ -3128,6 +3130,7 @@ impl Vault {
         tree.covers(&self.root)?;
         self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
+        self.refuse_unplaced(rel, &abs)?;
         let disk = Self::read_disk(&abs)?;
         // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text, which has no byte
         // order mark (EDIT-315, #1479)
@@ -3214,6 +3217,7 @@ impl Vault {
     pub fn save_bytes_keeping(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8], base: Stamp, keep: Option<&str>) -> io::Result<(Saved, Option<PathBuf>)> {
         tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
+        self.refuse_unplaced(rel, &abs)?;
         let disk = Self::read_disk(&abs)?;
         if let Some(on_disk) = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
             self.refuse_failed_read(rel, on_disk)?;
@@ -3348,6 +3352,15 @@ impl Vault {
     fn refuse_failed_read(&self, rel: &Path, on_disk: &str) -> io::Result<()> {
         if self.notes.get(rel).is_some_and(|n| n.failed_on(Stamp::of(on_disk))) {
             return self.failed_texts.refuse(&rel_to_string(rel), on_disk).map_err(io::Error::other);
+        }
+        Ok(())
+    }
+
+    /// A buffer of which nobody knows where the file went is not written while there is no file at its path: the save would make a second
+    /// one. A file that is there is saved to as any other, with the conflict check.
+    fn refuse_unplaced(&self, rel: &Path, abs: &Path) -> io::Result<()> {
+        if self.unplaced.contains(rel) && abs.symlink_metadata().is_err() {
+            return Err(io::Error::other(crate::i18n::tr_args("move-job-unplaced", &[("name", rel_to_string(rel).as_str())])));
         }
         Ok(())
     }

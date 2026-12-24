@@ -340,7 +340,8 @@ impl ShaleApp {
 
     fn empty_vanished_tabs(&mut self) {
         let Some(v) = self.vault.as_ref() else { return };
-        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).collect();
+        // (a buffer whose file nobody can place keeps its tab: the text in it has to stay in sight)
+        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).chain(v.unplaced.iter().cloned()).collect();
         for t in self.all_tabs_mut() {
             if let Some(p) = t.view.path() {
                 if !files.contains(p) {

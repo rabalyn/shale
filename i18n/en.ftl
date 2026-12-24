@@ -1167,6 +1167,7 @@ move-job-unsaved = “{$name}” has changes that could not be saved, so nothing
 move-job-cancelled = The move was cancelled. Nothing was changed
 move-job-failed = Moving “{$name}” failed: {$why}
 move-job-note-unsaved = its new links are in the open note but not saved yet
+move-job-unplaced = the move ended without telling where “{ $name }” is now, so no file is made for it; your text stays open
 move-job-panicked = an internal error stopped it; what is left is finished at the next start
 close-hold-moving-title = Files are being moved
 close-hold-moving-body = Shale closes by itself when the move is done. If you close it now, the move stops where it is and goes on at the next start.
