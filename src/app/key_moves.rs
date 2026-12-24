@@ -148,6 +148,18 @@ impl ShaleApp {
         ui.input_mut(|i| if list || single { self.keymap.poll_single(i, scope) } else { self.keymap.poll(i, scope) })
     }
 
+    /// The action of a button of the chat's input box for this frame's keys (CHAT-522). While a list of that box has rows, Ctrl+J and
+    /// Ctrl+K are the list's (KEY-089): no button takes them.
+    pub(crate) fn chat_box_key(&mut self, ui: &Ui) -> Option<KeyAction> {
+        use crate::keys::{Binding, Chord, Scope};
+        if !std::mem::take(&mut self.chat.composer.list_keys) {
+            return ui.input_mut(|i| self.keymap.poll(i, Scope::CHAT_BOX));
+        }
+        let lists = [egui::Key::J, egui::Key::K].map(|key| Binding(vec![Chord { ctrl: true, alt: false, shift: false, key }]));
+        let buttons = [KeyAction::CHAT_BOLD, KeyAction::CHAT_ITALIC, KeyAction::CHAT_CODE, KeyAction::CHAT_LINK];
+        ui.input_mut(|i| buttons.into_iter().find(|a| !self.keymap.bindings(*a).iter().any(|b| lists.contains(b)) && self.keymap.take(i, *a)))
+    }
+
     /// The keys of the scope Boards (KEY-078): Shift+L / Shift+H (and Alt+Shift+Right / Left) move the selected card.
     pub(crate) fn boards_poll(&mut self, ui: &Ui) {
         if self.boards_keys_active(ui.ctx()) {

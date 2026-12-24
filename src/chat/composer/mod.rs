@@ -161,6 +161,8 @@ pub struct Composer {
     drafts: HashMap<BoxRef, Draft>,
     /// the box has the keyboard: the window reads the keys of its buttons (CHAT-522); set by the box every frame
     pub focused: bool,
+    /// and a list of that box has rows: Ctrl+J and Ctrl+K are the list's (KEY-089); set and read like `focused`
+    pub list_keys: bool,
     /// the buttons of the bar that a key pressed since the box was last drawn
     pending: Vec<bar::Button>,
     /// how the keymap shows the keys of the buttons, for their tooltips (set by the window every frame)
@@ -297,6 +299,12 @@ impl Composer {
     /// What is typed in a room's box (the window draws it from the draft; the end of the program looks at it, CHAT-565).
     pub fn text(&self, chat: impl Into<BoxRef>) -> &str {
         self.drafts.get(&chat.into()).map_or("", |d| d.text.as_str())
+    }
+
+    /// The box of `b` was drawn, with the keyboard or without: what the window needs to know before it reads the next keys.
+    fn note_keyboard(&mut self, b: &BoxRef, focused: bool) {
+        self.focused |= focused;
+        self.list_keys |= focused && self.drafts.get(b).is_some_and(|d| d.completion.takes_keys() || d.link_list.takes_keys());
     }
 
     /// Whether the preview of a room's box is shown: toggled by the person, else the setting.
