@@ -1,4 +1,5 @@
-//! A pretend NetBox for the tests, seen as the helper sees it: the host's `http/request`. It answers lists (`?q=`, `limit`, `fields=`),
+//! A pretend NetBox for the tests, seen as the helper sees it: the host's `http/request`. It answers lists (`?q=`, `limit`,
+//! `fields=`, `site_id=`; `q` is looked for in an object's own texts, not in the names of what it points to, as NetBox does),
 //! single objects and `status/`, can refuse types and paths, serves below a path, speaks as a version before 4.1 (no `display_url`),
 //! and keeps every request. The login the host would add is made from the manifest, so both kinds of token are seen as the host sends them.
 
@@ -70,6 +71,10 @@ pub struct FakeNetbox {
     objects: HashMap<String, Vec<Value>>,
     /// By the path below `/api/`, for example `dcim/devices/`.
     pub faults: HashMap<&'static str, Fault>,
+    /// For the look-up of sites alone (`dcim/sites/…&fields=id,name`, NBX-017): of this word, or of every word when it is empty.
+    pub lookup_fault: Mutex<Option<(&'static str, Fault)>>,
+    /// Takes `site_id` like a filter it does not know: every site.
+    pub ignores_site_id: bool,
     pub log: Mutex<Vec<HttpRequest>>,
     pub logins: Mutex<Vec<String>>,
     pub hold: bool,
@@ -103,6 +108,8 @@ impl FakeNetbox {
             bad_token: false,
             objects: HashMap::new(),
             faults: HashMap::new(),
+            lookup_fault: Mutex::new(None),
+            ignores_site_id: false,
             log: Mutex::new(Vec::new()),
             logins: Mutex::new(Vec::new()),
             hold: false,
@@ -156,6 +163,17 @@ impl FakeNetbox {
         out
     }
 
+    /// The `site_id`s of a query, where the list knows the filter (NetBox ignores one that it does not know).
+    fn sites_asked(&self, path: &str, query: &str) -> Vec<u64> {
+        let knows = !self.ignores_site_id && KINDS.iter().any(|k| k.path == path && k.in_site);
+        let asked = query.split('&').filter_map(|p| p.strip_prefix("site_id=")).filter_map(|id| id.parse().ok());
+        if knows {
+            asked.collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn data(&self, tail: &str, query: &str) -> HttpResponse {
         let param = |name: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == name).map(|p| p.1);
         if tail == "status/" {
@@ -176,7 +194,17 @@ impl FakeNetbox {
                 let q = param("q").map(decoded).unwrap_or_default().to_lowercase();
                 let limit = param("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
                 let offset = param("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
-                let matched: Vec<&Value> = all.iter().filter(|o| o.to_string().to_lowercase().contains(&q)).collect();
+                let sites = self.sites_asked(path, query);
+                let known = self.objects.get("dcim/sites").map(Vec::as_slice).unwrap_or_default();
+                if sites.iter().any(|id| !known.iter().any(|s| s["id"] == *id)) {
+                    return answer(400, br#"{"site_id":["Select a valid choice."]}"#);
+                }
+                let own = |o: &Value| o.as_object().is_some_and(|map| map.iter().filter(|(k, _)| *k != "last_updated").filter_map(|(_, v)| v.as_str()).any(|t| t.to_lowercase().contains(&q)));
+                let there = |o: &&Value| {
+                    let site = if o["scope_type"] == "dcim.site" { &o["scope"] } else { &o["site"] };
+                    sites.is_empty() || site["id"].as_u64().is_some_and(|id| sites.contains(&id))
+                };
+                let matched: Vec<&Value> = all.iter().filter(|o| own(o)).filter(there).collect();
                 let count = matched.len();
                 let found: Vec<Value> = matched.into_iter().skip(offset).take(limit).map(|o| self.shown(path, o, param("fields"))).collect();
                 let next = (offset + found.len() < count).then(|| format!("{}/api/{path}/?offset={}", self.base, offset + found.len()));
@@ -191,15 +219,21 @@ impl Net for FakeNetbox {
     fn http(&self, request: &HttpRequest) -> Result<HttpResponse, RpcError> {
         self.log.lock().unwrap().push(request.clone());
         self.logins.lock().unwrap().push(login(self.token));
-        self.pass_gate();
         let Some(rest) = request.url.strip_prefix(&format!("{}/api/", self.base)) else {
             return Ok(answer(404, b"<html>not here</html>"));
         };
         let (tail, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let lookup = tail == "dcim/sites/" && query.ends_with("&fields=id,name");
+        // (the look-ups of sites are at most three, so they are not held for a fourth)
+        if !lookup {
+            self.pass_gate();
+        }
         if self.bad_token {
             return Ok(answer(403, br#"{"detail":"Invalid v2 token"}"#));
         }
-        Ok(match self.faults.get(tail) {
+        let fails = |word: &str| lookup && (word.is_empty() || query.starts_with(&format!("q={word}&")));
+        let of_lookup = self.lookup_fault.lock().unwrap().clone().filter(|(word, _)| fails(word)).map(|(_, fault)| fault);
+        Ok(match of_lookup.as_ref().or_else(|| self.faults.get(tail)) {
             Some(Fault::Status(status)) => answer(*status, br#"{"detail":"no"}"#),
             Some(Fault::Body(body)) => answer(200, body.as_bytes()),
             Some(Fault::Host(words)) => return Err(RpcError::new(INTERNAL_ERROR, *words)),

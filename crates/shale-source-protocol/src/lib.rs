@@ -8,6 +8,7 @@
 //! * [`transport`] carries the lines over any `Read + Write`, and over an in-process pipe (EXT-008).
 //! * [`validate`] checks what the host receives, because every incoming message is untrusted input (EXT-005).
 //! * [`testing`] holds a fake host and a fake source (EXT-008).
+//! * [`words`] splits the text of a search into words and compares them (EXT-520).
 //!
 //! The domain helpers that used to live here are crates of their own (EXT-253, ADR-0077 decision 3): `shale-tzrule` (the POSIX
 //! TZ rule that carries a time zone on the wire, EXT-099), `shale-ical` (EXT-190), `shale-dav` (EXT-191) and `shale-people` (EXT-114).
@@ -22,6 +23,7 @@ pub mod testing;
 pub mod transport;
 pub mod v1;
 pub mod validate;
+pub mod words;
 
 /// The current major of the protocol (EXT-006).
 pub use v1::*;

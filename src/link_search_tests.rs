@@ -282,7 +282,7 @@ fn ext_461_each_account_has_its_own_cursor_and_a_wish_waits_for_every_first_page
     assert_eq!(s.rows()[20].detail, "b");
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-521
 #[test]
 fn ext_461_an_empty_first_page_with_a_cursor_is_not_no_result() {
     let (mut s, t) = search(&["a"]);
@@ -294,6 +294,30 @@ fn ext_461_an_empty_first_page_with_a_cursor_is_not_no_result() {
     further(&mut s);
     s.page_answered("a", "sw", "two", Some(&page(0, 0, None)), t);
     assert_eq!((s.state(), s.rest()), (State::Nothing, Rest::Waiting));
+}
+
+// spec: EXT-521
+#[test]
+fn ext_521_the_words_go_as_typed_and_no_row_is_compared_with_the_text() {
+    let (mut s, t) = search(&["a"]);
+    s.typed("  \"floor 1\"   224 ", t);
+    assert_eq!(texts(s.due(t + PAUSE)), [("a".to_string(), "\"floor 1\" 224".to_string())]);
+    // (a row whose name holds none of the words is the add-on's answer all the same)
+    s.answered("a", "\"floor 1\" 224", Some(&[hit("Store", 1)]), t + ms(900));
+    assert_eq!(labels(&s), ["Store"]);
+}
+
+// spec: EXT-521
+#[test]
+fn ext_521_a_page_of_rows_that_are_listed_already_adds_none_loses_none_and_still_offers_more() {
+    let (mut s, t) = paged();
+    for (sent, answer, rows) in [("two", page(0, 20, Some("three")), 20), ("three", page(10, 25, Some("four")), 25)] {
+        s.wish_more();
+        assert_eq!(further(&mut s), [format!("a sw {sent}")]);
+        s.page_answered("a", "sw", sent, Some(&answer), t);
+        assert_eq!((s.rows().len(), s.rest()), (rows, Rest::More));
+    }
+    assert_eq!(labels(&s), (0..25).map(|n| format!("h{n}")).collect::<Vec<_>>());
 }
 
 // spec: EXT-462
