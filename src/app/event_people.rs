@@ -9,7 +9,7 @@ use crate::import::people::{ensure_note, people_list, Contacts, Person, Role};
 impl ShaleApp {
     /// The people of every address book (PPL-001) and whether new people can be made in one (CAL-048, CAL-052).
     pub(crate) fn event_people(&self) -> People {
-        let Some(v) = &self.vault else { return People::default() };
+        let Some(v) = self.vault.as_ref() else { return People::default() };
         let books = self.vdata.settings.book_folders();
         People { candidates: people_list(v, &books), has_book: !self.own_books().is_empty() }
     }

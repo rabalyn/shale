@@ -442,7 +442,7 @@ impl crate::app::ShaleApp {
     /// The tab of the text file `rel`: its lines, edited in place (EDIT-315) or, for a file that cannot be edited, read-only
     /// (EDIT-202). A file that is no text any more, or cannot be read, says so.
     pub(crate) fn text_view(&mut self, ui: &mut Ui, rel: PathBuf) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let abs = vault.abs(&rel);
         let size = (self.fonts.editor().rendered.size * 0.9).round();
         let key = crate::vault::rel_to_string(&rel);

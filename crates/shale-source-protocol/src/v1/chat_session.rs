@@ -79,6 +79,8 @@ pub struct ChatSupport {
     pub net_allow: bool,
     /// `chat-stored` (EXT-414, #1545): the add-on keeps the IDs of sent messages and answers `chat/stored`. It is a feature of its own, not one of `V1_2`.
     pub stored: bool,
+    /// `chat-held` (EXT-500, #1548): the add-on asks before it sends what waited more than a day. A feature of its own.
+    pub held: bool,
 }
 
 impl ChatSupport {
@@ -93,6 +95,7 @@ impl ChatSupport {
             session_secret: has(feature::SESSION_SECRET),
             net_allow: has(feature::NET_ALLOW),
             stored: has(feature::CHAT_STORED),
+            held: has(feature::CHAT_HELD),
         }
     }
 

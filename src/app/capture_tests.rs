@@ -362,7 +362,7 @@ fn tpl_098_a_capture_asked_in_one_vault_is_dropped_when_another_vault_is_open_wh
     assert!(matches!(app.modal, Some(Modal::Capture(_))), "the capture opens in its vault");
     app.modal = None;
     // the other vault is open when the answers of the first come in
-    app.vault = Some(crate::vault::Vault::open(&other).expect("the other vault opens"));
+    *app.vault = Some(crate::vault::Vault::open(&other).expect("the other vault opens"));
     let template = tpl::resolve(&root, &tpl::shipped(), "Inbox").unwrap();
     let ctx = app.template_context(&template, Mode::Capture, "buy milk".to_string(), None);
     app.capture_prompted(Flow::new(template, Target::Capture { new_note_in: None }, ctx));

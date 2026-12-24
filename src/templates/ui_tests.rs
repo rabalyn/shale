@@ -825,6 +825,8 @@ fn people_updated(tag: &str) -> (W, PathBuf) {
     w.key(Key::Enter, Modifiers::NONE);
     w.settle();
     w.seed_calendar(&vevent("standup@x", "Standup", 9, LATER_PEOPLE));
+    // the load writes Jane's new reply at once (TPL-097); "Update from event" asks about the rest
+    w.settle();
     (w, standup_note())
 }
 
@@ -833,7 +835,7 @@ fn people_updated(tag: &str) -> (W, PathBuf) {
 fn tpl_088_a_person_added_is_a_link_with_the_status_and_a_person_dropped_is_struck_through_and_the_hand_written_line_stays() {
     let (mut w, rel) = people_updated("people-update");
     let first = w.app.notes[&rel].text.clone();
-    assert!(first.contains("- [[Jane Doe]] (accepted)\n- Bob (declined)\n- Hand written\n"), "{first}");
+    assert!(first.contains("- [[Jane Doe]] (declined)\n- Bob (declined)\n- Hand written\n"), "{first}");
     w.app.update_from_event(&rel);
     w.hl.frames(&mut w.app, 3);
     assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 2"), "{:?}", w.hl.text);
@@ -1145,4 +1147,133 @@ fn tpl_102_insert_template_lists_the_drop_ins_first_and_the_new_note_templates_i
     w.click_text("New-note templates");
     w.click_text("New notes");
     assert!(w.painted("Person"), "{:?}", w.hl.text);
+}
+
+// ---- replies that follow the calendar (TPL-097, #1442)
+
+const REPLY_STAMP_MADE: &str = "1/20261201T080000Z";
+
+/// The event `uid` with the reply `reply` of Jane and the stamp `1/modified`.
+fn replying(uid: &str, reply: &str, modified: &str) -> String {
+    let extra = format!("SEQUENCE:1\r\nLAST-MODIFIED:{modified}\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT={reply}:mailto:jane@example.com\r\n");
+    vevent(uid, "Standup", 9, &extra)
+}
+
+/// A meeting note of the event `uid` as it was made while Jane had not answered, with `body`.
+fn meeting_note(uid: &str, stamp: &str, body: &str) -> String {
+    let jane = super::event::Invitee { key: "jane@example.com".into(), who: "[[Jane Doe]]".into(), name: "Jane Doe".into(), reply: "none".into() };
+    let values = super::event::EventValues { key: uid.into(), stamp: stamp.into(), people: vec![jane], ..Default::default() };
+    let title = super::event::Entry { key: "title".into(), field: "title".into(), value: "Standup".into() };
+    super::event::with_keys(&format!("---\ntitle: Standup\n---\n{body}"), &values, &[title])
+}
+
+const REPLY_BODY: &str = "## Attendees\n\n- [[Jane Doe]] (no answer)\n- [[Jane Doe]] (no answer) brings cake\n\n> [!group] [[Team]]\n> - [[Jane Doe]]\n";
+const REPLIED_BODY: &str = "## Attendees\n\n- [[Jane Doe]] (accepted)\n- [[Jane Doe]] (no answer) brings cake\n\n> [!group] [[Team]]\n> - [[Jane Doe]] (accepted)\n";
+
+impl W {
+    fn with_meeting(tag: &str, note: &str) -> W {
+        W::new(tag, &[("Meetings/Standup.md", note), (JANE, "jane@example.com\n")])
+    }
+
+    fn meeting(&self) -> String {
+        self.read("Meetings/Standup.md")
+    }
+
+    fn replies_load(&mut self, events: &str) {
+        self.seed_calendar(events);
+        self.settle();
+    }
+}
+
+// spec: TPL-097, PPL-042
+#[test]
+fn tpl_097_a_later_reply_is_written_into_the_attendee_line_and_the_group_block_in_one_write() {
+    let note = meeting_note("u@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let mut w = W::with_meeting("reply-closed", &note);
+    w.replies_load(&replying("u@x", "ACCEPTED", "20261202T080000Z"));
+    let text = w.meeting();
+    assert!(text.ends_with(REPLIED_BODY), "{text}");
+    assert!(text.contains(&format!("event-stamp: {REPLY_STAMP_MADE}\n")), "{text}");
+    assert!(text.contains("event-reply-stamp: 1/20261202T080000Z\n"), "{text}");
+    assert_eq!(super::event::read_snapshot(&text).people[0].reply, "accepted");
+    assert!(w.app.toasts.is_empty(), "{:?}", w.app.toasts);
+}
+
+// spec: TPL-097
+#[test]
+fn tpl_097_the_same_an_older_and_an_unreadable_stamp_write_nothing_and_an_old_calendar_turns_no_reply_back() {
+    let note = meeting_note("u@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let mut w = W::with_meeting("reply-old", &note);
+    for stamp in ["20261201T080000Z", "20261130T080000Z", "soon"] {
+        w.replies_load(&replying("u@x", "ACCEPTED", stamp));
+        assert_eq!(w.meeting(), note, "{stamp}");
+    }
+    w.replies_load(&replying("u@x", "ACCEPTED", "20261203T080000Z"));
+    let answered = w.meeting();
+    assert_ne!(answered, note);
+    w.replies_load(&replying("u@x", "DECLINED", "20261202T080000Z"));
+    assert_eq!(w.meeting(), answered, "an older reply of another device's calendar");
+}
+
+// spec: TPL-097, TPL-086
+#[test]
+fn tpl_097_an_edited_line_stays_and_update_from_event_still_asks_for_what_else_changed() {
+    let body = "## Attendees\n\n- [[Jane Doe]] (maybe, asked her)\n";
+    let note = meeting_note("u@x", REPLY_STAMP_MADE, body);
+    let mut w = W::with_meeting("reply-edited", &note);
+    w.replies_load(&replying("u@x", "ACCEPTED", "20261202T080000Z"));
+    assert_eq!(w.meeting(), note, "nothing is written, the snapshot and the stamp included");
+    let rel = PathBuf::from("Meetings").join("Standup.md");
+    w.app.open(&rel, false);
+    w.settle();
+    w.seed_calendar(&vevent("u@x", "Retro", 9, "SEQUENCE:1\r\nLAST-MODIFIED:20261203T080000Z\r\nATTENDEE;CN=\"Jane Doe\";PARTSTAT=ACCEPTED:mailto:jane@example.com\r\n"));
+    w.settle();
+    w.app.update_from_event(&rel);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.updating() && w.painted("title: keep Standup or use Retro?"), "{:?}", w.hl.text);
+}
+
+// spec: TPL-097
+#[test]
+fn tpl_097_an_open_note_changes_as_one_undo_step() {
+    let note = meeting_note("u@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let mut w = W::with_meeting("reply-open", &note);
+    let rel = PathBuf::from("Meetings").join("Standup.md");
+    w.app.open(&rel, false);
+    w.settle();
+    w.replies_load(&replying("u@x", "ACCEPTED", "20261202T080000Z"));
+    assert!(w.app.notes[&rel].text.ends_with(REPLIED_BODY), "{}", w.app.notes[&rel].text);
+    assert!(w.meeting().ends_with(REPLIED_BODY), "saved");
+    let editor = w.hl.text.iter().find(|(t, _)| t.starts_with("---\ntitle")).map(|(_, p)| *p + vec2(6.0, 6.0)).expect("the editor");
+    w.hl.click(&mut w.app, editor, PointerButton::Primary);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[&rel].text, note, "one Ctrl+Z takes it all out");
+}
+
+// spec: TPL-097, DATA-003
+#[test]
+fn tpl_097_a_closed_note_that_another_program_saved_meanwhile_keeps_their_text() {
+    use crate::vault::race_tests::{saves, their_moments};
+    let note = meeting_note("u@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let mut w = W::with_meeting("reply-race", &note);
+    let theirs = format!("{note}\nTheir line\n");
+    let armed = their_moments(&w.dir.join(Path::new("Meetings/Standup.md")), &[saves(&theirs)], true, 0);
+    w.replies_load(&replying("u@x", "ACCEPTED", "20261202T080000Z"));
+    drop(armed);
+    let text = w.meeting();
+    assert!(text.contains("Their line") && text.contains("- [[Jane Doe]] (accepted)\n"), "{text}");
+}
+
+// spec: TPL-097
+#[test]
+fn tpl_097_a_load_of_thirty_events_looks_at_the_two_notes_that_have_one() {
+    let note = meeting_note("u3@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let other = meeting_note("u9@x", REPLY_STAMP_MADE, REPLY_BODY);
+    let mut w = W::new("reply-count", &[("Meetings/Standup.md", &note), ("Meetings/Other.md", &other), (JANE, "jane@example.com\n"), ("Plain.md", "nothing\n")]);
+    let events: String = (0..30).map(|i| replying(&format!("u{i}@x"), "ACCEPTED", "20261202T080000Z")).collect();
+    w.replies_load(&events);
+    assert_eq!(w.app.calendar.replies_read, 2);
+    assert!(w.meeting().ends_with(REPLIED_BODY) && w.read("Meetings/Other.md").ends_with(REPLIED_BODY));
+    w.settle();
+    assert_eq!(w.app.calendar.replies_read, 2, "once for each load");
 }

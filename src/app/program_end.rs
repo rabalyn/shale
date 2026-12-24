@@ -186,6 +186,7 @@ impl ShaleApp {
 
     /// The steps that save what the person made: the open files, what could not be saved, the files of the window and the settings of the vault.
     fn end_saves(&mut self, how: Leave, budget: &Budget) {
+        self.step("the move of files", ShaleApp::move_job_at_end);
         self.step("the log of a developer run", ShaleApp::finish_dev_log);
         // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
         self.step("the held chat messages", ShaleApp::hand_over_chat);

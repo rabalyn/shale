@@ -110,7 +110,7 @@ fn chat_400_without_a_vault_nothing_is_saved_and_a_folder_that_is_no_folder_of_t
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("folder for saved chats is not usable")), "{:?}", s.app.toasts);
     assert!(s.archive_notes().is_empty());
     s.app.cfg.chat_archive_folder = "Chat".into();
-    s.app.vault = None;
+    *s.app.vault = None;
     s.app.archive_request(req);
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Open a vault first")), "{:?}", s.app.toasts);
 }

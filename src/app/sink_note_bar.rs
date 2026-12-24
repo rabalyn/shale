@@ -179,7 +179,7 @@ impl ShaleApp {
             }
         });
         if let Some(home) = chosen {
-            if let Err(e) = self.move_into(rel, &home) {
+            if let Err(e) = self.start_move(rel, &home) {
                 self.toast(format!("Could not move: {e}"));
             }
         }

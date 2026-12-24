@@ -471,7 +471,7 @@ fn vault_038_the_folders_are_looked_up_once_on_a_worker_and_not_in_every_frame()
     });
     // the start screen: no vault is open
     w.app.presence.clear();
-    w.app.vault = None;
+    *w.app.vault = None;
     w.hl.frames(&mut w.app, 3);
     w.settle();
     w.hl.frames(&mut w.app, 30);

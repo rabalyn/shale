@@ -283,6 +283,8 @@ impl ShaleApp {
         // the card of a person is drawn far from the settings: it learns the address books here (PPL-040)
         model::set_books(&self.vdata.settings.book_folders());
         self.groups_seen_tick(ctx);
+        // a calendar that has loaded writes its replies into the meeting notes (TPL-097)
+        self.replies_tick(ctx);
         if !self.groups_collect(ctx) {
             return;
         }

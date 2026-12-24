@@ -14,10 +14,12 @@
 //! (CHAT-533: `Timeline::edit`), its deletion (CHAT-534: `Timeline::redact`), a file of the vault, given to the send queue
 //! with `Timeline::send_attachment` (CHAT-528), a reply (CHAT-535: `Timeline::send_reply`) and the toggling of an own
 //! reaction (CHAT-537: `Timeline::toggle_reaction`); a message of a thread's box is `Timeline::send` on the thread's
-//! timeline (CHAT-536). Each part adds its calls at the
+//! timeline (CHAT-536), and the send queues' switches (CHAT-584: `set_enabled`, the removal of held messages). Each part adds its calls at the
 //! end of this file and names them in `ALLOWED_HERE` of its test. Two settings are applied here too, because they
 //! decide who learns what: the key recipient strategy of CHAT-516 and the receipt tracking of CHAT-517.
 
+use super::chat_ids::Kv;
+use super::chat_resend::{Queues, Waiting};
 use crate::model::NotifyMode;
 use crate::model::{ChangeKind, Encryption, FileOut, IdentityAction, Outgoing, ReceiptMode};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
@@ -26,10 +28,13 @@ use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::{RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
 use matrix_sdk::ruma::{EventId, RoomId, UInt, UserId};
+use matrix_sdk::send_queue::LocalEchoContent;
 use matrix_sdk::{Client, Room};
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
+use matrix_sdk_base::store::{DependentQueuedRequest, DependentQueuedRequestKind, QueuedRequest, QueuedRequestKind};
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, SendTarget, TimelineEventItemId, TimelineReadReceiptTracking};
 use matrix_sdk_ui::Timeline;
+use std::collections::BTreeSet;
 
 /// Who gets the keys of an encrypted message, and whom Shale reads (CHAT-516), as Element X sets them. The default
 /// is `ErrorOnVerifiedUserProblem` and `Untrusted` (everyone's messages are read); the switch `chat_exclude_insecure_devices`
@@ -226,6 +231,128 @@ fn info_of(mime: &mime::Mime, size: u64) -> AttachmentInfo {
         mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo { size, ..Default::default() }),
         mime::AUDIO => AttachmentInfo::Audio(BaseAudioInfo { size, ..Default::default() }),
         _ => AttachmentInfo::File(BaseFileInfo { size }),
+    }
+}
+
+/// For a host that can ask about old messages (EXT-500, CHAT-584): the SDK starts no room's send queue by itself; `chat_resend` switches each on.
+pub(crate) async fn hold_queues(client: &Client) {
+    client.send_queue().set_enabled(false).await;
+}
+
+/// What happens in the send queues of every room.
+pub(crate) fn queue_updates(client: &Client) -> tokio::sync::broadcast::Receiver<matrix_sdk::send_queue::SendQueueUpdate> {
+    client.send_queue().subscribe()
+}
+
+/// How long apart the two readings of a queue are: a time that differs between them was not stored but made up on reading.
+const READ_APART: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// The send queues of an account as `chat_resend` sees them: what waits is read from the store, so that no queue object is made for it.
+pub(crate) struct SdkQueues(pub(crate) Client);
+
+fn words(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn room_of(room: &str) -> Result<matrix_sdk::ruma::OwnedRoomId, String> {
+    RoomId::parse(room).map_err(|_| "This is not the address of a room.".to_string())
+}
+
+/// The id a request is known by: the upload of a file goes under the id of the file's event.
+fn key_of(request: &QueuedRequest) -> String {
+    match &request.kind {
+        QueuedRequestKind::MediaUpload { related_to, .. } => related_to.to_string(),
+        _ => request.transaction_id.to_string(),
+    }
+}
+
+/// An upload's further steps belong to the file's event and are not things of their own.
+fn part_of_an_upload(dependent: &DependentQueuedRequest) -> bool {
+    matches!(dependent.kind, DependentQueuedRequestKind::UploadFileOrThumbnail { .. })
+}
+
+impl SdkQueues {
+    async fn read(&self, room: &matrix_sdk::ruma::RoomId) -> Result<Vec<Waiting>, String> {
+        let store = self.0.state_store();
+        let requests = matrix_sdk::StateStore::load_send_queue_requests(store, room).await.map_err(words)?;
+        let dependents = matrix_sdk::StateStore::load_dependent_queued_requests(store, room).await.map_err(words)?;
+        let requests = requests.iter().map(|r| Waiting { key: key_of(r), created: Some(i64::from(r.created_at.0)), wedged: r.error.is_some(), deletion: matches!(r.kind, QueuedRequestKind::Redaction { .. }) });
+        let dependents = dependents.iter().filter(|d| !part_of_an_upload(d)).map(|d| Waiting {
+            key: d.own_transaction_id.to_string(),
+            created: Some(i64::from(d.created_at.0)),
+            wedged: false,
+            deletion: matches!(d.kind, DependentQueuedRequestKind::RedactEventWithReason { .. }),
+        });
+        Ok(requests.chain(dependents).collect())
+    }
+}
+
+impl Kv for SdkQueues {
+    async fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Kv::get(self.0.state_store(), key).await
+    }
+
+    async fn set(&self, key: &[u8], value: Vec<u8>) -> Result<(), String> {
+        Kv::set(self.0.state_store(), key, value).await
+    }
+}
+
+impl Queues for SdkQueues {
+    async fn rooms(&self) -> Result<Vec<String>, String> {
+        let rooms = matrix_sdk::StateStore::load_rooms_with_unsent_requests(self.0.state_store()).await.map_err(words)?;
+        Ok(rooms.iter().map(ToString::to_string).collect())
+    }
+
+    async fn waiting(&self, room: &str) -> Result<Vec<Waiting>, String> {
+        let room = room_of(room)?;
+        let first = self.read(&room).await?;
+        if first.is_empty() {
+            return Ok(first);
+        }
+        // the store says "now" for a request whose time it does not have: such a time differs between two readings
+        tokio::time::sleep(READ_APART).await;
+        let mut second = self.read(&room).await?;
+        for w in &mut second {
+            let mut before = first.iter().filter(|f| f.key == w.key).peekable();
+            if before.peek().is_some() && !before.any(|f| f.created == w.created) {
+                w.created = None;
+            }
+        }
+        Ok(second)
+    }
+
+    async fn switch(&self, room: &str, on: bool) {
+        if let Some(room) = room_of(room).ok().and_then(|id| self.0.get_room(&id)) {
+            room.send_queue().set_enabled(on);
+        }
+    }
+
+    async fn remove(&self, room: &str, keys: &BTreeSet<String>) -> Result<(), String> {
+        let room_id = room_of(room)?;
+        let store = self.0.state_store();
+        // first what depends on something, straight from the store: a queue object, made below, would act on it
+        for d in matrix_sdk::StateStore::load_dependent_queued_requests(store, &room_id).await.map_err(words)? {
+            if !part_of_an_upload(&d) && !matches!(d.kind, DependentQueuedRequestKind::FinishUpload { .. }) && keys.contains(d.own_transaction_id.as_str()) {
+                matrix_sdk::StateStore::remove_dependent_queued_request(store, &room_id, &d.own_transaction_id).await.map_err(words)?;
+            }
+        }
+        // then each request through its local echo, so that the open timelines drop it (a file: with its upload)
+        if let Some(room) = self.0.get_room(&room_id) {
+            let (echoes, _) = room.send_queue().subscribe().await.map_err(words)?;
+            for echo in echoes.into_iter().filter(|e| keys.contains(e.transaction_id.as_str())) {
+                let handle = match echo.content {
+                    LocalEchoContent::Event { send_handle, .. } | LocalEchoContent::React { send_handle, .. } | LocalEchoContent::Redaction { send_handle, .. } => send_handle,
+                };
+                handle.abort().await.map_err(words)?;
+            }
+        }
+        // what has no echo (a room the account no longer knows)
+        for r in matrix_sdk::StateStore::load_send_queue_requests(store, &room_id).await.map_err(words)? {
+            if keys.contains(&key_of(&r)) {
+                matrix_sdk::StateStore::remove_send_queue_request(store, &room_id, &r.transaction_id).await.map_err(words)?;
+            }
+        }
+        Ok(())
     }
 }
 

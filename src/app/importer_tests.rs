@@ -229,7 +229,7 @@ fn ext_243_without_an_open_vault_the_section_says_so_and_import_is_off() {
     let dir = TestDir::new("importer-page-no-vault");
     let mut w = window_with_the_add_on("importer-page-no-vault", &dir);
     w.app.cfg.enabled_addons = vec!["wiki".into()];
-    w.app.vault = None;
+    *w.app.vault = None;
     assert!(w.app.open_importer("wiki/import"));
     w.frames(4);
     assert!(shows(&mut w, "Open a vault first"));

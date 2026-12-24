@@ -190,7 +190,7 @@ impl ShaleApp {
             r.request_focus();
         }
         ui.add_space(6.0);
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let data = Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index, chat: Some(&self.chat) };
         // the same engine as the picker; Enter in the box makes the list of what is typed now, and
         // an emptied box empties the list at once

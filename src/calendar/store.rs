@@ -412,6 +412,11 @@ pub struct CalendarStore {
     pub meeting_notes: HashMap<String, PathBuf>,
     /// the vault (its `uid` and index epoch) that `meeting_notes` was read from
     pub meeting_notes_key: (u64, u64),
+    /// the vault (its `uid`) and `generation` whose events' replies were written into the meeting notes (TPL-097)
+    pub replies_done: (u64, u64),
+    /// how many meeting notes the replies looked into, for the tests that count work (DEV-130)
+    #[cfg(test)]
+    pub replies_read: usize,
 }
 
 /// The settings key of a CalDAV account: the user name and the host of its server, in lower case (CAL-047).
@@ -470,6 +475,9 @@ impl CalendarStore {
             own_extra: HashMap::new(),
             meeting_notes: HashMap::new(),
             meeting_notes_key: (0, 0),
+            replies_done: (0, 0),
+            #[cfg(test)]
+            replies_read: 0,
         };
         s.reload_local();
         s

@@ -21,7 +21,7 @@ struct Seeded {
     fields: &'static [(&'static str, &'static str)],
 }
 
-const SEEDED: [Seeded; 10] = [
+const SEEDED: [Seeded; 11] = [
     Seeded {
         setting: "search_devices",
         plural: "devices",
@@ -104,6 +104,15 @@ const SEEDED: [Seeded; 10] = [
         fields: &[("Role", "lantern-net"), ("Site", "lantern-site-berlin"), ("Tenant", "Lantern Labs"), ("Description", "lantern users")],
     },
     Seeded { setting: "search_sites", plural: "sites", kind: "Site", path: "dcim/sites", query: "lantern-site", title: "lantern-site-berlin", fields: &[("Tenant", "Lantern Labs"), ("Description", "lantern site in the invented city")] },
+    Seeded {
+        setting: "search_locations",
+        plural: "locations",
+        kind: "Location",
+        path: "dcim/locations",
+        query: "lantern-hall",
+        title: "lantern-hall-a",
+        fields: &[("Site", "lantern-site-berlin"), ("Parent location", "lantern-floor-1"), ("Facility", "LW-FAC-A"), ("Tenant", "Lantern Labs"), ("Description", "lantern hall on the first floor"), ("Racks", "1"), ("Devices", "1")],
+    },
     Seeded {
         setting: "search_racks",
         plural: "racks",
@@ -231,6 +240,30 @@ fn nbx_005_two_vlans_of_one_name_are_told_apart_by_their_ids() {
     }
 }
 
+// spec: NBX-005, NBX-012
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_005_two_rooms_of_one_name_are_told_apart_by_status_and_parent() {
+    let _turn = turn();
+    let mut rig = rig("NETBOX_VIEWER_V2", &["search_locations"]);
+    let (rows, _) = rig.search("lantern-room-12");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for detail in ["Location · Planned · lantern-site-berlin · lantern-floor-1", "Location · Active · lantern-site-berlin · lantern-hall-a"] {
+        assert!(rows.iter().any(|r| r.detail == detail), "no {detail}: {rows:?}");
+    }
+}
+
+// spec: NBX-012
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_012_netbox_finds_a_location_by_its_facility_and_not_by_its_site() {
+    let _turn = turn();
+    let mut rig = rig("NETBOX_VIEWER_V2", &["search_locations"]);
+    only(&rig.search("LW-FAC-A").0, "lantern-hall-a");
+    let (rows, _) = rig.search("lantern-site-berlin");
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
 // spec: NBX-004
 #[test]
 #[ignore = "needs tests/netbox-env/netbox-env.sh up"]
@@ -265,11 +298,11 @@ fn nbx_009_the_check_accepts_both_kinds_of_token_and_names_the_version_and_the_t
 #[ignore = "needs tests/netbox-env/netbox-env.sh up"]
 fn nbx_009_a_type_the_token_may_not_view_is_left_out_and_named_by_the_check() {
     let _turn = turn();
-    let chosen = ["search_devices", "search_virtual_machines", "search_sites", "search_vlans"];
+    let chosen = ["search_devices", "search_virtual_machines", "search_sites", "search_locations", "search_vlans"];
     let mut partial = rig("NETBOX_PARTIAL", &chosen);
     let said = partial.check().expect("the token is good");
     assert!(said.contains("May view: devices, sites."), "{said}");
-    assert!(said.contains("May not view: virtual machines, VLANs."), "{said}");
+    assert!(said.contains("May not view: virtual machines, VLANs, locations."), "{said}");
     let (rows, _) = partial.search("lantern");
     assert!(!rows.is_empty(), "the types it may view are searched");
     for row in &rows {

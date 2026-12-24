@@ -220,6 +220,7 @@ const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", 
 /// `(file, function, reason)`: functions that write without showing the lock. The reason says why
 /// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
 const UNLOCKED: &[(&str, &str, &str)] = &[
+    ("src/vault/move_journal.rs", "write_record", "writes the journal of a move into the data folder of the computer, never into a vault (VAULT-075)"),
     ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
     ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
     ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),

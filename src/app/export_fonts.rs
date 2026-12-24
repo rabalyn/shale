@@ -60,7 +60,7 @@ impl ShaleApp {
         if d.drawing {
             return;
         }
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         self.font_scan.request();
         let catalogue = self.font_scan.catalogue();
         let vault_values = Values::of_settings(&self.vdata.settings);

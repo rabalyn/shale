@@ -154,7 +154,7 @@ const ASK: &str = "ask";
 impl ShaleApp {
     /// The templates of the menus (TPL-010, TPL-012).
     pub(crate) fn template_list(&self, ctx: &egui::Context) -> Arc<tpl::List> {
-        match &self.vault {
+        match self.vault.as_ref() {
             Some(v) => tpl::cached(ctx, v),
             None => Arc::default(),
         }
