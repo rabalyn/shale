@@ -211,7 +211,7 @@ fn mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server(
     let again = sync(&store, "alice", &connector);
     assert!(again.errors.is_empty() && again.messages_added == 0, "{again:?}");
     // Trash is listed on request: headers only
-    let listed = fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &SyncOptions::default()).unwrap();
+    let listed = fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &Default::default(), &SyncOptions::default()).unwrap();
     assert_eq!((listed.added, listed.left), (2, 0));
     let rows = store.reader().unwrap().folders(Some("alice")).unwrap();
     assert!(messages(&store, &rows, "Trash").iter().all(|m| m.state == STATE_HEADER));
@@ -519,7 +519,7 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
         // delete forever: only the chosen mail; another program's \Deleted mail in Trash survives
         put_message("Trash", "Scratch five");
         doveadm(&["flags", "add", "-u", USER, "\\Deleted", "mailbox", "Trash", "header", "Subject", "Scratch five"], None).unwrap();
-        fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &SyncOptions::default()).unwrap();
+        fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &Default::default(), &SyncOptions::default()).unwrap();
         let rows = rows_now(&store);
         let trash_row = messages(&store, &rows, "Trash").into_iter().find(|m| m.subject == "Scratch four").expect("listed");
         ops::enqueue(&store, &[trash_row], &Action::DeleteForever(Confirmed::after_dialog(1)), now).unwrap();

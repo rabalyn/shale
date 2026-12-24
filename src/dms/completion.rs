@@ -1,15 +1,17 @@
-//! The `[[d ` completion of Paperless-ngx documents (DMS-031 to DMS-038, ADR-0061, #969): after `[[`, the configured prefix and a
-//! blank, a title search runs on a background worker 250 ms after the last key, for at least two characters; the answers of the
-//! last queries are kept for a minute, an answer to an older query than the one typed is dropped, and the list (at most eight
-//! documents under a "Paperless" header, or one muted line) is drawn by the host. Nothing is ever asked without a configured
-//! server and the prefix (DMS-005, DMS-031).
+//! The `[[d ` completion of Paperless-ngx documents (DMS-031 to DMS-038, DMS-065, ADR-0061, #969): after `[[`, the configured
+//! prefix and a blank, a title search runs on a background worker 250 ms after the last key, for at least two characters; the
+//! first pages of the last queries are kept for a minute, an answer to an older query than the one typed is dropped, and the
+//! list (under a "Paperless" header, eight rows in sight, the further pages as the person scrolls near its end, or one muted
+//! line) is drawn by the host. Nothing is ever asked without a configured server and the prefix (DMS-005, DMS-031).
 
-use super::client::{Client, Error, Hit, Names};
+use super::client::{Client, Error, Hit, Names, Page};
 use super::settings::PaperlessVault;
+use crate::link_pages::{self, Feed, Rest, Scroll};
+use crate::link_prefix::{LONG_WIDTH, MAX_ROWS};
 use crate::secret::Secret;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, RichText, TextFormat, Ui};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,8 +20,6 @@ use std::time::{Duration, Instant};
 pub(crate) const DEBOUNCE: Duration = Duration::from_millis(250);
 /// The fewest characters after the prefix that are searched for (DMS-032).
 pub(crate) const MIN_CHARS: usize = 2;
-/// The most documents the list shows (DMS-034).
-pub(crate) const MAX_LIST: usize = 8;
 /// The most queries the cache keeps (DMS-035).
 pub(crate) const CACHE_QUERIES: usize = 32;
 /// How long an answer stays in the cache (DMS-035).
@@ -46,8 +46,9 @@ impl Row {
     }
 }
 
-/// What asks the server for the rows of a query, on the worker: `Err` is the short words of the muted line (DMS-036).
-pub(crate) type Backend = Arc<dyn Fn(&str) -> Result<Vec<Row>, String> + Send + Sync>;
+/// What asks the server for one page (from 1) of the rows of a query, on the worker: `Err` is the short words of the muted
+/// line (DMS-036).
+pub(crate) type Backend = Arc<dyn Fn(&str, u32) -> Result<Page<Row>, String> + Send + Sync>;
 
 /// The text after `[[` is a Paperless query: it starts with the prefix and a blank; what follows the blank is returned
 /// (DMS-031). `[[dfoo` is a note named `dfoo`, `[[ d` and `[[p ` are not Paperless.
@@ -97,18 +98,16 @@ type NameCache = Mutex<Option<(Instant, BTreeMap<u64, String>, BTreeMap<u64, Str
 /// correspondents and types are read once a minute (or when a hit names one the cache does not know).
 pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + Send + Sync + 'static) -> Backend {
     let names: NameCache = Mutex::new(None);
-    Arc::new(move |query| {
+    Arc::new(move |query, page| {
         let token = token().ok_or_else(|| "no token yet (Settings → Add-ons → Paperless)".to_string())?;
         let client = Client::new(&base, token).map_err(|e| short_words(&e))?;
-        let hits = client.search(query, MAX_LIST).map_err(|e| short_words(&e))?;
-        let (correspondents, types) = names_for(&client, &names, &hits);
-        Ok(hits
-            .iter()
-            .map(|h| {
-                let parts = [Some(h.created.clone()).filter(|c| !c.is_empty()), h.correspondent.and_then(|c| correspondents.get(&c).cloned()), h.document_type.and_then(|t| types.get(&t).cloned())];
-                Row { id: h.id, title: h.title.clone(), detail: parts.into_iter().flatten().collect::<Vec<_>>().join(" · ") }
-            })
-            .collect())
+        let found = client.search(query, page).map_err(|e| short_words(&e))?;
+        let (correspondents, types) = names_for(&client, &names, &found.items);
+        let row = |h: &Hit| {
+            let parts = [Some(h.created.clone()).filter(|c| !c.is_empty()), h.correspondent.and_then(|c| correspondents.get(&c).cloned()), h.document_type.and_then(|t| types.get(&t).cloned())];
+            Row { id: h.id, title: h.title.clone(), detail: parts.into_iter().flatten().collect::<Vec<_>>().join(" · ") }
+        };
+        Ok(Page { items: found.items.iter().map(row).collect(), more: found.more })
     })
 }
 
@@ -137,7 +136,8 @@ fn names_for(client: &Client, cache: &NameCache, hits: &[Hit]) -> (BTreeMap<u64,
 struct Answer {
     generation: u64,
     query: String,
-    result: Result<Vec<Row>, String>,
+    page: u32,
+    result: Result<Page<Row>, String>,
 }
 
 /// Where the search of the current query stands.
@@ -168,9 +168,16 @@ pub(crate) struct Completion {
     rx: Receiver<Answer>,
     /// searches started and not answered yet
     inflight: usize,
-    /// (query, when it was answered, rows), the oldest first
-    cache: VecDeque<(String, Instant, Vec<Row>)>,
+    /// (query, when it was answered, the first page), the oldest first
+    cache: VecDeque<(String, Instant, Page<Row>)>,
     pub(crate) rows: Vec<Row>,
+    /// the ids of `rows`, so that no document is listed twice
+    listed: HashSet<u64>,
+    /// where the search goes on: the cursor is the number of the next page
+    feed: Feed,
+    /// a further page of this query is out (one of an older query does not hold the next one back)
+    loading: bool,
+    scroll: Scroll,
     /// the muted line of a failed search (DMS-036)
     pub(crate) error: Option<String>,
     pub(crate) sel: usize,
@@ -196,6 +203,10 @@ impl Default for Completion {
             inflight: 0,
             cache: VecDeque::new(),
             rows: Vec::new(),
+            listed: HashSet::new(),
+            feed: Feed::default(),
+            loading: false,
+            scroll: Scroll::default(),
             error: None,
             sel: 0,
             open: false,
@@ -247,6 +258,10 @@ impl Completion {
         self.typed = None;
         self.phase = Phase::Idle;
         self.rows.clear();
+        self.listed.clear();
+        self.feed = Feed::default();
+        self.loading = false;
+        self.scroll.top();
         self.error = None;
         self.sel = 0;
     }
@@ -272,14 +287,14 @@ impl Completion {
         self.phase
     }
 
-    /// The cache holds a fresh answer to `query`.
-    fn cached(&self, query: &str, now: Instant) -> Option<&Vec<Row>> {
-        self.cache.iter().find(|(q, at, _)| q == query && now.duration_since(*at) < CACHE_TTL).map(|(_, _, rows)| rows)
+    /// The cache holds a fresh first page for `query`.
+    fn cached(&self, query: &str, now: Instant) -> Option<&Page<Row>> {
+        self.cache.iter().find(|(q, at, _)| q == query && now.duration_since(*at) < CACHE_TTL).map(|(_, _, page)| page)
     }
 
-    fn remember(&mut self, query: String, rows: Vec<Row>, now: Instant) {
+    fn remember(&mut self, query: String, page: Page<Row>, now: Instant) {
         self.cache.retain(|(q, at, _)| *q != query && now.duration_since(*at) < CACHE_TTL);
-        self.cache.push_back((query, now, rows));
+        self.cache.push_back((query, now, page));
         while self.cache.len() > CACHE_QUERIES {
             self.cache.pop_front();
         }
@@ -296,25 +311,12 @@ impl Completion {
     pub(crate) fn poll(&mut self, typed: Option<&str>, now: Instant, ctx: &egui::Context) {
         while let Ok(a) = self.rx.try_recv() {
             self.inflight = self.inflight.saturating_sub(1);
-            if let Ok(rows) = &a.result {
-                self.remember(a.query.clone(), rows.clone(), now);
+            if a.page == 1 {
+                self.first_page(a, now);
+            } else {
+                self.further_page(a);
             }
-            // an answer to an older query than the one typed is dropped (DMS-033)
-            if a.generation == self.generation && self.phase == Phase::Searching {
-                self.phase = Phase::Done;
-                match a.result {
-                    Ok(rows) => {
-                        self.rows = rows;
-                        self.error = None;
-                    }
-                    Err(e) => {
-                        self.rows.clear();
-                        self.error = Some(e);
-                    }
-                }
-                self.sel = 0;
-                ctx.request_repaint();
-            }
+            ctx.request_repaint();
         }
         let typed = typed.filter(|_| self.backend.is_some()).map(|t| t.trim().to_string());
         if typed != self.typed {
@@ -322,8 +324,8 @@ impl Completion {
             self.changed_at = now;
             if let Some(t) = &typed {
                 if t.chars().count() >= MIN_CHARS {
-                    if let Some(rows) = self.cached(t, now).cloned() {
-                        self.rows = rows;
+                    if let Some(page) = self.cached(t, now).cloned() {
+                        self.show_first(page);
                         self.phase = Phase::Done;
                     } else {
                         self.phase = Phase::Waiting;
@@ -334,24 +336,126 @@ impl Completion {
         }
         if self.phase == Phase::Waiting {
             let waited = now.duration_since(self.changed_at);
-            match (waited >= DEBOUNCE, self.typed.clone(), self.backend.clone()) {
-                (true, Some(query), Some(backend)) => self.start(query, backend, ctx),
+            match (waited >= DEBOUNCE, self.typed.clone()) {
+                (true, Some(query)) => {
+                    self.phase = Phase::Searching;
+                    self.start(query, 1, ctx);
+                }
                 _ => ctx.request_repaint_after(DEBOUNCE.saturating_sub(waited)),
             }
         }
     }
 
+    /// Takes the rows of a first page as the list.
+    fn show_first(&mut self, page: Page<Row>) {
+        self.rows.clear();
+        self.listed.clear();
+        self.append(page.items);
+        self.feed = Feed::first(page.more.then(|| "2".to_string()), false);
+        self.sel = 0;
+    }
+
+    /// Adds below the rows what is not listed yet; how many came.
+    fn append(&mut self, rows: Vec<Row>) -> usize {
+        let before = self.rows.len();
+        let listed = &mut self.listed;
+        self.rows.extend(rows.into_iter().filter(|r| listed.insert(r.id)));
+        self.rows.len() - before
+    }
+
+    fn first_page(&mut self, a: Answer, now: Instant) {
+        if let Ok(page) = &a.result {
+            self.remember(a.query.clone(), page.clone(), now);
+        }
+        // an answer to an older query than the one typed is dropped (DMS-033)
+        if a.generation != self.generation || self.phase != Phase::Searching {
+            return;
+        }
+        self.phase = Phase::Done;
+        match a.result {
+            Ok(page) => {
+                self.show_first(page);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// A further page goes below the rows; one for another query is dropped, a failed one leaves the rows as they are (DMS-065).
+    fn further_page(&mut self, a: Answer) {
+        let sent = a.page.to_string();
+        if a.generation != self.generation || self.feed.next() != Some(&sent) {
+            return;
+        }
+        self.loading = false;
+        match a.result {
+            Ok(page) => {
+                let next = page.more.then(|| (a.page.saturating_add(1)).to_string());
+                let new = self.append(page.items);
+                self.feed.answered(&sent, next, false, new);
+            }
+            Err(_) => self.feed.fail(),
+        }
+    }
+
+    /// The person moved near the end: the next page is asked for, one that failed again.
+    fn more(&mut self, ctx: &egui::Context) {
+        if !self.rest().can_ask() {
+            return;
+        }
+        let next = self.feed.next().and_then(|n| n.parse().ok());
+        if let (Some(query), Some(page)) = (self.typed.clone(), next) {
+            self.feed.retry();
+            self.loading = true;
+            self.start(query, page, ctx);
+            ctx.request_repaint();
+        }
+    }
+
+    /// What there is after the rows (DMS-065); nothing to say before the first page or for a list without a row.
+    pub(crate) fn rest(&self) -> Rest {
+        if self.phase != Phase::Done || self.error.is_some() {
+            return Rest::Unknown;
+        }
+        if self.loading {
+            return Rest::Loading;
+        }
+        match Feed::rest(std::iter::once(&self.feed)) {
+            Rest::All if self.rows.is_empty() => Rest::Unknown,
+            rest => rest,
+        }
+    }
+
+    /// One row down or up, around the ends; not around the end of rows of which more are coming. A step near the end asks for
+    /// the next page.
+    pub(crate) fn step(&mut self, down: bool, ctx: &egui::Context) {
+        let n = self.rows.len();
+        if n == 0 {
+            return;
+        }
+        let coming = matches!(self.rest(), Rest::More | Rest::Loading | Rest::Failed);
+        self.sel = match down {
+            true if coming && self.sel + 1 >= n => n - 1,
+            true => (self.sel + 1) % n,
+            false => (self.sel + n - 1) % n,
+        };
+        self.scroll.reveal(self.sel);
+        if link_pages::near_end(self.sel, n) {
+            self.more(ctx);
+        }
+    }
+
     /// Ask the server on a worker thread (`jobs::run`: a panic still answers, as an error).
-    fn start(&mut self, query: String, backend: Backend, ctx: &egui::Context) {
-        self.phase = Phase::Searching;
+    fn start(&mut self, query: String, page: u32, ctx: &egui::Context) {
+        let Some(backend) = self.backend.clone() else { return };
         self.inflight += 1;
         let (tx, ctx, generation) = (self.tx.clone(), ctx.clone(), self.generation);
         let q = query.clone();
         crate::jobs::run(
-            move || backend(&q),
+            move || backend(&q, page),
             move |r| {
                 let result = r.unwrap_or_else(|_| Err("failed".into()));
-                let _ = tx.send(Answer { generation, query, result });
+                let _ = tx.send(Answer { generation, query, page, result });
                 ctx.request_repaint();
             },
         );
@@ -377,8 +481,9 @@ impl Completion {
 
     /// Draw the list at `pos` (DMS-034, DMS-038): the header, the rows or one muted line. Only text is drawn: what the server said
     /// never renders as markup. Returns the row clicked.
-    pub(crate) fn popup(&self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> (Option<usize>, egui::Rect) {
+    pub(crate) fn popup(&mut self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> (Option<usize>, egui::Rect) {
         let mut clicked = None;
+        let mut near = false;
         let p = theme::palette();
         let switch = crate::keys::link_switch(ui.ctx()).hint().map(|k| format!(" · {k}: the other of link and download")).unwrap_or_default();
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
@@ -388,30 +493,66 @@ impl Completion {
                 if let Some(query) = search {
                     crate::link_prefix::search_field(ui, id, query);
                 }
-                for (i, row) in self.rows.iter().enumerate() {
-                    let mut job = LayoutJob::default();
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    job.append(&row.title, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
-                    if !row.detail.is_empty() {
-                        job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
-                    }
-                    let r = ui.selectable_label(i == self.sel, job);
-                    // the words a screen reader reads: the title and its details, plain text
-                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row.label()));
-                    if r.clicked() {
-                        clicked = Some(i);
-                    }
-                }
+                near |= self.draw_rows(ui, &mut clicked);
                 if let Some(line) = self.status_line() {
                     ui.label(RichText::new(line).small().color(p.muted));
                 }
+                near |= self.rest().show(ui);
                 ui.label(RichText::new(format!("↑↓ or Ctrl+J/K to move · Enter or click to pick{switch} · Esc to close")).small().color(p.faint));
                 if self.flip {
                     ui.label(RichText::new("This pick does the other one of link and download").small().color(p.muted));
                 }
             });
         });
+        // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)
+        if self.rows.len() <= MAX_ROWS && self.scroll.wheel(ui.ctx(), area.response.rect, self.rows.len(), self.rest().can_ask()) {
+            near = true;
+        }
+        if near {
+            self.more(ui.ctx());
+        }
         (clicked, area.response.rect)
+    }
+
+    /// The rows: all of them, or for a long list the ones in sight. True when the person scrolled near the end.
+    fn draw_rows(&mut self, ui: &mut Ui, clicked: &mut Option<usize>) -> bool {
+        let n = self.rows.len();
+        if n <= MAX_ROWS {
+            for i in 0..n {
+                self.draw_row(ui, i, false, clicked);
+            }
+            return false;
+        }
+        ui.set_width(LONG_WIDTH.min(ui.ctx().content_rect().width() - 40.0).max(200.0));
+        let height = ui.spacing().interact_size.y;
+        let can_ask = self.rest().can_ask();
+        let mut scroll = std::mem::take(&mut self.scroll);
+        let near = scroll.show(ui, (n, MAX_ROWS, height, can_ask), |ui, range| {
+            for i in range {
+                self.draw_row(ui, i, true, clicked);
+            }
+        });
+        self.scroll = scroll;
+        near
+    }
+
+    /// One row, title and details; `one_line`: cut to the width of a long list.
+    fn draw_row(&self, ui: &mut Ui, i: usize, one_line: bool, clicked: &mut Option<usize>) {
+        let Some(row) = self.rows.get(i) else { return };
+        let p = theme::palette();
+        let mut job = LayoutJob::default();
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        job.append(&row.title, 0.0, TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
+        if !row.detail.is_empty() {
+            job.append(&format!("  {}", row.detail), 0.0, TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: p.muted, ..Default::default() });
+        }
+        let button = egui::Button::selectable(i == self.sel, job);
+        let r = ui.add(if one_line { button.truncate() } else { button });
+        // the words a screen reader reads: the title and its details, plain text
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, i == self.sel, row.label()));
+        if r.clicked() {
+            *clicked = Some(i);
+        }
     }
 }
 

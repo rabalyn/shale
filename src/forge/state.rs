@@ -751,6 +751,34 @@ impl ForgeState {
         wake
     }
 
+    /// Keeps the detail of an item. Of a run, the jobs of the pages that were here stay, and the next of them is asked again.
+    fn keep_detail(&mut self, key: ItemKey, mut data: DetailData) {
+        let mut again = None;
+        if key.r.kind == ItemKind::Run {
+            data.jobs = self.details.get(&key).map(|d| d.jobs.clone()).unwrap_or_default();
+            again = data.jobs.set(1, std::mem::take(&mut data.detail.checks), data.next_page.take());
+            data.detail.checks = data.jobs.rows(true);
+        }
+        let again = again.map(|page| ForgeCommand::Jobs { key: key.clone(), page });
+        put_capped(&mut self.details, key, data, MAX_KEPT);
+        if let Some(cmd) = again {
+            self.send(cmd);
+        }
+    }
+
+    /// A further page of the jobs of a run arrived.
+    fn jobs_arrived(&mut self, key: ItemKey, page: u32, mut checks: Vec<Check>, next_page: Option<u32>) {
+        checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
+        let again = self.details.get_mut(&key).and_then(|d| {
+            let again = d.jobs.set(page, checks, next_page);
+            d.detail.checks = d.jobs.rows(true);
+            again
+        });
+        if let Some(page) = again {
+            self.send(ForgeCommand::Jobs { key, page });
+        }
+    }
+
     fn apply(&mut self, update: ForgeUpdate) {
         let now = crate::scheduler::now();
         match update {
@@ -777,31 +805,9 @@ impl ForgeState {
                 detail.checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
                 comments.iter_mut().for_each(clean_comment);
                 comments.truncate(MAX_COMMENTS);
-                let (mut jobs, mut again) = (Paged::default(), None);
-                let mut next_page = next_page;
-                if key.r.kind == ItemKind::Run {
-                    // the jobs of the pages that were here stay; the next of them is asked again
-                    jobs = self.details.get(&key).map(|d| d.jobs.clone()).unwrap_or_default();
-                    again = jobs.set(1, std::mem::take(&mut detail.checks), next_page.take());
-                    detail.checks = jobs.rows(true);
-                }
-                let again = again.map(|page| ForgeCommand::Jobs { key: key.clone(), page });
-                put_capped(&mut self.details, key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false, jobs }, MAX_KEPT);
-                if let Some(cmd) = again {
-                    self.send(cmd);
-                }
+                self.keep_detail(key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false, jobs: Paged::default() });
             }
-            ForgeUpdate::Jobs { key, page, mut checks, next_page } => {
-                checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
-                let again = self.details.get_mut(&key).and_then(|d| {
-                    let again = d.jobs.set(page, checks, next_page);
-                    d.detail.checks = d.jobs.rows(true);
-                    again
-                });
-                if let Some(page) = again {
-                    self.send(ForgeCommand::Jobs { key, page });
-                }
-            }
+            ForgeUpdate::Jobs { key, page, checks, next_page } => self.jobs_arrived(key, page, checks, next_page),
             ForgeUpdate::MoreChecks { account, repo, sha, page, mut checks, next_page } => {
                 checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
                 let key = ShaKey::new(&account, &repo, &sha);

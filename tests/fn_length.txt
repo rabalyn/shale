@@ -57,7 +57,7 @@ src/layout.rs | paint_icon | 263
 src/layout.rs | tab_bar | 121
 src/layout.rs | view_header | 142
 src/link_assist.rs | after | 229
-src/link_assist.rs | take_keys | 129
+src/link_assist.rs | take_keys | 107
 src/mail.rs | html_to_text | 136
 src/mail/compose_ui.rs | compose_view | 222
 src/mail/crypto.rs | analyze | 106

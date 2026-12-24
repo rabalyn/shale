@@ -456,6 +456,7 @@ mod tests {
     }
 
     // spec: CHAT-435
+    // spec: CHAT-582
     #[test]
     fn loaded_and_archived_hits_are_one_list_and_a_message_in_both_is_listed_once() {
         let (st, id) = loaded();

@@ -379,7 +379,7 @@ impl MailView {
             let m = o.msg.clone();
             self.load_message(cfg, &m);
         } else if let (None, Some(id)) = (&self.results, self.folder) {
-            if matches!(self.listings.get(&id), Some(ListingState::Done(_) | ListingState::Failed(_))) {
+            if matches!(self.paging.listings.get(&id), Some(ListingState::Done(_) | ListingState::Failed(_))) {
                 self.list_on_demand(cfg, id, true);
             }
         }
@@ -721,7 +721,7 @@ impl MailView {
         let load_tip = self.tip("Load the list of this folder from the server", KeyAction::MAIL_LOAD);
         if let (None, Some(id)) = (&self.results, self.folder) {
             let row = self.folder_row(id).cloned();
-            match self.listings.get(&id) {
+            match self.paging.listings.get(&id) {
                 Some(ListingState::Loading) => {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
@@ -772,7 +772,7 @@ impl MailView {
             return;
         }
         let title = match (&self.results, self.folder.and_then(|f| self.folder_row(f))) {
-            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if self.hits.more { " (the newest; more below)" } else { "" }),
+            (Some(r), _) => format!("{} result{}{}", r.len(), if r.len() == 1 { "" } else { "s" }, if self.paging.hits.more { " (the newest; more below)" } else { "" }),
             (None, Some(f)) => format!("{}  ·  {} message{}", folder_label(f), self.total, if self.total == 1 { "" } else { "s" }),
             (None, None) => "Choose a folder".to_string(),
         };
@@ -824,8 +824,8 @@ impl MailView {
         }
         ui.add_space(2.0);
         // the last line of a list that has more (MAIL-258, MAIL-260); a key on the last row asks too
-        let older = self.tail_rest() != Rest::Unknown;
-        if std::mem::take(&mut self.older_wanted) {
+        let older = self.tail_rest() != Rest::Unknown || self.unread_count() > 0;
+        if std::mem::take(&mut self.paging.wanted) {
             self.load_tail(cfg);
         }
         if self.list_len() == 0 && !older {
@@ -845,8 +845,8 @@ impl MailView {
         let n = self.list_len();
         // keep the cursor row on screen when a key moved it
         let mut area = egui::ScrollArea::vertical().id_salt("mail-list").auto_shrink([false, false]);
-        if std::mem::take(&mut self.list_shifted) {
-            area = area.vertical_scroll_offset(self.list_offset);
+        if std::mem::take(&mut self.paging.shifted) {
+            area = area.vertical_scroll_offset(self.paging.offset);
         }
         if std::mem::take(&mut self.scroll_to_cursor) {
             if let Some(c) = self.cursor {
@@ -886,7 +886,7 @@ impl MailView {
             }
             range
         });
-        self.list_offset = out.state.offset.y;
+        self.paging.offset = out.state.clamped_offset().y;
         self.visible = out.inner;
         self.list_h = out.inner_rect.height();
         if let Some((i, at)) = menu_at {

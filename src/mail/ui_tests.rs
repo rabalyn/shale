@@ -883,8 +883,8 @@ fn opening_trash_lists_it_on_demand_and_a_message_is_loaded_with_its_button() {
     let listed_before = w.server.state().verbs().iter().filter(|v| v.starts_with("EXAMINE \"Trash\"")).count();
     assert_eq!(listed_before, 0, "the sync did not look into Trash");
     w.open_folder("Trash");
-    assert!(matches!(w.app.mail.listings.get(&trash), Some(ListingState::Loading) | Some(ListingState::Done(_))), "opening Trash starts the listing");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    assert!(matches!(w.app.mail.paging.listings.get(&trash), Some(ListingState::Loading) | Some(ListingState::Done(_))), "opening Trash starts the listing");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter"]);
     w.frame(vec![]);
     assert!(w.shows("not downloaded"), "rows say so");
@@ -913,10 +913,10 @@ fn paged_trash(tag: &str, limit: usize) -> (W, i64) {
     let mut w = W::new(tag, true);
     w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
     w.sync_and_wait();
-    w.app.mail.listing_limit = limit;
+    w.app.mail.paging.limit = limit;
     let trash = w.folder_id("Trash");
     w.open_folder("Trash");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == limit);
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == limit);
     (w, trash)
 }
 
@@ -927,15 +927,37 @@ fn mail_258_the_end_of_a_listed_folder_brings_the_next_headers_until_there_are_n
     assert_eq!(w.subjects(), vec!["Moved late"]);
     w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
     w.click("mail:older");
-    w.until("the second page", move |a| a.mail.total == 2 && !a.mail.older.get(&trash).is_some_and(|o| o.loading));
+    w.until("the second page", move |a| a.mail.total == 2 && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
     assert_eq!(w.subjects(), vec!["Spam offer", "Moved late"], "each mail takes its place by date");
     // a key on the last row asks too
     w.app.mail.move_cursor(1);
     w.app.mail.move_cursor(1);
-    w.until("the last page", move |a| a.mail.total == 3 && !a.mail.older.get(&trash).is_some_and(|o| o.loading));
+    w.until("the last page", move |a| a.mail.total == 3 && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
     assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter", "Moved late"]);
     w.frame(vec![]);
     assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
+}
+
+// spec: MAIL-261
+#[test]
+fn mail_261_the_list_reaches_past_a_message_without_headers_and_says_that_it_could_not_be_read() {
+    let mut w = W::new("unreadable", true);
+    let uid = w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
+    w.sync_and_wait();
+    w.server.state().silent_uids = vec![uid];
+    w.app.mail.paging.limit = 1;
+    let trash = w.folder_id("Trash");
+    w.open_folder("Trash");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))));
+    for wanted in 1..=2 {
+        w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+        w.click("mail:older");
+        w.until("the next page", move |a| a.mail.total == wanted && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
+    }
+    w.frame(vec![]);
+    assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter"]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left to ask for: the line ends");
+    assert!(w.app.mail.rects.iter().any(|r| r.0 == "mail:unread"), "the list says that one could not be read");
 }
 
 // spec: MAIL-259
@@ -968,7 +990,7 @@ fn mail_260_the_end_of_the_hits_of_a_search_brings_the_next_ones_until_there_are
     let all = search(&mut w);
     assert!(all.len() >= 3, "{all:?}");
     w.app.mail.clear_search();
-    w.app.mail.hits.page = 1;
+    w.app.mail.paging.hits.page = 1;
     assert_eq!(search(&mut w), all[..1]);
     w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
     w.app.mail.cursor = Some(0);
@@ -1515,7 +1537,7 @@ fn import_hands_the_stored_mail_to_the_import_dialog_and_writes_nothing_until_im
     // several marked mails, one of them not downloaded: the others go, the dialog says why
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("Trash is listed", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("Trash is listed", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.open_folder("INBOX");
     w.frame(vec![]);
     w.press(Key::J, Modifiers::NONE);
@@ -2018,7 +2040,7 @@ fn delete_in_trash_asks_first_and_names_the_count_and_only_the_confirmation_dele
     w.sync_and_wait();
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.frame(vec![]);
     // another program flagged mail 2 as deleted: it must survive "delete forever" of mail 1
     w.server.state().set_flags("Trash", 2, &["\\Deleted"]);
@@ -4568,7 +4590,7 @@ fn sync_load_attachments_search_scope_and_the_password_field_work_from_the_keybo
     // Shift+L loads a message that is not here
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.open_row(0);
     assert!(matches!(w.app.mail.open.as_ref().map(|o| &o.body), Some(Body::NeedsDownload)));
     w.press(Key::L, Modifiers::SHIFT);

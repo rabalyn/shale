@@ -7,12 +7,13 @@
 //! more rows, so a page never skips or repeats a mail when others came or went in between.
 
 use crate::config::Config;
-use crate::link_pages::{rest_line, Rest};
+use crate::link_pages::{rest_line, Gesture, Rest};
 use crate::mail::db::MessageSummary;
-use crate::mail::imap_sync::{self, Listed, NO_PASSWORD};
+use crate::mail::imap_sync::{self, Listed, Unread, NO_PASSWORD};
 use crate::mail::keys::MenuTarget;
-use crate::mail::ui::{flatten, key_account, Event, ListingState, MailState, Retry, SEARCH_LIMIT};
-use eframe::egui::{Rect, Ui};
+use crate::mail::ui::{flatten, key_account, Event, ListingState, MailView, Retry, LISTING_LIMIT, SEARCH_LIMIT};
+use eframe::egui::{self, Rect, Ui};
+use std::collections::HashMap;
 
 /// What a listed folder has beyond the headers that are here.
 #[derive(Default)]
@@ -21,6 +22,8 @@ pub struct Older {
     pub left: usize,
     pub loading: bool,
     failed: bool,
+    /// asked for, and no headers came
+    pub unread: Unread,
 }
 
 impl Older {
@@ -34,6 +37,29 @@ impl Older {
         } else {
             Rest::More
         }
+    }
+}
+
+/// How far the lists of the mail view reach.
+pub struct Paging {
+    pub listings: HashMap<i64, ListingState>,
+    /// what the listed folders have beyond the headers that are here (MAIL-258)
+    pub older: HashMap<i64, Older>,
+    pub(crate) gesture: Gesture,
+    /// how far down the hits of a search the person went (MAIL-260)
+    pub hits: SearchPages,
+    /// headers one listing fetches: [`LISTING_LIMIT`]; a test sets fewer
+    pub(crate) limit: usize,
+    /// a key went to the last row: the next page is wanted
+    pub(crate) wanted: bool,
+    /// where the list is scrolled to, and whether rows that came in above moved it
+    pub(crate) offset: f32,
+    pub(crate) shifted: bool,
+}
+
+impl Default for Paging {
+    fn default() -> Self {
+        Paging { listings: HashMap::new(), older: HashMap::new(), gesture: Default::default(), hits: Default::default(), limit: LISTING_LIMIT, wanted: false, offset: 0.0, shifted: false }
     }
 }
 
@@ -94,10 +120,10 @@ pub(crate) struct Pin {
     menu: Option<Held>,
 }
 
-impl MailState {
+impl MailView {
     /// What the last line of the list of folder `id` says; `Unknown`: there is no line.
     pub(crate) fn older_rest(&self, id: i64) -> Rest {
-        match (self.listings.get(&id), self.older.get(&id)) {
+        match (self.paging.listings.get(&id), self.paging.older.get(&id)) {
             (Some(ListingState::Done(_)), Some(o)) if self.results.is_none() => o.rest(),
             _ => Rest::Unknown,
         }
@@ -110,12 +136,12 @@ impl MailState {
         }
         let Some(row) = self.folder_row(id).cloned() else { return };
         let (Some(store), Some(account)) = (self.ready_store(), cfg.mail_accounts.iter().find(|a| a.id == row.account).cloned()) else { return };
-        if let Some(o) = self.older.get_mut(&id) {
-            (o.loading, o.failed) = (true, false);
-        }
+        let Some(o) = self.paging.older.get_mut(&id) else { return };
+        (o.loading, o.failed) = (true, false);
+        let skip = o.unread.clone();
         let connector = self.lazy_connector(&account, None);
-        let (opts, limit) = (self.opts.clone(), self.listing_limit);
-        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &opts), move |r| Event::Listing { folder: id, older: true, result: flatten(r) });
+        let (opts, limit) = (self.opts.clone(), self.paging.limit);
+        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &skip, &opts), move |r| Event::Listing { folder: id, older: true, result: flatten(r) });
     }
 
     /// A listing, or a further page of one, came.
@@ -123,24 +149,32 @@ impl MailState {
         match result {
             Ok(l) => {
                 if !older {
-                    self.listings.insert(folder, ListingState::Done(l.added));
+                    self.paging.listings.insert(folder, ListingState::Done(l.added));
                 }
-                self.older.insert(folder, Older { left: l.left, ..Older::default() });
+                self.paging.older.insert(folder, Older { left: l.left, unread: l.unread, ..Older::default() });
             }
             Err(e) => {
                 if e.contains(NO_PASSWORD) {
                     self.ask_password(&key_account(&self.folders, folder), Retry::Listing(folder));
                 }
                 if older {
-                    if let Some(o) = self.older.get_mut(&folder) {
+                    if let Some(o) = self.paging.older.get_mut(&folder) {
                         (o.loading, o.failed) = (false, true);
                     }
                 } else {
-                    self.listings.insert(folder, ListingState::Failed(e));
+                    self.paging.listings.insert(folder, ListingState::Failed(e));
                 }
             }
         }
         self.dirty = true;
+    }
+
+    /// Messages of the shown folder that gave no headers.
+    pub(crate) fn unread_count(&self) -> usize {
+        match (self.folder.and_then(|id| self.paging.older.get(&id)), &self.results) {
+            (Some(o), None) => o.unread.uids.len(),
+            _ => 0,
+        }
     }
 
     /// What the line after the last row of the list says; `Unknown`: there is no line.
@@ -148,7 +182,7 @@ impl MailState {
         if self.results.is_none() {
             return self.folder.map_or(Rest::Unknown, |id| self.older_rest(id));
         }
-        match &self.hits {
+        match &self.paging.hits {
             h if h.asked && self.searching => Rest::Loading,
             h if h.failed => Rest::Failed,
             h if h.more => Rest::More,
@@ -169,8 +203,8 @@ impl MailState {
         if !self.tail_rest().can_ask() {
             return;
         }
-        self.hits.shown += self.hits.page;
-        (self.hits.asked, self.hits.failed) = (true, false);
+        self.paging.hits.shown += self.paging.hits.page;
+        (self.paging.hits.asked, self.paging.hits.failed) = (true, false);
         self.run_search();
     }
 
@@ -178,12 +212,12 @@ impl MailState {
     /// mail or closes.
     pub(crate) fn search_arrived(&mut self, result: Result<Vec<MessageSummary>, String>) {
         self.searching = false;
-        let asked = std::mem::take(&mut self.hits.asked);
+        let asked = std::mem::take(&mut self.paging.hits.asked);
         let mut found = match result {
             Ok(v) => v,
             Err(_) if asked => {
-                self.hits.failed = true;
-                self.hits.shown = self.hits.shown.saturating_sub(self.hits.page);
+                self.paging.hits.failed = true;
+                self.paging.hits.shown = self.paging.hits.shown.saturating_sub(self.paging.hits.page);
                 return;
             }
             Err(e) => {
@@ -192,8 +226,8 @@ impl MailState {
                 return;
             }
         };
-        self.hits.more = found.len() > self.hits.shown;
-        found.truncate(self.hits.shown);
+        self.paging.hits.more = found.len() > self.paging.hits.shown;
+        found.truncate(self.paging.hits.shown);
         let id_at = |i: usize| self.row(i).map(|m| m.id);
         let cursor = self.cursor.filter(|_| asked).and_then(id_at);
         let menu = self.kbd.menu.as_ref().and_then(|m| match m.target {
@@ -218,15 +252,21 @@ impl MailState {
 
     /// The line after the last row: there are older mails; it asks for them when it comes into sight.
     pub(crate) fn older_line(&mut self, ui: &mut Ui, cfg: &Config, rows: usize, rects: &mut Vec<(String, Rect)>) {
-        let rest = self.tail_rest();
-        let mut gesture = std::mem::take(&mut self.older_gesture);
+        let (rest, unread) = (self.tail_rest(), self.unread_count());
+        let mut gesture = std::mem::take(&mut self.paging.gesture);
         let (at, ask) = ui
             .horizontal(|ui| {
                 ui.add_space(10.0);
-                rest_line(ui, &mut gesture, rest, rows)
+                let line = rest_line(ui, &mut gesture, rest, rows);
+                if unread > 0 {
+                    let text = format!("{unread} message{} could not be read.", if unread == 1 { "" } else { "s" });
+                    let r = ui.label(egui::RichText::new(text).weak());
+                    rects.push(("mail:unread".into(), r.rect));
+                }
+                line
             })
             .inner;
-        self.older_gesture = gesture;
+        self.paging.gesture = gesture;
         if let Some(at) = at {
             rects.push(("mail:older".into(), at));
         }
@@ -241,7 +281,7 @@ impl MailState {
             return Pin::default();
         }
         // only a list that gets pages is held where it is; new mail in any other list comes in at the top as before
-        let paged = self.folder.is_some_and(|f| self.older.contains_key(&f));
+        let paged = self.folder.is_some_and(|f| self.paging.older.contains_key(&f));
         let at = self.visible.start;
         let top = (paged && at > 0).then(|| Held::of(self.row(at), at)).flatten();
         let menu = match self.kbd.menu.as_ref().map(|m| m.target) {
@@ -259,8 +299,8 @@ impl MailState {
                 let by = now as isize - top.at as isize;
                 if by != 0 {
                     self.visible = now..self.visible.end.saturating_add_signed(by);
-                    self.list_offset = (self.list_offset + by as f32 * crate::mail::view::ROW_H).max(0.0);
-                    self.list_shifted = true;
+                    self.paging.offset = (self.paging.offset + by as f32 * crate::mail::view::ROW_H).max(0.0);
+                    self.paging.shifted = true;
                 }
             }
         }

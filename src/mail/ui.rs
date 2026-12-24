@@ -523,19 +523,8 @@ pub struct MailView {
     // the open message
     pub open: Option<OpenMail>,
     fetching: HashSet<(i64, u32)>,
-    pub listings: HashMap<i64, ListingState>,
-    /// what the listed folders have beyond the headers that are here (MAIL-258)
-    pub older: HashMap<i64, older::Older>,
-    older_gesture: crate::link_pages::Gesture,
-    /// how far down the hits of a search the person went (MAIL-260)
-    pub hits: older::SearchPages,
-    /// headers one listing fetches: [`LISTING_LIMIT`]; a test sets fewer
-    pub(crate) listing_limit: usize,
-    /// a key went to the last row: the next page is wanted
-    pub(crate) older_wanted: bool,
-    /// where the list is scrolled to, and whether rows that came in above moved it
-    pub(crate) list_offset: f32,
-    pub(crate) list_shifted: bool,
+    /// how far the lists reach: what listings and searches hold beyond the rows here
+    pub paging: older::Paging,
     // sync
     pub syncs: HashMap<String, SyncRun>,
     last_auto: Option<Instant>,
@@ -763,14 +752,7 @@ impl MailView {
             to_results: false,
             open: None,
             fetching: HashSet::new(),
-            listings: HashMap::new(),
-            older: HashMap::new(),
-            older_gesture: Default::default(),
-            hits: Default::default(),
-            listing_limit: LISTING_LIMIT,
-            older_wanted: false,
-            list_offset: 0.0,
-            list_shifted: false,
+            paging: Default::default(),
             syncs: HashMap::new(),
             last_auto: None,
             watch: Watch::default(),
@@ -1085,7 +1067,7 @@ impl MailView {
             || self.searching
             || self.search_edited.is_some()
             || self.dirty
-            || self.fetching.len() + self.listings.values().filter(|l| matches!(l, ListingState::Loading)).count() + self.older.values().filter(|o| o.loading).count() > 0
+            || self.fetching.len() + self.paging.listings.values().filter(|l| matches!(l, ListingState::Loading)).count() + self.paging.older.values().filter(|o| o.loading).count() > 0
             || self.tests.values().any(|t| matches!(t, TestState::Running))
             || self.signins.values().any(|t| matches!(t, SignInState::Waiting { .. }))
             || matches!(self.open.as_ref().map(|o| &o.body), Some(Body::Loading))
@@ -1724,14 +1706,14 @@ impl MailView {
         let Some(row) = self.folder_row(id).cloned() else { return };
         let kind = imap_sync::kind_of(&row);
         let on_demand = matches!(kind, FolderKind::Trash | FolderKind::Junk) || (kind == FolderKind::All && !row.sync_enabled);
-        if !on_demand || matches!(self.listings.get(&id), Some(ListingState::Loading)) || self.older.get(&id).is_some_and(|o| o.loading) || (!force && self.listings.contains_key(&id)) {
+        if !on_demand || matches!(self.paging.listings.get(&id), Some(ListingState::Loading)) || self.paging.older.get(&id).is_some_and(|o| o.loading) || (!force && self.paging.listings.contains_key(&id)) {
             return;
         }
         let (Some(store), Some(account)) = (self.ready_store(), cfg.mail_accounts.iter().find(|a| a.id == row.account).cloned()) else { return };
-        self.listings.insert(id, ListingState::Loading);
+        self.paging.listings.insert(id, ListingState::Loading);
         let connector = self.lazy_connector(&account, None);
-        let (opts, limit) = (self.opts.clone(), self.listing_limit);
-        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &opts), move |r| Event::Listing { folder: id, older: false, result: flatten(r) });
+        let (opts, limit) = (self.opts.clone(), self.paging.limit);
+        self.spawn(move || imap_sync::fetch_folder_listing(&store, &connector, &row.account, &row.name, limit, &Default::default(), &opts), move |r| Event::Listing { folder: id, older: false, result: flatten(r) });
     }
 
     fn lazy_connector(&self, account: &MailAccount, typed: Option<crate::secret::Secret>) -> LazyConnector {
@@ -1753,7 +1735,7 @@ impl MailView {
         };
         self.cursor = Some(at);
         self.scroll_to_cursor = true;
-        self.older_wanted = delta > 0 && at + 1 == n;
+        self.paging.wanted = delta > 0 && at + 1 == n;
     }
 
     /// The message under the cursor (its page is read if need be).
@@ -1939,7 +1921,7 @@ impl MailView {
         self.searching = true;
         let folder = if self.search_all { None } else { self.folder };
         // (one more than is listed says whether there are more)
-        let wanted = self.hits.follow(&q, folder) + 1;
+        let wanted = self.paging.hits.follow(&q, folder) + 1;
         self.spawn(
             move || {
                 let r = store.reader().map_err(|e| e.0)?;
@@ -1958,7 +1940,7 @@ impl MailView {
         }
         self.query.clear();
         self.search_error = None;
-        self.hits.reset();
+        self.paging.hits.reset();
     }
 
     // ------------------------------------------------------------ sync and test
