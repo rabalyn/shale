@@ -1,5 +1,5 @@
 //! The state of one open diagram tab (EXT-378 to EXT-387): which stage it is in (looking at the file, opening, open, error, no add-on), the session of the helper, the pages that were
-//! read (a few, bounded), the camera and the choices of the person (the layers shown), and what the tab says besides. **It writes nothing**: the file of the vault is only read (by the
+//! read (a few, bounded), the camera and the choices of the person (the layers shown), and what the tab says besides. **It writes nothing** (the edits are in `edit`): the file of the vault is only read (by the
 //! worker of the add-on, and its fingerprint by a job), never written, moved or removed. A [`DiagramTab::tick`] each frame takes in what the replies and jobs brought; it never waits.
 //! The pages, the reload and the painting are in the files next to this one.
 
@@ -90,8 +90,8 @@ pub(super) struct Notes {
 
 /// The watch on the file: what it looked like when the diagram was opened and what the vault's index said at the last look (EXT-364).
 #[derive(Default)]
-pub(super) struct Watch {
-    pub opened: Option<FileStamp>,
+pub(in crate::app) struct Watch {
+    pub(crate) opened: Option<FileStamp>,
     pub seen: Option<SystemTime>,
     pub check: Option<Receiver<Result<Option<FileStamp>, String>>>,
     /// The check was asked for by the person (Reload): the file is opened again whatever it looks like.
@@ -114,6 +114,10 @@ pub(super) enum Out {
     OpenInProgram,
     /// Switch the add-on on.
     Enable(String),
+    /// Write the edits now.
+    Save,
+    /// "Save my version as a separate file".
+    SaveSeparately,
     /// Go to the page of the add-on in Settings.
     AddonPage(String),
 }
@@ -128,33 +132,35 @@ pub(super) struct Env<'a> {
     pub ctx: &'a Context,
 }
 
-pub(super) struct DiagramTab {
-    pub rel: PathBuf,
-    pub stage: Stage,
-    pub meta: Option<Meta>,
-    pub session: Option<Session>,
-    pub opened: Option<Opened>,
+pub(in crate::app) struct DiagramTab {
+    pub(super) rel: PathBuf,
+    pub(super) stage: Stage,
+    pub(super) meta: Option<Meta>,
+    pub(in crate::app) session: Option<Session>,
+    pub(super) opened: Option<Opened>,
     /// The page shown, and the page asked for by the person while it is on its way.
-    pub current: Option<String>,
-    pub target: Option<String>,
-    pub want: Option<Want>,
+    pub(super) current: Option<String>,
+    pub(super) target: Option<String>,
+    pub(super) want: Option<Want>,
     /// The pages that were read, the one used longest ago first.
-    pub cache: Vec<(String, Shown)>,
-    pub camera: Camera,
+    pub(super) cache: Vec<(String, Shown)>,
+    pub(super) camera: Camera,
     /// The next frame fits the page into the canvas (the first one of a page).
-    pub fit_due: bool,
+    pub(super) fit_due: bool,
     /// The canvas of the last frame.
-    pub canvas: Rect,
+    pub(super) canvas: Rect,
     /// The person's choice of a layer, by page and layer: the layers start as the page says (`visible`) and this wins.
-    pub layer_choice: HashMap<(String, String), bool>,
-    pub watch: Watch,
-    pub notes: Notes,
+    pub(super) layer_choice: HashMap<(String, String), bool>,
+    pub(in crate::app) watch: Watch,
+    pub(super) notes: Notes,
     /// The page that was shown before the diagram was started again (an add-on that was updated).
-    pub resume: Option<String>,
+    pub(super) resume: Option<String>,
     /// The name of a page a link asked for (`[[x.drawio#Page]]`, EXT-388): shown when the diagram is open.
-    pub want_page: Option<String>,
+    pub(super) want_page: Option<String>,
     /// The id of the page a result asked for (a line of the search, a backlink, EXT-363): taken before the name, and a page the diagram no longer has leaves the first page shown.
-    pub want_page_id: Option<String>,
+    pub(super) want_page_id: Option<String>,
+    /// The edits, for a diagram that may be edited.
+    pub(in crate::app) doc: Option<super::edit::Doc>,
 }
 
 impl DiagramTab {
@@ -178,6 +184,7 @@ impl DiagramTab {
             resume: None,
             want_page: None,
             want_page_id: None,
+            doc: None,
         }
     }
 
@@ -194,6 +201,10 @@ impl DiagramTab {
 
     /// The add-on of the file changed (switched off, updated, removed, or back): end or start the session.
     fn check_format(&mut self, env: &Env) {
+        // (edits that are not written stay with their session, whatever became of the add-on)
+        if self.dirty() {
+            return;
+        }
         let found = env.formats.format_for(&self.rel);
         let unusable = matches!(self.stage, Stage::Unavailable(_) | Stage::NoAddon);
         match found {
@@ -226,6 +237,7 @@ impl DiagramTab {
             session.close();
         }
         self.opened = None;
+        self.doc = None;
         self.current = None;
         self.target = None;
         self.want = None;
@@ -285,7 +297,7 @@ impl DiagramTab {
     fn open_session(&mut self, env: &Env) {
         let Some(meta) = &self.meta else { return };
         let found = Match { format: &meta.format, suffix: &meta.suffix, read_only: meta.read_only_suffix };
-        let Opening { session, reply } = env.diagrams.open(found, Source::Path(env.abs.to_path_buf()));
+        let Opening { session, reply } = env.diagrams.open_for_editing(found, Source::Path(env.abs.to_path_buf()));
         self.session = Some(session);
         self.stage = Stage::Opening(reply);
     }
@@ -297,9 +309,16 @@ impl DiagramTab {
             self.stage = Stage::Error(crate::i18n::tr("diagram-no-pages"));
             return;
         };
+        self.start_doc(&opened);
         self.opened = Some(opened);
         self.stage = Stage::Open;
         self.request_page(first, Why::Switch);
+    }
+
+    /// The edits start from the bytes that were opened.
+    pub(super) fn start_doc(&mut self, opened: &Opened) {
+        let editable = opened.read_only.is_none() && self.meta.as_ref().is_some_and(|m| !m.read_only_suffix);
+        self.doc = editable.then(|| super::edit::Doc::new(std::sync::Arc::clone(&opened.base)));
     }
 
     /// Why the diagram is read-only, when it is.

@@ -13,7 +13,8 @@ impl DiagramTab {
     pub(super) fn poll_watch(&mut self, env: &Env) {
         self.poll_check(env);
         self.poll_reopen();
-        let idle = self.watch.check.is_none() && self.watch.reopen.is_none();
+        // (with edits that are not written the file is not opened again: the write finds the change and keeps both)
+        let idle = self.watch.check.is_none() && self.watch.reopen.is_none() && !self.dirty();
         if matches!(self.stage, Stage::Open) && idle && env.indexed != self.watch.seen {
             self.watch.seen = env.indexed;
             self.look_at_file(env);
@@ -22,7 +23,7 @@ impl DiagramTab {
 
     /// The Reload button: the file is opened again whatever it looks like.
     pub(super) fn reload_now(&mut self, env: &Env) {
-        if matches!(self.stage, Stage::Open) && self.watch.check.is_none() && self.watch.reopen.is_none() {
+        if matches!(self.stage, Stage::Open) && !self.dirty() && self.watch.check.is_none() && self.watch.reopen.is_none() {
             self.watch.force = true;
             self.look_at_file(env);
         }
@@ -87,6 +88,9 @@ impl DiagramTab {
         let keep = self.current.clone().filter(|id| opened.pages.iter().any(|p| p.id == *id));
         let page = keep.clone().or_else(|| opened.pages.first().map(|p| p.id.clone()));
         let target = self.target.take().filter(|id| opened.pages.iter().any(|p| p.id == *id));
+        if !self.dirty() {
+            self.start_doc(&opened);
+        }
         self.opened = Some(opened);
         self.notes.picture_gone = false;
         self.notes.page_error = None;

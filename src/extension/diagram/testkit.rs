@@ -6,6 +6,7 @@
 
 use super::formats::Format;
 use super::service::{ClockMaker, Rules};
+use super::testkit_boxes::Boxes;
 use crate::extension::engine::call::MakeLauncher;
 use crate::extension::engine::run::Clock;
 use crate::extension::launch::{InProcessLauncher, Launcher};
@@ -13,8 +14,9 @@ use serde_json::json;
 use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
-    feature, methods, Capabilities, DiagramClose, DiagramIndex, DiagramIndexed, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DisplayItem, DisplayLayer, DisplayPage, ExtensionInfo, FileFormatDecl,
-    FileFormatKind, FileFormatLimits, Hello, IndexedFile, IndexedPage, ItemKind, Picture, PictureMedia, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_INDEX, DIAGRAM_OPEN, DIAGRAM_PAGE,
+    feature, methods, Capabilities, DiagramClose, DiagramEdit, DiagramEdited, DiagramIndex, DiagramIndexed, DiagramOpen, DiagramOpened, DiagramPage, DiagramPageFile, DiagramPageInfo, DiagramSave, DiagramSaved, DisplayItem, DisplayLayer,
+    DisplayPage, ExtensionInfo, FileFormatDecl, FileFormatKind, FileFormatLimits, Hello, IndexedFile, IndexedPage, ItemKind, Picture, PictureMedia, ProtocolVersion, DIAGRAM_CLOSE, DIAGRAM_EDIT, DIAGRAM_INDEX, DIAGRAM_OPEN, DIAGRAM_PAGE,
+    DIAGRAM_SAVE,
 };
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -103,12 +105,43 @@ pub(crate) struct Script {
     pub index: IndexOut,
     /// The notes `diagram/page` gives with each page (what the add-on could not draw on it).
     pub page_notes: Vec<&'static str>,
+    /// What `diagram/save` leaves for a file of boxes.
+    pub save: SaveOut,
 }
 
 impl Default for Script {
     fn default() -> Script {
-        Script { features: vec![feature::DIAGRAMS], pages: vec![("p1", "Page 1"), ("p2", "Page 2")], read_only: None, notes: Vec::new(), page: PageOut::Good, open_error: None, index: IndexOut::Lines, page_notes: Vec::new() }
+        Script {
+            features: vec![feature::DIAGRAMS],
+            pages: vec![("p1", "Page 1"), ("p2", "Page 2")],
+            read_only: None,
+            notes: Vec::new(),
+            page: PageOut::Good,
+            open_error: None,
+            index: IndexOut::Lines,
+            page_notes: Vec::new(),
+            save: SaveOut::Good,
+        }
     }
+}
+
+/// What `diagram/save` answers for a file of boxes (the files that begin `boxes`, see [`super::testkit_boxes`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SaveOut {
+    Good,
+    /// A file the helper cannot open.
+    Damaged,
+    Empty,
+    /// Larger than the limit of the format.
+    TooBig,
+    /// Without its last page.
+    LostPage,
+    /// Without the last item of the first page.
+    LostItem,
+    /// The file as it was opened: the changes are not in it.
+    Stale,
+    /// Without its comment lines, which no page shows.
+    LostComment,
 }
 
 /// The faults to come, in order: the first one whose method is the next one called (by any helper that is started) is used up by that call.
@@ -176,6 +209,9 @@ pub(crate) struct Seen {
     pub pages: Mutex<Vec<(String, String)>>,
     pub closes: Mutex<Vec<String>>,
     pub got_cancel: AtomicUsize,
+    /// The calls of `diagram/edit` and of `diagram/save`.
+    pub edits: AtomicUsize,
+    pub saves: AtomicUsize,
     /// A call is hanging: the clock of the test starts to count.
     pub armed: AtomicBool,
     /// What the host handed the launcher: the capabilities, the paths it may read, the paths it may read and write.
@@ -294,7 +330,13 @@ impl Peer {
 }
 
 /// The folders of the sessions this helper has open.
-type Open = HashMap<String, (PathBuf, PathBuf)>;
+type Open = HashMap<String, Session>;
+
+struct Session {
+    in_dir: PathBuf,
+    out: PathBuf,
+    boxes: Option<Boxes>,
+}
 
 fn on_open(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mut Open) {
     let Ok(p) = serde_json::from_value::<DiagramOpen>(r.params.clone()) else { return peer.refuse(r, "bad params") };
@@ -303,22 +345,32 @@ fn on_open(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
     if let Some(why) = script.open_error {
         return peer.refuse(r, why);
     }
-    open.insert(p.session, (p.in_dir.into(), p.out_dir.into()));
-    let opened = DiagramOpened {
-        pages: script.pages.iter().map(|(id, name)| DiagramPageInfo { id: (*id).to_string(), name: (*name).to_string() }).collect(),
-        read_only: script.read_only.map(str::to_string),
-        notes: script.notes.iter().map(|n| (*n).to_string()).collect(),
-        revision: 1,
+    let bytes = std::fs::read(Path::new(&p.in_dir).join(&p.file)).unwrap_or_default();
+    if bytes.starts_with(b"damaged") {
+        return peer.refuse(r, "the file is damaged");
+    }
+    let boxes = Boxes::parse(&bytes);
+    let pages = match &boxes {
+        Some(b) => b.pages(),
+        None => script.pages.iter().map(|(id, name)| DiagramPageInfo { id: (*id).to_string(), name: (*name).to_string() }).collect(),
     };
+    open.insert(p.session, Session { in_dir: p.in_dir.into(), out: p.out_dir.into(), boxes });
+    let opened = DiagramOpened { pages, read_only: script.read_only.map(str::to_string), notes: script.notes.iter().map(|n| (*n).to_string()).collect(), revision: 1 };
     peer.answer(r, opened);
 }
 
 /// What `diagram/page` leaves in the output folder and answers.
 fn on_page(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Open) {
     let Ok(p) = serde_json::from_value::<DiagramPage>(r.params.clone()) else { return peer.refuse(r, "bad params") };
-    let Some((_, out)) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
+    let Some(session) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
+    let out = &session.out;
     seen.pages.lock().unwrap().push((p.session.clone(), p.page.clone()));
     seen.order.lock().unwrap().push("page");
+    if let Some(boxes) = &session.boxes {
+        let bytes = boxes.page_json(&p.page);
+        std::fs::write(out.join("page.json"), &bytes).unwrap();
+        return peer.answer(r, json!({"file": "page.json", "bytes": bytes.len(), "notes": []}));
+    }
     let write = |name: &str, bytes: &[u8]| std::fs::write(out.join(name), bytes).unwrap();
     let file = match &script.page {
         PageOut::Good => {
@@ -422,6 +474,30 @@ fn on_close(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
     peer.answer(r, json!({}));
 }
 
+fn on_edit(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
+    seen.edits.fetch_add(1, Ordering::SeqCst);
+    let Ok(p) = serde_json::from_value::<DiagramEdit>(r.params.clone()) else { return peer.refuse(r, "bad params") };
+    let Some(boxes) = open.get_mut(&p.session).and_then(|s| s.boxes.as_mut()) else { return peer.refuse(r, "unknown session") };
+    if boxes.revision != p.revision {
+        return peer.refuse(r, "another revision");
+    }
+    match boxes.apply(&p.ops) {
+        Ok(inverse) => peer.answer(r, DiagramEdited { revision: boxes.revision, removed: Vec::new(), inverse }),
+        Err(why) => peer.refuse(r, why),
+    }
+}
+
+fn on_save(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &Open) {
+    seen.saves.fetch_add(1, Ordering::SeqCst);
+    let Ok(p) = serde_json::from_value::<DiagramSave>(r.params.clone()) else { return peer.refuse(r, "bad params") };
+    let Some(session) = open.get(&p.session) else { return peer.refuse(r, "unknown session") };
+    let Some(boxes) = &session.boxes else { return peer.refuse(r, "not a file of boxes") };
+    let original = std::fs::read(session.in_dir.join("diagram.boxes")).unwrap_or_default();
+    let bytes = boxes.save(script.save, original);
+    std::fs::write(session.out.join("saved.boxes"), &bytes).unwrap();
+    peer.answer(r, DiagramSaved { revision: p.revision, file: "saved.boxes".to_string(), bytes: bytes.len() as u64 });
+}
+
 fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
     let mut peer = Peer { end };
     let mut open = Open::new();
@@ -447,6 +523,8 @@ fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
             DIAGRAM_OPEN => on_open(&mut peer, &r, script, seen, &mut open),
             DIAGRAM_PAGE => on_page(&mut peer, &r, script, seen, &open),
             DIAGRAM_CLOSE => on_close(&mut peer, &r, seen, &mut open),
+            DIAGRAM_EDIT => on_edit(&mut peer, &r, seen, &mut open),
+            DIAGRAM_SAVE => on_save(&mut peer, &r, script, seen, &open),
             DIAGRAM_INDEX => {
                 if !on_index(&mut peer, &r, script, seen) {
                     break;

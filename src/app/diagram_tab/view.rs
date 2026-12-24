@@ -1,7 +1,7 @@
 //! What a diagram tab draws (EXT-378, EXT-379, EXT-383): the spinner with Cancel while the file opens, the sentence with "Try again" when it did not, the note when no add-on opens the
 //! file, and, for an open diagram, the toolbar (pages, zoom, layers, the add-on's notes, "Open in …", reload) over the canvas. The canvas pans, zooms and fits through
-//! `diagram_canvas` as the Excalidraw view does, paints only what is visible through `diagram::paint_page`, and shows the tooltip and the link of the item under the pointer. It is
-//! view only: nothing here changes a diagram or writes a file.
+//! `diagram_canvas` as the Excalidraw view does, paints only what is visible through `diagram::paint_page`, and shows the tooltip and the link of the item under the pointer. Changes are
+//! asked for in `edit_view`; nothing here writes a file.
 
 use super::tab::{DiagramTab, Env, Out, Stage};
 use crate::diagram::{hit_test, paint_page, Look, PageView};
@@ -119,7 +119,11 @@ impl DiagramTab {
             self.layers_menu(ui);
             self.notes_menu(ui);
             let size = self.opened.as_ref().map_or(0, |o| o.file_bytes).to_string();
-            ui.label(RichText::new(tr("diagram-view-only")).color(theme::palette().muted)).on_hover_text(tr_args("diagram-file-size", &[("bytes", size.as_str())]));
+            if self.doc.is_some() {
+                self.edit_bar(ui, out);
+            } else {
+                ui.label(RichText::new(tr("diagram-view-only")).color(theme::palette().muted)).on_hover_text(tr_args("diagram-file-size", &[("bytes", size.as_str())]));
+            }
             if let Some(why) = self.read_only() {
                 ui.label(RichText::new(tr_args("diagram-read-only-why", &[("why", why)])).color(theme::palette().muted));
             }
@@ -263,11 +267,12 @@ impl DiagramTab {
             self.fit_now();
         }
         self.camera.wheel(ui, rect, &resp);
-        if resp.dragged() {
+        if !self.drag_item(ui, &resp, rect) && resp.dragged() {
             self.camera.pan(resp.drag_delta());
         }
         if keys_ok {
             self.keys(ui);
+            self.edit_keys(ui);
         }
         let view = self.camera.view(rect);
         let none = HashSet::new();
@@ -277,6 +282,7 @@ impl DiagramTab {
         };
         let state = |p: &Picture| shown.pictures.state(p);
         paint_page(&painter, &PageView { page: &shown.page, index: &shown.index, view, look: &Look::from_palette(&pal), hidden_layers: &none, pictures: &state });
+        self.paint_selection(ui, &painter, view);
         let hit = resp.hover_pos().and_then(|pos| hit_test(&shown.page, &shown.index, view.to_world(pos), view.zoom, &none));
         let (link, tip) = hit.map_or((None, None), |h| (h.link().map(str::to_owned), h.tooltip().map(str::to_owned)));
         // (only over the canvas: the cursor of the rest of the window is not ours)

@@ -275,6 +275,7 @@ pub mod conflict;
 mod conflict_ui_tests;
 mod crash_note;
 mod diagram_index;
+mod diagram_save;
 mod diagram_tab;
 pub(crate) mod dialog_text;
 #[cfg(test)]
@@ -3105,6 +3106,7 @@ impl ShaleApp {
             self.save_drawing(&tree, &rel);
         }
         self.autosave_texts(&tree, now, wait, limit);
+        self.autosave_diagrams(&tree, now, wait, limit);
     }
 
     /// Every open note, drawing and text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
@@ -3116,6 +3118,7 @@ impl ShaleApp {
             d.retry.look(d.dirty, d.last_edit);
         }
         self.look_at_texts();
+        self.look_at_diagrams();
     }
 
     /// When the first buffer that is not saved is due: `autosave_wait()` after its last edit, or at the latest `autosave_limit()` after the first
@@ -3123,7 +3126,8 @@ impl ShaleApp {
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let (wait, limit) = (autosave_wait(), autosave_limit());
         let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).min()
+        let diagrams = self.diagram_tabs.due(wait, limit).map(|(_, at)| at);
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| drawing_due(d, wait, limit))).chain(self.texts_due(wait, limit)).chain(diagrams).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {

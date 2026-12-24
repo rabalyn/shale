@@ -19,37 +19,44 @@ use test_dir::TestDir;
 
 const FORMAT: &str = "\n[[file_formats]]\nid = \"boxes\"\nname = \"Boxes\"\nkind = \"diagram\"\nsuffixes = [\".boxes\", \".boxes.png\"]\nexternal_name = \"Boxes Pro\"\nlimits = { max_bytes = 1048576, max_pages = 10, max_items = 100 }\n";
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
-    seen: Arc<Seen>,
-    vault: TestDir,
+pub(super) struct W {
+    pub app: ShaleApp,
+    pub hl: Headless,
+    pub seen: Arc<Seen>,
+    pub plan: Arc<Plan>,
+    pub vault: TestDir,
     _fixture: TestDir,
 }
 
 /// A window over a vault of `files` with the add-on `paper` (switched on or off) and the helper that follows `script`.
-fn world(tag: &str, files: &[(&str, &[u8])], on: bool, script: Script) -> W {
-    let f = with_manifest(&format!("{tag}-addon"), ADDON, "name = \"Paper\"", FORMAT);
+pub(super) fn world(tag: &str, files: &[(&str, &[u8])], on: bool, script: Script) -> W {
     let vault = TestDir::new(&format!("{tag}-vault"));
     for (name, bytes) in files {
         crate::fsutil::write_atomic(&vault.join(name), bytes).unwrap();
     }
-    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(vault.to_path_buf()), view: None, keys: None }, false);
+    window_over(tag, vault, None, on, script)
+}
+
+/// [`world`] over the folder `over` when there is one (a second window of the same vault), else over `vault`.
+pub(super) fn window_over(tag: &str, vault: TestDir, over: Option<&Path>, on: bool, script: Script) -> W {
+    let f = with_manifest(&format!("{tag}-addon"), ADDON, "name = \"Paper\"", FORMAT);
+    let folder = over.unwrap_or(&vault).to_path_buf();
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(folder), view: None, keys: None }, false);
     app.addons_app = f.app;
     app.cfg.enabled_addons = if on { vec![ADDON.to_string()] } else { Vec::new() };
     let (seen, plan) = (Arc::new(Seen::default()), Plan::new(&[]));
     app.diagram_tabs.use_diagrams(Diagrams::new(f.dir.join("diagrams"), make(script, &plan, &seen), Arc::new(|| {})));
     let mut hl = Headless::new();
     hl.frames(&mut app, 3);
-    W { app, hl, seen, vault, _fixture: f.dir }
+    W { app, hl, seen, plan, vault, _fixture: f.dir }
 }
 
 impl W {
-    fn view(&self) -> View {
+    pub(super) fn view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
     }
 
-    fn until(&mut self, what: &str, cond: impl Fn(&W) -> bool) {
+    pub(super) fn until(&mut self, what: &str, cond: impl Fn(&W) -> bool) {
         poll_until(what, || {
             self.hl.frame(&mut self.app, vec![]);
             cond(self)
@@ -57,7 +64,7 @@ impl W {
     }
 
     /// The accessible widgets on screen: label and place.
-    fn nodes(&mut self) -> Vec<(Role, String, Rect)> {
+    pub(super) fn nodes(&mut self) -> Vec<(Role, String, Rect)> {
         self.hl.ctx().enable_accesskit();
         let mut out = self.hl.frame(&mut self.app, vec![]);
         let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
@@ -70,16 +77,16 @@ impl W {
             .collect()
     }
 
-    fn says(&mut self, text: &str) -> bool {
+    pub(super) fn says(&mut self, text: &str) -> bool {
         self.nodes().iter().any(|n| n.1.contains(text))
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let rect = self.nodes().into_iter().find(|n| n.1 == label).unwrap_or_else(|| panic!("no {label:?} on screen")).2;
         self.hl.click(&mut self.app, rect.center(), PointerButton::Primary);
     }
 
-    fn opens(&self) -> usize {
+    pub(super) fn opens(&self) -> usize {
         self.seen.opens().len()
     }
 }

@@ -48,7 +48,7 @@ macro_rules! buffer_kinds {
     };
 }
 
-buffer_kinds!(Note, Drawing, Text);
+buffer_kinds!(Note, Drawing, Text, Diagram);
 
 /// Where a path goes when a file or a folder moves: `None` for a path that stays.
 pub(crate) type Remap<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
@@ -60,6 +60,7 @@ impl ShaleApp {
             BufferKind::Note => self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
             BufferKind::Drawing => self.drawings.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
             BufferKind::Text => self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty)).map(|(r, _)| r.clone()).collect(),
+            BufferKind::Diagram => self.diagram_tabs.dirty().map(|(r, _)| r.clone()).collect(),
         }
     }
 
@@ -79,6 +80,7 @@ impl ShaleApp {
             BufferKind::Note => self.notes.get(p).is_some_and(|d| d.dirty),
             BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty),
             BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty),
+            BufferKind::Diagram => self.diagram_tabs.get(p).is_some_and(|t| t.dirty()),
         })
     }
 
@@ -88,6 +90,7 @@ impl ShaleApp {
             BufferKind::Note => self.notes.get(p).is_some_and(|d| d.save_error.is_some()),
             BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.save_error.is_some()),
             BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.save_error.is_some()),
+            BufferKind::Diagram => self.diagram_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty() && d.error.is_some()),
         })
     }
 
@@ -97,6 +100,7 @@ impl ShaleApp {
             BufferKind::Note => self.save_note(tree, rel),
             BufferKind::Drawing => self.save_drawing(tree, rel),
             BufferKind::Text => self.save_text(tree, rel),
+            BufferKind::Diagram => self.save_diagram(tree, rel),
         }
     }
 
@@ -130,6 +134,8 @@ impl ShaleApp {
                         tab.take_disk(&v.abs(rel));
                     }
                 }
+                // (the diagram tab watches its file itself: it reads a changed one again, or keeps its edits, whose write then keeps both)
+                BufferKind::Diagram => {}
             }
         }
     }
@@ -162,9 +168,9 @@ impl ShaleApp {
                 BufferKind::Note => self.notes.retain(|k, _| !k.starts_with(rel)),
                 BufferKind::Drawing => self.drawings.retain(|k, _| !k.starts_with(rel)),
                 BufferKind::Text => self.text_tabs.retain(|k, _| !k.starts_with(rel)),
+                BufferKind::Diagram => self.diagram_tabs.drop_below(rel),
             }
         }
-        self.diagram_tabs.drop_below(rel);
     }
 
     /// Drop every buffer: the vault is left.
@@ -174,9 +180,9 @@ impl ShaleApp {
                 BufferKind::Note => self.notes.clear(),
                 BufferKind::Drawing => self.drawings.clear(),
                 BufferKind::Text => self.text_tabs.clear(),
+                BufferKind::Diagram => self.diagram_tabs.clear(),
             }
         }
-        self.diagram_tabs.clear();
     }
 
     /// Move the buffers to their new paths after a rename or a move: an unsaved edit goes with its file. For a text file the choices kept for it in
@@ -190,10 +196,10 @@ impl ShaleApp {
                     rekey(&mut self.text_tabs, remap, |_, _| {});
                     self.move_text_choices(remap);
                 }
+                // (the session, the page, the view and the edits go with the file)
+                BufferKind::Diagram => self.diagram_tabs.moved(remap),
             }
         }
-        // (a diagram tab holds no edits; its session, page and view go with the file)
-        self.diagram_tabs.moved(remap);
     }
 
     /// The choices the vault's state keeps for text files follow a move (EDIT-315).
@@ -234,6 +240,15 @@ impl ShaleApp {
                     }
                 }
                 BufferKind::Text => out.extend(self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).map(|d| (r.clone(), d.rescue_bytes())))),
+                BufferKind::Diagram => {
+                    for (r, tab) in self.diagram_tabs.dirty() {
+                        for (end, bytes) in tab.doc.iter().flat_map(|d| d.rescue()) {
+                            let mut name = r.as_os_str().to_os_string();
+                            name.push(end);
+                            out.push((PathBuf::from(name), bytes));
+                        }
+                    }
+                }
             }
         }
         (out, problems)
@@ -261,12 +276,13 @@ mod tests {
     fn data_009_the_list_of_kinds_has_every_kind_once() {
         // (the list is made from the enum's own list of names; a kind that a question does not answer does not compile)
         let all = BufferKind::ALL;
-        assert_eq!(all, [BufferKind::Note, BufferKind::Drawing, BufferKind::Text]);
+        assert_eq!(all, [BufferKind::Note, BufferKind::Drawing, BufferKind::Text, BufferKind::Diagram]);
         let index = |k: &BufferKind| match k {
             BufferKind::Note => 0,
             BufferKind::Drawing => 1,
             BufferKind::Text => 2,
+            BufferKind::Diagram => 3,
         };
-        assert_eq!(all.iter().map(index).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(all.iter().map(index).collect::<Vec<_>>(), [0, 1, 2, 3]);
     }
 }

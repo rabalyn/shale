@@ -13,7 +13,7 @@ use crate::busy::Cancel;
 use crate::chat::Waker;
 use crate::extension::engine::call::MakeLauncher;
 use crate::extension::engine::run::{Clock, WallClock};
-use shale_source_protocol::{DiagramPageInfo, DisplayPage};
+use shale_source_protocol::{DiagramPageInfo, DisplayPage, EditOp};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -93,6 +93,25 @@ pub struct Opened {
     pub revision: u64,
     /// The size of the file the helper was given.
     pub file_bytes: u64,
+    /// The very bytes the helper was given: what an edit starts from, so that a write can be checked against them (EXT-356).
+    pub base: Arc<[u8]>,
+}
+
+/// What `diagram/edit` answered (EXT-349).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edited {
+    /// The ops that undo the edit, in the order to apply them.
+    pub inverse: Vec<EditOp>,
+}
+
+/// A file the add-on made of the edited diagram, which the host has read back and compared (EXT-355).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub bytes: Arc<[u8]>,
+    /// How many edits since the base the file holds.
+    pub covered: usize,
+    /// Why this file must not take the place of the original, though it shows what is on screen (EXT-366); it may be written to a new name.
+    pub refused: Option<String>,
 }
 
 /// A request to a worker.
@@ -101,6 +120,7 @@ pub(super) enum Command {
         session: String,
         format: Box<Format>,
         suffix: String,
+        editing: bool,
         source: Source,
         answer: Answer<Opened>,
         cancel: Cancel,
@@ -126,6 +146,27 @@ pub(super) enum Command {
     },
     Close {
         session: String,
+    },
+    Edit {
+        session: String,
+        page: String,
+        ops: Vec<EditOp>,
+        answer: Answer<Edited>,
+        cancel: Cancel,
+    },
+    /// The file of the edited diagram (EXT-355, EXT-366).
+    Build {
+        session: String,
+        now: String,
+        way_back: bool,
+        answer: Answer<Built>,
+        cancel: Cancel,
+    },
+    /// The file of [`Command::Build`] is in the vault: it is what a restart opens from now.
+    Written {
+        session: String,
+        bytes: Arc<[u8]>,
+        covered: usize,
     },
     /// A run of `diagram/index` over many files, served one batch at a time between the other commands (EXT-363, [`super::index_run`]).
     Index(Box<super::index_run::IndexRun>),
@@ -256,6 +297,25 @@ impl Session {
         reply
     }
 
+    /// `diagram/edit` (EXT-349). The worker keeps what was applied, to replay it when the helper has to be started again (EXT-360).
+    pub fn edit(&self, page: &str, ops: Vec<EditOp>) -> Reply<Edited> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Edit { session: self.id.clone(), page: page.to_string(), ops, answer, cancel });
+        reply
+    }
+
+    /// The file the diagram is now, checked by the host (EXT-355); with `way_back` also that undoing every edit gives the bytes it started from (EXT-366).
+    pub fn build(&self, now: String, way_back: bool) -> Reply<Built> {
+        let (answer, reply, cancel) = make_reply(&self.waker);
+        self.send(Command::Build { session: self.id.clone(), now, way_back, answer, cancel });
+        reply
+    }
+
+    /// The file `built` is in the vault.
+    pub fn written(&self, built: &Built) {
+        self.send(Command::Written { session: self.id.clone(), bytes: Arc::clone(&built.bytes), covered: built.covered });
+    }
+
     /// Closes the diagram now (the same as dropping it).
     pub fn close(mut self) {
         self.end();
@@ -324,9 +384,19 @@ impl Diagrams {
     /// Opens the diagram `source` of the format that `found` names (from [`Formats::format_for`](super::formats::Formats::format_for)). The worker of the add-on is started with the first diagram, reads the
     /// file, starts the helper if it is not running, copies the bytes into the helper's input folder and calls `diagram/open`.
     pub fn open(&self, found: Match<'_>, source: Source) -> Opening {
+        self.open_as(found, source, false)
+    }
+
+    /// [`Diagrams::open`] for a diagram that may be edited: the add-on keeps what it needs to write the file again (EXT-477).
+    pub fn open_for_editing(&self, found: Match<'_>, source: Source) -> Opening {
+        let editing = !found.read_only;
+        self.open_as(found, source, editing)
+    }
+
+    fn open_as(&self, found: Match<'_>, source: Source, editing: bool) -> Opening {
         let id = format!("s{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
         let (answer, reply, cancel) = make_reply(&self.shared.waker);
-        let command = Command::Open { session: id.clone(), format: Box::new(found.format.clone()), suffix: found.suffix.to_string(), source, answer, cancel };
+        let command = Command::Open { session: id.clone(), format: Box::new(found.format.clone()), suffix: found.suffix.to_string(), editing, source, answer, cancel };
         let tx = self.send_to_worker(&found.format.addon, command);
         Opening { session: Session { id, tx, waker: Arc::clone(&self.shared.waker), closed: false }, reply }
     }

@@ -31,6 +31,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod edit;
 mod index;
 
 /// A helper that is running.
@@ -59,6 +60,12 @@ struct State {
     opened: Option<Opened>,
     /// The start of the helper this session is open in.
     open_in: Option<u64>,
+    /// Opened for editing (EXT-477).
+    editing: bool,
+    /// The revision the helper said last.
+    revision: u64,
+    /// The edits since `kept`, which a restart applies again (EXT-360).
+    log: Vec<edit::Entry>,
 }
 
 /// What the wait of one answer came to, once the borrow of the helper is over.
@@ -164,7 +171,10 @@ impl Worker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Index(run) => self.indexes.push_back(*run),
-            Command::Open { session, format, suffix, source, answer, cancel } => answer.send(self.open(session, *format, &suffix, source, &cancel)),
+            Command::Open { session, format, suffix, editing, source, answer, cancel } => answer.send(self.open(session, *format, &suffix, editing, source, &cancel)),
+            Command::Edit { session, page, ops, answer, cancel } => answer.send(self.edit(&session, &page, &ops, &cancel)),
+            Command::Build { session, now, way_back, answer, cancel } => answer.send(self.build(&session, &now, way_back, &cancel)),
+            Command::Written { session, bytes, covered } => self.written(&session, &bytes, covered),
             Command::Reopen { session, source, answer, cancel } => answer.send(self.reopen(&session, source, &cancel)),
             Command::Page { session, page, answer, cancel } => answer.send(self.page(&session, &page, &cancel)),
             Command::Picture { session, file, bytes, answer, cancel } => answer.send(self.picture(&session, &file, bytes, &cancel)),
@@ -174,13 +184,13 @@ impl Worker {
         }
     }
 
-    fn open(&mut self, session: String, format: Format, suffix: &str, source: Source, cancel: &Cancel) -> Result<Opened, DiagramError> {
+    fn open(&mut self, session: String, format: Format, suffix: &str, editing: bool, source: Source, cancel: &Cancel) -> Result<Opened, DiagramError> {
         if cancel.is_cancelled() {
             return Err(DiagramError::Cancelled);
         }
         let kept = read_source(source, format.decl.limits.max_bytes)?;
         let file = format!("diagram{suffix}");
-        self.sessions.insert(session.clone(), State { format, file, kept, opened: None, open_in: None });
+        self.sessions.insert(session.clone(), State::new(format, file, kept, editing));
         match self.call(&session, cancel, |_| Ok(())) {
             Ok(()) => self.sessions.get(&session).and_then(|s| s.opened.clone()).ok_or(DiagramError::Closed),
             Err(e) => {
@@ -201,6 +211,8 @@ impl Worker {
         let old = {
             let state = self.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
             state.open_in = None;
+            // (the tab opens a file again only when it has no edit that is not written)
+            state.log.clear();
             std::mem::replace(&mut state.kept, bytes)
         };
         let result = self.call(session, cancel, |_| Ok(()));
@@ -379,18 +391,20 @@ impl Worker {
             }
         };
         let state = self.sessions.get_mut(session).ok_or(DiagramError::Closed)?;
+        state.revision = opened.revision;
         state.opened = Some(opened);
         state.open_in = Some(generation);
-        Ok(())
+        self.replay(session, cancel)
     }
 
     fn open_in_helper(&mut self, session: &str, cancel: &Cancel) -> Result<Opened, DiagramError> {
         let state = self.sessions.get(session).ok_or(DiagramError::Closed)?;
         let (format, file) = (state.format.clone(), state.file.clone());
-        let file_bytes = state.kept.len() as u64;
+        let (file_bytes, state_editing) = (state.kept.len() as u64, state.editing);
+        let base: Arc<[u8]> = Arc::from(state.kept.as_slice());
         let space = self.space.as_ref().ok_or(DiagramError::Closed)?;
         let (input, output) = space.put_session(session, &file, &state.kept).map_err(|e| DiagramError::File(format!("The diagram could not be prepared for the add-on ({e})")))?;
-        let params = DiagramOpen { session: session.to_string(), format: format.decl.id.clone(), in_dir: input.to_string_lossy().into_owned(), file: file.clone(), out_dir: output.to_string_lossy().into_owned(), editing: false };
+        let params = DiagramOpen { session: session.to_string(), format: format.decl.id.clone(), in_dir: input.to_string_lossy().into_owned(), file: file.clone(), out_dir: output.to_string_lossy().into_owned(), editing: state_editing };
         params.validate().map_err(|e| DiagramError::Rejected(format!("The diagram cannot be opened: {e}")))?;
         let value = self.request(DIAGRAM_OPEN, json!(params), cancel)?;
         let opened: DiagramOpened = serde_json::from_value(value).map_err(|e| rejected_answer(&e.to_string()))?;
@@ -401,6 +415,7 @@ impl Worker {
             notes: opened.notes.iter().map(|n| inert(n)).collect(),
             revision: opened.revision,
             file_bytes,
+            base,
         })
     }
 

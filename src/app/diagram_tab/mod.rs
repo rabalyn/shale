@@ -1,17 +1,20 @@
-//! The tab that shows a diagram whose file format an add-on provides (#1438, ADR-0083, EXT-378 to EXT-387). **View only**: the file is read by the add-on's helper through
-//! [`crate::extension::diagram`] and painted by [`crate::diagram`] on the canvas of [`crate::diagram_canvas`]; nothing here writes, renames or removes a file of the vault. No add-on is
+//! The tab that shows a diagram whose file format an add-on provides (#1438, ADR-0083, EXT-378 to EXT-387). The file is read by the add-on's helper through
+//! [`crate::extension::diagram`] and painted by [`crate::diagram`] on the canvas of [`crate::diagram_canvas`]; nothing here writes, renames or removes a file of the vault (the window writes an edited diagram, `src/app/diagram_save.rs`).
+//! No add-on is
 //! named in this folder.
 //!
 //! * `DiagramTabs` (this file) is the one sub-state of the window: the tabs by path, the sessions' service and the registry of the formats; the methods of the window are the seam
 //!   (`diagram_claims` for `open`, `diagram_view` for the layout) and what the tab asks of the window (`diagram_out`).
 //! * `tab` (the state and the stages), `pages` (pages, layers, fit, links, the text for a screen reader), `pictures` (the textures, decoded off the window's thread), `reload` (the
-//!   file changed on disk), `view` (the frame) and `links` (what a link of the add-on may open).
+//!   file changed on disk), `view` (the frame), `edit` and `edit_view` (the changes, undo and the drag) and `links` (what a link of the add-on may open).
 //!
 //! **Opening.** `kind_of` stays a pure function of a name (it is used by the file tree, the quick switcher, links, search and the session restore, which all end in
 //! `ShaleApp::open`). The one place that asks the registry is `ShaleApp::open`: a file of the kind `Other` or `Text` that a usable format claims (the longest suffix wins, so `a.boxes.svg` goes to
 //! the add-on while it is there and stays the picture it is when it is not), or that an add-on claims and cannot open now (the note of EXT-365), opens in this tab; the built-in kinds
 //! keep their own suffixes. Every way of opening a file (the tree, a link, the switcher, a search result, a restored tab) passes there.
 
+mod edit;
+mod edit_view;
 mod links;
 mod pages;
 mod pictures;
@@ -19,6 +22,8 @@ mod reload;
 mod tab;
 mod view;
 
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
@@ -36,6 +41,7 @@ use eframe::egui::{Context, Ui};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tab::{DiagramTab, Env, Out};
 
 /// What the registry of the formats was made for: the generation of the installed add-ons, the switched-on ones, and whether the service existed (it holds the add-ons whose helper
@@ -113,6 +119,33 @@ impl DiagramTabs {
     #[cfg(test)]
     pub(crate) fn page_id_asked(&self, rel: &Path) -> Option<&str> {
         self.want_page_ids.get(rel).map(String::as_str).or_else(|| self.tabs.get(rel).and_then(|t| t.want_page_id.as_deref()))
+    }
+
+    pub(super) fn tab_mut(&mut self, rel: &Path) -> Option<&mut DiagramTab> {
+        self.tabs.get_mut(rel)
+    }
+
+    pub(super) fn all_mut(&mut self) -> impl Iterator<Item = &mut DiagramTab> {
+        self.tabs.values_mut()
+    }
+
+    /// The diagrams with edits that are not written, by path.
+    pub(super) fn dirty(&self) -> impl Iterator<Item = (&PathBuf, &DiagramTab)> {
+        self.tabs.iter().filter(|(_, t)| t.dirty())
+    }
+
+    pub(super) fn get(&self, rel: &Path) -> Option<&DiagramTab> {
+        self.tabs.get(rel)
+    }
+
+    /// When each diagram that waits for a save is due (not one whose answer is on its way: that wakes the window).
+    pub(super) fn due(&self, wait: Duration, limit: Duration) -> impl Iterator<Item = (PathBuf, Instant)> + '_ {
+        self.dirty().filter_map(move |(rel, t)| t.doc.as_ref().filter(|d| !d.waits()).map(|d| (rel.clone(), d.retry.due(d.last_edit, wait, limit))))
+    }
+
+    /// The tab of `rel` is made anew with its next frame, from the file on disk.
+    pub(super) fn forget(&mut self, rel: &Path) {
+        self.tabs.remove(rel);
     }
 
     /// The tabs of files at or below `rel` are gone (the file went to the trash): their sessions end.
@@ -263,6 +296,15 @@ impl ShaleApp {
             Out::Note { target, heading } => self.actions.push(Action::OpenLink { target, heading, at: None, from: Some(rel.to_path_buf()), new_tab: false }),
             Out::Toast(text) => self.toast(text),
             Out::OpenInProgram => self.open_in_program(abs),
+            Out::Save => {
+                if let Some(tree) = self.hold_sync_tree_following() {
+                    tree.own_save();
+                    self.save_diagram(&tree, rel);
+                } else {
+                    self.toast(crate::i18n::tr("flush-busy"));
+                }
+            }
+            Out::SaveSeparately => self.save_diagram_separately(rel),
             Out::Enable(id) => {
                 if self.addons_apply(ctx, SettingsAction::Enable(id, true)) {
                     self.save_config();
@@ -272,11 +314,17 @@ impl ShaleApp {
         }
     }
 
-    /// The last tab of a diagram was closed: its session ends (the state is dropped, which closes it).
+    /// The last tab of a diagram was closed: its session ends (the state is dropped, which closes it). A diagram with edits that could not be written keeps them and its session.
     pub(crate) fn diagram_tab_closed(&mut self, view: &View) {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
-                self.diagram_tabs.tabs.remove(rel);
+                match self.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).filter(|d| d.dirty()).map(edit::Doc::unsaved) {
+                    Some(n) => {
+                        let (name, count) = (crate::vault::rel_to_string(rel), n.to_string());
+                        self.toast(crate::i18n::tr_args("diagram-closed-unsaved", &[("name", name.as_str()), ("count", count.as_str())]));
+                    }
+                    None => self.diagram_tabs.forget(rel),
+                }
             }
         }
     }

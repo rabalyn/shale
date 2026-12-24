@@ -1,0 +1,260 @@
+//! Editing and saving a diagram in the whole window (EXT-349, EXT-353, EXT-355, EXT-356, EXT-360, EXT-366, EXT-367) over the files of boxes of the test helper. Under the checks,
+//! `break:` names the line whose removal makes the test fail. Nothing is timed: a save is asked for by the test, or waited for by its effect (DEV-130).
+
+use super::tab::DiagramTab;
+use super::ui_tests::{window_over, world, W};
+use crate::extension::diagram::testkit::{Fault, SaveOut, Script};
+use crate::i18n::{tr, tr_args};
+use crate::ui_test_support::HeldClock;
+use eframe::egui::{Event, Key, Modifiers};
+use shale_fsio::fault::{self, Fault as Disk, Step};
+use shale_source_protocol::{EditOp, DIAGRAM_EDIT, DIAGRAM_SAVE};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use test_dir::TestDir;
+
+const PLAN: &[u8] = b"boxes\n# kept comment\na 10 10\nb 200 10\npage p2\nc 10 10\n";
+const MOVED: &[u8] = b"boxes\n# kept comment\na 15 17\nb 200 10\npage p2\nc 10 10\n";
+const THEIRS: &[u8] = b"boxes\na 99 99\nb 200 10\npage p2\nc 10 10\n";
+
+fn script(save: SaveOut) -> Script {
+    Script { save, ..Script::default() }
+}
+
+fn tab(w: &W) -> &DiagramTab {
+    w.app.diagram_tabs.get(Path::new("Plan.boxes")).expect("the tab")
+}
+
+fn open(w: &mut W) {
+    w.app.open(Path::new("Plan.boxes"), false);
+    w.until("the page is shown", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_some_and(|t| t.shown().is_some() && t.doc.is_some()));
+}
+
+fn plan_world(tag: &str, save: SaveOut) -> W {
+    let mut w = world(tag, &[("Plan.boxes", PLAN)], true, script(save));
+    open(&mut w);
+    w
+}
+
+/// The box `a` moved by 5 and 7.
+fn move_a(w: &mut W) {
+    w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().apply(vec![EditOp::Move { ids: vec!["a".into()], dx: 5.0, dy: 7.0 }]);
+    w.until("the change is applied", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| !d.waits()));
+}
+
+fn save(w: &mut W) {
+    let tree = w.app.hold_sync_tree_following().expect("the tree is free");
+    w.app.save_diagram(&tree, Path::new("Plan.boxes"));
+}
+
+fn on_disk(w: &W) -> Vec<u8> {
+    std::fs::read(w.vault.join("Plan.boxes")).unwrap()
+}
+
+/// The names of the files of the vault, but for the app's own folders.
+fn files(folder: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    out.sort();
+    out
+}
+
+fn toasts(w: &W) -> String {
+    w.app.toasts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+fn key(w: &mut W, key: Key) {
+    let e = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND };
+    w.hl.frame(&mut w.app, vec![e(true)]);
+    w.hl.frame(&mut w.app, vec![e(false)]);
+}
+
+// spec: EXT-353, EXT-355, EXT-356, EXT-357
+#[test]
+fn ext_353_a_drag_moves_a_box_undo_and_redo_take_it_back_and_again_and_one_save_writes_only_that() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-drag", SaveOut::Good);
+    let (canvas, view) = (tab(&w).canvas, tab(&w).camera.view(tab(&w).canvas));
+    let from = view.to_screen(eframe::egui::Pos2::new(30.0, 25.0));
+    assert!(canvas.contains(from));
+    let to = from + eframe::egui::vec2(5.0, 7.0) * view.zoom;
+    w.hl.press_and_move(&mut w.app, from, &[from + (to - from) * 0.5, to]);
+    w.hl.release(&mut w.app, to);
+    w.until("the move is applied", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_undo()));
+    assert_eq!(w.seen.edits.load(Ordering::SeqCst), 1, "one op for one drag");
+    assert_eq!(tab(&w).camera.view(canvas).offset, view.offset, "the drag of an item does not pan");
+    assert!(tab(&w).dirty());
+    assert_eq!(on_disk(&w), PLAN, "nothing is written by the edit");
+    assert!(w.says(&tr("diagram-unsaved")));
+    key(&mut w, Key::Z);
+    w.until("undone", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_redo()));
+    key(&mut w, Key::Y);
+    w.until("done again", |w| tab(w).doc.as_ref().is_some_and(|d| d.can_undo() && !d.waits()));
+    assert_eq!(w.seen.saves.load(Ordering::SeqCst), 0, "no file is asked for at a step");
+    w.click(&tr("diagram-save"));
+    let written = on_disk(&w);
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.starts_with("boxes\n# kept comment\na ") && text.ends_with("b 200 10\npage p2\nc 10 10\n"), "only the line of the box changed: {text}");
+    assert_ne!(text.as_bytes(), PLAN);
+    assert!(!tab(&w).dirty());
+    assert_eq!(w.seen.saves.load(Ordering::SeqCst), 1);
+    assert!(toasts(&w).contains("original"), "a file Shale did not write is kept in the trash before its first change");
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_edits_that_have_rested_are_saved_by_themselves_and_a_look_alone_writes_nothing() {
+    let mut w = plan_world("diagram-edit-auto", SaveOut::Good);
+    w.hl.frames(&mut w.app, 5);
+    assert_eq!((w.seen.saves.load(Ordering::SeqCst), on_disk(&w).as_slice()), (0, PLAN));
+    move_a(&mut w);
+    // break: `self.autosave_diagrams(…)` in `autosave`
+    w.until("written", |w| on_disk(w) == MOVED && !tab(w).dirty());
+}
+
+// spec: EXT-356
+#[test]
+fn ext_356_a_file_changed_on_disk_meanwhile_keeps_that_version_and_the_edits_become_a_conflict_copy() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-conflict", SaveOut::Good);
+    move_a(&mut w);
+    crate::fsutil::write_atomic(&w.vault.join("Plan.boxes"), THEIRS).unwrap();
+    save(&mut w);
+    // break: `doc.base_stamp()` in `write_diagram` taken from the file on disk
+    assert_eq!(on_disk(&w), THEIRS);
+    let copy = files(&w.vault).into_iter().find(|n| n != "Plan.boxes").expect("a conflict copy");
+    assert_eq!(std::fs::read(w.vault.join(&copy)).unwrap(), MOVED, "{copy}");
+    assert!(toasts(&w).contains("Plan"), "{}", toasts(&w));
+    w.until("the tab shows the other version", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_some_and(|t| t.shown().is_some() && !t.dirty()));
+}
+
+// spec: EXT-367
+#[test]
+fn ext_367_a_file_deleted_or_renamed_meanwhile_is_not_made_again_and_the_edits_can_go_into_a_new_file() {
+    for renamed in [false, true] {
+        let _clock = HeldClock::new();
+        let mut w = plan_world(&format!("diagram-edit-gone{renamed}"), SaveOut::Good);
+        move_a(&mut w);
+        let file = w.vault.join("Plan.boxes");
+        if renamed {
+            std::fs::rename(&file, w.vault.join("Other.boxes")).unwrap();
+        } else {
+            std::fs::remove_file(&file).unwrap();
+        }
+        let before = files(&w.vault);
+        save(&mut w);
+        // break: `!abs.is_file()` in `write_diagram`
+        assert_eq!(files(&w.vault), before, "renamed: {renamed}");
+        assert!(tab(&w).dirty(), "the edits stay");
+        assert!(toasts(&w).contains(&tr("diagram-save-gone")), "{}", toasts(&w));
+        w.app.save_diagram_separately(Path::new("Plan.boxes"));
+        let new: Vec<String> = files(&w.vault).into_iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(new.len(), 1);
+        assert_eq!(std::fs::read(w.vault.join(&new[0])).unwrap(), MOVED);
+    }
+}
+
+// spec: EXT-367, EXT-360
+#[test]
+fn ext_360_a_helper_that_dies_during_an_edit_or_during_a_save_is_started_again_and_the_edits_are_replayed() {
+    for during in [DIAGRAM_EDIT, DIAGRAM_SAVE] {
+        let _clock = HeldClock::new();
+        let mut w = plan_world(&format!("diagram-edit-die{}", during.replace('/', "-")), SaveOut::Good);
+        move_a(&mut w);
+        w.plan.push(&[(during, Fault::Die)]);
+        // break: `self.replay(session, cancel)` in `ensure_open`
+        w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().apply(vec![EditOp::Move { ids: vec!["b".into()], dx: 1.0, dy: 0.0 }]);
+        w.until("applied", |w| tab(w).doc.as_ref().is_some_and(|d| !d.waits()));
+        save(&mut w);
+        assert_eq!(on_disk(&w), String::from_utf8_lossy(MOVED).replace("b 200 10", "b 201 10").into_bytes(), "{during}");
+        assert!(!tab(&w).dirty(), "{during}: {}", toasts(&w));
+    }
+}
+
+// spec: EXT-367, DATA-011
+#[test]
+fn ext_367_a_full_disk_leaves_the_file_as_it_was_and_the_edits_in_the_tab_until_a_save_works() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-full", SaveOut::Good);
+    move_a(&mut w);
+    {
+        let _armed = fault::arm(Step::Write, 0, Disk::NoSpace);
+        for hit in 1..64 {
+            fault::also(Step::Write, hit, Disk::NoSpace);
+        }
+        save(&mut w);
+    }
+    // break: the `Err(e)` arm of `write_diagram` clearing the edits
+    assert_eq!(on_disk(&w), PLAN);
+    assert_eq!(files(&w.vault), ["Plan.boxes"]);
+    assert!(tab(&w).dirty());
+    assert!(toasts(&w).contains("Plan.boxes"), "{}", toasts(&w));
+    assert!(w.says(&tr("diagram-save-separate")));
+    save(&mut w);
+    assert_eq!(on_disk(&w), MOVED);
+}
+
+// spec: EXT-355, EXT-366, EXT-367
+#[test]
+fn ext_355_a_returned_file_that_is_damaged_empty_too_big_or_has_lost_something_is_never_written() {
+    for (name, how) in [("damaged", SaveOut::Damaged), ("empty", SaveOut::Empty), ("big", SaveOut::TooBig), ("page", SaveOut::LostPage), ("item", SaveOut::LostItem), ("stale", SaveOut::Stale), ("comment", SaveOut::LostComment)] {
+        let _clock = HeldClock::new();
+        let mut w = plan_world(&format!("diagram-edit-bad-{name}"), how);
+        move_a(&mut w);
+        save(&mut w);
+        // break: the checks of `build_once` (the pages, `nothing_lost`, the way back)
+        assert_eq!(on_disk(&w), PLAN, "{name}");
+        assert_eq!(files(&w.vault), ["Plan.boxes"], "{name}: nothing else is made");
+        assert!(tab(&w).dirty(), "{name}");
+        assert!(tab(&w).doc.as_ref().is_some_and(|d| d.error.is_some()), "{name}");
+        // only a file that passed the first check may become a separate file
+        assert_eq!(w.says(&tr("diagram-save-separate")), how == SaveOut::LostComment, "{name}");
+    }
+}
+
+// spec: DATA-011, EXT-367
+#[test]
+fn ext_367_closing_the_tab_saves_first_and_edits_that_cannot_be_saved_stay_and_are_rescued_at_the_end() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-close", SaveOut::Good);
+    move_a(&mut w);
+    let at = w.app.tabbar.active;
+    w.app.close_tab(at);
+    // break: the `BufferKind::Diagram` arm of `save_buffer`
+    assert_eq!(on_disk(&w), MOVED);
+    assert!(w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_none(), "a saved tab goes");
+
+    let mut w = plan_world("diagram-edit-close-bad", SaveOut::Empty);
+    move_a(&mut w);
+    let recovery = TestDir::new("diagram-edit-recovery");
+    w.app.recovery.root = recovery.to_path_buf();
+    let at = w.app.tabbar.active;
+    w.app.close_tab(at);
+    // break: the `dirty` case of `diagram_tab_closed`
+    assert!(tab(&w).dirty(), "the edits stay after the tab is closed");
+    assert!(toasts(&w).contains(&tr_args("diagram-closed-unsaved", &[("name", "Plan.boxes"), ("count", "1")])), "{}", toasts(&w));
+    assert!(!w.app.prepare_vault_switch(), "another vault is not opened over them");
+    let (placed, unkept) = w.app.rescue_unsaved();
+    assert!(unkept.is_empty());
+    // break: the `BufferKind::Diagram` arm of `buffers_to_rescue`
+    let kept: Vec<Vec<u8>> = placed.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    assert!(kept.iter().any(|b| b == PLAN), "the bytes the edits are based on: {placed:?}");
+    assert!(kept.iter().any(|b| String::from_utf8_lossy(b).contains("\"dx\":5.0")), "the edits: {placed:?}");
+    assert_eq!(on_disk(&w), PLAN);
+}
+
+// spec: EXT-356
+#[test]
+fn ext_356_the_same_file_edited_in_two_windows_keeps_both_edits() {
+    let _clock = HeldClock::new();
+    let mut a = plan_world("diagram-edit-two-a", SaveOut::Good);
+    let mut b = window_over("diagram-edit-two-b", TestDir::new("diagram-edit-two-b-own"), Some(&a.vault), true, Script::default());
+    open(&mut b);
+    move_a(&mut a);
+    b.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap().apply(vec![EditOp::Move { ids: vec!["b".into()], dx: 1.0, dy: 0.0 }]);
+    b.until("applied", |w| tab(w).doc.as_ref().is_some_and(|d| !d.waits()));
+    save(&mut a);
+    save(&mut b);
+    assert_eq!(on_disk(&a), MOVED, "the first save stays");
+    let copy = files(&a.vault).into_iter().find(|n| n != "Plan.boxes").expect("a conflict copy");
+    assert!(String::from_utf8(std::fs::read(a.vault.join(copy)).unwrap()).unwrap().contains("b 201 10"));
+}
