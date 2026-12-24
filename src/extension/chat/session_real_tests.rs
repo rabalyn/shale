@@ -17,6 +17,7 @@ use crate::chat::{ChatAccountEntry, ChatSource, ChatUpdate};
 use crate::extension::check::Incoming;
 use crate::extension::host::{Config, Host, Pending, Status};
 use crate::extension::launch::InProcessPipes;
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::ServiceHandler;
 use crate::extension::supervise::Timing;
 use serde_json::Value;
@@ -101,9 +102,14 @@ impl Run {
         config.timing = Timing { heartbeat_timeout: Duration::from_secs(120), ..quick() };
         config.features = features(super::MATRIX, Some(&manifest)).iter().map(|f| (*f).to_string()).collect();
         assert!(config.features.iter().any(|f| f == feature::SESSION_SECRET));
-        config.services = Some(ChatServices::new(super::MATRIX) as Arc<dyn ServiceHandler>);
+        let services = ChatServices::new(super::MATRIX);
+        services.keep_state(DeviceStore::new(dir, super::MATRIX, &manifest.state));
+        config.features.push(feature::DEVICE_STATE.to_string());
+        config.services = Some(services as Arc<dyn ServiceHandler>);
         super::hosts::hosts_for(super::MATRIX).set_in_process();
-        let data = dir.to_path_buf();
+        // (the add-on's folder where the app has it: the core finds its store from there)
+        let data = crate::extension::launch::work_dir(dir, super::MATRIX);
+        std::fs::create_dir_all(&data).expect("the add-on's folder");
         let served = data.clone();
         let exchange = data.join("exchange");
         let handed = exchange.clone();
@@ -169,7 +175,8 @@ fn ext_171_a_sign_in_of_the_real_add_on_reaches_the_keyring_and_the_next_start_o
     let asked = server.state.with_token.load(Ordering::SeqCst);
     let second = Run::start(dir.path());
     second.backend.account(AccountCmd::Restore);
-    assert!(matches!(second.event("the restore"), AccountEvent::SignedIn { restored: true, .. }));
+    let restored = second.event("the restore");
+    assert!(matches!(restored, AccountEvent::SignedIn { restored: true, .. }), "{restored:?}");
     let mut source = second.source(&row);
     wait_for("the add-on to talk to the server with the kept session", || {
         for update in source.poll() {
@@ -193,7 +200,7 @@ fn chat_230_a_sign_in_that_fails_after_the_keyring_took_it_leaves_no_entry_and_t
     let run = Run::start(dir.path());
     let first = run.sign_in(&localhost(&server));
     // the add-on keeps the session and then cannot record the account: its list is damaged
-    let list = dir.path().join("accounts.json");
+    let list = dir.path().join("shale").join("addon-state").join(super::MATRIX).join("none.none").join("accounts.json");
     assert!(list.exists(), "the add-on's list is where the test damages it");
     std::fs::write(&list, "{ not json").unwrap();
     run.backend.account(AccountCmd::SignIn { target: localhost(&server), legacy: false });

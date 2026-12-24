@@ -45,6 +45,7 @@ pub mod services;
 pub mod sink;
 pub mod supervise;
 pub mod takeover;
+mod takeover_zammad;
 
 #[cfg(test)]
 mod helper_log_tests;

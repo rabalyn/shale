@@ -7454,11 +7454,9 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-addon-sdk",
- "shale-fsio",
  "shale-people",
  "shale-source-protocol",
  "shale-tzrule",
- "test-dir",
  "toml 1.2.1+spec-1.1.0",
 ]
 

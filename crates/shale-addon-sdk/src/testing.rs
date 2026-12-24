@@ -50,6 +50,10 @@ pub struct FakeHost {
     pub state: HashMap<String, Value>,
     /// The documents of `device/state` (EXT-485), by account, vault and document. No sizes or declarations: that is the host's.
     pub documents: HashMap<DocumentKey, BTreeMap<String, Value>>,
+    /// The documents that are a cache, as the manifest would say: what `clear_cache` empties.
+    pub caches: Vec<String>,
+    /// The documents whose writes fail, as on a full disk.
+    pub refused_documents: Vec<String>,
     handlers: HashMap<String, Handler>,
     own_ids: i64,
 }
@@ -121,13 +125,15 @@ impl FakeHost {
                 let held = self.documents.get(&(account, vault, document));
                 reply.entries = held.into_iter().flatten().filter(|(k, _)| after.as_ref().is_none_or(|a| *k > a)).map(|(k, v)| (k.clone(), v.clone())).collect();
             }
+            DeviceState::Write { document, .. } if self.refused_documents.contains(&document) => return Err(RpcError::new(INTERNAL_ERROR, format!("{document}: the disk is full"))),
             DeviceState::Write { account, vault, document, set, remove } => {
                 let held = self.documents.entry((account, vault, document)).or_default();
                 remove.iter().for_each(|k| drop(held.remove(k)));
                 held.extend(set);
             }
             DeviceState::Forget { account } => self.documents.retain(|(a, _, _), _| a.as_deref() != Some(account.as_str())),
-            DeviceState::ClearCache | DeviceState::Size => return Err(bad(methods::DEVICE_STATE, "the fake host knows no kinds or files")),
+            DeviceState::ClearCache => self.documents.retain(|(_, _, d), _| !self.caches.contains(d)),
+            DeviceState::Size => reply.bytes = Some(self.documents.values().flatten().map(|(k, v)| (k.len() + v.to_string().len()) as u64).sum()),
             DeviceState::Unknown => return Err(bad(methods::DEVICE_STATE, "no such op")),
         }
         Ok(reply)
@@ -247,6 +253,16 @@ mod tests {
         host.device_state(&write).expect("write");
         let read = DeviceState::Read { account: Some("a".into()), vault: None, document: "d".into(), after: None };
         assert_eq!(host.device_state(&read).expect("read").entries.len(), 1);
+        assert!(host.device_state(&DeviceState::Size).expect("size").bytes.is_some_and(|b| b > 0));
+        host.device_state(&DeviceState::ClearCache).expect("clear");
+        assert_eq!(host.device_state(&read).expect("read").entries.len(), 1, "not a cache");
+        host.caches.push("d".into());
+        host.device_state(&DeviceState::ClearCache).expect("clear");
+        assert!(host.device_state(&read).expect("read").entries.is_empty());
+        host.refused_documents.push("d".into());
+        assert!(host.device_state(&write).is_err());
+        host.refused_documents.clear();
+        host.device_state(&write).expect("write");
         host.device_state(&DeviceState::Forget { account: "a".into() }).expect("forget");
         assert!(host.device_state(&read).expect("read").entries.is_empty());
     }

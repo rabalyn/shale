@@ -222,7 +222,7 @@ mod tests {
 
     // spec: CHAT-230
     #[test]
-    fn chat_230_the_accounts_are_a_list_without_secrets_in_the_owner_only_folder() {
+    fn chat_230_the_accounts_are_a_list_without_secrets() {
         let dir = TestDir::new("matrix-accounts");
         let layout = layout(&dir);
         assert_eq!(layout.accounts().unwrap(), vec![], "nothing before the first sign-in");

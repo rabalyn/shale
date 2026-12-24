@@ -3,11 +3,15 @@
 
 use crate::extension::launch::work_dir;
 use crate::extension::services::device_state::{DeviceStore, TakeOver};
+use crate::extension::takeover_zammad::ZammadFiles;
 use serde_json::{json, Map, Value};
 use shale_source_protocol::Manifest;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 type Entries = Map<String, Value>;
+
+const ZAMMAD: &str = "zammad";
 
 /// Refuses a package that does not declare `documents` (it would still write its own files), before anything is moved.
 fn declares(manifest: Option<&Manifest>, documents: &[&str]) -> Result<(), String> {
@@ -88,10 +92,20 @@ fn matrix(data_root: &Path, manifest: Option<&Manifest>) -> Result<(), String> {
     Ok(())
 }
 
+/// The store of add-on `id`, told where the files are that are taken over only when their document is first used.
+pub fn with_old_files(data_root: &Path, id: &str, store: DeviceStore) -> DeviceStore {
+    match id {
+        ZAMMAD => store.with_old_files(Arc::new(ZammadFiles(work_dir(data_root, ZAMMAD)))),
+        _ => store,
+    }
+}
+
 /// Takes over what add-on `id` wrote itself. Add-ons that never wrote files have nothing to take over.
 pub fn before_start(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> Result<(), String> {
     match id {
         super::chat::MATRIX => matrix(data_root, manifest),
+        // Zammad's files are taken over at the first use of each document: only an older package is turned away here
+        ZAMMAD if work_dir(data_root, ZAMMAD).is_dir() => declares(manifest, &["cursors", "people", "retired"]),
         _ => Ok(()),
     }
 }

@@ -57,6 +57,31 @@ fn ext_485_a_write_sets_and_removes_keys_and_read_gives_them_back_in_pages() {
     assert!(rest.get("next").is_none() && rest["entries"].as_object().unwrap().len() == 1);
 }
 
+// spec: EXT-485
+#[test]
+fn ext_485_a_page_of_a_large_entry_and_many_small_ones_fits_one_message_line() {
+    let d = TestDir::new("state-pages");
+    let s = store(&d);
+    let mut set = serde_json::Map::from_iter([("z".to_string(), json!("x".repeat(shale_source_protocol::STATE_PAGE - 2)))]);
+    // one byte under a page of small ones (5637 of 93 bytes and one of 46), then an entry as large as one may be: together more than a line
+    for i in 0..5637 {
+        set.insert(format!("k{i:05}-{}", "y".repeat(40)), json!("z".repeat(40)));
+    }
+    set.insert("l".to_string(), json!("z".repeat(39)));
+    write(&s, "big", Value::Object(set.clone())).unwrap();
+    let (mut got, mut after) = (serde_json::Map::new(), None::<String>);
+    for _ in 0..20 {
+        let reply = s.handle(&json!({"op": "read", "account": "a/b", "vault": "v1", "document": "big", "after": after})).unwrap();
+        assert!(reply.to_string().len() < shale_source_protocol::framing::MAX_LINE, "one reply is one line");
+        got.extend(reply["entries"].as_object().unwrap().clone());
+        after = reply.get("next").and_then(|v| v.as_str()).map(str::to_string);
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(got, set, "every entry comes once");
+}
+
 #[test]
 fn ext_486_an_undeclared_document_and_one_over_its_size_are_refused_and_nothing_is_written() {
     let d = TestDir::new("state-declared");

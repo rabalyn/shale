@@ -81,8 +81,8 @@ impl FolderRecords {
 #[cfg(any(test, feature = "fake"))]
 impl Records for FolderRecords {
     fn read(&self, document: &str) -> Result<Entries, String> {
-        match std::fs::read(self.file(document)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{document} of the Matrix client is damaged: {e}")),
+        match crate::files::read_to_string(self.file(document)) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{document} of the Matrix client is damaged: {e}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Entries::new()),
             Err(e) => Err(format!("{document} of the Matrix client cannot be read: {e}")),
         }

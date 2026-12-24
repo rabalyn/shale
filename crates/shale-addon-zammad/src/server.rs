@@ -15,28 +15,30 @@ use serde_json::{json, Value};
 use shale_addon_sdk::error::{internal, invalid, result};
 use shale_addon_sdk::hello::{hello as build_hello, V1_1};
 use shale_addon_sdk::serve::{Addon, Conn};
+use shale_addon_sdk::HostCalls;
 use shale_source_protocol::framing::{FrameError, RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, UsageClear, UsagePrune, UsagePruned};
+use shale_source_protocol::{feature, methods, AccountRecord, DeviceState, Hello, InvokeParams, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, UsageClear, UsagePrune, UsagePruned};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 
 /// The features the sync needs of the host: the layout proposal, the retirement, the state, the confirmation (EXT-094 to EXT-105).
 /// `credential-stored` and `account-schema` are the host's own business; the add-on lists them with the others.
-const NEEDED: [&str; 4] = [feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_STATE, feature::SYNC_CONFIRM];
+const NEEDED: [&str; 5] = [feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature::VAULT_STATE, feature::SYNC_CONFIRM, feature::DEVICE_STATE];
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1, the features of 1.1 (EXT-004).
 pub fn hello() -> Hello {
     // the features of 1.1, and `sync-pending`: the proposals the host accepted and did not write are named in the sync params and proposed again (EXT-289)
     let mut features = feature::V1_1.to_vec();
     features.push(feature::SYNC_PENDING);
+    // the state is kept by Shale (EXT-485)
+    features.push(feature::DEVICE_STATE);
     build_hello(crate::ID, env!("CARGO_PKG_VERSION"), &state::sha256_hex(crate::MANIFEST), &V1_1, &features)
 }
 
 /// Whether the host speaks what the sync needs. A host that sent no `ssp/hello` (a test) is taken as it is.
 fn check_features(conn: &Conn<'_>) -> Result<(), RpcError> {
-    conn.require(&NEEDED, "this version of Shale does not speak what the Zammad add-on needs (protocol 1.1: layout notes, retirement, state, confirmation)")
+    conn.require(&NEEDED, "this version of Shale does not speak what the Zammad add-on needs (protocol 1.1: layout notes, retirement, state, confirmation, device state)")
 }
 
 /// The settings the host sent in the account's record (EXT-104), or the reason there are none. The record holds no secret.
@@ -56,9 +58,7 @@ fn number_of(params: &Value, key: &str) -> Option<u32> {
 }
 
 /// The add-on as the SDK's loop sees it (EXT-251): its own folder and the methods it answers.
-struct Zammad {
-    data_dir: PathBuf,
-}
+struct Zammad;
 
 impl Addon for Zammad {
     fn hello(&self) -> Hello {
@@ -69,8 +69,8 @@ impl Addon for Zammad {
         Some(match method {
             methods::SYNC => self.sync(conn, params),
             methods::INVOKE => self.invoke(conn, params),
-            methods::USAGE => result(&retention::usage(&self.data_dir)),
-            methods::USAGE_CLEAR => self.usage_clear(params),
+            methods::USAGE => self.usage(conn),
+            methods::USAGE_CLEAR => self.usage_clear(conn, params),
             methods::USAGE_PRUNE => self.usage_prune(conn, params),
             _ => return None,
         })
@@ -94,9 +94,7 @@ impl Zammad {
         // the proposals the host accepted and did not write are proposed again, when the host speaks the feature that names them (EXT-289)
         let pending: &[PendingProposal] = if conn.has(feature::SYNC_PENDING) { &req.pending } else { &[] };
         let mut host = conn.session(Some(shale_source_protocol::sync_task_key(&account)));
-        // (an old state file that is damaged or cannot be read stops the run with words, #1394)
-        let state_path = state::path_for_run(&self.data_dir, &account, &vault).map_err(internal)?;
-        let done = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts, pending });
+        let done = sync::run(&mut host, &Run { account: &account, settings: &settings, vault: &vault, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts, pending });
         if let Some(count) = done.ask {
             return result(&SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None });
         }
@@ -113,7 +111,8 @@ impl Zammad {
         let p: InvokeParams = serde_json::from_value(params).map_err(invalid)?;
         // the account was removed (ZAM-010, EXT-104): what the add-on kept of it goes; the notes are the host's and stay
         if p.action == methods::ACCOUNT_REMOVED {
-            state::forget(&self.data_dir, &p.account).map_err(internal)?;
+            check_features(conn)?;
+            conn.session(None).device_state(&DeviceState::Forget { account: p.account })?;
             return Ok(json!({}));
         }
         let mut settings = settings_of(p.record.as_ref())?;
@@ -148,13 +147,20 @@ impl Zammad {
         }
     }
 
-    fn usage_clear(&self, params: Value) -> Result<Value, RpcError> {
+    fn usage(&self, conn: &mut Conn<'_>) -> Result<Value, RpcError> {
+        check_features(conn)?;
+        let mut host = conn.session(None);
+        result(&retention::usage(&mut host).map_err(internal)?)
+    }
+
+    fn usage_clear(&self, conn: &mut Conn<'_>, params: Value) -> Result<Value, RpcError> {
         let p: UsageClear = serde_json::from_value(params).map_err(invalid)?;
         if p.id != retention::CACHE_ID {
             return Err(RpcError::new(INVALID_PARAMS, format!("{:?} is not a cache of this add-on", p.id)));
         }
         // the cache is the cursors: the next run of every account is a seed; what the add-on keeps as data stays
-        state::clear_cache(&self.data_dir).map_err(internal)?;
+        check_features(conn)?;
+        conn.session(None).device_state(&DeviceState::ClearCache)?;
         Ok(json!({}))
     }
 
@@ -172,7 +178,7 @@ impl Zammad {
         // (the key of the account's sync: a run and a retention of one account never overlap, and the host stops either with `tasks/cancel` when it leaves the vault, EXT-410)
         let mut host = conn.session(Some(shale_source_protocol::sync_task_key(account)));
         let job = retention::Prune { account, vault, settings: &settings, months: p.months, action: &p.action, now: now(), contacts };
-        let done = retention::prune(&mut host, &self.data_dir, &job).map_err(internal)?;
+        let done = retention::prune(&mut host, &job).map_err(internal)?;
         match done.first_error {
             Some(e) => Err(RpcError::new(INTERNAL_ERROR, format!("{} retired; {e}", done.retired))),
             None => result(&UsagePruned { retired: done.retired }),
@@ -182,8 +188,8 @@ impl Zammad {
 
 /// Serve the host over `endpoint` until it closes the connection. `data_dir` is the add-on's own folder (the helper's working
 /// directory, EXT-022): the only place this add-on writes (EXT-102).
-pub fn serve<R: Read, W: Write>(endpoint: &mut Endpoint<R, W>, data_dir: &Path) -> Result<(), FrameError> {
-    shale_addon_sdk::serve::serve(endpoint, &mut Zammad { data_dir: data_dir.to_path_buf() })
+pub fn serve<R: Read, W: Write>(endpoint: &mut Endpoint<R, W>) -> Result<(), FrameError> {
+    shale_addon_sdk::serve::serve(endpoint, &mut Zammad)
 }
 
 #[cfg(test)]

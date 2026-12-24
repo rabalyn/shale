@@ -137,7 +137,7 @@ impl Services {
     /// Where this add-on's documents are kept (EXT-487): set once after [`Services::new`], for an add-on that declares any.
     pub fn set_device_state(&self, data_root: &std::path::Path, manifest: Option<&Manifest>) {
         let declared = manifest.map(|m| m.state.as_slice()).unwrap_or_default();
-        *lock(&self.device) = (!declared.is_empty()).then(|| Arc::new(DeviceStore::new(data_root, &self.id, declared)));
+        *lock(&self.device) = (!declared.is_empty()).then(|| Arc::new(crate::extension::takeover::with_old_files(data_root, &self.id, DeviceStore::new(data_root, &self.id, declared))));
     }
 
     /// `device/state`: only for an add-on with `[[state]]` that named the feature (EXT-485, EXT-486).
@@ -539,7 +539,7 @@ mod tests {
         let read = request(methods::DEVICE_STATE, json!({"op": "read", "document": "people"}));
         let named = [feature::DEVICE_STATE.to_string()];
         let call = |features: &[String]| s.handle(&read, &HashSet::new(), features);
-        s.set_device_state(&d, Some(&manifest()));
+        s.set_device_state(&d, Some(&Manifest { state: Vec::new(), ..manifest() }));
         assert_eq!(call(&named).unwrap_err().code, METHOD_NOT_FOUND, "nothing declared");
         assert!(!s.features().contains(&feature::DEVICE_STATE));
         s.set_device_state(&d, Some(&declaring));

@@ -6,14 +6,17 @@
 
 use crate::fsutil;
 use serde_json::{Map, Value};
-use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, STATE_DAMAGED};
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, MAX_LINE, METHOD_NOT_FOUND, STATE_DAMAGED};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{DeviceState, DeviceStateReply, StateDecl, StateKind, STATE_PAGE};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+/// The most a page takes of a message line, which the rest of the reply shares.
+const PAGE_LINE: usize = MAX_LINE / 4 * 3;
 /// The version of the files this module writes.
 const FORMAT: u64 = 1;
 /// The folder below `shale` in the data folder.
@@ -24,8 +27,22 @@ const LOCK_PAUSE: Duration = Duration::from_millis(25);
 /// The part of a folder's name for a document that belongs to no account or no vault.
 const NONE: &str = "none";
 
+/// The files an older version of an add-on wrote itself, taken over at the first use of a document (EXT-489).
+pub trait OldFiles: std::fmt::Debug + Send + Sync {
+    /// Takes the old files of `document` of this account and vault over, when there are any. An error says why the document
+    /// must not be used: the old files are as they were, or their content is in the document.
+    fn take_over(&self, store: &DeviceStore, account: &str, vault: &str, document: &str) -> Result<(), String>;
+    /// The old files of the account, in every vault.
+    fn of_account(&self, account: &str) -> Vec<PathBuf>;
+    /// The old files that were a cache.
+    fn caches(&self) -> Vec<PathBuf>;
+    /// Every old file that is still there.
+    fn all(&self) -> Vec<PathBuf>;
+}
+
 /// The documents of one add-on.
 pub struct DeviceStore {
+    old: Option<Arc<dyn OldFiles>>,
     data_root: PathBuf,
     decls: Vec<StateDecl>,
     dir: PathBuf,
@@ -56,15 +73,31 @@ fn folder_name(account: Option<&str>, vault: Option<&str>) -> String {
 
 impl DeviceStore {
     pub fn new(data_root: &Path, id: &str, decls: &[StateDecl]) -> DeviceStore {
-        DeviceStore { data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id) }
+        DeviceStore { old: None, data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id) }
+    }
+
+    pub fn with_old_files(self, old: Arc<dyn OldFiles>) -> DeviceStore {
+        DeviceStore { old: Some(old), ..self }
+    }
+
+    /// Takes the old files of the document over before it is read or written.
+    fn taken_over(&self, account: Option<&str>, vault: Option<&str>, document: &str) -> Result<(), RpcError> {
+        match (&self.old, account, vault) {
+            (Some(old), Some(account), Some(vault)) => old.take_over(self, account, vault, document).map_err(|m| RpcError::new(STATE_DAMAGED, m)),
+            _ => Ok(()),
+        }
     }
 
     pub fn handle(&self, params: &Value) -> Result<Value, RpcError> {
         let op: DeviceState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         let reply = match op {
-            DeviceState::Read { account, vault, document, after } => self.read(&folder_name(account.as_deref(), vault.as_deref()), self.decl(&document)?, after.as_deref())?,
+            DeviceState::Read { account, vault, document, after } => {
+                self.taken_over(account.as_deref(), vault.as_deref(), &document)?;
+                self.read(&folder_name(account.as_deref(), vault.as_deref()), self.decl(&document)?, after.as_deref())?
+            }
             DeviceState::Write { account, vault, document, set, remove } => {
+                self.taken_over(account.as_deref(), vault.as_deref(), &document)?;
                 self.write(&folder_name(account.as_deref(), vault.as_deref()), self.decl(&document)?, set, &remove)?;
                 DeviceStateReply::default()
             }
@@ -121,7 +154,15 @@ impl DeviceStore {
         let mut size = 0;
         let mut rest = sorted.into_iter().peekable();
         while let Some((key, value)) = rest.next() {
-            size += key.len() + value.to_string().len();
+            let more = Value::from(key.as_str()).to_string().len() + value.to_string().len() + 2;
+            // a large entry after many small ones starts a page of its own: the reply is one message line
+            if size + more > PAGE_LINE {
+                if let Some((last, _)) = reply.entries.last_key_value() {
+                    reply.next = Some(last.clone());
+                    break;
+                }
+            }
+            size += more;
             reply.entries.insert(key.clone(), value);
             if size >= STATE_PAGE && rest.peek().is_some() {
                 reply.next = Some(key);
@@ -190,6 +231,8 @@ impl DeviceStore {
 
     /// Every document of the account, in every vault, with what was kept of damaged ones.
     fn forget(&self, account: &str) -> Result<(), RpcError> {
+        // the old files first: one that stayed would be taken over again
+        self.remove_old(|old| old.of_account(account))?;
         let start = format!("{}.", part(Some(account)));
         let mine = self.folders()?.into_iter().filter(|(n, _)| n.starts_with(&start)).collect();
         self.remove_files(mine, |f| f != ".lock")
@@ -197,13 +240,27 @@ impl DeviceStore {
 
     /// Every `cache` document, with what was kept of damaged ones. `data` stays.
     fn clear_cache(&self) -> Result<(), RpcError> {
+        self.remove_old(|old| old.caches())?;
         let caches: Vec<String> = self.decls.iter().filter(|d| d.kind == StateKind::Cache).map(|d| format!("{}.json", d.id)).collect();
         self.remove_files(self.folders()?, |f| caches.iter().any(|c| f == c || f.strip_prefix(c.as_str()).is_some_and(|r| r.starts_with(".broken-"))))
     }
 
     fn size(&self) -> u64 {
         let folders = self.folders().unwrap_or_default();
-        folders.iter().filter_map(|(_, d)| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+        let kept: u64 = folders.iter().filter_map(|(_, d)| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+        let old = self.old.as_ref().map(|old| old.all()).unwrap_or_default();
+        kept + old.iter().filter_map(|p| std::fs::symlink_metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>()
+    }
+
+    fn remove_old(&self, of: impl Fn(&dyn OldFiles) -> Vec<PathBuf>) -> Result<(), RpcError> {
+        for path in self.old.as_deref().map(of).unwrap_or_default() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(internal("could not remove", &path, &e)),
+            }
+        }
+        Ok(())
     }
 }
 
