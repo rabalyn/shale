@@ -48,7 +48,13 @@ pub struct DeviceStore {
     data_root: PathBuf,
     decls: Vec<StateDecl>,
     dir: PathBuf,
+    /// How often a held lock is tried.
+    tries: u32,
 }
+
+// How often this thread paused for a held lock: a test of the window's calls counts none.
+#[cfg(test)]
+thread_local!(pub static LOCK_PAUSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 type Entries = Map<String, Value>;
 
@@ -75,11 +81,16 @@ fn folder_name(account: Option<&str>, vault: Option<&str>) -> String {
 
 impl DeviceStore {
     pub fn new(data_root: &Path, id: &str, decls: &[StateDecl]) -> DeviceStore {
-        DeviceStore { old: None, data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id) }
+        DeviceStore { old: None, data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id), tries: LOCK_TRIES }
     }
 
     pub fn with_old_files(self, old: Arc<dyn OldFiles>) -> DeviceStore {
         DeviceStore { old: Some(old), ..self }
+    }
+
+    /// A store that says at once that another one holds a folder: for the window's thread, which waits for nothing.
+    pub fn without_waiting(self) -> DeviceStore {
+        DeviceStore { tries: 1, ..self }
     }
 
     /// Takes the old files of the document over before it is read or written.
@@ -142,11 +153,15 @@ impl DeviceStore {
             }
         }
         let lock = dir.join(".lock");
-        for _ in 0..LOCK_TRIES {
+        for n in 0..self.tries {
+            if n > 0 {
+                #[cfg(test)]
+                LOCK_PAUSES.set(LOCK_PAUSES.get() + 1);
+                std::thread::sleep(LOCK_PAUSE);
+            }
             if let Some(l) = fsutil::try_lock_file(&lock).map_err(|e| internal("could not lock", &lock, &e))? {
                 return Ok((dir, l));
             }
-            std::thread::sleep(LOCK_PAUSE);
         }
         Err(internal("could not lock", &lock, &"another Shale holds it"))
     }
@@ -194,11 +209,35 @@ impl DeviceStore {
         store(&path, decl, &entries)
     }
 
-    /// The entries of a document of no account and no vault, as the core itself reads it: `None` when it has none yet.
+    /// The entries of a document of no account and no vault, as the core itself reads it: `None` when it has none yet. It
+    /// takes no lock and makes nothing, as a file is written whole or not at all; a damaged one is left for the add-on's read.
     pub fn document(&self, document: &str) -> Result<Option<Entries>, RpcError> {
-        let (dir, _lock) = self.lock(&folder_name(None, None))?;
-        let (entries, existed) = load(&dir, self.decl(document)?)?;
-        Ok(existed.then_some(entries))
+        let decl = self.decl(document)?;
+        let dir = self.dir.join(folder_name(None, None));
+        match std::fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(internal("could not look at", &dir, &e)),
+            Ok(_) => fsutil::ensure_no_links(&self.data_root.join("shale"), &dir).map_err(|e| internal("could not use", &dir, &e))?,
+        }
+        match look(&dir, decl)? {
+            Ok((entries, existed)) => Ok(existed.then_some(entries)),
+            Err(why) => Err(damaged(&file_of(&dir, decl), &why)),
+        }
+    }
+
+    /// Changes a document of no account and no vault while its folder is locked, without waiting for it. `change` gets the
+    /// document (`None` while there is none) and gives the entries to put.
+    pub fn change_now(self, document: &str, change: impl FnOnce(Option<Entries>) -> Result<Entries, String>) -> Result<(), String> {
+        let store_now = self.without_waiting();
+        let decl = store_now.decl(document).map_err(|e| e.message)?;
+        let (dir, _lock) = store_now.lock(&folder_name(None, None)).map_err(|e| e.message)?;
+        let (mut entries, existed) = load(&dir, decl).map_err(|e| e.message)?;
+        let put = change(existed.then(|| entries.clone()))?;
+        if put.is_empty() {
+            return Ok(());
+        }
+        entries.extend(put);
+        store(&file_of(&dir, decl), decl, &entries).map_err(|e| e.message)
     }
 
     /// The folders of the add-on, with their names.
@@ -368,8 +407,9 @@ fn set_aside(path: &Path, why: &str) -> Result<PathBuf, RpcError> {
 }
 
 /// The entries of the document, and whether its file is there. No file is empty, unless a damaged one was set aside
-/// (EXT-488); a file that cannot be read, is a link or is too big is left alone and says so.
-fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
+/// (EXT-488); a file that cannot be read, is a link or is too big is left alone and says so. What the file holds may be
+/// damaged: then why, and nothing is moved.
+fn look(dir: &Path, decl: &StateDecl) -> Result<Result<(Entries, bool), String>, RpcError> {
     let path = file_of(dir, decl);
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(m) => m,
@@ -379,7 +419,7 @@ fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
                     return Err(damaged(&kept, "is a damaged document that waits for the person"));
                 }
             }
-            return Ok((Entries::new(), false));
+            return Ok(Ok((Entries::new(), false)));
         }
         Err(e) => return Err(internal("could not look at", &path, &e)),
     };
@@ -394,7 +434,7 @@ fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
         Ok(Value::Object(mut file)) => match file.get("format").and_then(Value::as_u64) {
             Some(f) if f > FORMAT => return Err(damaged(&path, "was written by a newer Shale")),
             Some(FORMAT) => match file.remove("entries") {
-                Some(Value::Object(entries)) => return Ok((entries, true)),
+                Some(Value::Object(entries)) => return Ok(Ok((entries, true))),
                 _ => "has no entries".to_string(),
             },
             _ => "names no format".to_string(),
@@ -402,6 +442,16 @@ fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
         Ok(_) => "is not an object".to_string(),
         Err(e) => format!("is not JSON ({e})"),
     };
+    Ok(Err(why))
+}
+
+/// [`look`] under the folder's lock: a damaged file is set aside.
+fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
+    let why = match look(dir, decl)? {
+        Ok(found) => return Ok(found),
+        Err(why) => why,
+    };
+    let path = file_of(dir, decl);
     let kept = set_aside(&path, &why)?;
     match decl.kind {
         StateKind::Cache => {
