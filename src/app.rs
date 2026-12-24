@@ -587,7 +587,7 @@ pub enum Modal {
         title: String,
         note: PathBuf,
         /// the text of the link in the note that the file replaces, when the download started from a link already there (DMS-058)
-        link: Option<String>,
+        link: String,
     },
     /// an add-on proposed its first note into this vault: may it write there? Allow stores the grant of this vault, Not now holds the notes (EXT-020, EXT-033)
     AddonConsent(crate::extension::app::consent::Ask),
@@ -656,6 +656,8 @@ pub enum Action {
     PaperlessPick {
         id: u64,
         title: String,
+        /// the link as the pick wrote it into the note (DMS-069)
+        link: String,
         note: PathBuf,
         flip: bool,
     },
@@ -4419,9 +4421,9 @@ impl ShaleApp {
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
                 Action::OpenFormula { rel } => self.open_formula_on_svg(&rel),
                 Action::OpenLink { target, heading, at, from, new_tab } => self.open_link_asking(&target, heading, from, new_tab, at),
-                Action::PaperlessPick { id, title, note, flip } => {
+                Action::PaperlessPick { id, title, link, note, flip } => {
                     if let Some(ctx) = self.ctx.clone() {
-                        self.dms_pick(id, &title, &note, flip, &ctx);
+                        self.dms_pick(id, &title, &note, link, flip, &ctx);
                     }
                 }
                 Action::PaperlessUpload { rel, details, local } => {
@@ -5225,7 +5227,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
     match a {
         EditorAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
         EditorAction::LinkDownload(request) => app_actions.push(Action::LinkDownload { request, note: from.to_path_buf() }),
-        EditorAction::PaperlessPick { id, title, flip } => app_actions.push(Action::PaperlessPick { id, title, note: from.to_path_buf(), flip }),
+        EditorAction::PaperlessPick { id, title, link, flip } => app_actions.push(Action::PaperlessPick { id, title, link, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::Say(message) => app_actions.push(Action::Toast(message)),
         EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
