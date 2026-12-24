@@ -179,10 +179,35 @@ def rooms_in_two_sites(api):
         api.ensure("/api/dcim/locations/", {"slug": slug}, {"slug": slug, "name": "lantern-room-224", "site": site, "status": "active"})
 
 
+def custom_fields(api):
+    """Custom fields of locations, one of each way they are searched (NBX-019, NBX-020), with values on the hall."""
+    choices = {"name": "lantern-grades", "extra_choices": [["g1", "Gold grade"], ["s2", "Silver grade"]]}
+    grades = api.ensure("/api/extras/custom-field-choice-sets/", {"name": "lantern-grades"}, choices)
+    fields = [
+        ("lantern_wing", "text", "loose", {}),
+        ("lantern_code", "text", "exact", {}),
+        ("lantern_secret", "text", "disabled", {}),
+        ("lantern_grade", "select", "loose", {"choice_set": grades}),
+        ("lantern_owner", "object", "loose", {"related_object_type": "tenancy.tenant"}),
+        ("lantern_seats", "integer", "loose", {}),
+    ]
+    for name, kind, logic, more in fields:
+        body = {"name": name, "type": kind, "filter_logic": logic, "object_types": ["dcim.location"], **more}
+        api.ensure("/api/extras/custom-fields/", {"name": name}, body)
+    hall = api.find("/api/dcim/locations/", {"slug": "lantern-hall-a"})[0]["id"]
+    labs = api.find("/api/tenancy/tenants/", {"slug": "lantern-labs"})[0]["id"]
+    values = {"lantern_wing": "northwing", "lantern_code": "LW-77-AB", "lantern_secret": "hushhush", "lantern_grade": "g1", "lantern_owner": labs, "lantern_seats": 4711}
+    api.call("PATCH", f"/api/dcim/locations/{hall}/", {"custom_fields": values})
+
+
 def users_and_tokens(api, path):
     viewer = user(api, "shale-viewer", KINDS)
     partial = user(api, "shale-partial", ["dcim.device", "dcim.site"])
+    every = user(api, "shale-custom", KINDS + ["extras.customfield", "extras.customfieldchoiceset"])
+    plain = user(api, "shale-custom-values", KINDS + ["extras.customfield"])
     lines = [
+        ("NETBOX_CUSTOM", token(api, every, "shale-seed custom", 2)),
+        ("NETBOX_CUSTOM_VALUES", token(api, plain, "shale-seed custom values", 2)),
         ("NETBOX_VIEWER_V2", token(api, viewer, "shale-seed viewer v2", 2)),
         ("NETBOX_VIEWER_V1", token(api, viewer, "shale-seed viewer v1", 1)),
         ("NETBOX_EXPIRED", token(api, viewer, "shale-seed expired", 2)),
@@ -203,6 +228,7 @@ def main():
     spares(api)
     names_with_a_bar(api, ids)
     rooms_in_two_sites(api)
+    custom_fields(api)
     users_and_tokens(api, sys.argv[2])
     print(f"seeded NetBox; tokens written to {sys.argv[2]}")
 
