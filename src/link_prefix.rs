@@ -287,8 +287,8 @@ pub fn context(query: &str) -> Option<Found> {
 // ---------------------------------------------------------------- the link a pick writes
 
 /// A label as it may stand in `[…]` of a link: control and invisible characters gone, blanks as one, and the characters that could end the label or begin another
-/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, `|` by a broken bar, a backtick by an apostrophe, `<` and `>` by
-/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
+/// construct replaced by their look-alikes (`[` and `]` by parentheses, a backslash by a slash, a backtick by an apostrophe, `<` and `>` by
+/// single angle quotes, `$` by the full-width one: it could begin a formula that swallows the end of the link). A `|` stays: it means something only in a table row, where whoever writes the link escapes it (`markdown::fit_to_row`). A backslash escape is no help here: Shale reads `x\](a)` as the label `x\` and the address `a`.
 pub fn label_text(label: &str) -> String {
     let mapped: String = label
         .chars()
@@ -297,7 +297,6 @@ pub fn label_text(label: &str) -> String {
             '[' => '(',
             ']' => ')',
             '\\' => '/',
-            '|' => '¦',
             '`' => '\'',
             '<' => '‹',
             '>' => '›',
@@ -366,7 +365,8 @@ pub fn markdown_link(label: &str, url: &str) -> String {
 /// `link` (made by [`markdown_link`]) with `label` in place of its words: the text that was selected where the list was opened, made safe the same way (EXT-444).
 pub fn with_label(link: &str, label: &str) -> String {
     match link.find("](") {
-        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(label), &link[at..]),
+        // (words selected in a table cell have their bar written `\|`)
+        Some(at) if link.starts_with('[') => format!("[{}{}", label_text(&label.replace("\\|", "|")), &link[at..]),
         _ => link.to_string(),
     }
 }
@@ -388,6 +388,8 @@ pub struct Open {
     pub open: bool,
     pub sel: usize,
     pub listing: Listing,
+    /// the widest the open list has been: it does not get narrower while it is open (EXT-468); 0 before it is drawn
+    width: f32,
     /// what there is after the source's rows
     pub rest: Rest,
     scroll: Scroll,
@@ -572,6 +574,7 @@ impl Open {
         self.listing = Listing::default();
         self.rest = Rest::Unknown;
         self.scroll.top();
+        self.width = 0.0;
         self.notes.clear();
         self.download = false;
         if let Some(source) = self.source.take() {
@@ -584,9 +587,13 @@ impl Open {
     pub fn popup(&mut self, ui: &Ui, id: egui::Id, pos: egui::Pos2, search: Option<&mut String>) -> Drawn {
         let (mut clicked, mut used, mut over) = (None, false, None);
         let p = theme::palette();
+        // (a window that became narrower than the kept width: the list begins with its own again)
+        if self.width > ui.ctx().content_rect().width() - 40.0 {
+            self.width = 0.0;
+        }
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(260.0);
+                ui.set_min_width(self.width.max(260.0));
                 if let Some(query) = search {
                     search_field(ui, id, query);
                 }
@@ -606,6 +613,7 @@ impl Open {
                 }
                 used |= self.draw_choice(ui);
                 ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
+                self.width = ui.min_rect().width();
             });
         });
         // (a short list has nothing to scroll: the wheel over it still says that the person looks for more)

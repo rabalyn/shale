@@ -162,6 +162,15 @@ def token(api, uid, description, version):
     return f"nbt_{made['key']}.{made['token']}" if version == 2 else made["token"]
 
 
+def names_with_a_bar(api, ids):
+    """Area, building and room written `A1|22/224`: a `|` in a name stays in the link of it (NBX-015)."""
+    site = api.ensure("/api/dcim/sites/", {"slug": "a1"}, {"name": "A1", "slug": "a1", "status": "active"})
+    building = api.ensure("/api/dcim/locations/", {"slug": "a1-22"}, {"slug": "a1-22", "name": "A1|22", "site": site, "status": "active"})
+    room = api.ensure("/api/dcim/locations/", {"slug": "a1-22-224"}, {"slug": "a1-22-224", "name": "A1|22/224", "site": site, "parent": building, "status": "active"})
+    device = {"name": "A1|22/224-sw", "device_type": ids["device_type"], "role": ids["role"], "site": site, "location": room, "status": "active"}
+    api.ensure("/api/dcim/devices/", {"name": "A1|22/224-sw"}, device)
+
+
 def users_and_tokens(api, path):
     viewer = user(api, "shale-viewer", KINDS)
     partial = user(api, "shale-partial", ["dcim.device", "dcim.site"])
@@ -184,6 +193,7 @@ def main():
     addresses(api, ids)
     circuits(api, ids)
     spares(api)
+    names_with_a_bar(api, ids)
     users_and_tokens(api, sys.argv[2])
     print(f"seeded NetBox; tokens written to {sys.argv[2]}")
 

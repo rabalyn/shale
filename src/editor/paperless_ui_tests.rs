@@ -178,6 +178,26 @@ fn ext_444_the_paperless_list_opens_at_a_place_and_the_selection_is_the_label_of
     assert!(matches!(action, Some(EditorAction::PaperlessPick { id: 11, ref title, .. }) if title == "Gas"), "the app decides link or download");
 }
 
+// spec: NBX-015, DMS-037
+#[test]
+fn nbx_015_selected_words_with_a_bar_still_get_a_broken_bar_in_a_paperless_link() {
+    let (backend, _) = two_rows();
+    let (mut ed, mut h, v, _d, mut text) = setup("nbx015d", Some(backend));
+    frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("see G|s".into())]);
+    ed.set_selection(&h.ctx, egui::text::CCursorRange::two(egui::text::CCursor::new(4), egui::text::CCursor::new(7)));
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    ed.open_link_list(crate::dms::completion::OWNER);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while ed.assist.dms.rows.is_empty() {
+        assert!(std::time::Instant::now() < end, "the list did not come: {:?}", h.texts);
+        frame(&mut ed, &mut h, &v, &mut text, vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (_, action) = h.frame(&mut ed, &mut text, &v, Path::new(REL), vec![key(Key::Enter)]);
+    assert_eq!(text, "see [G¦s](https://paperless.example/documents/11/details)");
+    assert!(matches!(action, Some(EditorAction::PaperlessPick { ref title, .. }) if title == "G¦s"), "the download looks for this link");
+}
+
 // spec: EXT-447, DMS-039
 #[test]
 fn ext_447_the_rebound_switch_key_works_the_old_one_does_not_and_the_line_shows_the_new_one() {
