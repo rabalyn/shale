@@ -87,3 +87,23 @@ fn chat_583_a_confirmation_does_not_outlive_the_count_it_was_asked_about() {
     assert!(!h.has("Delete them?") && h.has("2 messages in !a have waited more than a day."), "{:?}", h.text);
     assert!(answers(&s).is_empty());
 }
+
+// spec: CHAT-583
+#[test]
+fn chat_583_the_sidebar_pane_says_that_messages_wait_and_opens_the_question() {
+    let (mut h, s) = H::scripted("chat-583-pane");
+    s.push(held("!a", 2));
+    h.frame(vec![]);
+    h.st.held.open = false;
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let (mut pane, mut t) = (ChatPane::default(), 0.0);
+    let (_, text) = pane_frame(&ctx, &mut t, &mut pane, &mut h.st, &h.entries, vec![]);
+    assert!(text.iter().any(|s| s == "2 messages wait for your answer."), "{text:?}");
+    let at = pane.rects.iter().find(|r| r.0 == "held-show").expect("the button").1.center();
+    let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for event in [Event::PointerMoved(at), button(true), button(false)] {
+        pane_frame(&ctx, &mut t, &mut pane, &mut h.st, &h.entries, vec![event]);
+    }
+    assert!(h.st.held.open && answers(&s).is_empty());
+}
