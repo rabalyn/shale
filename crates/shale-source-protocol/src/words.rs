@@ -81,6 +81,13 @@ mod tests {
 
     // spec: EXT-520
     #[test]
+    fn ext_520_a_bar_splits_no_word() {
+        assert_eq!(words("A1|22"), ["A1|22"]);
+        assert_eq!(words("site-a A1|22"), ["site-a", "A1|22"]);
+    }
+
+    // spec: EXT-520
+    #[test]
     fn ext_520_hostile_texts_give_few_clean_words() {
         assert!(words("\"\" \" \"  \"").is_empty());
         assert!(words("\"").is_empty());

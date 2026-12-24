@@ -282,7 +282,7 @@ fn ext_461_each_account_has_its_own_cursor_and_a_wish_waits_for_every_first_page
     assert_eq!(s.rows()[20].detail, "b");
 }
 
-// spec: EXT-461
+// spec: EXT-461, EXT-521
 #[test]
 fn ext_461_an_empty_first_page_with_a_cursor_is_not_no_result() {
     let (mut s, t) = search(&["a"]);

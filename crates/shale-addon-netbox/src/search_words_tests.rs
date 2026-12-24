@@ -152,6 +152,17 @@ fn nbx_017_a_site_name_and_a_room_name_find_the_room_of_that_site_on_the_first_p
     assert_eq!(answer.hits.iter().map(|h| h.url.as_str()).collect::<Vec<_>>(), [format!("{URL}/dcim/locations/999/")]);
 }
 
+// spec: EXT-520, NBX-017
+#[test]
+fn ext_520_a_word_with_a_bar_is_sent_whole_and_finds_the_room() {
+    let mut net = FakeNetbox::new(URL);
+    site(&mut net, 1, "site-a");
+    room(&mut net, 2, "A1|22/224", (1, "site-a"));
+    let answer = page(&net, &only(&["dcim/locations"]), "site-a A1|22", "");
+    assert_eq!(titles(&answer), ["A1|22/224"]);
+    assert_eq!(words_asked(&net), ["A1%7C22".to_string(), "site-a".to_string()].into());
+}
+
 // spec: NBX-017
 #[test]
 fn nbx_017_a_netbox_that_ignores_the_site_filter_shows_no_room_of_another_site() {
@@ -225,10 +236,10 @@ fn nbx_018_a_page_asks_at_most_24_requests_and_every_hit_is_reached() {
         let before = net.urls().len();
         let answer = page(&net, &chosen, THREE, &cursor);
         let asked = asked_since(&net, before);
-        assert!(asked.len() <= MAX_REQUESTS, "{}", asked.len());
+        assert!(asked.len() <= 24, "{}", asked.len());
         if pages == 0 {
             // the three look-ups, then the 21 streams inside sites; those by name wait
-            assert_eq!(asked.len(), MAX_REQUESTS);
+            assert_eq!(asked.len(), 24);
             assert_eq!(asked.iter().filter(|u| u.contains("&site_id=")).count(), 21);
         }
         let urls: BTreeSet<&String> = answer.hits.iter().map(|h| &h.url).collect();
