@@ -281,7 +281,7 @@ impl EnvRig {
                 std::fs::create_dir_all(&shipped).unwrap();
                 std::fs::write(shipped.join(linux().helper_name(shale_addon_zammad::ID)), b"#!/bin/sh\n").unwrap();
                 std::fs::write(shipped.join(shipped_manifest_name(shale_addon_zammad::ID)), shale_addon_zammad::MANIFEST).unwrap();
-                (shipped, Box::new(InProcess { data_root: data.clone() }))
+                (shipped, Box::new(InProcess))
             }
             #[cfg(target_os = "linux")]
             Mode::Sandbox => (helper_dir(), Box::new(Processes { data_root: data.clone() })),

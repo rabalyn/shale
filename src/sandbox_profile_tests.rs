@@ -535,3 +535,12 @@ mod macos_run {
         }
     }
 }
+
+// spec: EXT-482
+#[test]
+fn ext_482_a_pinned_folder_is_written_in_and_never_removed_or_renamed() {
+    let out = Path::new("/data").join("shale").join("addon-run").join("matrix").join("out");
+    let text = sbpl::profile(&Policy { write: vec![out.clone()], pinned: vec![out], ..Policy::default() }).unwrap();
+    let (allow, deny) = (text.find("(allow file-write*").expect("written"), text.find("(deny file-write-unlink (literal ").expect("pinned"));
+    assert!(allow < deny, "the last rule that matches wins: {text}");
+}

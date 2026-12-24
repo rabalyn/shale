@@ -45,6 +45,8 @@ pub const VAULT_LIST: &str = "vault/list";
 pub const VAULT_RETIRE: &str = "vault/retire";
 /// Feature `vault-state` (EXT-103): `get` and `set` of small per-vault values.
 pub const VAULT_STATE: &str = "vault/state";
+/// Feature `device-state` (EXT-485): documents the host keeps on this computer for the add-on.
+pub const DEVICE_STATE: &str = "device/state";
 
 // both ways, notifications: the bytes of a stream opened by `net/connect` (EXT-061)
 /// A chunk of the stream's bytes (`NetData`).
@@ -55,7 +57,7 @@ pub const NET_ACK: &str = "net/ack";
 pub const NET_CLOSE: &str = "net/close";
 
 /// Every method of the protocol, for the host's check of what an extension sends.
-pub const ALL: [&str; 26] = [
+pub const ALL: [&str; 27] = [
     HELLO,
     PING,
     SYNC,
@@ -79,6 +81,7 @@ pub const ALL: [&str; 26] = [
     VAULT_LIST,
     VAULT_RETIRE,
     VAULT_STATE,
+    DEVICE_STATE,
     NET_DATA,
     NET_ACK,
     NET_CLOSE,
@@ -91,7 +94,7 @@ mod tests {
     // spec: EXT-102
     #[test]
     fn ext_003_the_method_names_are_the_agreed_ones() {
-        assert_eq!(ALL.len(), 26);
+        assert_eq!(ALL.len(), 27);
         for (m, name) in ALL.iter().zip([
             "ssp/hello",
             "ssp/ping",
@@ -116,6 +119,7 @@ mod tests {
             "vault/list",
             "vault/retire",
             "vault/state",
+            "device/state",
             "net/data",
             "net/ack",
             "net/close",

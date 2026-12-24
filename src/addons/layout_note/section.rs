@@ -67,7 +67,7 @@ pub fn render(layout: &NoteLayout, n: usize, sec: &LayoutSection, proposal: &Lay
     let md_of = |i: usize| resolved.by_key.get(slots[i].key).cloned().flatten();
     let inline: Vec<Inline> = (0..slots.len()).map(|i| Inline { content_id: slots[i].content_id.to_string(), url_tail: slots[i].url_tail.to_string(), md: md_of(i) }).collect();
     // `{{file:<key>}}` stands for the file's link: a token that passes the converter untouched, replaced afterwards
-    let mut text = sec.body.text.clone();
+    let mut text = crate::remote_text::replace_controls(&sec.body.text).into_owned();
     for (i, slot) in slots.iter().enumerate() {
         text = text.replace(&format!("{{{{file:{}}}}}", slot.key), &token(i));
     }
@@ -92,12 +92,15 @@ pub fn render(layout: &NoteLayout, n: usize, sec: &LayoutSection, proposal: &Lay
         // a line that only held a file that is left out leaves nothing
         body = tidy(&body);
     }
+    // control characters go before the lines are looked at, so that a form feed made into a line break is looked at too (EXT-492; a
+    // character reference of HTML may have made one)
+    let body = crate::remote_text::replace_controls(&body).into_owned();
     // (a lone `\r` ends a line for the reader of the note: every line end is `\n` before the lines are looked at or quoted)
     let body = harmless(layout, &if sec.callout.is_some() { crate::own::canon::unix(&body) } else { body });
-    let mut block = sec.block.clone();
+    let mut block: Vec<String> = sec.block.iter().map(|l| crate::remote_text::one_line_controls(l)).collect();
     block.extend(sec.callout.as_ref().map(|c| format!("{CALLOUT_LINE} {}", c.word)));
     let mut out = format!("## {n}. {}\n\n{}\n{}\n```", super::safe::heading(&sec.heading), layout.fence(), block.join("\n"));
-    let lines: Vec<String> = (0..slots.len()).filter(|i| !used.contains(i)).filter_map(|i| md_of(i).map(|md| format!("- {md}"))).collect();
+    let lines: Vec<String> = (0..slots.len()).filter(|i| !used.contains(i)).filter_map(|i| md_of(i).map(|md| format!("- {}", crate::remote_text::one_line_controls(&md)))).collect();
     let body = if body.trim().is_empty() { String::new() } else { body };
     let parts: Vec<String> = [body, lines.join("\n")].into_iter().filter(|p| !p.is_empty()).collect();
     match &sec.callout {
@@ -357,6 +360,30 @@ mod tests {
         let html = tail(&body(BodyKind::Html, "<p>a [[Secret]] ![[x]] &lt;b&gt;</p>{{file:a}}"));
         assert!(!html.replace("![[d/a.png]]", "").contains("[["), "the converter escapes a link of the vault: {html}");
         assert!(html.ends_with("![[d/a.png]]"), "the link of the file is the host's: {html}");
+    }
+
+    // spec: EXT-492
+    #[test]
+    fn ext_492_a_section_keeps_no_control_character_of_the_add_on_in_its_block_or_body() {
+        let layout = zammad_layout();
+        for (kind, body) in [(BodyKind::Text, "a\u{1b}b"), (BodyKind::Markdown, "a\0b"), (BodyKind::Html, "<p>a&#1;b</p>")] {
+            let mut one = sec("1", kind.clone(), body);
+            one.block.push("sender: x\u{7}y\u{c}```".into());
+            let p = LayoutProposal { sections: vec![one], ..Default::default() };
+            let text = render(&layout, 1, &p.sections[0], &p, &Resolved::default());
+            assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{kind:?}: {text:?}");
+            assert!(text.contains("sender: x\u{fffd}y ```"), "{text:?}");
+        }
+    }
+
+    // spec: EXT-492
+    #[test]
+    fn ext_492_a_form_feed_becomes_a_line_break_that_cannot_open_the_persons_part() {
+        let layout = zammad_layout();
+        let body = format!("a\u{c}{}", layout.person_heading);
+        let p = LayoutProposal { sections: vec![sec("1", BodyKind::Text, &body)], ..Default::default() };
+        let text = render(&layout, 1, &p.sections[0], &p, &Resolved::default());
+        assert!(text.ends_with(&format!("a\n\\{}", layout.person_heading.trim_end())), "{text:?}");
     }
 
     // spec: EXT-116, SEC-041

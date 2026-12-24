@@ -11,7 +11,8 @@
 //! process (EXT-178) and the same limit is a connector of its own.
 
 use super::hosts::{hosts_for, refresh_own, RunHosts};
-use crate::extension::launch::{work_dir, Launcher, Link};
+use crate::extension::launch::{exchange_dir, work_dir, Launcher, Link};
+use crate::extension::services::spool::{make_folder, IN, OUT};
 use crate::grant::Grant;
 use shale_source_protocol::Capabilities;
 use std::io;
@@ -28,6 +29,8 @@ pub fn brokered(id: &str) -> bool {
 pub const FORWARD_SOCKET: &str = "f.sock";
 /// The variable that gives the helper the broker's endpoint.
 pub const BROKER_VARIABLE: &str = "SHALE_BROKER_SOCKET";
+/// The variable that names the exchange folder to the helper (EXT-481); the helper's crate has its own constant of the same name.
+pub const EXCHANGE_VARIABLE: &str = "SHALE_EXCHANGE";
 
 /// The grant of a run: each host at its port as an own server of the accounts.
 pub fn grant_for(hosts: &[(String, u16)]) -> Grant {
@@ -57,6 +60,14 @@ impl Launcher for BrokeredLauncher {
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
         let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities::default());
+        // the exchange folder (EXT-481): the helper reads `in` and writes `out`; it cannot remove or replace `out` itself (on macOS by name, on Linux Landlock gives no right in the folder above)
+        let exchange = std::path::absolute(exchange_dir(&self.data_root, &self.id))?;
+        let (read, write) = (exchange.join(IN), exchange.join(OUT));
+        for folder in [&exchange, &read, &write] {
+            make_folder(folder)?;
+        }
+        policy.read.push(read);
+        policy.write.push(write.clone());
         let forward = std::path::absolute(dir.join(FORWARD_SOCKET))?;
         policy.unix_sockets.push(forward.clone());
         // the helper's forwarder listens on that socket, in its own folder, for the connections of its own client (EXT-173): on macOS the profile names `bind` and
@@ -64,6 +75,7 @@ impl Launcher for BrokeredLauncher {
         #[cfg(target_os = "macos")]
         {
             policy.listen_sockets.push(forward);
+            policy.pinned.push(write);
             // its client checks the servers' certificates itself, with the system's verifier: the trust services of EXT-079
             policy.macos_tls = true;
         }
@@ -72,7 +84,7 @@ impl Launcher for BrokeredLauncher {
         let hosts = self.hosts.union();
         let link = crate::program::Link::new(format!("addon/{}/helper", self.id), grant_for(&hosts));
         let (mut cmd, endpoint) = crate::program::confined_net(&self.exe, &policy, &link).map_err(io::Error::other)?;
-        cmd.env_clear().current_dir(&dir).env(BROKER_VARIABLE, endpoint).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.env_clear().current_dir(&dir).env(BROKER_VARIABLE, endpoint).env(EXCHANGE_VARIABLE, &exchange).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = crate::program::spawn(&mut cmd)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
@@ -91,6 +103,13 @@ mod tests {
     use super::super::hosts::accounts_hosts;
     use super::*;
     use serde_json::json;
+
+    // spec: EXT-481
+    #[test]
+    fn ext_481_the_host_and_the_helper_agree_on_the_exchange_folder() {
+        // the add-on's crate holds the same three texts (its net_tests): the host does not link it here (CHAT-001)
+        assert_eq!((EXCHANGE_VARIABLE, IN, OUT), ("SHALE_EXCHANGE", "in", "out"));
+    }
 
     // spec: EXT-173, EXT-178
     #[test]

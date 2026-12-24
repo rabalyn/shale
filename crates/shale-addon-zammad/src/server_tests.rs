@@ -4,7 +4,7 @@
 use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::TOKEN;
-use crate::state::{path_of, AccountState};
+use crate::state::{AccountState, PeopleStore, Retired};
 use serde_json::{json, Value};
 use shale_addon_sdk::host::Host;
 use shale_source_protocol::framing::{Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
@@ -17,18 +17,15 @@ const VAULT: &str = "9f2c4a1b07";
 struct Wire {
     end: PipeEndpoint,
     host: FakeHost,
-    dir: test_dir::TestDir,
     next: i64,
 }
 
 impl Wire {
     /// `n` tickets in Zammad (every third tagged `vpn`, created 2026-11-01, updated `updated`).
     fn new(n: u64, updated: &str) -> Wire {
-        let dir = test_dir::TestDir::new("zammad-server");
         let (end, mut helper_end) = in_process();
-        let data = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            serve(&mut helper_end, &data).unwrap();
+            serve(&mut helper_end).unwrap();
         });
         let mut host = FakeHost::new();
         for id in 1..=n {
@@ -41,7 +38,7 @@ impl Wire {
             );
         }
         host.zammad.users.insert(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
-        Wire { end, host, dir, next: 0 }
+        Wire { end, host, next: 0 }
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
@@ -81,7 +78,11 @@ fn ext_106_the_hello_names_the_add_on_speaks_1_0_and_1_1_and_lists_the_features_
     assert_eq!(n.features, feature::V1_1.map(String::from));
     let theirs: Hello = serde_json::from_value(w.call(methods::HELLO, serde_json::to_value(Hello::new(vec![ProtocolVersion::new(1, 1)], &[])).unwrap()).unwrap()).unwrap();
     assert_eq!(theirs.extension.as_ref().map(|e| e.id.as_str()), Some("zammad"));
-    assert_eq!(theirs.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
+    assert_eq!(theirs.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING, &feature::DEVICE_STATE]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1, `sync-pending` (EXT-289) and `device-state` (EXT-485)");
+    // a host with all of 1.1 that keeps no state for the add-on: it would not remember what it did, so it does not sync
+    let e = w.sync(true, Wire::record()).unwrap_err();
+    assert!(e.code == INTERNAL_ERROR && e.message.contains("device state"), "{e}");
+    assert!(w.host.proposals.is_empty());
     // an older host that lists nothing of 1.1: the add-on does not sync (it needs the layout, the retirement and the state) and says why
     let n = w.hello(&Hello::new(vec![ProtocolVersion::CURRENT], &[])).unwrap();
     assert_eq!((n.version, n.features.len()), (ProtocolVersion::CURRENT, 0));
@@ -105,7 +106,7 @@ fn the_helper_answers_a_ping_and_refuses_what_it_does_not_know_with_error_values
 
 // spec: EXT-103, EXT-099, EXT-105, EXT-106
 #[test]
-fn ext_106_a_sync_over_the_wire_proposes_the_notes_in_the_hosts_zone_and_keeps_its_state_in_the_data_folder_by_vault_id() {
+fn ext_106_a_sync_over_the_wire_proposes_the_notes_in_the_hosts_zone_and_keeps_its_state_with_the_host_by_vault_id() {
     let mut w = Wire::new(4, "2026-11-28T08:00:00.000Z");
     let answer = w.sync(true, Wire::record()).unwrap();
     let done = serde_json::from_value::<SyncResult>(answer).unwrap();
@@ -120,9 +121,8 @@ fn ext_106_a_sync_over_the_wire_proposes_the_notes_in_the_hosts_zone_and_keeps_i
         assert!(methods::ALL.contains(&method.as_str()), "{method}");
     }
     assert!(w.host.progress.iter().all(|p| p.key == "sync:Work"));
-    // the state is in the add-on's own folder, named by the account and the opaque vault id
-    let state = path_of(w.dir.path(), "Work", VAULT);
-    assert!(AccountState::load(&state).queries["all"].seeded, "{}", state.display());
+    // the state is the host's to keep, by the account and the opaque vault id
+    assert!(w.host.stored::<AccountState>("Work", VAULT).queries["all"].seeded);
     // (the second run proposes nothing)
     let before = w.host.proposals.len();
     w.sync(true, Wire::record()).unwrap();
@@ -174,7 +174,7 @@ fn ext_015_a_tasks_cancel_that_arrives_while_a_sync_runs_ends_it_after_the_ticke
     assert!(!done.more && done.needs_confirm.is_none(), "a cancelled run is no failure: {done:?}");
     assert_eq!(done.counts.map(|c| (c.new, c.failed)), Some((3, 0)), "and says what it did before it stopped");
     assert_eq!(w.host.proposals.len(), 3, "the tickets before the one the run was at, and that one");
-    let state = AccountState::load(&path_of(w.dir.path(), "Work", VAULT));
+    let state = w.host.stored::<AccountState>("Work", VAULT);
     assert_eq!((state.queries["all"].seeded, state.queries["all"].last_id), (false, 3), "the cursor: the next run goes on after it");
     // the helper is still there
     assert_eq!(w.call(methods::PING, json!(null)).unwrap(), json!({}));
@@ -279,10 +279,10 @@ fn zam_048_an_anonymize_over_the_wire_needs_no_zammad_because_the_sync_kept_the_
 fn ext_058_clearing_the_cache_drops_the_cursors_so_the_next_run_is_a_seed_and_only_the_cache_it_names() {
     let mut w = Wire::new(2, "2026-11-28T08:00:00.000Z");
     w.sync(true, Wire::record()).unwrap();
-    let state = path_of(w.dir.path(), "Work", VAULT);
-    assert!(state.exists());
+    assert!(!w.host.stored::<AccountState>("Work", VAULT).queries.is_empty());
     assert_eq!(w.call(methods::USAGE_CLEAR, json!({"id": "tickets"})).unwrap(), json!({}));
-    assert!(!state.exists());
+    assert!(w.host.stored::<AccountState>("Work", VAULT).queries.is_empty());
+    assert!(!w.host.stored::<PeopleStore>("Work", VAULT).tickets.is_empty(), "the people are no cache");
     assert_eq!(w.host.notes.len(), 2, "the notes are the host's and stay");
     assert_eq!(w.call(methods::USAGE_CLEAR, json!({"id": "tickets:Work"})).unwrap_err().code, INVALID_PARAMS, "a cache this add-on does not have");
     assert!(!w.host.calls.iter().any(|(m, _)| m == "vault/retire"));
@@ -298,12 +298,11 @@ fn ext_058_clearing_the_cache_drops_the_cursors_so_the_next_run_is_a_seed_and_on
 fn zam_010_when_the_host_says_the_account_was_removed_the_add_on_drops_its_state_its_retired_ids_and_its_people_and_the_notes_stay() {
     let mut w = Wire::new(2, "2026-11-28T08:00:00.000Z");
     w.sync(true, Wire::record()).unwrap();
-    let state = path_of(w.dir.path(), "Work", VAULT);
-    crate::state::Retired { version: 1, ids: [9].into() }.save(&crate::state::retired_path(&state)).unwrap();
-    assert!(state.exists() && crate::state::people_path(&state).exists());
+    w.host.store("Work", VAULT, Retired { ids: [9].into() });
+    assert!(!w.host.documents.is_empty());
     // (no record is needed: the account is gone)
     assert_eq!(w.call("invoke", json!({"account": "Work", "action": shale_source_protocol::methods::ACCOUNT_REMOVED})).unwrap(), json!({}));
-    assert!(!state.exists() && !crate::state::retired_path(&state).exists() && !crate::state::people_path(&state).exists());
+    assert!(w.host.documents.is_empty(), "{:?}", w.host.documents.keys());
     assert_eq!(w.host.notes.len(), 2, "the notes are the host's and stay");
     assert!(!w.host.calls.iter().any(|(m, _)| m == "vault/retire"));
     // another account keeps its state
@@ -405,8 +404,6 @@ fn ext_254_zammad_conforms() {
     let mut manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
     // the packaging names the targets; the file does not
     manifest.targets.push("x86_64-unknown-linux-gnu".into());
-    let dir = test_dir::TestDir::new("zammad-conformance");
-    let data_dir = dir.path().to_path_buf();
-    let subject = Subject { id: crate::ID.to_string(), start: Box::new(move || Helper::serving(Zammad { data_dir: data_dir.clone() })), manifest, retry: RetryPolicy::DEFAULT };
+    let subject = Subject { id: crate::ID.to_string(), start: Box::new(move || Helper::serving(Zammad)), manifest, retry: RetryPolicy::DEFAULT };
     assert_conforms(&subject);
 }

@@ -14,7 +14,7 @@ fn helper(dir: &TestDir) -> (Endpoint<PipeReader, PipeWriter>, std::thread::Join
     let (to_helper, helper_reads) = pipe();
     let (helper_writes, host_reads) = pipe();
     let dir = dir.path().to_path_buf();
-    let thread = std::thread::spawn(move || serve(helper_reads, Box::new(helper_writes), dir, Route::Direct).unwrap());
+    let thread = std::thread::spawn(move || serve(helper_reads, Box::new(helper_writes), dir, None, Route::Direct).unwrap());
     (Endpoint::new(host_reads, to_helper), thread)
 }
 
@@ -106,7 +106,7 @@ fn ext_254_matrix_conforms() {
     let start = || {
         let dir = TestDir::new("matrix-conforms");
         Helper::in_process(move |reader, writer| {
-            serve(reader, Box::new(writer), dir.path().to_path_buf(), Route::Direct).unwrap();
+            serve(reader, Box::new(writer), dir.path().to_path_buf(), None, Route::Direct).unwrap();
         })
     };
     assert_conforms(&Subject { id: crate::ID.to_string(), start: Box::new(start), manifest, retry: RetryPolicy::DEFAULT });

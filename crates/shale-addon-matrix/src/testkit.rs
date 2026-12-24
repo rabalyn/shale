@@ -38,7 +38,12 @@ impl Browser for NoBrowser {
 
 /// Sessions in memory that tell nobody, no browser, and the network that reaches this computer's pretend servers; the forwarder's folder is `dir`.
 pub(crate) fn services(dir: &Path) -> Services {
-    Services { sessions: Arc::new(Handover::new(Box::new(|_, _, _| kept()))), browser: Arc::new(NoBrowser), net: refusing_network(dir) }
+    Services { sessions: Arc::new(Handover::new(Box::new(|_, _, _| kept()))), browser: Arc::new(NoBrowser), net: refusing_network(dir), records: records(dir) }
+}
+
+/// The two lists as files of `dir`, where a host would keep them.
+pub(crate) fn records(dir: &Path) -> Arc<crate::records::FolderRecords> {
+    Arc::new(crate::records::FolderRecords(dir.to_path_buf()))
 }
 
 /// The direct route to this computer's pretend servers, with the answer no to every redirect question.

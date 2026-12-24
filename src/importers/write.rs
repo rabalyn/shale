@@ -17,6 +17,7 @@ use crate::remote_text::plain_name;
 use crate::vault::rel_to_string;
 use shale_source_protocol::{ImporterSummary, Property, PropertyValue};
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 struct PlannedNote {
@@ -27,6 +28,9 @@ struct PlannedNote {
 
 struct PlannedMedia {
     from: PathBuf,
+    /// what the importer said of the file, checked again on the bytes that are copied (EXT-482)
+    size: u64,
+    sha256: String,
     /// from the vault root
     rel: String,
 }
@@ -139,7 +143,7 @@ fn name_media(c: &Collected, vault_root: &Path, reuse: &Reuse) -> (Vec<PlannedMe
         taken.insert(name.to_lowercase());
         let rel = format!("{media_rel}/{name}");
         targets.insert(f.media_id.clone(), MediaTarget { path: rel.clone(), image: crate::media::is_image(Path::new(&name)), name: name.clone() });
-        planned.push(PlannedMedia { from: f.path.clone(), rel });
+        planned.push(PlannedMedia { from: f.path.clone(), size: f.size, sha256: f.sha256.clone(), rel });
     }
     (planned, targets)
 }
@@ -218,6 +222,19 @@ fn stage_folder(vault_root: &Path) -> Result<PathBuf, String> {
     Err("no free folder for the import".into())
 }
 
+/// Copy the file of an importer into the stage, from a handle that follows no link, and check the size and SHA-256 of the copy: what
+/// a helper (or what is left of it) changed since the run looked at it refuses the whole import, before anything is in place (EXT-482).
+fn stage_media(m: &PlannedMedia, to: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{} could not be copied ({e}); nothing was imported", m.from.display());
+    let file = crate::fsutil::open_plain_file(&m.from).map_err(failed)?;
+    crate::fsutil::copy_new_plain_from(&mut file.take(m.size.saturating_add(1)), to).map_err(failed)?;
+    let (sha256, size) = crate::media::dedup::hash_file(to).map_err(failed)?;
+    if size != m.size || sha256 != m.sha256 {
+        return Err(format!("{} is not what the importer said it was (size or SHA-256 differ): refused, nothing was imported", m.from.display()));
+    }
+    Ok(())
+}
+
 fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), String> {
     let folder_rel = rel_to_string(&plan.folder);
     let notes_stage = stage.join("notes");
@@ -235,7 +252,7 @@ fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), Stri
     let media_stage = stage.join("media");
     std::fs::create_dir_all(&media_stage).map_err(|e| format!("{} could not be made ({e})", media_stage.display()))?;
     for (i, m) in plan.media.iter().enumerate() {
-        crate::fsutil::copy_new(&m.from, &media_stage.join(i.to_string())).map_err(|e| format!("{} could not be copied ({e})", m.from.display()))?;
+        stage_media(m, &media_stage.join(i.to_string()))?;
     }
     // in place: the folder of the notes first, then each media file; a failure removes what was put in place
     let dest = vault_root.join(&plan.folder);

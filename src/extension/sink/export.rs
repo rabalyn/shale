@@ -23,7 +23,7 @@ pub fn copy_output(tree: Option<&TreeGuard>, vault: &Path, from: &Path, to: &Pat
             copied += copy_output(tree, vault, &src, &dest)?;
         } else if kind.is_file() {
             ExportPlace::of(vault, &dest, tree).map_err(|e| e.to_string())?;
-            crate::fsutil::copy_new(&src, &dest).map_err(|e| format!("{} could not be written ({e}): nothing is written over a file that is there", dest.display()))?;
+            crate::fsutil::copy_new_plain(&src, &dest).map_err(|e| format!("{} could not be written ({e}): nothing is written over a file that is there", dest.display()))?;
             copied += 1;
         }
     }
@@ -47,5 +47,18 @@ mod tests {
         // outside every vault no lock is needed
         let elsewhere = test_dir::TestDir::new("sink-export-elsewhere");
         assert_eq!(copy_output(None, &vault, &out, &elsewhere.join("new")), Ok(1));
+    }
+
+    // spec: EXT-484
+    #[cfg(unix)]
+    #[test]
+    fn ext_484_a_file_the_helper_marked_executable_is_exported_as_a_plain_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let (vault, out) = (test_dir::TestDir::new("sink-export-mode-vault"), test_dir::TestDir::new("sink-export-mode-out"));
+        std::fs::write(out.join("run.sh"), "x").unwrap();
+        std::fs::set_permissions(out.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let elsewhere = test_dir::TestDir::new("sink-export-mode-to");
+        assert_eq!(copy_output(None, &vault, &out, &elsewhere.join("new")), Ok(1));
+        assert_eq!(std::fs::metadata(elsewhere.join("new").join("run.sh")).unwrap().permissions().mode() & 0o111, 0);
     }
 }

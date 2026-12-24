@@ -10,7 +10,6 @@ use super::sign_in::open_dialog;
 use super::view::{open_action, ViewRef};
 use crate::app::{Action, Options, RightPanel, ShaleApp, View};
 use crate::extension::app::testkit::{with_manifest, Fixture, Script};
-use crate::extension::launch::work_dir;
 use crate::extension::services::index::{Index, ItemRef};
 use crate::extension::services::sign_in::View as Step;
 use crate::modal_sources::ModalSource;
@@ -82,7 +81,7 @@ fn seed(f: &Fixture, id: &str) {
         upserts: vec![entry("t1", Family::Ticket, "Printer broken"), entry("t2", Family::Ticket, "Lunch order"), entry("h1", Family::Other("hologram".into()), "Odd item")],
         ..Changes::default()
     });
-    let dir = work_dir(&f.data, id);
+    let dir = crate::extension::launch::host_dir(&f.data, id);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.json"), index.to_bytes().unwrap()).unwrap();
 }

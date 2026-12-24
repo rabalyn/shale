@@ -99,9 +99,9 @@ fn entered(source_abs: &Path, extension: &str, id: &str, note: PathBuf) {
 pub fn write(tree: &TreeGuard, vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
     let Job { root, source, notes, addons_folder, extension, p, utc, known } = job;
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
-    // a NUL of the add-on's words becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and the note all come from the
-    // same text (#1487)
-    let (title_words, body_words) = (crate::remote_text::replace_nul(&p.title), crate::remote_text::replace_nul(&p.text));
+    // a control character of the add-on's words, a NUL too, becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and
+    // the note all come from the same text (#1487, EXT-492)
+    let (title_words, body_words) = (std::borrow::Cow::Owned::<str>(crate::remote_text::one_line_controls(&p.title)), crate::remote_text::replace_controls(&p.text));
     let version = Version { title: &title_words, text: &body_words, tags: &tags };
     let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(extension)), ("source_id", import::yaml(&p.id))], &tags);
     // the person may have moved or renamed it: it is found by what it says; the person may have deleted it: then it is made again
@@ -220,5 +220,16 @@ mod tests {
         let bytes = fs::read(&abs).unwrap();
         assert!(!bytes.contains(&0) && String::from_utf8_lossy(&bytes).contains("one\u{fffd}three"));
         assert_eq!(hash, crate::digest::sha256_hex(&bytes), "the hash is of the text that was written, with the replacement character");
+    }
+
+    // spec: EXT-492
+    #[test]
+    fn ext_492_a_whole_note_keeps_no_control_character_of_the_add_on_but_tab_and_line_ends() {
+        let d = test_dir::TestDir::new("whole-controls");
+        let root: &Path = &d;
+        let mut v = Vault::open(root).unwrap();
+        let (rel, _, _) = write(crate::git::TreeGuard::shared_test(), &mut v, job(root, &proposal("a\u{7}b\u{1b}[c\u{85}d\te\u{c}f\ng"))).unwrap();
+        let note = fs::read_to_string(d.join(&rel)).unwrap();
+        assert!(note.contains("a\u{fffd}b\u{fffd}[c\u{fffd}d\te\nf\ng"), "{note:?}");
     }
 }

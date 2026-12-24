@@ -11,7 +11,7 @@ use crate::extension::app::grant::WriteGrant;
 use crate::extension::app::scheduler::Done;
 use crate::extension::app::testkit::{linux, quick, wait_for, waker, VERSION};
 use crate::extension::app::{AddonsApp, Env, Launchers};
-use crate::extension::launch::{work_dir, InProcessLauncher, Launcher};
+use crate::extension::launch::{InProcessLauncher, Launcher};
 use crate::extension::package::installer::{installer, Kind};
 use crate::extension::package::store::Store;
 use crate::extension::services::propose::Outcome;
@@ -50,16 +50,12 @@ pub(crate) fn patient() -> Timing {
 pub(crate) const MY_EDIT: &str = " (my edit ";
 
 /// Launches the add-on of the crate inside this process.
-pub(crate) struct InProcess {
-    pub(crate) data_root: PathBuf,
-}
+pub(crate) struct InProcess;
 
 impl Launchers for InProcess {
-    fn launcher(&self, id: &str, _helper: PathBuf, _caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
-        let dir = work_dir(&self.data_root, id);
+    fn launcher(&self, _id: &str, _helper: PathBuf, _caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
         Ok(Box::new(InProcessLauncher::new(move |mut end| {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = shale_addon_zammad::server::serve(&mut end, &dir);
+            let _ = shale_addon_zammad::server::serve(&mut end);
         })))
     }
 }
@@ -211,7 +207,7 @@ impl Rig {
         std::fs::write(program.join("manifest.toml"), shale_addon_zammad::MANIFEST).unwrap();
         std::fs::write(data.join("shale").join("addons-state.json"), format!("{{\"index_version\": 3, \"installed\": {{\"zammad\": \"{}\"}}}}", shale_addon_zammad_version())).unwrap();
         let installer = installer(Kind::InApp, Store::new(data.clone()), linux(), VERSION, shipped);
-        let app = AddonsApp::new(Env { installer, launchers: Box::new(InProcess { data_root: data.clone() }), allow_experimental: true, timing: patient(), data_root: data.clone(), index_save_every: Duration::ZERO });
+        let app = AddonsApp::new(Env { installer, launchers: Box::new(InProcess), allow_experimental: true, timing: patient(), data_root: data.clone(), index_save_every: Duration::ZERO });
 
         let zammad = Arc::new(Mutex::new(FakeZammad::new()));
         let served = Arc::clone(&zammad);
