@@ -152,7 +152,7 @@ fn frg_207_the_source_reads_the_snapshot_of_the_window_only_and_its_revision_mov
     install(None);
 }
 
-// spec: FRG-238
+// spec: FRG-238, EXT-464
 #[test]
 fn frg_238_the_list_grows_a_page_at_a_time_to_every_match_and_the_rows_shown_stay() {
     let _g = global();
