@@ -100,12 +100,22 @@ pub fn records(dir: &Path) -> Result<Vec<Record>, String> {
 
 /// The accounts of the folder as Settings lists them (a list that cannot be read is no accounts: the sign-in of the person starts again).
 pub fn rows(dir: &Path) -> Vec<AccountRow> {
+    listed_rows(dir, false)
+}
+
+/// The accounts that are noted for removal and not yet gone (CHAT-585).
+pub fn removing(dir: &Path) -> Vec<AccountRow> {
+    listed_rows(dir, true)
+}
+
+fn listed_rows(dir: &Path, removed: bool) -> Vec<AccountRow> {
     let Ok(file) = read_file(dir) else { return Vec::new() };
     file["accounts"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| r["id"].as_str().is_some_and(|i| !i.is_empty()))
+        // (a store that never was an account has no user id and is the add-on's alone)
+        .filter(|r| r["id"].as_str().is_some_and(|i| !i.is_empty()) && (r["remove"] == true) == removed && (!removed || r["user_id"].is_string()))
         .map(|r| AccountRow { id: text(r, "id"), user_id: text(r, "user_id"), device_id: text(r, "device_id"), homeserver: text(r, "homeserver"), oauth: r["method"].as_str() != Some("sso") })
         .collect()
 }
@@ -166,6 +176,10 @@ impl FileBook {
 impl AccountBook for FileBook {
     fn rows(&self) -> Vec<AccountRow> {
         rows(&self.dir)
+    }
+
+    fn removing(&self) -> Vec<AccountRow> {
+        removing(&self.dir)
     }
 
     fn save(&self, _row: &AccountRow) {}

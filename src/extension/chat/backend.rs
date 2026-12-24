@@ -41,12 +41,17 @@ const MAX_STEPS: usize = 12;
 pub const ACTION_SIGN_OUT: &str = "sign_out";
 /// The action that drops the account here only.
 pub const ACTION_FORGET: &str = "forget";
+pub const ACTION_FORGOTTEN: &str = "forgotten";
 /// The action of the sign-in.
 pub const ACTION_SIGN_IN: &str = "sign_in";
 
 /// The accounts of the add-on as the window keeps them.
 pub trait AccountBook: Send + Sync {
     fn rows(&self) -> Vec<AccountRow>;
+    /// The accounts whose removal is noted and not finished (CHAT-585).
+    fn removing(&self) -> Vec<AccountRow> {
+        Vec::new()
+    }
     fn save(&self, row: &AccountRow);
     fn remove(&self, id: &str);
 }
@@ -263,15 +268,33 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
     Ok(row)
 }
 
+/// Clears what the host keeps of a removed account and lets the add-on remove the rest (CHAT-585). The keyring entries go first: as long as
+/// the add-on lists the removal, a next start comes here again.
+fn finish_removal(inner: &Inner, account: &str) -> Result<(), String> {
+    session::clear(&inner.env.addon, account);
+    inner.hosts.forget(account);
+    lock(&inner.connected).remove(account);
+    if !inner.env.book.removing().iter().any(|r| r.id == account) {
+        return Ok(());
+    }
+    inner.invoke(account, ACTION_FORGOTTEN, Value::Null).map(|_| ()).map_err(|why| format!("Some data of the removed account is still on this computer ({why}). Shale tries again when it starts next."))
+}
+
+/// What the person asked for is done: the account is gone, and what is left of it is told.
+fn removed(inner: &Inner, row: AccountRow, command: AccountCommand, event: fn(AccountRow) -> AccountEvent) {
+    let left = finish_removal(inner, &row.id);
+    inner.env.book.remove(&row.id);
+    inner.push(event(row));
+    if let Err(why) = left {
+        inner.failed(command, why);
+    }
+}
+
 /// Ends the device on the server (`sign_out`) and takes the account away here; `server` false leaves the server alone (the account is forgotten here only).
 fn remove_account(inner: &Inner, account: &str, server: bool) -> Result<AccountRow, String> {
     let row = inner.row_of(account).ok_or_else(|| "This account is not known any more.".to_string())?;
     // the server first (a failure keeps the account); then what the add-on kept of it goes (the notes stay, ZAM-010)
     inner.invoke(account, if server { ACTION_SIGN_OUT } else { ACTION_FORGET }, Value::Null)?;
-    session::clear(&inner.env.addon, account);
-    inner.hosts.forget(account);
-    inner.env.book.remove(account);
-    lock(&inner.connected).remove(account);
     Ok(row)
 }
 
@@ -320,13 +343,17 @@ impl RealBackend for ProtocolChatBackend {
                     }
                 }
                 inner.push(AccountEvent::Accounts(rows));
+                // (removals that a quit cut short, after the accounts that stay are told)
+                for row in inner.env.book.removing() {
+                    removed(inner, row, AccountCommand::ForgetLocally, AccountEvent::Forgotten);
+                }
             }),
             AccountCmd::SignOut { account } => self.spawn(AccountCommand::SignOut, None, move |inner| match remove_account(inner, &account, true) {
-                Ok(row) => inner.push(AccountEvent::SignedOut(row)),
+                Ok(row) => removed(inner, row, AccountCommand::SignOut, AccountEvent::SignedOut),
                 Err(why) => inner.failed(AccountCommand::SignOut, why),
             }),
             AccountCmd::ForgetLocally { account } => self.spawn(AccountCommand::ForgetLocally, None, move |inner| match remove_account(inner, &account, false) {
-                Ok(row) => inner.push(AccountEvent::Forgotten(row)),
+                Ok(row) => removed(inner, row, AccountCommand::ForgetLocally, AccountEvent::Forgotten),
                 Err(why) => inner.failed(AccountCommand::ForgetLocally, why),
             }),
             AccountCmd::ClearMediaCache { account } => self.spawn(AccountCommand::ClearMedia, Some(account.clone()), move |inner| {

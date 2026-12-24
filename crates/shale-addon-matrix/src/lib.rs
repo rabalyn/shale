@@ -129,6 +129,8 @@ pub enum Command {
     SignOut { account: String },
     /// Remove an account here only, when the server cannot be asked (CHAT-227): [`Event::Forgotten`].
     ForgetLocally { account: String },
+    /// The keyring entries of a removed account are gone: remove what is left of it (CHAT-585): [`Event::RemovalFinished`] or [`Event::Failed`].
+    FinishRemoval { account: String },
     /// Start the chat of an account (CHAT-150): its sync, its room list and its spaces; the answers are
     /// [`Event::Chat`]. The account is restored first when it is not running (the keyring and the store, no browser).
     ChatStart { account: String },
@@ -216,6 +218,8 @@ pub enum Event {
     SignedOut { account: AccountInfo },
     /// The answer to [`Command::ForgetLocally`].
     Forgotten { account: AccountInfo },
+    /// The answer to [`Command::FinishRemoval`].
+    RemovalFinished { account: String },
     /// The server ended a running account's session (signed out elsewhere, or the server forgot it): the person has to sign in again.
     SessionEnded { account: String, message: String },
     /// The answer to [`Command::ClearMediaCache`]: the bytes the store gave back, or why the cache could not be emptied.
@@ -235,7 +239,7 @@ impl Command {
             Command::ListAccounts => AccountCommand::ListAccounts,
             Command::WhoAmI { .. } => AccountCommand::WhoAmI,
             Command::SignOut { .. } => AccountCommand::SignOut,
-            Command::ForgetLocally { .. } => AccountCommand::ForgetLocally,
+            Command::ForgetLocally { .. } | Command::FinishRemoval { .. } => AccountCommand::ForgetLocally,
             Command::ChatStart { .. } => AccountCommand::StartChat,
             Command::ChatStop { .. } => AccountCommand::StopChat,
             Command::Chat { .. } => AccountCommand::Chat,
@@ -249,7 +253,13 @@ impl Command {
     fn account(&self) -> Option<&str> {
         match self {
             Command::ServerVersions { account, .. } | Command::SignIn { account, .. } => account.as_deref(),
-            Command::WhoAmI { account } | Command::SignOut { account } | Command::ForgetLocally { account } | Command::ChatStart { account } | Command::ChatStop { account } | Command::ClearMediaCache { account } => Some(account),
+            Command::WhoAmI { account }
+            | Command::SignOut { account }
+            | Command::ForgetLocally { account }
+            | Command::FinishRemoval { account }
+            | Command::ChatStart { account }
+            | Command::ChatStop { account }
+            | Command::ClearMediaCache { account } => Some(account),
             Command::Chat { account, .. } => Some(account),
             Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) | Command::AskAboutWaiting => None,
         }
@@ -434,6 +444,10 @@ async fn run(hub: &Hub, command: Command) {
                 Err(message) => Event::MediaCacheCleared { account, result: Err(message) },
             });
         }
+        Command::FinishRemoval { account } => match hub.finish_removal(&account).await {
+            Ok(()) => hub.out.send(Event::RemovalFinished { account }),
+            Err(message) => hub.out.failed(name, of.as_deref(), message),
+        },
         Command::ForgetLocally { account } => match hub.record(&account) {
             Ok(record) => match hub.forget_with_chat(&record).await {
                 Ok(()) => hub.out.send(Event::Forgotten { account: AccountInfo::of(&record) }),

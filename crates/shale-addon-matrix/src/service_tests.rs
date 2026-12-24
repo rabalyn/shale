@@ -458,3 +458,16 @@ fn ext_500_only_a_host_that_lists_chat_held_has_the_queues_held_for_it() {
     let both = opening(host(&[feature::CHAT_HELD]), "a1".to_string());
     assert!(matches!(both.as_slice(), [Command::AskAboutWaiting, Command::ChatStart { .. }]), "asked before the chat starts");
 }
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_removal_answers_the_host_only_when_the_work_is_done_and_with_why_it_failed() {
+    let (_dir, _out, service, _host) = started();
+    let invoke = |action: &str| service.handle(methods::INVOKE, &json!({"account": "a1", "action": action})).expect("a method of the service");
+    for action in ["sign_out", "forget"] {
+        let error = invoke(action).expect_err("the host keeps what it has of an account that was not removed");
+        assert!(error.message.contains("no Matrix account"), "{}", error.message);
+    }
+    assert_eq!(invoke("forgotten").unwrap(), json!({}), "what is gone already is done");
+    service.shutdown();
+}

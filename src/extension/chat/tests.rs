@@ -1320,6 +1320,55 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
     assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if *command == AccountCommand::SignOut));
 }
 
+/// The accounts of a run that was ended in the middle of removing some.
+struct Cut(Mutex<Vec<AccountRow>>);
+
+impl AccountBook for Cut {
+    fn rows(&self) -> Vec<AccountRow> {
+        Vec::new()
+    }
+
+    fn removing(&self) -> Vec<AccountRow> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn save(&self, _: &AccountRow) {}
+
+    fn remove(&self, _: &str) {}
+}
+
+// spec: CHAT-585
+#[test]
+fn chat_585_a_removal_that_a_quit_cut_short_is_finished_at_the_next_start_and_what_stays_is_told() {
+    let rig = Rig::new("cut");
+    let rows = vec![row("cut1"), row("cut2-stuck")];
+    for r in &rows {
+        kept_session(&rig.addon, &r.id);
+        rig.host.allow_account(&r.id);
+    }
+    let env = BackendEnv {
+        addon: rig.addon.clone(),
+        link: rig.link(),
+        inbox: Arc::clone(&rig.inbox),
+        spool: Arc::clone(&rig.spool),
+        book: Arc::new(Cut(Mutex::new(rows.clone()))),
+        open_url: Arc::new(|_| Ok(())),
+        wake: Arc::new(|| {}),
+        browser_wait: std::time::Duration::from_secs(60),
+        dir: rig._dir.join("addon"),
+    };
+    let b = ProtocolChatBackend::new(env);
+    b.account(AccountCmd::Restore);
+    let events = events_until(&b, "both removals", |e| e.iter().any(|e| matches!(e, AccountEvent::Failed { .. })));
+    assert_eq!(events[..3], [AccountEvent::Accounts(vec![]), AccountEvent::Forgotten(rows[0].clone()), AccountEvent::Forgotten(rows[1].clone())]);
+    assert!(matches!(&events[3], AccountEvent::Failed { message, .. } if message.contains("still on this computer") && message.contains("in use")), "{events:?}");
+    for r in &rows {
+        assert!(session::read(&rig.addon, &r.id).unwrap().is_none(), "the keyring holds nothing of {}", r.id);
+    }
+    let asked: Vec<(String, String)> = rig.fake.requests(methods::INVOKE).iter().map(|p| (p["account"].as_str().unwrap_or_default().to_string(), p["action"].as_str().unwrap_or_default().to_string())).collect();
+    assert_eq!(asked, [("cut1".to_string(), "forgotten".to_string()), ("cut2-stuck".to_string(), "forgotten".to_string())]);
+}
+
 // spec: CHAT-151, CRASH-012
 #[test]
 fn crash_012_a_failed_sign_out_or_forgetting_with_the_real_names_gives_the_buttons_of_the_settings_back() {
