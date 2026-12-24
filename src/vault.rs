@@ -854,6 +854,9 @@ pub struct Vault {
 #[cfg(all(test, feature = "bench"))]
 mod detached;
 
+/// The window's index with a count of its changes (VAULT-072).
+pub mod watched;
+
 /// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
 pub(crate) mod move_journal;
 
@@ -2735,6 +2738,21 @@ impl Vault {
             // the lists made from the vault (the Unlinked notes view) are made again
             self.generation += 1;
         }
+    }
+
+    /// Whether [`Vault::set_libraries`] or [`Vault::set_source_folders`] would change something with these.
+    pub(crate) fn settings_differ(&self, libraries: &[Library], folders: &[PathBuf]) -> bool {
+        self.libraries != libraries || self.source_folders != folders
+    }
+
+    /// Whether [`Vault::take_read_failures`] has something to hand out.
+    pub(crate) fn has_read_failures(&self) -> bool {
+        !self.read_failures.is_empty()
+    }
+
+    /// Whether [`Vault::take_touched`] has something to hand out.
+    pub(crate) fn has_touched(&self) -> bool {
+        !self.touched.is_empty()
     }
 
     /// The source folders last handed over ([`Vault::set_source_folders`]), vault-relative.

@@ -34,7 +34,7 @@ impl ShaleApp {
     /// PERF-050). Called by whatever reads `mail.vault`: the tick while the mail view, its account dialog or a mail being written is
     /// there, and the mail view itself before it is drawn (a split pane, a window of its own), so that it never sees an old list.
     pub(crate) fn ensure_mail_vault(&mut self) {
-        let Some(v) = &self.vault else {
+        let Some(v) = self.vault.as_ref() else {
             self.mail.vault = None;
             return;
         };

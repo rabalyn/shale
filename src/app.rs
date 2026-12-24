@@ -14,6 +14,7 @@ use crate::reader::{ReaderAction, SceneCache};
 use crate::search_panel::SearchBox;
 use crate::theme;
 use crate::vault::move_journal;
+use crate::vault::watched::Watched;
 use crate::vault::{self, rel_to_string, FileKind, Saved, Vault};
 use crate::vault_path::VaultPath;
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -884,7 +885,8 @@ pub struct ShaleApp {
     pub history: history::HistoryState,
     /// the thread overview (NAV-070)
     pub thread: thread_ui::ThreadState,
-    pub vault: Option<Vault>,
+    /// The index of the open vault, with a count of its changes (VAULT-072).
+    pub vault: Watched<Option<Vault>>,
     /// the vault being read on a worker thread, behind the start screen's spinner (NET-019)
     pub vault_load: vault_load::VaultLoad,
     /// the lock the window holds on the open vault, shared (CLI-013): a sync from the command line waits for it
@@ -1466,7 +1468,7 @@ impl ShaleApp {
             history: Default::default(),
             thread: Default::default(),
             sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag).selecting_when(config_kept)),
-            vault: None,
+            vault: Watched::new(None),
             vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
             vault_lock: None,
             autostart: None,
@@ -1789,10 +1791,16 @@ impl ShaleApp {
         }
         self.media.configure(self.cfg.media_volume, self.cfg.media_play_button_opacity);
         // the library folders of this device (MEDIA-014)
-        if let Some(v) = self.vault.as_mut() {
-            v.set_libraries(&self.cfg.media_libraries);
+        // (borrowed to change it only when they differ: every mutable borrow of the index is counted, VAULT-072)
+        if let Some(v) = self.vault.as_ref() {
             // the folders that outside sources fill (NAV-076)
-            v.set_source_folders(&crate::source_folders::unlinked_folders(&self.vdata, &self.cfg));
+            let folders = crate::source_folders::unlinked_folders(&self.vdata, &self.cfg);
+            if v.settings_differ(&self.cfg.media_libraries, &folders) {
+                if let Some(v) = self.vault.as_mut() {
+                    v.set_libraries(&self.cfg.media_libraries);
+                    v.set_source_folders(&folders);
+                }
+            }
         }
         // videos that cannot play here (no ffmpeg) go to the system's player (MEDIA-010)
         for abs in self.media.take_open_requests() {
@@ -1899,7 +1907,7 @@ impl ShaleApp {
         for m in crate::git::staged::take(open).iter().map(|k| k.words_for(open)).collect::<Vec<_>>() {
             self.toast(m);
         }
-        if let Some(vault) = &self.vault {
+        if let Some(vault) = self.vault.as_ref() {
             match self.sweep_retry.due(Instant::now()) {
                 crate::device_local::Due::Now => self.start_sweep(&vault.root),
                 crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
@@ -2050,7 +2058,7 @@ impl ShaleApp {
         self.load_vault_data(&v.root);
         self.calendar.vault_root = Some(v.root.clone());
         self.calendar.tree = self.sync.tree.clone();
-        self.vault = Some(v);
+        *self.vault = Some(v);
         // before the tabs open and before the first sync
         self.recover_moves();
         if known {
@@ -2272,7 +2280,7 @@ impl ShaleApp {
     }
 
     pub fn open(&mut self, rel: &Path, new_tab: bool) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let Some(f) = v.file(rel) else {
             self.toast(format!("“{}” no longer exists", rel_to_string(rel)));
             return;
@@ -2332,7 +2340,7 @@ impl ShaleApp {
     /// "Open in file browser" (VAULT-050): show `rel` in the system's file manager. A refusal is a
     /// toast at once; the program runs as a background task, whose failure is a toast too.
     fn reveal_in_file_browser(&mut self, rel: &Path) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let abs = v.abs(rel);
         match crate::opener::reveal_plan(&abs, &v.root) {
             Ok(plan) => {
@@ -2374,7 +2382,7 @@ impl ShaleApp {
 
     /// Show an Obsidian canvas read-only (no question asked).
     pub fn open_canvas_read_only(&mut self, rel: &Path, new_tab: bool) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let doc = match fsutil::read_to_string(v.abs(rel)) {
             Ok(text) => DrawingDoc::new(rel.to_path_buf(), &text),
             Err(e) => DrawingDoc::unreadable(rel.to_path_buf(), &e.to_string()),
@@ -2437,7 +2445,7 @@ impl ShaleApp {
                 None => self.vdata.state.folds.remove(&rel_to_string(&rel)),
             };
         }
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             self.vdata.state.folds.retain(|k, _| v.file(Path::new(k)).is_some());
         }
     }
@@ -2495,7 +2503,7 @@ impl ShaleApp {
 
     /// Follow a link: open the note if it exists, otherwise create it and open it.
     pub fn open_link(&mut self, target: &str, heading: Option<String>, from: Option<PathBuf>, new_tab: bool) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         if let Some(rel) = v.resolve(target, from.as_deref()) {
             self.open(&rel, new_tab);
             if let Some(h) = heading.filter(|h| !h.trim().is_empty()) {
@@ -3394,7 +3402,7 @@ impl ShaleApp {
     /// Whether "Restore last deleted" has something to restore: an item this session moved to
     /// the trash that is still there.
     pub fn can_restore_trashed(&self) -> bool {
-        let Some(v) = &self.vault else { return false };
+        let Some(v) = self.vault.as_ref() else { return false };
         self.trashed.iter().any(|t| std::fs::symlink_metadata(v.abs(t)).is_ok())
     }
 
@@ -3759,7 +3767,7 @@ impl ShaleApp {
         if self.refuse_for_dialog() {
             return;
         }
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let Some(f) = v.file(rel) else { return };
         let drawing = f.kind == FileKind::Drawing;
         // a board is exported as the board and the notes of its cards (BOARD-030)
@@ -3854,7 +3862,7 @@ impl ShaleApp {
         // (only the dialog opens: the export flushes again and stops when text is unsaved, DATA-039)
         let _ = self.flush_all();
         let text = self.note_text(rel);
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let name = v.file(rel).map(|f| f.display_name()).unwrap_or_else(|| rel.to_string_lossy().into_owned());
         let path = v.root.join("exports").join(format!("{name}.pdf"));
         let book = crate::pdf::book_dialog::BookExport::for_board(v, rel, &self.busy);
@@ -5005,7 +5013,7 @@ impl eframe::App for ShaleApp {
 impl ShaleApp {
     /// The title of the window: the open vault's name, then Shale (VAULT-031).
     fn window_title(&self) -> String {
-        match &self.vault {
+        match self.vault.as_ref() {
             Some(v) => format!("{} – Shale", self.cfg.vaults.label_of(&v.root)),
             None => "Shale".into(),
         }
@@ -5021,7 +5029,8 @@ impl ShaleApp {
         self.keymap.publish_link_switch(ctx);
         self.list_paperless_source();
         self.follow_link_searches(ctx);
-        if let Some(v) = self.vault.as_mut() {
+        // (`set_own` changes nothing when the types are the same; they are no part of what a move reads)
+        if let Some(v) = self.vault.uncounted().as_mut() {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
     }

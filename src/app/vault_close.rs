@@ -277,7 +277,7 @@ impl ShaleApp {
         self.drop_vault_state();
         self.calendar.vault_root = None;
         self.calendar.tree = crate::git::TreeLock::unbound();
-        self.vault = None;
+        *self.vault = None;
         self.vdata = Default::default();
     }
 
