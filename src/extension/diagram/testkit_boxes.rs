@@ -12,6 +12,9 @@ enum Line {
     Other(String),
 }
 
+/// The items of one page: id, x and y.
+type Items<'a> = Vec<(&'a str, f64, f64)>;
+
 pub(super) struct Boxes {
     lines: Vec<Line>,
     pub revision: u64,
@@ -50,7 +53,7 @@ impl Boxes {
     }
 
     /// The pages with their items.
-    fn split(&self) -> Vec<(String, Vec<(&str, f64, f64)>)> {
+    fn split(&self) -> Vec<(String, Items<'_>)> {
         let mut pages = vec![("p1".to_string(), Vec::new())];
         for line in &self.lines {
             match line {
