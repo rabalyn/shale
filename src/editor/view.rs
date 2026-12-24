@@ -353,6 +353,13 @@ impl<'a> BoxOut<'a> {
         self.sel.byte_of(text, ch)
     }
 
+    /// The line of the char `note_char` as it is drawn, over the width of the text box.
+    pub(crate) fn line(&self, note_char: usize) -> Rect {
+        let c = note_char.saturating_sub(self.sel.base.char);
+        let cursor = self.galley.pos_from_cursor(CCursor::new(c)).translate(self.pos.to_vec2());
+        Rect::from_x_y_ranges(self.response.rect.x_range(), cursor.y_range())
+    }
+
     /// Where a popup under the cursor at the char `note_char` of the note goes.
     pub(crate) fn below(&self, note_char: usize) -> Pos2 {
         let c = note_char.saturating_sub(self.sel.base.char);

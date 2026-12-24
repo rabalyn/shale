@@ -899,6 +899,7 @@ impl LinkAssist {
         if picked.is_none() {
             let c = cursor.unwrap_or(0);
             let pos = out.below(c);
+            self.ext.line = Some(out.line(c));
             let drawn = self.ext.popup(ui, self.id.with("ext"), pos, None);
             if drawn.used || drawn.clicked.is_some() {
                 ui.ctx().memory_mut(|m| m.request_focus(self.id));

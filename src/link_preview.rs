@@ -760,6 +760,8 @@ pub struct LinkPreview {
     pub pages: HashMap<String, Result<WebPage, String>>,
     /// the cards of add-ons (EXT-440)
     pub cards: link_card::Cards,
+    /// the card beside the open list of a link source (EXT-466)
+    pub beside: crate::link_beside::Beside,
     loading: Option<(String, Receiver<JobResult>)>,
 }
 
