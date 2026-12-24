@@ -515,6 +515,8 @@ impl AddonsApp {
         if let Some(why) = self.layout_collision(id) {
             return Err(format!("{name} is not started: {why}"));
         }
+        // what an older version of the add-on wrote itself moves to the core's store before the new one starts (EXT-489)
+        super::takeover::before_start(&self.env.data_root, id, self.env.installer.manifest(id).as_ref()).map_err(|e| format!("{name} is not started: {e}"))?;
         let caps = self.capabilities(id).unwrap_or_default();
         let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
         let mut config = Config::new(id, waker.clone());

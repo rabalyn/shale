@@ -4,11 +4,12 @@
 //! account belongs to the person, and a store holds keys that must never travel with a synced vault), owner-only
 //! (DATA-014). The helper is started in it and writes nothing outside it. In it:
 //!
-//! - `accounts.json`: the list of the signed-in accounts, **without any secret**: Shale's own id of the account,
-//!   the Matrix user ID, the device ID, the homeserver, how the person signed in and (OAuth) the client ID;
-//! - `clients.json`: the OAuth client ID registered at each account service (issuer), so a sign-in does not
-//!   register Shale again every time. A client ID is public, not a secret;
 //! - `<id>/`: the SDK's encrypted SQLite store of one account (room state, end-to-end keys, later the archive's cache).
+//!
+//! The two small lists are the host's to keep ([`crate::records`], EXT-485): the signed-in accounts, **without any secret**
+//! (Shale's own id of the account, the Matrix user ID, the device ID, the homeserver, how the person signed in and (OAuth)
+//! the client ID), and the OAuth client ID registered at each account service (issuer), so a sign-in does not register Shale
+//! again every time. A client ID is public, not a secret.
 //!
 //! The secrets are in no file (CHAT-005): the random passphrase of the store and the access and refresh tokens come from the
 //! host's keyring in `account/open` and go back to it in `account/session` (EXT-171, [`crate::sessions`]).
@@ -16,11 +17,12 @@
 //! The folder and the files are made by name from an account id that is the host's own (letters, digits, `-` and `_`; any other id is
 //! hashed, [`local_id`]), so no Matrix user ID or server name ever becomes a file name (`:` and `@` are not portable, DEV-049).
 
-use crate::files::{self as fsutil, hex, random_bytes};
+use crate::files::{hex, random_bytes};
+use crate::records::{Entries, Records, ACCOUNTS, CLIENTS};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// How an account signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,31 +53,23 @@ pub struct Record {
     pub hosts: Vec<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Index {
-    #[serde(default)]
-    accounts: Vec<Record>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Clients {
-    /// issuer -> client ID
-    #[serde(default)]
-    clients: BTreeMap<String, String>,
-}
-
-/// The files of the client: all reads and writes of them go through one place (and one lock).
+/// The files of the client and its two lists: all reads and writes of them go through one place (and one lock).
 #[derive(Debug, Clone)]
 pub struct Layout {
     root: PathBuf,
+    records: Arc<dyn Records>,
 }
 
-/// Reads and writes of the two small files take turns (the Matrix thread runs commands as tasks).
-static FILES: Mutex<()> = Mutex::new(());
+/// A read with the write that follows it takes its turn (the Matrix thread runs commands as tasks).
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Where an entry of the list says which sign-in it was (the list is in that order), and that its store is still to be removed.
+const SINCE: &str = "since";
+const REMOVE: &str = "remove";
 
 impl Layout {
-    pub fn new(root: PathBuf) -> Layout {
-        Layout { root }
+    pub fn new(root: PathBuf, records: Arc<dyn Records>) -> Layout {
+        Layout { root, records }
     }
 
     pub fn root(&self) -> &std::path::Path {
@@ -87,24 +81,11 @@ impl Layout {
         self.root.join(id)
     }
 
-    fn read<T: Default + for<'a> Deserialize<'a>>(&self, name: &str) -> Result<T, String> {
-        match fsutil::read_to_string(self.root.join(name)) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{name} of the Matrix client is damaged: {e}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-            Err(e) => Err(format!("{name} of the Matrix client cannot be read: {e}")),
-        }
-    }
-
-    fn write<T: Serialize>(&self, name: &str, value: &T) -> Result<(), String> {
-        fsutil::ensure_private_dir(&self.root).map_err(|e| format!("the folder of the Matrix client cannot be made: {e}"))?;
-        let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-        fsutil::write_atomic_private(&self.root.join(name), text.as_bytes()).map_err(|e| format!("{name} of the Matrix client cannot be written: {e}"))
-    }
-
     /// The accounts, in the order they signed in.
     pub fn accounts(&self) -> Result<Vec<Record>, String> {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(self.read::<Index>("accounts.json")?.accounts)
+        let mut entries: Vec<Value> = self.records.read(ACCOUNTS)?.into_values().filter(|e| e.get("user_id").is_some()).collect();
+        entries.sort_by_key(|e| e[SINCE].as_u64().unwrap_or(u64::MAX));
+        entries.into_iter().map(|e| serde_json::from_value(e).map_err(|e| format!("an account of the Matrix client is damaged: {e}"))).collect()
     }
 
     /// An account by Shale's id or by its Matrix user ID.
@@ -112,47 +93,37 @@ impl Layout {
         Ok(self.accounts()?.into_iter().find(|a| a.id == id_or_user || a.user_id == id_or_user))
     }
 
-    /// Add an account, or replace the one with the same id.
+    /// Add an account, or replace the one with the same id. An account that signed in is not one to remove.
     pub fn save(&self, record: &Record) -> Result<(), String> {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        let mut index = self.read::<Index>("accounts.json")?;
-        match index.accounts.iter_mut().find(|a| a.id == record.id) {
-            Some(old) => *old = record.clone(),
-            None => index.accounts.push(record.clone()),
-        }
-        self.write("accounts.json", &index)
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self.records.read(ACCOUNTS)?;
+        let since = entries.get(&record.id).and_then(|e| e[SINCE].as_u64()).unwrap_or_else(|| entries.values().filter_map(|e| e[SINCE].as_u64()).max().map_or(0, |n| n.saturating_add(1)));
+        let mut entry = serde_json::to_value(record).map_err(|e| e.to_string())?;
+        entry[SINCE] = since.into();
+        self.records.write(ACCOUNTS, Entries::from([(record.id.clone(), entry)]), Vec::new())
     }
 
     /// Take an account out of the list.
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        let mut index = self.read::<Index>("accounts.json")?;
-        index.accounts.retain(|a| a.id != id);
-        self.write("accounts.json", &index)
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        self.records.write(ACCOUNTS, Entries::new(), vec![id.to_string()])
     }
 
     /// The client ID registered at an account service, if there is one.
     pub fn client_id(&self, issuer: &str) -> Option<String> {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        self.read::<Clients>("clients.json").ok()?.clients.get(issuer).cloned()
+        self.records.read(CLIENTS).ok()?.get(issuer)?.as_str().map(str::to_string)
     }
 
     /// Remember a client ID of an account service.
     pub fn set_client_id(&self, issuer: &str, client_id: &str) -> Result<(), String> {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        let mut clients = self.read::<Clients>("clients.json")?;
-        clients.clients.insert(issuer.to_string(), client_id.to_string());
-        self.write("clients.json", &clients)
+        self.records.write(CLIENTS, Entries::from([(issuer.to_string(), client_id.into())]), Vec::new())
     }
 
     /// Forget the client ID of an account service (the service no longer knows it, or a sign-in with it failed: the next one registers again).
     pub fn forget_client_id(&self, issuer: &str) {
-        let _turn = FILES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(mut clients) = self.read::<Clients>("clients.json") {
-            if clients.clients.remove(issuer).is_some() {
-                // a file that cannot be written leaves the old id: the next sign-in tries it and forgets it again
-                let _ = self.write("clients.json", &clients);
-            }
+        if self.client_id(issuer).is_some() {
+            // a write that fails leaves the old id: the next sign-in tries it and forgets it again
+            let _ = self.records.write(CLIENTS, Entries::new(), vec![issuer.to_string()]);
         }
     }
 
@@ -167,30 +138,30 @@ impl Layout {
         }
     }
 
-    /// The file that says the store of `id` is still to be removed (a removal that did not work, tried again at the next start).
-    fn pending_file(&self, id: &str) -> PathBuf {
-        self.root.join(format!("{id}.remove"))
-    }
-
     /// Note that the store of `id` could not be removed now, so that [`Layout::finish_pending_removals`] does it at the next start.
     pub fn mark_store_for_removal(&self, id: &str) -> Result<(), String> {
-        fsutil::write_atomic_private(&self.pending_file(id), b"remove\n").map_err(|e| format!("the removal cannot be noted: {e}"))
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entry = self.records.read(ACCOUNTS)?.remove(id).unwrap_or_else(|| serde_json::json!({ "id": id }));
+        entry[REMOVE] = true.into();
+        self.records.write(ACCOUNTS, Entries::from([(id.to_string(), entry)]), Vec::new()).map_err(|e| format!("the removal cannot be noted: {e}"))
     }
 
-    /// Remove the stores that an earlier removal left behind (one try each, at the start of the Matrix thread). A store that is
-    /// gone takes its note and its entry of the list with it: its secrets went when the person forgot the account. Returns
+    /// Remove the stores that an earlier removal left behind (one try each, before the first command). A store that is
+    /// gone takes its entry of the list with it: its secrets went when the person forgot the account. Returns
     /// what could not be removed yet, with why.
     pub fn finish_pending_removals(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&self.root) else { return vec![] };
+        let entries = match self.records.read(ACCOUNTS) {
+            Ok(entries) => entries,
+            Err(e) => return vec![e],
+        };
         let mut failed = vec![];
-        for note in entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "remove")) {
-            let Some(id) = note.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
-            match self.try_remove_store(&id) {
+        // only a name that is a folder of its own in the data folder is ever removed
+        for (id, _) in entries.iter().filter(|(id, e)| e[REMOVE] == true && local_id(id) == **id) {
+            match self.try_remove_store(id) {
                 Ok(()) => {
-                    let _ = self.remove(&id);
-                    let _ = std::fs::remove_file(&note);
+                    let _ = self.remove(id);
                 }
-                Err(e) => failed.push(format!("{}: {e}", self.store_dir(&id).display())),
+                Err(e) => failed.push(format!("{}: {e}", self.store_dir(id).display())),
             }
         }
         failed
@@ -224,6 +195,10 @@ mod tests {
     use super::*;
     use test_dir::TestDir;
 
+    fn layout(dir: &TestDir) -> Layout {
+        Layout::new(dir.path().join("matrix"), crate::testkit::records(dir.path()))
+    }
+
     fn record(id: &str, user: &str) -> Record {
         Record { id: id.into(), user_id: user.into(), device_id: "DEV".into(), homeserver: "https://matrix.example.org".into(), method: Method::OAuth, client_id: Some("CLIENT".into()), hosts: Vec::new() }
     }
@@ -232,11 +207,10 @@ mod tests {
     #[test]
     fn sec_065_a_record_keeps_the_servers_of_the_account_service_and_an_old_record_has_none() {
         let dir = TestDir::new("matrix-account-hosts");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         // a record written before the field existed
-        std::fs::create_dir_all(layout.root()).unwrap();
-        let old = r#"{"accounts":[{"id":"a1","user_id":"@alice:example.org","device_id":"D","homeserver":"https://matrix.example.org","method":"oauth","client_id":"C"}]}"#;
-        std::fs::write(layout.root().join("accounts.json"), old).unwrap();
+        let old = serde_json::json!({"id":"a1","user_id":"@alice:example.org","device_id":"D","homeserver":"https://matrix.example.org","method":"oauth","client_id":"C","since":0});
+        crate::testkit::records(dir.path()).write(ACCOUNTS, Entries::from([("a1".to_string(), old)]), Vec::new()).unwrap();
         let loaded = layout.accounts().unwrap();
         assert_eq!(loaded.len(), 1, "an old record still loads");
         assert!(loaded[0].hosts.is_empty());
@@ -250,7 +224,7 @@ mod tests {
     #[test]
     fn chat_230_the_accounts_are_a_list_without_secrets_in_the_owner_only_folder() {
         let dir = TestDir::new("matrix-accounts");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         assert_eq!(layout.accounts().unwrap(), vec![], "nothing before the first sign-in");
         layout.save(&record("a1", "@alice:example.org")).unwrap();
         layout.save(&record("a2", "@bob:example.org")).unwrap();
@@ -265,33 +239,28 @@ mod tests {
         assert_eq!(layout.find("nobody").unwrap(), None);
         layout.remove("a1").unwrap();
         assert_eq!(layout.accounts().unwrap().len(), 1);
-        let text = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("records-accounts.json")).unwrap();
         assert!(!text.contains("token") && !text.contains("key"), "no secret field: {text}");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(layout.root()).unwrap().permissions().mode() & 0o777, 0o700);
-            assert_eq!(std::fs::metadata(layout.root().join("accounts.json")).unwrap().permissions().mode() & 0o777, 0o600);
-        }
     }
 
     // spec: CHAT-230
     #[test]
     fn chat_230_a_damaged_list_is_an_error_and_not_replaced() {
         let dir = TestDir::new("matrix-damaged");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         layout.save(&record("a1", "@alice:example.org")).unwrap();
-        std::fs::write(layout.root().join("accounts.json"), "{ not json").unwrap();
+        let file = dir.path().join("records-accounts.json");
+        std::fs::write(&file, "{ not json").unwrap();
         assert!(layout.accounts().unwrap_err().contains("damaged"));
         assert!(layout.save(&record("a2", "@bob:example.org")).is_err(), "it is not overwritten with a list of one");
-        assert_eq!(std::fs::read_to_string(layout.root().join("accounts.json")).unwrap(), "{ not json");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
     }
 
     // spec: CHAT-222
     #[test]
     fn chat_222_a_client_id_is_kept_per_issuer_and_can_be_forgotten() {
         let dir = TestDir::new("matrix-clients");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         assert_eq!(layout.client_id("https://auth.example.org/"), None);
         layout.set_client_id("https://auth.example.org/", "C1").unwrap();
         layout.set_client_id("https://other.example.org/", "C2").unwrap();
@@ -329,7 +298,7 @@ mod tests {
     #[test]
     fn chat_230_the_store_folder_is_removed_and_a_missing_one_is_fine() {
         let dir = TestDir::new("matrix-store-remove");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
         std::fs::write(layout.store_dir("a1").join("x.sqlite3"), b"x").unwrap();
         layout.try_remove_store("a1").unwrap();
@@ -341,7 +310,7 @@ mod tests {
     #[test]
     fn chat_227_a_store_that_could_not_be_removed_is_removed_at_the_next_start_with_its_entry_of_the_list() {
         let dir = TestDir::new("matrix-store-pending");
-        let layout = Layout::new(dir.path().join("matrix"));
+        let layout = layout(&dir);
         layout.save(&record("a1", "@alice:example.org")).unwrap();
         layout.save(&record("a2", "@bob:example.org")).unwrap();
         for id in ["a1", "a2", "a3"] {
@@ -356,6 +325,7 @@ mod tests {
         assert!(layout.store_dir("a2").is_dir(), "a store that was not noted stays");
         assert_eq!(layout.accounts().unwrap().iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a2"], "the forgotten account is off the list");
         assert!(layout.finish_pending_removals().is_empty(), "the notes went with the stores");
-        assert!(!layout.root().join("a1.remove").exists());
+        let left = std::fs::read_to_string(dir.path().join("records-accounts.json")).unwrap();
+        assert!(!left.contains("a1") && !left.contains("a3"), "{left}");
     }
 }

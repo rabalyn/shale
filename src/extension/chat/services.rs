@@ -5,17 +5,18 @@
 
 use super::hosts::{hosts_for, Ask, Decision, RunHosts};
 use super::session;
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::ServiceHandler;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, AccountSession, ChatAck, Family, Manifest, NetAllow, NetAllowAnswer, NetAllowReason, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
+use shale_source_protocol::{feature, methods, AccountSession, ChatAck, Family, Manifest, NetAllow, NetAllowAnswer, NetAllowReason, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::mpsc::{sync_channel, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The add-ons that are handed their own session (`session-secret`, EXT-171): the one named exception to "an add-on never gets a token". The host
 /// keeps the tokens of such an add-on and hands them back to it, and to no other.
@@ -42,6 +43,8 @@ const WAITING: usize = 64;
 pub struct ChatServices {
     /// The thread that writes the sessions into the keyring, one after the other in the order they came (made at the first session).
     keeper: Mutex<Option<SyncSender<Keep>>>,
+    /// The add-on's documents, where this stands for all of the host's services (a command without the window, EXT-485).
+    state: OnceLock<DeviceStore>,
     addon: String,
     hosts: Arc<RunHosts>,
     /// The device ids the server gave, by account, as `account/session` told them; the window puts them into the account's record.
@@ -86,9 +89,16 @@ impl ChatServices {
             addon: addon.to_string(),
             hosts: hosts_for(addon),
             keeper: Mutex::new(None),
+            state: OnceLock::new(),
             #[cfg(test)]
             devices: Devices::default(),
         })
+    }
+
+    /// Serves `device/state` too: for a host that has no [`Services`](crate::extension::app::services::Services) in front of this.
+    pub fn keep_state(&self, store: DeviceStore) {
+        // (set once, right after the construction)
+        let _ = self.state.set(store);
     }
 
     /// Whether `method` is one of the requests this handles; any other goes to the generic services.
@@ -217,6 +227,10 @@ impl ServiceHandler for ChatServices {
         match request.method.as_str() {
             ACCOUNT_SESSION => self.keeping()(&Self::checked(request, accounts, features)?),
             NET_ALLOW => self.allow(request, accounts, features),
+            methods::DEVICE_STATE => match self.state.get() {
+                Some(store) if features.iter().any(|f| f == feature::DEVICE_STATE) => store.handle(&request.params),
+                _ => Err(refused(methods::DEVICE_STATE, feature::DEVICE_STATE)),
+            },
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other}"))),
         }
     }

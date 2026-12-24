@@ -6,11 +6,45 @@
 
 use super::backend::AccountBook;
 use crate::chat::backend::AccountRow;
+use crate::extension::services::device_state::DeviceStore;
 use serde_json::{json, Value};
+use shale_source_protocol::{StateDecl, StateKind};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The file in the add-on's folder.
 pub const FILE: &str = "accounts.json";
+
+/// The documents the add-on's manifest declares (EXT-486): the accounts and the client ids.
+const DOCUMENT: &str = "accounts";
+const CLIENTS: &str = "clients";
+const MAX_SIZE: u64 = 1 << 20;
+
+fn declared() -> [StateDecl; 2] {
+    let decl = |id: &str, kind| StateDecl { id: id.to_string(), kind, max_size: MAX_SIZE };
+    [decl(DOCUMENT, StateKind::Data), decl(CLIENTS, StateKind::Cache)]
+}
+
+/// The core's store of the add-on whose folder is `dir`; none for a folder that is not where an add-on's is.
+fn store_of(dir: &Path) -> Option<DeviceStore> {
+    let data_root = crate::extension::launch::data_root_of(dir, super::MATRIX)?;
+    Some(DeviceStore::new(data_root, super::MATRIX, &declared()))
+}
+
+/// What a `write` of the store takes.
+fn write_record(store: &DeviceStore, id: &str, record: &Value) -> Result<(), String> {
+    let set = BTreeMap::from([(id.to_string(), record.clone())]);
+    let params = json!({"op": "write", "document": DOCUMENT, "set": set});
+    store.handle(&params).map(|_| ()).map_err(|e| e.message)
+}
+
+/// The accounts of the core's store in the order they signed in, `None` while the add-on's own file is the list still.
+fn stored(store: &DeviceStore) -> Result<Option<Value>, String> {
+    let Some(entries) = store.document(DOCUMENT).map_err(|e| e.message)? else { return Ok(None) };
+    let mut records: Vec<Value> = entries.into_iter().map(|(_, r)| r).filter(|r| r["user_id"].is_string()).collect();
+    records.sort_by_key(|r| r["since"].as_u64().unwrap_or(u64::MAX));
+    Ok(Some(json!({"accounts": records})))
+}
 
 /// What the host reads of a record besides what [`AccountRow`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +56,11 @@ pub struct Record {
 
 /// The whole file as JSON; a file that is not there is an empty list, and one that cannot be read or is not JSON is told in words.
 fn read_file(dir: &Path) -> Result<Value, String> {
+    if let Some(store) = store_of(dir) {
+        if let Some(file) = stored(&store)? {
+            return Ok(file);
+        }
+    }
     match crate::fsutil::read_to_string(dir.join(FILE)) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| format!("The list of Matrix accounts is damaged: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({"accounts": []})),
@@ -31,6 +70,11 @@ fn read_file(dir: &Path) -> Result<Value, String> {
 
 fn text(record: &Value, field: &str) -> String {
     record[field].as_str().unwrap_or_default().to_string()
+}
+
+/// The records as they are; a list that cannot be read is none.
+pub(super) fn values(dir: &Path) -> Vec<Value> {
+    read_file(dir).ok().and_then(|mut file| file["accounts"].as_array_mut().map(std::mem::take)).unwrap_or_default()
 }
 
 /// The records of the folder `dir`, in the order of the file; a record without an id is left out.
@@ -61,6 +105,10 @@ pub fn set_homeserver(dir: &Path, id: &str, homeserver: &str) -> Result<bool, St
     let mut file = read_file(dir)?;
     let Some(record) = file["accounts"].as_array_mut().and_then(|list| list.iter_mut().find(|r| r["id"].as_str() == Some(id))) else { return Ok(false) };
     record["homeserver"] = Value::String(homeserver.to_string());
+    if let Some(store) = store_of(dir).filter(|s| matches!(s.document(DOCUMENT), Ok(Some(_)))) {
+        write_record(&store, id, record)?;
+        return Ok(true);
+    }
     let bytes = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic_private(&dir.join(FILE), bytes.as_bytes()).map_err(|e| format!("The list of Matrix accounts cannot be written: {e}"))?;
     Ok(true)
@@ -97,6 +145,13 @@ mod tests {
     pub(crate) fn write(dir: &Path, records: Value) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(FILE), json!({"accounts": records}).to_string()).unwrap();
+    }
+
+    // spec: EXT-486
+    #[test]
+    fn ext_486_the_core_reads_the_documents_as_the_add_on_declares_them() {
+        let manifest: shale_source_protocol::Manifest = toml::from_str(include_str!("../../../crates/shale-addon-matrix/manifest.toml")).unwrap();
+        assert_eq!(manifest.state, declared());
     }
 
     // spec: EXT-181, EXT-170

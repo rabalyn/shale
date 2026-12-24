@@ -646,6 +646,29 @@ pub(crate) fn must_junction(target: &Path, link: &Path) {
     assert!(out.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&out.stdout));
 }
 
+/// Opens a plain file for reading: a link is not followed and nothing but a file is read (a pipe would block), EXT-482.
+pub fn open_plain_file(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: the link itself is opened, and it is not a file
+        options.custom_flags(0x0020_0000);
+    }
+    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let file = options.open(path).map_err(named)?;
+    if !file.metadata().map_err(named)?.is_file() {
+        return Err(io::Error::other(format!("{} is not a file", path.display())));
+    }
+    Ok(file)
+}
+
 #[cfg(test)]
 mod guard_tests;
 

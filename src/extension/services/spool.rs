@@ -121,7 +121,7 @@ impl Spool {
                 return Err(io_err(format!("the blob is {} bytes, more than the cap of {max}", handle.size)));
             }
             let mut bytes = Vec::new();
-            open_plain_file(&abs)?.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+            crate::fsutil::open_plain_file(&abs)?.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() as u64 != handle.size || crate::digest::sha256_hex(&bytes) != handle.sha256 {
                 return Err(io_err("the blob is not what its handle says"));
             }
@@ -135,7 +135,7 @@ impl Spool {
     /// handle says (its size) or `offset` is past the end.
     pub fn read_range(&self, handle: &BlobHandle, offset: u64, max: usize) -> io::Result<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
-        let mut file = open_plain_file(&self.abs(handle)?)?;
+        let mut file = crate::fsutil::open_plain_file(&self.abs(handle)?)?;
         if file.metadata()?.len() != handle.size || offset > handle.size {
             return Err(io_err("the blob is not what its handle says"));
         }
@@ -174,29 +174,6 @@ pub fn make_folder(dir: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir_all(dir),
         Err(e) => Err(e),
     }
-}
-
-/// Opens a plain file for reading: a link is not followed and nothing but a file is read (a pipe would block), EXT-482.
-pub(crate) fn open_plain_file(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT: the link itself is opened, and it is not a file
-        options.custom_flags(0x0020_0000);
-    }
-    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-    let file = options.open(path).map_err(named)?;
-    if !file.metadata().map_err(named)?.is_file() {
-        return Err(io_err(format!("{} is not a file", path.display())));
-    }
-    Ok(file)
 }
 
 fn files_below(dir: &Path) -> Vec<PathBuf> {

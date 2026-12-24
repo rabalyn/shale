@@ -16,7 +16,13 @@ fn started() -> (TestDir, Arc<Outbox>, Arc<Service>, Host) {
     let (writer, reader) = pipe();
     let (to_helper, helper_reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writer)));
-    let service = Service::start(out.clone(), dir.path().to_path_buf(), Some(dir.path().join("exchange")), Route::Direct).unwrap();
+    // (the two lists are files of the folder: no host of these tests answers `device/state`)
+    let config: fn(std::path::PathBuf, crate::Services) -> crate::Config = |root, services| {
+        let records = crate::testkit::records(&root);
+        crate::Config::new(root, crate::Services { records, ..services })
+    };
+    let resolver = Arc::new(crate::net::SystemResolver { local: false });
+    let service = Service::start_configured(out.clone(), dir.path().to_path_buf(), Some(dir.path().join("exchange")), Route::Direct, resolver, config).unwrap();
     let (reading, matrix) = (out.clone(), Arc::new(crate::server::Matrix(service.clone())));
     // ends when the test drops its end of the pipe
     std::thread::spawn(move || threaded::serve(helper_reads, &reading, &matrix, &threaded::Options::default()));
@@ -224,7 +230,7 @@ fn ext_165_a_request_with_bad_params_a_command_this_version_does_not_know_or_an_
 #[test]
 fn ext_175_usage_lists_the_size_of_each_accounts_store() {
     let (dir, _out, service, _host) = started();
-    let layout = Layout::new(dir.path().to_path_buf());
+    let layout = Layout::new(dir.path().to_path_buf(), crate::testkit::records(dir.path()));
     layout.save(&accounts::Record { id: "a1".into(), user_id: "@a:x".into(), device_id: "D".into(), homeserver: "https://x".into(), method: accounts::Method::Sso, client_id: None, hosts: vec![] }).unwrap();
     std::fs::create_dir_all(layout.store_dir("a1").join("sub")).unwrap();
     std::fs::write(layout.store_dir("a1").join("a.sqlite3"), vec![0u8; 700]).unwrap();

@@ -144,11 +144,14 @@ impl DeviceStore {
         if existed && entries == before {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "entries": entries })).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
-        if bytes.len() as u64 > decl.max_size {
-            return Err(RpcError::new(INVALID_PARAMS, format!("{:?} would have {} bytes, more than the {} the manifest declares: nothing was written", decl.id, bytes.len(), decl.max_size)));
-        }
-        fsutil::refuse_link_at(&path).and_then(|()| fsutil::write_atomic_private(&path, &bytes)).map_err(|e| internal("could not write", &path, &e))
+        store(&path, decl, &entries)
+    }
+
+    /// The entries of a document of no account and no vault, as the core itself reads it: `None` when it has none yet.
+    pub fn document(&self, document: &str) -> Result<Option<Entries>, RpcError> {
+        let (dir, _lock) = self.lock(&folder_name(None, None))?;
+        let (entries, existed) = load(&dir, self.decl(document)?)?;
+        Ok(existed.then_some(entries))
     }
 
     /// The folders of the add-on, with their names.
@@ -202,6 +205,15 @@ impl DeviceStore {
         let folders = self.folders().unwrap_or_default();
         folders.iter().filter_map(|(_, d)| std::fs::read_dir(d).ok()).flat_map(|rd| rd.flatten()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
     }
+}
+
+/// Writes the whole file of a document, when it is within its size.
+fn store(path: &Path, decl: &StateDecl, entries: &Entries) -> Result<(), RpcError> {
+    let bytes = serde_json::to_vec(&serde_json::json!({ "format": FORMAT, "entries": entries })).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+    if bytes.len() as u64 > decl.max_size {
+        return Err(RpcError::new(INVALID_PARAMS, format!("{:?} would have {} bytes, more than the {} the manifest declares: nothing was written", decl.id, bytes.len(), decl.max_size)));
+    }
+    fsutil::refuse_link_at(path).and_then(|()| fsutil::write_atomic_private(path, &bytes)).map_err(|e| internal("could not write", path, &e))
 }
 
 fn file_of(dir: &Path, decl: &StateDecl) -> PathBuf {
@@ -280,6 +292,12 @@ fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
         StateKind::Data => Err(damaged(&kept, &why)),
     }
 }
+
+#[path = "device_state_takeover.rs"]
+mod takeover;
+#[cfg(test)]
+pub use takeover::stop_after;
+pub use takeover::TakeOver;
 
 #[cfg(test)]
 #[path = "device_state_tests.rs"]

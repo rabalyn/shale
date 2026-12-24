@@ -226,7 +226,7 @@ fn stage_folder(vault_root: &Path) -> Result<PathBuf, String> {
 /// a helper (or what is left of it) changed since the run looked at it refuses the whole import, before anything is in place (EXT-482).
 fn stage_media(m: &PlannedMedia, to: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{} could not be copied ({e}); nothing was imported", m.from.display());
-    let file = crate::extension::services::spool::open_plain_file(&m.from).map_err(failed)?;
+    let file = crate::fsutil::open_plain_file(&m.from).map_err(failed)?;
     crate::fsutil::copy_new_plain_from(&mut file.take(m.size.saturating_add(1)), to).map_err(failed)?;
     let (sha256, size) = crate::media::dedup::hash_file(to).map_err(failed)?;
     if size != m.size || sha256 != m.sha256 {

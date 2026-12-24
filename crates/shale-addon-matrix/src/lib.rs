@@ -59,6 +59,7 @@ mod hostile;
 mod hub;
 pub mod model;
 pub mod net;
+pub mod records;
 pub mod server;
 pub mod service;
 pub mod sessions;
@@ -316,7 +317,7 @@ impl MatrixHandle {
         let runtime = runtime()?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
-        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.services, config.signin_timeout, config.allow_local_http));
+        let hub = Arc::new(Hub::new(Layout::new(config.root, config.services.records.clone()), Out { events: events_out, notify: Arc::new(notify) }, config.services, config.signin_timeout, config.allow_local_http));
         let thread = std::thread::Builder::new().name("shale-matrix".into()).spawn(move || runtime.block_on(serve(commands, hub))).map_err(|e| format!("the Matrix thread did not start: {e}"))?;
         Ok(MatrixHandle { input, events, thread: Some(thread) })
     }
@@ -352,11 +353,15 @@ impl Drop for MatrixHandle {
 /// cancels the tasks still running; a sign-in that waits for the browser is cancelled first, since its wait
 /// blocks a thread of the runtime.
 async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
-    // the stores that an earlier removal could not take away (Windows holds the files of a store that is open)
-    for failed in hub.layout.finish_pending_removals() {
-        tracing::debug!(failed, "a store that is to be removed could not be removed yet");
-    }
+    let mut removed = false;
     while let Some(Input::Command(command)) = commands.recv().await {
+        // the stores that an earlier removal could not take away (Windows holds the files of a store that is open), before the
+        // first command: the host answers only once the connection is open
+        if !std::mem::replace(&mut removed, true) {
+            for failed in hub.layout.finish_pending_removals() {
+                tracing::debug!(failed, "a store that is to be removed could not be removed yet");
+            }
+        }
         let hub = hub.clone();
         // the settings are stored at once, before any command after them runs: a client that is built next has them
         if let Command::SetPolicy(new) = &command {

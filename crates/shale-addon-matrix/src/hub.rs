@@ -64,6 +64,8 @@ pub struct Services {
     pub sessions: Arc<dyn Sessions>,
     pub browser: Arc<dyn Browser>,
     pub net: Network,
+    /// The host's store of the two small lists (EXT-485).
+    pub records: Arc<dyn crate::records::Records>,
 }
 
 /// What the Matrix thread holds: the files, the signed-in clients and the sign-in that waits for the browser.

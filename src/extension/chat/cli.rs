@@ -11,6 +11,7 @@ use super::services::ChatServices;
 use super::source::ChatLink;
 use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
 use crate::extension::host::{Host, Pending, Status};
+use crate::extension::services::device_state::DeviceStore;
 use crate::extension::services::spool::Spool;
 use crate::extension::services::ServiceHandler;
 use serde_json::{json, Value};
@@ -135,11 +136,15 @@ fn real_env() -> Result<Env, String> {
     let data = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir);
     let installer = crate::extension::app::system_installer(&data);
     let helper = installer.helper(super::MATRIX).ok_or_else(|| "The Matrix add-on is not installed: install it in Settings → Add-ons of the window first.".to_string())?;
-    let caps = installer.manifest(super::MATRIX).map(|m| m.capabilities).unwrap_or_default();
+    let manifest = installer.manifest(super::MATRIX);
+    crate::extension::takeover::before_start(&data, super::MATRIX, manifest.as_ref()).map_err(|e| format!("The Matrix add-on is not started: {e}"))?;
+    let services = ChatServices::new(super::MATRIX);
+    services.keep_state(DeviceStore::new(&data, super::MATRIX, manifest.as_ref().map_or(&[], |m| &m.state)));
+    let caps = manifest.map(|m| m.capabilities).unwrap_or_default();
     let launcher = crate::extension::app::system_launchers(&data).launcher(super::MATRIX, helper, caps).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let mut config = crate::extension::host::Config::new(super::MATRIX, Arc::new(|| {}));
-    config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();
-    config.services = Some(ChatServices::new(super::MATRIX) as Arc<dyn ServiceHandler>);
+    config.features = feature::V1_2.iter().chain([&feature::DEVICE_STATE]).map(|f| (*f).to_string()).collect();
+    config.services = Some(services as Arc<dyn ServiceHandler>);
     let host = Host::new(config, launcher).map_err(|e| format!("The Matrix add-on cannot be started: {e}"))?;
     let dir = super::accounts_root();
     Ok(Env {
