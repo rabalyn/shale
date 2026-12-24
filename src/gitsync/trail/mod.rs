@@ -65,7 +65,8 @@ impl Place {
 }
 
 fn keys_of(code: &str) -> Result<Keys, CodeError> {
-    Ok(Keys::new(&code::read(code)?))
+    let key = code::read(code)?;
+    Ok(Keys::new(&key))
 }
 
 /// The code this device keeps for the vault; none: it takes no part. The keyring is asked only for
@@ -86,6 +87,7 @@ pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Resul
     let folder = store::read(vault, &keys)?;
     let mut local = Local::load(&dir)?;
     let kept = local.clone();
+    local.take(keys.id());
     let generation = folder.generation_of(keys.id()).unwrap_or(0).max(local.generation).max(1);
     if folder.newest() > generation {
         return Ok(Done { stale: true, left_out: 0 });
@@ -111,17 +113,26 @@ pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Resul
     Ok(Done { stale: false, left_out })
 }
 
+/// The bytes the checked replace expects, the generation and the content of this device's file.
+type OwnFile = (Option<Vec<u8>>, Option<u32>, Trail);
+
 /// This device's file: what the checked replace expects, its generation and its content. A device
 /// without an ID gets one, and so does one whose file does not open: that file is left (SYNC-217).
-fn own_trail(vault: &Path, keys: &Keys, local: &mut Local) -> Result<(Option<Vec<u8>>, Option<u32>, Trail), String> {
-    if !local.device.is_empty() {
-        match store::own(vault, keys, &local.device)? {
-            Own::Is(bytes, head, trail) => return Ok((Some(bytes), Some(head.generation), trail)),
-            Own::None => return Ok((None, None, Trail::default())),
-            Own::Closed(_) => {}
+/// Without a file of its own, what it saw before counts for nothing.
+fn own_trail(vault: &Path, keys: &Keys, local: &mut Local) -> Result<OwnFile, String> {
+    let found = if local.device.is_empty() { None } else { Some(store::own(vault, keys, &local.device)?) };
+    match found {
+        Some(Own::Is(bytes, head, trail)) => return Ok((Some(bytes), Some(head.generation), trail)),
+        // no ID yet, or a file that does not open: that one is left
+        None => local.renew()?,
+        Some(Own::Closed(why)) => {
+            tracing::warn!("this device's list of private notes does not open ({why:?}); it is left and a new one is started");
+            local.renew()?;
         }
+        Some(Own::None) => {}
     }
-    local.renew()?;
+    // the new file holds nothing: every note gets its first entry again
+    local.seen.clear();
     Ok((None, None, Trail::default()))
 }
 
@@ -129,11 +140,9 @@ fn own_trail(vault: &Path, keys: &Keys, local: &mut Local) -> Result<(Option<Vec
 /// after a write would find them again). Whether any was added.
 fn append(records: &mut Vec<Record>, new: Vec<Record>) -> bool {
     let before = records.len();
-    for r in new {
-        if records.iter().rev().find(|old| old.note == r.note) != Some(&r) {
-            records.push(r);
-        }
-    }
+    let last: std::collections::HashMap<keys::Id, &Record> = records.iter().map(|r| (r.note, r)).collect();
+    let new: Vec<Record> = new.into_iter().filter(|r| last.get(&r.note) != Some(&r)).collect();
+    records.extend(new);
     records.len() > before
 }
 
@@ -176,22 +185,36 @@ pub fn create(vault: &Path, tree: &TreeLock) -> Result<(Zeroizing<String>, Kept)
 
 /// Keeps a key for this device. When it had another one, its own file is written anew under the new
 /// key, empty, and every note is seen for the first time again: IDs and values are those of a key.
+///
+/// Whatever stops this half way heals at the next look (SYNC-217): the state names the key it
+/// belongs to and is saved first, so the state of a key that was not kept counts for nothing; the
+/// file is written only once its key is kept, and a file that is left under the old key is one
+/// that does not open.
 fn take_key(place: &Place, vault: &Path, code: &str, keys: &Keys, generation: u32, tree: &TreeLock) -> Result<Kept, String> {
     let mut local = Local::load(&place.state)?;
     let old = keep::load(&place.id, &place.keys)?.and_then(|c| keys_of(c.expose()).ok()).filter(|old| old.id() != keys.id());
-    if let Some(old) = old {
-        if !local.device.is_empty() {
-            if let Own::Is(bytes, _, trail) = store::own(vault, &old, &local.device)? {
-                let empty = Trail { computer: trail.computer, records: Vec::new() };
-                let new = format::encode(keys, &local.device, generation, &empty)?;
-                store::write_own(&tree.hold(), vault, &local.device, Some(&bytes), &new)?;
-            }
-        }
-        local.seen.clear();
-    }
+    local.take(keys.id());
     local.generation = generation;
     local.save(&place.state)?;
-    keep::save(&place.id, &place.keys, code)
+    let kept = keep::save(&place.id, &place.keys, code)?;
+    if let Some(old) = old {
+        // (the key is kept by now: a failure here must not hide its code from the person)
+        if let Err(e) = start_own_anew(vault, &old, keys, &local.device, generation, tree) {
+            tracing::warn!("this device's list of private notes stays under the old key: {e}");
+        }
+    }
+    Ok(kept)
+}
+
+/// Writes this device's file, which opens with `old`, empty under `keys`.
+fn start_own_anew(vault: &Path, old: &Keys, keys: &Keys, device: &str, generation: u32, tree: &TreeLock) -> Result<(), String> {
+    if device.is_empty() {
+        return Ok(());
+    }
+    let Own::Is(bytes, _, trail) = store::own(vault, old, device)? else { return Ok(()) };
+    let empty = Trail { computer: trail.computer, records: Vec::new() };
+    let new = format::encode(keys, device, generation, &empty)?;
+    store::write_own(&tree.hold(), vault, device, Some(&bytes), &new)
 }
 
 /// **Stop on this device**: forgets the key; with `remove_list` also deletes this device's own file
@@ -232,7 +255,7 @@ pub struct View {
 pub struct Reading {
     keys: Keys,
     device: String,
-    devices: std::collections::BTreeMap<String, Trail>,
+    devices: std::collections::BTreeMap<String, (Trail, merge::Index)>,
     books: Vec<String>,
 }
 
@@ -243,7 +266,14 @@ impl Reading {
         let dir = Place::existing(vault).ok_or(NO_ID)?.state;
         let keys = keys_of(code.expose()).map_err(|_| NOT_A_KEY.to_string())?;
         let files = store::read(vault, &keys)?.files.into_iter().map(|(d, _, t)| (d, t)).collect();
-        Ok(Some(Reading { device: Local::load(&dir)?.device, devices: merge::union(files), books: scan::books(vault), keys }))
+        let devices = merge::union(files)
+            .into_iter()
+            .map(|(d, t)| {
+                let index = merge::Index::new(&t.records);
+                (d, (t, index))
+            })
+            .collect();
+        Ok(Some(Reading { device: Local::load(&dir)?.device, devices, books: scan::books(vault), keys }))
     }
 
     /// What is said about the note `rel` with the text `text` (none: it is not there).
@@ -253,10 +283,10 @@ impl Reading {
         let source = text.and_then(|t| scan::number(&String::from_utf8_lossy(t))).zip(book).map(|(n, b)| self.keys.source_id(b, &n));
         let here = text.map(|t| self.keys.version(t));
         let own = self.devices.get(&self.device);
-        let mine = own.map(|t| merge::of_note(&t.records, note, source)).unwrap_or_default();
+        let mine = own.map(|(t, i)| i.of_note(&t.records, note, source)).unwrap_or_default();
         let mut view = View::default();
-        for (device, trail) in &self.devices {
-            let records = merge::of_note(&trail.records, note, source);
+        for (device, (trail, index)) in &self.devices {
+            let records = index.of_note(&trail.records, note, source);
             view.lines.extend(records.iter().map(|r| Line { computer: trail.computer.clone(), day: r.day, deleted: r.kind == Kind::Deleted, renamed: r.kind == Kind::Renamed, first: r.kind == Kind::FirstSeen }));
             if *device != self.device {
                 view.others.extend(merge::verdict(here, &mine, &records).map(|v| (trail.computer.clone(), v)));
@@ -268,7 +298,7 @@ impl Reading {
 
     /// How many notes other devices list that are neither here nor renamed to one that is.
     fn elsewhere(&self, here: &std::collections::HashSet<keys::Id>) -> usize {
-        let records = || self.devices.iter().filter(|(d, _)| **d != self.device).flat_map(|(_, t)| &t.records);
+        let records = || self.devices.iter().filter(|(d, _)| **d != self.device).flat_map(|(_, (t, _))| &t.records);
         let renamed: std::collections::HashSet<_> = records().filter_map(|r| r.earlier).collect();
         records().map(|r| r.note).filter(|n| !here.contains(n) && !renamed.contains(n)).collect::<std::collections::HashSet<_>>().len()
     }
@@ -290,7 +320,9 @@ pub fn status(vault: &Path) -> Result<Status, String> {
     let keys = keys_of(code.expose()).map_err(|_| NOT_A_KEY.to_string())?;
     let folder = store::read(vault, &keys)?;
     let dir = Place::existing(vault).ok_or(NO_ID)?.state;
-    let generation = folder.generation_of(keys.id()).unwrap_or(0).max(Local::load(&dir)?.generation);
+    let local = Local::load(&dir)?;
+    let own = if local.key == Some(keys.id()) { local.generation } else { 0 };
+    let generation = folder.generation_of(keys.id()).unwrap_or(0).max(own).max(1);
     Ok(Status { on: true, newer_key: folder.newest() > generation, files })
 }
 
@@ -311,7 +343,7 @@ pub fn differing(vault: &Path) -> Result<Option<Differing>, String> {
     let mut out = Differing::default();
     // (a key is not always the path's text: a name that is not UTF-8 is kept as its bytes)
     for rel in seen.keys().filter_map(|k| crate::git::names::path_of_key(k)) {
-        let Ok(text) = std::fs::read(vault.join(&rel)) else { continue };
+        let Ok(text) = crate::fsutil::read(vault.join(&rel)) else { continue };
         let others = reading.view(&rel, Some(&text)).others;
         out.notes.extend(others.into_iter().filter(|(_, v)| matches!(v, Verdict::Theirs | Verdict::Differ)).map(|(computer, v)| (rel.clone(), computer, v)));
     }

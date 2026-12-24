@@ -3,7 +3,7 @@
 
 use super::format::{Kind, Record, Trail, MAX_RECORDS, RECORD};
 use super::keys::Id;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The newest records of a note that a device always keeps, whatever their age.
 pub const ALWAYS: usize = 5;
@@ -37,22 +37,54 @@ pub fn union(files: Vec<(String, Trail)>) -> BTreeMap<String, Trail> {
     devices
 }
 
-/// The records about the note with the ID `note` (or the source's ID), the renamed ones too, in
-/// the order of the file.
-pub fn of_note<'a>(records: &'a [Record], note: Id, source: Option<Id>) -> Vec<&'a Record> {
-    let mut ids = HashSet::from([note]);
-    let fits = |r: &Record, ids: &HashSet<Id>| ids.contains(&r.note) || r.earlier.is_some_and(|e| ids.contains(&e)) || (source.is_some() && r.source == source);
-    loop {
-        let before = ids.len();
-        for r in records.iter().filter(|r| fits(r, &ids)) {
-            ids.insert(r.note);
-            ids.extend(r.earlier);
+#[cfg(test)]
+thread_local! {
+    /// Records looked at by [`Index::of_note`] on this thread.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where a device's records are by their IDs, so that asking about every note reads each record
+/// once and not all records for every note.
+pub struct Index {
+    by_note: HashMap<Id, Vec<usize>>,
+    by_source: HashMap<Id, Vec<usize>>,
+}
+
+impl Index {
+    pub fn new(records: &[Record]) -> Index {
+        let mut index = Index { by_note: HashMap::new(), by_source: HashMap::new() };
+        for (i, r) in records.iter().enumerate() {
+            for id in std::iter::once(r.note).chain(r.earlier) {
+                index.by_note.entry(id).or_default().push(i);
+            }
+            if let Some(source) = r.source {
+                index.by_source.entry(source).or_default().push(i);
+            }
         }
-        if ids.len() == before {
-            break;
-        }
+        index
     }
-    records.iter().filter(|r| fits(r, &ids)).collect()
+
+    /// The records about the note with the ID `note` (or the source's ID), the renamed ones too,
+    /// in the order of the file. `records` are those the index was made of.
+    pub fn of_note<'a>(&self, records: &'a [Record], note: Id, source: Option<Id>) -> Vec<&'a Record> {
+        let mut found = BTreeSet::new();
+        let mut seen = HashSet::new();
+        let mut ids = vec![note];
+        let mut next: &[usize] = source.and_then(|s| self.by_source.get(&s)).map_or(&[], Vec::as_slice);
+        loop {
+            for &i in next {
+                #[cfg(test)]
+                LOOKED.with(|n| n.set(n.get() + 1));
+                if found.insert(i) {
+                    ids.push(records[i].note);
+                    ids.extend(records[i].earlier);
+                }
+            }
+            let Some(id) = ids.pop() else { break };
+            next = if seen.insert(id) { self.by_note.get(&id).map_or(&[], Vec::as_slice) } else { &[] };
+        }
+        found.into_iter().map(|i| &records[i]).collect()
+    }
 }
 
 /// Whether the history of a device knows the state `value` (none: the note was deleted there).
@@ -158,7 +190,7 @@ mod tests {
         let a = record_of(1, 1, 5);
         let b = changed(1, 1, 2, 6);
         let c = changed(1, 2, 3, 1);
-        let got = union(vec![("d1".into(), file("one", &[a.clone(), b.clone()])), ("d1".into(), file("one", &[a.clone(), b.clone(), c.clone()])), ("d2".into(), file("two", &[a.clone()]))]);
+        let got = union(vec![("d1".into(), file("one", &[a.clone(), b.clone()])), ("d1".into(), file("one", &[a.clone(), b.clone(), c.clone()])), ("d2".into(), file("two", std::slice::from_ref(&a)))]);
         assert_eq!(got.len(), 2);
         assert_eq!(got["d1"].records, vec![a.clone(), b, c], "the day of the last one is the oldest: order is not by day");
         assert_eq!(got["d2"].records, vec![a]);
@@ -186,10 +218,10 @@ mod tests {
     fn sync_223_a_rename_and_a_source_id_are_followed() {
         let renamed = Record { earlier: Some([1; 16]), kind: Kind::Renamed, ..record_of(2, 5, 3) };
         let records = vec![record_of(1, 5, 1), renamed, record_of(3, 6, 1), Record { source: Some([7; 16]), ..record_of(4, 8, 2) }];
-        assert_eq!(of_note(&records, [2; 16], None).len(), 2);
-        assert_eq!(of_note(&records, [1; 16], None).len(), 2);
-        assert_eq!(of_note(&records, [9; 16], Some([7; 16])).len(), 1);
-        assert_eq!(of_note(&records, [9; 16], None).len(), 0);
+        assert_eq!(Index::new(&records).of_note(&records, [2; 16], None).len(), 2);
+        assert_eq!(Index::new(&records).of_note(&records, [1; 16], None).len(), 2);
+        assert_eq!(Index::new(&records).of_note(&records, [9; 16], Some([7; 16])).len(), 1);
+        assert_eq!(Index::new(&records).of_note(&records, [9; 16], None).len(), 0);
     }
 
     // spec: SYNC-222
@@ -220,5 +252,26 @@ mod tests {
         let mut few = records;
         trim_to(&mut few, today, 6);
         assert_eq!(few.iter().map(|r| r.note[0]).collect::<Vec<_>>(), [1, 1, 1, 1, 1, 3], "then the note gone longest");
+    }
+
+    // spec: SYNC-223
+    #[test]
+    fn sync_223_asking_about_every_note_looks_at_each_record_once() {
+        for notes in [100u32, 200] {
+            let records: Vec<Record> = (0..notes).map(|n| Record { note: id(n), ..record_of(0, 1, 1) }).collect();
+            let index = Index::new(&records);
+            LOOKED.with(|l| l.set(0));
+            for n in 0..notes {
+                assert_eq!(index.of_note(&records, id(n), None).len(), 1);
+            }
+            // once by the ID asked for, and once more for the note ID that record names
+            assert!(LOOKED.with(std::cell::Cell::get) <= 2 * notes as usize, "{notes}: {}", LOOKED.with(std::cell::Cell::get));
+        }
+    }
+
+    fn id(n: u32) -> Id {
+        let mut id = [0; 16];
+        id[..4].copy_from_slice(&n.to_le_bytes());
+        id
     }
 }

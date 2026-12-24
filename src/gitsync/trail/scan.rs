@@ -133,6 +133,18 @@ pub fn scan(git: &Git, vault: &Path, keys: &Keys, before: &State) -> Result<Scan
     Ok(scan)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Names made lower case by `changes` on this thread (the work SYNC-220 bounds).
+    static LOWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn lowered(key: &str) -> String {
+    #[cfg(test)]
+    LOWERED.with(|n| n.set(n.get() + 1));
+    key.to_lowercase()
+}
+
 /// The records of what changed from `before` to the scan, and what this device has seen then.
 pub fn changes(vault: &Path, before: &State, scan: Scan, today: u16) -> (Vec<Record>, State) {
     let Scan { mut now, kept, .. } = scan;
@@ -141,12 +153,13 @@ pub fn changes(vault: &Path, before: &State, scan: Scan, today: u16) -> (Vec<Rec
             now.insert(key.clone(), s.clone());
         }
     }
-    let exists = |key: &str| names::path_of_key(key).map_or(true, |p| vault.join(p).symlink_metadata().is_ok());
+    let exists = |key: &str| names::path_of_key(key).is_none_or(|p| vault.join(p).symlink_metadata().is_ok());
     // the notes that are not there any more, by value: a new note of the same value is the old one renamed
     let mut gone: BTreeMap<Id, Vec<&str>> = BTreeMap::new();
+    let there: HashSet<String> = now.keys().map(|k| lowered(k)).collect();
     for (key, s) in before.iter().filter(|(k, _)| !now.contains_key(*k)) {
         // (a rename that only changed the case leaves the old name "there" on some disks)
-        let case_only = now.keys().any(|n| n.to_lowercase() == key.to_lowercase());
+        let case_only = there.contains(&lowered(key));
         if case_only || !exists(key) {
             gone.entry(s.value).or_default().push(key);
         }
@@ -249,5 +262,19 @@ mod tests {
         let (records, state) = changes(&v, &first, s, TODAY);
         assert_eq!(records, vec![]);
         assert_eq!(state, first);
+    }
+
+    // spec: SYNC-220
+    #[test]
+    fn sync_220_many_deleted_among_many_present_are_compared_once_each() {
+        let dir = test_dir::TestDir::new("trail-many");
+        let seen = |n: u32| Seen { note: [n.to_le_bytes()[0]; 16], source: None, value: [n.to_le_bytes()[1]; 16], size: 1, modified: 1 };
+        for notes in [500, 1000] {
+            let before: State = (0..notes).map(|n| (format!("gone/{n}.md"), seen(n))).collect();
+            let now: State = (0..notes).map(|n| (format!("here/{n}.md"), seen(n + 40_000))).collect();
+            LOWERED.with(|l| l.set(0));
+            changes(dir.path(), &before, Scan { now, ..Default::default() }, TODAY);
+            assert_eq!(LOWERED.with(std::cell::Cell::get), 2 * notes as usize, "one for each name, not one for each pair");
+        }
     }
 }

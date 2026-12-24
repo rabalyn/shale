@@ -178,7 +178,7 @@ fn unpack(plain: &[u8]) -> Option<Trail> {
         return None;
     }
     let computer = std::str::from_utf8(name).ok()?.to_string();
-    let records = records.chunks_exact(RECORD).map(record).collect::<Option<Vec<_>>>()?;
+    let records = records.as_chunks::<RECORD>().0.iter().map(|r| record(r)).collect::<Option<Vec<_>>>()?;
     Some(Trail { computer, records })
 }
 
