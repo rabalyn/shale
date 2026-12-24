@@ -207,6 +207,10 @@ pub mod feature {
     /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.
     pub const CHAT_STORED: &str = "chat-stored";
 
+    /// The add-on holds messages that waited longer than a day until the person says (EXT-500, #1548): the notice `held` and the command `held`, and it sends what waits
+    /// again when the connection is back. Used only when both sides list it; it needs `chat-send`. Like [`CHAT_STORED`] it has no minor of its own.
+    pub const CHAT_HELD: &str = "chat-held";
+
     /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-418, #1501). Offered to the forge
     /// add-on only. Used only when both sides list it.
     pub const HTTP_TAIL: &str = "http-tail";

@@ -11,6 +11,7 @@
 
 use super::capped_media;
 use super::chat_map::{self, Ctx, DiffMapper};
+use super::chat_resend::{self, Gate, Signal};
 use super::chat_sdk;
 use super::hub::{Hub, Out};
 use super::Event;
@@ -35,6 +36,7 @@ use shale_source_protocol::scrub;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -82,6 +84,8 @@ pub(super) struct ChatRt {
     pub(super) keys: Arc<Notify>,
     /// the IDs of the messages given to the send queue, in the account's own store (EXT-414, #1545)
     pub(super) ids: super::chat_ids::IdBook,
+    /// the gate of the send queues (CHAT-584, `chat_resend`); only for a host that can ask about old messages (EXT-500)
+    resend: Option<UnboundedSender<Signal>>,
 }
 
 /// The outcome of a command with what it came with (the number of the connection, #1532, and the message's ID, #1545), when it came with any.
@@ -106,7 +110,11 @@ impl Hub {
     pub(super) async fn chat_start(&self, account: &str) {
         {
             let mut chats = lock(&self.chats);
-            if chats.contains_key(account) {
+            if let Some(slot) = chats.get(account) {
+                // the window may have missed a question
+                if let Slot::Running(rt) = slot {
+                    rt.signal(Signal::Retell);
+                }
                 return;
             }
             chats.insert(account.to_string(), Slot::Starting(vec![]));
@@ -123,7 +131,8 @@ impl Hub {
             Ok(c) => c,
             Err(why) => return failed(why),
         };
-        let rt = match ChatRt::start(account, client, self.out.clone(), self.policy.clone()).await {
+        let asks = self.asks.load(std::sync::atomic::Ordering::SeqCst);
+        let rt = match ChatRt::start(account, client, self.out.clone(), self.policy.clone(), asks).await {
             Ok(rt) => rt,
             Err(why) => return failed(why),
         };
@@ -193,6 +202,20 @@ pub(super) fn notified(notify: Arc<Notify>) -> impl futures_util::Stream<Item = 
     })
 }
 
+/// Gives the gate what the SDK's send queues tell, as long as the chat runs.
+async fn hear_queues(mut updates: tokio::sync::broadcast::Receiver<matrix_sdk::send_queue::SendQueueUpdate>, gate: UnboundedSender<Signal>) {
+    loop {
+        let signal = match updates.recv().await {
+            Ok(update) => chat_resend::signal_of(&update),
+            Err(RecvError::Lagged(_)) => Some(Signal::All),
+            Err(RecvError::Closed) => return,
+        };
+        if signal.is_some_and(|s| gate.send(s).is_err()) {
+            return;
+        }
+    }
+}
+
 /// How the sync services' states read to the person.
 /// A failed room list says why when it can: `reason` is the SDK's own error text (`diag::last_sync_error`, scrubbed), else the last error of the
 /// sync service, else the state the list failed in (the state itself carries no error, #1360, EXT-285).
@@ -223,7 +246,16 @@ fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustS
 }
 
 impl ChatRt {
-    async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>) -> Result<Arc<ChatRt>, String> {
+    async fn start(account: &str, client: Client, out: Out, policy: Arc<Mutex<SendPolicy>>, asks: bool) -> Result<Arc<ChatRt>, String> {
+        // before anything makes a room's queue: the gate alone switches them on (CHAT-584)
+        let gate = if asks {
+            super::chat_send::hold_queues(&client).await;
+            let updates = super::chat_send::queue_updates(&client);
+            let (signals, heard) = tokio::sync::mpsc::unbounded_channel();
+            Some((signals, heard, updates))
+        } else {
+            None
+        };
         // every media file of the account, avatars and thumbnails too, is read within the cap (SEC-059)
         capped_media::install(&client).await;
         let sync = SyncService::builder(client.clone()).with_offline_mode().build().await.map_err(|e| format!("The sync could not be set up: {e}"))?;
@@ -246,6 +278,7 @@ impl ChatRt {
             policy,
             keys: Arc::new(Notify::new()),
             ids: super::chat_ids::IdBook::new(),
+            resend: gate.as_ref().map(|(signals, _, _)| signals.clone()),
         });
         rt.publish_info(|_| {});
         // another device of the account asks to verify this one (CHAT-303); the handler does not keep the chat alive
@@ -260,7 +293,14 @@ impl ChatRt {
         });
         *lock(&rt.handler) = Some(handle);
         *lock(&rt.follow) = rt.follow_sync();
-        let tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms())), Task(tokio::spawn(rt.clone().watch_keys()))];
+        let mut tasks = vec![Task(tokio::spawn(rt.clone().watch_sync())), Task(tokio::spawn(rt.clone().watch_trust())), Task(tokio::spawn(rt.clone().watch_rooms())), Task(tokio::spawn(rt.clone().watch_keys()))];
+        if let Some((signals, heard, updates)) = gate {
+            let gate = Gate::new(super::chat_send::SdkQueues(rt.client.clone()), Arc::new(chat_resend::system_now));
+            let (out, account) = (rt.out.clone(), rt.account.clone());
+            let tell = move |update| out.send(Event::Chat { account: account.clone(), update: Box::new(update) });
+            tasks.push(Task(tokio::spawn(chat_resend::drive(gate, heard, signals.clone(), tell))));
+            tasks.push(Task(tokio::spawn(hear_queues(updates, signals))));
+        }
         *lock(&rt.tasks) = tasks;
         rt.sync.start().await;
         Ok(rt)
@@ -268,6 +308,14 @@ impl ChatRt {
 
     pub(super) fn tell(&self, update: ChatUpdate) {
         self.out.send(Event::Chat { account: self.account.clone(), update: Box::new(update) });
+    }
+
+    /// Tells the gate of the send queues, when there is one.
+    fn signal(&self, signal: Signal) {
+        if let Some(gate) = &self.resend {
+            // the gate is gone only when the chat stops
+            let _ = gate.send(signal);
+        }
     }
 
     /// Tells what became of a command: with what it came with (the number of the connection that gave it, #1532, and the message's ID, #1545), else as it is.
@@ -306,6 +354,7 @@ impl ChatRt {
         futures_util::pin_mut!(both);
         // the last error the service had: it is `Running` again (and the list still in error) when the supervisor has tried again
         let mut last_service_error: Option<String> = None;
+        let mut syncing = false;
         loop {
             let service_state = service.get();
             if let SyncServiceState::Error(e) = &service_state {
@@ -313,6 +362,11 @@ impl ChatRt {
             }
             let reason = super::diag::last_sync_error().or_else(|| last_service_error.clone());
             let state = sync_state(&service_state, &list.get(), reason.as_deref());
+            // the sync runs again: what waits goes out (CHAT-584)
+            if state == SyncState::Syncing && !syncing {
+                self.signal(Signal::Connected);
+            }
+            syncing = state == SyncState::Syncing;
             self.publish_info(|i| i.sync = state);
             if both.next().await.is_none() {
                 break;
@@ -500,6 +554,8 @@ impl ChatRt {
                     }
                 });
             }
+            // the answer about messages that waited too long (CHAT-583)
+            ChatCommand::Held { room, send, set } => rt.signal(Signal::Answer { room, send, set }),
             // the favourite mark (CHAT-543): the answer is the changed list of rooms (the tag is account data, so the sync
             // changes the room's info, which wakes the list), or the failure
             ChatCommand::SetFavourite { room, on } => {
@@ -820,3 +876,7 @@ impl ChatRt {
         self.tell(ChatUpdate::ArchiveFile { key, result });
     }
 }
+
+#[cfg(test)]
+#[path = "chat_rt_gate_tests.rs"]
+mod gate_tests;

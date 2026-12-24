@@ -84,6 +84,8 @@ pub(super) struct Hub {
     pub(super) chats: Mutex<HashMap<String, super::chat_rt::Slot>>,
     /// The sending settings (CHAT-516, CHAT-517): shared with every account's chat, read wherever a client is built.
     pub(super) policy: Arc<Mutex<SendPolicy>>,
+    /// Whether the host can ask about messages that waited too long (EXT-500): only then the add-on holds its send queues.
+    pub(super) asks: AtomicBool,
 }
 
 /// How often and how far apart the removal of an account's store is tried ([`Hub::remove_store`]).
@@ -178,7 +180,19 @@ pub(super) async fn build_client_with(net: &Network, source: Source<'_>, known: 
 
 impl Hub {
     pub(super) fn new(layout: Layout, out: Out, services: Services, signin_timeout: Duration, allow_local_http: bool) -> Hub {
-        Hub { layout, out, services, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()), policy: Arc::default() }
+        Hub {
+            layout,
+            out,
+            services,
+            signin_timeout,
+            allow_local_http,
+            live: Mutex::new(HashMap::new()),
+            signin: Mutex::new(None),
+            restoring: tokio::sync::Mutex::new(()),
+            chats: Mutex::new(HashMap::new()),
+            policy: Arc::default(),
+            asks: AtomicBool::new(false),
+        }
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
