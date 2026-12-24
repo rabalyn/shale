@@ -36,6 +36,13 @@ down with the arrow keys, and near the end the next ones are loaded; the last li
 or that loading failed (move on to try again). **Enter** or **Tab** (or a click) writes a link at the place of the `[[`:
 `[Title](https://paperless.example/documents/12/details)`; **Esc** closes the list and you keep what you typed.
 
+- **Several words** may stand anywhere in the title, in any order: `[[d 2024 rechnung`. Words in quotes must stand together:
+  `"room 1"`.
+- A word that is the **name of a correspondent, document type or tag** also finds the documents that have it and hold your other
+  words in the title: `rechnung acme` finds the invoices of Acme. Write a name with blanks in quotes: `"tax office" 2023`. A single
+  word searches the titles only.
+- With quoted words Shale looks through a limited number of the server's answers at a time; when none of them fits and there are
+  more, the list says **none found yet**: press **More results** below it.
 - The plain `[[` completion of your notes never asks the server, and neither does a vault without a server or a `[[d` without the
   space after it.
 - Shale remembers the answers to your last queries for a minute, so deleting a letter does not ask again.

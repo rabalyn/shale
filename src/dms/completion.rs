@@ -5,6 +5,7 @@
 //! line) is drawn by the host. Nothing is ever asked without a configured server and the prefix (DMS-005, DMS-031).
 
 use super::client::{Client, Error, Hit, Names, Page};
+use super::search::{self, Named, Place};
 use super::settings::PaperlessVault;
 use crate::link_pages::{self, Feed, Rest, Scroll};
 use crate::link_prefix::{LONG_WIDTH, MAX_ROWS};
@@ -94,15 +95,25 @@ pub(crate) fn short_words(e: &Error) -> String {
 /// The names of correspondents and document types, kept for a minute.
 type NameCache = Mutex<Option<(Instant, BTreeMap<u64, String>, BTreeMap<u64, String>)>>;
 
+/// The names of the tags, kept for a minute; only a search of several words reads them (DMS-068).
+type TagCache = Mutex<Option<(Instant, BTreeMap<u64, String>)>>;
+
 /// The backend of a real server: `token` is asked on the worker for every search (the keyring may be slow). The names of the
 /// correspondents and types are read once a minute (or when a hit names one the cache does not know).
 pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + Send + Sync + 'static) -> Backend {
     let names: NameCache = Mutex::new(None);
+    let tags: TagCache = Mutex::new(None);
+    let place: Mutex<Place> = Mutex::default();
     Arc::new(move |query, page| {
         let token = token().ok_or_else(|| "no token yet (Settings → Add-ons → Paperless)".to_string())?;
         let client = Client::new(&base, token).map_err(|e| short_words(&e))?;
-        let found = client.search(query, page).map_err(|e| short_words(&e))?;
-        let (correspondents, types) = names_for(&client, &names, &found.items);
+        let named = search::wants_names(query).then(|| {
+            let (correspondents, types) = names_for(&client, &names, &[], true);
+            Named { correspondents, types, tags: tags_for(&client, &tags) }
+        });
+        let searches = search::plan(query, named.as_ref());
+        let found = search::run(&searches, &place, query, page, |s, at| client.search(&s.filter, &s.words, at)).map_err(|e| short_words(&e))?;
+        let (correspondents, types) = names_for(&client, &names, &found.items, false);
         let row = |h: &Hit| {
             let parts = [Some(h.created.clone()).filter(|c| !c.is_empty()), h.correspondent.and_then(|c| correspondents.get(&c).cloned()), h.document_type.and_then(|t| types.get(&t).cloned())];
             Row { id: h.id, title: h.title.clone(), detail: parts.into_iter().flatten().collect::<Vec<_>>().join(" · ") }
@@ -111,8 +122,20 @@ pub(crate) fn server_backend(base: String, token: impl Fn() -> Option<Secret> + 
     })
 }
 
-/// The names the hits need: from the cache while it is fresh and knows every id, else read again; an error leaves them out.
-fn names_for(client: &Client, cache: &NameCache, hits: &[Hit]) -> (BTreeMap<u64, String>, BTreeMap<u64, String>) {
+/// The names of the tags; an error leaves them out.
+fn tags_for(client: &Client, cache: &TagCache) -> BTreeMap<u64, String> {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, tags)) = guard.as_ref().filter(|(at, _)| at.elapsed() < CACHE_TTL) {
+        return tags.clone();
+    }
+    let Ok(tags) = client.names(Names::Tags) else { return BTreeMap::new() };
+    *guard = Some((Instant::now(), tags.clone()));
+    tags
+}
+
+/// The names the hits need (`all`: the names themselves are needed): from the cache while it is fresh and knows every id, else
+/// read again; an error leaves them out.
+fn names_for(client: &Client, cache: &NameCache, hits: &[Hit], all: bool) -> (BTreeMap<u64, String>, BTreeMap<u64, String>) {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     let known = |c: &BTreeMap<u64, String>, t: &BTreeMap<u64, String>| hits.iter().all(|h| h.correspondent.is_none_or(|i| c.contains_key(&i)) && h.document_type.is_none_or(|i| t.contains_key(&i)));
     if let Some((at, c, t)) = guard.as_ref() {
@@ -120,7 +143,7 @@ fn names_for(client: &Client, cache: &NameCache, hits: &[Hit]) -> (BTreeMap<u64,
             return (c.clone(), t.clone());
         }
     }
-    if hits.iter().all(|h| h.correspondent.is_none() && h.document_type.is_none()) {
+    if !all && hits.iter().all(|h| h.correspondent.is_none() && h.document_type.is_none()) {
         return Default::default();
     }
     match (client.names(Names::Correspondents), client.names(Names::DocumentTypes)) {
@@ -473,6 +496,8 @@ impl Completion {
             match self.phase {
                 Phase::Idle => "Paperless: type at least two characters of the title",
                 Phase::Waiting | Phase::Searching => "Paperless: searching…",
+                // (the documents looked at did not hold the quoted words, and the server has more, DMS-067)
+                Phase::Done if self.rest().can_ask() => "Paperless: none found yet",
                 Phase::Done => "Paperless: no document found",
             }
             .into(),
