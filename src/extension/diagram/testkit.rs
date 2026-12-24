@@ -142,6 +142,8 @@ pub(crate) enum SaveOut {
     Stale,
     /// Without its comment lines, which no page shows.
     LostComment,
+    /// Not the save but the edit drops an item it does not name.
+    EditLosesItem,
 }
 
 /// The faults to come, in order: the first one whose method is the next one called (by any helper that is started) is used up by that call.
@@ -474,12 +476,15 @@ fn on_close(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
     peer.answer(r, json!({}));
 }
 
-fn on_edit(peer: &mut Peer, r: &Request, seen: &Seen, open: &mut Open) {
+fn on_edit(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mut Open) {
     seen.edits.fetch_add(1, Ordering::SeqCst);
     let Ok(p) = serde_json::from_value::<DiagramEdit>(r.params.clone()) else { return peer.refuse(r, "bad params") };
     let Some(boxes) = open.get_mut(&p.session).and_then(|s| s.boxes.as_mut()) else { return peer.refuse(r, "unknown session") };
     if boxes.revision != p.revision {
         return peer.refuse(r, "another revision");
+    }
+    if script.save == SaveOut::EditLosesItem {
+        boxes.lose_an_item();
     }
     match boxes.apply(&p.ops) {
         Ok(inverse) => peer.answer(r, DiagramEdited { revision: boxes.revision, removed: Vec::new(), inverse }),
@@ -523,7 +528,7 @@ fn serve(end: PipeEndpoint, script: &Script, plan: &Plan, seen: &Arc<Seen>) {
             DIAGRAM_OPEN => on_open(&mut peer, &r, script, seen, &mut open),
             DIAGRAM_PAGE => on_page(&mut peer, &r, script, seen, &open),
             DIAGRAM_CLOSE => on_close(&mut peer, &r, seen, &mut open),
-            DIAGRAM_EDIT => on_edit(&mut peer, &r, seen, &mut open),
+            DIAGRAM_EDIT => on_edit(&mut peer, &r, script, seen, &mut open),
             DIAGRAM_SAVE => on_save(&mut peer, &r, script, seen, &open),
             DIAGRAM_INDEX => {
                 if !on_index(&mut peer, &r, script, seen) {

@@ -196,7 +196,16 @@ fn ext_367_a_full_disk_leaves_the_file_as_it_was_and_the_edits_in_the_tab_until_
 // spec: EXT-355, EXT-366, EXT-367
 #[test]
 fn ext_355_a_returned_file_that_is_damaged_empty_too_big_or_has_lost_something_is_never_written() {
-    for (name, how) in [("damaged", SaveOut::Damaged), ("empty", SaveOut::Empty), ("big", SaveOut::TooBig), ("page", SaveOut::LostPage), ("item", SaveOut::LostItem), ("stale", SaveOut::Stale), ("comment", SaveOut::LostComment)] {
+    for (name, how) in [
+        ("damaged", SaveOut::Damaged),
+        ("empty", SaveOut::Empty),
+        ("big", SaveOut::TooBig),
+        ("page", SaveOut::LostPage),
+        ("item", SaveOut::LostItem),
+        ("stale", SaveOut::Stale),
+        ("comment", SaveOut::LostComment),
+        ("edit", SaveOut::EditLosesItem),
+    ] {
         let _clock = HeldClock::new();
         let mut w = plan_world(&format!("diagram-edit-bad-{name}"), how);
         move_a(&mut w);

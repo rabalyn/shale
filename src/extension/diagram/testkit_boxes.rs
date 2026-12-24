@@ -76,6 +76,14 @@ impl Boxes {
         serde_json::to_vec(&shown).unwrap()
     }
 
+    /// The last item of the first page is gone.
+    pub(super) fn lose_an_item(&mut self) {
+        let end = self.lines.iter().position(|l| matches!(l, Line::Page(_))).unwrap_or(self.lines.len());
+        if let Some(at) = self.lines[..end].iter().rposition(|l| matches!(l, Line::Item(..))) {
+            self.lines.remove(at);
+        }
+    }
+
     /// `move` only; the answer is the ops that undo these.
     pub(super) fn apply(&mut self, ops: &[EditOp]) -> Result<Vec<EditOp>, &'static str> {
         let mut inverse = Vec::new();
@@ -98,7 +106,7 @@ impl Boxes {
     pub(super) fn save(&self, how: SaveOut, original: Vec<u8>) -> Vec<u8> {
         let mut lines = self.lines.clone();
         match how {
-            SaveOut::Good => {}
+            SaveOut::Good | SaveOut::EditLosesItem => {}
             SaveOut::Damaged => return b"damaged".to_vec(),
             SaveOut::Empty => return Vec::new(),
             SaveOut::TooBig => return vec![b'#'; (1 << 20) + 1],
@@ -108,10 +116,9 @@ impl Boxes {
                 lines.truncate(at);
             }
             SaveOut::LostItem => {
-                let end = lines.iter().position(|l| matches!(l, Line::Page(_))).unwrap_or(lines.len());
-                if let Some(at) = lines[..end].iter().rposition(|l| matches!(l, Line::Item(..))) {
-                    lines.remove(at);
-                }
+                let mut kept = Boxes { lines, revision: 0 };
+                kept.lose_an_item();
+                lines = kept.lines;
             }
             SaveOut::LostComment => lines.retain(|l| !matches!(l, Line::Other(_))),
         }
