@@ -48,6 +48,22 @@ pub fn words(text: &str) -> Vec<String> {
     all
 }
 
+/// Every piece of `text` in the order typed, split as [`words`] splits it, but without a limit and with doubles; true: it stood in
+/// quotes. For a server that splits the text itself and needs to know what belongs together.
+pub fn pieces(text: &str) -> Vec<(String, bool)> {
+    let mut all = Vec::new();
+    let mut rest = text.trim_start_matches(blank);
+    while !rest.is_empty() {
+        let (piece, after) = first_piece(rest);
+        let piece = joined(piece);
+        if !piece.is_empty() {
+            all.push((piece, rest.starts_with('"')));
+        }
+        rest = after.trim_start_matches(blank);
+    }
+    all
+}
+
 /// For a server that is asked word by word: the places (in `words`) of the words that are asked, those of two characters or more, the
 /// longest first, at most `most`; without one, the first word. All words are still compared.
 pub fn longest(words: &[String], most: usize) -> Vec<usize> {
@@ -138,6 +154,15 @@ mod tests {
         assert_eq!(split.len(), MAX_WORDS);
         assert!(split[4].starts_with("w4 w5 ") && split[4].ends_with(" w9999"));
         assert_eq!(words(&"ü".repeat(10_000)).len(), 1);
+    }
+
+    // spec: EXT-520
+    #[test]
+    fn ext_520_every_piece_is_given_with_its_quotes() {
+        let piece = |word: &str, quoted| (word.to_string(), quoted);
+        assert_eq!(pieces(" a \"b  c\" a 19\" \"\" \"d"), [piece("a", false), piece("b c", true), piece("a", false), piece("19\"", false), piece("d", true)]);
+        assert_eq!(pieces(&"w ".repeat(9)).len(), 9);
+        assert!(pieces(" \" ").is_empty());
     }
 
     // spec: EXT-520
