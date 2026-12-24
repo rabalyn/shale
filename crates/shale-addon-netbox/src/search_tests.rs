@@ -85,7 +85,7 @@ fn nbx_003_the_host_is_asked_with_get_only_and_no_header_of_a_login() {
     for token in ["nbt_key.secret", "0123456789abcdef"] {
         let mut net = filled(URL);
         net.token = token;
-        searched(&net, all_types(), "a&b=c ?#").unwrap();
+        searched(&net, all_types(), "\"a&b=c ?#\"").unwrap();
         for request in net.log.lock().unwrap().iter() {
             let HttpRequest { method, headers, body, follow, account, url, .. } = request;
             assert_eq!((method.as_str(), body, *follow, account.as_str()), ("GET", &None, false, "home"));

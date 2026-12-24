@@ -366,3 +366,16 @@ fn nbx_008_a_server_that_is_gone_is_said_as_such() {
     assert_eq!(why, Why::Reason(LinkNoCard::Offline));
     assert_eq!(sentence(&why, "NetBox"), "The server cannot be reached.");
 }
+
+// spec: NBX-017
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_017_a_site_name_and_a_room_name_find_the_room_of_that_site() {
+    let _turn = turn();
+    let mut rig = rig("NETBOX_VIEWER_V2", &["search_locations"]);
+    for city in ["kiel", "berlin"] {
+        let (rows, hint) = rig.search(&format!("{city} room-224"));
+        assert_eq!((rows.len(), hint), (1, None), "{city}: {rows:?}");
+        assert!(rows[0].label == "lantern-room-224" && rows[0].detail.contains(city), "{rows:?}");
+    }
+}

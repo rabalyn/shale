@@ -1,14 +1,17 @@
 //! `link/search` (NBX-004 to NBX-006, NBX-008): one `GET /api/<app>/<type>/?q=…` for each chosen type, at most four at once; the rows
 //! of all of them, those whose name begins with the text first. A type that fails does not hide the others; a refused token ends all
 //! (when every type answers 403, `status/` says whether it is the token). Further pages (`link-more`, NBX-011) go on with `offset`, from a cursor that holds
-//! only numbers.
+//! only numbers. A text of several words is searched word by word ([`several`], NBX-017).
 
 use crate::account::AccountConfig;
 use crate::clean;
 use crate::kinds::{Kind, KINDS};
 use crate::net::{at_once, get, token_refused, Failure, Net};
 use serde_json::Value;
-use shale_source_protocol::{merge_fronts, LinkHit, LinkSearchAnswer, MAX_LINK_LINE};
+use shale_source_protocol::{merge_fronts, words::words, LinkHit, LinkSearchAnswer, MAX_LINK_LINE};
+
+#[path = "search_words.rs"]
+mod several;
 
 /// The most rows asked of one type.
 const PER_TYPE: usize = 5;
@@ -55,24 +58,46 @@ fn cursor(mut positions: Vec<(usize, u64)>) -> Option<String> {
     (!all.is_empty()).then(|| all.join(";"))
 }
 
-/// One page of one type: its objects, those that are no row left empty, and whether NetBox has more after them.
-struct Page {
-    rows: Vec<Option<LinkHit>>,
+/// One answer of a list: at most the objects asked for, and whether NetBox has more after them.
+struct Listed {
+    objects: Vec<Value>,
     more: bool,
     /// NetBox says it has more and gives none.
     capped: bool,
 }
 
-fn of_type(net: &dyn Net, account: &AccountConfig, kind: &Kind, query: &str, (offset, size): (u64, usize)) -> Result<Page, Failure> {
-    let from = if offset == 0 { String::new() } else { format!("&offset={offset}") };
-    let url = account.base.api(&format!("{}/?q={}&limit={size}{from}&fields={}", kind.path, encoded(query), kind.search_fields));
-    let answer = get(net, &account.id, url)?;
-    let results = answer["results"].as_array().ok_or(Failure::NotNetbox)?;
-    let rows: Vec<Option<LinkHit>> = results.iter().take(size).map(|row| hit(account, kind, row)).collect();
+/// `GET` of a list: `path` is below `/api/`, its query holds `limit` `size` and, after the first page, `offset`.
+fn listed(net: &dyn Net, account: &AccountConfig, path: &str, (offset, size): (u64, usize)) -> Result<Listed, Failure> {
+    let mut answer = get(net, &account.id, account.base.api(path))?;
+    let Value::Array(mut objects) = answer["results"].take() else { return Err(Failure::NotNetbox) };
     // (the address of `next` is never asked for: only whether there is one)
-    let more = !answer["next"].is_null() || results.len() > size;
-    let capped = rows.is_empty() && (more || answer["count"].as_u64().is_some_and(|count| count > offset));
-    Ok(Page { more: more && !rows.is_empty(), capped, rows })
+    let more = !answer["next"].is_null() || objects.len() > size;
+    objects.truncate(size);
+    let capped = objects.is_empty() && (more || answer["count"].as_u64().is_some_and(|count| count > offset));
+    Ok(Listed { more: more && !objects.is_empty(), capped, objects })
+}
+
+/// The `offset` of a query: none for the first page.
+fn from(offset: u64) -> String {
+    if offset == 0 {
+        String::new()
+    } else {
+        format!("&offset={offset}")
+    }
+}
+
+/// One page of one type: its objects, those that are no row left empty.
+struct Page {
+    rows: Vec<Option<LinkHit>>,
+    more: bool,
+    capped: bool,
+}
+
+fn of_type(net: &dyn Net, account: &AccountConfig, kind: &Kind, query: &str, (offset, size): (u64, usize)) -> Result<Page, Failure> {
+    let path = format!("{}/?q={}&limit={size}{}&fields={}", kind.path, encoded(query), from(offset), kind.search_fields);
+    let found = listed(net, account, &path, (offset, size))?;
+    let rows = found.objects.iter().map(|object| hit(account, kind, object)).collect();
+    Ok(Page { rows, more: found.more, capped: found.capped })
 }
 
 /// Why nothing at all was found, when every type failed: the first failure that is no missing permission, else all the types.
@@ -95,11 +120,26 @@ fn rank(title: &str, query: &str) -> u8 {
     }
 }
 
-/// The rows for `query`. Without `paged` (a host without `link-more`): five rows of every type, the best `limit` of them. With it (the cursor, empty for the
+/// Why the search ends although not every request of it failed for itself: every one of them forbidden may as well be the
+/// token, and one request tells.
+fn token_said_no(net: &dyn Net, account: &AccountConfig, failures: &[Failure]) -> bool {
+    failures.iter().all(|f| *f == Failure::Forbidden) && token_refused(net, &account.id, account.base.api("status/"))
+}
+
+/// The rows for `query`: a text of several words is searched word by word, one word (or one quoted piece) as it stands.
+pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
+    let words = words(query);
+    match words.as_slice() {
+        [] => one_word(net, account, "", limit, paged),
+        [word] => one_word(net, account, word, limit, paged),
+        _ => several::run(net, account, &words, limit, paged),
+    }
+}
+
+/// The rows for one word. Without `paged` (a host without `link-more`): five rows of every type, the best `limit` of them. With it (the cursor, empty for the
 /// first page): the next rows of every type that is not finished, taken from the front of each, so that what did not fit stands first in the next page
 /// (EXT-460).
-pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
-    let query = query.trim();
+fn one_word(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, paged: Option<&str>) -> Result<LinkSearchAnswer, String> {
     let jobs = positions(paged.unwrap_or_default(), &account.kinds)?;
     // (NetBox answers an empty `q` with everything, so none is ever sent)
     if query.is_empty() || jobs.is_empty() {
@@ -120,9 +160,7 @@ pub fn run(net: &dyn Net, account: &AccountConfig, query: &str, limit: usize, pa
         }
     }
     if failures.len() == jobs.len() {
-        // every type forbidden may as well be the token: one request tells
-        let forbidden = failures.iter().all(|f| *f == Failure::Forbidden);
-        if forbidden && token_refused(net, &account.id, account.base.api("status/")) {
+        if token_said_no(net, account, &failures) {
             return Err(Failure::Refused.words(""));
         }
         return Err(all_failed(&kinds, &failures));

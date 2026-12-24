@@ -135,6 +135,8 @@ base and shared, never another feature.
 - `today` today's date as a name; use it to name folders and records by day.
 - `config` the app settings, saved as commented TOML in the config folder; use it to read or add a setting. Its part `config/merge.rs` is the three-way merge of `config.toml` for lists whose entries have an identity (`LISTS`, `ONE_VALUE`); add a list of objects to `Config` only with a decision there (a test fails otherwise); `vault_state::merge_value` is for the vault settings and keeps a list as one value (CFG-095).
 
+For add-ons (crate `shale-source-protocol`): `words` splits the text of a search into words and says whether texts hold them (EXT-520); use it in every add-on that searches word by word.
+
 ## Appearance: theme, fonts, colours
 
 - `pulse` the soft box in the accent colour that beats and fades, to pull the eye to a place (a picked setting, the line a jump landed on); use it for any such highlight.
