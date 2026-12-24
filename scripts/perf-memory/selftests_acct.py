@@ -937,7 +937,12 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
                 raise AssertionError("no account in the list")
             except RuntimeError as e:
                 assert "no @anna:shale.test" in str(e)
-            os.makedirs(book)
+            state = os.path.join(env.profile, "data", "shale", "addon-state", "matrix", "none.none")  # the core's store (EXT-486, #1395)
+            os.makedirs(state)
+            write(state, "accounts.json", '{"a": {"user_id": "@anna:shale.test"}}')
+            acctrun.cli_signin(env)
+            os.unlink(os.path.join(state, "accounts.json"))
+            os.makedirs(book)  # the add-on's own file of before it
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
             assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
