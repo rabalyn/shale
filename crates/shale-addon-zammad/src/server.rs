@@ -57,7 +57,7 @@ fn number_of(params: &Value, key: &str) -> Option<u32> {
     params.get(key)?.as_u64().and_then(|n| u32::try_from(n).ok())
 }
 
-/// The add-on as the SDK's loop sees it (EXT-251): its own folder and the methods it answers.
+/// The add-on as the SDK's loop sees it (EXT-251): the methods it answers.
 struct Zammad;
 
 impl Addon for Zammad {
@@ -186,8 +186,8 @@ impl Zammad {
     }
 }
 
-/// Serve the host over `endpoint` until it closes the connection. `data_dir` is the add-on's own folder (the helper's working
-/// directory, EXT-022): the only place this add-on writes (EXT-102).
+/// Serve the host over `endpoint` until it closes the connection. This add-on writes no file of its own: what it keeps on this
+/// computer are documents that the host writes for it (`device/state`, EXT-485).
 pub fn serve<R: Read, W: Write>(endpoint: &mut Endpoint<R, W>) -> Result<(), FrameError> {
     shale_addon_sdk::serve::serve(endpoint, &mut Zammad)
 }

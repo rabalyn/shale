@@ -66,7 +66,7 @@ fn damaged(path: &Path, why: &str) -> RpcError {
     RpcError::new(STATE_DAMAGED, format!("{} {why}; it is kept and nothing is overwritten", path.display()))
 }
 
-/// `<portable name>-<8 hex of the exact name>`, so two names that are made portable alike still get two folders.
+/// `<portable name>-<16 hex of the exact name>`, so two names that are made portable alike still get two folders.
 fn part(name: Option<&str>) -> String {
     match name {
         Some(n) => format!("{}-{}", fsutil::portable_name(n, 40), &crate::digest::sha256_hex(n.as_bytes())[..16]),
@@ -259,7 +259,7 @@ impl DeviceStore {
         Ok(out)
     }
 
-    /// Removes the files of the account's folders that `of` takes, and the folders that are then empty.
+    /// Removes the files of the account's folders that `of` takes; the folders and their locks stay.
     fn remove_files(&self, folders: Vec<(String, PathBuf)>, of: impl Fn(&str) -> bool) -> Result<(), RpcError> {
         for (name, dir) in folders {
             let (_, lock) = self.lock(&name)?;
