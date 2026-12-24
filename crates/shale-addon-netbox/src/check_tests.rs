@@ -11,8 +11,8 @@ fn checked(net: &FakeNetbox) -> Result<Vec<String>, String> {
 #[test]
 fn nbx_009_the_version_and_the_types_that_may_be_viewed_are_told() {
     let net = filled(URL);
-    assert_eq!(checked(&net).unwrap(), ["NetBox 4.5.2.", "May view: devices, virtual machines, IP addresses, prefixes, VLANs, sites."]);
-    assert_eq!(net.urls().len(), 7, "the status and one row of each chosen type");
+    assert_eq!(checked(&net).unwrap(), ["NetBox 4.5.2.", "May view: devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations."]);
+    assert_eq!(net.urls().len(), 8, "the status and one row of each chosen type");
     assert!(net.urls().contains(&format!("{URL}/api/dcim/devices/?limit=1&fields=id")));
 }
 
@@ -23,7 +23,10 @@ fn nbx_009_a_missing_permission_and_an_old_version_are_named() {
     net.version = "4.0.11";
     net.faults.insert("ipam/vlans/", Fault::Status(403));
     net.faults.insert("dcim/sites/", Fault::Status(500));
-    assert_eq!(checked(&net).unwrap(), ["NetBox 4.0.11 (older than 4.1, not tested).", "May view: devices, virtual machines, IP addresses, prefixes.", "May not view: VLANs.", "Not checked, sites: NetBox answered with an error (500)."]);
+    assert_eq!(
+        checked(&net).unwrap(),
+        ["NetBox 4.0.11 (older than 4.1, not tested).", "May view: devices, virtual machines, IP addresses, prefixes, locations.", "May not view: VLANs.", "Not checked, sites: NetBox answered with an error (500)."]
+    );
 }
 
 // spec: NBX-009

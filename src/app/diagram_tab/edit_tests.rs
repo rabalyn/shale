@@ -399,6 +399,30 @@ fn ext_367_a_diagram_with_edits_that_is_renamed_or_whose_folder_is_renamed_saves
     assert!(!w.vault.join("Plan.boxes").exists() && !w.vault.join("Old").exists() && !w.vault.join(&into).exists());
 }
 
+// spec: EXT-367, VAULT-072
+#[test]
+fn ext_367_a_diagram_whose_edits_cannot_be_saved_is_not_renamed_and_keeps_them() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-rename-refused", SaveOut::Damaged);
+    move_a(&mut w);
+    let refused = w.app.rename(Path::new("Plan.boxes"), "Other.boxes");
+    assert!(!w.vault.join("Other.boxes").exists(), "{refused:?}");
+    assert_eq!(on_disk(&w), PLAN);
+    assert!(w.app.diagram_tabs.get(Path::new("Plan.boxes")).is_some_and(|t| t.dirty()));
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_idle_frames_with_a_diagram_open_do_not_count_as_changes_of_the_index() {
+    let mut w = plan_world("diagram-edit-idle", SaveOut::Good);
+    w.hl.settle(&mut w.app);
+    let before = w.app.vault.changes();
+    for _ in 0..10 {
+        w.hl.frames(&mut w.app, 1);
+    }
+    assert_eq!(w.app.vault.changes(), before);
+}
+
 // spec: EXT-360
 #[test]
 fn ext_360_the_add_on_does_not_open_a_session_again_that_holds_edits() {

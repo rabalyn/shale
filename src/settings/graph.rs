@@ -35,7 +35,7 @@ impl ShaleApp {
         REGISTRY_BUILDS.with(|c| c.set(c.get() + 1));
         let decls: Vec<(String, Vec<NoteTypeDecl>)> = self.cfg.enabled_addons.iter().filter_map(|id| self.addons_app.manifest(id).map(|m| (id.clone(), m.note_types))).collect();
         let mut registry = Registry::new(&decls.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>());
-        let Some(vault) = &self.vault else { return registry };
+        let Some(vault) = self.vault.as_ref() else { return registry };
         let off: Vec<(String, Vec<NoteTypeDecl>)> = self.addons_app.installed().into_iter().filter(|s| !self.cfg.enabled_addons.contains(&s.id)).filter_map(|s| self.addons_app.manifest(&s.id).map(|m| (s.id, m.note_types))).collect();
         registry.learn(&vault.type_values(), &off.iter().map(|(id, list)| (id.as_str(), list.as_slice())).collect::<Vec<_>>());
         registry

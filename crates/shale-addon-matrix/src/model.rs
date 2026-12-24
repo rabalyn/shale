@@ -389,6 +389,13 @@ pub enum ChatCommand {
         ask: Vec<String>,
         forget: Vec<String>,
     },
+    /// the person's answer about messages of a room that waited too long (CHAT-583): `send` true allows them, false removes them
+    Held {
+        room: String,
+        send: bool,
+        /// the number of the set the notice counted (CHAT-583)
+        set: u64,
+    },
     /// start the timeline of a room: the latest items arrive as a `Reset`
     OpenRoom {
         room: String,
@@ -721,6 +728,13 @@ pub enum ChatUpdate {
         /// the IDs that are stored, or why the store could not be asked (the chat is not running, the store cannot be read): the host asks again
         answer: Result<Vec<String>, String>,
     },
+    /// So many messages of a room wait because they are older than a day (CHAT-583); 0: the question is over.
+    Held {
+        room: String,
+        count: u32,
+        /// the number of the set the notice counted (CHAT-583)
+        set: u64,
+    },
 }
 
 /// What a command of the host came with and gives back on its outcome (EXT-165, EXT-308, EXT-414): the number of the host's connection (#1532) and the random ID of the
@@ -768,6 +782,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
             ChatUpdate::Outcome { tag, update } => f.debug_struct("Outcome").field("tag", tag).field("update", update).finish(),
+            ChatUpdate::Held { room, count, set } => f.debug_struct("Held").field("room", room).field("count", count).field("set", set).finish(),
             ChatUpdate::Stored { request, answer } => f.debug_struct("Stored").field("request", request).field("answer", &answer.as_ref().map(Vec::len)).finish(),
         }
     }

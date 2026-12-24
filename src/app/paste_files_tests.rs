@@ -116,7 +116,7 @@ fn media_033_another_vault_gets_nothing() {
 #[test]
 fn media_033_without_a_vault_nothing_happens_but_a_message() {
     let (mut p, _out, file) = window("none");
-    p.app.vault = None;
+    *p.app.vault = None;
     paste(&mut p, &file, note(0..0));
     assert!(p.app.drag.paste.running.is_empty() && said(&p, "Open a vault first"));
 }

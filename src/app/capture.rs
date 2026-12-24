@@ -36,7 +36,7 @@ fn note_gone(shown: &str) -> String {
 impl ShaleApp {
     /// The keys of the capture templates of the open vault (TPL-031).
     fn capture_keys(&self) -> Keys {
-        match &self.vault {
+        match self.vault.as_ref() {
             Some(v) => Keys::build(&capture::templates(&v.root, &tpl::shipped())),
             None => Keys::default(),
         }

@@ -689,6 +689,7 @@ mod tests {
                     | ChatCommand::ResolveIdentity { .. }
                     | ChatCommand::SetNotifyMode { .. }
                     | ChatCommand::SetFavourite { .. }
+                    | ChatCommand::Held { .. }
             )
         });
         assert_eq!(writes.count(), 0, "archiving, saving and following only read: {:?}", s.commands());

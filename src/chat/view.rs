@@ -123,6 +123,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     // messages that wait for an account that is not in the settings (CHAT-575): one line at the top, with or without accounts
     let mut waiting = vec![];
     super::waiting_ui::line(ui, st, &mut waiting);
+    super::held_ui::line(ui, st, &mut waiting);
     st.rects.extend(waiting);
     if entries.is_empty() {
         no_account(ui, st, &tab.links, &mut asks);

@@ -236,7 +236,7 @@ fn ext_363_the_tick_of_the_window_makes_the_registry_once_does_nothing_for_a_vau
     assert!(app.diagram_index.prepare.is_none() && app.diagram_index.diagrams.is_none() && app.diagram_index.cache.is_none(), "no add-on claims `.boxes`: nothing starts");
     assert!(!app.vault.as_ref().unwrap().has_diagram(Path::new("x.boxes")));
     assert_eq!(app.diagram_index.vault, app.vault.as_ref().map(|v| v.uid));
-    app.vault = None;
+    *app.vault = None;
     app.diagram_index_tick(&ctx);
     assert!(app.diagram_index.vault.is_none() && app.diagram_index.results.is_empty(), "the vault was left: nothing of it is kept");
 }

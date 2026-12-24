@@ -210,7 +210,7 @@ impl ShaleApp {
     /// The rows the file list shows right now, top to bottom (PERF-011): made again only when the
     /// vault, the sort setting or the open folders changed.
     pub(crate) fn tree_rows(&mut self) -> Arc<Vec<Row>> {
-        match &self.vault {
+        match self.vault.as_ref() {
             Some(v) => self.tree.rows.get(v, self.cfg.file_sort, &self.tree.expanded, &self.tree.marks),
             None => Arc::default(),
         }
@@ -218,7 +218,7 @@ impl ShaleApp {
 
     /// The rows the file list shows right now, top to bottom: (path, is a folder).
     pub(crate) fn visible_tree_rows(&self) -> Vec<(PathBuf, bool)> {
-        let Some(v) = &self.vault else { return vec![] };
+        let Some(v) = self.vault.as_ref() else { return vec![] };
         tree_rows::build(v, self.cfg.file_sort, &self.tree.expanded).into_iter().map(|r| (r.rel.clone(), r.is_folder())).collect()
     }
 
@@ -521,7 +521,7 @@ impl ShaleApp {
     fn tags_panel(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Tags").size(13.0).color(theme::palette().muted));
         ui.add_space(4.0);
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let tags = v.all_tags();
         if tags.is_empty() {
             ui.label(muted("No #tags in this vault yet."));
@@ -584,7 +584,7 @@ impl ShaleApp {
 
     /// The linked and the unlinked mentions of the note `rel` (the open note, or the one a view shows, EXT-126).
     fn backlinks_panel(&mut self, ui: &mut Ui, rel: &Path) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
         let bl = self.vault_cache.backlinks(v, rel);
         let um = self.vault_cache.unlinked(v, rel);
@@ -606,7 +606,7 @@ impl ShaleApp {
 
     /// The links of the note `rel`; `writable`: it is the open note, so a link can be fixed in it (EXT-126).
     fn outgoing_panel(&mut self, ui: &mut Ui, rel: &Path, writable: bool) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         // what settled, made once per update of the panels, not at every key (PERF-062)
         let out = self.vault_cache.outgoing(v, rel, self.side.settle.epoch());
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -658,7 +658,7 @@ impl ShaleApp {
 
     /// The outline of the note `rel`; `writable`: it is the open note of the tab, whose `follow` the highlight and a click go by (EXT-126).
     fn outline_panel(&mut self, ui: &mut Ui, rel: &Path, writable: bool) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         // what the outline reads of the text is read once for a text, not in every frame (PERF-051)
         // and from the text that settled, not the key just typed (PERF-062); the live text is for the section in view and for a
         // click, which find what they need in it again (PERF-063, PERF-064)
@@ -766,7 +766,7 @@ impl ShaleApp {
 
     /// The graph around the note `rel`.
     fn local_graph_panel(&mut self, ui: &mut Ui, rel: &Path) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         ui.horizontal(|ui| {
             ui.label(muted("Depth"));
             let mut d = self.graphs.local.depth as i32;
@@ -788,7 +788,7 @@ impl ShaleApp {
     }
 
     fn mention_block(&mut self, ui: &mut Ui, src: &Path, lines: &[(usize, String)]) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let name = v.file(src).map(|f| f.display_name()).unwrap_or_default();
         if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().text_strong))).clicked() {
             self.actions.push(Action::Open { rel: src.to_path_buf(), new_tab: false });
@@ -807,7 +807,7 @@ impl ShaleApp {
     }
 
     pub fn tasks_view(&mut self, ui: &mut Ui) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let (all, open) = self.vault_cache.tasks_with_open(v);
         let done = all.len() - open;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1014,7 +1014,7 @@ impl ShaleApp {
         match &mut modal {
             Modal::Picker(p) => {
                 let rendered = self.search_rendered();
-                if let Some(v) = &self.vault {
+                if let Some(v) = self.vault.as_ref() {
                     let data = crate::search_all::Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index, chat: Some(&self.chat) };
                     let out = crate::picker::show(&ctx, p, &data, &mut self.search_worker, &self.keymap, &mut self.cfg.search, rendered);
                     if out.save {
@@ -1048,7 +1048,7 @@ impl ShaleApp {
                         if ui.button("Rename").clicked() || enter {
                             let r2 = rel.clone();
                             let n2 = name.clone();
-                            match self.rename(&r2, &n2) {
+                            match self.start_rename(&r2, &n2) {
                                 Ok(()) => keep = false,
                                 Err(e) => *error = Some(e),
                             }

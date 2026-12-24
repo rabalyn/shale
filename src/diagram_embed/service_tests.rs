@@ -443,6 +443,8 @@ fn ext_470_the_pages_on_the_screen_stay_and_the_page_that_has_no_room_says_so_an
     }
     let look = |name: &str| r.look(name, &PageSel::First, at(1), true);
     let mut said = None;
+    // (the two are there before the third is asked for: the fetches run side by side, and which page has no room would depend on which came last)
+    poll_until("the first two pages are there", || matches!((look("a.fake"), look("b.fake")), (Seen::Ready(_), Seen::Ready(_))));
     poll_until("the third page has no room", || {
         look("a.fake");
         look("b.fake");

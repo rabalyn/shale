@@ -564,6 +564,7 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
     w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
     w.frame(vec![Event::Text("Roadmap".into())]);
     w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.app.finish_move_job();
     w.frames(4);
     assert!(w.dir.join("261117_Roadmap.md").exists() && !w.dir.join("261117_Plan.md").exists(), "renamed with the prefix");
     assert_eq!(w.app.current_path(), Some(PathBuf::from("261117_Roadmap.md")));
@@ -577,6 +578,7 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
     w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
     w.frame(vec![Event::Text("Elsewhere".into())]);
     w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.app.finish_move_job();
     w.frames(4);
     assert!(w.dir.join("Elsewhere.md").exists());
 }

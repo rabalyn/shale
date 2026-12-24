@@ -67,9 +67,11 @@ impl ShaleApp {
 
     /// Writes the checked file of `rel`, when there is one that holds every change.
     pub(crate) fn write_diagram(&mut self, tree: &TreeGuard, rel: &Path) {
-        let (Some(v), Some(tab)) = (self.vault.as_mut(), self.diagram_tabs.tab_mut(rel)) else { return };
+        let Some(tab) = self.diagram_tabs.tab_mut(rel) else { return };
         let Some(doc) = tab.doc.as_mut().filter(|d| d.dirty()) else { return };
         let Some(built) = doc.built().cloned() else { return };
+        // (borrowed only now: every mutable borrow of the index counts as a change of it, VAULT-072)
+        let Some(v) = self.vault.as_mut() else { return };
         let name = rel_to_string(rel);
         let abs = v.abs(rel);
         let (mut kept, mut conflict) = (None, None);

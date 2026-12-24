@@ -177,6 +177,10 @@ impl ShaleApp {
                 self.save_config();
             }
         }
+        // the question about messages that waited more than a day (CHAT-583)
+        if let Some(room) = crate::chat::held_ui::dialogs(ctx, &mut self.chat) {
+            self.open_chat_room(room, false);
+        }
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
             if self.chat.may_close() {

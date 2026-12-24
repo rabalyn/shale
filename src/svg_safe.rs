@@ -26,12 +26,12 @@ pub fn options(base: Option<&Path>, fontdb: Arc<fontdb::Database>) -> Options<'s
 }
 
 /// Parse `text` as an SVG: no DTD (an entity bomb or an external entity is an error), no gzip, at most [`MAX_SVG_BYTES`], at
-/// most [`crate::xml_limits::MAX_DEPTH`] levels deep. `opt` should come from [`options`].
+/// most [`crate::xml_limits::MAX_DEPTH`] levels deep, and within the other limits of [`crate::xml_limits::check_limits`]. `opt` should come from [`options`].
 pub fn parse(text: &str, opt: &Options) -> Result<usvg::Tree, String> {
     if text.len() > MAX_SVG_BYTES {
         return Err(format!("the SVG is larger than {} MiB", MAX_SVG_BYTES >> 20));
     }
-    crate::xml_limits::check_depth(text)?;
+    crate::xml_limits::check_limits(text)?;
     let xml = usvg::roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MAX_NODES, ..Default::default() };
     let doc = usvg::roxmltree::Document::parse_with_options(text, xml).map_err(|e| format!("the SVG could not be read: {e}"))?;
     usvg::Tree::from_xmltree(&doc, opt).map_err(|e| format!("the SVG could not be read: {e}"))

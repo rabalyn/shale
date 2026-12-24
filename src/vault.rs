@@ -872,6 +872,15 @@ pub struct Vault {
     diagram_epoch: u64,
 }
 
+/// The copy of the index for a job (VAULT-072).
+mod detached;
+
+/// The window's index with a count of its changes (VAULT-072).
+pub mod watched;
+
+/// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
+pub(crate) mod move_journal;
+
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
 
@@ -1035,6 +1044,16 @@ pub struct LinkUpdate {
     /// the diagrams that point at the old name or place after a rename or move with "update links" on: their links are never rewritten (EXT-363, #1439), so the
     /// message names them; from the link index of the diagrams, also of an add-on that is off when its last index is known
     pub diagrams: Vec<PathBuf>,
+}
+
+/// A formula SVG that follows its note (VAULT-049): where it is once the note moved, the name it gets (the same when it keeps its
+/// own), and the note's old and new path.
+#[derive(Debug, Clone)]
+struct FormulaStep {
+    svg: PathBuf,
+    to: PathBuf,
+    old_note: PathBuf,
+    new_note: PathBuf,
 }
 
 /// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
@@ -2745,6 +2764,21 @@ impl Vault {
         }
     }
 
+    /// Whether [`Vault::set_libraries`] or [`Vault::set_source_folders`] would change something with these.
+    pub(crate) fn settings_differ(&self, libraries: &[Library], folders: &[PathBuf]) -> bool {
+        self.libraries != libraries || self.source_folders != folders
+    }
+
+    /// Whether [`Vault::take_read_failures`] has something to hand out.
+    pub(crate) fn has_read_failures(&self) -> bool {
+        !self.read_failures.is_empty()
+    }
+
+    /// Whether [`Vault::take_touched`] has something to hand out.
+    pub(crate) fn has_touched(&self) -> bool {
+        !self.touched.is_empty()
+    }
+
     /// The source folders last handed over ([`Vault::set_source_folders`]), vault-relative.
     pub fn source_folders(&self) -> &[PathBuf] {
         &self.source_folders
@@ -3390,12 +3424,24 @@ impl Vault {
 
     /// Move a file or a whole folder into the folder `into` (keeping its name). Links are kept
     /// pointing at what they pointed to (VAULT-015, VAULT-016), in notes and drawings. Returns the
-    /// new path and what happened to links elsewhere.
+    /// new path and what happened to links elsewhere. The window moves with [`Vault::move_target`] and
+    /// [`Vault::rename_journaled`] (VAULT-075), so only tests use this.
+    #[cfg(test)]
     pub fn move_into(&mut self, tree: &TreeGuard, from: &Path, into: &Path) -> io::Result<(PathBuf, LinkUpdate)> {
+        let to = self.move_target(from, into)?;
+        if to == from {
+            return Ok((to, LinkUpdate::default()));
+        }
+        let done = self.relocate(tree, from, &to, true)?;
+        Ok((to, done))
+    }
+
+    /// Where [`Vault::move_into`] would put `from` (`from` itself when it is in `into` already); an error when it can't go there.
+    pub(crate) fn move_target(&self, from: &Path, into: &Path) -> io::Result<PathBuf> {
         let name = from.file_name().ok_or_else(|| io::Error::other("nothing to move"))?;
         let to = into.join(name);
         if to == from {
-            return Ok((to, LinkUpdate::default()));
+            return Ok(to);
         }
         if into.starts_with(from) {
             return Err(io::Error::other("a folder can't go into itself"));
@@ -3403,8 +3449,7 @@ impl Vault {
         if self.abs(&to).exists() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” already has a “{}”", if into.as_os_str().is_empty() { "the vault".into() } else { rel_to_string(into) }, name.to_string_lossy())));
         }
-        let done = self.relocate(tree, from, &to, true)?;
-        Ok((to, done))
+        Ok(to)
     }
 
     /// Rename a file or folder (`to` is its new vault path). When `update_links`, links in notes
@@ -3419,9 +3464,14 @@ impl Vault {
     /// moved). After the change, each link that would now resolve somewhere else is rewritten to
     /// the shortest form that resolves to that file. Links that were red are left alone.
     fn relocate(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        let formulas = self.formulas_of_rename(from, to, update_links);
+        self.relocate_with(tree, from, to, update_links, formulas)
+    }
+
+    /// [`Vault::relocate`] with the formula SVGs that follow already named: the journal of the move holds the same (VAULT-075).
+    fn relocate_with(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool, formulas: Vec<FormulaStep>) -> io::Result<LinkUpdate> {
         tree.covers(&self.root)?;
         let is_dir = self.abs(from).is_dir();
-        let formulas = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
         // the diagrams are only read (EXT-363): the ones that point at what moves are noted now and looked at again after, and an entry of a diagram that moves moves with it
         let moved = |p: &Path| moved_path(p, from, to, is_dir);
         let plan = if update_links { self.diagram_plan(&moved) } else { Vec::new() };
@@ -3430,9 +3480,35 @@ impl Vault {
         self.restore_diagrams(carried);
         done.diagrams = self.diagram_broken(plan);
         if !formulas.is_empty() {
-            self.follow_formulas(tree, formulas, update_links, &mut done);
+            self.follow_formulas(tree, formulas, &mut done);
         }
         Ok(done)
+    }
+
+    /// The formula SVGs that the rename of `from` to `to` moves along, with the names they get, before anything moved.
+    fn formulas_of_rename(&self, from: &Path, to: &Path, update_links: bool) -> Vec<FormulaStep> {
+        let is_dir = self.abs(from).is_dir();
+        let found = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
+        self.name_formulas(found, &|p| moved_path(p, to, from, is_dir).unwrap_or_else(|| p.to_path_buf()), update_links)
+    }
+
+    /// The new name of each formula SVG of `found` (VAULT-049): the new note's name while the name is still the one made for the old
+    /// note and "update links" is on. `on_disk` says where a path as it is after the change is on disk now.
+    fn name_formulas(&self, found: Vec<(PathBuf, PathBuf, PathBuf)>, on_disk: &dyn Fn(&Path) -> PathBuf, update_links: bool) -> Vec<FormulaStep> {
+        let mut steps: Vec<FormulaStep> = Vec::new();
+        for (svg, old_note, new_note) in found {
+            let name = svg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = svg.parent().unwrap_or(Path::new("")).to_path_buf();
+            let taken = |n: &str| {
+                let other = dir.join(n);
+                let (here, there) = (self.abs(&on_disk(&svg)), self.abs(&on_disk(&other)));
+                steps.iter().any(|s| s.to == other) || (there.exists() && !fsutil::is_case_only_rename(&here, &there))
+            };
+            let new_name = if update_links { crate::media::renamed_formula_name(&name, &old_note, &new_note, taken) } else { None };
+            let to = new_name.map_or_else(|| svg.clone(), |n| dir.join(n));
+            steps.push(FormulaStep { svg, to, old_note, new_note });
+        }
+        steps
     }
 
     /// The formula SVGs (EDIT-145) made in notes that `moved` moves: where each one is
@@ -3452,12 +3528,11 @@ impl Vault {
     }
 
     /// Let the formula SVGs of a note that was renamed or moved follow it (VAULT-049): the file gets
-    /// the new note's name (the routine of VAULT-016 rewrites its links) when its name is still
-    /// the one made for the old note and "update links" is on, and `source=` names the new note.
+    /// its new name (the routine of VAULT-016 rewrites its links) and `source=` names the new note.
     /// A step that fails is reported in `done.formula_failures`; the note's rename stands.
-    fn follow_formulas(&mut self, tree: &TreeGuard, plan: Vec<(PathBuf, PathBuf, PathBuf)>, update_links: bool, done: &mut LinkUpdate) {
+    fn follow_formulas(&mut self, tree: &TreeGuard, plan: Vec<FormulaStep>, done: &mut LinkUpdate) {
         let mut failed = std::mem::take(&mut self.failed_rewrites);
-        for (svg, old_note, new_note) in plan {
+        for FormulaStep { svg, to, old_note, new_note } in plan {
             // nothing is touched of a file that is not what the index says
             let (read, bytes) = match self.formula_with_source(&svg, &old_note, &new_note) {
                 Ok(b) => b,
@@ -3467,12 +3542,8 @@ impl Vault {
                 }
             };
             let mut at = svg.clone();
-            let name = svg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let dir = svg.parent().unwrap_or(Path::new("")).to_path_buf();
-            let taken = |n: &str| self.abs(&dir.join(n)).exists() && !fsutil::is_case_only_rename(&self.abs(&svg), &self.abs(&dir.join(n)));
-            let new_name = if update_links { crate::media::renamed_formula_name(&name, &old_note, &new_note, taken) } else { None };
-            if let Some(new_name) = new_name {
-                let target = dir.join(new_name);
+            if to != svg {
+                let target = to;
                 match self.relocate_files(tree, &svg, &target, true) {
                     Ok(u) => {
                         for c in u.changed {
@@ -3602,7 +3673,8 @@ impl Vault {
     /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-038).
     pub fn finish_moves(&mut self, tree: &TreeGuard, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
         let map: HashMap<&Path, &Path> = moves.iter().map(|(f, t)| (f.as_path(), t.as_path())).collect();
-        let formulas = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        let found = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        let formulas = self.name_formulas(found, &|p| p.to_path_buf(), update_links);
         self.failed_rewrites.clear();
         self.rescan();
         let mut done = if update_links {
@@ -3621,7 +3693,7 @@ impl Vault {
             LinkUpdate::default()
         };
         if !formulas.is_empty() {
-            self.follow_formulas(tree, formulas, update_links, &mut done);
+            self.follow_formulas(tree, formulas, &mut done);
         }
         done
     }
@@ -3649,7 +3721,6 @@ impl Vault {
             None => self.notes.keys().chain(self.drawings.keys()).cloned().collect(),
         };
         for rel in paths {
-            let is_drawing = !self.notes.contains_key(&rel) && self.drawings.contains_key(&rel);
             let Some(n) = self.notes.get(&rel).map(|n| &**n).or_else(|| self.drawings.get(&rel)) else { continue };
             let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
             let text = n.text.clone();
@@ -3671,20 +3742,7 @@ impl Vault {
             if edits.is_empty() {
                 continue;
             }
-            let result: io::Result<bool> = if is_drawing {
-                let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
-                let mut done_here = LinkUpdate::default();
-                let written = if crate::drawing::canvas::is_canvas_path(&rel) {
-                    let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
-                    self.rewrite_canvas(tree, &rel, &triples, &mut done_here)
-                } else {
-                    let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
-                    self.rewrite_drawing(tree, &rel, &mut done_here, &|t: &str| replace_link_targets(t, &pairs))
-                };
-                written.map(|()| !done_here.changed.is_empty())
-            } else {
-                self.rewrite_note(tree, &rel, &text, edits.into_iter().map(|(r, new, _)| (r, new)).collect())
-            };
+            let result = self.write_link_edits(tree, &rel, &text, edits);
             match result {
                 Ok(true) => out.rewritten.push(rel),
                 Ok(false) => {}
@@ -3692,6 +3750,24 @@ impl Vault {
             }
         }
         out
+    }
+
+    /// Write `edits` (place in `text`, new link text, file it points to) into the note, drawing or canvas `rel`, with the routines of
+    /// the rewrite of a rename (VAULT-016, EDIT-190), only if the file still holds `text`. Whether it was changed.
+    fn write_link_edits(&mut self, tree: &TreeGuard, rel: &Path, text: &str, edits: Vec<(std::ops::Range<usize>, String, PathBuf)>) -> io::Result<bool> {
+        if self.notes.contains_key(rel) || !self.drawings.contains_key(rel) {
+            return self.rewrite_note(tree, rel, text, edits.into_iter().map(|(r, new, _)| (r, new)).collect());
+        }
+        let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+        let mut done = LinkUpdate::default();
+        if crate::drawing::canvas::is_canvas_path(rel) {
+            let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+            self.rewrite_canvas(tree, rel, &triples, &mut done)?;
+        } else {
+            let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+            self.rewrite_drawing(tree, rel, &mut done, &|t: &str| replace_link_targets(t, &pairs))?;
+        }
+        Ok(!done.changed.is_empty())
     }
 
     /// Whether the link `target` (resolved to `resolved`) of a note whose folder was `old_dir` names a path that `lookup` knows by its key (`name_key`): the

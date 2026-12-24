@@ -322,16 +322,17 @@ impl ShaleApp {
             self.diagram_index.stop();
             return;
         }
-        if let Some(v) = self.vault.as_mut() {
-            self.diagram_index.registry(v, &self.addons_app, &self.cfg.enabled_addons);
-        }
-        let replan = self.vault.as_ref().is_some_and(|v| self.diagram_index.needs_plan(v));
-        if !replan && !self.diagram_index.active() {
-            return;
-        }
-        let open = if replan { self.open_diagrams() } else { Vec::new() };
-        if let Some(v) = self.vault.as_mut() {
+        // (borrowed without counting, and counted only when the index did change: this runs in every frame, VAULT-072)
+        let open = self.open_diagrams();
+        let Some(v) = self.vault.uncounted().as_mut() else { return };
+        let before = (v.index_epoch(), v.diagram_epoch());
+        self.diagram_index.registry(v, &self.addons_app, &self.cfg.enabled_addons);
+        let replan = self.diagram_index.needs_plan(v);
+        if replan || self.diagram_index.active() {
             self.diagram_index.step(v, self.addons_app.data_root(), open, replan, ctx);
+        }
+        if (v.index_epoch(), v.diagram_epoch()) != before {
+            self.vault.count();
         }
     }
 

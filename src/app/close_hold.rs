@@ -18,6 +18,10 @@
 //! **Texts first, then the chat.** While a check holds, the chat is not asked in that pass ([`CloseHold::held_now`]) and its question is withdrawn; messages
 //! that were handed over stay handed over. When the texts are settled and `Close` comes again, the chat asks. The close that the chat sends after "Send now" is
 //! checked again, so text typed in those seconds is saved or asked about.
+//!
+//! **Files that are moving come first (VAULT-074, #1429).** A close during a move is held for that reason alone, before anything is saved or rescued: that a text could be
+//! put into the recovery folder lets no close through. Shale closes itself when the move is done. "Close now" closes during the move, after the same check of the
+//! texts as any close.
 
 use super::keep_texts::{why_of, Placed, Unkept};
 use super::{sync, ShaleApp};
@@ -36,6 +40,9 @@ pub(super) const PICK_KEY: &str = "close-hold-copy";
 /// How many passes with no close request and no question of the chat make the given-up texts count no more.
 const FORGET_AFTER: u8 = 2;
 
+/// How often a close that waits for a move looks whether the move is done.
+const MOVE_LOOK: Duration = Duration::from_millis(200);
+
 /// What the window keeps of the question of a close.
 #[derive(Default)]
 pub(crate) struct CloseHold {
@@ -46,6 +53,8 @@ pub(crate) struct CloseHold {
     held_now: bool,
     /// Keys that `logic` took from the input while the question is open (the editor under it must not get them).
     keys: Keys,
+    /// "Close now" was pressed: a running move holds this close no more. Counts the passes since with no close request and no chat, as for the given-up texts.
+    move_waived: Option<u8>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -63,6 +72,8 @@ enum Hold {
     /// The person gave these texts up (their ids) and `Close` was sent; `quiet` counts the passes since with no close request, `chat_busy` says that the chat's
     /// question was open or the chat was leaving since.
     Without { ids: Vec<String>, quiet: u8, chat_busy: bool },
+    /// Files are moving (VAULT-074): the close waits for the move.
+    Moving,
 }
 
 struct Asking {
@@ -86,8 +97,8 @@ enum Act {
 
 impl CloseHold {
     /// The question is open (shortcuts and the keys of the editor are held back).
-    pub(crate) fn asking(&self) -> bool {
-        matches!(self.state, Hold::Asking(_))
+    pub(super) fn asking(&self) -> bool {
+        matches!(self.state, Hold::Asking(_) | Hold::Moving)
     }
 
     /// Did the person give the text `id` up ("Close without them")? It counts as long as that close is under way (CHAT-581).
@@ -102,12 +113,13 @@ impl CloseHold {
 
     /// The question is open and nothing else (no folder picker) needs the keys.
     fn takes_keys(&self) -> bool {
-        matches!(&self.state, Hold::Asking(a) if !a.picking)
+        matches!(&self.state, Hold::Asking(Asking { picking: false, .. }) | Hold::Moving)
     }
 
     /// A pass with no close request: the given-up texts are forgotten when the close did not happen. The chat's question that was open and is gone (its Cancel) ends it
     /// at once; with no chat in it, two such passes do.
     fn rest(&mut self, chat_idle: bool) {
+        self.move_waived = self.move_waived.and_then(|quiet| if chat_idle { Some(quiet + 1).filter(|q| *q < FORGET_AFTER) } else { Some(0) });
         let Hold::Without { quiet, chat_busy, .. } = &mut self.state else { return };
         if !chat_idle {
             (*quiet, *chat_busy) = (0, true);
@@ -138,10 +150,28 @@ impl ShaleApp {
         if self.close_hold.takes_keys() {
             self.close_hold_keys(ctx);
         }
+        if matches!(self.close_hold.state, Hold::Moving) && !self.files_are_moving() {
+            // the move is done: close, and check the texts as for any close
+            self.close_hold.state = Hold::Idle;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if matches!(self.close_hold.state, Hold::Moving) {
+            ctx.request_repaint_after(MOVE_LOOK);
+        }
         if !ctx.input(|i| i.raw.viewports.get(&i.raw.viewport_id).is_some_and(|v| v.close_requested())) {
             self.close_hold.rest(self.chat.quit == Quit::No);
             return;
         }
+        // before anything is saved or rescued (VAULT-074)
+        if self.close_hold.move_waived.is_none() && self.files_are_moving() {
+            if !matches!(self.close_hold.state, Hold::Moving) {
+                self.close_hold_take_keyboard(ctx);
+            }
+            self.close_hold_stop(ctx);
+            self.close_hold.state = Hold::Moving;
+            return;
+        }
+        self.close_hold.move_waived = self.close_hold.move_waived.map(|_| 0);
         // a new question: what ended unwritten in an earlier one was answered with it (CHAT-581)
         if matches!(self.close_hold.state, Hold::Idle) {
             self.chat.archive.ended.clear();
@@ -159,10 +189,22 @@ impl ShaleApp {
         }
     }
 
+    /// Whether a job is moving files of the vault. A run that has ended is followed here first, so a window that draws no frame sees its end too.
+    fn files_are_moving(&mut self) -> bool {
+        // a rename or move that only waits for the lock has changed nothing: the close goes on without it
+        self.cancel_waiting_move();
+        if self.move_job.holds_tree() {
+            // a time of 0: the clock only counts while the move waits for the lock
+            self.move_job_poll(0.0);
+        }
+        self.move_job.running() || (self.addons_move.running() && self.addons_move_poll())
+    }
+
     /// How long the check waits for the lock of the vault's files: what a close always waited (the window's 30 seconds), but never after "Close without them", and one
     /// try when every unsaved buffer is already in a file (the rule is `keep_lock_wait`, the same as at the end of the program).
     pub(crate) fn close_check_wait(&self) -> Duration {
-        self.keep_lock_wait(matches!(self.close_hold.state, Hold::Without { .. }), sync::TREE_WAIT)
+        // after "Close now" the move may have the lock for a long time: no wait for it, the texts go to the recovery folder
+        self.keep_lock_wait(matches!(self.close_hold.state, Hold::Without { .. }) || self.close_hold.move_waived.is_some(), sync::TREE_WAIT)
     }
 
     /// The check of a close: the same function as the end of the program, which saves, rescues and says what is kept nowhere. A panic is a question too.
@@ -184,11 +226,21 @@ impl ShaleApp {
             _ => (false, false),
         };
         if !matches!(prev, Hold::Asking(_)) {
-            // what had the keyboard (a note, a text box) does not keep it under the question
-            ctx.memory_mut(|m| m.stop_text_input());
-            // an Esc or Enter left from an earlier question must not answer this one
-            self.close_hold.keys = Keys::default();
+            self.close_hold_take_keyboard(ctx);
         }
+        self.close_hold_stop(ctx);
+        Hold::Asking(Asking { list, confirm, picking })
+    }
+
+    /// A question of the close opens: what had the keyboard (a note, a text box) does not keep it under the question, and an Esc or Enter left from an earlier
+    /// question must not answer this one.
+    fn close_hold_take_keyboard(&mut self, ctx: &egui::Context) {
+        ctx.memory_mut(|m| m.stop_text_input());
+        self.close_hold.keys = Keys::default();
+    }
+
+    /// This close is not let through: it is cancelled and the window is brought to the front.
+    fn close_hold_stop(&mut self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -198,7 +250,6 @@ impl ShaleApp {
         if self.chat.quit != Quit::No {
             self.chat.answer_quit(QuitAnswer::Cancel);
         }
-        Hold::Asking(Asking { list, confirm, picking })
     }
 
     /// While the question is open the keys are its own: Esc and Enter are told to the question, and nothing else reaches what is under it.
@@ -220,6 +271,7 @@ impl ShaleApp {
         }
         self.close_hold.state = match std::mem::take(&mut self.close_hold.state) {
             Hold::Asking(asking) => self.close_hold_step(ctx, asking),
+            Hold::Moving => self.close_hold_moving(ctx),
             other => other,
         };
     }
@@ -250,6 +302,23 @@ impl ShaleApp {
         match act {
             Some(act) => self.close_hold_act(ctx, asking, act),
             None => Hold::Asking(asking),
+        }
+    }
+
+    /// One frame of the question of a close during a move: "Close now" or stay open. Enter does nothing: it must not close during a move.
+    fn close_hold_moving(&mut self, ctx: &egui::Context) -> Hold {
+        let esc = std::mem::take(&mut self.close_hold.keys).esc;
+        match draw_moving(ctx).or(esc.then_some(Act::Cancel)) {
+            Some(Act::Close) => {
+                self.close_hold.move_waived = Some(0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                Hold::Idle
+            }
+            Some(_) => {
+                self.update.cancel_restart();
+                Hold::Idle
+            }
+            None => Hold::Moving,
         }
     }
 
@@ -362,6 +431,28 @@ fn write_copies(folder: &Path, list: Vec<Unkept>) -> (Vec<Unkept>, Vec<(String, 
 /// What the buttons of the question are.
 struct View {
     act: Option<Act>,
+}
+
+/// Draw the question of a close during a move (VAULT-074).
+fn draw_moving(ctx: &egui::Context) -> Option<Act> {
+    let mut view = View { act: None };
+    let shown = Dialog::new("close-hold-moving", tr("close-hold-moving-title")).width(420.0).show_with_footer(
+        ctx,
+        &mut view,
+        |ui, _| {
+            ui.label(tr("close-hold-moving-body"));
+        },
+        |ui, view| {
+            ui.horizontal_wrapped(|ui| {
+                for (text, act) in [(tr("close-hold-moving-now"), Act::Close), (tr("close-hold-cancel"), Act::Cancel)] {
+                    if ui.button(text).clicked() {
+                        view.act = Some(act);
+                    }
+                }
+            });
+        },
+    );
+    view.act.or(shown.should_close().then_some(Act::Cancel))
 }
 
 /// Draw the question: the texts, each with its reason, and the choices. Esc is the caller's (the keys are taken in `logic`); the close button and a click beside are the

@@ -1213,6 +1213,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   and macOS…** lists, from a background job, the files and folders of the vault that would break there (forbidden characters, trailing dot or space, device names, names over 200
   bytes, paths over 240 characters, names that differ only in letter case or in Unicode normal form) with the portable name for each; **Rename** does one, **Rename all…** all of them after a question,
   through the usual rename, so links are rewritten, and a name that is taken gets ` 2`, ` 3`. `.git`, `.shale` and `.trash` are skipped.
+- **Renaming and moving off the window's thread** (VAULT-076): the window saves what is unsaved, then names the move in an overlay and takes no input until the files are moved and the links updated. Only the wait for a running sync can be cancelled.
+- **An interrupted rename or move is finished** (VAULT-075): before anything moves, Shale notes in its data folder which files move and which links change (no note text); if that note
+  cannot be written, nothing moves. After a crash or a power cut the next start finishes the links and names the notes; nothing is deleted. While source folders are being moved, closing
+  waits and then closes by itself ("Close now" beside it), and a vault switch waits, with Cancel (VAULT-074).
 - **Lift headings on paste** (EDIT-038): pasting text whose headings are all `##` or deeper opens "The pasted text has no # heading. Lift its headings?" with **Lift** and **Paste as it
   is** (Esc pastes as it is); text without headings or with a `#` is pasted at once.
 - **Heading levels bar** (EDIT-115 to EDIT-117, rabalyn/shale#457): a note whose headings skip levels (`##` first, or a `#`
@@ -2105,6 +2109,8 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   room, its encryption, the file and its size, and the personal-data check of #835, which also looks for the names and street addresses of your own contacts, #1498). Guards: Enter or Ctrl+Enter to send, a few
   seconds to undo, a warning in unencrypted rooms, read receipts and typing notices off unless you turn them on, Element X's behaviour for who gets the
   keys of your messages (with its opt-in "exclude insecure devices"), and the chat archive stays read-only toward the server.
+  A message that waits for the connection goes out when it is back, also after a restart and in rooms you do not open (CHAT-584); one
+  that is more than a day old, or of unknown age, holds its room until you choose **Send** or **Delete…** (CHAT-583, #1548).
   You can edit and delete your own messages, thread replies too (CHAT-533, CHAT-534, #871; a deletion is purged from the vault as in CHAT-443 to CHAT-450 when the
   server's deletion comes back; an edit or a deletion that the send queue gives up on later says "Edit not saved:" or "Not deleted:" at the
   message with the reason, Retry and Discard, and Discard of an edit puts the typed text back in the box, #863); you can reply (CHAT-535: a strip "Replying to Ben: …" above the box, the quote in the timeline, the person you answer is mentioned), reply in a thread
@@ -2149,7 +2155,7 @@ The views of the **forge add-on** (the helper `shale-source-forge`, epic #1327, 
 
 The **NetBox add-on** (the helper `shale-source-netbox`, #1585, ADR-0085) searches and describes the objects of your NetBox servers. It only reads.
 
-- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
+- **`[[n ` search** (NBX-004 to NBX-006): devices, virtual machines, IP addresses, prefixes, VLANs, sites, locations (rooms, NBX-012) and, when chosen, racks, circuits, clusters and tenants; the best first, names that begin with the text before the rest, and **every hit reachable by scrolling**, one page at a time (NBX-011, EXT-461 to EXT-463); a VLAN row begins with its ID. A pick is a plain Markdown link to the object's page. The letter is a default (setting `link_prefix`).
 - **Card** (NBX-007): the fields of the object that have a value, its status and tags; no comments or custom fields.
 - **Accounts** (NBX-002, NBX-003, NBX-009): several servers, also below a path; a token without write permission is enough, both kinds of token; **Check the account** names the version and what may be viewed. The token is in the system keyring, and the add-on never sees it.
 

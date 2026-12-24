@@ -57,7 +57,7 @@ impl ShaleApp {
         let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return };
         let tab = self.tabbar.tabs.get(self.tabbar.active).filter(|t| t.view == View::Note(note.to_path_buf())).or_else(|| self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf())));
         let sel = tab.map_or(text.len()..text.len(), |t| t.editor.selection_bytes(ctx, &text));
-        let found = match &self.vault {
+        let found = match self.vault.as_ref() {
             Some(v) => upload_ui::linked(v, &text, note, sel),
             None => return,
         };

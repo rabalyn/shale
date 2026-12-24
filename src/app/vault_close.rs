@@ -168,10 +168,10 @@ impl ShaleApp {
         self.presence.clear();
     }
 
-    /// What a close or switch has to wait for: a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
+    /// What a close or switch has to wait for: a move of files (VAULT-074), a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
     /// another job holds the lock on the vault's files (SYNC-146).
     fn leave_blocked(&self) -> bool {
-        self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock() || self.diagrams_saving()
+        self.move_job.running() || self.addons_move.running() || self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock() || self.diagrams_saving()
     }
 
     fn diagrams_saving(&self) -> bool {
@@ -203,8 +203,14 @@ impl ShaleApp {
             return false;
         }
         if self.pending_leave.is_none() {
-            let (sync, groups, saves) = (self.sync.running(), self.groups_pending(), self.archive_waits());
-            let text = if self.diagrams_saving() && !(sync || groups || saves) { crate::i18n::tr("diagram-leave-saving") } else { leave_wait_text(sync, groups, saves) };
+            let (moving, sync, groups, saves) = (self.move_job.running() || self.addons_move.running(), self.sync.running(), self.groups_pending(), self.archive_waits());
+            let text = if moving {
+                crate::i18n::tr("vault-leave-moving")
+            } else if self.diagrams_saving() && !(sync || groups || saves) {
+                crate::i18n::tr("diagram-leave-saving")
+            } else {
+                leave_wait_text(sync, groups, saves)
+            };
             if let Some(mut task) = self.busy.begin(LEAVE_WAIT, text) {
                 let cancel = task.cancellable();
                 self.chat.archive.failed = None;
@@ -249,9 +255,10 @@ impl ShaleApp {
             self.pending_leave = None;
             self.toast(format!("A chat save failed ({why}), so the vault is not left."));
         } else if self.leave_blocked() {
-            let others = self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock();
+            let others = self.move_job.running() || self.addons_move.running() || self.sync.running() || self.groups_pending() || self.archive_waits() || self.graphs_wait_for_lock();
             let limit = if others { SYNC_WAIT } else { super::diagram_save::LEAVE_LIMIT };
-            if now.saturating_duration_since(p.since) >= limit {
+            // a move of files takes as long as it takes: the leave waits for it until it is done or cancelled (VAULT-074)
+            if !self.addons_move.running() && now.saturating_duration_since(p.since) >= limit {
                 self.pending_leave = None;
                 let why = if !others {
                     crate::i18n::tr("diagram-leave-still-saving")
@@ -289,7 +296,7 @@ impl ShaleApp {
         self.drop_vault_state();
         self.calendar.vault_root = None;
         self.calendar.tree = crate::git::TreeLock::unbound();
-        self.vault = None;
+        *self.vault = None;
         self.vdata = Default::default();
     }
 

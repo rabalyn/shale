@@ -36,6 +36,7 @@ mod capped_media_tests;
 mod chat_follow;
 mod chat_ids;
 mod chat_map;
+mod chat_resend;
 mod chat_rt;
 #[cfg(test)]
 mod chat_rt_tests;
@@ -141,6 +142,9 @@ pub enum Command {
     /// The sending settings (CHAT-516, CHAT-517), sent before the first account starts and when they change: a changed
     /// key recipient strategy ends the running clients and builds them again; the chats say [`ChatUpdate::Restarted`].
     SetPolicy(SendPolicy),
+    /// The host can ask the person about messages that waited too long (EXT-500): a chat that starts from now on holds its send queues (CHAT-584).
+    /// Sent before [`Command::ChatStart`].
+    AskAboutWaiting,
 }
 
 /// An account as the window shows it: no secret in it.
@@ -236,6 +240,7 @@ impl Command {
             Command::Chat { .. } => AccountCommand::Chat,
             Command::ClearMediaCache { .. } => AccountCommand::ClearMedia,
             Command::SetPolicy(_) => AccountCommand::SendingSettings,
+            Command::AskAboutWaiting => AccountCommand::StartChat,
         }
     }
 
@@ -245,7 +250,7 @@ impl Command {
             Command::ServerVersions { account, .. } | Command::SignIn { account, .. } => account.as_deref(),
             Command::WhoAmI { account } | Command::SignOut { account } | Command::ForgetLocally { account } | Command::ChatStart { account } | Command::ChatStop { account } | Command::ClearMediaCache { account } => Some(account),
             Command::Chat { account, .. } => Some(account),
-            Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) => None,
+            Command::CancelSignIn | Command::Restore | Command::ListAccounts | Command::SetPolicy(_) | Command::AskAboutWaiting => None,
         }
     }
 }
@@ -358,6 +363,10 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
     }
     while let Some(Input::Command(command)) = commands.recv().await {
         let hub = hub.clone();
+        if let Command::AskAboutWaiting = &command {
+            hub.asks.store(true, std::sync::atomic::Ordering::SeqCst);
+            continue;
+        }
         // the settings are stored at once, before any command after them runs: a client that is built next has them
         if let Command::SetPolicy(new) = &command {
             let old = std::mem::replace(&mut *hub.policy.lock().unwrap_or_else(|e| e.into_inner()), *new);
@@ -409,7 +418,7 @@ async fn run(hub: &Hub, command: Command) {
         Command::ChatStart { account } => hub.chat_start(&account).await,
         Command::ChatStop { account } => hub.chat_stop(&account).await,
         Command::Chat { account, command, tag } => hub.chat_command(&account, command, tag).await,
-        Command::SetPolicy(_) => {}
+        Command::SetPolicy(_) | Command::AskAboutWaiting => {}
         Command::ClearMediaCache { account } => {
             let result = match hub.record(&account) {
                 Ok(record) => hub.clear_media(&record).await.map(|freed| (record.id, freed)),
