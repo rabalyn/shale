@@ -29,7 +29,7 @@ enum Msg {
 }
 
 /// What one look at `dir` finds to say against it: the harm, and the files nobody declared.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn findings(dir: &std::path::Path, decl: &StorageDecl) -> (Option<String>, Vec<String>) {
     let seen = scan::scan(dir, &decl.files);
     (seen.harm, seen.unknown.into_iter().collect())
