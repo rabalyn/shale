@@ -184,6 +184,23 @@ fn nbx_017_a_netbox_that_ignores_the_site_filter_shows_no_room_of_another_site()
 
 // spec: NBX-017
 #[test]
+fn nbx_017_a_search_inside_sites_keeps_only_rows_of_those_sites() {
+    let mut net = FakeNetbox::new(URL);
+    site(&mut net, 1, "A1");
+    site(&mut net, 2, "B7");
+    // its card holds both words, so the search by name may show it; it is not in the site, whatever NetBox answers
+    net.put("dcim/locations", json!({"id": 5, "name": "224", "description": "beside A1", "site": {"id": 2, "name": "B7"}}));
+    room(&mut net, 9, "224", (1, "A1"));
+    net.ignores_site_id = true;
+    // a cursor in which only the search for `224` inside the sites of `A1` is left
+    let place = KINDS.iter().position(|k| k.path == "dcim/locations").unwrap();
+    let answer = page(&net, &only(&["dcim/locations"]), "A1 224", &format!("2;{}", 1u128 << number_of(true, 0, place)));
+    let found: Vec<&str> = answer.hits.iter().map(|h| h.url.trim_start_matches(URL)).collect();
+    assert_eq!(found, ["/dcim/locations/9/"]);
+}
+
+// spec: NBX-017
+#[test]
 fn nbx_017_names_with_all_words_come_first_then_those_with_one() {
     let mut net = FakeNetbox::new(URL);
     for (id, name, description) in [(1, "other", "ab cd"), (2, "x-ab", "cd"), (3, "ab-cd", "")] {
