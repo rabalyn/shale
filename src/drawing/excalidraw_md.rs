@@ -80,9 +80,14 @@ fn find_block(text: &str) -> Option<Block> {
     Some(Block { start, end, compressed })
 }
 
+/// Where the lines below the `## Text Elements` heading start.
+fn text_elements_start(text: &str) -> Option<usize> {
+    ["\n## Text Elements\n", "\n# Text Elements\n"].iter().filter_map(|h| text.find(h).map(|i| i + h.len())).min()
+}
+
 /// Where the body of `## Text Elements` is: (start, end) byte offsets.
 fn text_elements_section(text: &str, block_start: usize) -> Option<(usize, usize)> {
-    let head = ["\n## Text Elements\n", "\n# Text Elements\n"].iter().filter_map(|h| text.find(h).map(|i| i + h.len())).min()?;
+    let head = text_elements_start(text)?;
     if head > block_start {
         return None;
     }
@@ -102,12 +107,13 @@ fn text_elements_section(text: &str, block_start: usize) -> Option<(usize, usize
 }
 
 /// Where the lines of `## Element Links` are: after its heading, up to the next part the plugin
-/// writes. None if the file has no such section.
+/// writes. None if the file has no such section below `## Text Elements`, where the plugin reads it.
 fn element_links_section(text: &str, block_start: usize) -> Option<(usize, usize)> {
     let drawing_head = text[..block_start].rfind("# Drawing\n").map(|i| text[..i].rfind('\n').map(|j| j + 1).unwrap_or(0))?;
     // the last heading line: a text element above may hold the same words
     let before = &text[..drawing_head];
-    let (at, heading) = before.rmatch_indices("# Element Links\n").find(|(i, _)| matches!(&before[before[..*i].rfind('\n').map(|j| j + 1).unwrap_or(0)..*i], "" | "#"))?;
+    let first = text_elements_start(text)?;
+    let (at, heading) = before.rmatch_indices("# Element Links\n").find(|(i, _)| *i >= first && matches!(&before[before[..*i].rfind('\n').map(|j| j + 1).unwrap_or(0)..*i], "" | "#"))?;
     let start = at + heading.len();
     let mut end = drawing_head;
     if text[start..end].ends_with("%%\n") {
@@ -142,12 +148,13 @@ fn link_is_one_line(link: &str) -> bool {
     !link.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
-/// Whether a link can stand in an `id: link` line: one line, something to read, and no
+/// Whether a link can stand in an `id: link` line: one line, no space at its start (it would be
+/// read away), and no
 /// ` ^12345678` at its end, which the plugin takes for the id of a text.
 fn link_fits_its_line(link: &str) -> bool {
     let end: Vec<char> = format!(" {link}").chars().rev().take(10).collect();
     let block_id = end.len() == 10 && end[8] == '^' && end[9].is_whitespace();
-    !link.trim().is_empty() && link_is_one_line(link) && !block_id
+    !link.is_empty() && link.trim_start() == link && link_is_one_line(link) && !block_id
 }
 
 /// The `## Element Links` lines with the changes from `old` to `new` links. Lines of unchanged
@@ -894,5 +901,31 @@ mod tests {
         let out = write(&file, &scene).unwrap();
         assert_eq!(links(&out)[0].1, "# Element Links");
         assert_eq!(write(&out, &read(&out).unwrap()).unwrap(), out);
+    }
+
+    // spec: DRAW-008
+    #[test]
+    fn draw_008_a_saved_drawing_reads_back_with_the_links_of_the_scene() {
+        let new = ["https://new.example", "x\n## Drawing", "  spaced", "x ^BBBBbbbb", "# Drawing", "## Drawing", "# Element Links", "## Text Elements", "```json"];
+        for heading in ["## Element Links", "# Element Links"] {
+            let section = SECTION.replace("## Element Links", heading);
+            let below = linked_file(&RECTS, &section);
+            // the plugin reads the section only below the text elements
+            let above = below.replace(&format!("## Text Elements\n{section}"), &format!("{section}## Text Elements\n"));
+            for file in [above.clone(), below, linked_file(&RECTS, "")] {
+                for link in new {
+                    let mut scene = read(&file).unwrap();
+                    set_link(&mut scene, "AAAAaaaa", Some(link));
+                    set_link(&mut scene, "CCCCcccc", None);
+                    set_link(&mut scene, "DDDDdddd", Some(link));
+                    let value = serde_json::to_value(&scene).unwrap();
+                    let want: Vec<(String, String)> = element_links(&value).into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+                    let out = write(&file, &scene).unwrap();
+                    assert_eq!(links(&out), want, "{link:?}: {out}");
+                    assert_eq!(write(&out, &read(&out).unwrap()).unwrap(), out, "{link:?}");
+                    assert!(file != above || out.contains(&format!("{section}## Text Elements\n")), "{link:?}: {out}");
+                }
+            }
+        }
     }
 }
