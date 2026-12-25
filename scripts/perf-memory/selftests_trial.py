@@ -422,3 +422,28 @@ def the_b1_remote_holds_the_vaults_history_and_the_proof_is_a_new_commit():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
         s = f.read()
     assert "env.git_seed = drivers.local_remote(" in s and "drivers.remote_tip(env.dir) == env.git_seed" in s
+
+
+@test
+def a_point_with_a_note_writing_addon_fails_without_its_ledger_file():
+    """spec: DEV-199. The held-notes check must not pass because the ledger folder has another name or was never made."""
+    import types
+
+    import acctrun
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale"))
+        env = types.SimpleNamespace(vault=v, p={"addons": ["zammad"]})
+        try:
+            acctrun.require_written(env)
+        except RuntimeError as e:
+            assert "no ledger of zammad" in str(e)
+        else:
+            raise AssertionError("a run without a ledger passed")
+        env.p = {"addons": ["mail"]}
+        acctrun.require_written(env)
+        env.p = {"addons": ["zammad"]}
+        os.makedirs(os.path.join(v, ".shale", "addon-ledger"))
+        open(os.path.join(v, ".shale", "addon-ledger", "zammad.jsonl"), "w").close()  # compacted: every note written
+        acctrun.require_written(env)

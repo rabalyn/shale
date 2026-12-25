@@ -434,8 +434,15 @@ def keep_profile(env):
         f.write('{"outcome": "%s"}' % env.rec["outcome"])
 
 
+NOTE_WRITERS = ("zammad",)  # the add-ons of the points that write notes by proposals (the chat archive is written by the host: require_archived counts it)
+
+
 def require_written(env):
-    """A run whose work ended must have written every note that was accepted: a proposal still in the add-on's ledger is a note that does not exist."""
+    """A run whose work ended must have written every note that was accepted: a proposal still in the add-on's ledger is a note that does not exist. An add-on that
+    writes notes leaves its ledger file behind (EXT-289): without the file the check looks at the wrong place, or no note was ever proposed."""
+    for a in NOTE_WRITERS:
+        if a in env.p.get("addons", []) and not os.path.isfile(os.path.join(env.vault, ".shale", "addon-ledger", a + ".jsonl")):
+            raise RuntimeError(f"no ledger of {a} in the vault: no note was proposed, or the held notes cannot be seen")
     held = drivers.held_proposals(env.vault) if env.vault else {}
     if held:
         raise RuntimeError("accepted notes were not written (held or refused): " + ", ".join(f"{n} of {a}" for a, n in held.items()))
