@@ -73,6 +73,11 @@ def read_env_file(path, name):
     return None
 
 
+# the address of the copy's Synapse inside the fence: its second listener on 443 (stacks.env_of sets SHALE_MATRIX_ENV_PUBLIC_PORT). Not the copy's own port: `shale matrix-signin`
+# gives its connection broker port 443 of the typed host only, and a command cannot start the helper again for another port
+MATRIX_ADDRESS = "https://matrix.shale.test"
+
+
 def forgejo_token(port, opener=urllib.request.urlopen, tag=None):
     """A read-only token of the user of the copy, made through its API (plain HTTP on 127.0.0.1); the value is returned and never shown."""
     import base64
@@ -153,7 +158,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         stacks, env = ["matrix"], ["SSL_CERT_FILE=/certs/matrix/ca.crt"]
         out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("messages", 0)), "helper": "helper:matrix"}
         out["workload"] = "cli-signin"
-        out["address"] = f"https://matrix.shale.test:{copy['port']}"
+        out["address"] = MATRIX_ADDRESS
     elif kind == "dokuwiki":
         mounts.append((copy["dir"], "/import", "ro"))
         out["cli"] = ["import", "dokuwiki/import", "/import", "--folder", "DokuWiki", "--vault", "/vault"]

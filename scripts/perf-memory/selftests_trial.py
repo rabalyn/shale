@@ -112,3 +112,13 @@ def xrig_brings_its_missing_libraries_into_the_container():
         os.makedirs(os.path.join(tmp, "out"))
         fence.Window(lambda cmd, *a: (seen.append(cmd), (0, "", ""))[1], "podman", "c", "/xrig/xrig", tmp, 1, display=":99").xr([])
         assert "LD_LIBRARY_PATH=/xrig" in seen[0]
+
+
+@test
+def the_matrix_copy_is_reached_on_port_443():
+    """spec: DEV-209. `shale matrix-signin` is granted port 443 of the typed host only."""
+    import accounts
+    import stacks
+
+    env = stacks.Stacks("/r", None, runner=lambda *a, **k: (0, "", ""), kept=None).env_of("matrix", "tiny", "/f")
+    assert env["SHALE_MATRIX_ENV_PUBLIC_PORT"] == "443" and accounts.MATRIX_ADDRESS == "https://matrix.shale.test"

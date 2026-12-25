@@ -907,7 +907,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         acctrun, env = acct_env(tmp)
         env.copy = {**seeded("matrix", tmp), "port": 19458}
         env.plan = accounts.plan("matrix", env.copy, env.p, RUN, tmp)
-        assert env.plan["address"] == "https://matrix.shale.test:19458" and env.plan["workload"] == "cli-signin"
+        assert env.plan["address"] == "https://matrix.shale.test" and env.plan["workload"] == "cli-signin"
 
         class Proc:
             def __init__(self, rc):
@@ -945,7 +945,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             os.makedirs(book)  # the add-on's own file of before it
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
-            assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
+            assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test"], False) and env.fence.stopped
             acctrun.launch = lambda e, first, args, sampled=True, extra=(): setattr(e, "fence", Fx(1))
             try:
                 acctrun.cli_signin(env)

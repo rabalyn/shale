@@ -422,7 +422,7 @@ def a_joint_plan_merges_the_settings_the_secrets_and_the_stacks_and_uses_one_ca_
         assert not [m for m in pl["mounts"] if m[1] in ("/etc/ssl/certs/ca-certificates.crt", "/fake-secrets")] and pl["fake_secrets"] == os.path.join(copies["mastodon"]["dir"], "out", "fake-secrets")
         assert pl["stacks"] == ["mail", "matrix", "feeds", "caldav", "zammad", "forgejo"] and [a for a in pl["stack_args"] if a == "--stack-project"] == ["--stack-project"] * 6
         assert set(pl["parts"]) == set(ALL6) and pl["parts"]["forgejo"]["pages_of"] == syncwatch.FORGE_LIST and pl["workloads"]["mastodon"] == "scroll" and pl["feeds"][0]["feed"] == "home" and pl["views"] == []
-        assert pl["address"] == "https://matrix.shale.test:19448" and pl["ca_bundle"].endswith(os.path.join("certs", "ca-bundle.crt"))
+        assert pl["address"] == "https://matrix.shale.test" and pl["ca_bundle"].endswith(os.path.join("certs", "ca-bundle.crt"))
         names = sorted(os.path.basename(os.path.dirname(os.path.dirname(f))) if f.endswith("ca.crt") and "certs" in f else os.path.basename(f) for f in pl["ca_files"])
         assert len(pl["ca_files"]) == 4 and any(f.endswith(os.path.join("mastodon", "certs", "ca.crt")) for f in pl["ca_files"])
         for f in pl["ca_files"]:

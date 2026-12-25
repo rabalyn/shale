@@ -183,7 +183,8 @@ class Stacks:
         elif kind == "calendar":
             env.update({"SHALE_CALDAV_ENV_DATA": folder, "SHALE_CALDAV_ENV_PORT": str(port)})
         elif kind == "matrix":
-            env.update({"SHALE_MATRIX_ENV_PORT": str(port), "SHALE_MATRIX_ENV_DIR": folder, "SHALE_MATRIX_ENV_DATA": os.path.join(folder, "synapse-data")})
+            env.update({"SHALE_MATRIX_ENV_PORT": str(port), "SHALE_MATRIX_ENV_DIR": folder, "SHALE_MATRIX_ENV_DATA": os.path.join(folder, "synapse-data"),
+                        "SHALE_MATRIX_ENV_PUBLIC_PORT": "443"})  # accounts.MATRIX_ADDRESS
         elif kind == "zammad":
             env.update({"SHALE_ZAMMAD_ENV_PORT": str(port), "SHALE_ZAMMAD_ENV_DIR": folder})
         elif kind == "forgejo":
