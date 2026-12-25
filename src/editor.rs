@@ -2002,9 +2002,10 @@ impl NoteEditor {
     }
 
     /// A pasted text with headings, all `##` or deeper, is not pasted yet: the editor asks the app
-    /// whether to lift them (EDIT-038). Text without headings or with a `#` is left alone.
-    fn hold_paste_without_h1(&mut self, ui: &mut Ui) -> Option<EditorAction> {
-        if !ui.ctx().memory(|m| m.has_focus(self.id)) || (self.vim_enabled && self.vim.paste_pending) {
+    /// whether to lift them (EDIT-038). Text without headings or with a `#` is left alone, and so is every paste
+    /// into a `note` whose headings carry meaning (a board, a chat note).
+    fn hold_paste_without_h1(&mut self, ui: &mut Ui, note: &str) -> Option<EditorAction> {
+        if !ui.ctx().memory(|m| m.has_focus(self.id)) || (self.vim_enabled && self.vim.paste_pending) || markdown::headings_are_structure(note) {
             return None;
         }
         let mut held = None;
@@ -2497,7 +2498,7 @@ impl NoteEditor {
         if let Some(a) = self.paste_media(ui, vault, note, rel, &in_row) {
             action = Some(a);
         }
-        if let Some(a) = self.hold_paste_without_h1(ui) {
+        if let Some(a) = self.hold_paste_without_h1(ui, note) {
             action = Some(a);
         }
         if let Some(t) = self.pending_paste.take() {
@@ -6617,6 +6618,22 @@ mod tests {
             Some(EditorAction::Pasted(m)) => m,
             _ => panic!("no Pasted action"),
         }
+    }
+
+    // spec: EDIT-038, BOARD-002
+    #[test]
+    fn edit_038_board_002_a_paste_into_a_board_is_not_asked_about() {
+        let (v, _d) = vault_for_tests("paste-lift-board");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut ed = NoteEditor::new(egui::Id::unique("paste-lift-board-ed"));
+        let mut text = String::from("---\ntype: board\n---\n");
+        ed.pending_cursor = Some(text.len());
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![]);
+        let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("## Doing\n".into())]);
+        assert!(!matches!(a, Some(EditorAction::AskLiftHeadings(_))), "not asked");
+        assert_eq!(text, "---\ntype: board\n---\n## Doing\n", "pasted as it is");
     }
 
     // spec: EDIT-038

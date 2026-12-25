@@ -478,3 +478,53 @@ def a_series_folder_named_on_the_command_line_is_made():
         finally:
             memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile = orig
         assert os.path.isdir(a.series)
+
+
+@test
+def the_joint_profile_that_the_harness_fills_carries_the_marker_of_ui_env():
+    """spec: DEV-199. ui-env.sh refuses a --profile folder that is not empty and has no marker: no F or G point started."""
+    import jointrun
+
+    with open(os.path.join(memory.ROOT, "tests", "ui-env", "ui-env.sh")) as f:
+        assert f'PROFILE_MARKER="{jointrun.PROFILE_MARKER}"' in f.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jointrun.py")) as f:
+        s = f.read()
+    body = s[s.index("def prepare(env):"):s.index("def tex_options(")]
+    assert body.index("os.makedirs(env.profile") < body.index("open(os.path.join(env.profile, PROFILE_MARKER)") < body.index("merge_keyring(")
+
+
+@test
+def a_joint_point_of_the_dry_run_has_time_for_six_kinds_and_two_views():
+    """spec: DEV-199. F1 ended as longer-than 300 s while it was still working."""
+    cfg = memory.load_cfg()
+    _, small = memory.apply_dry(cfg, memory.select(cfg, None, None))
+    by = {p["id"]: p for p in small}
+    assert by["F1"]["stop_s"] == by["G1"]["stop_s"] == 900 and "stop_s" not in by["C1-medium"]
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jointrun.py")) as f:
+        assert 'env.p.get("stop_s", env.cfg["run"]["stop_s"])' in f.read()
+
+
+@test
+def the_matrix_watch_of_a_joint_run_counts_the_growth_from_before_the_start():
+    """spec: DEV-216. Without it a small account that is stored before the first sample is never done."""
+    import jointrun
+    from selftests_last import acct_env
+
+    with Tmp() as tmp:
+        _, env = acct_env(tmp)
+        env.plan = {"parts": {"matrix": {"sign": "quiet", "count": 5}}}
+        env.base_rows = 10
+        w = jointrun.watches_for(env, False)["matrix"]
+        for t in range(0, 400, 10):
+            w.feed(t, 0.0, 500)
+        assert w.base == 10 and w.quiet()
+
+
+@test
+def the_cores_of_an_export_are_set_before_the_shell_of_the_group_runs():
+    """spec: DEV-218. H2 and H3 failed: the first look found the group's shell, still with all cores."""
+    import runone
+
+    argv = runone.export_argv(["shale", "export"], "0,2", "/sys/fs/cgroup/g")
+    assert argv[:4] == ["taskset", "-c", "0,2", "sh"] and argv[-2:] == ["shale", "export"]
+    assert runone.export_argv(["shale"], None, None) == ["shale"]
