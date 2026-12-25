@@ -24,6 +24,7 @@
 #       --stack-dir S=DIR        matrix and feeds: the folder of that copy, whose `certs/` hold the CA (DEV-208); default: the stack's own folder
 #       --memory SIZE            cap the container's memory at SIZE (a number and m or g: 4g, 8192m) with the same amount of memory plus swap, so there is no swap; only with a
 #                                `shale-ui-run-mem-` name (the memory harness, DEV-215); the tmpfs of /tmp (512 MB) and the X server count against it
+#       --oom-score-adj N        the container's processes are ended first when memory runs out (0 to 1000, DEV-227); only with a `shale-ui-run-mem-` name
 #       --cpuset-cpus LIST       run the container on these processors only (an affinity, `0,2,4,6` or `0-3`: digits, commas and dashes), not a share of processor time; only with a
 #                                `shale-ui-run-mem-` name (the memory harness, DEV-218)
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
@@ -53,6 +54,7 @@ run_name="shale-ui-run-$$" # --name (DEV-208)
 labels=()                  # --label
 memory_cap=""              # --memory (DEV-215)
 cpuset=""                  # --cpuset-cpus (DEV-218)
+oom_score=""               # --oom-score-adj (DEV-227)
 declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
 # the stacks `stack_info` knows (DEV-085, DEV-222)
 STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
@@ -268,6 +270,7 @@ run_container() {
     if [ -n "$memory_cap" ]; then memory_args=(--memory "$memory_cap" --memory-swap "$memory_cap"); fi
     # the processors (DEV-218): a cpuset is an affinity of every process of the container, whatever its own `taskset` says
     if [ -n "$cpuset" ]; then memory_args+=(--cpuset-cpus "$cpuset"); fi
+    if [ -n "$oom_score" ]; then memory_args+=(--oom-score-adj "$oom_score"); fi
     # shellcheck disable=SC2054 # the commas are in the mount options
     local args=(run --rm --pull=never
         --name "$run_name"
@@ -340,6 +343,12 @@ use_memory() {
     memory_cap=$1
 }
 
+# --oom-score-adj N (DEV-227): 0 to 1000 (a container can only be moved towards being ended first), and only for the memory harness's own containers
+use_oom_score() {
+    [[ $1 =~ ^([0-9]{1,3}|1000)$ ]] || die "run: --oom-score-adj $1 is not a number from 0 to 1000"
+    oom_score=$1
+}
+
 # --cpuset-cpus LIST (DEV-218): digits, commas and dashes, and only for the memory harness's own containers
 use_cpuset() {
     [[ $1 =~ ^[0-9]+([,-][0-9]+)*$ ]] || die "run: --cpuset-cpus $1 is not a list of processors (0,2,4,6 or 0-3)"
@@ -386,6 +395,7 @@ do_run() {
             --name) use_name "${2:?--name needs a name}"; shift 2 ;;
             --label) use_label "${2:?--label needs KEY=VALUE}"; shift 2 ;;
             --memory) use_memory "${2:?--memory needs a size}"; shift 2 ;;
+            --oom-score-adj) use_oom_score "${2:?--oom-score-adj needs a number}"; shift 2 ;;
             --cpuset-cpus) use_cpuset "${2:?--cpuset-cpus needs a list}"; shift 2 ;;
             --stack-project) use_stack_project "${2:?--stack-project needs STACK=PROJECT}"; shift 2 ;;
             --stack-dir) use_stack_dir "${2:?--stack-dir needs STACK=DIR}"; shift 2 ;;
@@ -396,7 +406,7 @@ do_run() {
         esac
     done
     [ $# -gt 0 ] || die "run: nothing to run; give the arguments of shale after --"
-    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)"; [ -z "$cpuset" ] || die "run: --cpuset-cpus is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
+    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)"; [ -z "$cpuset" ] || die "run: --cpuset-cpus is for the memory harness's containers only (--name shale-ui-run-mem-…)"; [ -z "$oom_score" ] || die "run: --oom-score-adj is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
     # a --mount source is the part before the first colon
     local m i=0
     while [ $i -lt ${#mounts[@]} ]; do

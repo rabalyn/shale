@@ -118,7 +118,7 @@ class ProcFS:
         text, err = self.read(pid, "smaps_rollup")
         if text is None:
             return None, err
-        got = parse_kb(text, ("Pss", "Rss"))
+        got = parse_kb(text, ("Pss", "Rss", "SwapPss"))
         return (got, None) if "Pss" in got else (None, "smaps_rollup: no Pss line")
 
     def exe_name(self, pid):
@@ -279,6 +279,7 @@ class Member:
         self.key, self.kind, self.first, self.last, self.ended = key, kind, t, t, False
         self.vmsize_max = self.vmpeak = self.vmhwm = 0
         self.pss = self.rss = None
+        self.swap = 0
         self.pss_reason = None
         self.exe = None  # the program that runs now: a change is an exec, and the memory maxima of the old image are dropped
         self.cpu = []  # (t, seconds of processor time), fewer points than samples: a point when it changed or a second has passed
@@ -305,6 +306,15 @@ def window_values(rows):
     return {"total_kb": int(statistics.median(r["total"] for r in rows)), "kinds_kb": {k: int(statistics.median(r["kinds"].get(k, 0) for r in rows)) for k in kinds}}
 
 
+def growth_kb_per_min(rows):
+    """The slope of the total PSS over the samples (least squares), in kB per minute: what "settled" lets pass is written down (DEV-232)."""
+    if len(rows) < 2:
+        return 0
+    mt, mv = statistics.fmean(r["t"] for r in rows), statistics.fmean(r["total"] for r in rows)
+    spread = sum((r["t"] - mt) ** 2 for r in rows)
+    return round(sum((r["t"] - mt) * (r["total"] - mv) for r in rows) / spread * 60) if spread else 0
+
+
 def find_settled(series, p, final=True):
     """The settled value: the first stretch of `settle_quiet_s` that is quiet, then `settle_window_s` of samples, the median of them.
 
@@ -327,7 +337,7 @@ def find_settled(series, p, final=True):
                 return {"state": "waiting", "quiet_at_s": round(t0, 1)}
             usable = [r for r in window if r["total"] is not None]
             if usable:
-                return {"state": "settled", "quiet_at_s": round(t0, 1), "window_s": round(window[-1]["t"] - t0, 1), "values": window_values(usable)}
+                return {"state": "settled", "quiet_at_s": round(t0, 1), "window_s": round(window[-1]["t"] - t0, 1), "values": {**window_values(usable), "window_s": round(window[-1]["t"] - t0, 1), "growth_kb_per_min": growth_kb_per_min(usable)}}
     last = [r for r in rows if r["total"] is not None and rows[-1]["t"] - r["t"] <= p["settle_window_s"]]
     return {"state": "did-not-settle", "reason": "the memory or the processor use did not become quiet", "values": window_values(last) if last else None}
 
@@ -495,6 +505,7 @@ class Sampler(threading.Thread):
                 return False
             roll, why = self.fs.rollup(m.key[0])
         m.pss, m.rss, m.pss_reason = (roll["Pss"], roll.get("Rss"), None) if roll else (None, None, why)
+        m.swap = roll.get("SwapPss", 0) if roll else 0
         if not roll:
             if self._ended(m):
                 return False
@@ -526,7 +537,7 @@ class Sampler(threading.Thread):
             if m.pss is not None:
                 kinds[m.kind] = kinds.get(m.kind, 0) + m.pss
         bad = [m for m in ms if m.pss is None]
-        return {"t": t - self.t_first, "total": None if bad else sum(kinds.values()), "kinds": kinds, "n": len(ms), "unreadable": [m.kind for m in bad], "cpu": sum(m.cpu[-1][1] * CLK for m in self.members.values() if m.cpu)}
+        return {"t": t - self.t_first, "total": None if bad else sum(kinds.values()), "kinds": kinds, "n": len(ms), "swap": sum(m.swap for m in ms), "unreadable": [m.kind for m in bad], "cpu": sum(m.cpu[-1][1] * CLK for m in self.members.values() if m.cpu)}
 
     def run(self):
         while not self.stop_ev.is_set():
@@ -574,7 +585,7 @@ class Sampler(threading.Thread):
                 k = kernel.setdefault(m.kind, {"vmhwm_kb": 0, "vmpeak_kb": 0, "vmsize_max_kb": 0, "procs": 0})
                 k["vmhwm_kb"], k["vmpeak_kb"], k["vmsize_max_kb"], k["procs"] = max(k["vmhwm_kb"], m.vmhwm), max(k["vmpeak_kb"], m.vmpeak), max(k["vmsize_max_kb"], m.vmsize_max), k["procs"] + 1
             return {"pss_ok": not self.problems and all(r["total"] is not None for r in self.series) and bool(self.series), "problems": dict(sorted(self.problems.items())), "skipped": sorted(set(self.skipped.values())),
-                    "duration_s": round(t_end, 1), "samples": len(self.series), "settled": find_settled(self.series, self.p, final=final_settled), "peak": peak_of(self.series), "kernel_peaks": dict(sorted(kernel.items())), "cpu": cpu}
+                    "duration_s": round(t_end, 1), "samples": len(self.series), "swap_peak_kb": max((r["swap"] for r in self.series), default=0), "settled": find_settled(self.series, self.p, final=final_settled), "peak": peak_of(self.series), "kernel_peaks": dict(sorted(kernel.items())), "cpu": cpu}
 
     def cpu_since(self, t_from):
         """Per kind the processor time and the most in any window of `cpu_windows_min`, counted from `t_from` (seconds of the run) on: the time before it is taken off, so a quiet
