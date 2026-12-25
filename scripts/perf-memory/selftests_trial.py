@@ -461,3 +461,20 @@ def the_kwin_point_runs_where_the_x11_socket_folder_is_its_own():
         return "no user namespaces or no /tmp/.X11-unix here"
     out = sp.run([*drivers.PLACES[place], "stat", "-c", "%u", "/tmp/.X11-unix"], capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "0", (out.stdout, out.stderr)
+
+
+@test
+def a_series_folder_named_on_the_command_line_is_made():
+    """spec: DEV-199. A missing --series folder made every run end without a result."""
+    import types
+
+    with Tmp() as tmp:
+        a = types.SimpleNamespace(deadline=None, run_root=None, run_dir=None, state_dir=tmp, data=None, series=os.path.join(tmp, "s", "deep"), trial=False, cmd="run", points="A1", stage=None, prefilled=None, tool=[])
+        orig = memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile
+        memory.use_prepared_tex = memory.use_prefilled = lambda *x: None
+        memory.runenv.refuse_volatile = lambda p: None
+        try:
+            memory.prepare(a)
+        finally:
+            memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile = orig
+        assert os.path.isdir(a.series)

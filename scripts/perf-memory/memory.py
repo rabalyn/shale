@@ -948,7 +948,9 @@ def prepare(a):
         sys.exit("memory.py: " + str(e))
     if getattr(a, "series", None) is None and getattr(a, "cmd", "") != "dry-run":
         a.series = os.path.join(a.state_dir, "series")
-        os.makedirs(a.series, exist_ok=True)
+    if getattr(a, "series", None):
+        a.series = os.path.abspath(a.series)  # the run is started with another working folder
+        os.makedirs(a.series, exist_ok=True)  # a folder named with --series that is missing made every run fail at its end
     points = select(cfg, a.points, a.stage)
     if not points:
         sys.exit("memory.py: no point selected (--stage N or --points A1,D2)")
