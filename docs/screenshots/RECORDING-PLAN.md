@@ -49,6 +49,15 @@ These must be done, or decided, before the unattended days start. Without them a
 4. **Fixes during the session.** Should the session fix bugs it finds (Sonnet lanes, `ready` to main, nothing lands), or only file issues? Recommended: fix small and medium bugs. A bug that needs a design choice or a new crate only gets an issue.
 5. **Clip shape.** Should each guide note get one clip of 30–120 s, plus a few long story videos (like `monday-plan`, `templates-tour`, `tuda-thesis`)? Recommended: yes. The short clips go into the guide notes, and the story videos are for publishing.
 
+## Rules for the picture
+
+A viewer watches on a laptop or a phone, often scaled down. Each rule is checked on a still scaled to 854x480: captions and note text must be readable there.
+
+1. **A small vault.** Every video uses a small, believable, invented vault (about 5 to 10 notes), never the user guide or another full vault. The note is short, and the action happens in the upper half of the picture.
+2. **Large text.** The recipe's settings file (`config`) sets the font to about 130 % (`[fonts.all] size = 18` with `same_everywhere = true`).
+3. **No right sidebar** (`show_right = false`), unless the video is about it.
+4. **The pointer rests beside the text**, not on it, when it is not in use (`move:` to an empty spot).
+
 ## How a clip is made
 
 1. **Fixture.** Reuse a vault in `docs/screenshots/fixtures/` or make a small new one, named `<domain>-vault`.
