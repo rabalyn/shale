@@ -1294,7 +1294,7 @@ def only_a_matrix_server_being_filled_commits_without_waiting_for_the_disk():
     import prefill
 
     assert prefill.filling_env("zammad") == {} and prefill.filling_env("matrix") == {"SHALE_MATRIX_ENV_PYTHONPATH": "/seed/fastsqlite"}
-    folder = os.path.join(stacks.ROOT, "tests", "matrix-env", "seed", "fastsqlite")
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "matrix-env", "seed", "fastsqlite")
     with Tmp() as tmp:
         code = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA synchronous').fetchone()[0])"
         out = subprocess.run([sys.executable, "-c", code, os.path.join(tmp, "a.db")], env={**os.environ, "PYTHONPATH": folder}, capture_output=True, text=True, check=True).stdout
