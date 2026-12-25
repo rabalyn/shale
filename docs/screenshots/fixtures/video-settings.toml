@@ -1,0 +1,8 @@
+# The settings of the guide videos: large text, no right sidebar (RECORDING-PLAN.md, "Rules for the picture").
+show_right = false
+
+[fonts]
+same_everywhere = true
+
+[fonts.all]
+size = 18.0
