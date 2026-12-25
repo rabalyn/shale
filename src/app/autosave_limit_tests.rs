@@ -293,6 +293,43 @@ fn edit_021_saves_in_the_middle_of_typing_make_no_step_and_one_undo_takes_all_th
     assert_eq!(w.app.undo.of(&k.rel).undo(&mut text), None, "no step of a save");
 }
 
+// spec: VAULT-045, EDIT-021
+#[test]
+fn vault_045_an_autosave_leaves_a_block_being_typed_and_an_undo_keeps_it() {
+    let _held = HeldClock::new();
+    let mut w = W::new("limit-typed-block");
+    let rel = PathBuf::from("Typed.md");
+    crate::fsutil::write_atomic(&w.dir.join(&rel), b"Words.\n").unwrap();
+    w.app.rescan();
+    w.quiet();
+    w.app.open(&rel, false);
+    w.hl.frames(&mut w.app, 3);
+    let type_and_save = |w: &mut W, text: &str| {
+        let doc = w.app.notes.get_mut(&rel).unwrap();
+        doc.text = text.to_string().into();
+        doc.dirty = true;
+        doc.last_edit = scheduler::now();
+        w.app.vault.as_mut().unwrap().set_note_text(&rel, text);
+        scheduler::advance(autosave_limit());
+        w.app.autosave();
+        assert!(!w.app.notes[&rel].dirty, "saved");
+    };
+    // the block typed above the words, with a save after every step
+    for typed in ["---\nWords.\n", "---\nstatus: open\nWords.\n"] {
+        type_and_save(&mut w, typed);
+        assert_eq!(w.on_disk(&rel), typed);
+        assert_eq!(w.app.notes[&rel].text.to_string(), typed);
+    }
+    w.app.undo.of(&rel).checkpoint("---\nstatus: open\nWords.\n");
+    type_and_save(&mut w, "---\nstatus: open\n---\nWords.\n");
+    let mut text = w.app.notes[&rel].text.to_string();
+    assert!(text.starts_with("---\nstatus: open\ncreated: ") && text.ends_with("---\nWords.\n"), "{text:?}");
+    assert_eq!(w.on_disk(&rel), text);
+    assert!(w.app.undo.of(&rel).undo(&mut text).is_some(), "the closing line is taken back");
+    assert!(text.starts_with("---\nstatus: open\n") && !text["---".len()..].contains("\n---\ncreated"), "{text:?}");
+    assert_eq!(text.matches("---").count(), 1, "one opening line and no block in front of it: {text:?}");
+}
+
 fn gesture(w: &mut W, rel: &Path, g: Option<bool>) {
     w.app.drawings.get_mut(rel).unwrap().set_test_gesture(g);
 }
