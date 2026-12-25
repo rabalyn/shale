@@ -348,7 +348,7 @@ def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
     """matrix: only the add-on is on (the sign-in is driven); dokuwiki: the import command on the mounted folder; xwiki: the push command; the secrets file is mode 0600"""
     with Tmp() as tmp:
         pm = accounts.plan("matrix", seeded("matrix", tmp, counts={"messages": 1000}), {}, RUN, tmp)
-        assert parse(pm) == {"enabled_addons": ["matrix"]} and pm["workload"] == "cli-signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
+        assert parse(pm) == {"enabled_addons": ["matrix"], "updates": {"release_notes": False}} and pm["workload"] == "cli-signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
         pd = accounts.plan("dokuwiki", seeded("dokuwiki", tmp, counts={"pages": 100}), {}, RUN, tmp)
         assert pd["cli"][:3] == ["import", "dokuwiki/import", "/import"] and pd["mounts"] == [(os.path.join(tmp, "dokuwiki"), "/import", "ro")] and pd["stacks"] == [] and pd["expect"]["sign"] == "cli-notes"
         px = accounts.plan("xwiki", seeded("xwiki", tmp, counts={"pages": 50}), {}, RUN, tmp)

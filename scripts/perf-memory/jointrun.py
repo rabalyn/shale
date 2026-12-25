@@ -269,7 +269,7 @@ def sync_phase(env, restart, names):
     env.first = {"state": "none", "values": None}
     watches = watches_for(env, restart)
     runone.shot(env, "start")
-    since = time.time() - 1
+    since = env.launched
     env.t_sync0 = t0 = env.sampler.run_time()
     sync_all(env, watches, env.forge_place, since)
     t1 = env.sampler.run_time()

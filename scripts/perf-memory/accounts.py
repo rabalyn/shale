@@ -101,6 +101,9 @@ def social_entry(feeds_dir):
     return mine[0].rstrip() + "\n"
 
 
+NO_RELEASE_NOTES = "[updates]\nrelease_notes = false\n"  # a profile with a settings file is not a new install: without this the first start opens the notes in a tab over the view of the point (UPD-033)
+
+
 def mail_synced(seed):
     """The messages a first sync stores: Trash and Junk are never synced by itself (MAIL-031). `ValueError` when the seeding left messages outside the window, because which folders
     they are in is not said."""
@@ -126,6 +129,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["expect"] = {"sign": "mail-index", "count": mail_synced(seed), "account": "mem-mail"}
     elif kind == "calendar":
         stacks, base = ["caldav"], "https://radicale:5232"
+        out["views"] = ["calendar"]
         cfg.append(table("logins", {"id": "mem-radicale", "name": "Memory Radicale", "url": base, "user": CALDAV_USER}))
         cfg.append("[[addons.caldav.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-cal", "name": "Memory calendars", "url": base + "/", "folder": "Calendar", "sync_on_start": True, "sync_hours": 1, "login": "mem-radicale", "address": ""}.items()) + "\n")
         for c in sorted((seed.get("calendars") or {"cal-01": 0, "cal-02": 0, "cal-03": 0, "cal-04": 0})):
@@ -185,7 +189,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         secrets.append(f"shale-addon/xwiki|push|password|{XWIKI_PASSWORD}")
         out["expect"] = {"sign": "cli-rest", "count": int(seed.get("counts", {}).get("pages", 0)), "port": copy.get("port"), "space": "MemorySeed"}
     out["blocks"] = cfg
-    out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg)
+    out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg + [NO_RELEASE_NOTES])
     out["secrets"], out["env"], out["mounts"], out["stacks"] = secrets, env, mounts, stacks
     if copy.get("project") and stacks:
         out["stack_args"] += ["--stack-project", f"{stacks[0]}={copy['project']}"]
@@ -311,7 +315,7 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
     addons = sorted({a for sp in subs.values() for a in sp["addons"]} | set(extra_addons))
     out = {"kind": "joint", "cli": None, "kinds": list(subs), "parts": {k: sp["expect"] for k, sp in subs.items()}, "workloads": {k: sp["workload"] for k, sp in subs.items()},
            "addons": addons, "feeds": [f for sp in subs.values() for f in sp["feeds"]], "views": [], "workload": "joint", "expect": {"sign": "joint", "count": 1}, "address": subs["matrix"].get("address"), "repo": subs.get("forgejo", {}).get("repo", "")}
-    out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"])
+    out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"]) + NO_RELEASE_NOTES
     out["secrets"] = [x for sp in subs.values() for x in sp["secrets"]]
     out["env"] = [f"SSL_CERT_FILE={CA_BUNDLE}"] + [e for sp in subs.values() for e in sp["env"] if not e.startswith(("SSL_CERT_FILE=", "FAKE_SECRET_DIR="))]
     out["mounts"] = [m for sp in subs.values() for m in sp["mounts"] if m[1] not in (CA_BUNDLE, "/fake-secrets")]

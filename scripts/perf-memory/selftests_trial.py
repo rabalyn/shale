@@ -260,3 +260,17 @@ def the_mail_sync_does_not_count_trash_and_junk():
     assert accounts.mail_synced({"counts": {"messages": 20}, "in_window": 20, "folders": {"INBOX": 19, "Trash": 1}}) == 19
     assert accounts.mail_synced({"counts": {"messages": 1000}, "in_window": 1000, "folders": {"INBOX": 919, "Trash": 42, "Junk": 39}}) == 919
     assert accounts.mail_synced({"counts": {"messages": 5}}) == 5
+
+
+@test
+def the_server_log_counts_from_the_start_of_shale_not_from_its_window():
+    """spec: DEV-209. A calendar asks its server when Shale starts, before the window is seen and settled."""
+    import inspect
+
+    import acctrun
+    import jointrun
+
+    assert "env.launched = time.time()" in inspect.getsource(acctrun.launch)
+    for fn in (acctrun.first_sync, acctrun.restart):
+        assert 'getattr(env, "launched"' in inspect.getsource(fn)
+    assert "since = env.launched" in inspect.getsource(jointrun)

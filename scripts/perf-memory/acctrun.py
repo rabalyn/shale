@@ -166,6 +166,7 @@ def launch(env, first, args, sampled=True, extra=()):
     limit = (env.spec.get("limit") or {}).get("mb")
     if limit:  # DEV-227: first in the kernel's order; a capped point has its own `--memory` (its limit is the cap)
         extra = list(extra) + ["--oom-score-adj", str(groups.SHALE_SCORE)] + ([] if env.p.get("cap_mb") else ["--memory", f"{limit}m"])
+    env.launched = time.time() - 1  # a server's log counts from here: a calendar asks its server as soon as Shale starts, before the window is seen
     env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
@@ -300,6 +301,7 @@ def sync_loop(env, watch, step=None, since=None):
         count, pages = observe(env, watch, env.expect, env.p["kind"], since)
         state = watch.state()
         if state == "nothing":
+            runone.shot(env, "nothing")  # what Shale shows: a source's error is in its view, not in a log
             raise RuntimeError(f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min (seen: {env.rec['durations'].get('requests_seen', 0)}): nothing was fetched, so this run measured nothing")
         if state == "done" and (step is None or step.finished):
             return
@@ -327,7 +329,7 @@ def first_sync(env, names=("first-sync", "after-sync")):
     watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
     watch.base = getattr(env, "base_rows", None)
     runone.shot(env, "start")
-    since, step = time.time() - 1, None
+    since, step = getattr(env, "launched", None) or time.time() - 1, None
     if env.plan["workload"] == "forge":
         step = forgeview.ForgeScroll(env, env.forge_place)
         runone.shot(env, "forge-list")
@@ -363,7 +365,7 @@ def restart(env):
         if env.keep.get("cut_off"):
             env.rec["disturbances"].append("restart from a first sync that was cut off at the stop time")
         return first_sync(env, ("restart-list", "after-list"))
-    since = time.time()
+    since = getattr(env, "launched", None) or time.time()  # launch() sets it
     wait_window(env)
     runone.shot(env, "start")
     env.first = settle(env)
