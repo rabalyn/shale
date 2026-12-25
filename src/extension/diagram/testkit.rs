@@ -107,6 +107,8 @@ pub(crate) struct Script {
     pub page_notes: Vec<&'static str>,
     /// What `diagram/save` leaves for a file of boxes.
     pub save: SaveOut,
+    /// The diagram `diagram/open` with `new` makes (EXT-514); `None`: the helper does not know the flag and reads the file, as an older add-on does.
+    pub blank: Option<&'static [u8]>,
 }
 
 impl Default for Script {
@@ -121,6 +123,7 @@ impl Default for Script {
             index: IndexOut::Lines,
             page_notes: Vec::new(),
             save: SaveOut::Good,
+            blank: Some(b"boxes\n"),
         }
     }
 }
@@ -356,7 +359,13 @@ fn on_open(peer: &mut Peer, r: &Request, script: &Script, seen: &Seen, open: &mu
     if let Some(why) = script.open_error {
         return peer.refuse(r, why);
     }
-    let bytes = std::fs::read(Path::new(&p.in_dir).join(&p.file)).unwrap_or_default();
+    let bytes = match script.blank.filter(|_| p.new) {
+        Some(blank) => blank.to_vec(),
+        None => std::fs::read(Path::new(&p.in_dir).join(&p.file)).unwrap_or_default(),
+    };
+    if p.new && bytes.is_empty() {
+        return peer.refuse(r, "the file is empty");
+    }
     if bytes.starts_with(b"damaged") {
         return peer.refuse(r, "the file is damaged");
     }
