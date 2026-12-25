@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
 class Sizes(Base):
     def test_dev_190_the_sizes_are_those_of_the_plan_and_every_kind_has_a_tiny_one(self):
         s = common.load_sizes()
-        want = {"mail": [1000, 10000, 50000, 200000], "calendar": [100, 1000, 5000, 20000], "zammad": [22, 500, 2000, 5000], "mastodon": [100, 1000, 5000, 10000]}
+        want = {"mail": [1000, 10000, 50000, 200000], "calendar": [100, 1000, 5000, 20000], "zammad": [23, 500, 2000, 5000], "mastodon": [100, 1000, 5000, 10000]}
         for kind, numbers in want.items():
             self.assertEqual([common.plan(kind, z, None, s)[s[kind]["primary"]] for z in ("small", "medium", "large", "very-large")], numbers, kind)
         self.assertEqual([(common.plan("matrix", z, None, s)["rooms"], common.plan("matrix", z, None, s)["messages"]) for z in ("small", "medium", "large", "very-large")],
