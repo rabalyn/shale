@@ -51,12 +51,13 @@ These must be done, or decided, before the unattended days start. Without them a
 
 ## Rules for the picture
 
-A viewer watches on a laptop or a phone, often scaled down. Each rule is checked on a still scaled to 854x480: captions and note text must be readable there.
+A viewer watches on a laptop or a phone, often scaled down. Each rule is checked on a still scaled to 640x360: captions, note text, menus and the file list must be readable there. The `link-completion` recipe is the pattern for the others.
 
 1. **A small vault.** Every video uses a small, believable, invented vault (about 5 to 10 notes), never the user guide or another full vault. The note is short, and the action happens in the upper half of the picture.
-2. **Large text.** The recipe's settings file (`config`) sets the font to about 130 % (`[fonts.all] size = 18` with `same_everywhere = true`).
-3. **No right sidebar** (`show_right = false`), unless the video is about it.
+2. **Everything large.** The whole window is zoomed to 140 %: the steps begin with `pace:step=1|key:ctrl+Plus` (four times `key:ctrl+Plus`) and then set the normal pace. A larger font setting alone leaves menus, tabs and the file list small. More than four steps makes the icon bar overlap. The finished file starts 0.5 s later than the take, so that the zooming is not seen: `ffmpeg -ss 0.5 -i video.webm -c:v libvpx-vp9 -crf 24 -b:v 0 <ready file>`.
+3. **No right sidebar** (`show_right = false`), unless the video is about it; open it when it is (`key:alt+Period`).
 4. **The pointer rests beside the text**, not on it, when it is not in use (`move:` to an empty spot).
+5. **Start and end.** Something happens by second 4; no stretch of more than a few seconds shows nothing new; the end shows what the feature gives (follow the link, open the result). Each caption says something new. 30 to 90 seconds; `link-completion`: 45 to 60.
 
 ## How a clip is made
 
