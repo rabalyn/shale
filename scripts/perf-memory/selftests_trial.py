@@ -569,3 +569,21 @@ def a_run_of_a_window_removes_the_short_runtime_folder_of_kwin():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
         text = f.read()
     assert text.index("env.reg.stop_all(") < text.index("env.rig.remove_runtime()")
+
+
+@test
+def a_record_refused_for_the_name_of_the_owner_is_kept_and_does_not_end_the_stage():
+    """spec: DEV-203. H4: a disturbance held the name of the owner's home, the refusal named it too, and the append failed a second time: the stage ended."""
+    import getpass
+
+    import memdata
+    import memory
+    from selftests import sample_record
+
+    with Tmp() as tmp:
+        path = os.path.join(tmp, "d.jsonl")
+        r = sample_record()
+        r["disturbances"] = [f"processes skipped: HOME {getpass.getuser()} is outside the run folder"]
+        memory.safe_append(path, r)
+        kept = memdata.load(path)
+        assert kept[0]["outcome"] == "failed" and getpass.getuser() not in open(path).read()
