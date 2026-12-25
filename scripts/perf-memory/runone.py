@@ -416,6 +416,8 @@ def execute(spec):
         if env.reg is not None:
             env.reg.stop_all(timeout=env.g["quit_timeout_s"])
             runenv.reap(memsample.ProcFS(), os.getpid(), env.dir, os.path.join(env.dir, "members.json"), grace=2.0)  # helpers in sessions of their own, orphans
+        if getattr(env, "rig", None) is not None:
+            env.rig.remove_runtime()
         if env.vault:
             env.rec["profile_disk"] = drivers.profile_sizes(env.dir)
     return {"record": env.rec, "guard": env.guard}
