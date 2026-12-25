@@ -205,7 +205,7 @@ def each_server_is_limited_after_its_start_and_is_second_in_the_kernels_order():
         assert got == [{"name": "shale-mail-mem-x_a_1", "limit_mb": 6000, "limited": True, "group": folder, "kills": 2, "current_kb": 5 * 1024}], got
 
 
-# spec: DEV-227
+# spec: DEV-227, DEV-229
 @test
 def the_record_says_the_limit_what_the_kernel_counted_and_which_server_lost_a_process():
     """bind_run / unbind_run: a group per run outside a container, `limit` in the record, servers whose oom_kill rose are named; no memory left is said and nothing is started"""

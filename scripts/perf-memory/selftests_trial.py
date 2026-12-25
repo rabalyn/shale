@@ -398,3 +398,83 @@ def the_archive_growth_counts_from_before_the_start():
         s = f.read()
     body = s[s.index("def archive_run(env):"):s.index("ENCRYPTED_NOTE = (")]
     assert body.index("before = syncwatch.growth(") < body.rindex("launch(env, False") and "watch.base = before" in body
+
+
+@test
+def the_b1_remote_holds_the_vaults_history_and_the_proof_is_a_new_commit():
+    """spec: DEV-199. Shale holds back the first push of the whole generated vault (SYNC-092), so the remote is filled before."""
+    import subprocess as sp
+
+    import drivers
+    import runone
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "vault")
+        os.makedirs(v)
+        env = {**drivers.GIT_ENV, "HOME": tmp, **{f"GIT_{who}_{key}": "t@example.invalid" for who in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")}}
+        sp.run(["git", "init", "-q", "-b", "main", v], check=True, env=env)
+        with open(os.path.join(v, "a.md"), "w") as f:
+            f.write("a\n")
+        sp.run(["git", "-C", v, "add", "-A"], check=True, env=env)
+        sp.run(["git", "-C", v, "commit", "-q", "-m", "x"], check=True, env=env)
+        tip = drivers.local_remote(tmp, v)
+        assert tip and tip == drivers.remote_tip(tmp) == sp.run(["git", "-C", v, "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True).stdout.strip()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
+        s = f.read()
+    assert "env.git_seed = drivers.local_remote(" in s and "drivers.remote_tip(env.dir) == env.git_seed" in s
+
+
+@test
+def a_point_with_a_note_writing_addon_fails_without_its_ledger_file():
+    """spec: DEV-199. The held-notes check must not pass because the ledger folder has another name or was never made."""
+    import types
+
+    import acctrun
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale"))
+        env = types.SimpleNamespace(vault=v, p={"addons": ["zammad"]})
+        try:
+            acctrun.require_written(env)
+        except RuntimeError as e:
+            assert "no ledger of zammad" in str(e)
+        else:
+            raise AssertionError("a run without a ledger passed")
+        env.p = {"addons": ["mail"]}
+        acctrun.require_written(env)
+        env.p = {"addons": ["zammad"]}
+        os.makedirs(os.path.join(v, ".shale", "addon-ledger"))
+        open(os.path.join(v, ".shale", "addon-ledger", "zammad.jsonl"), "w").close()  # compacted: every note written
+        acctrun.require_written(env)
+
+
+@test
+def the_kwin_point_runs_where_the_x11_socket_folder_is_its_own():
+    """spec: DEV-199. kwin refuses a /tmp/.X11-unix that is neither root's nor its own, and root's is nobody's in a user namespace: no Xwayland, no window (H4)."""
+    import subprocess as sp
+
+    import drivers
+
+    place = drivers.place_of(next(p for p in memory.load_cfg()["point"] if p["id"] == "H4"))
+    if sp.run(["unshare", "-rn", "true"], capture_output=True).returncode != 0 or not os.path.isdir("/tmp/.X11-unix"):
+        return "no user namespaces or no /tmp/.X11-unix here"
+    out = sp.run([*drivers.PLACES[place], "stat", "-c", "%u", "/tmp/.X11-unix"], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "0", (out.stdout, out.stderr)
+
+
+@test
+def a_series_folder_named_on_the_command_line_is_made():
+    """spec: DEV-199. A missing --series folder made every run end without a result."""
+    import types
+
+    with Tmp() as tmp:
+        a = types.SimpleNamespace(deadline=None, run_root=None, run_dir=None, state_dir=tmp, data=None, series=os.path.join(tmp, "s", "deep"), trial=False, cmd="run", points="A1", stage=None, prefilled=None, tool=[])
+        orig = memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile
+        memory.use_prepared_tex = memory.use_prefilled = lambda *x: None
+        memory.runenv.refuse_volatile = lambda p: None
+        try:
+            memory.prepare(a)
+        finally:
+            memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile = orig
+        assert os.path.isdir(a.series)
