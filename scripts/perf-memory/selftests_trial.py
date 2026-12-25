@@ -95,3 +95,20 @@ def an_ui_env_that_ends_early_says_why():
         f = fence.Fence.__new__(fence.Fence)
         f.log_path = log
         assert f.last_words() == "a / Error: no such thing"
+
+
+@test
+def xrig_brings_its_missing_libraries_into_the_container():
+    """spec: DEV-209"""
+    import acctrun
+    import winsize
+
+    with Tmp() as tmp:
+        for lib in acctrun.xrig_libs(winsize.measure.build_xrig()):
+            assert os.path.isfile(lib), lib
+        seen = []
+        import fence
+
+        os.makedirs(os.path.join(tmp, "out"))
+        fence.Window(lambda cmd, *a: (seen.append(cmd), (0, "", ""))[1], "podman", "c", "/xrig/xrig", tmp, 1, display=":99").xr([])
+        assert "LD_LIBRARY_PATH=/xrig" in seen[0]

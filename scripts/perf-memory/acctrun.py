@@ -90,7 +90,23 @@ def install_tools(env):
     env.shale = drivers.install_bin(env.dir, env.spec["binary"], env.spec["addons"], env.p)
     xr = os.path.join(env.dir, "xrig")
     os.makedirs(xr)
-    shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
+    xrig = drivers.measure.build_xrig()
+    shutil.copy(xrig, os.path.join(xr, "xrig"))
+    for lib in xrig_libs(xrig):
+        shutil.copy(lib, os.path.join(xr, os.path.basename(lib)))
+
+
+# xrig is built on this machine and runs in the container of ui-env, whose image has no libXdamage and no libXtst
+XRIG_LIBS = ("libXdamage.so.", "libXtst.so.")
+
+
+def xrig_libs(xrig, run=subprocess.run):
+    """The libraries of xrig that the image lacks, as files of this machine (from `ldd`)."""
+    out = run(["ldd", xrig], capture_output=True, text=True, check=True).stdout
+    found = [line.split("=>")[1].split("(")[0].strip() for line in out.splitlines() if "=>" in line and line.strip().startswith(XRIG_LIBS)]
+    if len(found) != len(XRIG_LIBS):
+        raise RuntimeError(f"the libraries of xrig were not all found by ldd ({', '.join(XRIG_LIBS)})")
+    return found
 
 
 def seed_files(env):
@@ -224,7 +240,7 @@ def cli_signin(env):
     rc = env.fence.proc.poll()
     if rc != 0:
         env.fence.stop(env.g["quit_timeout_s"])
-        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)} (see the log of the run)")
+        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)}: {fence.Fence.last_words(env.fence)}")
     if "@anna:shale.test" not in chat_book(env):
         raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
     env.fence.stop(env.g["quit_timeout_s"])

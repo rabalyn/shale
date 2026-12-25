@@ -191,7 +191,7 @@ class Window:
         rel = f"xr{self.n}.script"
         with open(os.path.join(self.dir, "out", rel), "w") as f:
             f.write("\n".join(lines) + "\n")
-        cmd = [self.podman, "exec", "-e", f"DISPLAY={self.display or self.find_display()}", self.name, "/xrig/xrig", "-d", self.display, "-p", str(self.inner), "-s", f"/out/{rel}",
+        cmd = [self.podman, "exec", "-e", f"DISPLAY={self.display or self.find_display()}", "-e", "LD_LIBRARY_PATH=/xrig", self.name, "/xrig/xrig", "-d", self.display, "-p", str(self.inner), "-s", f"/out/{rel}",
                "-o", f"/out/xr{self.n}.log", "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else [])
         rc, _, err = self.run(cmd, None, 3600)
         if rc != 0:
