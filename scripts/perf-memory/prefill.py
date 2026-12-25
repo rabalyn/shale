@@ -53,6 +53,11 @@ def name_of(kind, size, extra=()):
     return f"{kind}-{size}{tail}"
 
 
+def filled(rec, kind, size):
+    """Whether a copy needs no filling: complete, and made by the seeding as it is today."""
+    return bool(rec and rec.get("complete") and rec.get("version") == version_of(kind, size))
+
+
 def needed(config=None):
     """{name: (kind, size, extra, minutes)} of the copies the points of points.toml stand on, the costly ones that were asked for first."""
     if config is None:
@@ -338,7 +343,7 @@ def fill_one(a, pool, kept, name):
     if not kept.lock(name):
         raise stacks.StackFailed("in use")
     rec = kept.record(name)
-    if rec and rec.get("complete"):
+    if filled(rec, kind, size):
         return 0
     if rec is None or rec.get("version") != version_of(kind, size):
         if rec is not None:
@@ -447,7 +452,7 @@ class Job:
 
 def make(a, pool, kept):
     want = needed_or(a)
-    todo = [n for n in want if (not a.only or n in a.only) and not (kept.record(n) or {}).get("complete")]
+    todo = [n for n in want if (not a.only or n in a.only) and not filled(kept.record(n), want[n][0], want[n][1])]
     os.makedirs(kept.root, exist_ok=True)
     stop_file = os.path.join(kept.root, "stop")
     if os.path.exists(stop_file):

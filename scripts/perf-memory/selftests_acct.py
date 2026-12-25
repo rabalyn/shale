@@ -1258,3 +1258,15 @@ def the_scripts_that_fill_a_server_get_the_scratch_folder():
                 del os.environ["TMPDIR"]
             else:
                 os.environ["TMPDIR"] = old
+
+
+# spec: DEV-228
+@test
+def a_copy_made_by_another_version_of_the_seeding_is_filled_again():
+    """`make` leaves only a copy that is complete and made by the seeding of today: the stage would not use another one"""
+    import prefill
+
+    now = prefill.version_of("mail", "tiny")
+    assert prefill.filled({"complete": True, "version": now}, "mail", "tiny")
+    assert not prefill.filled({"complete": True, "version": "0"}, "mail", "tiny")
+    assert not prefill.filled({"complete": False, "version": now}, "mail", "tiny") and not prefill.filled(None, "mail", "tiny")
