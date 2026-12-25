@@ -1221,3 +1221,23 @@ def only_remove_takes_a_kept_copy_away_and_it_takes_containers_that_depend_on_ea
         except stacks.StackFailed as e:
             assert "could not be taken away" in str(e)
         assert ["podman", "rm", "-f", "--depend", "-t", "10", f"{kept['project']}_a_1"] in [c for c, _ in engine.cmds]
+
+
+# spec: DEV-228
+@test
+def writing_a_file_that_already_holds_the_data_leaves_it_alone():
+    """counting a filled copy writes nothing: its folder may belong to the container's user by then"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("seed_common", os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed", "common.py"))
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    with Tmp() as tmp:
+        f = os.path.join(tmp, "stack.env")
+        common.atomic_write(f, "A=1\n", 0o644)
+        before = os.stat(f).st_ino
+        common.atomic_write(f, "A=1\n", 0o644)
+        assert os.stat(f).st_ino == before
+        common.atomic_write(f, "A=2\n", 0o644)
+        with open(f) as r:
+            assert r.read() == "A=2\n"
