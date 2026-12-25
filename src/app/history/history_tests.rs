@@ -1114,6 +1114,8 @@ fn the_flushes_of_keeping_a_conflict_copy_and_of_restoring_a_template_hold_the_t
     open_text(&mut t, "Two.txt");
     edit_text_file(&mut t, "One.txt", "typed\n");
     t.app.conflict_keep_this(&copy);
+    // the copy goes to the trash in a job, which holds the files until it has ended
+    t.app.finish_move_job();
     let id = crate::templates::shipped().iter().flat_map(|s| s.offered()).map(|o| o.key).next().expect("a shipped template");
     edit_text_file(&mut t, "Two.txt", "typed\n");
     t.app.restore_template(&id);
