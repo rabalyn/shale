@@ -19,7 +19,8 @@
 #                   hex digits of the SHA-256 of the program that recorded
 # A take that fails keeps `result.json`, `run.log` and `video-failed.png` (the window as it was when a check failed), but no video
 # and no manifest. The take's folder is printed on stdout, one per line; what went wrong goes to stderr; the exit code is 1 when a
-# take failed.
+# take failed. For each take made, stderr also says how long its picture stands still (in total and the longest stretch), with a
+# warning above 2 s.
 #
 # The review folder is $SHALE_REVIEW_DIR, else `shale-review` in the person's videos folder: `xdg-user-dir VIDEOS` when that tool
 # exists and names a folder of its own, else $HOME/Videos. It is never inside the repository (the script refuses that).
@@ -99,6 +100,23 @@ json_string() {
     s=${s//$'\t'/ }
     s=$(printf '%s' "$s" | tr -d '\000-\037')
     printf '"%s"' "$s"
+}
+
+# standstill <video> <seconds>: how long the picture of the take stands still, in total and in one go, and a warning when one
+# stretch is longer than 2 s (a viewer waits for something to happen). Nothing without ffmpeg (a take of the fence).
+standstill() {
+    command -v ffmpeg >/dev/null || return 0
+    { ffmpeg -hide_banner -nostdin -i "$1" -vf "fps=10,scale=960:-2,freezedetect=n=0.00003:d=0.7" -map 0:v -f null - 2>&1 || true; } |
+        awk -v length_s="$2" '
+            function add(d) { total += d; if (d > longest) longest = d }
+            /lavfi\.freezedetect\.freeze_start:/ { start = $NF; open = 1 }
+            /lavfi\.freezedetect\.freeze_duration:/ { add($NF); open = 0 }
+            # a stretch that goes on to the end of the clip has no duration of its own
+            END {
+                if (open && length_s > start) add(length_s - start)
+                printf "standstill: %.1f s of %.1f s, longest %.1f s\n", total, length_s, longest
+                if (longest > 2.0) print "guide-video: warning: the picture stands still for more than 2 s"
+            }' >&2
 }
 
 sha256_of() {
@@ -401,6 +419,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
             printf '"commit":%s,"build":%s,"size":%s,"frames":%s,%s"video_sha256":"%s"}\n' "$(json_string "$commit")" "$(json_string "$build")" "$(json_string "$size")" "${frames:-0}" "${overlay:+\"overlay\":$(json_string "$overlay"),}" "$(sha256_of "$take/video.webm")"
         } > "$take/manifest.json"
         made=$((made + 1))
+        standstill "$take/video.webm" "$(awk -v n="${frames:-0}" 'BEGIN { print n / 30 }')"
         echo "$take"
     else
         rm -f "$take/video.webm" "$take/video.webm.part"

@@ -1,5 +1,4 @@
-# The settings of the guide videos: large text, no right sidebar (RECORDING-PLAN.md, "Rules for the picture").
-show_right = false
+# The settings of the guide videos: large text, the right sidebar as it is by default (RECORDING-PLAN.md, "Rules for the picture").
 date_prefix_new_notes = false
 
 [fonts]
