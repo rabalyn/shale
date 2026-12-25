@@ -264,14 +264,22 @@ pub fn with_priority(text: &str, p: Option<Priority>) -> String {
     }
 }
 
+/// Whether a save writes `text` as it is (VAULT-045): it begins with an opening `---` without a closing line, and either a block is being typed
+/// ([`markdown::block_being_typed`]) or what stands under the `---` was not yet so on disk. The second holds back the save that falls between typing a
+/// `---` above the text of a note and typing the first key under it.
+fn waits_for_its_block(text: &str, disk: Option<&str>) -> bool {
+    let Some(head) = markdown::unclosed_head(text) else { return false };
+    markdown::block_being_typed(text) || !disk.is_some_and(|d| d.split('\n').map(str::trim_end).take(head.len()).eq(head))
+}
+
 /// What a save from Shale writes for the note `rel` with `text` (VAULT-045, VAULT-046): `disk` is the note as it is on
 /// disk now (none for a new file), `now` the time of the save. `created:` is the one on disk, else
 /// the one in `text`, else the best known date of the note ([`known_created`]: the `date:` of its source, the `YYMMDD_` name prefix, the
 /// month folder of an add-on note), else `now` (VAULT-067); it is never changed. `modified:` is `now` when the body differs from
 /// the one on disk (for a new file the `updated:` of its source, else its best known creation date, VAULT-070), else it stays. The front matter alone never moves it. `None`: nothing to change,
-/// also for a blank text.
+/// also for a blank text, and for an opening `---` without its closing line that may still become front matter ([`waits_for_its_block`]).
 pub fn stamp(rel: &Path, text: &str, disk: Option<&str>, now: i64) -> Option<String> {
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || waits_for_its_block(text, disk) {
         return None;
     }
     let at = format_timestamp(now);
@@ -322,6 +330,64 @@ mod tests {
         assert_eq!(unstamped(text), "---\ntitle: x\n---\nbody\n");
         assert_eq!(unstamped(&stamp(n(), "body\n", None, NOW).unwrap()), "body\n");
         assert_eq!(unstamped("plain\n"), "plain\n");
+    }
+
+    // spec: VAULT-045
+    #[test]
+    fn vault_045_a_block_that_is_being_typed_is_saved_as_it_is_and_dated_when_closed() {
+        let typed = [
+            "---",
+            "---\n",
+            "---  \n",
+            "---\r\n",
+            "---\n\n",
+            "---\nstat",
+            "---\nstatus:",
+            "---\nstatus: open\n",
+            "---\r\nstatus: open\r\n",
+            "---  \nstatus: open  \n",
+            "---\n# mine\ndue date: today\nand more text\n",
+            "---\ntitle: x\n...\nBody\n",
+            "---\n...\n",
+            "---\nstatus: open\n\nBody text of the note.\n",
+        ];
+        for text in typed {
+            // neither a new file nor one that already holds these words gets a block in front
+            for disk in [None, Some(text), Some("Body text of the note.\n")] {
+                assert_eq!(stamp(n(), text, disk, NOW), None, "{text:?} over {disk:?}");
+            }
+        }
+        let closed = stamp(n(), "---\nstatus: open\n---\nBody\n", Some("---\nstatus: open\n"), NOW).unwrap();
+        let t = format_timestamp(NOW);
+        assert_eq!(closed, format!("---\nstatus: open\ncreated: {t}\nmodified: {t}\n---\nBody\n"));
+        // a first line that only starts with the three characters is text
+        assert!(stamp(n(), "--- text\n", None, NOW).unwrap().ends_with("---\n--- text\n"));
+    }
+
+    // spec: VAULT-045
+    #[test]
+    fn vault_045_a_horizontal_rule_that_is_never_closed_is_dated_once_it_was_saved_so() {
+        let t = format_timestamp(NOW);
+        for text in ["---\n\nSome words.\n", "---\nSome words.\n", "---\n- an item\n", "---\r\n\r\nSome words.\r\n"] {
+            // the save that may fall right after the `---` was typed above the words
+            assert_eq!(stamp(n(), text, None, NOW), None, "{text:?}");
+            assert_eq!(stamp(n(), text, Some("Some words.\n"), NOW), None, "{text:?}");
+            let out = stamp(n(), &format!("{text}more\n"), Some(text), NOW).unwrap();
+            assert!(out.contains(&format!("created: {t}")) && out.ends_with(&format!("{text}more\n")), "{out:?}");
+        }
+    }
+
+    // spec: VAULT-045, EDIT-180
+    #[test]
+    fn vault_045_no_property_writer_puts_front_matter_in_front_of_a_block_being_typed() {
+        for text in ["---", "---\nstatus: open\n", "---\r\ntitle: x\r\n...\r\n"] {
+            assert_eq!(with_priority(text, Some(Priority::High)), text);
+            assert_eq!(set_property(text, "type", "person"), text);
+            assert_eq!(crate::board::blockers::add(text, "[[A]]", "a").unwrap_or_else(|| text.to_string()), text);
+            assert!(!crate::properties::editable(text, "status"), "{text:?}");
+        }
+        // a horizontal rule is text: the block goes in front of it, the rule stays one
+        assert_eq!(with_priority("---\n\nwords\n", Some(Priority::High)), "---\npriority: high\n---\n---\n\nwords\n");
     }
 
     // spec: VAULT-047
@@ -505,8 +571,8 @@ mod tests {
         let old = "---\nmodified: 2020-01-01T00:00:00Z\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nold\n";
         let out = stamp(n(), &old.replace("old", "new"), Some(old), NOW).unwrap();
         assert_eq!(out, format!("---\nmodified: {t}\ntitle: x\ncreated: 2020-01-01T00:00:00Z\n---\nnew\n"));
-        // a front matter that is not closed is no front matter
-        let out = stamp(n(), "---\nnot closed\ntext\n", None, NOW).unwrap();
+        // text under a `---` that nothing closes is no front matter (VAULT-045: once the file holds it so)
+        let out = stamp(n(), "---\nnot closed\ntext\n", Some("---\nnot closed\ntext\n"), NOW).unwrap();
         assert!(out.ends_with("---\n---\nnot closed\ntext\n"), "{out:?}");
     }
 
