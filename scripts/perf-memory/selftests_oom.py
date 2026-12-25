@@ -7,6 +7,8 @@ import tempfile
 import groups
 import memdata
 import charts
+import sys
+import drivers
 import contextlib
 import io
 import json
@@ -403,3 +405,50 @@ def three_points_settle_for_five_minutes_and_the_growth_is_written_down():
     got = memsample.find_settled(rows, {**long, "settle_pss_tolerance": 0.01})
     assert got["state"] == "settled" and got["values"]["growth_kb_per_min"] == 60 and got["values"]["window_s"] == 300, got
     assert memsample.growth_kb_per_min(rows[:1]) == 0
+
+
+# spec: DEV-233
+@test
+def no_run_starts_that_is_expected_to_end_after_the_deadline():
+    """--deadline: local time; a run's estimate is measured or the table's, with the seeding only for copies that are neither up nor kept; a stage past it ends and lists what is missing"""
+    import time
+
+    assert memory.parse_deadline("2026-12-27 15:00") == time.mktime((2026, 12, 27, 15, 0, 0, 0, 0, -1))
+    try:
+        memory.parse_deadline("Sunday")
+        raise AssertionError("accepted")
+    except SystemExit:
+        pass
+    p = {"id": "A1", "runs": 2, "minutes": 20, "driver": "settle"}
+    assert memory.run_estimate(p, [], 0) == 600 * memory.DEADLINE_MARGIN
+    assert memory.run_estimate(p, [], 10) == 1200 * memory.DEADLINE_MARGIN
+    done = [{"point": "A1", "outcome": "ok", "durations": {"run_s": 100}}]
+    assert memory.run_estimate(p, done, 0) == 100 * memory.DEADLINE_MARGIN
+    assert memory.run_estimate({**p, "id": "A2"}, [], 0) == 840 * memory.DEADLINE_MARGIN
+    assert memory.missing_text([(p, 1), (p, 2), ({"id": "B1"}, 1)]) == "A1 (runs 1, 2), B1 (run 1)"
+    acct = {"id": "C1", "runs": 1, "minutes": 10, "driver": sorted(drivers.ACCOUNT_DRIVERS)[0], "kind": "mail", "size": "small", "seed_minutes": 30}
+
+    class Kept:
+        def why_not(self, name, kind, size, extra, now):
+            return None
+
+    with Tmp() as tmp:
+        stage = memory.Stage(args_for(tmp, deadline_at=1000.0), {}, [], "t")
+        stage.now = "2026-12-25"
+        assert stage.seed_min(acct) == 30
+        stage.pool = type("Pool", (), {"copies": {("mail", "small", ()): {}}, "kept": None})()
+        assert stage.seed_min(acct) == 0
+        stage.pool = type("Pool", (), {"copies": {}, "kept": Kept()})()
+        had = sys.modules.get("prefill")
+        sys.modules["prefill"] = type("P", (), {"name_of": staticmethod(lambda kind, size, extra: "n")})
+        try:
+            assert stage.seed_min(acct) == 0
+        finally:
+            sys.modules.pop("prefill")
+            if had:
+                sys.modules["prefill"] = had
+        assert stage.fits_deadline(p, [], clock=lambda: 1000.0 - 700) and not stage.fits_deadline(p, [], clock=lambda: 1000.0 - 600)
+        stage.a.deadline_at = None
+        assert stage.fits_deadline(p, [], clock=lambda: 1e12)
+    rec, _ = memory.confirm(lambda: (run_of(outcome="void", reason="r"), None), lambda r: None, may_repeat=lambda: False)
+    assert rec["outcome"] == "void" and "tries" not in rec

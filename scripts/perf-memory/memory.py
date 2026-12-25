@@ -25,6 +25,7 @@ import copy
 import json
 import os
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -177,6 +178,42 @@ def counts(records, wanted):
         if (r["point"], r["run"], json_params(r)) in wanted:
             out["failed" if r["outcome"] == "failed" else "skipped" if r["outcome"] == "skipped" else "done"] += 1
     return out
+
+
+# ---------------------------------------------------------------- the deadline (DEV-233)
+
+DEADLINE_MARGIN = 1.15  # the table's minutes are estimates, and a run also starts servers and cleans up
+LONG_SETTLE_EXTRA_S = 240  # per settled phase of a point of LONG_SETTLE_POINTS, which the table does not count
+
+
+def parse_deadline(text):
+    """`YYYY-MM-DD HH:MM` in local time, as seconds since the epoch."""
+    import datetime
+
+    try:
+        return datetime.datetime.strptime(text.replace("T", " "), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError:
+        sys.exit(f'memory.py: --deadline wants "YYYY-MM-DD HH:MM" (local time), not {text!r}')
+
+
+def run_estimate(p, records, seed_min):
+    """Seconds one run of the point may take: the median of its measured runs, else the table's share; plus the seeding that is still to do, plus a margin."""
+    measured = [r["durations"]["run_s"] for r in records if r["point"] == p["id"] and r["outcome"] == "ok" and "run_s" in r["durations"]]
+    if measured:
+        run_s = statistics.median(measured)
+    else:
+        run_s = p["minutes"] * 60.0 / max(1, p["runs"])
+        if p["id"] in LONG_SETTLE_POINTS:
+            run_s += LONG_SETTLE_EXTRA_S * (2 if needs.is_joint(p) else 1)
+    return (run_s + seed_min * 60.0) * DEADLINE_MARGIN
+
+
+def missing_text(todo):
+    """`A1 (runs 2, 3), B2 (run 1)`."""
+    runs = {}
+    for p, n in todo:
+        runs.setdefault(p["id"], []).append(n)
+    return ", ".join(f"{k} ({'run' if len(v) == 1 else 'runs'} {', '.join(map(str, v))})" for k, v in runs.items())
 
 
 # ---------------------------------------------------------------- one run, from the stage
@@ -380,11 +417,11 @@ def judge(rec, guard=None):
 SETTLED_AS = ("more-than", "not-measurable")
 
 
-def confirm(once, before_again, settled=False):
+def confirm(once, before_again, settled=False, may_repeat=lambda: True):
     """A run that reached its limit or says nothing is made once more (DEV-230): `once` makes a run, (record, guard kind); `before_again(record)` waits for the memory and takes down a
     server that was ended; `settled`: an earlier run of the point said already that it reaches its limit or cannot be measured, so nothing is repeated."""
     first, guard = once()
-    if first["outcome"] not in ("more-than", "void") or settled:
+    if first["outcome"] not in ("more-than", "void") or settled or not may_repeat():
         return first, guard
     before_again(first)
     second, guard = once()
@@ -528,14 +565,20 @@ class Stage:
         self.now = stage_now(self.sdir)
         self.harness = {**a.inputs, "now": self.now}
         self.announce_images(todo)
+        self.update(missing="")
         for i, (p, n) in enumerate(todo):
+            if not self.fits_deadline(p, records):
+                missing = missing_text(todo[i:])
+                self.update(missing=missing, current=None)
+                print(f"memory.py: the deadline is too close for {p['id']} run {n}; not run: {missing}", flush=True)
+                return f"stopped at the deadline: {len(todo) - i} runs missing"
             self.update(current={"point": p["id"], "run": n, "since": time.time()})
             if self.crashes:
                 self.crashes.at(p["id"])
             if n == 1 or p["id"] not in self.attempts:
                 self.begin_point(p)
             settled = any(self.outcomes.get((p["id"], k)) in SETTLED_AS for k in range(1, n))
-            rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled)
+            rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled, lambda: self.fits_deadline(p, records))
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
             if "prefilled" in rec[0]:
                 rec[0]["prefilled"] = {k: memdata.scrub(v) for k, v in rec[0]["prefilled"].items()}
@@ -552,6 +595,27 @@ class Stage:
             if rec[1] == "memory":
                 self.wait_clear()
         return "finished"
+
+    def seed_min(self, p):
+        """Minutes of seeding a run of the point still has to wait for: nothing for a copy that is up, or that was filled ahead and can stand for it."""
+        keys, extra, total = needs.seed_keys(p), {(k, s): e for k, s, e in needs.copy_keys(p)}, 0
+        for (kind, size), minutes in keys.items():
+            if any(k[:2] == (kind, size) for k in getattr(self.pool, "copies", {})):
+                continue
+            kept = getattr(self.pool, "kept", None)
+            if kept:
+                import prefill
+
+                e = extra.get((kind, size), ())
+                if kept.why_not(prefill.name_of(kind, size, e), kind, size, e, self.now) is None:
+                    continue
+            total += minutes
+        return total
+
+    def fits_deadline(self, p, records, clock=time.time):
+        """Whether a run of the point that starts now is expected to end by `--deadline` (always without one)."""
+        end = getattr(self.a, "deadline_at", None)
+        return end is None or clock() + run_estimate(p, records, self.seed_min(p)) <= end
 
     def begin_point(self, p):
         """A point begins (always from run 1): a new attempt id, and a check that the binary is still the one the stage started with."""
@@ -760,6 +824,7 @@ def add_run_args(ap):
     ap.add_argument("--state-dir", default=state.default_state_dir(), help="status, lock, log, data, series and pictures (default ${XDG_STATE_HOME:-~/.local/state}/shale-memory; not below /tmp, not on a tmpfs)")
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
     ap.add_argument("--run-root", help="a folder on disk for the run folders and all scratch (TMPDIR is <folder>/tmp; default: the run folders below [guards] run_dir of points.toml)")
+    ap.add_argument("--deadline", help='"YYYY-MM-DD HH:MM", local time: no run starts that is expected to end after it; the stage then ends and says what is missing')
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
     ap.add_argument("--prefilled", help=f"the folder of the test servers filled ahead with prefill.py (sets {PREFILLED} for the stage; without either the stage seeds its own copies)")
     ap.add_argument("--zammad-upstream", help="the folder tests/zammad-env/.work/upstream of a checkout: the first start of a Zammad copy clones its compose project from the internet, so it is copied from here (without it the Zammad points are skipped)")
@@ -830,6 +895,7 @@ def use_prefilled(a):
 def prepare(a):
     cfg = load_cfg()
     use_prefilled(a)
+    a.deadline_at = parse_deadline(a.deadline) if getattr(a, "deadline", None) else None
     try:
         a.run_dir = use_run_root(a) or a.run_dir or cfg["guards"]["run_dir"]
         runenv.refuse_volatile(a.state_dir)
@@ -1026,6 +1092,8 @@ def cmd_status(a):
         print(f"test servers filled ahead: {st['prefilled']}" if st["prefilled"] else "no test servers filled ahead: the stage seeds its own")
     if st and st.get("crashed_out"):
         print("left out after repeated crashes: " + ", ".join(st["crashed_out"]))
+    if st and st.get("missing"):
+        print("not run, the deadline came first: " + st["missing"])
     if a.list and st:
         print("\n".join(f"  {k}: {v}" for k, v in sorted(st.get("points", {}).items())))
     return 0

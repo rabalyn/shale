@@ -732,6 +732,9 @@ Shale was swapped is `void`. Both are made once more; void twice is "not measura
 
 **Growth (DEV-232).** Each settled value records `growth_kb_per_min`; A2, F1 and F2 settle for 5 minutes.
 
+**Deadline (DEV-233).** `start --deadline "YYYY-MM-DD HH:MM"` starts no run that is expected to end after it, ends the
+stage and lists what is missing in `status`.
+
 **Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
 `prefill.py` made; `status` says whether a stage does.
 
