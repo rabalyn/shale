@@ -734,7 +734,15 @@ pub(crate) fn rev(git: &Git, vault: &Path, r: &str) -> Result<Option<String>, St
     Ok(o.ok.then(|| o.text()))
 }
 
-/// `dir/Name (conflict 2026-11-14 1530).md`; `.excalidraw.md` stays whole; a taken name gets
+/// The endings of two parts: what follows the last dot alone does not say what such a file is, so a number or a cut goes before both (EXT-517).
+const DOUBLE_ENDINGS: [&[u8]; 2] = [b".excalidraw.md", b".drawio.xml"];
+
+/// How long the ending of two parts is that `name` ends with, the case ignored.
+pub(crate) fn double_ending(name: &[u8]) -> Option<usize> {
+    DOUBLE_ENDINGS.iter().find(|e| name.len() >= e.len() && name[name.len() - e.len()..].eq_ignore_ascii_case(e)).map(|e| e.len())
+}
+
+/// `dir/Name (conflict 2026-11-14 1530).md`; `.excalidraw.md` and `.drawio.xml` stay whole; a taken name gets
 /// a number (`… 1530 2).md`).
 pub fn conflict_name(path: &Path, stamp: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     numbered_name(path, &format!("conflict {stamp}"), taken)
@@ -759,8 +767,8 @@ fn numbered(path: &Path, label: &str, taken: impl Fn(&Path) -> bool, exact: bool
         Some(n) => n.to_string_lossy().into_owned().into_bytes(),
         None => vec![],
     };
-    let (stem, ext) = if name.to_ascii_lowercase().ends_with(b".excalidraw.md") {
-        name.split_at(name.len() - ".excalidraw.md".len())
+    let (stem, ext) = if let Some(n) = double_ending(&name) {
+        name.split_at(name.len() - n)
     } else {
         match name.iter().rposition(|b| *b == b'.') {
             Some(i) if i > 0 => name.split_at(i),

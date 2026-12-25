@@ -450,6 +450,9 @@ impl crate::app::ShaleApp {
         // the choice made in the menu of the status line wins over the detector
         let chosen = self.vdata.state.text_charsets.get(&key).and_then(|n| Charset::from_name(n));
         let loaded = file::cached(&abs);
+        if let Loaded::Text(text) = &*loaded {
+            self.xml_diagram_offer(ui, &rel, &text.text);
+        }
         let tab = self.text_tabs.entry(rel.clone()).or_default();
         tab.forced = chosen;
         tab.sync(&abs, &loaded);

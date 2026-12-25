@@ -84,9 +84,11 @@ With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in pla
 
 # draw.io files
 
-With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio` or `.dio` file opens in a tab of its own, and you can change it there:
+With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio`, `.dio` or `.drawio.xml` file opens in a tab of its own, and you can change it there:
 
 To make one, use **New draw.io diagram**: in the file list, in a folder's menu, in the ribbon or in the command palette. **Insert new draw.io diagram here**, in the ⋯ menu of a note, also puts `![[Diagram.drawio]]` at the end of the note. The file is named like a new drawing, and no existing file is replaced.
+
+**Bringing a diagram over from draw.io.** The web editor saves an export as `Name.drawio.xml` or `Name.xml`. Drop the file on Shale, or use Import ([[Import]]): a `.drawio`, `.dio` or `.drawio.xml` file is copied into the media folder as it is, without a note, and opened. A `.xml` file that holds a diagram stays a text file; its tab says so and offers **Open as diagram**, which makes a copy named `Name.drawio` next to it and opens the copy. The `.xml` file itself is not changed.
 
 - **Move** a box by dragging it, **resize** it by dragging one of the four corners of the selected one.
 - **Edit text**: double click an item, or select it and press **Edit text**. Ctrl+Enter or a click elsewhere keeps what you typed, Escape drops it. A text with formatting of its own cannot be changed here.

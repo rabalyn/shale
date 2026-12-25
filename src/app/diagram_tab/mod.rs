@@ -27,6 +27,9 @@ mod reload;
 mod tab;
 mod view;
 pub(super) mod written;
+mod xml_offer;
+#[cfg(test)]
+mod xml_tests;
 
 #[cfg(test)]
 mod edit_tests;
@@ -264,6 +267,12 @@ impl ShaleApp {
             self.toast(notice);
         }
         formats
+    }
+
+    /// Make diagram items of the dropped or chosen files that a format claims (EXT-519).
+    pub(crate) fn diagram_import_items(&mut self, items: &mut Vec<crate::import::Item>) {
+        let formats = self.diagram_formats();
+        crate::import::diagram_items(items, &|p| formats.format_for(p).map(|m| m.suffix.to_string()));
     }
 
     /// Whether `rel`, a file of the kind `kind`, opens in the diagram tab (EXT-378, EXT-365): a usable format claims it, or an add-on claims it, cannot open it now and the file has no
