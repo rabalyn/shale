@@ -44,7 +44,8 @@ pub enum Why {
 
 /// A command for the external program `program` that runs inside the sandbox of `policy` (SEC-060): the files and
 /// the network it may use, a budget and a clean environment where the policy says so. Where the system cannot
-/// confine it (SEC-061), the program runs as it is and the first such start of a session raises a notice.
+/// confine it (SEC-061), the program runs as it is and the first such start of a session raises a notice; where the
+/// system's sandbox is there but cannot take the policy (macOS), the program does not run and a notice says why.
 /// Every start of an external program in Shale's own code is made with this or with [`unconfined`] and not
 /// with `Command::new`; `tests/confined_programs.rs` and `tests/no_console_window.rs` check it. On Windows
 /// a program with a window (the release build is of the "windows" subsystem, BUILD-042) that starts a console
@@ -55,7 +56,10 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
     let mut cmd = Command::new(&launch.program);
     cmd.args(&launch.args);
     hide_console(&mut cmd);
-    if !sandbox::arm(&mut cmd, policy, launch.wrapped) {
+    let armed = sandbox::arm(&mut cmd, policy, launch.wrapped);
+    if let Some(why) = sandbox::refused_start(program.as_ref(), policy) {
+        sandbox::notice::session().refused_start(program.as_ref(), &why);
+    } else if !armed {
         sandbox::notice::session().unconfined_start(program.as_ref(), &sandbox::unconfined_reason(policy));
     } else if sandbox::sockets_reachable(policy) {
         sandbox::notice::session().sockets_reachable_start(program.as_ref(), sandbox::HIDING_MISSING);

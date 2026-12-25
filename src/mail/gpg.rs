@@ -390,7 +390,12 @@ impl Gnupg {
 
     /// Is the program there? Its version line, or why not.
     pub fn version(&self, s: CryptoStandard) -> Result<String, GpgError> {
-        let mut cmd = crate::program::confined(self.program(s), &policies::gnupg_query(Path::new(self.program(s))));
+        let policy = policies::gnupg_query(Path::new(self.program(s)));
+        // SEC-061: a refused start is no version
+        if let Some(why) = crate::sandbox::refused_start(std::ffi::OsStr::new(self.program(s)), &policy) {
+            return Err(GpgError::Io(why));
+        }
+        let mut cmd = crate::program::confined(self.program(s), &policy);
         if let Some(h) = &self.home {
             cmd.env("GNUPGHOME", home_text(h));
         }
