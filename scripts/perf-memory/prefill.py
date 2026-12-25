@@ -190,10 +190,12 @@ class Kept:
             pool.run([pool.podman, "network", "disconnect", "shale-ui-net", n])
 
     def volumes(self, pool, project):
-        rc, out, err = pool.run([pool.podman, "volume", "ls", "--filter", f"label=com.docker.compose.project={project}", "--format", "{{.Name}}"])
+        """The named volumes of a copy, by their name `<project>-...` or `<project>_...`: compose labels them, but the XWiki stack makes its own with no label, and a volume that is not
+        in this list is neither kept nor put back."""
+        rc, out, err = pool.run([pool.podman, "volume", "ls", "--format", "{{.Name}}"])
         if rc != 0:
             raise stacks.StackFailed("podman volume ls failed: " + err.strip()[-200:])
-        return sorted(n for n in out.split() if n.startswith(project))
+        return sorted(n for n in out.split() if n.startswith((project + "-", project + "_")))
 
     def mountpoint(self, pool, volume):
         rc, out, err = pool.run([pool.podman, "volume", "inspect", "--format", "{{.Mountpoint}}", volume])

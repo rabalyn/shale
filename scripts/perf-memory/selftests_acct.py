@@ -1108,8 +1108,8 @@ class KeptEngine(FakeEngine):
         project = next((c.split("=", 2)[2] for c in cmd if c.startswith("label=com.docker.compose.project=")), None)
         if project and cmd[1] == "ps":
             return 0, f"{project}_a_1\n", ""
-        if project and cmd[1] == "volume":
-            return 0, f"{project}_data\n", ""
+        if cmd[1:3] == ["volume", "ls"]:  # by name, with no label (the XWiki stack makes its volumes without one); another stack's volume is not the copy's
+            return 0, "shale-mail-mem-kept-tiny_data\nshale-mail-mem-kept-tiny-db\nshale-mail-mem-kept-tinyish_data\nshale-other_data\n", ""
         if cmd[1:3] == ["volume", "inspect"]:
             return 0, f"/volumes/{cmd[-1]}/_data\n", ""
         return rc

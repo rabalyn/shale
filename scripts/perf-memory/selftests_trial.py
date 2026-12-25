@@ -221,3 +221,18 @@ def a_command_that_is_the_first_process_of_its_container_is_found_and_accepted()
     info = {"State": {"Pid": 60}}
     assert fence.root_of(FS(), info) == 60
     assert memsample.container_root_check(60, 5)(FS(), 60) == (60, 5)
+
+
+@test
+def the_volumes_of_a_copy_are_found_by_name_with_or_without_a_label():
+    """spec: DEV-228. The XWiki stack makes its volumes with no compose label: with a filter on the label they were neither kept nor put back."""
+    import prefill
+
+    class Pool:
+        podman = "podman"
+
+        def run(self, cmd, *a, **k):
+            assert "--filter" not in cmd
+            return 0, "shale-xwiki-mem-kept-large-data\nshale-xwiki-mem-kept-large-db\nshale-xwiki-mem-kept-larger-db\nshale-xwiki-env-db\n", ""
+
+    assert prefill.Kept.volumes(None, Pool(), "shale-xwiki-mem-kept-large") == ["shale-xwiki-mem-kept-large-data", "shale-xwiki-mem-kept-large-db"]
