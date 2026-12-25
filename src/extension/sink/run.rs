@@ -411,7 +411,7 @@ pub fn push(launcher: Box<dyn Launcher>, mut job: Push, cancel: &Cancel, progres
 fn export(vault: &Path, output: &Path, to: &Path, cancel: &Cancel, progress: &dyn Fn(&TaskProgress), result: &mut SinkResult) {
     let inside = crate::vault::ExportPlace::lies_in(vault, to);
     let tree = if inside { files_of(vault, cancel, Duration::ZERO, progress) } else { None };
-    let copied = if inside && tree.is_none() { Err("cancelled while the files of the vault were busy: nothing was copied".to_string()) } else { super::export::copy_output(tree.as_ref(), vault, output, to) };
+    let copied = if inside && tree.is_none() { Err("cancelled while the files of the vault were busy: nothing was copied".to_string()) } else { super::export::copy_output(tree.as_ref(), vault, output, to, super::export::LIMITS) };
     let (level, text) = match copied {
         Ok(n) => (LineLevel::Info, format!("{n} file(s) written to {}", to.display())),
         Err(why) => {
