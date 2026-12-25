@@ -2,6 +2,7 @@
 template:
   folder: "Journal/Weekly"
   filename: "{{date:GGGG}}-W{{date:WW}}"
+created: {{date}}
 tags: [weekly]
 ---
 # {{date:GGGG}}-W{{date:WW}}
