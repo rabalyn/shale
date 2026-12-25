@@ -149,6 +149,17 @@ fn vault_077_group_lists_that_a_close_finishes_follow_a_move_that_ended_without_
 
 // spec: VAULT-077
 #[test]
+fn vault_077_a_move_that_a_close_could_not_follow_is_not_applied_in_the_next_vault() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost-left");
+    w.app.sync.tree_wait = Some(std::time::Duration::from_millis(20));
+    assert!(!w.app.groups_finish_now().is_empty(), "the notes that got nothing are named");
+    assert!(!w.app.moves_unfollowed(), "the move belongs to the vault that is closed");
+    drop(other);
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
 fn vault_077_the_update_of_another_vault_is_not_stopped_by_a_move() {
     let mut w = W::new("stale-group-other-vault");
     w.quiet_edit("Adressbuch/Team A.md", swapped);

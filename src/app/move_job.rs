@@ -91,6 +91,11 @@ pub(crate) struct MoveJob {
 }
 
 impl MoveJob {
+    /// The updates of the group lists that were to follow these moves are finished or named as left: the vault is let go of (VAULT-077).
+    pub(super) fn forget_unfollowed(&mut self) {
+        self.unfollowed.clear();
+    }
+
     /// A move was asked for and has not ended.
     pub(crate) fn running(&self) -> bool {
         self.stage.is_some()

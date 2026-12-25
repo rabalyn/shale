@@ -443,6 +443,8 @@ impl ShaleApp {
             left.extend(self.groups_run_here(batch, open.as_deref(), end));
             self.groups_commit(run);
         }
+        // nothing waits any more: a move that could not be followed must not be applied to the updates of the vault opened next
+        self.move_job.forget_unfollowed();
         left
     }
 
