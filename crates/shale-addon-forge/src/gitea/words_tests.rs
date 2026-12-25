@@ -281,3 +281,31 @@ fn frg_311_check_the_account_and_a_changed_account_find_out_again() {
     engine.set_account(account("forgejo"));
     assert_eq!(probes("twig sidebar", "twig sidebar"), 4, "asked again after the account was removed");
 }
+
+// spec: FRG-311
+#[test]
+fn frg_311_a_list_whose_probe_failed_is_asked_again_in_full_when_stale() {
+    let b = forgejo();
+    let clock = ManualClock::new(START_MS);
+    let engine = Engine::new(Config { clock: Arc::new(clock.clone()), exec: Exec::manual(), limits: Default::default() });
+    engine.set_account(account("forgejo"));
+    let net: Arc<dyn Net> = b.fake.clone();
+    let timed = |n: u64, title: &str| {
+        let mut hit = issue(n, title, "");
+        hit["updated_at"] = json!(format!("2026-01-0{n}T00:00:00Z"));
+        hit
+    };
+    serves(&b, &format!("{}?state=open&type=issues&sort=recentupdate&q=tree%20sidebar&limit=30&page=1", list_path()), vec![timed(2, "sidebar"), timed(1, "tree sidebar")]);
+    b.fake.server(|s| s.overrides.insert(list_path(), "no list".into()));
+    let listed = || {
+        let answer = engine.list(&net, filtered("tree sidebar")).unwrap();
+        answer.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), ["2", "1"], "the probe failed: every hit");
+    // the forge's data stays as it is; the probe answers now
+    probe_answers(&b, true);
+    clock.advance(Duration::from_millis(crate::req::LIST_TTL_MS + 1));
+    listed();
+    engine.exec().run_pending();
+    assert_eq!(listed(), ["1"]);
+}

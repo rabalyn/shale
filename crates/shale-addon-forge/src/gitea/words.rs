@@ -21,18 +21,18 @@ pub(crate) struct Readings(Mutex<HashMap<String, Reading>>);
 
 impl Readings {
     /// Whether the server of `account` at `api` counts only the last word. `probe` is asked only when nothing is kept and a hit lacks a
-    /// word; whoever comes while it runs waits for its answer. A probe without an answer keeps nothing.
-    fn last_word_only(&self, account: &str, api: &str, lacking: bool, probe: impl FnOnce() -> Option<bool>) -> bool {
+    /// word; whoever comes while it runs waits for its answer. A probe without an answer keeps nothing: `None`, it cannot be told.
+    fn last_word_only(&self, account: &str, api: &str, lacking: bool, probe: impl FnOnce() -> Option<bool>) -> Option<bool> {
         let slot = Arc::clone(lock(&self.0).entry(account.to_string()).or_default());
         let mut kept = lock(&slot);
         match kept.as_ref() {
-            Some((at, answer)) if at == api => return *answer,
-            _ if !lacking => return false,
+            Some((at, answer)) if at == api => return Some(*answer),
+            _ if !lacking => return Some(false),
             _ => {}
         }
-        let Some(answer) = probe() else { return false };
+        let answer = probe()?;
         *kept = Some((api.to_string(), answer));
-        answer
+        Some(answer)
     }
 
     /// The account changed, went away or is checked: the next search finds out again.
@@ -89,9 +89,10 @@ impl Asked {
     }
 
     /// Whether the hits of `list` that lack a word are to be dropped, so that the forge's count is not the list's. `probe` is the
-    /// request of the list with another text: it says whether there is any hit.
-    pub(super) fn drops(&self, cx: &Cx, list: &[Value], repo: Option<&str>, probe: impl FnOnce(&str) -> Option<bool>) -> bool {
-        let Some(last) = &self.last else { return !self.compared.is_empty() };
+    /// request of the list with another text: it says whether there is any hit. `None`: it could not be told, every hit stays, and the
+    /// answer is not to be kept as checked.
+    pub(super) fn drops(&self, cx: &Cx, list: &[Value], repo: Option<&str>, probe: impl FnOnce(&str) -> Option<bool>) -> Option<bool> {
+        let Some(last) = &self.last else { return Some(!self.compared.is_empty()) };
         let lacking = list.iter().any(|hit| {
             let repo = super::map::repo_of(hit).or_else(|| repo.map(str::to_string)).unwrap_or_default();
             !self.holds(hit, &repo)
