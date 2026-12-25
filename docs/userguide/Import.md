@@ -21,6 +21,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
   becomes `#` (code and front matter stay as they are).
+- A diagram of an add-on that is on (draw.io: `.drawio`, `.dio`, `.drawio.xml` and the `.drawio.svg` and `.drawio.png` pictures) is saved as that file in the media folder and opened, without a note ([[Diagrams]]). Without the add-on it is an attachment like any other file.
 - A `.docx` file (Word) becomes a note too ("Word document"), when you have turned on **Settings →
   Import → Import Word files as notes** and pandoc is installed (see below). Otherwise it is saved as an
   attachment, as before; if the box is ticked but pandoc is missing, the dialog says "pandoc was not found

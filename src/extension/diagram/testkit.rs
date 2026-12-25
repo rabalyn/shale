@@ -42,6 +42,7 @@ pub(crate) fn format_of(addon: &str, id: &str, suffixes: &[&str], read_only: &[&
         new_suffix: None,
         menu_label: None,
         external_name: None,
+        xml_roots: Vec::new(),
         limits: FileFormatLimits { max_bytes: 1 << 20, max_pages: 10, max_items: MAX_ITEMS },
     };
     // (a manifest that asks for the network: the sandbox of a helper does not give it, EXT-359)

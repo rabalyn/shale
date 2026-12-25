@@ -100,6 +100,9 @@ pub struct FileFormatDecl {
     /// The label of the open-with button of the system's own program ("draw.io"), plain text, at most 80 characters (EXT-364).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_name: Option<String>,
+    /// The root elements of an XML file that make a plain `.xml` one of this format (EXT-518): the host offers to open a copy of such a file, it never claims `.xml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xml_roots: Vec<String>,
     pub limits: FileFormatLimits,
 }
 
@@ -164,6 +167,10 @@ impl Validate for FileFormatDecl {
         }
         for (field, text) in [("file_formats.menu_label", &self.menu_label), ("file_formats.external_name", &self.external_name)] {
             text.as_deref().map_or(Ok(()), |t| check_label(field, t))?;
+        }
+        check_len("file_formats.xml_roots", self.xml_roots.len(), MAX_FORMAT_SUFFIXES)?;
+        if let Some(name) = self.xml_roots.iter().find(|n| n.is_empty() || n.len() > MAX_SUFFIX_LEN || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))) {
+            return Err(fail("file_formats.xml_roots", format!("{name:?} is not the name of an XML element of at most {MAX_SUFFIX_LEN} characters")));
         }
         self.limits.check("file_formats.limits")
     }

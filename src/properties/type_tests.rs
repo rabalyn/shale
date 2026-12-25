@@ -138,8 +138,9 @@ fn edit_179_line_ends_are_the_notes_and_the_body_is_never_read() {
     // a key in the body is no property
     let body = "---\na: 1\n---\ndone: false\n";
     assert_eq!(write(body, "done", &raw("true")), "---\na: 1\ndone: true\n---\ndone: false\n");
-    // an unclosed front matter is none
-    assert_eq!(write("---\na: 1\n", "a", &raw("2")), "---\na: 2\n---\n---\na: 1\n");
+    // an unclosed front matter is none: a block that is being typed is left alone (VAULT-045), a rule before text gets a block in front
+    assert_eq!(write("---\na: 1\n", "a", &raw("2")), "---\na: 1\n");
+    assert_eq!(write("---\nwords\n", "a", &raw("2")), "---\na: 2\n---\n---\nwords\n");
 }
 
 // spec: EDIT-179
