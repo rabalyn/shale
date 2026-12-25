@@ -353,6 +353,8 @@ mod sinks;
 mod sinks_rows_tests;
 mod sinks_ui;
 #[cfg(test)]
+mod stale_path_tests;
+#[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
 mod book_asks;
@@ -1177,6 +1179,17 @@ pub(crate) fn toast_life() -> Duration {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(3500)
+}
+
+/// Where `p` is after `rel` (a file, or with `is_dir` a folder) has become `to`; None when the move did not take it.
+fn moved_path(rel: &Path, to: &Path, is_dir: bool, p: &Path) -> Option<PathBuf> {
+    if p == rel {
+        Some(to.to_path_buf())
+    } else if is_dir {
+        p.strip_prefix(rel).ok().map(|rest| to.join(rest))
+    } else {
+        None
+    }
 }
 
 /// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
@@ -3293,17 +3306,11 @@ impl ShaleApp {
     fn after_move(&mut self, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf]) {
         // a capture window that is open follows the move (TPL-098)
         self.capture_follow.record(rel, to, is_dir);
+        let remap = |p: &Path| moved_path(rel, to, is_dir, p);
         let to = to.to_path_buf();
+        // a drop that is still being read goes where its folder and note are now (VAULT-077)
+        self.drag.moved(&remap);
         // move open buffers and tabs
-        let remap = |p: &Path| -> Option<PathBuf> {
-            if p == rel {
-                Some(to.clone())
-            } else if is_dir {
-                p.strip_prefix(rel).ok().map(|rest| to.join(rest))
-            } else {
-                None
-            }
-        };
         self.undo.moved(remap);
         // the folds of the moved notes follow (EDIT-079)
         for t in self.all_tabs_mut() {
