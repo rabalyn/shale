@@ -469,10 +469,12 @@ def archive_run(env):
     path = os.path.join(env.profile, "config", "shale", "config.toml")
     accounts.switch_archive_on(path, accounts.matrix_room(env.copy, env.p["archive_room"]), env.acct["archive_consent_date"])
     env.expect = {**env.expect, "sign": "quiet"}
+    before = syncwatch.growth("matrix", data_dir(env), env.vault)
     launch(env, False, ["--vault", "/vault"])
     wait_window(env)
     env.first = {"state": "none", "values": None}
     watch = syncwatch.Watch(env.expect, env.acct["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"])
+    watch.base = before  # a small room is archived before the first sample: the growth counts from before the start
     t0 = env.sampler.run_time()
     sync_loop(env, watch)
     t1 = env.sampler.run_time()

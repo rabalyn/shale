@@ -389,3 +389,12 @@ def a_run_with_held_notes_or_a_short_archive_is_not_a_pass():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "acctrun.py")) as f:
         s = f.read()
     assert "work(env)\n        require_written(env)" in s and "Chat of the vault\")\n    require_archived(env)" in s
+
+
+@test
+def the_archive_growth_counts_from_before_the_start():
+    """spec: DEV-209. A small room is archived before the first sample, and the quiet sign needs growth."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "acctrun.py")) as f:
+        s = f.read()
+    body = s[s.index("def archive_run(env):"):s.index("ENCRYPTED_NOTE = (")]
+    assert body.index("before = syncwatch.growth(") < body.rindex("launch(env, False") and "watch.base = before" in body
