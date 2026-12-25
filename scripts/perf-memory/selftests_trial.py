@@ -478,3 +478,16 @@ def a_series_folder_named_on_the_command_line_is_made():
         finally:
             memory.use_prepared_tex, memory.use_prefilled, memory.runenv.refuse_volatile = orig
         assert os.path.isdir(a.series)
+
+
+@test
+def the_joint_profile_that_the_harness_fills_carries_the_marker_of_ui_env():
+    """spec: DEV-199. ui-env.sh refuses a --profile folder that is not empty and has no marker: no F or G point started."""
+    import jointrun
+
+    with open(os.path.join(memory.ROOT, "tests", "ui-env", "ui-env.sh")) as f:
+        assert f'PROFILE_MARKER="{jointrun.PROFILE_MARKER}"' in f.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jointrun.py")) as f:
+        s = f.read()
+    body = s[s.index("def prepare(env):"):s.index("def tex_options(")]
+    assert body.index("os.makedirs(env.profile") < body.index("open(os.path.join(env.profile, PROFILE_MARKER)") < body.index("merge_keyring(")

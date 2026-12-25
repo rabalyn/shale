@@ -34,6 +34,9 @@ PAGE_UP, PAGE_DOWN = "ff55", "ff56"  # xrig keysyms: Ctrl+PageUp and Ctrl+PageDo
 # ---------------------------------------------------------------- the run folder
 
 
+PROFILE_MARKER = ".shale-ui-env-profile"  # of tests/ui-env/ui-env.sh (--profile)
+
+
 def merge_keyring(src, dest):
     """Mastodon's pretend keyring (files named by the checksum of the attributes) into the profile's own, so the other accounts' secrets stay: the joint run does not set FAKE_SECRET_DIR."""
     os.makedirs(dest, mode=0o700, exist_ok=True)
@@ -56,6 +59,7 @@ def prepare(env):
         drivers.write_claims(env.vault, env.plan.get("claims", ()))
         drivers.write_grants(env.vault, env.plan.get("addons", ()))
         os.makedirs(env.profile, mode=0o700)
+        open(os.path.join(env.profile, PROFILE_MARKER), "w").close()  # the harness fills the profile before the start: ui-env.sh refuses a filled one without its marker
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
     drivers.write_state(env.vault, [drivers.pick_open_note(env.vault)], active=1, feeds=env.plan["feeds"])
