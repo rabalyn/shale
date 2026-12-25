@@ -99,6 +99,72 @@ fn vault_077_group_lists_of_a_job_that_waits_for_the_folder_when_a_move_is_asked
     nothing_at(&w, "Meeting.md");
 }
 
+/// The note with the lists is renamed, the job is lost after the move, and somebody else has the lock when the window follows it.
+fn renamed_without_the_lock(tag: &str) -> (W, crate::git::TreeGuard) {
+    let mut w = W::new(tag);
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let (open, shut) = std::sync::mpsc::channel::<()>();
+    w.app.move_job.hook = Some(Box::new(move || {
+        let _ = shut.recv();
+    }));
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    w.app.start_rename(Path::new("Meeting.md"), "Notes").unwrap();
+    // polled without a frame, so that no update of the lists starts before the move has the lock
+    w.app.move_job_poll(0.0);
+    w.app.move_job_poll(0.0);
+    open.send(()).unwrap();
+    let mut other = None;
+    let tree = w.app.sync.tree.clone();
+    wait_for("the lost job lets the lock go", || {
+        other = tree.try_hold();
+        other.is_some()
+    });
+    w.app.finish_move_job();
+    (w, other.unwrap())
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_follow_a_move_that_ended_without_the_lock_once_the_lock_is_free() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost");
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.app.history.groups.job_started(), "no update starts with the old paths");
+    drop(other);
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_that_a_close_finishes_follow_a_move_that_ended_without_the_lock() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost-close");
+    drop(other);
+    assert!(w.app.groups_finish_now().is_empty());
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_the_update_of_another_vault_is_not_stopped_by_a_move() {
+    let mut w = W::new("stale-group-other-vault");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let held = w.app.sync.tree.try_hold().expect("the folder is free");
+    w.hl.frame(&mut w.app, vec![]);
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    w.app.vault.as_mut().unwrap().root = root.join("another");
+    w.app.groups_before_move();
+    assert!(w.app.history.groups.job_started(), "the job goes on");
+    w.app.vault.as_mut().unwrap().root = root;
+    drop(held);
+    finish(&mut w);
+    marked(&w, "Meeting.md");
+    marked(&w, "Plan.md");
+}
+
 // spec: VAULT-077
 #[test]
 fn vault_077_a_note_written_by_a_job_that_is_gone_by_then_gets_no_entry_in_the_index() {

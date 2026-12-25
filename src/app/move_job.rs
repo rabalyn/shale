@@ -71,6 +71,8 @@ enum Stage {
 pub(crate) struct MoveJob {
     /// a move ended without the lock: the waiting values may still name the old path
     pub(super) unsettled: bool,
+    /// the moves (from, to, a folder) that the waiting updates of the group lists have not followed yet: the move ended without the lock (VAULT-077)
+    unfollowed: Vec<(PathBuf, PathBuf, bool)>,
     stage: Option<Stage>,
     /// Where the Cancel button of the overlay was drawn.
     cancel_at: Option<egui::Rect>,
@@ -217,10 +219,7 @@ impl ShaleApp {
 
     /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
     pub(crate) fn move_job_poll(&mut self, now: f64) {
-        if self.move_job.unsettled {
-            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
-            self.settle_waiting(tree.as_ref());
-        }
+        self.settle_retry();
         let Some(stage) = self.move_job.stage.take() else { return };
         self.move_job.stage = match stage {
             Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
@@ -421,9 +420,33 @@ impl ShaleApp {
     /// PPL-067: what an interrupted move left of the waiting values is done now; without the lock, as soon as it is free.
     pub(super) fn settle_waiting(&mut self, tree: Option<&TreeGuard>) {
         self.move_job.unsettled = tree.is_none();
-        let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else { return };
+        let Some(tree) = tree else { return };
+        self.groups_follow_moves(tree);
+        let Some(v) = self.vault.as_ref() else { return };
         v.settle_waiting(tree, &move_journal::default_base());
         self.waiting_changed();
+    }
+
+    /// What [`Self::settle_waiting`] could not do without the lock is done as soon as it is free. Asked in every frame: the move job is polled only while a move runs.
+    pub(super) fn settle_retry(&mut self) {
+        if self.move_job.unsettled {
+            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
+            self.settle_waiting(tree.as_ref());
+        }
+    }
+
+    /// Whether a move ended whose new paths the waiting updates of the group lists do not have yet: none of them starts until then (VAULT-077).
+    pub(super) fn moves_unfollowed(&self) -> bool {
+        !self.move_job.unfollowed.is_empty()
+    }
+
+    /// The waiting updates of the group lists take the new paths of the moves made, one after the other (VAULT-077).
+    fn groups_follow_moves(&mut self, tree: &TreeGuard) {
+        let moves = std::mem::take(&mut self.move_job.unfollowed);
+        if moves.is_empty() {
+            return;
+        }
+        self.groups_moved(tree, &|p| moves.iter().fold(None, |at: Option<PathBuf>, (rel, to, is_dir)| moved_path(rel, to, *is_dir, at.as_deref().unwrap_or(p)).or(at)));
     }
 
     /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
@@ -433,8 +456,9 @@ impl ShaleApp {
             self.waiting_moved(tree, rel, to);
         }
         self.after_move(rel, to, is_dir, changed);
+        self.move_job.unfollowed.push((rel.to_path_buf(), to.to_path_buf(), is_dir));
         if let Some(tree) = tree {
-            self.groups_moved(tree, &|p| moved_path(rel, to, is_dir, p));
+            self.groups_follow_moves(tree);
         }
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
         if let Some(tree) = tree {

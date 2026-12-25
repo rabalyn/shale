@@ -136,6 +136,11 @@ impl GroupWatch {
         self.job.is_some() || !self.waiting.is_empty()
     }
 
+    #[cfg(test)]
+    pub(crate) fn job_started(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// The update runs, or notes are still to be looked at (DEV-041).
     #[cfg(test)]
     pub fn busy(&self) -> bool {
@@ -287,7 +292,9 @@ impl ShaleApp {
         self.groups_seen_tick(ctx);
         // a calendar that has loaded writes its replies into the meeting notes (TPL-097)
         self.replies_tick(ctx);
-        if !self.groups_collect(ctx) {
+        // (after a move that ended without the lock the waiting batches still name the old paths: VAULT-077)
+        self.settle_retry();
+        if !self.groups_collect(ctx) || self.moves_unfollowed() {
             return;
         }
         let Some(open) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
@@ -374,12 +381,10 @@ impl ShaleApp {
     /// again, for [`Self::groups_moved`].
     pub(crate) fn groups_before_move(&mut self) {
         let open = self.vault.as_ref().map(|v| v.root.clone());
-        let Some(running) = self.history.groups.job.take() else { return };
+        // (a job of another vault is not stopped: a move here changes none of its paths)
+        let Some(running) = self.history.groups.job.take_if(|r| open.as_ref() == Some(&r.root)) else { return };
         let written = running.gate.stop();
         let mut batch = running.batch;
-        if open.as_ref() != Some(&batch.root) {
-            return;
-        }
         let texts = written.iter().filter_map(|rel| crate::vault::read_note_bytes(&batch.root.join(rel)).ok().map(|n| (rel.clone(), n.text))).collect();
         self.groups_apply(update::Done { written: texts, ..update::Done::default() });
         batch.plans.retain(|p| !written.contains(&p.rel));
@@ -419,6 +424,12 @@ impl ShaleApp {
     /// this is a last net (#1431).
     pub(crate) fn groups_finish_now(&mut self) -> Vec<Left> {
         let end = scheduler::now() + self.sync.tree_wait.unwrap_or(self.tree_wait);
+        // a move that ended without the lock is followed first, so that the batches find their notes (VAULT-077)
+        if self.moves_unfollowed() {
+            if let Some(tree) = self.sync.tree.hold_for(end.saturating_duration_since(scheduler::now())) {
+                self.settle_waiting(Some(&tree));
+            }
+        }
         let open = self.vault.as_ref().map(|v| v.root.clone());
         let mut left = Vec::new();
         if let Some(running) = self.history.groups.job.take() {
