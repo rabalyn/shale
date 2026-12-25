@@ -2,8 +2,6 @@
 type: board
 card-shows: due, priority
 ---
-# Festival board
-
 ## To do
 query: status:todo
 drop: status: todo

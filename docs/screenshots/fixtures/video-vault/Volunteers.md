@@ -1,5 +1,3 @@
-# Volunteers
-
 Who helps on the day.
 
 - Lena: tickets

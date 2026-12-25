@@ -1,8 +1,6 @@
 ---
 tags: [festival]
 ---
-# Summer festival
-
 One day in the park, the last Saturday in June.
 
 - [[Venue]]

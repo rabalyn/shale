@@ -1,5 +1,3 @@
-# Budget
-
 | Item   | Cost |
 |--------|------|
 | Stage  | 600  |
