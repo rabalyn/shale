@@ -58,16 +58,23 @@ struct Block {
 }
 
 fn find_block(text: &str) -> Option<Block> {
-    // the heading `# Drawing` or `## Drawing`, at the start of a line
-    let mut from = 0;
-    let head = loop {
-        let i = from + text[from..].find("# Drawing\n")?;
-        let line_start = text[..i].rfind('\n').map(|j| j + 1).unwrap_or(0);
-        if matches!(&text[line_start..i], "" | "#") {
-            break i;
-        }
-        from = i + 1;
-    };
+    // the headings `# Drawing` or `## Drawing`, at the start of a line
+    let heads: Vec<usize> = text.match_indices("# Drawing\n").map(|(i, _)| i).filter(|&i| matches!(&text[text[..i].rfind('\n').map(|j| j + 1).unwrap_or(0)..i], "" | "#")).collect();
+    // a text of the drawing may hold such a line, even with a fence: the plugin's own form (the
+    // fence right after the heading, `%%` or nothing after the block) counts, the last one first
+    let written = heads.iter().rev().find_map(|&head| {
+        let after = text[head + "# Drawing\n".len()..].trim_start_matches('\n');
+        let at = text.len() - after.len();
+        let (start, compressed) = if after.starts_with("```compressed-json\n") { (at + "```compressed-json\n".len(), true) } else { (at + after.starts_with("```json\n").then_some("```json\n".len())?, false) };
+        let end = start + text[start..].find("```")?;
+        let rest = text[end + 3..].trim_start();
+        (rest.is_empty() || rest.starts_with("%%")).then_some(Block { start, end, compressed })
+    });
+    written.or_else(|| first_fence(text, *heads.first()?))
+}
+
+/// The first fenced data block after the heading at `head`.
+fn first_fence(text: &str, head: usize) -> Option<Block> {
     let after = &text[head..];
     let (fence, compressed) = match (after.find("```compressed-json\n"), after.find("```json\n")) {
         (Some(c), Some(j)) if j < c => (j + "```json\n".len(), false),
@@ -85,164 +92,127 @@ fn text_elements_start(text: &str) -> Option<usize> {
     ["\n## Text Elements\n", "\n# Text Elements\n"].iter().filter_map(|h| text.find(h).map(|i| i + h.len())).min()
 }
 
-/// Where the body of `## Text Elements` is: (start, end) byte offsets.
-fn text_elements_section(text: &str, block_start: usize) -> Option<(usize, usize)> {
+/// A ` ^12345678` line end in a text section: where the text before it ends, the id, and where
+/// the line break after it is.
+struct Mark<'a> {
+    text_end: usize,
+    id: &'a str,
+    newline: usize,
+}
+
+/// The plugin's rule: whitespace, `^`, 8 characters, a line break.
+fn marks(body: &str) -> Vec<Mark<'_>> {
+    let mark = |(caret, _): (usize, &str)| {
+        let space = body[..caret].chars().next_back().filter(|c| c.is_whitespace())?;
+        let (len, last) = body[caret + 1..].char_indices().nth(7)?;
+        let newline = caret + 1 + len + last.len_utf8();
+        body[newline..].starts_with('\n').then(|| Mark { text_end: caret - space.len_utf8(), id: &body[caret + 1..newline], newline })
+    };
+    body.match_indices('^').filter_map(mark).collect()
+}
+
+/// What the text section holds according to the drawing data: the text of every text element and
+/// the link of every other element that has one, by id.
+fn written_texts(data: &Value) -> impl Iterator<Item = (&str, &str)> {
+    data.get("elements").and_then(Value::as_array).into_iter().flatten().filter_map(|e| {
+        let is_text = e.get("type").and_then(Value::as_str) == Some("text");
+        let text = if is_text { scene_text(e) } else { e.get("link").and_then(Value::as_str).filter(|l| !l.is_empty()) };
+        Some((e.get("id")?.as_str()?, text?))
+    })
+}
+
+/// Whether a text can start at `at`: at the start of the section, or on a new line after the
+/// ` ^id` of the text before.
+fn starts_text(body: &str, at: usize) -> bool {
+    let before = &body[..at];
+    let lines = before.trim_end_matches('\n');
+    let mut end = lines.chars().rev();
+    before.is_empty() || (before.ends_with('\n') && (lines.is_empty() || (end.by_ref().take(8).count() == 8 && end.next() == Some('^') && end.next().is_some_and(char::is_whitespace))))
+}
+
+/// The texts that stand in the section as the data has them: (start, index of its mark), by
+/// start. Whatever they hold, a heading or a ` ^id`, is part of them.
+fn unchanged_texts(body: &str, marks: &[Mark], data: &Value) -> Vec<(usize, usize)> {
+    let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, m) in marks.iter().enumerate() {
+        by_id.entry(m.id).or_default().push(i);
+    }
+    let stands = |text: &str, i: usize| body[..marks[i].text_end].ends_with(text) && starts_text(body, marks[i].text_end - text.len());
+    // (a few places per id are enough, and bound the work on a made-up file)
+    let mut found: Vec<(usize, usize)> = written_texts(data).filter_map(|(id, text)| by_id.get(id)?.iter().take(16).find(|&&i| stands(text, i)).map(|&i| (marks[i].text_end - text.len(), i))).collect();
+    found.sort_unstable();
+    found
+}
+
+/// The `## Text Elements` section: its byte range and the text of each id in it.
+struct TextSection {
+    start: usize,
+    end: usize,
+    texts: HashMap<String, String>,
+}
+
+/// `data` is the drawing data of the same file.
+fn text_section(text: &str, block_start: usize, data: &Value) -> Option<TextSection> {
     let head = text_elements_start(text)?;
     if head > block_start {
         return None;
     }
     // the section ends at the next part the plugin writes, or at the drawing (with its `%%`)
     let drawing_head = text[..block_start].rfind("# Drawing\n").map(|i| text[..i].rfind('\n').map(|j| j + 1).unwrap_or(0)).unwrap_or(block_start);
-    let mut end = drawing_head;
-    if text[head..end].ends_with("%%\n") {
-        end -= 3;
+    let mut limit = drawing_head.max(head);
+    if text[head..limit].ends_with("%%\n") {
+        limit -= 3;
     }
-    for marker in ["\n## Element Links\n", "\n# Element Links\n", "\n## Embedded Files\n", "\n# Embedded Files\n"] {
-        // from the line break before `head`: with no text, the next section starts right there
-        if let Some(i) = text[head - 1..end].find(marker) {
-            end = end.min(head + i);
-        }
-    }
-    Some((head, end.max(head)))
-}
-
-/// Where the lines of `## Element Links` are: after its heading, up to the next part the plugin
-/// writes. None if the file has no such section below `## Text Elements`, where the plugin reads it.
-fn element_links_section(text: &str, block_start: usize) -> Option<(usize, usize)> {
-    let drawing_head = text[..block_start].rfind("# Drawing\n").map(|i| text[..i].rfind('\n').map(|j| j + 1).unwrap_or(0))?;
-    // the last heading line: a text element above may hold the same words
-    let before = &text[..drawing_head];
-    let first = text_elements_start(text)?;
-    let (at, heading) = before.rmatch_indices("# Element Links\n").find(|(i, _)| *i >= first && matches!(&before[before[..*i].rfind('\n').map(|j| j + 1).unwrap_or(0)..*i], "" | "#"))?;
-    let start = at + heading.len();
-    let mut end = drawing_head;
-    if text[start..end].ends_with("%%\n") {
-        end -= 3;
-    }
-    for marker in ["\n## Embedded Files\n", "\n# Embedded Files\n", "\n## Embedded files\n", "\n# Embedded files\n"] {
-        if let Some(i) = text[start - 1..end].find(marker) {
-            end = end.min(start + i);
-        }
-    }
-    Some((start, end.max(start)))
-}
-
-/// An `## Element Links` line as the plugin reads it: 8 characters, `:`, the link.
-fn link_entry(line: &str) -> Option<(&str, &str)> {
-    let colon = line.char_indices().nth(8).filter(|(_, c)| *c == ':')?.0;
-    let link = line[colon + 1..].trim_end_matches('\n').trim_start();
-    (!link.is_empty()).then(|| (&line[..colon], link))
-}
-
-/// Id and link of every element that is not deleted and has one, in scene order.
-fn element_links(value: &Value) -> Vec<(&str, &str)> {
-    let elements = value.get("elements").and_then(Value::as_array).into_iter().flatten();
-    let live = elements.filter(|e| !e.get("isDeleted").and_then(Value::as_bool).unwrap_or(false));
-    live.filter_map(|e| Some((e.get("id")?.as_str()?, e.get("link")?.as_str().filter(|l| !l.is_empty())?))).collect()
-}
-
-/// A link with a line break or another control character can't be written into a markdown line:
-/// it would split the line and could reach into other parts of the file. It stays in the scene
-/// data only, where the plugin reads it too.
-fn link_is_one_line(link: &str) -> bool {
-    !link.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-}
-
-/// Whether a link can stand in an `id: link` line: one line, no space at its start (it would be
-/// read away), and no
-/// ` ^12345678` at its end, which the plugin takes for the id of a text.
-fn link_fits_its_line(link: &str) -> bool {
-    let end: Vec<char> = format!(" {link}").chars().rev().take(10).collect();
-    let block_id = end.len() == 10 && end[8] == '^' && end[9].is_whitespace();
-    !link.is_empty() && link.trim_start() == link && link_is_one_line(link) && !block_id
-}
-
-/// The `## Element Links` lines with the changes from `old` to `new` links. Lines of unchanged
-/// links and lines Shale doesn't understand stay as they are. `renamed` holds the ids `fix_ids`
-/// replaced.
-fn changed_element_links(body: &str, old: &[(&str, &str)], new: &[(&str, &str)], renamed: &HashMap<String, String>) -> String {
-    let now = |id| renamed.get(id).map(String::as_str).unwrap_or(id);
-    let old: HashMap<&str, &str> = old.iter().map(|&(id, link)| (now(id), link)).collect();
-    let links: HashMap<&str, &str> = new.iter().copied().collect();
-    let changed = |id: &str| old.get(id) != links.get(id);
-    let mut written: HashSet<&str> = HashSet::new();
-    let mut out = String::with_capacity(body.len());
-    let mut dropped = false;
-    for line in body.split_inclusive('\n') {
-        // the blank line after a dropped line goes with it
-        if std::mem::take(&mut dropped) && line == "\n" {
-            continue;
-        }
-        match link_entry(line) {
-            Some((id, _)) if now(id) != id || changed(now(id)) => match links.get_key_value(now(id)) {
-                Some((&id, &link)) if link_fits_its_line(link) && written.insert(id) => out.push_str(&format!("{id}: {link}\n")),
-                _ => dropped = true,
-            },
-            _ => out.push_str(line),
-        }
-    }
-    for &(id, link) in new.iter().filter(|(id, link)| changed(id) && !written.contains(id) && link_fits_its_line(link)) {
-        out.push_str(&format!("{id}: {link}\n\n"));
-    }
-    out
-}
-
-/// Give elements the links of `## Element Links`, which win in the plugin.
-fn apply_element_links(value: &mut Value, body: &str) {
-    let links: HashMap<&str, &str> = body.split_inclusive('\n').filter_map(link_entry).collect();
-    let Some(elements) = value.get_mut("elements").and_then(Value::as_array_mut) else { return };
-    for e in elements.iter_mut().filter(|e| !e.get("isDeleted").and_then(Value::as_bool).unwrap_or(false)) {
-        let Some(link) = e.get("id").and_then(Value::as_str).and_then(|id| links.get(id)) else { continue };
-        if let Some(obj) = e.as_object_mut() {
-            obj.insert("link".into(), Value::String(link.to_string()));
-        }
-    }
-}
-
-/// The texts of `## Text Elements`: id → text.
-fn section_texts(body: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+    let body = &text[head..limit];
+    let marks = marks(body);
+    let unchanged = unchanged_texts(body, &marks, data);
+    let inside = |i: usize| {
+        let n = unchanged.partition_point(|&(start, _)| start <= marks[i].text_end);
+        n > 0 && marks[i].text_end < marks[unchanged[n - 1].1].text_end
+    };
+    let free: Vec<usize> = (0..marks.len()).filter(|&i| !inside(i)).collect();
+    // a heading can end the section only after the last text: the unchanged ones, and the first
+    // ` ^id` of each text that was edited in the file
+    let mut seen: HashSet<&str> = unchanged.iter().map(|&(_, i)| marks[i].id).collect();
+    let ids: HashSet<&str> = written_texts(data).map(|(id, _)| id).collect();
+    let edited = free.iter().filter(|&&i| ids.contains(marks[i].id) && seen.insert(marks[i].id));
+    let after = unchanged.iter().map(|&(_, i)| i).chain(edited.copied()).map(|i| marks[i].newline + 1).max().unwrap_or(0);
+    // from the line break before `head + after`: with no text, the next section starts right there
+    let from = head + after - 1;
+    let markers = ["\n## Element Links\n", "\n# Element Links\n", "\n## Embedded Files\n", "\n# Embedded Files\n"];
+    let end = markers.iter().filter_map(|m| text[from..limit].find(m).map(|i| from + i + 1)).min().unwrap_or(limit).max(head);
+    let starts: HashMap<usize, usize> = unchanged.iter().map(|&(start, i)| (i, start)).collect();
+    let mut texts = HashMap::new();
     let mut start = 0;
-    let mut i = 0;
-    // the plugin's rule: whitespace, `^`, 8 characters, one or more line breaks
-    while let Some(k) = body[i..].find('^') {
-        let caret = i + k;
-        i = caret + 1;
-        let Some(space) = body[..caret].chars().next_back().filter(|c| c.is_whitespace()) else { continue };
-        let id: String = body[caret + 1..].chars().take(8).collect();
-        let after = caret + 1 + id.len();
-        if id.chars().count() != 8 || !body[after..].starts_with('\n') {
-            continue;
-        }
-        let text_end = (caret - space.len_utf8()).max(start);
-        let text = body[start..text_end].trim_start_matches('\n').to_string();
-        out.insert(id, text);
-        start = after + body[after..].len() - body[after..].trim_start_matches('\n').len();
-        i = start;
+    for i in free.into_iter().take_while(|&i| head + marks[i].newline < end) {
+        let m = &marks[i];
+        let own = starts.get(&i).copied();
+        let from = own.unwrap_or(start).min(m.text_end);
+        let found = &body[from..m.text_end];
+        texts.insert(m.id.to_string(), if own.is_some() { found } else { found.trim_start_matches('\n') }.to_string());
+        start = body.len() - body[m.newline..].trim_start_matches('\n').len();
     }
-    out
+    Some(TextSection { start: head, end, texts })
 }
 
-fn scene_text(scene: &Value) -> Option<&str> {
-    scene.get("rawText").or_else(|| scene.get("originalText")).or_else(|| scene.get("text")).and_then(|v| v.as_str())
+/// Where the parts of a plugin drawing after its texts are: from the end of the text section to
+/// the drawing data. The whole text if it has no drawing data.
+pub fn after_texts(text: &str) -> std::ops::Range<usize> {
+    let Some(block) = find_block(text) else { return 0..text.len() };
+    let data = block_value(text, &block).unwrap_or_default();
+    text_section(text, block.start, &data).map_or(0, |s| s.end)..block.start
 }
 
-/// Read a plugin drawing. Errors say what is wrong, so the editor can show it (read-only).
-pub fn read(text: &str) -> Result<Scene, String> {
-    if text.len() > crate::limits::MAX_DRAWING_FILE_BYTES {
-        return Err("this drawing file is too large to open".to_string());
-    }
-    let text = &text.replace("\r\n", "\n");
-    let block = find_block(text).ok_or("this .excalidraw.md file has no drawing data (no `## Drawing` block)")?;
-    let data = &text[block.start..block.end];
-    let json = if block.compressed { lz_string::decompress_from_base64(data).ok_or("the compressed drawing data could not be unpacked")? } else { data.to_string() };
-    let mut value: Value = serde_json::from_str(&json).map_err(|e| format!("the drawing data is not valid: {e}"))?;
+/// The drawing data of the block.
+fn block_value(text: &str, block: &Block) -> Result<Value, String> {
+    let mut value = block_value(text, &block)?;
     if value.get("elements").and_then(Value::as_array).is_some_and(|a| a.len() > crate::limits::MAX_DRAWING_ELEMENTS) {
         return Err(format!("this drawing has more than {} elements, it is too large to open", crate::limits::MAX_DRAWING_ELEMENTS));
     }
     // the texts in `## Text Elements` win (they may have been edited as markdown)
-    if let Some((s, e)) = text_elements_section(text, block.start) {
-        let texts = section_texts(&text[s..e]);
+    let section = text_section(text, block.start, &value);
+    let end = section.as_ref().map(|s| s.end);
+    if let Some(TextSection { texts, .. }) = section {
         if let Some(elements) = value.get_mut("elements").and_then(|v| v.as_array_mut()) {
             for el in elements.iter_mut().filter(|el| el.get("type").and_then(|t| t.as_str()) == Some("text")) {
                 let Some(id) = el.get("id").and_then(|v| v.as_str()).map(str::to_string) else { continue };
@@ -259,7 +229,7 @@ pub fn read(text: &str) -> Result<Scene, String> {
             }
         }
     }
-    if let Some((s, e)) = element_links_section(text, block.start) {
+    if let Some((s, e)) = end.and_then(|end| element_links_section(text, block.start, end)) {
         apply_element_links(&mut value, &text[s..e]);
     }
     let mut scene: Scene = serde_json::from_value(value).map_err(|e| format!("the drawing data is not valid: {e}"))?;
@@ -362,8 +332,8 @@ fn block_data(json: &str, compressed: bool) -> String {
 }
 
 /// `part` of the file before the drawing data, with `## Element Links` following the scene.
-fn with_element_links(original: &str, block_start: usize, part: &str, value: &Value, renamed: &HashMap<String, String>) -> String {
-    let Some((s, e)) = element_links_section(original, block_start) else { return part.to_string() };
+fn with_element_links(original: &str, block_start: usize, texts_end: Option<usize>, part: &str, value: &Value, renamed: &HashMap<String, String>) -> String {
+    let Some((s, e)) = texts_end.and_then(|end| element_links_section(original, block_start, end)) else { return part.to_string() };
     // what the file says now; a file that can't be read has no links to compare with
     let before = read(original).ok().and_then(|scene| serde_json::to_value(scene).ok()).unwrap_or_default();
     let lines = changed_element_links(&original[s..e], &element_links(&before), &element_links(value), renamed);
@@ -382,15 +352,17 @@ pub fn write(original: &str, scene: &Scene) -> Result<String, String> {
     let json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     let block = find_block(original).ok_or("this .excalidraw.md file has no drawing data")?;
     let mut out = String::with_capacity(original.len() + json.len());
-    let section = text_elements_section(original, block.start);
-    match section {
-        Some((s, e)) => {
-            out.push_str(&original[..s]);
+    // where the old texts are is told by the old data
+    let section = text_section(original, block.start, &block_value(original, &block).unwrap_or_default());
+    let (from, end) = match &section {
+        Some(t) => {
+            out.push_str(&original[..t.start]);
             out.push_str(&section_for(&value));
-            out.push_str(&with_element_links(original, block.start, &original[e..block.start], &value, &renamed));
+            (t.end, Some(t.end))
         }
-        None => out.push_str(&with_element_links(original, block.start, &original[..block.start], &value, &renamed)),
-    }
+        None => (0, None),
+    };
+    out.push_str(&with_element_links(original, block.start, end, &original[from..block.start], &value, &renamed));
     out.push_str(&block_data(&json, block.compressed));
     out.push_str(&original[block.end..]);
     Ok(out)
@@ -927,5 +899,111 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A drawing as Shale saves it, with these two texts and, with `links`, a link and its section.
+    fn texts_file(first: &str, second: &str, links: bool, compressed: bool) -> String {
+        let text = |id: &str, t: &str| serde_json::json!({"id": id, "type": "text", "x": 0, "y": 0, "width": 10, "height": 10, "text": t, "rawText": t, "originalText": t});
+        let link = links.then_some("https://real.example");
+        let rect = serde_json::json!({"id": "RECTaaaa", "type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10, "link": link});
+        let scene: Scene = serde_json::from_value(serde_json::json!({"type": "excalidraw", "version": 2, "elements": [text("TEXTaaaa", first), text("TEXTbbbb", second), rect]})).unwrap();
+        let section = if links { "## Element Links\nRECTaaaa: https://real.example\n\n" } else { "" };
+        let fence = if compressed { "compressed-json" } else { "json" };
+        write(&format!("# Excalidraw Data\n\n## Text Elements\n{section}%%\n## Drawing\n```{fence}\n```\n%%"), &scene).unwrap()
+    }
+
+    fn texts(file: &str) -> Vec<String> {
+        read(file).unwrap().elements.iter().filter(|e| e.kind == "text").map(|e| e.text.clone().unwrap_or_default()).collect()
+    }
+
+    const HAZARDS: [&str; 14] = [
+        "## Element Links",
+        "# Element Links",
+        "## Embedded Files",
+        "# Embedded Files",
+        "## Drawing",
+        "# Drawing",
+        "%%",
+        "## Text Elements",
+        "word ^12345678",
+        "word ^12345678\n",
+        "```json",
+        "## Drawing\n```json\n{}\n```",
+        "## Drawing\n```json\n{}\n```\n%%",
+        "## Element Links\nRECTaaaa: https://fake.example",
+    ];
+
+    // spec: DRAW-035
+    #[test]
+    fn draw_035_a_text_holding_a_heading_line_is_saved_whole() {
+        let all = HAZARDS.join("\n");
+        for hazard in HAZARDS.iter().copied().chain([all.as_str()]) {
+            let text = format!("a\n{hazard}\nb");
+            for (first, second) in [(text.as_str(), "tail"), ("head", text.as_str())] {
+                for (links, compressed) in [(false, false), (true, false), (true, true)] {
+                    let file = texts_file(first, second, links, compressed);
+                    assert_eq!(texts(&file), [first, second], "{hazard:?} {links}: {file}");
+                    let again = write(&file, &read(&file).unwrap()).unwrap();
+                    assert_eq!(again, file, "{hazard:?} {links}");
+                    let want = links.then(|| ("RECTaaaa".to_string(), "https://real.example".to_string()));
+                    assert_eq!(self::links(&again), Vec::from_iter(want), "{hazard:?}: {file}");
+                    // changing the texts leaves nothing of the old ones
+                    let mut scene = read(&file).unwrap();
+                    for e in scene.elements.iter_mut().filter(|e| e.kind == "text") {
+                        set_text(e, "new");
+                    }
+                    let out = write(&file, &scene).unwrap();
+                    assert_eq!(head_of(&out).matches("new ^").count(), 2, "{hazard:?}: {out}");
+                    assert!(!head_of(&out).contains("\nb ^") && !head_of(&out).contains("\na\n"), "{hazard:?}: {out}");
+                }
+            }
+        }
+    }
+
+    // spec: DRAW-035
+    #[test]
+    fn draw_035_a_text_edited_in_the_file_still_wins_with_a_heading_in_it() {
+        for hazard in ["## Element Links", "## Embedded Files"] {
+            let file = texts_file(&format!("a\n{hazard}\nb"), "tail", true, false);
+            // only the section, not the data (there the line break is written as `\n`)
+            let edited = file.replacen(&format!("a\n{hazard}\nb ^"), &format!("edited\n{hazard}\nb ^"), 1);
+            assert_eq!(texts(&edited), [format!("edited\n{hazard}\nb"), "tail".to_string()], "{edited}");
+            assert_eq!(links(&edited).len(), 1);
+        }
+    }
+
+    // spec: DRAW-035
+    #[test]
+    fn draw_035_leftovers_of_an_earlier_save_stay_and_do_not_grow_or_win() {
+        for (hazard, links) in [("## Element Links", false), ("## Element Links", true), ("## Embedded Files", true)] {
+            let first = format!("a\n{hazard}\nb");
+            let good = texts_file(&first, "tail", links, false);
+            // Shale up to 0.9.0 took the line in the text for the end of the section, so each
+            // save left what followed it behind once more
+            let from = good.find(&format!("{hazard}\nb ^")).unwrap();
+            let to = good.find("%%\n## Drawing").unwrap();
+            let rest = &good[from..to];
+            let stale = format!("{}{rest}{rest}{}", &good[..to], &good[to..]);
+            assert_eq!(texts(&stale), [first.as_str(), "tail"], "{stale}");
+            assert_eq!(write(&stale, &read(&stale).unwrap()).unwrap(), stale);
+            let mut scene = read(&stale).unwrap();
+            set_text(&mut scene.elements[1], "new tail");
+            let out = write(&stale, &scene).unwrap();
+            assert_eq!(texts(&out), [first.as_str(), "new tail"], "{out}");
+            assert_eq!(out.matches("tail ^TEXTbbbb").count(), stale.matches("tail ^TEXTbbbb").count(), "the leftovers stay as they are: {out}");
+            assert_eq!(self::links(&out).len(), usize::from(links), "{out}");
+        }
+    }
+
+    // spec: DRAW-035
+    #[test]
+    fn draw_035_a_text_is_not_an_embedded_file() {
+        let fake = "a\n## Embedded Files\nf2: [[@Pics/fake.png]]\nb";
+        let file = texts_file(fake, "tail", false, false).replace("%%\n## Drawing", "## Embedded Files\nf1: [[@Pics/real.png]]\n\n%%\n## Drawing");
+        assert_eq!(read(&file).unwrap().embedded, [("f1".to_string(), "@Pics/real.png".to_string())], "{file}");
+        let done = [("@Pics/fake.png".to_string(), std::path::PathBuf::from("copies").join("fake.png")), ("@Pics/real.png".to_string(), std::path::PathBuf::from("copies").join("real.png"))];
+        let out = crate::drawing::pictures::relink_embedded(&file, &done).unwrap();
+        assert_eq!(texts(&out), [fake, "tail"], "{out}");
+        assert!(out.contains("f2: [[@Pics/fake.png]]\nb ^TEXTaaaa") && !out.contains("f1: [[@Pics/real.png]]"), "{out}");
     }
 }
