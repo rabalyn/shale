@@ -135,7 +135,11 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 
 /// Where the body of `## Embedded Files` is in the text of a plugin drawing (byte offsets).
 fn embedded_section(text: &str) -> Option<std::ops::Range<usize>> {
-    let start = ["\n## Embedded Files\n", "\n# Embedded Files\n"].iter().filter_map(|h| text.find(h).map(|i| i + h.len())).min()?;
+    // after the texts (one may hold the same lines), the last heading: the one the plugin writes
+    let after = crate::drawing::excalidraw_md::after_texts(text);
+    let from = text[..after.start].char_indices().next_back().map_or(0, |(i, _)| i);
+    let found = ["\n## Embedded Files\n", "\n# Embedded Files\n"].iter().filter_map(|h| text[from..after.end].rfind(h).map(|i| from + i + h.len()));
+    let start = found.max()?;
     let body = &text[start..];
     let end = [body.find("\n#"), body.find("\n%%")].into_iter().flatten().min().unwrap_or(body.len());
     Some(start..start + end)
