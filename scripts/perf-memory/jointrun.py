@@ -53,6 +53,7 @@ def prepare(env):
     drivers.copy_tree(spec["vault_src"] if fresh or p.get("work") == "book" else keep_vault, env.vault)
     if fresh:
         drivers.write_requires(env.vault, env.plan.get("requires", ()))
+        drivers.write_claims(env.vault, env.plan.get("claims", ()))
         os.makedirs(env.profile, mode=0o700)
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)

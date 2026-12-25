@@ -230,6 +230,24 @@ def write_state(vault, files, active=0, graph=None, feeds=(), views=()):
         json.dump(state, f)
 
 
+def write_claims(vault, ids, computer="shale-ui"):
+    """`addons.<id>.sync-device` in `<vault>/.shale/settings.json` (EXT-105): the computer that syncs add-on `id` in this vault, which is what adding the account in the window writes.
+    Without it the scheduler runs no sync. `shale-ui` is the host name of the container of `ui-env.sh run`. The rest of the file is kept."""
+    if not ids:
+        return
+    path = os.path.join(vault, ".shale", "settings.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    for i in ids:
+        settings.setdefault("addons", {}).setdefault(i, {})["sync-device"] = computer
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(settings, f, indent=2)
+
+
 def write_requires(vault, ids):
     """`ids` in the `requires` list of `<vault>/.shale/settings.json` (EXT-088), the rest of the file kept: a vault in which these add-ons have been used. The ribbon icon of the forge view
     is drawn only in such a vault (FRG-301), and the start that finds the places of its clicks comes before anything has recorded it."""

@@ -285,3 +285,23 @@ def a_process_that_is_just_exiting_is_no_unread_pss():
         fake = types.SimpleNamespace(fs=types.SimpleNamespace(rollup=lambda pid, why=why: (None, why)), _ended=lambda m: False, problems={})
         memsample.Sampler._read_pss(fake, types.SimpleNamespace(key=(7, 1), kind="shale"))
         assert fake.problems == problems
+
+
+@test
+def the_zammad_point_claims_the_sync_of_its_add_on_for_the_container():
+    """spec: DEV-209. The scheduler runs an add-on's accounts only on the computer the vault names (EXT-105); no name, no sync."""
+    import drivers
+
+    with Tmp() as tmp:
+        os.makedirs(os.path.join(tmp, "z", ".work"))
+        with open(os.path.join(tmp, "z", ".work", "tokens.env"), "w") as f:
+            f.write("AGENT_TOKEN=t\n")
+        plan = accounts.plan("zammad", {"dir": os.path.join(tmp, "z"), "seed": {}}, {}, {"post_index_keep": 1}, os.path.join(tmp, "s"))
+        os.makedirs(os.path.join(tmp, "v", ".shale"))
+        with open(os.path.join(tmp, "v", ".shale", "settings.json"), "w") as f:
+            json.dump({"version": 1, "addons": {"zammad": {"other": 1}}}, f)
+        drivers.write_claims(os.path.join(tmp, "v"), plan["claims"])
+        with open(os.path.join(tmp, "v", ".shale", "settings.json")) as f:
+            assert json.load(f) == {"version": 1, "addons": {"zammad": {"other": 1, "sync-device": "shale-ui"}}}
+    with open(os.path.join(memory.ROOT, "tests", "ui-env", "ui-env.sh")) as f:
+        assert "--hostname shale-ui" in f.read()

@@ -148,6 +148,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": ZAMMAD_FOLDER, "sync_on_start": True, "sync_hours": 1,
                                                                                          "queries": [{"name": "all", "text": "state.name:*", "paused": False}], "max_file_mb": 25, "ask_above": 0, "max_age_days": 0}.items()) + "\n")
         secrets.append(f"shale-addon/zammad|mem-zammad|token|{token}")
+        out["claims"] = ["zammad"]  # its accounts are synced by the scheduler, which runs only on the computer the vault names (EXT-105)
         out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": ZAMMAD_FOLDER, "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
@@ -325,4 +326,5 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
     out["ca_bundle"] = os.path.join(copies["matrix"]["dir"], "certs", "ca-bundle.crt")
     out["ca_files"] = [f for k in subs if k != "matrix" for f in [ca_file_of(k, copies[k], root)] if f]
     out["requires"] = sorted({r for sp in subs.values() for r in sp.get("requires", ())})
+    out["claims"] = sorted({r for sp in subs.values() for r in sp.get("claims", ())})
     return out
