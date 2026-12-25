@@ -3365,6 +3365,10 @@ impl Vault {
             FileKind::Text => return self.refresh_times(rel),
             _ => return,
         }
+        // a note that was written and then moved away before this was heard of gets no entry at the old path (VAULT-077)
+        if !self.notes.contains_key(rel) && !self.abs(rel).is_file() {
+            return;
+        }
         let mtime = FileStamp::of(&self.abs(rel));
         self.touched.insert(rel.to_path_buf());
         self.set_note_text(rel, text);

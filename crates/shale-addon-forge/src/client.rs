@@ -31,7 +31,7 @@ pub const MAX_WAIT_SECS: u64 = 300;
 /// The version of the GitHub REST API every request names (FRG-020).
 pub const GITHUB_API_VERSION: &str = "2022-11-28";
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -205,11 +205,13 @@ pub struct Client {
     blocked: Mutex<HashMap<String, u64>>,
     /// The accounts whose last answer said that less than [`QUOTA_FLOOR`] requests are left.
     low: Mutex<HashSet<String>>,
+    /// What each account's server does with several words (FRG-311).
+    pub(crate) readings: crate::gitea::words::Readings,
 }
 
 impl Client {
     pub fn new(clock: Arc<dyn Clock>) -> Client {
-        Client { clock, blocked: Mutex::new(HashMap::new()), low: Mutex::new(HashSet::new()) }
+        Client { clock, blocked: Mutex::new(HashMap::new()), low: Mutex::new(HashSet::new()), readings: Default::default() }
     }
 
     /// Whether the quota of the account is used up and the time (RFC 3339) Shale asks again, from the last answer.

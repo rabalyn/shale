@@ -111,12 +111,17 @@ def locate(env, first, launch, options_extra):
         raise RuntimeError(str(e)) from e
 
 
+def click_lines(place):
+    """The xrig script of the clicks: its times count from the start of the script, so each click has its own, 1.5 s after the one before (the row it needs is drawn by then)."""
+    return [f"{1000 + 1500 * i} C {x} {y}" for i, (x, y) in enumerate(place)]
+
+
 class ForgeScroll:
     """The wheel in the forge list: `round` is called once per poll of the first sync."""
 
     def __init__(self, env, place):
         self.env, self.left, self.flat, self.best, self.finished = env, env.acct["forge_rounds"], 0, 0, False
-        env.win.xr([f"{1000 if i == 0 else 1500} C {x} {y}" for i, (x, y) in enumerate(place)], 1, wait=env.g["start_timeout_s"])
+        env.win.xr(click_lines(place), 1, wait=env.g["start_timeout_s"])
 
     def round(self, count, pages):
         a = self.env.acct

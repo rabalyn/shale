@@ -174,10 +174,16 @@ def item_rng(seed, kind, index, salt=""):
 def atomic_write(path, data, file_mode=0o666, dir_mode=0o777):
     """Write a file that is there complete or not at all; folders and files are open for the user the container runs as (DEV-193)."""
     path = Path(path)
+    data = data if isinstance(data, bytes) else data.encode("utf-8")
+    try:
+        if path.read_bytes() == data:  # nothing to write: counting a filled copy whose folder the container took over must not need to (DEV-228)
+            return
+    except OSError:
+        pass
     make_dirs(path.parent, dir_mode)
     tmp = path.with_name(".tmp-%d-%s" % (os.getpid(), path.name))
     with open(tmp, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+        f.write(data)
     os.chmod(tmp, file_mode)
     os.replace(tmp, path)
 

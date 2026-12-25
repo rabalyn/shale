@@ -47,9 +47,25 @@ fn edit(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
     finish(r, value)
 }
 
-/// The last field of a row: it takes the rest of the row, at least `min` wide.
+/// What the frame of a text box adds to the width it is asked for.
+const FIELD_FRAME: f32 = 8.0;
+
+/// Room in a row for a field at least `min` wide: a new line of the row when the rest of this one is narrower, and the
+/// width the field gets, which is never more than a line has (QUERY-021, the form stands in a sidebar that does not grow).
+fn room(ui: &mut Ui, min: f32) -> f32 {
+    let line = ui.max_rect().width();
+    // (in a wrapping row `available_width` is the whole line: what is left of this one is the rect before the wrap)
+    let mut left = ui.available_rect_before_wrap().width();
+    if left < min.min(line - FIELD_FRAME) + FIELD_FRAME {
+        ui.end_row();
+        left = line;
+    }
+    (left - FIELD_FRAME).max(0.0)
+}
+
+/// The last field of a row: it takes the rest of its line, on a line of its own when less than `min` is left.
 fn edit_rest(ui: &mut Ui, value: &mut String, hint: &str, min: f32) -> bool {
-    let width = (ui.available_width() - 8.0).max(min);
+    let width = room(ui, min);
     edit(ui, value, hint, width)
 }
 
@@ -74,16 +90,18 @@ fn fields(ui: &mut Ui, what: &mut What, i: usize, comp: &mut Complete, vault: &V
     }
     match what {
         What::Tag(v) => {
-            let width = (ui.available_width() - 8.0).max(100.0);
+            let width = room(ui, 100.0);
             comp.field(ui, vault, worker, &spec(i, Slot::Tag, "", "tag", width), v)
         }
         What::Prop { key, value } => {
-            let changed = comp.field(ui, vault, worker, &spec(i, Slot::Key, "", "name", 90.0), key);
-            let width = (ui.available_width() - 8.0).max(90.0);
+            let width = room(ui, 80.0).min(90.0);
+            let changed = comp.field(ui, vault, worker, &spec(i, Slot::Key, "", "name", width), key);
+            let width = room(ui, 100.0);
             changed | comp.field(ui, vault, worker, &spec(i, Slot::Value, key, "value", width), value)
         }
         What::Due { cmp, day } => {
             let before = *cmp;
+            room(ui, 80.0);
             egui::ComboBox::from_id_salt(("due-cmp", i)).selected_text(cmp.label()).width(80.0).show_pointer(ui, |ui| {
                 for c in DueCmp::ALL {
                     crate::clickable::pointer(ui.selectable_value(cmp, c, c.label()));
@@ -99,7 +117,7 @@ fn fields(ui: &mut Ui, what: &mut What, i: usize, comp: &mut Complete, vault: &V
         }
         What::Blocked | What::Blocking | What::Orphan | What::NoBacklinks => false,
         What::Folder(v) => {
-            let width = (ui.available_width() - 8.0).max(110.0);
+            let width = room(ui, 110.0);
             comp.field(ui, vault, worker, &spec(i, Slot::Folder, "", "Folder/", width), v)
         }
         What::Links(v) => text_rest(ui, v, "Note", 110.0, typed),
@@ -133,12 +151,12 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
     let comp = &mut st.complete;
     for (i, row) in st.rows.iter_mut().enumerate() {
         ui.push_id(("filter-row", i), |ui| {
-            // (not wrapped: the last field takes the rest of the line)
-            ui.horizontal(|ui| {
+            // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
+            ui.horizontal_wrapped(|ui| {
                 if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
                     remove = Some(i);
                 }
-                ui.label(RichText::new(row.what.label()).color(theme::palette().muted));
+                ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
                 edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
                 edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
             });

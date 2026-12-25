@@ -99,8 +99,9 @@ a seeding script needs no browser. **Rate limits are off** for everyone on this 
 
 ## A second copy
 
-`SHALE_MATRIX_ENV_PROJECT` (compose project and volume name, default `shale-matrix-env`; it must begin with `shale-matrix-`, because `reset` deletes the volume `<project>-data`), `SHALE_MATRIX_ENV_PORT` (TLS port, default `18448`; the
-provider's port is that plus 32 unless `SHALE_MATRIX_ENV_OIDC_PORT` says otherwise) and `SHALE_MATRIX_ENV_DIR` (an absolute folder for `certs/` and
+`SHALE_MATRIX_ENV_PROJECT` (compose project and volume name, default `shale-matrix-env`; it must begin with `shale-matrix-`, because `reset` deletes the volume `<project>-data`), `SHALE_MATRIX_ENV_PORT` (TLS port, default `18448`),
+`SHALE_MATRIX_ENV_PUBLIC_PORT` (the port of the public address when it is not the TLS port: a second listener inside the container; `443` for an address without a port, used by the memory
+measurement; the provider's port is that plus 32 unless `SHALE_MATRIX_ENV_OIDC_PORT` says otherwise) and `SHALE_MATRIX_ENV_DIR` (an absolute folder for `certs/` and
 `.work/`, default this folder) give a copy that shares no container, volume or file with the first. `down` and `reset` touch only the chosen project;
 `reset` refuses a folder whose `.work/` has no `.shale-matrix-env` file (one it did not make itself). No compose container has a fixed name.
 

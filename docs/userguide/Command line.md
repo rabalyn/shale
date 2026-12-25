@@ -36,6 +36,8 @@ the help, the usage lines and the error messages always match.
 | `shale status` | what the running Shale says of itself: its version, the vault it has open and what it is busy with; or that none runs |
 | `shale mcp` | serves the commands as tools to an AI tool over standard input and output; off until **Let AI tools use Shale (MCP)** is on in Settings → Vault (see below) |
 
+An export by an add-on (`shale export addon`, `shale export xwiki`) is refused as a whole, and writes nothing, when what the add-on made has more than 100,000 files and folders, more than 20 GB, folders more than 32 deep, or anything that is not a plain file or folder.
+
 `shale <folder>` and the window's own options (`--screenshot`, `--size`) work as before. A folder that is named
 like a command is opened as `shale ./export`.
 

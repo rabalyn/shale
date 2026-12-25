@@ -866,10 +866,10 @@ fn only_the_note_differs(a: &[u8], b: &[u8], book: &Path) -> bool {
 
 /// The lock in the vault's git folder (`shale-sync.lock`), held for the whole cycle (SYNC-126). The window's own lock lies in the
 /// device's data folder, so two computers that open one vault on a network share do not meet it. `Ok(None)` and a note in the
-/// report when this folder cannot hold a lock; an error when another sync holds it.
-fn take_repo_lock(git: &Git, vault: &Path, report: &mut Report) -> Result<Option<crate::fsutil::FileLock>, String> {
+/// report when this folder cannot hold a lock; an error when another sync holds it, or when a link lies at the lock's name (SEC-047).
+pub(super) fn take_repo_lock(git: &Git, vault: &Path, report: &mut Report) -> Result<Option<crate::fsutil::FileLock>, String> {
     let path = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "shale-sync.lock"])?.text());
-    match crate::fsutil::try_lock_file_in_place(&path) {
+    match open_repo_lock(&path)? {
         Ok(Some(lock)) => Ok(Some(lock)),
         Ok(None) => Err("Another computer or program is syncing this vault right now (the lock in the vault's .git folder is held); it is tried again at the next sync".into()),
         Err(e) => {
@@ -877,6 +877,12 @@ fn take_repo_lock(git: &Git, vault: &Path, report: &mut Report) -> Result<Option
             Ok(None)
         }
     }
+}
+
+/// The lock file `path` of a git folder, never through a link: the outer error says that a link lies there, the inner result is the lock's.
+pub(super) fn open_repo_lock(path: &Path) -> Result<std::io::Result<Option<crate::fsutil::FileLock>>, String> {
+    crate::fsutil::refuse_link_at(path).map_err(|e| format!("could not lock the vault's git folder, so nothing was synced: {e}"))?;
+    Ok(crate::fsutil::try_lock_file_in_place(path))
 }
 
 /// What the files that git left in conflict held when its merge ended, as a digest (None: not a plain file): `resolve` compares

@@ -544,3 +544,70 @@ fn ext_482_a_pinned_folder_is_written_in_and_never_removed_or_renamed() {
     let (allow, deny) = (text.find("(allow file-write*").expect("written"), text.find("(deny file-write-unlink (literal ").expect("pinned"));
     assert!(allow < deny, "the last rule that matches wins: {text}");
 }
+
+/// A policy with `path` in one of its lists, by the number of the list.
+#[cfg(unix)]
+fn with_path(list: usize, path: std::path::PathBuf) -> Policy {
+    let mut policy = Policy { read: vec!["/System".into()], write: vec!["/dev/null".into()], ..Policy::default() };
+    [&mut policy.read, &mut policy.write, &mut policy.pinned, &mut policy.unix_sockets, &mut policy.listen_sockets][list].push(path);
+    policy
+}
+
+// spec: SEC-061
+#[cfg(unix)]
+#[test]
+fn sec_061_a_start_whose_profile_cannot_be_written_is_one_that_the_sandbox_denies_and_never_a_plain_one() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+    let dir = test_dir::TestDir::new("sbpl-refused");
+    let odd = dir.join("line\nbreak");
+    std::fs::create_dir(&odd).unwrap();
+    let link = dir.join("plain-name");
+    std::os::unix::fs::symlink(&odd, &link).unwrap();
+    let not_text = std::path::PathBuf::from(OsString::from_vec(b"/work/\xff".to_vec()));
+    // in every list of the policy, through a link to such a folder, and a name that is not text
+    let cases = (0..5).map(|list| with_path(list, odd.clone())).chain([with_path(0, link), with_path(1, not_text), with_path(1, "/work/bell\u{7}".into())]);
+    for policy in cases {
+        let (launch, why) = sbpl::start(OsStr::new("/usr/bin/git"), &policy);
+        assert!(launch.wrapped, "{policy:?}");
+        assert_eq!(launch.program, OsStr::new(sbpl::SANDBOX_EXEC));
+        assert_eq!(launch.args, ["-p", sbpl::DENY_ALL, "/usr/bin/git"].map(OsString::from));
+        let why = why.expect("a reason");
+        assert!(why.contains("name of the folder") && why.contains("Rename the folder"), "{why}");
+        assert!(!why.chars().any(char::is_control), "{why:?}");
+    }
+    assert_eq!(sbpl::DENY_ALL, "(version 1)\n(deny default)\n");
+    // a program whose own name cannot be written is not named to `sandbox-exec`
+    let (launch, _) = sbpl::start(odd.join("tool").as_os_str(), &with_path(0, odd.clone()));
+    assert_eq!(launch.args.last().unwrap(), OsStr::new("/var/empty/not-started"));
+    // every other start gets its profile
+    let policy = with_path(0, dir.join("plain"));
+    let (launch, why) = sbpl::start(OsStr::new("git"), &policy);
+    assert!(launch.wrapped && why.is_none());
+    assert!(launch.args[1].to_str().unwrap().contains("(allow process-exec)"), "{:?}", launch.args);
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_a_refused_start_raises_its_own_notice_once_without_a_control_character() {
+    let notice = Notice::new();
+    notice.unconfined_start("tar".as_ref(), "why not");
+    assert!(notice.take().is_some());
+    notice.refused_start("/opt/odd\n/to\rol".as_ref(), "the words of the reason");
+    let text = notice.take().expect("an earlier notice does not hide it");
+    assert_eq!(text, "to\u{fffd}ol was not started: the words of the reason");
+    notice.refused_start("other".as_ref(), "again");
+    assert_eq!(notice.take(), None, "once a run");
+}
+
+// spec: SEC-061
+#[cfg(target_os = "macos")]
+#[test]
+fn sec_061_a_program_whose_folder_the_profile_cannot_name_does_not_run() {
+    let dir = test_dir::TestDir::new("sbpl-not-run");
+    let odd = dir.join("line\nbreak");
+    std::fs::create_dir(&odd).unwrap();
+    let made = odd.join("made");
+    let status = crate::program::confined("/usr/bin/touch", &Policy { write: vec![odd], ..Policy::default() }).arg(&made).status().expect("sandbox-exec starts");
+    assert!(!status.success() && !made.exists(), "{status:?}");
+}

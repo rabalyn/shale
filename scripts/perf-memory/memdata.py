@@ -17,7 +17,9 @@ import socket
 
 SCHEMA = 1
 # `capped`: a process of a run under a memory cap was ended by the cap (DEV-217): a result, not a failed run
-OUTCOMES = ("ok", "did-not-settle", "longer-than", "failed", "skipped", "capped")
+# `void`: the run says nothing about Shale's memory (DEV-229)
+# `more-than` (Shale reached its limit: it needs more than that) and `not-measurable` (void twice) are never a number (DEV-230)
+OUTCOMES = ("ok", "did-not-settle", "longer-than", "failed", "skipped", "capped", "void", "more-than", "not-measurable")
 ROLES = ("Shale", "Chat", "Source", "Importer", "Sink", "Engine", "Other helper", "program")
 TOP = {
     "schema": int, "point": str, "part": str, "stage": int, "run": int, "title": str, "params": dict, "shale": dict, "machine": dict, "date": str,
@@ -25,8 +27,9 @@ TOP = {
     "roles": dict, "profile_disk": dict, "durations": dict, "disturbances": list,
 }
 # `servers`: the real memory of the stack copies' containers at the end of an account run (DEV-220, so `[servers_mb]` can be replaced by measured values)
+# `limit`: the hard limit of Shale's group and what the kernel counted there, `servers_ended`: servers it ended (DEV-227)
 # `cap`: the memory cap of a G point and what the kernel said (DEV-217); `kernel_only`: a run without a sampler, only the kernel's peaks at the end (H5, DEV-219)
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool, "servers": dict}
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool, "servers": dict, "limit": dict, "servers_ended": list, "swap_kb": int, "largest": list, "tries": list, "prefilled": dict, "window": dict, "trial": bool}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive
@@ -221,7 +224,8 @@ def complete(recs):
 def by_group(records):
     out = {}
     for r in records:
-        out.setdefault(group_key(r), []).append(r)
+        if not r.get("trial"):  # a try-out beside builds shows that a point works; its numbers never count (DEV-236)
+            out.setdefault(group_key(r), []).append(r)
     return out
 
 
@@ -252,4 +256,4 @@ def point_done(recs, retry_failed):
 
 def done_keys(records, retry_failed=False):
     """The keys of the runs that need not be made again: every recorded one, except the failed ones with `retry_failed`."""
-    return {resume_key(r) for r in records if not (retry_failed and r["outcome"] == "failed")}
+    return {resume_key(r) for r in records if not r.get("trial") and not (retry_failed and r["outcome"] == "failed")}

@@ -243,6 +243,22 @@ fn ext_134_an_entry_over_its_limit_is_reported_in_the_result_and_the_others_go_o
     assert!(report.result.lines.iter().any(|l| l.text.starts_with("Big.md is not sent: too big")), "{:?}", report.result.lines);
 }
 
+// spec: EXT-530
+#[test]
+fn ext_530_a_run_whose_output_is_over_a_limit_has_failed_with_the_reason_and_exports_nothing() {
+    let r = rig("sink-run-export-limit");
+    for (depth, outcome) in [(32, SinkOutcome::Done), (33, SinkOutcome::Failed)] {
+        let (launcher, _) = sink(Script { output_depth: depth, ..Script::default() });
+        let to = r.dir.join(format!("export-{depth}"));
+        let mut job = r.job(&[("A.md", "# A")]);
+        (job.mode, job.export_to) = (SinkMode::Files, Some(to.clone()));
+        let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+        assert_eq!(report.result.outcome, outcome, "{:?}", report.result.lines);
+        assert_eq!(to.exists(), outcome == SinkOutcome::Done);
+        assert_eq!(report.result.lines.iter().any(|l| l.level == LineLevel::Error && l.text.contains("folders inside one another")), outcome == SinkOutcome::Failed, "{:?}", report.result.lines);
+    }
+}
+
 // spec: EXT-134
 #[test]
 fn ext_134_the_helper_is_told_the_name_of_the_vault_folder_and_no_path() {

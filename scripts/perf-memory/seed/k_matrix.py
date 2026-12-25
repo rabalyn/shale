@@ -196,10 +196,13 @@ def run(ctx):
     progress = common.Progress("matrix rooms", len(plain))
     partial = False
     try:
+        if ctx.count_only:  # no room is looked for, no device of the encrypted half signs in
+            raise common.Partial()
         common.run_parallel(plain, lambda r: make_room(srv, ctx, r, messages_for(total, rooms, r), ctx.budget), ctx.workers, common.Budget(None), progress)
         if any(encrypted(r) for r in range(rooms)):
             run_tool(ctx, encrypted_plan(srv, ctx, rooms, total), ctx.budget)
     except common.Partial:
         partial = True
     found, enc, plain_msgs, enc_msgs = count_all(srv)
+    partial = partial and not ctx.count_only
     return {"rooms": len(found), "messages": plain_msgs + enc_msgs}, {"encrypted_rooms": enc, "messages_unencrypted": plain_msgs, "messages_encrypted": enc_msgs}, partial

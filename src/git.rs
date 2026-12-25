@@ -88,6 +88,10 @@ impl Git {
         // has none and goes through the connection broker of its run (SEC-071)
         let plan = confine::plan(self, dir, args);
         let offline = || crate::program::confined(&self.program, &Policy { network: false, ports: vec![], unix_sockets: vec![], ..plan.policy.clone() });
+        // SEC-061: a start that the sandbox refuses is an error with its reason, so no caller takes it for git's own "no"
+        if let Some(why) = crate::sandbox::refused_start(self.program.as_os_str(), &plan.policy) {
+            return self.refused(offline(), Some(format!("git was not started: {why}")));
+        }
         let vetted = match vet(dir, args) {
             Err(denial) => {
                 // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a

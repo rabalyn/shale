@@ -35,7 +35,7 @@
 //! | `focus-end` | puts the editor's cursor at the end of the note |
 //! | `type:abc` | types the text one character at a time (`pace:type`), for recordings (DEV-141) |
 //! | `pace:step=N` `pace:type=N` `pace:glide=N` | the frames between steps (6), between typed characters (3) and of a pointer glide (8) (DEV-140) |
-//! | `say:caption` | shows a caption in the lower third until the next `say:` (an empty one removes it) (DEV-142) |
+//! | `say:caption` | shows a caption in a strip below the window until the next `say:` (an empty one removes it) (DEV-142) |
 //! | `pointer:on` `pointer:off` | draws the pointer; while on, pointer steps glide to their target first (DEV-143) |
 //!
 //! Steps are joined by `|`. Inside a step `\|` stands for a literal `|` (so `text:[[a\|b]]` types an alias link
@@ -123,7 +123,7 @@ pub enum Step {
     Pace(pace::Pace, u32),
     /// types the text one character at a time (DEV-141)
     Type(String),
-    /// the caption under the picture; empty: none (DEV-142)
+    /// the caption in the strip below the window; empty: none (DEV-142)
     Say(String),
     /// draws the pointer, and glides it to its targets (DEV-143)
     Pointer(bool),
@@ -331,6 +331,8 @@ pub struct ScriptRun {
     pub pace: pace::PaceState,
     /// the input of an event log that `--replay` feeds back (DEV-147); empty in any other run
     pub replay: crate::events::replay::Replay,
+    /// the exit code of a run that failed (DEV-082)
+    pub exit_code: i32,
 }
 
 impl ScriptRun {
@@ -338,6 +340,8 @@ impl ScriptRun {
     pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
         let raw = split_steps(raw);
         let report = Report::new(raw.len());
+        let mut pace = pace::PaceState::default();
+        pace.captions = steps.iter().any(|s| matches!(s, Step::Say(t) if !t.is_empty()));
         Self {
             steps,
             raw,
@@ -350,8 +354,9 @@ impl ScriptRun {
             last_frame: 0,
             children: Default::default(),
             server: Default::default(),
-            pace: Default::default(),
+            pace,
             replay: Default::default(),
+            exit_code: FAILED_EXIT_CODE,
         }
     }
 
@@ -401,16 +406,27 @@ impl ScriptRun {
         verdict
     }
 
-    /// Where a script target is in the window; a label that is not drawn ends the run (a
-    /// picture of the wrong state is worse than none).
+    /// Where a script target is in the window. A step whose label is not drawn never gets here: `missing_label`
+    /// fails the run before the step acts.
     pub fn point(&self, t: &Target) -> egui::Pos2 {
         match t {
             Target::At(x, y) => egui::pos2(*x, *y),
-            Target::Label(l, n) => find_label(&self.texts, l, *n).unwrap_or_else(|| {
-                eprintln!("script: no text \"{l}\" (number {n}) in the window");
-                std::process::exit(3);
-            }),
+            Target::Label(l, n) => find_label(&self.texts, l, *n).unwrap_or_default(),
         }
+    }
+
+    /// The message for a step that aims at a text that is not drawn (a picture of the wrong state is worse than
+    /// none); `None` for every other step.
+    pub fn missing_label(&self, step: &Step) -> Option<String> {
+        let targets = match step {
+            Step::Move(t) | Step::Down(t) | Step::Up(t) | Step::Click(t, _) | Step::DoubleClick(t) | Step::Drop(Some(t), _) => [Some(t), None],
+            Step::Drag(from, to) => [Some(from), Some(to)],
+            _ => [None, None],
+        };
+        targets.into_iter().flatten().find_map(|t| match t {
+            Target::Label(l, n) if find_label(&self.texts, l, *n).is_none() => Some(format!("no text \"{l}\" (number {n}) in the window")),
+            _ => None,
+        })
     }
 
     /// Testing aid (`--keys`): remember where each text of the window was drawn, topmost first,
@@ -619,7 +635,7 @@ impl Report {
         self.failure = Some(message);
     }
 
-    #[cfg(test)]
+    /// Why the run failed, at a step or at none.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }

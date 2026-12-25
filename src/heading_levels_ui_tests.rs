@@ -164,3 +164,23 @@ fn edit_117_the_cross_hides_the_bar_for_the_note_in_every_tab_and_view_and_it_st
     fx.app.notes.get_mut(Path::new("Notes and links.md")).unwrap().text = "## X\n".into();
     assert!(fx.bar().is_some(), "another note");
 }
+
+const BOARD: &str = "---\ntype: board\n---\n## Doing\nquery: status:doing\n\n## Done\nquery: status:done\n";
+
+fn lanes(text: &str) -> Vec<String> {
+    crate::board::file::Board::parse(text).lanes.iter().map(|l| l.name.clone()).collect()
+}
+
+// spec: BOARD-002, EDIT-115, EDIT-116
+#[test]
+fn board_002_edit_115_a_board_note_has_no_heading_bar_and_nothing_moves_its_lanes() {
+    let mut fx = Fx::new("board", BOARD);
+    assert_eq!(fx.bar(), None, "the lanes are headings that carry meaning");
+    assert!(!fx.has("Move all up by 1"));
+    fx.set_reading(true);
+    assert_eq!(fx.bar(), None, "also in the reading view");
+    fx.app.shift_headings(Path::new(NOTE));
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), BOARD);
+    assert_eq!(lanes(&fx.text()), ["Doing", "Done"]);
+}

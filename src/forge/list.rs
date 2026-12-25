@@ -103,7 +103,12 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     egui::Panel::bottom(egui::Id::unique(("forge-footer", r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
     notices(ui, st, &key, data.is_some());
     if data.is_some() && rows.is_empty() {
-        let words = if data.as_ref().is_some_and(|d| d.items.is_empty()) { crate::i18n::tr("forge-nothing-here") } else { crate::i18n::tr("forge-no-match") };
+        // (a page of a list that is filtered here may be empty with more to come, FRG-310)
+        let words = match data.as_ref().filter(|d| d.items.is_empty()) {
+            Some(d) if d.next_page.is_some() => crate::i18n::tr("forge-page-empty"),
+            Some(_) => crate::i18n::tr("forge-nothing-here"),
+            None => crate::i18n::tr("forge-no-match"),
+        };
         ui.label(RichText::new(words).color(theme::palette().muted));
     }
     if std::mem::take(&mut u.open_cursor) {

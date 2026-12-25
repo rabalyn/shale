@@ -36,7 +36,8 @@ KINDS = {
 }
 # the kinds whose folder the seeding makes itself and refuses to use when it is not empty and has no marker of its own (DEV-192): the harness's marker and the run
 # folder's marker are in the outer folder, the seeding gets a folder `data` below it
-OWN_FOLDER = ("mail", "calendar", "dokuwiki", "xwiki", "forgejo")
+# and mastodon: `feeds-env.sh up` takes a data folder only when it is new, empty or its own, which the folder with the harness's marker is not
+OWN_FOLDER = ("mail", "calendar", "dokuwiki", "xwiki", "forgejo", "mastodon")
 SEED_KIND = {"mail": "mail", "calendar": "calendar", "matrix": "matrix", "zammad": "zammad", "forgejo": "forgejo", "mastodon": "mastodon", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
@@ -130,11 +131,15 @@ def compose_files(root, kind, upstream=None):
 class Stacks:
     """The copies of one stage: `ensure` makes and seeds one (once per kind and size), `release` takes it away, `release_all` is the cleanup."""
 
-    def __init__(self, root, folders, runner=default_runner, podman="podman", run_dir=None, upstream=None, tools=None, say=lambda text: None):
+    def __init__(self, root, folders, runner=default_runner, podman="podman", run_dir=None, upstream=None, tools=None, say=lambda text: None, kept=None):
         self.root, self.folders, self.run, self.podman = root, folders, runner, podman
         self.upstream, self.tools, self.say = upstream, tools or {}, say
         self.copies = {}
         self.failed = {}
+        import prefill  # it imports this module
+
+        kept = kept or os.environ.get(prefill.ENV_VAR)
+        self.kept = prefill.Kept(kept) if kept else None  # the copies seeded ahead of the stage (DEV-228)
 
     # ---- what is needed, before anything is made
     def missing_images(self, kind):
@@ -166,11 +171,11 @@ class Stacks:
                 raise StackFailed(f"the port {port_of(kind, size)} of the copy is in use")
 
     # ---- making a copy
-    def env_of(self, kind, size, folder):
-        k, project, port = KINDS[kind], None, None
+    def env_of(self, kind, size, folder, project=None, port=None):
+        k = KINDS[kind]
         if not k["stack"]:
             return {}
-        project, port = project_of(kind, size), port_of(kind, size)
+        project, port = project or project_of(kind, size), port or port_of(kind, size)
         s = k["stack"]
         env = {f"SHALE_{s.upper()}_ENV_PROJECT": project}
         if kind == "mail":
@@ -178,7 +183,8 @@ class Stacks:
         elif kind == "calendar":
             env.update({"SHALE_CALDAV_ENV_DATA": folder, "SHALE_CALDAV_ENV_PORT": str(port)})
         elif kind == "matrix":
-            env.update({"SHALE_MATRIX_ENV_PORT": str(port), "SHALE_MATRIX_ENV_DIR": folder, "SHALE_MATRIX_ENV_DATA": os.path.join(folder, "synapse-data")})
+            env.update({"SHALE_MATRIX_ENV_PORT": str(port), "SHALE_MATRIX_ENV_DIR": folder, "SHALE_MATRIX_ENV_DATA": os.path.join(folder, "synapse-data"),
+                        "SHALE_MATRIX_ENV_PUBLIC_PORT": "443"})  # accounts.MATRIX_ADDRESS
         elif kind == "zammad":
             env.update({"SHALE_ZAMMAD_ENV_PORT": str(port), "SHALE_ZAMMAD_ENV_DIR": folder})
         elif kind == "forgejo":
@@ -191,11 +197,12 @@ class Stacks:
         return env
 
     def script_env(self, copy):
-        return {**{k: v for k, v in os.environ.items() if k in ("PATH", "XDG_RUNTIME_DIR", "HOME", "LANG")}, **copy["env"]}
+        tool = {"SHALE_MATRIX_SEED_BIN": self.tools["matrix-seed"]} if copy["kind"] == "matrix" and self.tools.get("matrix-seed") else {}  # the encrypted rooms are made by it
+        return {**{k: v for k, v in os.environ.items() if k in ("PATH", "XDG_RUNTIME_DIR", "HOME", "LANG", "TMPDIR")}, **copy["env"], **tool}  # TMPDIR: scratch must not land in /tmp, which is memory
 
     def seed_cmd(self, copy, now, extra):
         cmd = [sys.executable, os.path.join(self.root, "scripts", "perf-memory", "seed", "seed.py"), SEED_KIND[copy["kind"]], "--size", copy["size"], "--dir", copy["dir"]]
-        if copy["project"]:
+        if copy["project"] and copy["kind"] != "xwiki":  # the xwiki seeding only writes a vault: it refuses a project and a port
             cmd += ["--project", copy["project"], "--port", str(copy["port"])]
         if copy["kind"] in ("mail", "calendar", "dokuwiki", "mastodon"):
             cmd += ["--now", now]
@@ -224,8 +231,8 @@ class Stacks:
                 break
         raise StackFailed(f"seeding {copy['kind']} {copy['size']} failed ({reason}), within {limit_s} s")
 
-    def up_steps(self, copy, now, extra, limit_s):
-        kind, order = copy["kind"], KINDS[copy["kind"]]["order"]
+    def up_steps(self, copy, now, extra, limit_s, only=None):
+        kind, order = copy["kind"], only or KINDS[copy["kind"]]["order"]
         result = None
         for step in order.split("-"):
             if step == "seed":
@@ -250,11 +257,21 @@ class Stacks:
             return self.copies[key]
         if key in self.failed:
             raise StackFailed(self.failed[key])
+        prefilled = "no: no kept copies were named"
+        if self.kept:
+            copy, why = self.kept.take(self, kind, size, extra, now)
+            if copy:
+                copy["prefilled"] = "yes"
+                self.copies[key] = copy
+                self.say(f"{kind} {size}: the kept copy is used")
+                return copy
+            prefilled = "no: " + why
+            self.say(f"{kind} {size}: filled by the stage itself ({why})")
         self.check(kind, size)
         outer = self.folders.make()
         folder = data_dir(kind, outer)
         copy = {"kind": kind, "size": size, "dir": folder, "outer": outer, "project": project_of(kind, size) if KINDS[kind]["stack"] else None,
-                "port": port_of(kind, size) if KINDS[kind]["stack"] else None, "env": {}, "key": key, "root": self.root}
+                "port": port_of(kind, size) if KINDS[kind]["stack"] else None, "env": {}, "key": key, "root": self.root, "prefilled": prefilled}
         copy["env"] = self.env_of(kind, size, folder)
         with open(os.path.join(outer, STACK_MARKER), "w") as f:
             json.dump({"kind": kind, "size": size, "project": copy["project"], "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "tag": tag}, f)
@@ -292,6 +309,12 @@ class Stacks:
     def release(self, copy):
         """Takes the copy away: `reset` of its stack (containers and volumes of its project), the leftovers of the project by label, and its folder."""
         self.copies.pop(copy["key"], None)
+        if copy.get("kept"):  # a kept copy is stopped and restored, never removed
+            try:
+                self.kept.put_back(self, copy)
+            except (StackFailed, OSError) as e:
+                self.say(f"kept copy {copy['kept']}: not put back ({e}); it is restored before its next use")
+            return True
         marker = os.path.join(copy["outer"], STACK_MARKER)
         if not os.path.isfile(marker):
             return False
@@ -302,7 +325,11 @@ class Stacks:
         return True
 
     def remove_project(self, project):
-        """What `reset` left of a project of ours: its containers and volumes by the label of compose, never another project."""
+        """What `reset` left of a project of ours: its containers and volumes by the label of compose, never another project and never a kept copy."""
+        import prefill
+
+        if prefill.is_kept(project):
+            return
         label = f"label=com.docker.compose.project={project}"
         rc, out, _ = self.run([self.podman, "ps", "-a", "--filter", label, "--format", "{{.Names}}"])
         for name in out.split() if rc == 0 else []:
@@ -326,6 +353,8 @@ class Stacks:
     def stale(self, parent):
         """After a crash: the copies an earlier stage left directly in `parent` (no link, ours, marker, its process gone) are taken away the same way."""
         done = []
+        if self.kept:
+            self.kept.recover(self)
         try:
             names = sorted(os.listdir(parent))
         except OSError:
@@ -342,7 +371,9 @@ class Stacks:
             if mark.get("start") is not None and runenv.start_ticks(mark.get("pid")) == mark["start"]:
                 continue
             kind = mark.get("kind")
-            if kind in KINDS and ours(mark.get("project"), kind):
+            import prefill
+
+            if kind in KINDS and ours(mark.get("project"), kind) and not prefill.is_kept(mark.get("project")):
                 copy = {"kind": kind, "size": mark.get("size"), "dir": data_dir(kind, path), "outer": path, "project": mark["project"], "env": self.env_of(kind, mark.get("size"), data_dir(kind, path)), "key": ("stale", path)}
                 self.run(self.script(copy, "reset"), self.script_env(copy), timeout=1800)
                 self.remove_project(mark["project"])

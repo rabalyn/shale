@@ -1,4 +1,5 @@
-//! The one-time notice of SEC-061: the first program of a session that was meant to be confined and was not. The start
+//! The one-time notices of SEC-061: the first program of a session that was meant to be confined and was not, and the first
+//! that was not started at all. The start
 //! (`program::confined`, possibly on a worker thread) leaves the text here; the window takes it once per frame and
 //! shows it as a toast. Small state of its own, not a field of the app.
 
@@ -11,11 +12,13 @@ pub struct Notice {
     pending: Mutex<Option<String>>,
     /// whether a notice was raised in this run (it is raised once)
     raised: Mutex<bool>,
+    /// the same for the notice of a refused start, which has its own: an earlier notice does not hide why nothing runs
+    refused: Mutex<bool>,
 }
 
 impl Notice {
     pub const fn new() -> Notice {
-        Notice { pending: Mutex::new(None), raised: Mutex::new(false) }
+        Notice { pending: Mutex::new(None), raised: Mutex::new(false), refused: Mutex::new(false) }
     }
 
     /// A program that should be confined starts without: raises the notice the first time, names the program and the reason.
@@ -41,6 +44,17 @@ impl Notice {
         crate::jobs::wake_window();
     }
 
+    /// A program that is not started because its sandbox cannot be written: raised the first time, names the program and the reason.
+    pub fn refused_start(&self, program: &OsStr, why: &str) {
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        if std::mem::replace(&mut *refused, true) {
+            return;
+        }
+        let name = shown(std::path::Path::new(program).file_name().unwrap_or(program));
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{name} was not started: {why}"));
+        crate::jobs::wake_window();
+    }
+
     /// The text to show, once.
     pub fn take(&self) -> Option<String> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -51,6 +65,11 @@ impl Default for Notice {
     fn default() -> Self {
         Notice::new()
     }
+}
+
+/// `name` for a message: a control character, which would break the line, is shown as the replacement character.
+pub fn shown(name: &OsStr) -> String {
+    name.to_string_lossy().chars().map(|c| if c.is_control() { char::REPLACEMENT_CHARACTER } else { c }).collect()
 }
 
 static SESSION: Notice = Notice::new();

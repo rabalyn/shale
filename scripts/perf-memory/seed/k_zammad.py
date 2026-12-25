@@ -1,6 +1,6 @@
 """Zammad (DEV-199): tickets with a few articles each, through the API of a copy of the stack of tests/zammad-env, with the admin token that the
 stack made for itself (`<folder>/.work/tokens.env`, mode 600; read here, never printed). The number asked for is the total of tickets of the
-system: the 22 tickets of the stack's own seed count, so `small` adds none. Our tickets are titled `Mem NNNNN ...` and a second run finds out from the
+system: the 23 tickets of the stack (22 of its own seed and the welcome ticket) count, so `small` adds none. Our tickets are titled `Mem NNNNN ...` and a second run finds out from the
 server which numbers exist and makes the others; the totals at the end are counted from the server (the ticket list, and the articles of our tickets).
 Tickets are made now (the API dates them at the moment of the request; the rails script of the stack that dates the first 22 back is not run)."""
 import re

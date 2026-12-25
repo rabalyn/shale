@@ -342,7 +342,7 @@ fn frg_167_a_narrowed_list_asks_the_issues_endpoint_and_a_pull_request_there_kee
     p.filter = ForgeListFilter { state: ForgeStateFilter::Closed, mine: true, assigned: true, labels: vec!["bug".into(), "a b".into()], query: "tree\u{7}  view".into(), ..ForgeListFilter::default() };
     b.list_with(&p);
     assert_eq!(b.fake.requests()[0], "GET /user", "the account's login is asked once");
-    assert_eq!(b.fake.requests()[1], format!("GET /repos/{REPO}/issues?state=closed&type=issues&sort=recentupdate&labels=bug%2Ca%20b&q=tree%20%20view&created_by=labowner&assigned_by=labowner&limit=30&page=1"));
+    assert_eq!(b.fake.requests()[1], format!("GET /repos/{REPO}/issues?state=closed&type=issues&sort=recentupdate&labels=bug%2Ca%20b&q=tree%20view&created_by=labowner&assigned_by=labowner&limit=30&page=1"));
     // pull requests narrowed by a label are read from the issues endpoint (type=pulls), where `merged_at` sits in `pull_request`
     let rows = json!([
         {"number": 4, "title": "merged", "state": "closed", "pull_request": {"merged": true, "merged_at": "2026-12-14T10:00:00Z", "draft": false}},
@@ -734,3 +734,6 @@ fn frg_291_a_forge_that_cannot_be_reached_fails_the_list_and_the_favourites_alik
         assert!(e.to_string().contains("could not reach"), "{e}");
     }
 }
+
+#[path = "words_tests.rs"]
+mod words;

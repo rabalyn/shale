@@ -49,6 +49,22 @@ These must be done, or decided, before the unattended days start. Without them a
 4. **Fixes during the session.** Should the session fix bugs it finds (Sonnet lanes, `ready` to main, nothing lands), or only file issues? Recommended: fix small and medium bugs. A bug that needs a design choice or a new crate only gets an issue.
 5. **Clip shape.** Should each guide note get one clip of 30–120 s, plus a few long story videos (like `monday-plan`, `templates-tour`, `tuda-thesis`)? Recommended: yes. The short clips go into the guide notes, and the story videos are for publishing.
 
+## Rules for the picture
+
+A viewer watches on a laptop or a phone, often scaled down. Each rule is checked on a still scaled to 640x360: captions, note text, menus and the file list must be readable there. The `link-completion` recipe is the pattern for the others.
+
+1. **A small vault.** Every video uses a small, believable, invented vault (about 5 to 10 notes), never the user guide or another full vault. The note is short, and the action happens in the upper half of the picture.
+2. **Everything large.** The whole window is zoomed to 140 %: the steps begin with `pace:step=1|key:ctrl+Plus` (four times `key:ctrl+Plus`) and then set the normal pace. A larger font setting alone leaves menus, tabs and the file list small. More than four steps makes the icon bar overlap. The finished file starts 0.5 s later than the take, so that the zooming is not seen: `ffmpeg -ss 0.5 -i video.webm -c:v libvpx-vp9 -crf 24 -b:v 0 <ready file>`.
+3. **The right sidebar is shown** in every video with an open note, with the graph, the sections, the links and the backlinks under each other (`video-settings.toml`); the graph has the year rings and the colours by type, set in the example vault's `.shale/graphs/side.json`, so its notes need a `created:` date and at least two types; a view of the whole window, such as the board or the graph, looks as that view normally does. Check that at this zoom the note keeps enough width and the hover card is not cut; if it gets too narrow, take a smaller zoom (about 125 %).
+4. **The pointer rests beside the text**, not on it, when it is not in use (`move:` to an empty spot).
+5. **No waits around typing.** None before, between or after typed text and Enter. `pace:type=1`; if the eye cannot follow that, 2. The only wait inside typing is where a list opens and the viewer must see it: at most 1 s.
+6. **A caption comes with its action**, not before it: it is read while something happens. No start or end pause without a caption.
+7. **After a result at most about 1 s**, longer only as long as a new caption needs to be read (about 0.3 s per word). No standstill above 2 s; the end is at most 2 s. `scripts/guide-video.sh` prints the total and the longest standstill of each take and warns above 2 s.
+8. **The end shows what the feature gives** (follow the link, open the result). Each caption says something new. As short as these rules allow; `link-completion`: below 40 s.
+9. **A believable vault name.** It shows at the bottom left and is the name of the vault's folder: "Summer festival" or "My notes", never "video-vault", "video-capture-vault", "monday-vault" or "templates-vault".
+
+**For the next takes:** only `link-completion` is in this pace; the other recipes still wait and hide the right sidebar in their steps, and `video-capture-vault`, `monday-vault` and `templates-vault` need names of rule 9; a caption of `first-start` says "Write plain text, checkboxes" and should say "Write plain text and checkboxes".
+
 ## How a clip is made
 
 1. **Fixture.** Reuse a vault in `docs/screenshots/fixtures/` or make a small new one, named `<domain>-vault`.

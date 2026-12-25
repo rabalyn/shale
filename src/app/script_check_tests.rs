@@ -253,3 +253,39 @@ fn dev_080_a_window_that_runs_a_script_asks_for_the_next_frame_until_no_step_is_
     let without = asked(&mut w);
     assert!(with_steps > without, "a step is left: the next frame is asked for ({with_steps} against {without} with no step left)");
 }
+
+// spec: DEV-082
+#[test]
+fn dev_082_a_label_that_is_not_drawn_fails_the_run_with_its_report_and_exit_code_3() {
+    let mut w = W::new("label");
+    let result = w.base.join("out").join("result.json");
+    w.app.shot.result = Some(result.clone());
+    w.run("expect:@Welcome|click:@No such button|text:x");
+    assert_eq!(w.app.script.report.failed_step().map(|s| s.index), Some(2));
+    assert_eq!(w.app.script.exit_code, 3);
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&result).unwrap()).unwrap();
+    assert_eq!(json["failure"].as_str(), Some("no text \"No such button\" (number 1) in the window"), "{json}");
+}
+
+// spec: DEV-142
+#[test]
+fn dev_142_in_a_picture_run_the_window_has_the_part_above_the_strip() {
+    use eframe::App as _;
+    let mut w = W::new("strip");
+    let full = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1920.0, 1080.0));
+    let hook = |w: &mut W| {
+        let ctx = eframe::egui::Context::default();
+        let mut raw = eframe::egui::RawInput { screen_rect: Some(full), ..Default::default() };
+        w.app.raw_input_hook(&ctx, &mut raw);
+        raw.screen_rect.unwrap()
+    };
+    w.load("say:Hello");
+    assert_eq!(hook(&mut w), full, "a window that makes no picture keeps all of itself");
+    w.app.shot.path = Some(w.base.join("clip.webm"));
+    w.load("text:x");
+    assert_eq!(hook(&mut w), full, "no caption, no strip");
+    w.load("say:Hello|say:");
+    let above = hook(&mut w);
+    assert_eq!((above.width(), above.height()), (1920.0, 1080.0 - crate::script::pace::strip_height(1080.0)));
+    assert_eq!(hook(&mut w), above, "and it stays, also after the caption is gone");
+}

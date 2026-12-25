@@ -709,6 +709,8 @@ impl ShaleApp {
             let Some(tree) = self.archive_tree(ctx) else { return };
             if let Some((w, result)) = self.chat.archive.files.poll_write() {
                 match result {
+                    // a move that came after the write: a link to where the file is not would say nothing (VAULT-077); it is asked for again
+                    Ok(rel) if !self.vault.as_ref().is_some_and(|v| v.abs(&rel).is_file()) => self.chat.archive.files.requeue(&w),
                     Ok(rel) => self.archive_link_file(&tree, &w, &rel),
                     // a folder of the vault moved after the file's folder was worked out: nothing was written, and the file is asked for again (SYNC-145)
                     Err(why) if why == files::FOLDER_MOVED => self.chat.archive.files.requeue(&w),

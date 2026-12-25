@@ -333,11 +333,20 @@ pub(crate) fn blob(git: &Git, vault: &Path, spec: &OsStr) -> Result<Option<Vec<u
     Ok(Some(git.ok(vault, args!["cat-file", "blob", o.text()])?.stdout))
 }
 
-/// A file of the git folder's `shale-recovered/<stamp>/` for text with conflict markers.
+/// A file of the git folder's `shale-recovered/<stamp>/` for text with conflict markers. A link below the git folder is an error and is never
+/// written through (SEC-047): the caller then leaves the text where it is.
 pub(crate) fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text()).join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
+    let git_dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text());
+    shelve_in(&git_dir, stamp, rel, bytes)
+}
+
+/// [`shelve`] in the git folder `git_dir`.
+pub(crate) fn shelve_in(git_dir: &Path, stamp: &str, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = git_dir.join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
     let first = dir.join(rel);
+    let kept = |e: std::io::Error| format!("could not keep “{}” with its markers: {e}", names::show(rel));
     if let Some(parent) = first.parent() {
+        crate::fsutil::ensure_no_links(git_dir, parent).map_err(kept)?;
         make_folder(parent)?;
     }
     // a name that holds another text is never written over: the next free numbered name, `<path> 2`, `<path> 3`; the same text is reused
@@ -350,6 +359,7 @@ pub(crate) fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[
             numbered.push(format!(" {n}"));
             PathBuf::from(numbered)
         };
+        crate::fsutil::ensure_no_links(git_dir, &dest).map_err(kept)?;
         match crate::fsutil::create_new(&dest, bytes) {
             Ok(()) => return Ok(dest),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -358,7 +368,7 @@ pub(crate) fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &Path, bytes: &[
                 }
                 n += 1;
             }
-            Err(e) => return Err(format!("could not keep “{}” with its markers: {e}", names::show(rel))),
+            Err(e) => return Err(kept(e)),
         }
     }
 }

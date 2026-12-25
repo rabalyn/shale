@@ -1942,6 +1942,23 @@ mod tests {
         assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(v.abs(&made[0])).unwrap()), deep);
     }
 
+    // spec: IMP-034, BOARD-002
+    #[test]
+    fn imp_034_board_002_an_imported_board_keeps_its_lanes() {
+        let (mut v, _d) = temp_vault("markdown-board");
+        let board = "---\ntype: board\n---\n## Doing\nquery: status:doing\n";
+        let mut item = markdown_item("Sprint.md".into(), board.into());
+        assert!(matches!(item.source, Source::Markdown { lift: false, .. }), "no box");
+        // even a ticked box changes nothing
+        if let Source::Markdown { lift, .. } = &mut item.source {
+            *lift = true;
+        }
+        let o = Options { folder: PathBuf::from("In"), ..Default::default() };
+        let Imported { notes: made, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &o);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(v.abs(&made[0])).unwrap()), board);
+    }
+
     // spec: SYNC-099
     #[test]
     fn sync_099_a_file_that_is_an_lfs_pointer_is_not_copied_into_the_vault() {

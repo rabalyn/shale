@@ -37,7 +37,7 @@ CSS_BASE = ".bg{fill:#ffffff}.tx{fill:#24292f;font:13px sans-serif}.tt{fill:#242
 def css():
     light = "".join(f".r{i}{{fill:{c}}}" for i, c in enumerate(LIGHT))
     dark = "".join(f".r{i}{{fill:{c}}}" for i, c in enumerate(DARK))
-    return f"{CSS_BASE}{light}.lt{{fill-opacity:.55}}\n@media (prefers-color-scheme: dark){{.bg{{fill:#0d1117}}.tx,.tt,.pt{{fill:#e6edf3}}.sm{{fill:#9da7b3}}.gr{{stroke:#30363d}}.wk{{stroke:#e6edf3}}{dark}}}"
+    return f"{CSS_BASE}{light}.op{{fill:none;stroke:#57606a;stroke-width:1.5;stroke-dasharray:4 3}}.lt{{fill-opacity:.55}}\n@media (prefers-color-scheme: dark){{.bg{{fill:#0d1117}}.tx,.tt,.pt{{fill:#e6edf3}}.sm{{fill:#9da7b3}}.gr{{stroke:#30363d}}.wk{{stroke:#e6edf3}}.op{{stroke:#9da7b3}}{dark}}}"
 
 
 def esc(s):
@@ -118,6 +118,9 @@ def summarize(records, metric, incomplete=None):
                 entry["roles"].update(r["roles"])
             entry.update({"segments": segs, "total": sum(segs.values()), "lo": min(r[metric]["total_kb"] for r in good), "hi": max(r[metric]["total_kb"] for r in good)})
         bad = [r for r in rs if r not in good]
+        over = [r["limit"]["mb"] * 1024 for r in bad if r["outcome"] == "more-than" and (r.get("limit") or {}).get("mb")]
+        if over:  # a lower bound, never a value: it is not averaged with the measured runs (DEV-230)
+            entry["more_than"] = max(over)
         entry["note"] = "; ".join(sorted({(r["reason"] if r["reason"].lower().startswith(r["outcome"].split("-")[0]) else f"{r['outcome']}: {r['reason']}").strip(": ") for r in bad}))
         if not good and not entry["note"]:
             entry["note"] = "no usable run"
@@ -176,7 +179,11 @@ def svg_chart(title, desc, subtitle, rows, vmax, scale, axis_label):
             continue
         out.append(f'<text class="tx" x="20" y="{y + 15}" text-anchor="start">{esc(fit(r["label"]))}</text>')
         end = BAR_X
-        if r.get("note"):
+        if r.get("open"):  # open to the right: at least this much
+            w = BAR_W * r["open"] / vmax
+            out.append(f'<path class="op" d="M{BAR_X + w:.1f} {y + 4}H{BAR_X}V{y + 18}H{BAR_X + w:.1f}"><title>{esc(r["text"])}</title></path>')
+            out.append(f'<text class="tx" x="{BAR_X + w + 8:.1f}" y="{y + 16}" text-anchor="start">{esc(r["text"])}</text>')
+        elif r.get("note"):
             out.append(f'<text class="sm" x="{BAR_X}" y="{y + 15}" text-anchor="start">{esc(r["note"])}</text>')
         else:
             x = BAR_X
@@ -205,6 +212,9 @@ def parts_rows(summary, fmt_total):
             part = e["part"]
             rows.append({"header": PART_TITLES.get(part, f"Part {part}")})
         label = fit(f'{e["id"]}  {e["short"] or e["title"]}')
+        if not e["good"] and e.get("more_than"):
+            rows.append({"label": label, "open": e["more_than"], "text": f'needs more than {fmt_total(e["more_than"])} ({e["runs"]} run{"s" if e["runs"] != 1 else ""})'})
+            continue
         if not e["good"]:
             rows.append({"label": label, "note": f'not measured ({e["runs"]} run{"s" if e["runs"] != 1 else ""}): {e["note"]}'})
             continue
@@ -218,6 +228,8 @@ def table_for(summary):
         if e["good"]:
             parts = ", ".join(f"{k} {mb(v)}" for _, k, v in ordered_segments(e))
             lines.append(f'| {e["id"]} | {e["title"]} | {e["good"]}/{e["runs"]} | {mb(e["total"])} | {mb(e["lo"])} | {mb(e["hi"])} | {parts} | {e["note"]} |')
+        elif e.get("more_than"):
+            lines.append(f'| {e["id"]} | {e["title"]} | 0/{e["runs"]} | more than {mb(e["more_than"])} | | | | {e["note"]} |')
         else:
             lines.append(f'| {e["id"]} | {e["title"]} | 0/{e["runs"]} | not measured | | | | {e["note"]} |')
     return "\n".join(lines) + "\n"
@@ -225,10 +237,10 @@ def table_for(summary):
 
 def chart_memory(records, metric, name, title, what, incomplete=None):
     summary = summarize(records, metric, incomplete)
-    top = max([e["hi"] for e in summary.values() if e["good"]] or [1])
+    top = max([e["hi"] for e in summary.values() if e["good"]] + [e["more_than"] for e in summary.values() if e.get("more_than")] or [1])
     vmax = nice_max(top / 1024 * 1.45) * 1024  # in MB, round; room for the text at the end of the longest bar
     rows = parts_rows(summary, mb)
-    desc = "; ".join(f'{e["id"]}: {mb(e["total"])}' if e["good"] else f'{e["id"]}: not measured' for e in summary.values()) or "no data"
+    desc = "; ".join(f'{e["id"]}: {mb(e["total"])}' if e["good"] else f'{e["id"]}: more than {mb(e["more_than"])}' if e.get("more_than") else f'{e["id"]}: not measured' for e in summary.values()) or "no data"
     svg = svg_chart(title, f"{what} {desc}.", f"{what}\nOne bar per point, one segment per process; the line under a bar is the lowest to the highest run.", rows, vmax, lambda v: f"{v / 1024:,.0f}", "memory in MB (PSS: shared memory counted once)")
     return {f"{name}.svg": svg, f"{name}.md": f"# {title}\n\n{what}\n\n" + table_for(summary)}
 

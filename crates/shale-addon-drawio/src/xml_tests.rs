@@ -152,3 +152,26 @@ fn dio_021_namespace_declarations_are_counted_outside_of_quotes_only() {
     assert_eq!(root_name(&declarations(101), &Limits::STANDARD), Err(Error::TooManyNamespaces { limit: 100 }));
     assert_eq!(root("<svg xmlns=\"u\" xmlns:b=\"v\"/>", &one), Err(Error::TooManyNamespaces { limit: 1 }));
 }
+
+// spec: DIO-021
+#[test]
+fn dio_021_a_start_tag_that_does_not_end_is_counted_too() {
+    let declarations = (0..101).map(|i| format!("xmlns:n{i}=\"u{i}\"")).collect::<Vec<_>>().join(" ");
+    assert_eq!(root_name(&format!("<a {declarations}"), &Limits::STANDARD), Err(Error::TooManyNamespaces { limit: 100 }));
+    let unfinished = tag_with(1001).trim_end_matches("/>").to_string();
+    assert_eq!(root_name(&unfinished, &Limits::STANDARD), Err(Error::TooManyAttributes { limit: 1000 }));
+    // inside a document, and cut inside a quoted value: what is there counts
+    let three = Limits { attributes_per_element: 3, ..Limits::STANDARD };
+    assert_eq!(root_name("<a><b c=\"1\" d=\"2\" e=\"3\" f=\"4\" g=\"unfinished", &three), Err(Error::TooManyAttributes { limit: 3 }));
+    // the tally of the file counts it as well
+    let few = Limits { attributes_per_file: 2, ..Limits::STANDARD };
+    assert_eq!(root_name("<a b=\"1\" c=\"2\" d=\"3\"", &few), Err(Error::TooManyAttributesInFile { limit: 2 }));
+}
+
+// spec: DIO-021
+#[test]
+fn dio_021_a_short_unfinished_tag_is_still_the_xml_error() {
+    for text in ["<a b=\"1\"", "<a b=\"unfinished", "<a><b", "<a></a", "<a><!-- x=\"1\"", "<a><?p x=\"1\""] {
+        assert!(matches!(root_name(text, &Limits::STANDARD), Err(Error::BadXml { .. })), "{text}: {:?}", root_name(text, &Limits::STANDARD));
+    }
+}

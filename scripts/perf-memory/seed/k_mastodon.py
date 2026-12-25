@@ -2,9 +2,9 @@
 anna follows there (tom, grace, harbourpost), with the token of `feeds-env.sh token <user>` (never written or printed). Every third post has a picture:
 one of 6 base pictures (a gradient of 960 x 600) with a band of random noise, so every file is different and 120 to 700 KB (the server's limit is 10 MiB).
 
-What is assumed (GoToSocial 0.22.6 was NOT started when this was written, tests/feeds-env/README.md): `POST /api/v1/statuses` with `scheduled_at` in the past
+How the dates work (GoToSocial 0.22.6, seen on the running server on 2026-12-16, tests/feeds-env/README.md): `POST /api/v1/statuses` with `scheduled_at` in the past
 backdates the status (`instance-allow-backdating-statuses`, on in the stack) and the status ids (ULIDs) then follow the date, so the home timeline lists them
-by date. The posts are dated over `--days` (default 300) before `--now`; Shale's post index drops posts older than KEEP_DAYS = 365 days when it prunes
+by date. It takes no past date for a reply to somebody else, a mention or a poll, so the posts here have none of them. The posts are dated over `--days` (default 300) before `--now`; Shale's post index drops posts older than KEEP_DAYS = 365 days when it prunes
 (src/social/post_index.rs), so the measurement must run within 65 days of `--now`. When the server does NOT backdate (the first answer carries the time of the
 request), the seeding stops and says so; `--no-backdate` then seeds without past dates (all posts carry the time of the seeding, nothing is pruned by age,
 the order is the order of making). Posts are marked by a number in their text, `(post 17)`; a second run reads the authors' statuses and makes the missing numbers."""

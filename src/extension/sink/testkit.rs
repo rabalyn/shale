@@ -54,6 +54,8 @@ pub(crate) struct Script {
     /// What it writes to its output folder.
     pub state: Option<String>,
     pub status: Option<String>,
+    /// Folders inside one another that it makes in its output folder.
+    pub output_depth: usize,
     /// A request it makes through the host (`GET url` for the account of the sink).
     pub http_get: Option<String>,
     /// More requests it makes after `http_get`, one after the other.
@@ -113,6 +115,7 @@ impl Default for Script {
             outcome: SinkOutcome::Done,
             state: None,
             status: None,
+            output_depth: 0,
             http_get: None,
             steps: Vec::new(),
             wrong_run: false,
@@ -381,6 +384,8 @@ fn push(peer: &mut Peer, script: &Script, seen: &Arc<Seen>, p: SinkPush) -> Opti
 }
 
 fn write_output(output: &str, script: &Script) {
+    let nested = (0..script.output_depth).fold(Path::new(output).to_path_buf(), |dir, _| dir.join("d"));
+    let _ = std::fs::create_dir_all(nested);
     for (name, text) in [("state.json", &script.state), ("status.json", &script.status)] {
         if let Some(text) = text {
             let _ = std::fs::write(Path::new(output).join(name), text);

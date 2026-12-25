@@ -606,3 +606,11 @@ fn frg_291_a_full_page_of_projects_in_subgroups_has_a_next_one_and_a_favourite_b
     let named = ask(1, vec![REPO.to_string()]);
     assert_eq!(named.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [REPO], "it is on none of those pages");
 }
+
+// spec: FRG-310
+#[test]
+fn frg_310_gitlab_is_sent_several_words_as_typed() {
+    let b = bench();
+    Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "tree \"side bar\"".into(), kind: Some(ForgeItemKind::Issue), page: 1 }, None).unwrap();
+    assert_eq!(b.fake.requests()[0], "GET /search?scope=issues&search=tree%20%22side%20bar%22&per_page=30&page=1");
+}

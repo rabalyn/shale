@@ -29,6 +29,17 @@ impl W {
         w
     }
 
+    /// The same vault with the left sidebar at its narrowest width, at a zoom.
+    fn narrow(tag: &str, zoom: f32) -> W {
+        let mut w = W::new(tag);
+        w.hl.ctx().set_zoom_factor(zoom);
+        w.hl.set_size(eframe::egui::Vec2::new(1500.0 / zoom, 2400.0));
+        w.app.cfg.widths.left_sidebar_width = Some(170);
+        w.hl.ctx().memory_mut(|m| m.data.clear());
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+
     fn open_picker(&mut self) {
         self.app.modal = Some(Modal::Picker(Picker::new(Source::Everything)));
         self.hl.frames(&mut self.app, 3);
@@ -83,6 +94,21 @@ impl W {
     fn pick(&mut self, menu: &str, item: &str) {
         self.click(menu);
         self.click(item);
+    }
+
+    /// Adds a filter through "+ Add filter". The search of the filter before runs on another thread; when it starts or ends
+    /// the form moves and an open menu closes, so the menu is opened again until the row is there.
+    fn add_filter(&mut self, item: &str) {
+        let rows = self.app.search.form.rows().1.len();
+        crate::ui_test_support::poll_until(item, || {
+            if !self.has(item) {
+                self.click("+ Add filter");
+            }
+            if let Some(r) = self.all(item).first() {
+                self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+            }
+            self.app.search.form.rows().1.len() > rows
+        });
     }
 
     /// The text boxes, top to bottom.
@@ -369,7 +395,8 @@ fn query_029_the_sidebar_form_lists_the_property_names_and_their_values() {
     assert!(w.has("status"), "the names of the properties of the vault");
     w.press(Key::ArrowDown, Modifiers::NONE);
     w.press(Key::Enter, Modifiers::NONE);
-    let value = w.edits()[2];
+    // the sidebar's own fields, top to bottom: the search box, the name, the value (on its own line)
+    let value = w.edits().into_iter().filter(|e| e.max.x < 300.0).nth(2).expect("the value field");
     w.hl.click(&mut w.app, value.center(), PointerButton::Primary);
     w.hl.settle(&mut w.app);
     assert!(w.has("doing") && w.has("done"), "the values of status");
@@ -402,4 +429,41 @@ fn query_030_settle_waits_for_the_vocabulary_and_the_list_says_loading_until_the
     RELEASE.store(true, Ordering::SeqCst);
     w.hl.settle(&mut w.app);
     assert!(!w.says("Loading\u{2026}") && w.has("todo"), "the tags are listed when it has settled");
+}
+
+/// Every widget of the filter form lies inside the sidebar, at the narrowest width a sidebar can have; the sidebar stays that wide.
+fn assert_rows_fit(zoom: f32) {
+    let mut w = W::narrow(&format!("narrow-{}", (zoom * 100.0) as u32), zoom);
+    w.open_sidebar();
+    w.click("⚙");
+    for what in crate::search_form::What::blanks() {
+        w.add_filter(what.label());
+    }
+    w.hl.settle(&mut w.app);
+    // the gear is laid out from the right edge of the sidebar's content; 44 is the ribbon, 8 the margin at each side
+    let gear = w.all("⚙")[0];
+    let panel = Rect::from_x_y_ranges(52.0..=gear.max.x, 0.0..=2400.0);
+    assert!((gear.max.x + 8.0 - 44.0 - 170.0).abs() < 4.0, "the sidebar did not grow: its content ends at {}", gear.max.x);
+    let top = w.all("All of")[0].min.y;
+    let nodes: Vec<_> = w.nodes().into_iter().filter(|n| n.2.min.y >= top - 1.0 && n.2.min.y < 2300.0 && n.2.min.x >= 44.0 && n.2.min.x < panel.max.x && n.2.width() > 0.0).collect();
+    let outside: Vec<_> = nodes.iter().filter(|n| n.2.max.x > panel.max.x + 0.5 || n.2.min.x < panel.min.x - 0.5).map(|n| (n.1.clone(), n.2)).collect();
+    assert!(outside.is_empty(), "outside the sidebar {panel:?}: {outside:?}");
+    // the name and the value of a property, the day of "due", the tag, the folder, the link and the text: all have room for some text
+    let narrow: Vec<_> = w.edits().into_iter().filter(|e| e.min.y > top && e.width() < 80.0).collect();
+    assert!(narrow.is_empty(), "too narrow to read: {narrow:?}");
+    let added = w.all("property is")[0];
+    let value = w.edits().into_iter().filter(|e| e.max.x <= panel.max.x + 0.5 && e.min.y > added.min.y - 6.0).nth(1).expect("the value field");
+    assert!(value.width() >= 100.0, "the value field holds a sensible number of characters: {}", value.width());
+}
+
+// spec: QUERY-021
+#[test]
+fn query_021_every_row_of_the_form_fits_the_narrowest_sidebar() {
+    assert_rows_fit(1.0);
+}
+
+// spec: QUERY-021
+#[test]
+fn query_021_every_row_of_the_form_fits_the_narrowest_sidebar_at_140_percent() {
+    assert_rows_fit(1.4);
 }
