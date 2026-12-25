@@ -148,12 +148,22 @@ def write_profile(run_dir, p):
 
 
 def local_remote(run_dir, vault):
-    """B1: a bare repository in the run folder as the vault's `origin` (an absolute folder path is a valid remote, SYNC-004)."""
+    """B1: a bare repository in the run folder as the vault's `origin` (an absolute folder path is a valid remote, SYNC-004), holding the vault's history already: a first
+    push of the whole generated vault is stopped by Shale's check for personal data (SYNC-092), as it should be. The tip that was put there."""
     remote = os.path.join(run_dir, "remote.git")
     env = {**GIT_ENV, "HOME": run_dir}
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True, env=env)
     if subprocess.run(["git", "-C", vault, "remote", "add", "origin", remote], env=env, capture_output=True).returncode != 0:  # a vault that was kept from an earlier run has an origin already
         subprocess.run(["git", "-C", vault, "remote", "set-url", "origin", remote], check=True, env=env)
+    if subprocess.run(["git", "-C", vault, "rev-parse", "-q", "--verify", "HEAD"], env=env, capture_output=True).returncode == 0:  # a vault without a commit has nothing to put there
+        subprocess.run(["git", "-C", vault, "push", "-q", "--set-upstream", "origin", "HEAD:main"], check=True, env=env)
+    return remote_tip(run_dir)
+
+
+def remote_tip(run_dir):
+    """The commit of `main` in the run's bare remote ("" when it has none)."""
+    out = subprocess.run(["git", "--git-dir", os.path.join(run_dir, "remote.git"), "rev-parse", "-q", "--verify", "refs/heads/main"], capture_output=True, text=True, env={**GIT_ENV, "HOME": run_dir})
+    return out.stdout.strip()
 
 
 def dir_size(path):

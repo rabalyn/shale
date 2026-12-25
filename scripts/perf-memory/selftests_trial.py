@@ -398,3 +398,27 @@ def the_archive_growth_counts_from_before_the_start():
         s = f.read()
     body = s[s.index("def archive_run(env):"):s.index("ENCRYPTED_NOTE = (")]
     assert body.index("before = syncwatch.growth(") < body.rindex("launch(env, False") and "watch.base = before" in body
+
+
+@test
+def the_b1_remote_holds_the_vaults_history_and_the_proof_is_a_new_commit():
+    """spec: DEV-199. Shale holds back the first push of the whole generated vault (SYNC-092), so the remote is filled before."""
+    import subprocess as sp
+
+    import drivers
+    import runone
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "vault")
+        os.makedirs(v)
+        env = {**drivers.GIT_ENV, "HOME": tmp, **{f"GIT_{who}_{key}": "t@example.invalid" for who in ("AUTHOR", "COMMITTER") for key in ("NAME", "EMAIL")}}
+        sp.run(["git", "init", "-q", "-b", "main", v], check=True, env=env)
+        with open(os.path.join(v, "a.md"), "w") as f:
+            f.write("a\n")
+        sp.run(["git", "-C", v, "add", "-A"], check=True, env=env)
+        sp.run(["git", "-C", v, "commit", "-q", "-m", "x"], check=True, env=env)
+        tip = drivers.local_remote(tmp, v)
+        assert tip and tip == drivers.remote_tip(tmp) == sp.run(["git", "-C", v, "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True).stdout.strip()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
+        s = f.read()
+    assert "env.git_seed = drivers.local_remote(" in s and "drivers.remote_tip(env.dir) == env.git_seed" in s

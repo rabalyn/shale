@@ -134,7 +134,7 @@ def prepare_vault(env):
     graph = {"show_all": bool(p["graph_show_all"])} if p["driver"] == "graph" else None
     drivers.write_state(env.vault, env.expect["files"], active=len(env.expect["files"]) if graph is not None else 0, graph=graph)
     if p.get("feature") == "git":
-        drivers.local_remote(env.dir, env.vault)
+        env.git_seed = drivers.local_remote(env.dir, env.vault)
         drivers.trust_repo(os.path.join(env.dir, "data"), env.vault)
     if p["driver"] == "video":
         drivers.make_clip(env.vault, p["video_height"], drivers.find_tool("ffmpeg", spec["tools"]), env.cfg["run"]["video_seconds"])
@@ -292,14 +292,20 @@ def phase_record(st, rows):
     return {"settled": st["values"] and {**st["values"], "quiet_at_s": st.get("quiet_at_s")}, "peak": memsample.peak_of(rows)}
 
 
+GIT_PUSH_WAIT_S = 90
+
+
 def check_start(env):
     """The base: the window is there (it was found) and Shale kept the note tab it restored; B1: Shale has pushed to the local remote."""
     if env.p["driver"] in ("settle", "settle-open"):
         check_state(env, "the open note", files=env.expect["files"])
     if env.p.get("feature") == "git":
-        out = subprocess.run(["git", "--git-dir", os.path.join(env.dir, "remote.git"), "for-each-ref"], capture_output=True, text=True, env={**drivers.GIT_ENV, "HOME": env.dir})
-        if not out.stdout.strip():
-            raise RuntimeError("git sync did not run: the local remote has no branch (Shale did not trust the repository or could not reach the remote)")
+        end = time.monotonic() + GIT_PUSH_WAIT_S
+        while drivers.remote_tip(env.dir) == env.git_seed:  # the first sync of the start commits the files of `.shale` and pushes them
+            if time.monotonic() > end:
+                raise RuntimeError("git sync did not run: the local remote got no commit (Shale did not trust the repository, could not reach the remote, or held the push back)")
+            tick(env)
+            time.sleep(1.0)
     shot(env, "start")
 
 
