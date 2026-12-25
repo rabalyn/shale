@@ -214,6 +214,7 @@ def the_tree_is_found_with_kinds_reparented_children_and_kernel_peaks():
         assert kinds == {"shale", "helper:typst", "program:ffmpeg"}, kinds
         assert s.series[-1]["total"] == 300000 + 90000 + 7000 and s.series[-1]["kinds"]["helper:typst"] == 90000
         assert any("outside the run folder" in v for v in s.skipped.values()), s.skipped  # git: HOME is not in the run folder
+        assert not any("else" in v for v in s.skipped.values()), s.skipped  # /somewhere/else: a home is named after its owner, and a record with that name is refused
         fp.add(201, 200, "shale-source-ty", "shale-source-typst", ticks=900, pss=90000, vm=(1800000, 7000000, 250000))
         s.step()
         fp.remove(201)

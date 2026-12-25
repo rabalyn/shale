@@ -497,9 +497,10 @@ def safe_append(path, rec):
     try:
         memdata.append(path, rec)
     except ValueError as e:
-        rec.update({"outcome": "failed", "reason": memdata.scrub(str(e))[:300], "settled": None, "peak": None, "pss_ok": False})
+        rec.update({"outcome": "failed", "reason": memdata.unname(memdata.scrub(str(e)))[:300], "settled": None, "peak": None, "pss_ok": False})
         for extra in ("phases", "largest", "tries", "prefilled", "servers_ended", "notes"):  # what could itself be the reason it was refused
             rec.pop(extra, None)
+        rec["disturbances"] = [memdata.unname(memdata.scrub(d)) for d in rec.get("disturbances", [])]
         memdata.append(path, rec)
 
 

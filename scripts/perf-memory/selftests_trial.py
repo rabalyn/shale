@@ -528,3 +528,62 @@ def the_cores_of_an_export_are_set_before_the_shell_of_the_group_runs():
     argv = runone.export_argv(["shale", "export"], "0,2", "/sys/fs/cgroup/g")
     assert argv[:4] == ["taskset", "-c", "0,2", "sh"] and argv[-2:] == ["shale", "export"]
     assert runone.export_argv(["shale"], None, None) == ["shale"]
+
+
+@test
+def a_restart_of_a_joint_run_is_done_at_once_when_the_stores_grow_by_nothing():
+    """spec: DEV-216. Every kind has what the first sync fetched: no watch may wait for growth, or the restart runs to the stop time."""
+    import jointrun
+    from selftests_last import acct_env
+
+    with Tmp() as tmp:
+        _, env = acct_env(tmp)
+        parts = {"mail": "mail-index", "mastodon": "posts-index", "zammad": "notes", "calendar": "server-log", "forgejo": "server-log", "matrix": "quiet"}
+        env.plan = {"parts": {k: {"sign": s, "count": 100, "patterns": ["x"]} for k, s in parts.items()}}
+        watches = jointrun.watches_for(env, True)
+        for kind, w in watches.items():
+            w.proof = True
+            for t in range(0, 700, 10):
+                w.feed(t, 0.0, 5000, w.kind_expect["count"] if parts[kind] in ("mail-index", "posts-index", "notes") else None)
+            assert w.state() == "done", (kind, w.state())
+
+
+@test
+def the_runtime_folder_of_kwin_is_short_whatever_the_run_folder_is_and_goes_at_the_stop():
+    """spec: DEV-218. H4: below a long run folder Xwayland did not start."""
+    import winsize
+
+    with Tmp() as tmp:
+        long = os.path.join(tmp, "x" * 90)
+        r = winsize.Rig("kwin", long, net=False)
+        run = r.base_env()["XDG_RUNTIME_DIR"]
+        assert len(run) < 40 and os.stat(run).st_mode & 0o777 == 0o700, run
+        r.stop_all()
+        assert not os.path.exists(run)
+        assert winsize.Rig("xvfb", long, net=False).base_env()["XDG_RUNTIME_DIR"] == os.path.join(long, "runtime")
+
+
+@test
+def a_run_of_a_window_removes_the_short_runtime_folder_of_kwin():
+    """spec: DEV-199. runone stops its processes by its register, not by the rig: the folder of /tmp stayed."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
+        text = f.read()
+    assert text.index("env.reg.stop_all(") < text.index("env.rig.remove_runtime()")
+
+
+@test
+def a_record_refused_for_the_name_of_the_owner_is_kept_and_does_not_end_the_stage():
+    """spec: DEV-203. H4: a disturbance held the name of the owner's home, the refusal named it too, and the append failed a second time: the stage ended."""
+    import getpass
+
+    import memdata
+    import memory
+    from selftests import sample_record
+
+    with Tmp() as tmp:
+        path = os.path.join(tmp, "d.jsonl")
+        r = sample_record()
+        r["disturbances"] = [f"processes skipped: HOME {getpass.getuser()} is outside the run folder"]
+        memory.safe_append(path, r)
+        kept = memdata.load(path)
+        assert kept[0]["outcome"] == "failed" and getpass.getuser() not in open(path).read()

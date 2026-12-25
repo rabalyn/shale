@@ -421,7 +421,7 @@ class Sampler(threading.Thread):
             return
         home = self.fs.home(key[0])
         if not root and home is not None and not self.home_ok(home):
-            self.skipped[key] = f"HOME {os.path.basename(home)} is outside the run folder"
+            self.skipped[key] = "a process whose HOME is outside the run folder"  # not its name: the home of the owner is named after him
             return
         m = Member(key, "program:unknown", t)
         m.cpu.append((key[1] / CLK, 0.0))  # born with no processor time: the time up to the first read is spread from the start
