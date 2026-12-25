@@ -3,8 +3,10 @@ its window to it, so a run on such a display measures another window than one in
 the screen, reads the window's real size through xrig, records it, and a run whose window is not the intended size is void."""
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "perf-window"))
 import measure  # noqa: E402  (the window rig)
@@ -25,7 +27,26 @@ def has_crtcs():
 
 
 class Rig(measure.Rig):
-    """The rig of scripts/perf-window, whose Xvfb has a monitor as large as its screen."""
+    """The rig of scripts/perf-window, whose Xvfb has a monitor as large as its screen. With kwin its XDG_RUNTIME_DIR is a short folder of /tmp: below a long
+    run folder Xwayland does not start (seen with a run folder of 99 characters; a socket's path has 108 at most)."""
+
+    def __init__(self, display_mode, workdir, *a, **kw):
+        super().__init__(display_mode, workdir, *a, **kw)
+        self.runtime = tempfile.mkdtemp(prefix="shale-kw-", dir="/tmp") if display_mode == "kwin" else None
+
+    def p(self, d):
+        return self.runtime if d == "runtime" and self.runtime else super().p(d)
+
+    def stop_all(self):
+        try:
+            super().stop_all()
+        finally:
+            self.remove_runtime()
+
+    def remove_runtime(self):
+        """For a run that stops its processes by its own register and not by `stop_all`."""
+        if self.runtime:
+            shutil.rmtree(self.runtime, ignore_errors=True)
 
     def spawn(self, argv, *a, **kw):
         if argv and argv[0] == "Xvfb" and has_crtcs():

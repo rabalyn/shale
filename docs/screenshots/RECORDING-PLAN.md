@@ -63,7 +63,7 @@ A viewer watches on a laptop or a phone, often scaled down. Each rule is checked
 8. **The end shows what the feature gives** (follow the link, open the result). Each caption says something new. As short as these rules allow; `link-completion`: below 40 s.
 9. **A believable vault name.** It shows at the bottom left and is the name of the vault's folder: "Summer festival" or "My notes", never "video-vault", "video-capture-vault", "monday-vault" or "templates-vault".
 
-**For the next takes:** only `link-completion` is in this pace; the other recipes still wait and hide the right sidebar in their steps, and `video-capture-vault`, `monday-vault` and `templates-vault` need names of rule 9; a caption of `first-start` says "Write plain text, checkboxes" and should say "Write plain text and checkboxes".
+**For the next takes:** the ten guide videos (`first-start` to `plan-the-week`) are in this pace; the other recipes still wait and hide the right sidebar in their steps. A submenu entry that shares its name with something on screen is clicked by position (`move:` along the menu first, so it stays open), not by `click:@…`. An export notification shows the full local path: cut it out of the clip.
 
 ## How a clip is made
 
