@@ -13,8 +13,10 @@ on (XWiki, DokuWiki, Typst, LaTeX); the vault is a git repository with a local r
   * G (`mode = "capped"`): the container has a memory cap and no swap; a process that the cap ends is a result (`CapEnded`, outcome `capped`), see `cap_result`.
 The servers of the kinds all stand beside Shale (`stacks.ensure_many`), their CAs are in one bundle (`accounts.plan_joint`).
 """
+import filecmp
 import os
 import shutil
+import subprocess
 import time
 
 import accounts
@@ -45,15 +47,58 @@ def merge_keyring(src, dest):
         os.chmod(os.path.join(dest, name), 0o600)
 
 
+def lay_book(src, vault):
+    """G5, G6: the files of the book's vault `src` that the kept vault lacks, copied into it (never `.shale`, never `.git`, never over a kept file). The added paths.
+    `RuntimeError`, with nothing copied, when a file is in both with other content or no file of the book is among the added ones."""
+    add, differ = [], []
+    for dp, dn, fn in os.walk(src):
+        dn[:] = sorted(d for d in dn if d not in (".shale", ".git"))
+        for name in sorted(fn):
+            rel = os.path.relpath(os.path.join(dp, name), src)
+            there = os.path.join(vault, rel)
+            if not os.path.lexists(there):
+                add.append(rel)
+            elif not os.path.isfile(there) or not filecmp.cmp(os.path.join(src, rel), there, shallow=False):
+                differ.append(rel)
+    if differ:
+        raise RuntimeError(f"the book cannot be laid over the kept vault: {len(differ)} file(s) are in both with other content, the first is {differ[0]}")
+    if not any(r == "Buch-Einzelnote.md" or r.startswith("Buch" + os.sep) for r in add):
+        raise RuntimeError("no file of the book was laid over the kept vault")
+    for rel in add:
+        os.makedirs(os.path.dirname(os.path.join(vault, rel)), exist_ok=True)
+        shutil.copy2(os.path.join(src, rel), os.path.join(vault, rel))
+    return add
+
+
+def commit_added(env, paths):
+    """The added files are one commit in the copy's git, with the generator's fixed identity, so the measured start finds no new files to commit; what else is uncommitted stays so."""
+    git = {**drivers.GIT_ENV, "HOME": env.dir, "GIT_AUTHOR_NAME": "Perf", "GIT_AUTHOR_EMAIL": "perf@example.invalid", "GIT_COMMITTER_NAME": "Perf", "GIT_COMMITTER_EMAIL": "perf@example.invalid",
+           "GIT_AUTHOR_DATE": "2026-12-02T08:00:00Z", "GIT_COMMITTER_DATE": "2026-12-02T08:00:00Z"}
+    for cmd in (["add", "--", *paths], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "the book", "--", *paths]):
+        subprocess.run(["git", "-C", env.vault, *cmd], check=True, env=git, capture_output=True)
+
+
+def system_tex(profile):
+    """The kept profile is F2's, made without LaTeX: its settings get `[tex] engine = "System"`, as the other LaTeX points have it."""
+    path = os.path.join(profile, "config", "shale", "config.toml")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if "[tex]" not in text:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('\n[tex]\nengine = "System"\n')
+
+
 def prepare(env):
-    """The vault (the book's vault of G5 and G6, else the point's, or the kept one of a restart), the profile (empty, or the kept one), the settings and the secrets, the git remote and its trust, the
+    """The vault (the point's, or the kept one of a restart; G5 and G6: the kept one with the book and the TeX set laid over it and committed), the profile (empty, or the kept one), the settings and the secrets, the git remote and its trust, the
     CA bundle, the program with its helpers and xrig."""
     spec, p = env.spec, env.p
     env.vault = os.path.join(env.dir, "vault")
     env.plan = accounts.plan_joint(p["kinds"], env.copies, p, env.cfg["run"] | {"post_index_keep": env.acct["post_index_keep"]}, os.path.join(env.dir, "seed"), extra_addons=p["addons"])
     fresh = env.first_run or p.get("work") == "first-sync"
     keep_vault = os.path.join(env.keep.get("dir", ""), "vault")
-    drivers.copy_tree(spec["vault_src"] if fresh or p.get("work") == "book" else keep_vault, env.vault)
+    drivers.copy_tree(spec["vault_src"] if fresh else keep_vault, env.vault)
+    book = p.get("work") == "book"
+    added = lay_book(spec["vault_src"], env.vault) if book and not fresh else []
     if fresh:
         drivers.write_requires(env.vault, env.plan.get("requires", ()))
         drivers.write_claims(env.vault, env.plan.get("claims", ()))
@@ -62,6 +107,12 @@ def prepare(env):
         open(os.path.join(env.profile, PROFILE_MARKER), "w").close()  # the harness fills the profile before the start: ui-env.sh refuses a filled one without its marker
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
+    if book and p.get("engine") == "latex":
+        drivers.install_tex_set(env.vault)  # the template of the export (`--template thesis/thesis-book`)
+        added += [os.path.relpath(os.path.join(dp, n), env.vault) for dp, _, fn in os.walk(os.path.join(env.vault, "templates", "tex", "thesis")) for n in fn]
+        system_tex(env.profile)
+    if added and p.get("git"):
+        commit_added(env, added)
     drivers.write_state(env.vault, [drivers.pick_open_note(env.vault)], active=1, feeds=env.plan["feeds"])
     if fresh and env.plan["fake_secrets"]:
         merge_keyring(env.plan["fake_secrets"], os.path.join(env.profile, "data", "fake-secrets"))
@@ -329,22 +380,35 @@ def run_book(env):
     """G5, G6: the book of about 500 pages exported by LaTeX in the same container, by `podman exec` (its process is a root of the sampler by its cgroup, `by_cgroup`); the export must have
     written its file, and the cap may end it (a result)."""
     argv = ["shale", "export", "pdf", "/vault/Buch", "--vault", "/vault", "--instance", "never", "--wait", "--replace", "-o", "/out/book.pdf", "--engine", "latex", "--template", env.p["template"]]
-    rc, _, err = env.run([env.podman, "exec", "-d", env.fence.name, *argv], None, 120)
+    rcfile, log, out = (os.path.join(env.out, n) for n in ("export.rc", "export.log", "book.pdf"))
+    rc, _, err = env.run([env.podman, "exec", "-d", env.fence.name, "sh", "-c", '"$@" >/out/export.log 2>&1; echo $? >/out/export.rc', "sh", *argv], None, 120)
     if rc != 0:
         raise RuntimeError(f"the export could not be started in the container (exit {rc}): {err.strip()[-120:]}")
-    end, root = time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"]), None
+    end, root, gone = time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"]), None, None
     t0 = env.sampler.run_time()
     while time.monotonic() < end:
         tick(env)
         root = root or next((pid for pid in exec_roots(env)), None)
-        if root and not env.fs.stat(root)[0]:
+        if os.path.exists(rcfile) and os.path.getsize(rcfile):
             break
+        if root and not env.fs.stat(root)[0]:
+            gone = gone or time.monotonic()
+            if time.monotonic() - gone > 5:  # the shell around it was ended too, so there is no exit code
+                break
         time.sleep(1.0)
     else:
         raise runone.LongerThan()
-    out = os.path.join(env.out, "book.pdf")
-    if not os.path.isfile(out) or os.path.getsize(out) == 0:
-        raise RuntimeError("the export in the container ended but wrote no file (see the picture of the window)")
+    code = open(rcfile).read().strip() if os.path.exists(rcfile) else ""
+    if code != "0" or not os.path.isfile(out) or os.path.getsize(out) == 0:
+        if env.cap:
+            env.cap.poll(env.sampler.run_time())
+            if env.cap.first_kill is not None:
+                raise CapEnded("the export was ended by the cap")
+        said = ""
+        if os.path.isfile(log):
+            with open(log, errors="replace") as f:
+                said = " ".join(f.read()[-400:].split())
+        raise RuntimeError(f"the export in the container wrote no file (exit code {code or 'unknown'}): {said[-200:]}")
     env.rec["durations"].update({"export_s": round(env.sampler.run_time() - t0, 1), "output_bytes": os.path.getsize(out)})
 
 

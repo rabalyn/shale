@@ -944,7 +944,7 @@ def joint_env(tmp, point_id, run_no=1, keep=None):
 # spec: DEV-216
 @test
 def a_joint_run_folder_has_the_accounts_the_feed_tab_the_merged_keyring_the_bundle_and_a_git_remote_that_is_trusted_as_the_vault_in_the_container():
-    """prepare: a first run starts from an empty profile with the merged keyring and the state file of the feed tab; the CA bundle has every CA; the git remote and its trust (path /vault); a restart copies the kept profile and vault, the book's run keeps its own vault"""
+    """prepare: a first run starts from an empty profile with the merged keyring and the state file of the feed tab; the CA bundle has every CA; the git remote and its trust (path /vault); a restart copies the kept profile and vault, the book's run lays its book over the kept vault"""
     import json as js
 
     with Tmp() as tmp:
@@ -973,23 +973,26 @@ def a_joint_run_folder_has_the_accounts_the_feed_tab_the_merged_keyring_the_bund
         trust = os.path.join(env.profile, "data", "shale", "git-trust")
         assert len(os.listdir(trust)) == 1 and js.load(open(os.path.join(trust, os.listdir(trust)[0])))["path"] == "/vault"
         assert env.expect == env.plan["parts"]["mastodon"] and env.first_run is True
-        # a restart: the kept profile and vault (G settled), the vault of the point for the book (G5), a new remote for the kept repository
+        # a restart: the kept profile and vault (G settled), the book of the point's vault laid over it (G5), a new remote for the kept repository
         keep = os.path.join(tmp, "keep")
         os.makedirs(os.path.join(keep, "profile", "data"))
         write(os.path.join(keep, "profile", "data"), "marker", "kept")
+        os.makedirs(os.path.join(keep, "profile", "config", "shale"))
+        write(os.path.join(keep, "profile", "config", "shale"), "config.toml", "")
         os.makedirs(os.path.join(keep, "vault"))
         write(os.path.join(keep, "vault"), "Kept.md", "\n".join(["x"] * 20))
         __import__("subprocess").run(["git", "init", "-q", os.path.join(keep, "vault")], check=True, env={**drivers.GIT_ENV, "HOME": tmp})
-        for pid, expect_note in (("G1", "Kept.md"), ("G5", "Note.md")):
+        for pid, expect_note in (("G1", "Kept.md"), ("G5", "Buch-Einzelnote.md")):
             with Tmp() as t2:
                 acctrun2, env2 = joint_env(t2, pid, 1, {"dir": keep, "save": False})
                 accounts.forgejo_token = lambda port, **k: "fj-token"
                 accounts.ca_file_of = lambda kind, copy, root: None if kind != "mastodon" else real_ca(kind, copy, root)
+                write(env2.spec["vault_src"], "Buch-Einzelnote.md", "book\n")
                 try:
                     jointrun.prepare(env2)
                 finally:
                     accounts.ca_file_of, accounts.forgejo_token = real_ca, real_token
-                assert env2.first_run is False and os.path.exists(os.path.join(env2.vault, expect_note)) and open(os.path.join(env2.profile, "data", "marker")).read() == "kept"
+                assert env2.first_run is False and os.path.exists(os.path.join(env2.vault, expect_note)) and os.path.exists(os.path.join(env2.vault, "Kept.md")) and open(os.path.join(env2.profile, "data", "marker")).read() == "kept"
                 assert not os.path.exists(os.path.join(env2.profile, "data", "fake-secrets"))
 
 
@@ -1445,3 +1448,130 @@ def the_latex_points_say_run_memory_py_tex_first_and_use_the_prepared_tree_and_t
             os.environ["HOME"] = real_home or ""
         copy = os.path.join(env.dir, "texlive")
         assert opts[:2] == ["--mount", f"{copy}:{copy}:ro"] and os.path.isfile(os.path.join(copy, "bin", "x86_64-linux", "lualatex")) and opts[3].startswith(f"PATH={copy}/bin/x86_64-linux:")
+
+
+def book_run(tmp, book_note=None):
+    """A G5 run folder before `jointrun.prepare`: the kept F2 (vault with grants, a synced note and the ledger, in git; its profile) and the book's generated vault."""
+    import subprocess
+
+    import drivers
+
+    keep, src = os.path.join(tmp, "keep"), os.path.join(tmp, "src")
+    kept = os.path.join(keep, "vault")
+    for root in (kept, src):
+        os.makedirs(os.path.join(root, ".shale"))
+        write(root, "Notiz.md", "x\n" * 20)
+    write(os.path.join(kept, ".shale"), "settings.json", '{"addon_grants": {"zammad": {"folders": ["addons"]}}}')
+    write(os.path.join(src, ".shale"), "settings.json", "{}")
+    for folder, name, text in ((kept, "addons/ticket.md", "synced\n"), (kept, ".shale/addon-ledger/zammad.jsonl", "{}\n"), (src, "Buch/Buch.md", "# Das Buch\n"), (src, "Buch-Einzelnote.md", book_note or "# Das Buch\n")):
+        os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+        write(folder, name, text)
+    env_git = {**drivers.GIT_ENV, "HOME": tmp, "GIT_AUTHOR_NAME": "Perf", "GIT_AUTHOR_EMAIL": "perf@example.invalid", "GIT_COMMITTER_NAME": "Perf", "GIT_COMMITTER_EMAIL": "perf@example.invalid"}
+    for root in (kept, src):
+        for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "as made"]):
+            subprocess.run(["git", "-C", root, *cmd], check=True, env=env_git)
+    os.makedirs(os.path.join(keep, "profile", "config", "shale"))
+    write(os.path.join(keep, "profile", "config", "shale"), "config.toml", 'enabled_addons = ["latex"]\n')
+    acctrun, env = acct_env(os.path.join(tmp, "e")) if os.makedirs(os.path.join(tmp, "e")) is None else (None, None)
+    env.dir, env.first_run, env.copies, env.keep = os.path.join(tmp, "run"), False, {}, {"dir": keep}
+    os.makedirs(env.dir)
+    env.profile = os.path.join(env.dir, "profile")
+    env.spec, env.cfg, env.acct = {"vault_src": src, "tools": {}}, {"run": {}}, {"post_index_keep": 1}
+    env.p = {"kinds": [], "addons": [], "work": "book", "engine": "latex", "git": True}
+    return env
+
+
+def with_stubs(run):
+    import accounts
+    import acctrun
+    import jointrun
+
+    real = accounts.plan_joint, accounts.append_cas, acctrun.install_tools
+    accounts.plan_joint = lambda *a, **k: {"feeds": [], "fake_secrets": None, "ca_bundle": "", "ca_files": [], "parts": {}, "expect": {}}
+    accounts.append_cas, acctrun.install_tools = lambda *a: None, lambda env: None
+    try:
+        run(jointrun.prepare)
+    finally:
+        accounts.plan_joint, accounts.append_cas, acctrun.install_tools = real
+
+
+# spec: DEV-219
+@test
+def the_book_points_start_from_the_kept_vault_with_the_book_and_the_tex_set_laid_over_it_and_committed():
+    """prepare of G5: grants, synced notes and ledger of the kept vault, the book and the TeX set of its template, all committed, `[tex]` in the kept settings; no kept file overwritten"""
+    import subprocess
+
+    def run(prepare):
+        with Tmp() as tmp:
+            env = book_run(tmp)
+            prepare(env)
+            for name in ("addons/ticket.md", ".shale/addon-ledger/zammad.jsonl", "Buch/Buch.md", "Buch-Einzelnote.md", "templates/tex/thesis/set.toml"):
+                assert os.path.isfile(os.path.join(env.vault, name)), name
+            assert "addon_grants" in open(os.path.join(env.vault, ".shale", "settings.json")).read()
+            assert 'engine = "System"' in open(os.path.join(env.profile, "config", "shale", "config.toml")).read()
+            left = subprocess.run(["git", "-C", env.vault, "status", "--porcelain", "--", "Buch", "Buch-Einzelnote.md", "templates", "addons"], capture_output=True, text=True, check=True).stdout
+            assert left == "", left
+
+    with_stubs(run)
+
+
+# spec: DEV-219
+@test
+def a_book_that_cannot_be_laid_over_the_kept_vault_fails_the_run_with_a_reason():
+    """prepare of G5: a file in both with other content, or a book's vault that adds no book file, is a failure with a reason and nothing copied"""
+    import jointrun
+
+    def run(prepare):
+        with Tmp() as tmp:
+            env = book_run(tmp)
+            write(os.path.join(env.spec["vault_src"]), "Notiz.md", "other\n")
+            try:
+                prepare(env)
+                raise AssertionError("refused")
+            except RuntimeError as e:
+                assert "in both with other content" in str(e) and "Notiz.md" in str(e), e
+            assert not os.path.exists(os.path.join(env.vault, "Buch"))
+        with Tmp() as tmp:
+            src, dst = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+            os.makedirs(src)
+            os.makedirs(dst)
+            write(src, "Neu.md", "n\n")
+            try:
+                jointrun.lay_book(src, dst)
+                raise AssertionError("refused")
+            except RuntimeError as e:
+                assert "no file of the book" in str(e) and not os.listdir(dst), e
+
+    with_stubs(run)
+
+
+# spec: DEV-219
+@test
+def an_export_in_the_container_that_wrote_no_file_is_a_failure_with_its_words_and_capped_when_the_cap_ended_it():
+    """run_book: the exit code and the last words of the export are in the reason; after a kill of the cap it is the cap's result"""
+    import jointrun
+    import runone
+
+    for cap, want in ((None, RuntimeError), (FakeCap(first_kill=3.0), runone.CapEnded)):
+        with Tmp() as tmp:
+            acctrun, env = acct_env(tmp)
+            env.out, env.podman, env.p, env.cap = os.path.join(tmp, "o"), "podman", {"template": "thesis/thesis-book"}, cap
+            os.makedirs(env.out)
+            env.fence = FakeFence()
+            env.sampler = type("Sampler", (), {"run_time": staticmethod(lambda: 1.0)})()
+
+            def start(argv, *_):
+                write(env.out, "export.rc", "2\n")
+                write(env.out, "export.log", "template not found\n")
+                return 0, "", ""
+
+            env.run = start
+            real = jointrun.tick, jointrun.exec_roots
+            jointrun.tick, jointrun.exec_roots = lambda env: None, lambda env: []
+            try:
+                jointrun.run_book(env)
+                raise AssertionError("failed")
+            except want as e:
+                assert cap or "exit code 2" in str(e) and "template not found" in str(e), e
+            finally:
+                jointrun.tick, jointrun.exec_roots = real
