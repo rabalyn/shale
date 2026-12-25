@@ -305,3 +305,30 @@ def the_zammad_point_claims_the_sync_of_its_add_on_for_the_container():
             assert json.load(f) == {"version": 1, "addons": {"zammad": {"other": 1, "sync-device": "shale-ui"}}}
     with open(os.path.join(memory.ROOT, "tests", "ui-env", "ui-env.sh")) as f:
         assert "--hostname shale-ui" in f.read()
+
+
+@test
+def the_archive_room_is_found_by_the_start_of_its_name():
+    """spec: DEV-209. The seeding calls the rooms `Mem Room 0000 <words>`."""
+    import io
+    import subprocess as sp
+    import unittest.mock
+
+    names = {"!a": "Mem Room 00001 x", "!b": "Mem Room 0000 Repeat invoice"}
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout, context):
+        url = req.full_url
+        if url.endswith("/joined_rooms"):
+            return Reply(json.dumps({"joined_rooms": list(names)}).encode())
+        room = "!a" if "%21a" in url else "!b"
+        return Reply(json.dumps({"name": names[room]}).encode())
+
+    with Tmp() as tmp, unittest.mock.patch.object(sp, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "tok", "")), unittest.mock.patch("ssl.create_default_context", lambda **k: None):
+        assert accounts.matrix_room({"root": tmp, "env": {}, "dir": tmp, "port": 1}, "Mem Room 0000", opener) == "!b"

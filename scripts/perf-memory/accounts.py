@@ -256,7 +256,7 @@ def matrix_room(copy, name, opener=urllib.request.urlopen):
 
     for room in get("/joined_rooms")["joined_rooms"]:
         try:
-            if get(f"/rooms/{urllib.request.quote(room, safe='')}/state/m.room.name").get("name") == name:
+            if get(f"/rooms/{urllib.request.quote(room, safe='')}/state/m.room.name").get("name", "").split()[:len(name.split())] == name.split():  # the seeding adds words to the name: "Mem Room 0000 Repeat invoice ..."
                 return room
         except OSError:
             continue
