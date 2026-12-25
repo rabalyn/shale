@@ -197,7 +197,7 @@ class Stacks:
 
     def script_env(self, copy):
         tool = {"SHALE_MATRIX_SEED_BIN": self.tools["matrix-seed"]} if copy["kind"] == "matrix" and self.tools.get("matrix-seed") else {}  # the encrypted rooms are made by it
-        return {**{k: v for k, v in os.environ.items() if k in ("PATH", "XDG_RUNTIME_DIR", "HOME", "LANG")}, **copy["env"], **tool}
+        return {**{k: v for k, v in os.environ.items() if k in ("PATH", "XDG_RUNTIME_DIR", "HOME", "LANG", "TMPDIR")}, **copy["env"], **tool}  # TMPDIR: scratch must not land in /tmp, which is memory
 
     def seed_cmd(self, copy, now, extra):
         cmd = [sys.executable, os.path.join(self.root, "scripts", "perf-memory", "seed", "seed.py"), SEED_KIND[copy["kind"]], "--size", copy["size"], "--dir", copy["dir"]]

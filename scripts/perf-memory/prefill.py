@@ -53,6 +53,16 @@ def name_of(kind, size, extra=()):
     return f"{kind}-{size}{tail}"
 
 
+def filled(rec, kind, size):
+    """Whether a copy needs no filling: complete, and made by the seeding as it is today."""
+    return bool(rec and rec.get("complete") and rec.get("version") == version_of(kind, size))
+
+
+def filling_env(kind):
+    """What a server is started with only while it is filled: Synapse commits without waiting for the disk (it is what its filling waits for)."""
+    return {"SHALE_MATRIX_ENV_PYTHONPATH": "/seed/fastsqlite"} if kind == "matrix" else {}
+
+
 def needed(config=None):
     """{name: (kind, size, extra, minutes)} of the copies the points of points.toml stand on, the costly ones that were asked for first."""
     if config is None:
@@ -338,11 +348,11 @@ def fill_one(a, pool, kept, name):
     if not kept.lock(name):
         raise stacks.StackFailed("in use")
     rec = kept.record(name)
-    if rec and rec.get("complete"):
+    if filled(rec, kind, size):
         return 0
     if rec is None or rec.get("version") != version_of(kind, size):
         if rec is not None:
-            raise stacks.StackFailed(f"a half filled copy of an older seeding is there: `prefill.py remove --only {name}` first")
+            raise stacks.StackFailed(f"a copy made by an older seeding is there: `prefill.py remove --only {name}` first")
         rec = {"kind": kind, "size": size, "extra": list(extra), "now": a.now, "version": version_of(kind, size), "complete": False, "seconds": 0, "steps": [], "volumes": [], "dirty": None}
         kept.write(name, rec)
     copy = kept.copy_of(pool, kind, size, extra)
@@ -355,6 +365,7 @@ def fill_one(a, pool, kept, name):
         import shutil
 
         shutil.copytree(pool.upstream, upstream, symlinks=True)
+    copy["env"].update(filling_env(kind))
     t0, before = time.monotonic(), rec["seconds"]
 
     def done(step):
@@ -447,7 +458,7 @@ class Job:
 
 def make(a, pool, kept):
     want = needed_or(a)
-    todo = [n for n in want if (not a.only or n in a.only) and not (kept.record(n) or {}).get("complete")]
+    todo = [n for n in want if (not a.only or n in a.only) and not filled(kept.record(n), want[n][0], want[n][1])]
     os.makedirs(kept.root, exist_ok=True)
     stop_file = os.path.join(kept.root, "stop")
     if os.path.exists(stop_file):

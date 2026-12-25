@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "perf-window"))
 import measure  # noqa: E402  (the window rig: Rig, xr_run, build_xrig, keysym)
+import winsize  # noqa: E402
 
 
 ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forge", "matrix")
@@ -186,6 +187,10 @@ class Window:
     def __init__(self, rig, pid, run_dir, registry):
         self.rig, self.pid, self.dir, self.reg, self.n = rig, pid, run_dir, registry, 0
         self.xrig = measure.build_xrig()
+
+    def measure(self):
+        """The window's size now, `WxH` (an xrig script with no action)."""
+        return winsize.size_of(self.xr([], 0, wait=15, focus=False))
 
     def xr(self, lines, tail=1, wait=60, focus=True):
         self.n += 1

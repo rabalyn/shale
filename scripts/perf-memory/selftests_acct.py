@@ -1241,3 +1241,61 @@ def writing_a_file_that_already_holds_the_data_leaves_it_alone():
         common.atomic_write(f, "A=2\n", 0o644)
         with open(f) as r:
             assert r.read() == "A=2\n"
+
+
+# spec: DEV-226
+@test
+def the_scripts_that_fill_a_server_get_the_scratch_folder():
+    """TMPDIR reaches the stack scripts and the seeding: without it their scratch lands in /tmp, which is memory"""
+    old = os.environ.get("TMPDIR")
+    with Tmp() as tmp:
+        sp, _ = pool(tmp, FakeEngine(), "mail")
+        os.environ["TMPDIR"] = tmp
+        try:
+            assert sp.script_env({"kind": "mail", "env": {}})["TMPDIR"] == tmp
+        finally:
+            if old is None:
+                del os.environ["TMPDIR"]
+            else:
+                os.environ["TMPDIR"] = old
+
+
+# spec: DEV-228
+@test
+def a_copy_made_by_another_version_of_the_seeding_is_filled_again():
+    """`make` leaves only a copy that is complete and made by the seeding of today: the stage would not use another one"""
+    import prefill
+
+    now = prefill.version_of("mail", "tiny")
+    assert prefill.filled({"complete": True, "version": now}, "mail", "tiny")
+    assert not prefill.filled({"complete": True, "version": "0"}, "mail", "tiny")
+    assert not prefill.filled({"complete": False, "version": now}, "mail", "tiny") and not prefill.filled(None, "mail", "tiny")
+
+
+# spec: DEV-233
+@test
+def the_estimate_counts_the_longer_settle_and_says_what_kept_copies_save():
+    """A2 settles 4 minutes longer per run, a joint point twice that; a copy that the point before stands on is started once"""
+    pts = [{"id": "A2", "runs": 5, "minutes": 15, "driver": "settle"},
+           {"id": "C1-small", "runs": 2, "minutes": 10, "driver": "acct-mail", "kind": "mail", "size": "small", "seed_minutes": 7},
+           {"id": "C1-again", "runs": 2, "minutes": 10, "driver": "acct-mail", "kind": "mail", "size": "small", "seed_minutes": 7},
+           {"id": "F1", "runs": 1, "minutes": 5, "driver": "acct-joint", "kinds": ["mail"], "size": "small", "seed_by_kind": {"mail": 7}}]
+    assert memory.totals(pts) == {"runs_min": 40, "settle_min": 28, "seed_min": 7, "start_min": 2}
+
+
+# spec: DEV-228
+@test
+def only_a_matrix_server_being_filled_commits_without_waiting_for_the_disk():
+    """the folder the variable names holds the module that does it, and a connection it opens has synchronous off"""
+    import sqlite3
+    import subprocess
+    import sys
+
+    import prefill
+
+    assert prefill.filling_env("zammad") == {} and prefill.filling_env("matrix") == {"SHALE_MATRIX_ENV_PYTHONPATH": "/seed/fastsqlite"}
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "matrix-env", "seed", "fastsqlite")
+    with Tmp() as tmp:
+        code = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA synchronous').fetchone()[0])"
+        out = subprocess.run([sys.executable, "-c", code, os.path.join(tmp, "a.db")], env={**os.environ, "PYTHONPATH": folder}, capture_output=True, text=True, check=True).stdout
+        assert out.strip() == "0"
