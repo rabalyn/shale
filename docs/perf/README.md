@@ -687,7 +687,7 @@ pictures in a second phase), B1 to B5 one feature on (git sync with a local bare
 
 ```sh
 python3 scripts/perf-memory/memory.py tex                         # once: the TeX Live of the local test image for the LaTeX points (D3, D6, H3, G5, G6)
-python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates)
+python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates), with the longer settle, and the total with servers filled ahead
 python3 scripts/perf-memory/memory.py estimate --stage 1 --measured   # read only: the measured minutes, seeding and servers' memory of the result file next to them
 python3 scripts/perf-memory/memory.py dry-run --stage 1 --binary B --addons DIR [--tool ffmpeg=DIR …]
 python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR [--data FILE] [--tool lualatex=DIR] [--series SERIES_DIR]   # data and series default to the state folder

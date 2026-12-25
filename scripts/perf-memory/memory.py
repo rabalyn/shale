@@ -933,11 +933,30 @@ def cmd_list(a):
     return 0
 
 
+KEPT_START_MIN, ROOM_PERCENT = 2, 10  # restoring, starting and counting one kept copy (tiny ones took under 80 s); room for runs that are repeated
+
+
+def totals(pts):
+    """Minutes of the points as `estimate` adds them up: the table's runs, the longer settle it does not count, the seeding, and what starting kept copies takes instead."""
+    starts, prev = 0, set()
+    for p in pts:
+        keys = set(needs.seed_keys(p))
+        starts += len(keys - prev)
+        prev = keys
+    settle = sum(LONG_SETTLE_EXTRA_S * (2 if needs.is_joint(p) else 1) * p["runs"] for p in pts if p["id"] in LONG_SETTLE_POINTS) // 60
+    return {"runs_min": sum(p["minutes"] for p in pts), "settle_min": settle, "seed_min": needs.seed_total(pts), "start_min": starts * KEPT_START_MIN}
+
+
 def cmd_estimate(a):
     cfg = load_cfg()
     pts = select(cfg, a.points, a.stage)
-    mins, seed = sum(p["minutes"] for p in pts), needs.seed_total(pts)  # a copy that the point before it stands on too is seeded once
-    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
+    t = totals(pts)
+    total = t["runs_min"] + t["settle_min"] + t["seed_min"]
+    kept = t["runs_min"] + t["settle_min"] + t["start_min"]
+    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {total} min ({total / 60:.1f} h), of them {t['seed_min']} min ({t['seed_min'] / 60:.1f} h) for making and seeding the stacks and {t['settle_min']} min for the longer settle of "
+          f"{', '.join(LONG_SETTLE_POINTS)}; the table's estimates until a stage has measured them")
+    print(f"with the servers filled ahead (--prefilled): about {kept} min ({kept / 60:.1f} h, {t['start_min']} min of it for starting {t['start_min'] // KEPT_START_MIN} kept copies); "
+          f"with {ROOM_PERCENT} % room for repeated runs {kept * (100 + ROOM_PERCENT) // 100} min ({kept * (100 + ROOM_PERCENT) / 6000:.1f} h)")
     if a.measured:
         return print_measured(cfg, pts, a.data or os.path.join(state.state_dir(a.state_dir), "memory.jsonl"))
     return 0

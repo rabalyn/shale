@@ -1270,3 +1270,14 @@ def a_copy_made_by_another_version_of_the_seeding_is_filled_again():
     assert prefill.filled({"complete": True, "version": now}, "mail", "tiny")
     assert not prefill.filled({"complete": True, "version": "0"}, "mail", "tiny")
     assert not prefill.filled({"complete": False, "version": now}, "mail", "tiny") and not prefill.filled(None, "mail", "tiny")
+
+
+# spec: DEV-233
+@test
+def the_estimate_counts_the_longer_settle_and_says_what_kept_copies_save():
+    """A2 settles 4 minutes longer per run, a joint point twice that; a copy that the point before stands on is started once"""
+    pts = [{"id": "A2", "runs": 5, "minutes": 15, "driver": "settle"},
+           {"id": "C1-small", "runs": 2, "minutes": 10, "driver": "acct-mail", "kind": "mail", "size": "small", "seed_minutes": 7},
+           {"id": "C1-again", "runs": 2, "minutes": 10, "driver": "acct-mail", "kind": "mail", "size": "small", "seed_minutes": 7},
+           {"id": "F1", "runs": 1, "minutes": 5, "driver": "acct-joint", "kinds": ["mail"], "size": "small", "seed_by_kind": {"mail": 7}}]
+    assert memory.totals(pts) == {"runs_min": 40, "settle_min": 28, "seed_min": 7, "start_min": 2}
