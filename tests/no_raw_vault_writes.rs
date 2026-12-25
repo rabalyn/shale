@@ -311,7 +311,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/ignore.rs", "ignored_by", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/git/incoming.rs", "place_copy_except", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
     ("src/git/incoming.rs", "restore_kept", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
-    ("src/git/incoming.rs", "shelve", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
+    ("src/git/incoming.rs", "shelve_in", "only reached from functions that hold the guard: the merge of the sync and the joining of a history"),
     ("src/git/install.rs", "build", "the target is in no vault: the git Shale installs for itself"),
     ("src/git/install.rs", "put_in_place", "the target is in no vault: the git Shale installs for itself"),
     ("src/git/install.rs", "remove", "the target is in no vault: the git Shale installs for itself"),
