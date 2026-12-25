@@ -735,6 +735,9 @@ Shale was swapped is `void`. Both are made once more; void twice is "not measura
 **Deadline (DEV-233).** `start --deadline "YYYY-MM-DD HH:MM"` starts no run that is expected to end after it, ends the
 stage and lists what is missing in `status`.
 
+**Trying the faults (DEV-234).** `python3 scripts/perf-memory/faults.py --dir <folder>` makes four faults with stand-in
+programs (limits of at most 300 MB) and says whether each is handled.
+
 **Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
 `prefill.py` made; `status` says whether a stage does.
 
