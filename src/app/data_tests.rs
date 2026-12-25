@@ -477,6 +477,7 @@ fn restore_last_deleted_puts_the_item_back_and_refuses_when_the_place_is_taken()
     // newest first
     app.actions.push(Action::RestoreTrashed);
     app.process_actions();
+    app.finish_move_job();
     assert_eq!(crate::note_props::unstamped(&read(&d, "y/N.md")), "other\n");
     assert!(toasted(&app, "Restored"), "{:?}", app.toasts);
     // something else took the place of the next one: it stays in the trash
