@@ -238,9 +238,25 @@ def check_places(points):
             sys.exit("memory.py: `podman unshare` does not work here, so the PSS of Shale in its container cannot be read: the harness does not run (" + err.strip()[-120:] + ")")
 
 
+# the memory a try-out (`--trial`, DEV-236) leaves to whatever else the machine does
+TRIAL_SPARE_MB = 6 * 1024
+
+
+def trial_refusal(facts, min_free_gb, need_mem_mb):
+    """Why a try-out does not start: a try-out runs beside builds and tests, but never takes the memory they may need, and never waits."""
+    why = guards.classify(facts, min_free_gb, 0)
+    if why["disk"]:
+        return why["disk"][0]
+    if need_mem_mb > facts["mem_mb"] - TRIAL_SPARE_MB:
+        return f"too big for a try-out now: the point needs {need_mem_mb} MB, {facts['mem_mb']} MB are available and {TRIAL_SPARE_MB} MB stay free"
+    return None
+
+
 def wait_ready(a, cfg, p, on_wait):
     """Before a run: go, wait for a build or test run (up to `busy_wait_s`) or for memory (up to `clear_wait_s`); a disk shortage stops the stage."""
     g = cfg["guards"]
+    if getattr(a, "trial", False):
+        return trial_refusal(guards.gather(a.run_dir, LOCK_SCRIPT, extra=g.get("extra_paths", ())), g["min_free_gb"], p["need_mem_mb"])
     started = time.monotonic()
     while True:
         why = guards.classify(guards.gather(a.run_dir, LOCK_SCRIPT, extra=g.get("extra_paths", ())), g["min_free_gb"], p["need_mem_mb"])
@@ -256,10 +272,10 @@ def wait_ready(a, cfg, p, on_wait):
         time.sleep(30 if why["busy"] else 10)
 
 
-def child_run(spec_path, result_path, limit_s, place="unshare"):
+def child_run(spec_path, result_path, limit_s, place="unshare", trial=False):
     """The run in a child under the test lock, in the place of its driver (`unshare -rn` or `podman unshare`); stopped by its process group (all of it is ours)
     at the hard limit and on Ctrl-C or SIGTERM."""
-    cmd = [LOCK_SCRIPT, "run", "--", *drivers.PLACES[place], sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
+    cmd = [*([] if trial else [LOCK_SCRIPT, "run", "--"]), *drivers.PLACES[place], sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
     proc = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, env={**os.environ, NS_ENV: place})
     try:
         proc.wait(timeout=limit_s)
@@ -320,7 +336,7 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             return {**runone.skeleton(spec), "outcome": "void", "reason": bound, "largest": guards.largest_programs()}, "memory"
         with open(spec_path, "w") as f:
             json.dump(spec, f)
-        hung = child_run(spec_path, result_path, limit, drivers.place_of(p))
+        hung = child_run(spec_path, result_path, limit, drivers.place_of(p), getattr(a, "trial", False))
         # after a normal end and after a kill at the hard limit: stop what is left (this process is the subreaper, so what lost its parent is its child)
         runenv.reap(memsample.ProcFS(), os.getpid(), run_dir, os.path.join(spec["run_dir"], "members.json"))
         if drivers.place_of(p) == "podman":
@@ -343,7 +359,7 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
         if hung:
             rec["outcome"], rec["reason"] = "failed", hung
         judge(rec, result["guard"])
-        if not rec["disturbances"] or attempt == g["repeat_on_disturbance"]:
+        if not rec["disturbances"] or attempt == g["repeat_on_disturbance"] or getattr(a, "trial", False):
             rec["disturbances"] += notes
             return rec, result["guard"]
         notes.append("repeated once: " + "; ".join(rec["disturbances"]))
@@ -583,6 +599,8 @@ class Stage:
             settled = any(self.outcomes.get((p["id"], k)) in SETTLED_AS for k in range(1, n))
             rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled, lambda: self.fits_deadline(p, records))
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
+            if getattr(a, "trial", False):
+                rec[0]["trial"] = True
             if "prefilled" in rec[0]:
                 rec[0]["prefilled"] = {k: memdata.scrub(v) for k, v in rec[0]["prefilled"].items()}
             safe_append(a.data, rec[0])
@@ -785,7 +803,7 @@ class Stage:
                 return stub, None
         busy = wait_ready(a, cfg, p, lambda why: self.update(note=why))
         if busy:
-            stub.update(outcome="failed", reason=busy)
+            stub.update(outcome="skipped" if getattr(a, "trial", False) else "failed", reason=memdata.scrub(busy))
             return stub, None
         if needs.is_joint(p):
             return self.one_joint(folders, p, n, vaults, build, stub)
@@ -836,6 +854,7 @@ def add_run_args(ap):
     ap.add_argument("--build-profile")
     ap.add_argument("--skip-latex", action="store_true", help="start although the LaTeX points have no TeX (run `memory.py tex` first): they are recorded as skipped")
     ap.add_argument("--check-only", action="store_true", help="look at the guards once and say whether a run would start")
+    ap.add_argument("--trial", action="store_true", help="try the points out beside builds and test runs (no test lock): the records say `trial`, never count and are never published; a point that needs more than the available memory less 6 GB is skipped; not for `start`")
 
 
 def sha256_of(path):
@@ -902,7 +921,7 @@ def prepare(a):
     try:
         a.run_dir = use_run_root(a) or a.run_dir or cfg["guards"]["run_dir"]
         runenv.refuse_volatile(a.state_dir)
-        a.data = a.data or os.path.join(a.state_dir, "memory.jsonl")
+        a.data = a.data or os.path.join(a.state_dir, "trial.jsonl" if getattr(a, "trial", False) else "memory.jsonl")
         runenv.refuse_volatile(os.path.dirname(os.path.abspath(a.data)))
     except ValueError as e:
         sys.exit("memory.py: " + str(e))
@@ -1073,6 +1092,9 @@ def sleep_lock():
 
 def cmd_start(a, argv, launch=subprocess.run, ask=service.running):
     """Start `run` as a user service of its own (DEV-225); refuses when the sleep lock is refused unless --without-sleep-lock."""
+    if getattr(a, "trial", False):
+        print("memory.py: `--trial` is for trying points out by hand (`run`, `dry-run`); a stage is measured without it")
+        return 2
     cfg, _ = prepare(a)
     sdir = state.state_dir(a.state_dir)
     if state.InstanceLock(sdir).held_elsewhere() or ask(sdir):

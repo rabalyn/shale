@@ -1097,6 +1097,7 @@ import selftests_acct  # noqa: E402,F401  (part C: its tests register themselves
 import selftests_last  # noqa: E402,F401  (the last workloads: their tests register themselves)
 import selftests_oom  # noqa: E402,F401  (running out of memory: their tests register themselves)
 import selftests_window  # noqa: E402,F401  (the window size: their tests register themselves)
+import selftests_trial  # noqa: E402,F401  (try-outs beside builds: their tests register themselves)
 
 
 def run_all():
