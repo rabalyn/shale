@@ -347,7 +347,7 @@ def fill_one(a, pool, kept, name):
         return 0
     if rec is None or rec.get("version") != version_of(kind, size):
         if rec is not None:
-            raise stacks.StackFailed(f"a half filled copy of an older seeding is there: `prefill.py remove --only {name}` first")
+            raise stacks.StackFailed(f"a copy made by an older seeding is there: `prefill.py remove --only {name}` first")
         rec = {"kind": kind, "size": size, "extra": list(extra), "now": a.now, "version": version_of(kind, size), "complete": False, "seconds": 0, "steps": [], "volumes": [], "dirty": None}
         kept.write(name, rec)
     copy = kept.copy_of(pool, kind, size, extra)
