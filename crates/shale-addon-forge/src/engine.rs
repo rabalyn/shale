@@ -189,6 +189,7 @@ impl Engine {
         let old = lock(&self.accounts).insert(id.clone(), Arc::new(config.clone()));
         if old.is_some_and(|o| AccountConfig { repos: config.repos.clone(), ..(*o).clone() } != config) {
             lock(&self.cache).drop_account(&id);
+            self.client.readings.forget(&id);
         }
     }
 
@@ -196,6 +197,7 @@ impl Engine {
     pub fn forget_account(&self, id: &str) {
         lock(&self.accounts).remove(id);
         lock(&self.cache).drop_account(id);
+        self.client.readings.forget(id);
         let prefix = format!("{id}/");
         self.exec.cancel_where(|k| !k.starts_with(&prefix));
     }
@@ -533,6 +535,7 @@ impl Engine {
     pub fn check(&self, net: &dyn Net, account: &str) -> Result<Checked, ForgeError> {
         let config = self.account(account)?;
         let backend = backend_for(config.kind)?;
+        self.client.readings.forget(account);
         backend.check(&Cx { net, client: &self.client, account: &config })
     }
 }
