@@ -353,6 +353,8 @@ mod sinks;
 mod sinks_rows_tests;
 mod sinks_ui;
 #[cfg(test)]
+mod stale_path_tests;
+#[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
 mod book_asks;

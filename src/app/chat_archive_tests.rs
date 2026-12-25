@@ -975,3 +975,33 @@ fn sync_145_the_write_of_a_chat_file_writes_nothing_when_a_folder_was_moved_sinc
     let other = test_dir::TestDir::new("chat-files-moved-other");
     assert!(super::chat_archive::write_file(&crate::git::TreeLock::for_vault(&other), 0, &dir, folder, "b.bin", b"x").is_err());
 }
+
+// spec: VAULT-077, CHAT-420
+#[test]
+fn vault_077_a_chat_file_written_before_a_folder_move_is_linked_where_it_is_after_it() {
+    let mut s = setup("chat-files-linked-after-move");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("a write of a file", |a| a.chat.archive.files.is_writing());
+    // the write ends before the window takes its result in
+    let data = s.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data");
+    let end = Instant::now() + Duration::from_secs(60);
+    let file = loop {
+        if let Some(f) = walk(&data).into_iter().find(|p| p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with(" files"))) {
+            break f;
+        }
+        assert!(Instant::now() < end, "the file was not written");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let root = s.app.vault.as_ref().unwrap().root.clone();
+    let folder = file.parent().unwrap().strip_prefix(&root).unwrap().to_path_buf();
+    s.app.rename(&folder, "Moved files").unwrap();
+    s.run_until("the files", |a| a.chat.archive.files.counts(&chat.account, None).waiting == 0);
+    let note = s.month_note();
+    let links: Vec<&str> = note.split("[[").skip(1).filter_map(|t| t.split("]]").next()).filter(|l| l.contains("/data/")).collect();
+    assert!(!links.is_empty(), "{note}");
+    for l in links {
+        assert!(root.join(l).is_file(), "no file at {l}: {note}");
+    }
+}
