@@ -447,3 +447,17 @@ def a_point_with_a_note_writing_addon_fails_without_its_ledger_file():
         os.makedirs(os.path.join(v, ".shale", "addon-ledger"))
         open(os.path.join(v, ".shale", "addon-ledger", "zammad.jsonl"), "w").close()  # compacted: every note written
         acctrun.require_written(env)
+
+
+@test
+def the_kwin_point_runs_where_the_x11_socket_folder_is_its_own():
+    """spec: DEV-199. kwin refuses a /tmp/.X11-unix that is neither root's nor its own, and root's is nobody's in a user namespace: no Xwayland, no window (H4)."""
+    import subprocess as sp
+
+    import drivers
+
+    place = drivers.place_of(next(p for p in memory.load_cfg()["point"] if p["id"] == "H4"))
+    if sp.run(["unshare", "-rn", "true"], capture_output=True).returncode != 0 or not os.path.isdir("/tmp/.X11-unix"):
+        return "no user namespaces or no /tmp/.X11-unix here"
+    out = sp.run([*drivers.PLACES[place], "stat", "-c", "%u", "/tmp/.X11-unix"], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "0", (out.stdout, out.stderr)

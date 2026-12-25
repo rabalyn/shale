@@ -231,7 +231,7 @@ def check_places(points):
     import measure
 
     places = {drivers.place_of(p) for p in points}
-    if "unshare" in places and not measure.unshare_works():
+    if places & {"unshare", "unshare-kwin"} and not measure.unshare_works():
         sys.exit("memory.py: `unshare -rn` does not work here, so the PSS of Shale cannot be read (it is undumpable): the harness does not run")
     if "podman" in places:
         rc, _, err = stacks.default_runner(["podman", "unshare", "true"], timeout=60)

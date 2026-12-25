@@ -33,7 +33,9 @@ ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forg
 ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive", "acct-joint")
 # where the one-run process of a driver runs (DEV-209): the old drivers under `unshare -rn` (no network, the PSS of the undumpable Shale is readable there), the account
 # drivers under `podman unshare` (the container of ui-env lies in a child user namespace of it, and podman works inside it)
-PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
+# `unshare-kwin` (H4): kwin starts its Xwayland only when /tmp/.X11-unix belongs to root or to it, and the machine's folder of root is nobody's in a user namespace: a folder of its own
+PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"],
+          "unshare-kwin": ["unshare", "-rnm", "sh", "-c", 'mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix && exec "$@"', "sh"]}
 SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 EDITOR_BODY = (700, 330)  # the body of the editor in the 1360 x 840 window (scenarios_ui.EDITOR_BODY)
 GRAPH_BUTTON = (22, 207)  # the ribbon's graph button of the 1360 x 840 window (scenarios_ui.RIBBON)
@@ -45,8 +47,10 @@ class Skipped(Exception):
 
 
 def place_of(p):
-    """The namespace the run of this point's driver is made in: `unshare` (the old drivers) or `podman` (the account drivers)."""
-    return "podman" if p["driver"] in ACCOUNT_DRIVERS else "unshare"
+    """The namespace the run of this point's driver is made in: `unshare` (the old drivers; `unshare-kwin` with a window of kwin) or `podman` (the account drivers)."""
+    if p["driver"] in ACCOUNT_DRIVERS:
+        return "podman"
+    return "unshare-kwin" if p.get("display") == "kwin" else "unshare"
 
 
 def point_addons(p):
