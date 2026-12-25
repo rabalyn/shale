@@ -528,3 +528,21 @@ def the_cores_of_an_export_are_set_before_the_shell_of_the_group_runs():
     argv = runone.export_argv(["shale", "export"], "0,2", "/sys/fs/cgroup/g")
     assert argv[:4] == ["taskset", "-c", "0,2", "sh"] and argv[-2:] == ["shale", "export"]
     assert runone.export_argv(["shale"], None, None) == ["shale"]
+
+
+@test
+def a_restart_of_a_joint_run_is_done_at_once_when_the_stores_grow_by_nothing():
+    """spec: DEV-216. Every kind has what the first sync fetched: no watch may wait for growth, or the restart runs to the stop time."""
+    import jointrun
+    from selftests_last import acct_env
+
+    with Tmp() as tmp:
+        _, env = acct_env(tmp)
+        parts = {"mail": "mail-index", "mastodon": "posts-index", "zammad": "notes", "calendar": "server-log", "forgejo": "server-log", "matrix": "quiet"}
+        env.plan = {"parts": {k: {"sign": s, "count": 100, "patterns": ["x"]} for k, s in parts.items()}}
+        watches = jointrun.watches_for(env, True)
+        for kind, w in watches.items():
+            w.proof = True
+            for t in range(0, 700, 10):
+                w.feed(t, 0.0, 5000, w.kind_expect["count"] if parts[kind] in ("mail-index", "posts-index", "notes") else None)
+            assert w.state() == "done", (kind, w.state())
