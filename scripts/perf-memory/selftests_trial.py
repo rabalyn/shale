@@ -546,3 +546,18 @@ def a_restart_of_a_joint_run_is_done_at_once_when_the_stores_grow_by_nothing():
             for t in range(0, 700, 10):
                 w.feed(t, 0.0, 5000, w.kind_expect["count"] if parts[kind] in ("mail-index", "posts-index", "notes") else None)
             assert w.state() == "done", (kind, w.state())
+
+
+@test
+def the_runtime_folder_of_kwin_is_short_whatever_the_run_folder_is_and_goes_at_the_stop():
+    """spec: DEV-218. H4: below a long run folder Xwayland did not start."""
+    import winsize
+
+    with Tmp() as tmp:
+        long = os.path.join(tmp, "x" * 90)
+        r = winsize.Rig("kwin", long, net=False)
+        run = r.base_env()["XDG_RUNTIME_DIR"]
+        assert len(run) < 40 and os.stat(run).st_mode & 0o777 == 0o700, run
+        r.stop_all()
+        assert not os.path.exists(run)
+        assert winsize.Rig("xvfb", long, net=False).base_env()["XDG_RUNTIME_DIR"] == os.path.join(long, "runtime")
