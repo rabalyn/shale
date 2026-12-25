@@ -14,6 +14,7 @@ on (XWiki, DokuWiki, Typst, LaTeX); the vault is a git repository with a local r
 The servers of the kinds all stand beside Shale (`stacks.ensure_many`), their CAs are in one bundle (`accounts.plan_joint`).
 """
 import filecmp
+import math
 import os
 import shutil
 import subprocess
@@ -263,6 +264,8 @@ class Views:
         self.feed = forgeview.FeedScroll(env) if "mastodon" in watches else None
         self.forge, self.stage = None, "feed" if self.feed else "forge" if "forgejo" in watches else "end"
         self.finished = "forgejo" not in watches and not self.feed
+        if self.feed and "forgejo" in watches:
+            watches["forgejo"].arm(math.inf)  # the forge list is opened only after the feed (minutes with 1,000 posts): until the click nothing can be missing
 
     def round(self, counts, pages, done_at):
         if self.stage == "feed":

@@ -559,7 +559,7 @@ def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_fo
         a = env.acct
         wheels = [x for x in env.win.sent if len(x) == 2]
         click = [i for i, x in enumerate(env.win.sent) if x[0] == "1000 C 22 640"]
-        assert len(click) == 1 and watches["forgejo"].armed is not None and watches["mail"].armed is None
+        assert len(click) == 1 and 0 <= watches["forgejo"].armed < float("inf") and watches["mail"].armed is None
         assert all(w == [f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[: click[0]]), "the feed is scrolled with its pointer before the click"
         assert all(w == [f"0 M {a['forge_pointer']}", f"200 W d {a['feed_wheel_clicks']}"] for w in wheels[click[0] :]) and len(wheels) > click[0]
         d = env.rec["durations"]
@@ -610,6 +610,22 @@ def a_restart_waits_for_the_stores_and_the_log_and_not_for_matrix_and_the_wait_f
     for t in (0, 200, 400):
         w2.feed(t, 0, 0)
     assert w2.state() == "going"
+    # a joint run opens the forge list after the feed: however long the feed is scrolled, the forge is not missing before the click, and `proof_wait_s` after it it is
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.win, env.sampler, env.expect = Win(), FakeSampler(lambda: None), {"count": 1000}
+        forge = syncwatch.Watch({"sign": "server-log", "count": 0}, 300, 0.1, proof_wait_s=300)
+        views = jointrun.Views(env, PLACES, {"mastodon": None, "forgejo": forge})
+        for i in range(40):
+            forge.feed(i * 10.0, 0, 0)
+            views.round({"mastodon": i}, {}, {})
+            assert forge.state() == "going", f"the forge list was not opened yet, {i * 10} s"
+        env.sampler.run_time = lambda: 400.0
+        views.round({"mastodon": 1000}, {}, {"mastodon": 400.0})
+        forge.feed(690.0, 0, 0)
+        assert views.stage == "forge" and forge.state() == "going"
+        forge.feed(700.0, 0, 0)
+        assert forge.state() == "nothing"
 
 
 class FakeFence:
