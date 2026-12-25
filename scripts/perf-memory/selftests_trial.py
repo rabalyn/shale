@@ -1,8 +1,11 @@
 """Self tests of the try-outs beside builds and tests (`--trial`, DEV-236)."""
 
 import argparse
+import json
 import os
 
+import accounts
+import forgeview
 import memdata
 import memory
 from selftests import Tmp, test
@@ -118,6 +121,7 @@ def xrig_brings_its_missing_libraries_into_the_container():
 def the_matrix_copy_is_reached_on_port_443():
     """spec: DEV-209. `shale matrix-signin` is granted port 443 of the typed host only."""
     import accounts
+import forgeview
     import stacks
 
     env = stacks.Stacks("/r", None, runner=lambda *a, **k: (0, "", ""), kept=None).env_of("matrix", "tiny", "/f")
@@ -172,3 +176,25 @@ def the_logs_of_a_failed_run_outlive_its_run_folder():
         memory.keep_logs(run, dest, cap=10)
         assert sorted(os.listdir(dest)) == ["locate.log", "shot.png"]
         assert os.path.getsize(os.path.join(dest, "locate.log")) == 10
+
+
+@test
+def a_forge_vault_records_the_add_on_so_its_icon_is_drawn():
+    """spec: FRG-301"""
+    with Tmp() as tmp:
+        import drivers
+
+        os.makedirs(os.path.join(tmp, ".shale"))
+        with open(os.path.join(tmp, ".shale", "settings.json"), "w") as f:
+            f.write('{"keep": 1, "requires": ["xwiki"]}')
+        plan = accounts.plan("forgejo", {"port": 1, "project": "x", "dir": tmp, "seed": {"counts": {"issues": 1}, "repos": ["a/b"]}}, {}, {}, os.path.join(tmp, "s"), token_of=lambda _: "t")
+        drivers.write_requires(tmp, plan["requires"])
+        with open(os.path.join(tmp, ".shale", "settings.json")) as f:
+            got = json.load(f)
+        assert got == {"keep": 1, "requires": ["forge", "xwiki"]}
+
+
+@test
+def each_click_of_the_forge_list_has_a_time_of_its_own():
+    """spec: DEV-236"""
+    assert forgeview.click_lines([(1, 2), (3, 4), (5, 6)]) == ["1000 C 1 2", "2500 C 3 4", "4000 C 5 6"]

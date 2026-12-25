@@ -74,6 +74,7 @@ def prepare(env):
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
     else:
         drivers.copy_tree(src, env.vault)
+        drivers.write_requires(env.vault, env.plan.get("requires", ()))
         os.makedirs(env.profile, mode=0o700)
         first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
         if first:

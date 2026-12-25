@@ -143,6 +143,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so clicks in its tree choose the repository (forgeview.py)
         out["repo"] = f"{FORGEJO_USER}/{repos[0]}" if repos else ""  # the first favourite of the tree (they are sorted by name), whose Issues list is scrolled
         out["workload"] = "forge"
+        out["requires"] = ["forge"]  # the Forges icon of the ribbon, which the clicks start at, is drawn only in a vault that records the add-on (FRG-301)
         # the proof is the server's log of the LIST requests of the view (`limit=30&page=N`, syncwatch.FORGE_LIST), not the background "did anything change" request (`limit=1&since=`)
         out["expect"] = {"sign": "server-log", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge", "project": copy.get("project"), "service": "forgejo",
                          "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST}
@@ -306,4 +307,5 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
     out["fake_secrets"] = os.path.join(copies["mastodon"]["dir"], "out", "fake-secrets") if "mastodon" in subs else None
     out["ca_bundle"] = os.path.join(copies["matrix"]["dir"], "certs", "ca-bundle.crt")
     out["ca_files"] = [f for k in subs if k != "matrix" for f in [ca_file_of(k, copies[k], root)] if f]
+    out["requires"] = sorted({r for sp in subs.values() for r in sp.get("requires", ())})
     return out
