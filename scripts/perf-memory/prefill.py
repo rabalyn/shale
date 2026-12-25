@@ -297,18 +297,26 @@ class Kept:
                 pool.say(f"kept copy {name}: not restored ({e})")
         return done
 
+    def wipe(self, pool, copy):
+        """Takes away the containers, volumes and folders of a copy: for `remove`, and for one whose first start never finished (the stacks refuse to go on with that)."""
+        if copy["project"]:
+            for n in self.containers(pool, copy["project"]):
+                pool.run([pool.podman, "rm", "-f", "--depend", "-t", "10", n], timeout=600)
+            for v in self.volumes(pool, copy["project"]):
+                pool.run([pool.podman, "volume", "rm", "-f", v], timeout=600)
+            left = self.containers(pool, copy["project"]) + self.volumes(pool, copy["project"])
+            if left:
+                raise stacks.StackFailed("could not be taken away: " + ", ".join(left))
+        rc, _, err = pool.run([pool.podman, "unshare", "rm", "-rf", "--", copy["outer"], self.folder(copy["kept"], "pristine")], timeout=3600)
+        if rc != 0:
+            raise stacks.StackFailed("the folders could not be taken away: " + err.strip()[-200:])
+
     def remove(self, pool, name):
-        """The only way a kept copy goes: by name."""
+        """The only way a filled copy goes: by name."""
         rec = self.record(name)
         if rec is None or not self.lock(name):
             raise stacks.StackFailed(f"no kept copy {name}, or it is in use")
-        copy = self.copy_of(pool, rec["kind"], rec["size"], tuple(rec["extra"]))
-        if copy["project"]:
-            self.stop(pool, copy)
-            for n in self.containers(pool, copy["project"]):
-                pool.run([pool.podman, "rm", n])
-            for v in self.volumes(pool, copy["project"]):
-                pool.run([pool.podman, "volume", "rm", v])
+        self.wipe(pool, self.copy_of(pool, rec["kind"], rec["size"], tuple(rec["extra"])))
         pool.run([pool.podman, "unshare", "rm", "-rf", "--", self.folder(name)], timeout=3600)
         self.unlock(name)
 
@@ -338,6 +346,8 @@ def fill_one(a, pool, kept, name):
         rec = {"kind": kind, "size": size, "extra": list(extra), "now": a.now, "version": version_of(kind, size), "complete": False, "seconds": 0, "steps": [], "volumes": [], "dirty": None}
         kept.write(name, rec)
     copy = kept.copy_of(pool, kind, size, extra)
+    if not rec["steps"]:  # nothing is finished: what an attempt before this one left is not gone on with
+        kept.wipe(pool, copy)
     os.makedirs(copy["outer"], exist_ok=True)
     open(os.path.join(copy["outer"], MARKER), "a").close()
     upstream = os.path.join(copy["outer"], ".work", "upstream")

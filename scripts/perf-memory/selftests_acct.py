@@ -1207,3 +1207,17 @@ def filling_stands_still_only_when_memory_is_short_and_dates_a_day_that_is_past(
         sp, _ = pool(tmp, FakeEngine(), "xwiki")
         cmd = sp.seed_cmd({"kind": "xwiki", "size": "tiny", "dir": "/d", "project": "shale-xwiki-mem-tiny", "port": 1}, "2026-12-25", [])
         assert "--project" not in cmd and "--port" not in cmd
+
+
+# spec: DEV-228
+@test
+def only_remove_takes_a_kept_copy_away_and_it_takes_containers_that_depend_on_each_other():
+    """`remove` takes containers (with those that depend on them), volumes and folders of the named copy, and says so when something stays"""
+    with Tmp() as tmp:
+        sp, engine, kept = kept_copy(tmp)
+        try:
+            sp.kept.remove(sp, "mail-tiny")
+            raise AssertionError("the fake engine still lists the containers")
+        except stacks.StackFailed as e:
+            assert "could not be taken away" in str(e)
+        assert ["podman", "rm", "-f", "--depend", "-t", "10", f"{kept['project']}_a_1"] in [c for c, _ in engine.cmds]
