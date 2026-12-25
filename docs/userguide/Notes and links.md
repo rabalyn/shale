@@ -190,9 +190,12 @@ embeds of notes, pictures, PDFs and other files, Markdown links such as `[x](fol
 file. A note you are editing keeps its unsaved changes while its links are updated. The whole
 rename is one step in the note's history ([[File history]]). The formula SVGs made in a note follow its rename or move (see [[Formulas and the formula builder]]). The setting "Update links in other notes
 when renaming" (on by default) turns this off.
-A rename or move saves your open notes first. While it runs, a box names what is being moved and Shale takes no
-input until it is done; in a large vault that can take some seconds. If a sync is busy with the files, Shale waits
-for it first, and only that wait has **Cancel**.
+A rename or move saves your open notes first. While it runs, a line at the top names what is being moved, and you
+can go on writing in the open notes and text files and switch between their tabs; in a large vault it can take some
+seconds. Everything else waits until it is done: opening and closing tabs, menus, keyboard shortcuts of the program,
+the sidebars and other views, pasting files and following links. What you write is saved when the move is done, under
+the new name; text that stays unsaved for a few seconds is also put into the recovery folder meanwhile. If a sync is
+busy with the files, Shale waits for it first, and only that wait has **Cancel**.
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).
 

@@ -206,6 +206,7 @@ impl ShaleApp {
                 BufferKind::Diagram => self.diagram_tabs.moved(remap),
             }
         }
+        rekey(&mut self.move_job.copies, remap, |_, _| {});
     }
 
     /// The choices the vault's state keeps for text files follow a move (EDIT-315).

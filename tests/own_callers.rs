@@ -18,7 +18,12 @@ const CALLERS: [(&str, usize, &str, &str); 15] = [
     ("src/app/capture.rs", 1, "person", "a capture the person made is written into the note they chose"),
     ("src/app/chat_archive.rs", 1, "rule", "the window's way of writing a chat note (CHAT-411): every writer of the archive goes through it, after owned::edit"),
     ("src/app/drops.rs", 1, "person", "text the person dropped into a note"),
-    ("src/app/move_job.rs", 2, "host-rewrite", "the links of a note that is open (in its buffer, or in the file when the buffer is gone) while what it links to moves (VAULT-072): the text is made by Vault::rewritten_links, which ends in note_rules::rewritten (OWN-013)"),
+    (
+        "src/app/move_job.rs",
+        2,
+        "host-rewrite",
+        "the links of a note that is open (in its buffer, or in the file when the buffer is gone) while what it links to moves (VAULT-072): the text is made by Vault::rewritten_links, which ends in note_rules::rewritten (OWN-013)",
+    ),
     ("src/app/person_link.rs", 1, "person", "a person note the person made from a link (PPL-023)"),
     ("src/app/person_note.rs", 1, "person", "a note the person moved into an address book becomes a person note (PPL-024)"),
     ("src/chat/archive/mod.rs", 1, "rule", "the vault as the archive's NoteIo in the tests"),

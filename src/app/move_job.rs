@@ -18,13 +18,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// How often the folder is read again when the window's index changed during the move, before it is read on the window's thread.
 const REREADS: u8 = 3;
-
-/// How often the window looks for the end of a job (it is woken by the job as well).
-const LOOK: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 #[path = "move_job_tests.rs"]
@@ -100,8 +96,10 @@ pub(crate) struct MoveJob {
     /// a move ended without the lock: the waiting values may still name the old path
     pub(super) unsettled: bool,
     stage: Option<Stage>,
-    /// Where the Cancel button of the overlay was drawn.
-    cancel_at: Option<egui::Rect>,
+    /// The safety copies of the buffers that could not be saved while the move held the files (DATA-042).
+    pub(super) copies: super::move_frame::SafetyCopies,
+    /// The end of the program left the running job to itself: nothing is written from the buffers any more.
+    left: bool,
     /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
     #[cfg(test)]
     pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,
@@ -127,7 +125,7 @@ impl MoveJob {
 
     /// The move holds the lock of the vault's files: whoever would wait for it on the window's thread is refused at once.
     pub(crate) fn holds_tree(&self) -> bool {
-        matches!(self.stage, Some(Stage::Ready { .. } | Stage::Running { .. }))
+        self.left || matches!(self.stage, Some(Stage::Ready { .. } | Stage::Running { .. }))
     }
 
     /// How many hold the lock of the running job: the window, and the job while it has not ended.
@@ -139,12 +137,12 @@ impl MoveJob {
         }
     }
 
-    fn waiting(&self) -> bool {
+    pub(super) fn waiting(&self) -> bool {
         matches!(self.stage, Some(Stage::Waiting { .. }))
     }
 
     /// The path that moves and where to.
-    fn names(&self) -> Option<(String, String)> {
+    pub(super) fn names(&self) -> Option<(String, String)> {
         let (from, to) = match self.stage.as_ref()? {
             Stage::Waiting { ask: Ask::Rename { rel, to, .. }, .. } => (rel, to),
             Stage::Waiting { ask: Ask::Into { rel, into }, .. } => (rel, into),
@@ -671,38 +669,18 @@ impl ShaleApp {
     }
 
     /// The end of the program: a move that has ended is followed, one that runs is left to itself (its journal finishes it at the next start)
-    /// and its lock is free as soon as its thread is done.
+    /// and its lock is free as soon as its thread is done. The buffers then still name the old paths, so nothing is written from them any more:
+    /// what is not saved goes to the recovery folder.
     pub(crate) fn move_job_at_end(&mut self) {
         if matches!(self.move_job.stage, Some(Stage::Running { .. })) {
             self.move_job_poll(0.0);
         }
+        self.move_job.left |= matches!(self.move_job.stage, Some(Stage::Running { .. }));
         self.move_job.stage = None;
     }
 
-    /// Before the window sees the input of a frame: while a move runs nothing typed, clicked, dropped or pasted reaches it. The question of a
-    /// close (VAULT-074) and the Cancel button of the wait for the lock are the exceptions.
-    pub(crate) fn hold_input(&mut self, raw: &mut egui::RawInput) {
-        if !self.move_job.running() || self.close_hold.asking() {
-            return;
-        }
-        let waiting = self.move_job.waiting();
-        let button = self.move_job.cancel_at.filter(|_| waiting);
-        // releases go through, so that a button, key or finger that was down does not stay down for egui; no view is drawn that could use one
-        raw.events.retain(|e| match e {
-            egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) => true,
-            egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: false, .. } => true,
-            egui::Event::Touch { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
-            egui::Event::MouseWheel { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
-            egui::Event::PointerButton { pos, .. } => button.is_some_and(|r| r.contains(*pos)),
-            egui::Event::Key { key: egui::Key::Escape, .. } => waiting,
-            _ => false,
-        });
-        raw.dropped_files.clear();
-        raw.hovered_files.clear();
-    }
-
     /// Whether this frame is not the window's usual one: a session that ends has saved everything and holds the files (DATA-038), and while a move runs
-    /// only its overlay is drawn, so nothing else reads or writes the vault (VAULT-072).
+    /// only what [`ShaleApp::move_frame`] calls runs (VAULT-072).
     pub(super) fn frame_taken(&mut self, ui: &mut egui::Ui) -> bool {
         if self.program_end.ended_by_system() {
             return true;
@@ -712,51 +690,6 @@ impl ShaleApp {
             self.move_frame(ui);
         }
         moving
-    }
-
-    /// The whole frame while a move runs: the job's next step, the overlay, the question of a close and the notices.
-    pub(crate) fn move_frame(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        crate::overlay::begin_frame(&ctx);
-        if self.ctx.is_none() {
-            self.ctx = Some(ctx.clone());
-        }
-        self.move_job_poll(ctx.input(|i| i.time));
-        self.move_overlay(&ctx);
-        self.close_hold_ui(&ctx);
-        self.paint_notices(ui);
-        if self.move_job.running() {
-            ctx.request_repaint_after(LOOK);
-        } else {
-            ctx.request_repaint();
-        }
-    }
-
-    fn move_overlay(&mut self, ctx: &egui::Context) {
-        let Some((from, to)) = self.move_job.names() else { return };
-        let waiting = self.move_job.waiting();
-        let mut cancel = None;
-        let shown = crate::dialog::Dialog::new("move-job", tr("move-job-title")).width(420.0).show_with_footer(
-            ctx,
-            &mut cancel,
-            |ui, _| {
-                crate::theme::paragraph(ui, tr_args("move-job-body", &[("from", from.as_str()), ("to", to.as_str())]));
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(if waiting { tr("move-job-waiting") } else { tr("move-job-working") });
-                });
-                crate::theme::hint(ui, tr("move-job-no-input"));
-            },
-            |ui, cancel| {
-                if waiting {
-                    *cancel = Some(ui.button(tr("close-hold-cancel")));
-                }
-            },
-        );
-        self.move_job.cancel_at = cancel.as_ref().map(|b| b.rect);
-        if waiting && (shown.should_close() || cancel.is_some_and(|b| b.clicked())) {
-            self.cancel_waiting_move();
-        }
     }
 }
 
@@ -791,7 +724,7 @@ impl ShaleApp {
             if !self.move_job.running() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("the move job did not end");
     }

@@ -323,6 +323,7 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod move_frame;
 mod move_job;
 #[cfg(all(test, feature = "bench"))]
 mod move_measure_tests;
@@ -3116,6 +3117,7 @@ impl ShaleApp {
         // first of all, before the tree lock: every open buffer is looked at, so that "since when is something unsaved" is known for whatever
         // set `dirty` and `last_edit`, and a held tree does not hide the first edit (DATA-001)
         self.look_at_buffers();
+        self.drop_safety_copies();
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
@@ -4857,7 +4859,7 @@ impl ShaleApp {
         use crate::script::{Button, Step};
         // (a vault that is still being read holds the script: the window has nothing to type into; a step goes every
         // `pace:step` frames, 6 unless a script says otherwise, and typing and gliding go on between steps, DEV-140)
-        if self.frames < 30 || self.vault_load.is_loading() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
+        if self.frames < 30 || self.vault_load.is_loading() || self.move_job.running() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
             return;
         }
         let Some(step) = self.script.pop() else { return };
@@ -4998,7 +5000,6 @@ impl eframe::App for ShaleApp {
             ctx.request_repaint();
         }
         self.feed_replay(raw);
-        self.hold_input(raw);
         // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
         // all get text without a NUL (#1487)
         if replace_nul_in_input(&mut raw.events) {

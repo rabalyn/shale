@@ -3,7 +3,7 @@
 
 use super::super::idle_tests::W;
 use crate::vault::move_journal::{default_base, journals};
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
+use eframe::egui::{self, PointerButton};
 use shale_fsio::fault::{self, Fault, Step};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,33 +65,6 @@ fn index_is_the_disk(w: &W) {
     assert_eq!(texts(v), texts(&fresh));
 }
 
-fn pos() -> egui::Pos2 {
-    egui::pos2(200.0, 200.0)
-}
-
-/// Everything a person or a system can send.
-fn every_input() -> Vec<Event> {
-    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
-    vec![
-        Event::Text("typed".into()),
-        Event::Paste("pasted".into()),
-        Event::Copy,
-        Event::Cut,
-        key(Key::S),
-        key(Key::P),
-        key(Key::Escape),
-        Event::Ime(egui::ImeEvent::Commit("ime".into())),
-        Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
-        Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel },
-    ]
-}
-
-fn through_the_hook(w: &mut W, events: Vec<Event>) -> egui::RawInput {
-    let mut raw = egui::RawInput { events, dropped_files: vec![std::sync::Arc::new(crate::app::ScriptDrop("dropped.md".into()))], hovered_files: vec![Default::default()], ..Default::default() };
-    eframe::App::raw_input_hook(&mut w.app, w.hl.ctx(), &mut raw);
-    raw
-}
-
 // spec: VAULT-076
 #[test]
 fn vault_076_a_rename_runs_off_the_windows_thread_and_the_window_takes_it_over() {
@@ -108,21 +81,6 @@ fn vault_076_a_rename_runs_off_the_windows_thread_and_the_window_takes_it_over()
     index_is_the_disk(&w);
     assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
     assert!(w.app.toasts.iter().any(|(t, _)| t.starts_with("Renamed to “Other”")), "{:?}", w.app.toasts);
-}
-
-// spec: VAULT-076
-#[test]
-fn vault_076_no_input_reaches_the_window_while_a_move_runs() {
-    let mut w = window("input");
-    let before = through_the_hook(&mut w, every_input());
-    assert!(before.events.len() >= every_input().len() - 1 && !before.dropped_files.is_empty());
-    let open = gate(&mut w);
-    start(&mut w, "Other");
-    let raw = through_the_hook(&mut w, every_input());
-    assert!(raw.events.is_empty(), "{:?}", raw.events);
-    assert!(raw.dropped_files.is_empty() && raw.hovered_files.is_empty());
-    finish(&mut w, open);
-    assert!(!through_the_hook(&mut w, vec![Event::Text("x".into())]).events.is_empty());
 }
 
 // spec: VAULT-076
@@ -291,12 +249,7 @@ fn vault_076_the_wait_for_the_lock_can_be_cancelled_and_ends_by_itself() {
     w.app.start_rename(Path::new(TARGET), "Other").unwrap();
     w.hl.frames(&mut w.app, 2);
     assert!(w.hl.text.iter().any(|(t, _)| t.starts_with("Waiting for the sync")), "{:?}", w.hl.text);
-    // Escape reaches the window while it only waits, and nothing else that is typed
-    let raw = through_the_hook(&mut w, every_input());
-    assert!(raw.events.iter().all(|e| matches!(e, Event::Key { key: Key::Escape, .. })), "{:?}", raw.events);
     let cancel = w.hl.find_label(&mut w.app, "Cancel").center();
-    let click = |pressed| Event::PointerButton { pos: cancel, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    assert_eq!(through_the_hook(&mut w, vec![click(true), click(false)]).events.len(), 2);
     w.hl.click(&mut w.app, cancel, PointerButton::Primary);
     assert!(!w.app.move_job.running());
     // the same wait, left to the clock: it ends after the window's wait for the lock and no sooner
@@ -344,8 +297,6 @@ fn vault_076_a_close_is_held_while_the_job_runs_and_close_now_is_not_swallowed()
     assert!(close(&mut w).contains(&egui::ViewportCommand::CancelClose));
     w.hl.frames(&mut w.app, 2);
     assert!(w.hl.text.iter().any(|(t, _)| t == "Close now"), "{:?}", w.hl.text);
-    // the question takes input, though the move holds everything else
-    assert!(!through_the_hook(&mut w, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]).events.is_empty());
     finish(&mut w, open);
     moved(&w);
 }
@@ -397,12 +348,6 @@ fn vault_076_a_copy_of_pasted_files_that_runs_refuses_the_move() {
     assert!(w.app.start_rename(Path::new(TARGET), "Other").unwrap_err().contains("still being copied"));
     assert!(!w.app.move_job.running());
     assert_eq!(read(&w, TARGET), "the target\n");
-}
-
-/// Frames with these events as the window system hands them over: through the hook first.
-fn hooked(w: &mut W, events: Vec<Event>) {
-    let raw = through_the_hook(w, events);
-    w.hl.frame(&mut w.app, raw.events);
 }
 
 /// Type into the open note that was moved and let it be saved: the text is at the new path only.
@@ -544,26 +489,6 @@ fn vault_076_an_open_note_changed_under_a_failed_move_shows_the_new_text() {
     start(&mut w, "Other");
     w.app.finish_move_job();
     shows_the_other_text(&mut w);
-}
-
-// spec: VAULT-076
-#[test]
-fn vault_076_a_button_let_go_during_a_move_is_up_afterwards() {
-    let mut w = window("release");
-    w.hl.frame(&mut w.app, vec![Event::PointerMoved(pos())]);
-    w.hl.frame(&mut w.app, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
-    assert!(w.hl.ctx().input(|i| i.pointer.primary_down()));
-    let open = gate(&mut w);
-    start(&mut w, "Other");
-    let release = Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
-    let key_up = Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
-    let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::End, pos: pos(), force: None };
-    assert_eq!(through_the_hook(&mut w, vec![release.clone(), key_up, touch]).events.len(), 3);
-    hooked(&mut w, vec![release]);
-    finish(&mut w, open);
-    hooked(&mut w, vec![Event::PointerMoved(pos() + egui::vec2(0.0, 80.0))]);
-    assert!(!w.hl.ctx().input(|i| i.pointer.any_down()));
-    assert!(!w.app.move_job.running());
 }
 
 // spec: VAULT-076
