@@ -99,6 +99,15 @@ class Fence:
         self.proc = self.popen(self.command(options, shale_args), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         log.close()
 
+    def last_words(self):
+        """The end of the log of ui-env.sh, the only place that says why it ended (the run folder with the log is removed after the run)."""
+        try:
+            with open(self.log_path, errors="replace") as f:
+                lines = [x.strip() for x in f.read()[-4000:].splitlines() if x.strip()]
+        except (AttributeError, OSError):
+            return "(no log)"
+        return " / ".join(lines[-3:])[-220:] or "(the log is empty)"
+
     def wait_running(self, timeout_s, sleep=time.sleep, clock=time.monotonic):
         """Waits for the container to run and proves it; `FenceError` with the reason when ui-env ended first or the time is up."""
         end = clock() + timeout_s
@@ -108,7 +117,7 @@ class Fence:
                 self.info = prove_container(info, self.name, self.token, self.profile_dir)
                 return self.info
             if self.proc is not None and self.proc.poll() is not None:
-                raise FenceError(f"ui-env.sh ended with exit code {self.proc.returncode} before the container ran (see the log of the run)")
+                raise FenceError(f"ui-env.sh ended with exit code {self.proc.returncode} before the container ran: {self.last_words()}")
             sleep(1.0)
         raise FenceError(f"the container did not run within {timeout_s} s")
 

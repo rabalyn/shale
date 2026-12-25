@@ -66,3 +66,32 @@ def the_records_of_a_try_out_never_count():
 def a_stage_is_never_started_as_a_try_out():
     """spec: DEV-236"""
     assert memory.cmd_start(argparse.Namespace(trial=True), []) == 2
+
+
+@test
+def ui_env_is_told_it_runs_in_podman_unshare():
+    """spec: DEV-209"""
+    import acctrun
+
+    real = dict(os.environ)
+    os.environ.update({"_CONTAINERS_USERNS_CONFIGURED": "done", "_CONTAINERS_ROOTLESS_UID": "1000", "SECRET_THING": "x"})
+    try:
+        env = acctrun.harness_env()
+    finally:
+        os.environ.clear()
+        os.environ.update(real)
+    assert env["_CONTAINERS_USERNS_CONFIGURED"] == "done" and env["_CONTAINERS_ROOTLESS_UID"] == "1000" and "SECRET_THING" not in env
+
+
+@test
+def an_ui_env_that_ends_early_says_why():
+    """spec: DEV-209"""
+    import fence
+
+    with Tmp() as tmp:
+        log = os.path.join(tmp, "l")
+        with open(log, "w") as f:
+            f.write("a\n\nError: no such thing\n")
+        f = fence.Fence.__new__(fence.Fence)
+        f.log_path = log
+        assert f.last_words() == "a / Error: no such thing"
