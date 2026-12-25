@@ -546,8 +546,9 @@ def execute(spec):
         env.guard = e.kind
         env.rec["outcome"], env.rec["reason"] = "failed", memdata.scrub(str(e))
     except LongerThan:
-        env.rec["outcome"], env.rec["reason"] = "longer-than", f"longer than {env.cfg['run']['stop_s']} s"
-        env.rec["longer_than_s"] = env.cfg["run"]["stop_s"]
+        stop_s = env.p.get("stop_s", env.cfg["run"]["stop_s"])
+        env.rec["outcome"], env.rec["reason"] = "longer-than", f"longer than {stop_s} s"
+        env.rec["longer_than_s"] = stop_s
     except CapEnded as e:  # the memory cap ended a process: a result (DEV-217)
         import jointrun
 

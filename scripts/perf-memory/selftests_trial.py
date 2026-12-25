@@ -491,3 +491,14 @@ def the_joint_profile_that_the_harness_fills_carries_the_marker_of_ui_env():
         s = f.read()
     body = s[s.index("def prepare(env):"):s.index("def tex_options(")]
     assert body.index("os.makedirs(env.profile") < body.index("open(os.path.join(env.profile, PROFILE_MARKER)") < body.index("merge_keyring(")
+
+
+@test
+def a_joint_point_of_the_dry_run_has_time_for_six_kinds_and_two_views():
+    """spec: DEV-199. F1 ended as longer-than 300 s while it was still working."""
+    cfg = memory.load_cfg()
+    _, small = memory.apply_dry(cfg, memory.select(cfg, None, None))
+    by = {p["id"]: p for p in small}
+    assert by["F1"]["stop_s"] == by["G1"]["stop_s"] == 900 and "stop_s" not in by["C1-medium"]
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jointrun.py")) as f:
+        assert 'env.p.get("stop_s", env.cfg["run"]["stop_s"])' in f.read()

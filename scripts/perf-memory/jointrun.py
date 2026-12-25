@@ -238,7 +238,7 @@ def watches_for(env, restart):
 def sync_all(env, watches, place, since):
     """Polls every kind about every `sync_poll_s` until each is done and the scrolling has ended; `LongerThan` at the stop time (with the fraction of each count in the record), a
     `RuntimeError` naming the kind that is stuck or that the server's log never showed."""
-    a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
+    a, end = env.acct, time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"])
     views, done = Views(env, place, watches), env.done_at
     while True:
         tick(env)
@@ -326,7 +326,7 @@ def run_book(env):
     rc, _, err = env.run([env.podman, "exec", "-d", env.fence.name, *argv], None, 120)
     if rc != 0:
         raise RuntimeError(f"the export could not be started in the container (exit {rc}): {err.strip()[-120:]}")
-    end, root = time.monotonic() + env.cfg["run"]["stop_s"], None
+    end, root = time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"]), None
     t0 = env.sampler.run_time()
     while time.monotonic() < end:
         tick(env)
