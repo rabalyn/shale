@@ -99,28 +99,52 @@ fn vault_077_group_lists_of_a_job_that_waits_for_the_folder_when_a_move_is_asked
     nothing_at(&w, "Meeting.md");
 }
 
-/// The note with the lists is renamed, the job is lost after the move, and somebody else has the lock when the window follows it.
+// spec: VAULT-077, VAULT-072
+#[test]
+fn vault_077_a_note_that_goes_to_the_trash_while_group_lists_are_on_their_way_does_not_come_back() {
+    for blocked in [false, true] {
+        let mut w = W::new(if blocked { "stale-group-trash-blocked" } else { "stale-group-trash" });
+        w.quiet_edit("Adressbuch/Team A.md", swapped);
+        let held = blocked.then(|| w.app.sync.tree.try_hold().expect("the folder is free"));
+        w.hl.frame(&mut w.app, vec![]);
+        assert!(w.app.history.groups.running(), "the job runs");
+        if !blocked {
+            let dir = w.dir.to_path_buf();
+            wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).unwrap().contains("(added ")));
+        }
+        w.app.start_trash(Path::new("Meeting.md"), Vec::new());
+        drop(held);
+        w.app.finish_move_job();
+        finish(&mut w);
+        nothing_at(&w, "Meeting.md");
+        marked(&w, "Plan.md");
+    }
+}
+
+/// The note with the lists is moved as the move of the source folders does it: on the disk, while somebody else has the window's lock.
+/// (The move job keeps the lock until the window has followed it, also when the job is lost.)
 fn renamed_without_the_lock(tag: &str) -> (W, crate::git::TreeGuard) {
     let mut w = W::new(tag);
     w.quiet_edit("Adressbuch/Team A.md", swapped);
-    let (open, shut) = std::sync::mpsc::channel::<()>();
-    w.app.move_job.hook = Some(Box::new(move || {
-        let _ = shut.recv();
-    }));
+    let other = w.app.sync.tree.try_hold().expect("the folder is free");
+    std::fs::rename(w.dir.join("Meeting.md"), w.dir.join("Notes.md")).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.follow_later(Path::new("Meeting.md"), Path::new("Notes.md"));
+    (w, other)
+}
+
+// spec: VAULT-077, VAULT-072
+#[test]
+fn vault_077_group_lists_that_wait_reach_the_note_of_a_rename_whose_job_was_lost() {
+    let mut w = W::new("stale-group-job-lost");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
     w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
     w.app.start_rename(Path::new("Meeting.md"), "Notes").unwrap();
-    // polled without a frame, so that no update of the lists starts before the move has the lock
-    w.app.move_job_poll(0.0);
-    w.app.move_job_poll(0.0);
-    open.send(()).unwrap();
-    let mut other = None;
-    let tree = w.app.sync.tree.clone();
-    wait_for("the lost job lets the lock go", || {
-        other = tree.try_hold();
-        other.is_some()
-    });
     w.app.finish_move_job();
-    (w, other.unwrap())
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
 }
 
 // spec: VAULT-077
@@ -276,6 +300,22 @@ mod dropped {
 
     // spec: VAULT-077
     #[test]
+    fn vault_077_a_drop_that_is_still_being_read_is_not_aimed_at_what_went_to_the_trash() {
+        for (at, note, gone) in [("Sub", None, "Sub"), ("Sub", Some("Sub/Inner.md"), "Sub/Inner.md")] {
+            let mut w = W::new(&format!("stale-drop-trash-{}", note.is_some()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            w.app.drag.read_started(&w.app.busy, "Reading the dropped files…", rx, Some((at.into(), note.map(Into::into))));
+            w.app.trash(Path::new(gone));
+            let file = w.file("second.md");
+            tx.send(Ok(crate::import::items_from_paths(&[file]))).unwrap();
+            w.until("the Import dialog", |a| a.drag.pending_drops.is_empty() && a.modal.is_some());
+            assert_ne!(w.dialog().link_into.as_deref(), Some(Path::new("Sub/Inner.md")), "{gone}");
+            assert_eq!(w.dialog().folder.as_str() == "Sub", note.is_some(), "{gone}: the folder is kept when only its note went");
+        }
+    }
+
+    // spec: VAULT-077
+    #[test]
     fn vault_077_a_drop_that_is_still_being_read_goes_to_the_renamed_folder() {
         let w = drop_then_move("Sub", None, "Sub", "Renamed");
         assert_eq!(w.dialog().folder.as_str(), "Renamed");
@@ -291,7 +331,7 @@ mod dropped {
 
 // spec: VAULT-077, DMS-040
 #[test]
-fn vault_077_a_paperless_download_for_a_renamed_note_makes_nothing_at_the_old_path_and_says_so() {
+fn vault_077_a_paperless_download_for_a_renamed_note_reaches_it_under_its_new_name() {
     let mut w = W::new("stale-dms-down");
     let blob_path = w.dir.join("..").join(format!("{}-blob.tmp", w.dir.file_name().unwrap().to_string_lossy()));
     std::fs::write(&blob_path, b"%PDF-1.4 x").unwrap();
@@ -306,6 +346,7 @@ fn vault_077_a_paperless_download_for_a_renamed_note_makes_nothing_at_the_old_pa
         w.app.dms.downloads.is_empty() && w.app.dms.arrived.is_empty()
     });
     nothing_at(&w, "Host.md");
-    assert!(w.read("Guest.md").starts_with("First line"), "{}", w.read("Guest.md"));
-    assert!(w.app.toasts.iter().any(|(m, _)| m.contains("its link")), "{:?}", w.app.toasts);
+    // the download follows the rename (VAULT-072): its link is put where the placeholder was
+    assert!(w.read("Guest.md").starts_with("[[z_media/"), "{}", w.read("Guest.md"));
+    assert!(w.app.toasts.iter().any(|(m, _)| m.contains("saved")), "{:?}", w.app.toasts);
 }

@@ -128,7 +128,7 @@ impl ShaleApp {
     /// "Keep the other": the original stays, the copy goes to the trash.
     pub(crate) fn conflict_keep_other(&mut self, copy: &Path) {
         if self.conflict_pair(copy).is_some() {
-            self.trash(copy);
+            self.start_trash(copy, Vec::new());
         }
     }
 
@@ -188,8 +188,7 @@ impl ShaleApp {
             return;
         }
         self.open(&original, false);
-        self.trash_held(&tree, copy);
-        self.toast(format!("“{name}” has the text of the copy now; the copy and its old text are in the trash"));
+        self.start_trash_held(tree, copy, format!("“{name}” has the text of the copy now; the copy and its old text are in the trash"));
     }
 
     /// Draw the comparison and do what was clicked; false: close it.

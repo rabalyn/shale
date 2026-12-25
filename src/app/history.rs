@@ -246,6 +246,9 @@ fn history_holds_disk(repo: &Repo, abs: &Path, rel: &Path) -> bool {
     history::content_at(repo, "HEAD", rel).is_ok_and(|head| head == disk)
 }
 
+/// The snapshot before a file goes to the trash, to be made under the lock of the files.
+pub(crate) type BeforeTrash = Box<dyn FnOnce(&TreeGuard) -> Option<String> + Send>;
+
 impl ShaleApp {
     /// Does history run now (SYNC-032): it is on, a vault is open, there is a git and, as with the
     /// automatic sync, the window keeps its settings (a window built for a test does not).
@@ -922,15 +925,23 @@ impl ShaleApp {
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
     pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
+        if let Some(why) = self.history_before_trash_later(rel).and_then(|keep| keep(tree)) {
+            self.toast(why);
+        }
+    }
+
+    /// [`ShaleApp::history_before_trash`] for the thread that holds the files: what is to be snapshotted is taken now, the snapshot is made
+    /// when the answer is called, which says why when it could not be kept. None: there is nothing to keep.
+    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<BeforeTrash> {
         let pending = self.history.sched.take_under(rel);
         if pending.is_empty() || !self.history_active() {
-            return;
+            return None;
         }
-        let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, pending)));
-        if let Err(e) = result {
-            self.toast(format!("Could not keep the history: {e}"));
-        }
+        let (git, root, hist, opts) = self.history_job_data()?;
+        Some(Box::new(move |tree: &TreeGuard| {
+            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, pending)));
+            result.err().map(|e| format!("Could not keep the history: {e}"))
+        }))
     }
 
     /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text

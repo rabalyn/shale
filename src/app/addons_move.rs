@@ -487,7 +487,7 @@ impl ShaleApp {
 
     /// Start the move in the background. `asked`: the person clicked Move now, so an empty result is told. False: nothing started.
     pub(crate) fn addons_move_start(&mut self, asked: bool) -> bool {
-        if self.addons_move.running() || self.vault.is_none() || self.remote_changes_vault() {
+        if self.addons_move.running() || self.move_job.running() || self.vault.is_none() || self.remote_changes_vault() {
             return false;
         }
         if self.unsaved_while_busy() {

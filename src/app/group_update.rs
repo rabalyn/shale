@@ -131,6 +131,16 @@ impl GroupWatch {
         self.saved.push(Saved { rel: rel.to_path_buf(), before, after });
     }
 
+    /// The saves and the batches that wait name the notes they write: they follow a move.
+    pub(super) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let saved = self.saved.iter_mut().map(|s| &mut s.rel);
+        for rel in saved.chain(self.waiting.iter_mut().flat_map(|b| b.plans.iter_mut().map(|p| &mut p.rel))) {
+            if let Some(to) = remap(rel) {
+                *rel = to;
+            }
+        }
+    }
+
     /// A job runs or a batch waits for one: the tests wait for it (DEV-041), and leaving the vault waits for it (#1431).
     pub fn running(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
@@ -299,6 +309,10 @@ impl ShaleApp {
             return;
         }
         let Some(open) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // while a move holds the files a batch would name notes that are on their way (VAULT-072)
+        if self.move_job.holds_tree() {
+            return;
+        }
         let Some(batch) = self.history.groups.waiting.pop_front() else { return };
         if batch.root != open {
             // a batch is made for the vault it was made in and is never run in another (#1431)

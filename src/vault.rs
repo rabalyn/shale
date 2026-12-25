@@ -843,6 +843,10 @@ pub struct Vault {
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
+    /// The notes a move job leaves to the window (VAULT-072), set on the job's copy of the index only.
+    pub(crate) claims: Option<move_claims::Claims>,
+    /// Paths of open buffers of which a failed move could not tell where the file is now (VAULT-072): nothing creates a file there.
+    pub(crate) unplaced: std::collections::HashSet<PathBuf>,
     /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
     pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
@@ -880,6 +884,8 @@ pub mod watched;
 
 /// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
 pub(crate) mod move_journal;
+
+pub(crate) mod move_claims;
 
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
@@ -3132,6 +3138,7 @@ impl Vault {
         tree.covers(&self.root)?;
         self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
+        self.refuse_unplaced(rel, &abs)?;
         let disk = Self::read_disk(&abs)?;
         // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text, which has no byte
         // order mark (EDIT-315, #1479)
@@ -3218,6 +3225,7 @@ impl Vault {
     pub fn save_bytes_keeping(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8], base: Stamp, keep: Option<&str>) -> io::Result<(Saved, Option<PathBuf>)> {
         tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
+        self.refuse_unplaced(rel, &abs)?;
         let disk = Self::read_disk(&abs)?;
         if let Some(on_disk) = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
             self.refuse_failed_read(rel, on_disk)?;
@@ -3352,6 +3360,15 @@ impl Vault {
     fn refuse_failed_read(&self, rel: &Path, on_disk: &str) -> io::Result<()> {
         if self.notes.get(rel).is_some_and(|n| n.failed_on(Stamp::of(on_disk))) {
             return self.failed_texts.refuse(&rel_to_string(rel), on_disk).map_err(io::Error::other);
+        }
+        Ok(())
+    }
+
+    /// A buffer of which nobody knows where the file went is not written while there is no file at its path: the save would make a second
+    /// one. A file that is there is saved to as any other, with the conflict check.
+    fn refuse_unplaced(&self, rel: &Path, abs: &Path) -> io::Result<()> {
+        if self.unplaced.contains(rel) && abs.symlink_metadata().is_err() {
+            return Err(io::Error::other(crate::i18n::tr_args("move-job-unplaced", &[("name", rel_to_string(rel).as_str())])));
         }
         Ok(())
     }
@@ -3562,6 +3579,9 @@ impl Vault {
                             if !done.changed.contains(&c) {
                                 done.changed.push(c);
                             }
+                        }
+                        if let Some(claims) = &self.claims {
+                            claims.renamed(&svg, &target);
                         }
                         at = target;
                     }
@@ -3842,19 +3862,8 @@ impl Vault {
                 self.failed_rewrites.push((src, "it was changed by another program meanwhile".into()));
                 continue;
             }
-            let edits: Vec<_> = links
-                .iter()
-                .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
-                .map(|(l, want)| {
-                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
-                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
-                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
-                    };
-                    (range, new, want.clone())
-                })
-                .collect();
-            if edits.is_empty() {
+            let edits = self.link_edits(&src, &text, links.iter().map(|(l, want)| (l, want.as_path())), copied);
+            if edits.is_empty() || (!is_drawing && self.is_the_windows(&src, &text, &links)) {
                 continue;
             }
             if is_drawing {
@@ -3904,6 +3913,28 @@ impl Vault {
             }
         }
         done
+    }
+
+    /// The new text of each link of `text`, a note or drawing at `src`, that does not reach the file named beside it: (range, new text, that
+    /// file). With `copied` (a file and its copy) a link to the copy keeps the old file's name as its text.
+    fn link_edits<'a>(&self, src: &Path, text: &str, links: impl Iterator<Item = (&'a LinkSpan, &'a Path)>, copied: Option<(&Path, &Path)>) -> Vec<(std::ops::Range<usize>, String, PathBuf)> {
+        links
+            .filter(|(l, want)| self.resolve(&l.target, Some(src)).as_deref() != Some(*want))
+            .map(|(l, want)| {
+                let written = self.link_text_for(&markdown::written_target(text, l), want, src);
+                let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                    Some(name) => markdown::replace_target_showing(text, l, &written, &name.to_string_lossy()),
+                    None => (l.target_range.clone(), markdown::replace_target(text, l, &written)),
+                };
+                (range, new, want.to_path_buf())
+            })
+            .collect()
+    }
+
+    /// Whether the window holds the note `src`, so that a move job does not write it (VAULT-072): what its links have to reach is told then.
+    fn is_the_windows(&self, src: &Path, text: &str, links: &[(LinkSpan, PathBuf)]) -> bool {
+        let wanted = || links.iter().map(|(l, want)| (markdown::written_target(text, l), want.clone())).collect();
+        self.claims.as_ref().is_some_and(|c| !c.job_takes(src, wanted))
     }
 
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
@@ -4089,6 +4120,7 @@ impl Vault {
     /// (VAULT-020, VAULT-057). Never replaces: if something is there, it stays and nothing moves.
     /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
+    #[cfg(test)]
     pub fn restore(&mut self, tree: &TreeGuard, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
         self.restore_to(tree, trash_rel, &orig)

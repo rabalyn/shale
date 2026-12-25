@@ -5,7 +5,7 @@
 //!
 //! [`check`] is a pure scan of a folder; the Settings → Vault page runs it in a background job
 //! that Cancel can stop (a task of the busy registry, JOB-012; [`VaultCheck`] holds its state)
-//! and renames through `ShaleApp::rename_path`.
+//! and renames as a job (`ShaleApp::start_rename_all`).
 
 mod outside;
 pub use outside::{check_outside, FolderState, OutsideCheck};
@@ -255,43 +255,13 @@ impl ShaleApp {
 
     /// Rename the findings `which` (indexes into the last result) as VAULT-016 does: deepest
     /// first, so a folder is renamed after what is in it. A name that is taken meanwhile gets a
-    /// number. Tells how many were renamed and what failed, then checks again.
+    /// number. Runs as a job off the window's thread; at the end it tells how many were renamed and
+    /// what failed, then checks again.
     pub(crate) fn rename_findings(&mut self, which: &[usize]) {
         let Some(Ok(found)) = self.vault_check.result.clone() else { return };
-        let mut todo: Vec<&Finding> = which.iter().filter_map(|i| found.get(*i)).filter(|f| f.proposed.is_some()).collect();
+        let mut todo: Vec<Finding> = which.iter().filter_map(|i| found.get(*i)).filter(|f| f.proposed.is_some()).cloned().collect();
         todo.sort_by_key(|f| std::cmp::Reverse(f.rel.components().count()));
-        let (mut done, mut links, mut errors) = (0, 0, Vec::new());
-        for f in todo {
-            match self.rename_finding(f) {
-                Ok(n) => {
-                    done += 1;
-                    links += n;
-                }
-                Err(e) => errors.push(format!("“{}”: {e}", rel_to_string(&f.rel))),
-            }
-        }
-        let mut report = format!("Renamed {done} {}", if done == 1 { "file or folder" } else { "files and folders" });
-        if links > 0 {
-            report.push_str(&format!(", updated links in {links} file(s)"));
-        }
-        if !errors.is_empty() {
-            report.push_str(&format!(". Not renamed: {}", errors.join(", ")));
-        }
-        self.toast(report.clone());
-        self.start_vault_check();
-        self.vault_check.report = Some(report);
-    }
-
-    /// One finding: its proposed name, or the next free one. Returns how many files had links rewritten.
-    fn rename_finding(&mut self, f: &Finding) -> Result<usize, String> {
-        let proposed = f.proposed.as_deref().ok_or("no name fits")?;
-        let root = self.vault.as_ref().ok_or("no vault")?.root.clone();
-        let parent = f.rel.parent().unwrap_or(Path::new(""));
-        // names in the folder now, for a name that was taken after the check
-        let existing: HashSet<String> = std::fs::read_dir(root.join(parent)).map_err(|e| e.to_string())?.flatten().map(|e| name_key(&e.file_name().to_string_lossy())).collect();
-        let name = free_name(proposed, f.is_dir, |n| existing.contains(&name_key(n)));
-        let (changed, _failed) = self.rename_path(&f.rel, &parent.join(name))?;
-        Ok(changed.changed.len())
+        self.start_rename_all(todo);
     }
 }
 
@@ -584,6 +554,7 @@ mod tests {
         assert_eq!(all.len(), 3, "{all:?}");
         let which: Vec<usize> = (0..all.len()).collect();
         app.rename_findings(&which);
+        app.finish_move_job();
         let (x2, dir2, inner2) = ("λ".repeat(98), "δ".repeat(100), "ι".repeat(98));
         assert!(d.join(format!("{x2}.md")).exists() && d.join(format!("{dir2}/{inner2}.md")).exists(), "the folder and what was in it");
         assert!(!d.join(format!("{x}.md")).exists() && !d.join(&dir).exists());
@@ -616,6 +587,7 @@ mod tests {
         let other = format!("{}.md", "Α".repeat(98));
         touch(&d, &other, "other\n");
         app.rename_findings(&[i]);
+        app.finish_move_job();
         let got = format!("{} 2", "α".repeat(97));
         assert_eq!(fs::read_to_string(d.join(format!("{got}.md"))).unwrap(), "A\n");
         assert_eq!(fs::read_to_string(d.join(&other)).unwrap(), "other\n", "nothing is replaced");
@@ -627,6 +599,7 @@ mod tests {
         let none = Finding { rel: PathBuf::from(format!("{c}.md")), is_dir: false, reasons: vec![], proposed: None };
         app.vault_check.result = Some(Ok(vec![none]));
         app.rename_findings(&[0]);
+        app.finish_move_job();
         assert!(d.join(format!("{c}.md")).exists());
         assert!(app.vault_check.report.clone().unwrap().starts_with("Renamed 0 files and folders"));
     }

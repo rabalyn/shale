@@ -252,6 +252,7 @@ fn vault_065_the_trash_dialog_names_the_notes_that_link_the_file_and_cancel_keep
     hl.frames(&mut app, 3);
     assert!(!hl.text.iter().any(|(t, _)| t.contains("link this file")), "{:?}", hl.text);
     click(&mut app, &mut hl, "Move to trash");
+    app.finish_move_job();
     assert!(!d.join("lone.png").exists());
 }
 

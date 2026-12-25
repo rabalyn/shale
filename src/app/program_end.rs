@@ -85,6 +85,12 @@ impl ProgramEnd {
         self.running.is_some()
     }
 
+    /// For the tests: the end of the program runs, without its steps.
+    #[cfg(test)]
+    pub(crate) fn begin_for_test(&mut self) {
+        self.running = Some(Leave::Closed);
+    }
+
     /// For a wait of the window's thread (the lock of the vault's files): is the system's request a reason to stop waiting? Not for the work of a session end itself.
     pub(crate) fn give_up_waiting(&self) -> impl Fn() -> bool {
         let (source, running, deadline) = (self.source, self.running, self.deadline);

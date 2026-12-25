@@ -89,6 +89,11 @@ impl RescanState {
         Self { last: scheduler::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan), listed_after: LISTED_AFTER }
     }
 
+    /// The running scan is of no use: its result is never applied.
+    pub(super) fn drop_flight(&mut self) {
+        self.flight = None;
+    }
+
     /// The vault changed (VAULT-037): the scan of the old one is dropped (its result is never
     /// applied) and the timer starts again. The way a scan is made stays.
     pub(super) fn reset(&mut self) {
@@ -223,6 +228,10 @@ impl ShaleApp {
     /// when it brings something or when a frame waits for its end; a result that brings nothing is taken in by the next frame (PERF-024).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {
         self.tell_unread_notes();
+        // while a move holds the files the index is the one from before it: a scan would take its files for gone and new ones (VAULT-072)
+        if self.move_job.holds_tree() {
+            return;
+        }
         if let Some(v) = self.vault.as_ref() {
             self.rescan.watch.tick(v.uid, &v.root, ctx, |p| v.note_is_as_indexed(p));
         }
@@ -340,7 +349,8 @@ impl ShaleApp {
 
     fn empty_vanished_tabs(&mut self) {
         let Some(v) = self.vault.as_ref() else { return };
-        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).collect();
+        // (a buffer whose file nobody can place keeps its tab: the text in it has to stay in sight)
+        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).chain(v.unplaced.iter().cloned()).collect();
         for t in self.all_tabs_mut() {
             if let Some(p) = t.view.path() {
                 if !files.contains(p) {

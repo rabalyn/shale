@@ -6,23 +6,24 @@
 //! rename routine (`Vault::rename_journaled`, VAULT-075); take the copy over as the window's index and follow the moved files. If the window's
 //! index changed meanwhile, the folder is read again off the window's thread first. No elapsed time decides anything but the wait for the lock.
 
+use super::history::BeforeTrash;
 use super::person_note::PersonMove;
+use super::rename_all_job::Batch;
 use super::{diagram_index, formula_problems, links_message, moved_path, rewrite_problems, ShaleApp};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
-use crate::vault::{move_journal, rel_to_string, LinkUpdate, Vault};
+use crate::people::waiting::Entry;
+use crate::vault::move_claims::{Claims, Wanted};
+use crate::vault::{move_journal, rel_to_string, LinkUpdate, Stamp, Vault, TRASH_DIR};
 use eframe::egui;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::sync::Arc;
 
 /// How often the folder is read again when the window's index changed during the move, before it is read on the window's thread.
 const REREADS: u8 = 3;
-
-/// How often the window looks for the end of a job (it is woken by the job as well).
-const LOOK: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 #[path = "move_job_tests.rs"]
@@ -30,40 +31,107 @@ mod tests;
 
 /// What was asked for.
 pub(crate) enum Ask {
-    Rename { rel: PathBuf, to: PathBuf, notice: Option<String> },
-    Into { rel: PathBuf, into: PathBuf },
+    Rename {
+        rel: PathBuf,
+        to: PathBuf,
+        notice: Option<String>,
+    },
+    Into {
+        rel: PathBuf,
+        into: PathBuf,
+    },
+    /// `named`: the waiting values the question before it named (PPL-067); `said`: what is also told when it is done.
+    Trash {
+        rel: PathBuf,
+        named: Vec<Entry>,
+        said: Option<String>,
+    },
+    /// `from_view`: asked in the Trash tab, which shows a refusal itself.
+    Restore {
+        trash_rel: PathBuf,
+        orig: PathBuf,
+        from_view: bool,
+    },
+    /// "Rename all" of the vault check.
+    Findings(Box<Batch>),
 }
 
 /// A move that was checked while the lock of the files is held.
-struct Plan {
-    rel: PathBuf,
-    to: PathBuf,
-    is_dir: bool,
-    update_links: bool,
-    tell: Tell,
+pub(super) struct Plan {
+    pub(super) rel: PathBuf,
+    pub(super) to: PathBuf,
+    pub(super) is_dir: bool,
+    pub(super) update_links: bool,
+    pub(super) tell: Tell,
+    /// the open notes the job leaves to the window, from its start on
+    pub(super) claims: Option<Claims>,
+}
+
+/// The links of the open notes, by the path each note has after the move.
+type OpenLinks = Vec<(PathBuf, Option<Wanted>)>;
+
+/// Where the file of an open buffer is after a move that failed.
+enum Place {
+    Old,
+    New,
+    /// at both paths, at neither, or one of them cannot be looked at
+    Unknown,
+}
+
+fn place(old: &Path, new: &Path) -> Place {
+    let there = |p: &Path| match p.symlink_metadata() {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    };
+    match (there(old), there(new)) {
+        (Some(true), Some(false)) => Place::Old,
+        (Some(false), Some(true)) => Place::New,
+        _ => Place::Unknown,
+    }
 }
 
 /// What the person is told when it is done.
-enum Tell {
+pub(super) enum Tell {
     Renamed { notice: Option<String> },
     Moved { into: PathBuf, person: Option<PersonMove> },
+    Trashed { named: Vec<Entry>, said: Option<String> },
+    Restored { from_view: bool },
+    Finding(Box<Batch>),
 }
 
-/// What a job brings back: the changed index, the lock it held and how the move ended.
-struct Done {
+/// What a job does on its thread.
+enum Work {
+    Rename,
+    Trash(Option<BeforeTrash>),
+    Restore,
+}
+
+/// What a job of the trash brings back besides.
+#[derive(Default)]
+pub(super) struct Extra {
+    /// where the file is now in the trash
+    pub(super) went: Option<PathBuf>,
+    /// what could not be done beside it
+    pub(super) note: Option<String>,
+}
+
+/// What a job brings back: the changed index and how the move ended.
+pub(super) struct Done {
     vault: Box<Vault>,
-    tree: TreeGuard,
     result: Result<LinkUpdate, String>,
     failed: Vec<(PathBuf, String)>,
+    extra: Extra,
 }
 
-enum Stage {
+pub(super) enum Stage {
     /// The sync has the lock: the only step that can be cancelled.
     Waiting { ask: Ask, since: Option<f64> },
     /// The lock is taken and the move is checked; the job starts with the next frame.
-    Ready { plan: Plan, tree: TreeGuard, reread: bool },
+    Ready { plan: Plan, tree: Arc<TreeGuard>, reread: bool },
     /// The job renames, or reads the folder again (`tries` times so far). `seen` is the count of changes of the window's index at its start.
-    Running { plan: Plan, seen: u64, tries: u8, done: Receiver<Done> },
+    /// `tree` is the window's own hold of the lock, shared with the job: a job that is lost does not free the files before the window has followed.
+    Running { plan: Plan, tree: Arc<TreeGuard>, seen: u64, tries: u8, done: Receiver<Done> },
 }
 
 /// The state of the move job of the window.
@@ -74,14 +142,21 @@ pub(crate) struct MoveJob {
     /// the moves (from, to, a folder) that the waiting updates of the group lists have not followed yet: the move ended without the lock (VAULT-077)
     unfollowed: Vec<(PathBuf, PathBuf, bool)>,
     stage: Option<Stage>,
-    /// Where the Cancel button of the overlay was drawn.
-    cancel_at: Option<egui::Rect>,
+    /// The safety copies of the buffers that could not be saved while the move held the files (DATA-042).
+    pub(super) copies: super::move_frame::SafetyCopies,
+    /// The end of the program left the running job to itself: nothing is written from the buffers any more.
+    left: bool,
+    /// The "Rename all" that has ended and is not told yet: it is, once the files are free.
+    pub(super) report: Option<Box<Batch>>,
     /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
     #[cfg(test)]
     pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,
     /// What a test does on the job's thread after the move, outside its net: a panic here loses the job.
     #[cfg(test)]
     pub(crate) after: Option<Box<dyn FnOnce() + Send>>,
+    /// The next job ends with an error, whatever it did.
+    #[cfg(test)]
+    pub(crate) fail: bool,
     /// The next thread of a job can not be started.
     #[cfg(test)]
     pub(crate) no_thread: bool,
@@ -98,23 +173,51 @@ impl MoveJob {
 
     /// A move was asked for and has not ended.
     pub(crate) fn running(&self) -> bool {
-        self.stage.is_some()
+        self.stage.is_some() || self.has_report()
     }
 
     /// The move holds the lock of the vault's files: whoever would wait for it on the window's thread is refused at once.
     pub(crate) fn holds_tree(&self) -> bool {
-        matches!(self.stage, Some(Stage::Ready { .. } | Stage::Running { .. }))
+        self.left || matches!(self.stage, Some(Stage::Ready { .. } | Stage::Running { .. }))
     }
 
-    fn waiting(&self) -> bool {
+    /// How many hold the lock of the running job: the window, and the job while it has not ended.
+    #[cfg(test)]
+    pub(crate) fn lock_holders(&self) -> usize {
+        match &self.stage {
+            Some(Stage::Running { tree, .. }) => Arc::strong_count(tree),
+            _ => 0,
+        }
+    }
+
+    /// The job takes the file of a buffer away, or puts one there: it is not edited meanwhile.
+    pub(super) fn takes(&self, buffer: &Path) -> bool {
+        let at = match &self.stage {
+            Some(Stage::Waiting { ask: Ask::Trash { rel, .. }, .. }) => rel,
+            Some(Stage::Waiting { ask: Ask::Restore { orig, .. }, .. }) => orig,
+            Some(Stage::Ready { plan, .. } | Stage::Running { plan, .. }) => match plan.tell {
+                Tell::Trashed { .. } => &plan.rel,
+                Tell::Restored { .. } => &plan.to,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        buffer.starts_with(at)
+    }
+
+    pub(super) fn waiting(&self) -> bool {
         matches!(self.stage, Some(Stage::Waiting { .. }))
     }
 
     /// The path that moves and where to.
-    fn names(&self) -> Option<(String, String)> {
+    pub(super) fn names(&self) -> Option<(String, String)> {
         let (from, to) = match self.stage.as_ref()? {
+            Stage::Waiting { ask: Ask::Findings(batch), .. } => return batch.todo.front().map(|f| (rel_to_string(&f.rel), f.proposed.clone().unwrap_or_default())),
             Stage::Waiting { ask: Ask::Rename { rel, to, .. }, .. } => (rel, to),
             Stage::Waiting { ask: Ask::Into { rel, into }, .. } => (rel, into),
+            Stage::Waiting { ask: Ask::Trash { rel, .. }, .. } => return Some((rel_to_string(rel), TRASH_DIR.to_string())),
+            Stage::Waiting { ask: Ask::Restore { trash_rel, orig, .. }, .. } => (trash_rel, orig),
+            Stage::Ready { plan, .. } | Stage::Running { plan, .. } if matches!(plan.tell, Tell::Trashed { .. }) => return Some((rel_to_string(&plan.rel), TRASH_DIR.to_string())),
             Stage::Ready { plan, .. } | Stage::Running { plan, .. } => (&plan.rel, &plan.to),
         };
         Some((rel_to_string(from), rel_to_string(to)))
@@ -133,7 +236,7 @@ impl ShaleApp {
         if v.abs(&to).exists() && !crate::fsutil::is_case_only_rename(&v.abs(rel), &v.abs(&to)) {
             return Err("a file with that name already exists".into());
         }
-        self.start_move_job(Ask::Rename { rel: rel.to_path_buf(), to, notice })
+        self.start_job(Ask::Rename { rel: rel.to_path_buf(), to, notice }, None)
     }
 
     /// [`ShaleApp::move_into`] as a job. `Err`: nothing was started and nothing changed.
@@ -142,7 +245,7 @@ impl ShaleApp {
             return Ok(());
         }
         self.check_move_target(rel, into)?;
-        self.start_move_job(Ask::Into { rel: rel.to_path_buf(), into: into.to_path_buf() })
+        self.start_job(Ask::Into { rel: rel.to_path_buf(), into: into.to_path_buf() }, None)
     }
 
     /// The person note a move makes, if any, and the path `rel` gets in `into`.
@@ -157,7 +260,8 @@ impl ShaleApp {
         Ok((person, to))
     }
 
-    fn start_move_job(&mut self, ask: Ask) -> Result<(), String> {
+    /// `held`: the lock, when the caller has it already and must not let it go before the job (SYNC-145).
+    pub(super) fn start_job(&mut self, ask: Ask, held: Option<TreeGuard>) -> Result<(), String> {
         if self.move_job.running() {
             return Err(self.move_busy_message());
         }
@@ -177,21 +281,44 @@ impl ShaleApp {
                 self.ask_diagrams_to_save();
             }
         }
-        self.move_job.stage = Some(match self.try_hold_sync_tree() {
-            Some(tree) => {
-                let plan = self.plan_move(ask, &tree)?;
-                Stage::Ready { plan, tree, reread: false }
-            }
-            None => Stage::Waiting { ask, since: None },
-        });
+        self.move_job.stage = match held.or_else(|| self.try_hold_sync_tree()) {
+            Some(tree) => self.ready(ask, tree, false)?,
+            None => Some(Stage::Waiting { ask, since: None }),
+        };
         if let Some(ctx) = &self.ctx {
             ctx.request_repaint();
         }
         Ok(())
     }
 
+    /// What was asked for, checked under the lock that was just taken.
+    fn ready(&mut self, ask: Ask, tree: TreeGuard, reread: bool) -> Result<Option<Stage>, String> {
+        Ok(match ask {
+            Ask::Findings(batch) => self.batch_next(batch, Arc::new(tree), reread),
+            ask => {
+                let plan = self.plan_move(ask, &tree)?;
+                Some(Stage::Ready { plan, tree: Arc::new(tree), reread })
+            }
+        })
+    }
+
+    /// Before the job: the trash and a restore leave the other files where they are, so only the buffers of what goes or comes must be saved.
+    fn save_for(&mut self, tree: &TreeGuard, tell: Option<&Tell>, rel: &Path, to: &Path) -> Result<(), String> {
+        let at = match tell {
+            Some(Tell::Trashed { .. }) => rel,
+            Some(Tell::Restored { .. }) => to,
+            _ => return self.save_all_for_move(tree),
+        };
+        self.flush_dirty(tree);
+        match self.first_dirty_buffer(at) {
+            Some(p) if matches!(tell, Some(Tell::Trashed { .. })) => Err(format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at))),
+            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())])),
+            None => Ok(()),
+        }
+    }
+
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
-    fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
+    pub(super) fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
         self.flush_dirty(tree);
         self.groups_before_move();
         match self.dirty_buffers().first() {
@@ -201,20 +328,25 @@ impl ShaleApp {
     }
 
     fn plan_move(&mut self, ask: Ask, tree: &TreeGuard) -> Result<Plan, String> {
-        self.save_all_for_move(tree)?;
         let (rel, to, update_links, tell) = match ask {
+            // (planned one by one: `batch_next`)
+            Ask::Findings(_) => return Err("no name fits".into()),
+            Ask::Trash { rel, named, said } => (rel, PathBuf::new(), false, Tell::Trashed { named, said }),
+            Ask::Restore { trash_rel, orig, from_view } => (trash_rel, orig, false, Tell::Restored { from_view }),
             Ask::Rename { rel, to, notice } => (rel, to, self.cfg.update_links_on_rename, Tell::Renamed { notice }),
             Ask::Into { rel, into } => {
+                self.save_all_for_move(tree)?;
                 let (person, to) = self.check_move_target(&rel, &into)?;
                 (rel, to, true, Tell::Moved { into, person })
             }
         };
+        self.save_for(tree, Some(&tell), &rel, &to)?;
         let v = self.vault.as_ref().ok_or("no vault")?;
         if v.abs(&rel).symlink_metadata().is_err() {
             return Err(tr_args("move-job-gone", &[("name", rel_to_string(&rel).as_str())]));
         }
         let is_dir = v.abs(&rel).is_dir();
-        Ok(Plan { rel, to, is_dir, update_links, tell })
+        Ok(Plan { rel, to, is_dir, update_links, tell, claims: None })
     }
 
     pub(crate) fn move_busy_message(&self) -> String {
@@ -225,17 +357,14 @@ impl ShaleApp {
     /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
     pub(crate) fn move_job_poll(&mut self, now: f64) {
         self.settle_retry();
-        let Some(stage) = self.move_job.stage.take() else { return };
+        let Some(stage) = self.move_job.stage.take() else { return self.tell_batch() };
         self.move_job.stage = match stage {
             Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
             Stage::Ready { plan, tree, reread } => self.move_spawn(plan, tree, reread),
-            Stage::Running { plan, seen, tries, done } => match done.try_recv() {
-                Err(TryRecvError::Empty) => Some(Stage::Running { plan, seen, tries, done }),
-                Ok(done) => self.move_done(plan, seen, tries, done),
-                Err(TryRecvError::Disconnected) => {
-                    self.move_lost(plan);
-                    None
-                }
+            Stage::Running { plan, tree, seen, tries, done } => match done.try_recv() {
+                Err(TryRecvError::Empty) => Some(Stage::Running { plan, tree, seen, tries, done }),
+                Ok(done) => self.move_done(plan, tree, seen, tries, done),
+                Err(TryRecvError::Disconnected) => self.move_lost(plan, &tree),
             },
         };
     }
@@ -255,9 +384,9 @@ impl ShaleApp {
         if self.diagram_tabs.saving().next().is_some() && now - since < super::sync::TREE_WAIT.as_secs_f64() {
             return Some(Stage::Waiting { ask, since: Some(since) });
         }
-        match self.plan_move(ask, &tree) {
-            // the holder of the lock may have changed files that the window has not read yet: the job reads the folder first
-            Ok(plan) => Some(Stage::Ready { plan, tree, reread: true }),
+        // the holder of the lock may have changed files that the window has not read yet: the job reads the folder first
+        match self.ready(ask, tree, true) {
+            Ok(stage) => stage,
             Err(why) => {
                 self.toast(why);
                 None
@@ -265,21 +394,33 @@ impl ShaleApp {
         }
     }
 
-    fn move_spawn(&mut self, plan: Plan, tree: TreeGuard, reread: bool) -> Option<Stage> {
+    fn move_spawn(&mut self, mut plan: Plan, tree: Arc<TreeGuard>, reread: bool) -> Option<Stage> {
         // what the rest of the frame that asked for the move may have typed
-        if let Err(why) = self.save_all_for_move(&tree) {
+        if let Err(why) = self.save_for(&tree, Some(&plan.tell), &plan.rel, &plan.to) {
             self.toast(why);
             return None;
         }
         let seen = self.vault.changes();
-        let vault = self.vault.as_ref()?.detached();
+        let mut vault = self.vault.as_ref()?.detached();
+        // the open notes are the window's: the job does not write them
+        let open = self.notes.iter().filter(|(_, d)| d.unreadable.is_none()).map(|(rel, _)| rel.clone());
+        vault.claims = plan.update_links.then(|| Claims::new(&plan.rel, &plan.to, plan.is_dir, open));
+        plan.claims.clone_from(&vault.claims);
         let (rel, to, update_links) = (plan.rel.clone(), plan.to.clone(), plan.update_links);
         let base = move_journal::default_base();
         let books = self.vdata.settings.book_folders();
+        let work = match &plan.tell {
+            Tell::Trashed { .. } => Work::Trash(self.history_before_trash_later(&rel)),
+            Tell::Restored { .. } => Work::Restore,
+            _ => Work::Rename,
+        };
         #[cfg(test)]
         let (hook, after) = (self.move_job.hook.take(), self.move_job.after.take());
-        let done = self.move_thread((vault, tree), move |(mut vault, tree)| {
-            // the one rename routine, with its journal; a panic in it gives the window back and leaves the journal
+        #[cfg(test)]
+        let fail = std::mem::take(&mut self.move_job.fail);
+        let done = self.move_thread((vault, tree.clone()), move |(mut vault, tree)| {
+            let mut extra = Extra::default();
+            // the one routine of the work (for a rename: with its journal); a panic in it gives the window back and leaves the journal
             let run = catch_unwind(AssertUnwindSafe(|| {
                 #[cfg(test)]
                 if let Some(hook) = hook {
@@ -288,25 +429,37 @@ impl ShaleApp {
                 if reread {
                     vault.rescan();
                 }
-                vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links).map_err(|e| e.to_string())
+                match work {
+                    Work::Rename => vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links),
+                    Work::Trash(keep) => {
+                        extra.note = keep.and_then(|keep| keep(&tree));
+                        vault.trash(&tree, &rel).map(|went| {
+                            extra.went = Some(went);
+                            LinkUpdate::default()
+                        })
+                    }
+                    Work::Restore => vault.restore_to(&tree, &rel, &to).map(|_| LinkUpdate::default()),
+                }
+                .map_err(|e| e.to_string())
             }));
             let result = run.unwrap_or_else(|_| Err(tr("move-job-panicked")));
-            match &result {
-                Ok(_) => tree.moved(),
+            #[cfg(test)]
+            let result = if fail { Err("made to fail".to_string()) } else { result };
+            // (also after an error: the files may have moved all the same)
+            tree.moved();
+            if result.is_err() {
                 // what is on disk now, whatever the failed move left there
-                Err(_) => {
-                    vault.rescan();
-                }
+                vault.rescan();
             }
             let failed = vault.failed_rewrites.clone();
             #[cfg(test)]
             if let Some(after) = after {
                 after();
             }
-            Done { vault: Box::new(vault), tree, result, failed }
+            Done { vault: Box::new(vault), result, failed, extra }
         });
         match done {
-            Ok(done) => Some(Stage::Running { plan, seen, tries: 0, done }),
+            Ok(done) => Some(Stage::Running { plan, tree, seen, tries: 0, done }),
             Err((why, _)) => {
                 self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]));
                 None
@@ -342,17 +495,20 @@ impl ShaleApp {
     }
 
     /// The job ended: take its index over, or have the folder read again when the window's index changed meanwhile.
-    fn move_done(&mut self, plan: Plan, seen: u64, tries: u8, done: Done) -> Option<Stage> {
+    fn move_done(&mut self, plan: Plan, tree: Arc<TreeGuard>, seen: u64, tries: u8, done: Done) -> Option<Stage> {
         // another vault is open: the journal finishes what is left when this one is opened again
         if self.vault.as_ref().is_none_or(|v| v.uid != done.vault.uid) {
             return None;
         }
-        let Done { vault, mut tree, mut result, mut failed } = done;
+        let Done { vault, mut result, mut failed, mut extra } = done;
         let now = self.vault.changes();
-        if now == seen {
+        // (asked of the index from before the move: it is taken over or read again below)
+        let open = if now == seen {
+            let open = self.open_note_links(&plan);
             let old = self.vault.as_mut()?.take_over(*vault);
             // (without a thread the old index is dropped here, with the closure)
             let _ = std::thread::Builder::new().spawn(move || drop(old));
+            open
         } else {
             if tries < REREADS {
                 #[cfg(test)]
@@ -360,29 +516,30 @@ impl ShaleApp {
                     self.move_job.rereads = tries + 1;
                 }
                 let fresh = self.vault.as_ref()?.detached();
-                let started = self.move_thread((fresh, tree, result, failed), |(mut fresh, tree, result, failed)| {
+                let started = self.move_thread((fresh, result, failed, extra), |(mut fresh, result, failed, extra)| {
                     fresh.rescan();
-                    Done { vault: Box::new(fresh), tree, result, failed }
+                    Done { vault: Box::new(fresh), result, failed, extra }
                 });
                 match started {
-                    Ok(done) => return Some(Stage::Running { plan, seen: now, tries: tries + 1, done }),
-                    Err((_, (_, kept_tree, kept_result, kept_failed))) => (tree, result, failed) = (kept_tree, kept_result, kept_failed),
+                    Ok(done) => return Some(Stage::Running { plan, tree, seen: now, tries: tries + 1, done }),
+                    Err((_, (_, kept_result, kept_failed, kept_extra))) => (result, failed, extra) = (kept_result, kept_failed, kept_extra),
                 }
             }
+            let open = self.open_note_links(&plan);
             self.vault.as_mut()?.rescan();
-        }
-        self.move_finish(plan, Some(&tree), result, failed);
-        None
+            open
+        };
+        self.move_finish(plan, &tree, result, failed, extra, open)
     }
 
-    /// The job is gone without a word: the window reads the folder itself and follows what the disk says moved. When somebody else has
-    /// the lock by now, nothing is written, and the open tabs get the new path all the same.
-    fn move_lost(&mut self, plan: Plan) {
+    /// The job is gone without a word: the window reads the folder itself and follows what the disk says moved, under its own hold of the lock.
+    fn move_lost(&mut self, plan: Plan, tree: &Arc<TreeGuard>) -> Option<Stage> {
+        tree.moved();
+        let open = self.open_note_links(&plan);
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
-        let tree = self.try_hold_sync_tree();
-        self.move_finish(plan, tree.as_ref(), Err(tr("move-job-panicked")), Vec::new());
+        self.move_finish(plan, tree, Err(tr("move-job-panicked")), Vec::new(), Extra::default(), open)
     }
 
     fn forget_typed_titles(&mut self) {
@@ -391,34 +548,191 @@ impl ShaleApp {
         }
     }
 
-    fn move_finish(&mut self, plan: Plan, tree: Option<&TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
-        let Plan { rel, to, is_dir, tell, .. } = plan;
+    /// Where the links of each open note that is left to the window have to point, asked before the window's index changes. Every one of
+    /// them is listed: one whose buffer is gone is read from the disk, and one whose text cannot be had has `None`.
+    fn open_note_links(&self, plan: &Plan) -> OpenLinks {
+        let (Some(claims), Some(v)) = (&plan.claims, self.vault.as_ref()) else { return Vec::new() };
+        let links = |before: &PathBuf| {
+            let now = claims.after(before);
+            let text = match self.notes.get(before) {
+                Some(doc) => doc.unreadable.is_none().then(|| doc.text.to_string()),
+                None => crate::fsutil::read_to_string(v.abs(&now)).ok(),
+            };
+            let wanted = text.map(|t| v.links_of_open_note(claims, before, &t));
+            (now, wanted)
+        };
+        claims.window_notes().iter().map(links).collect()
+    }
+
+    /// Change the links of the notes that were left to the window, under the hold of the move: in the buffer where there is one, else in the
+    /// file. The journal that was kept for them goes once every one is done; a note that could not be is added to `failed` and keeps it.
+    fn rewrite_open_notes(&mut self, tree: &TreeGuard, claims: Option<&Claims>, open: OpenLinks, changed: &mut Vec<PathBuf>, failed: &mut Vec<(PathBuf, String)>) {
+        let failures = failed.len();
+        for (rel, wanted) in open {
+            let done = match wanted {
+                None => Err(tr("move-job-note-unread")),
+                Some(wanted) if self.notes.contains_key(&rel) => self.relink_buffer(tree, &rel, &wanted),
+                Some(wanted) => self.relink_file(tree, &rel, &wanted),
+            };
+            match done {
+                Ok(true) => changed.push(rel),
+                Ok(false) => {}
+                Err(why) => failed.push((rel, why)),
+            }
+        }
+        if let Some(journal) = claims.and_then(Claims::journal).filter(|_| failed.len() == failures) {
+            let _ = std::fs::remove_file(journal);
+        }
+    }
+
+    /// The links of an open note, as one undo step, saved. False: it has the right links already.
+    fn relink_buffer(&mut self, tree: &TreeGuard, rel: &Path, wanted: &Wanted) -> Result<bool, String> {
+        let Some(doc) = self.notes.get(rel) else { return Err(tr("move-job-note-unread")) };
+        if doc.unreadable.is_some() {
+            return Err(tr("move-job-note-unread"));
+        }
+        let text = doc.text.to_string();
+        let Some(new) = self.vault.as_ref().and_then(|v| v.rewritten_links(rel, &text, wanted)) else { return Ok(false) };
+        if !self.rewrite_saved_note(tree, rel, &text, &new) {
+            self.edit_note_text_held(tree, rel, &text, |_| Some(new.clone()))?;
+        }
+        let linked = self.notes.get(rel).is_some_and(|d| !d.dirty && self.vault.as_ref().is_some_and(|v| v.rewritten_links(rel, &d.text, wanted).is_none()));
+        if linked {
+            Ok(true)
+        } else {
+            Err(tr("move-job-note-unsaved"))
+        }
+    }
+
+    /// The links of a note that was left to the window and has no buffer any more: in the file, as it is now. False: it has the right links.
+    fn relink_file(&mut self, tree: &TreeGuard, rel: &Path, wanted: &Wanted) -> Result<bool, String> {
+        let Some(v) = self.vault.as_mut() else { return Err(tr("move-job-note-unread")) };
+        let text = crate::fsutil::read_to_string(v.abs(rel)).map_err(|e| e.to_string())?;
+        let Some(new) = v.rewritten_links(rel, &text, wanted) else { return Ok(false) };
+        match v.edit_note(tree, rel, |disk| (disk == text).then(|| new.clone())) {
+            Ok(true) => {
+                self.history.note_saved(rel);
+                Ok(true)
+            }
+            Ok(false) => Err(tr("move-job-note-unsaved")),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// A buffer without edits holds what the file holds: the file gets the new links as the rewrite of a closed note does, with no `modified:`
+    /// for what the person did not type, and the buffer takes them as one undo step. False: not written (edited, or the write failed).
+    fn rewrite_saved_note(&mut self, tree: &TreeGuard, rel: &Path, text: &str, new: &str) -> bool {
+        if self.notes.get(rel).is_none_or(|d| d.dirty) {
+            return false;
+        }
+        let Some(v) = self.vault.as_mut() else { return false };
+        if !matches!(v.edit_note(tree, rel, |disk| (disk == text).then(|| new.to_string())), Ok(true)) {
+            return false;
+        }
+        if let Some(doc) = self.notes.get_mut(rel) {
+            self.undo.of(rel).checkpoint(&doc.text);
+            doc.text = new.to_string().into();
+            doc.base = Stamp::of(new);
+            self.undo.of(rel).checkpoint(new);
+        }
+        self.editors_follow(rel, text, new);
+        self.history.note_saved(rel);
+        true
+    }
+
+    /// The new index holds what is on disk; what is typed and not saved yet is put into it again.
+    pub(super) fn index_unsaved_notes(&mut self) {
+        let unsaved: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(rel, _)| rel.clone()).collect();
+        for rel in unsaved {
+            if let (Some(doc), Some(v)) = (self.notes.get(&rel), self.vault.as_mut()) {
+                v.set_note_text(&rel, &doc.text);
+            }
+        }
+    }
+
+    fn move_finish(&mut self, plan: Plan, tree: &Arc<TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, extra: Extra, open: OpenLinks) -> Option<Stage> {
+        let Plan { rel, to, is_dir, tell, claims, .. } = plan;
+        match tell {
+            Tell::Trashed { named, said } => {
+                self.trash_done(tree, &rel, result, extra, &named, said);
+                return None;
+            }
+            Tell::Restored { from_view } => {
+                self.restore_done(&rel, &to, result, from_view);
+                return None;
+            }
+            _ => {}
+        }
+        let places = if result.is_err() { self.buffer_places(&rel, &to, is_dir) } else { Vec::new() };
         // an error can come after the files moved (a lost connection): the disk says
         let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
+        let why_not = result.as_ref().err().cloned();
         if let Err(why) = &result {
             self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]));
             self.forget_typed_titles();
         }
-        if happened {
-            self.follow_and_tell(tree, (rel, to, is_dir), tell, result, failed);
-        }
-        self.settle_waiting(tree);
+        let mut changed = result.unwrap_or_default();
+        let mut failed = if happened { self.follow_move(Some(tree), &rel, &to, is_dir, &changed.changed, failed) } else { failed };
+        self.settle_places(happened, places);
+        self.settle_waiting(Some(tree));
+        // (a scan that began before the move brings the old paths back)
+        self.rescan.drop_flight();
         // (after the follow: a tab of a moved file has its new path by now)
         self.settle_after_swap();
+        self.index_unsaved_notes();
+        if happened {
+            // (after the reload above: the buffers without edits hold what the disk holds)
+            self.rewrite_open_notes(tree, claims.as_ref(), open, &mut changed.changed, &mut failed);
+        }
+        if let Tell::Finding(mut batch) = tell {
+            batch.ended(&rel, if happened { Ok(changed.changed.len()) } else { Err(why_not.as_deref().unwrap_or_default()) });
+            return self.batch_next(batch, tree.clone(), false);
+        }
+        if happened {
+            self.tell_done(tree, (rel, to), tell, &changed, &failed);
+        }
+        None
     }
 
-    fn follow_and_tell(&mut self, tree: Option<&TreeGuard>, (rel, to, is_dir): (PathBuf, PathBuf, bool), tell: Tell, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>) {
-        let changed = result.unwrap_or_default();
-        let failed = self.follow_move(tree, &rel, &to, is_dir, &changed.changed, failed);
+    /// The buffers a move was about, each with the path it was to get and where its file is now.
+    fn buffer_places(&self, rel: &Path, to: &Path, is_dir: bool) -> Vec<(PathBuf, PathBuf, Place)> {
+        let Some(v) = self.vault.as_ref() else { return Vec::new() };
+        let target = |old: &Path| match old.strip_prefix(rel) {
+            Ok(rest) if rest.as_os_str().is_empty() => Some(to.to_path_buf()),
+            Ok(rest) if is_dir => Some(to.join(rest)),
+            _ => None,
+        };
+        let moving = self.buffer_paths().into_iter().filter_map(|old| target(&old).map(|new| (old, new)));
+        moving.map(|(old, new)| (place(&v.abs(&old), &v.abs(&new)), old, new)).map(|(at, old, new)| (old, new, at)).collect()
+    }
+
+    /// After a move that failed, when the whole did not move (a folder of which a part did): each buffer goes where its own file is. Where that
+    /// cannot be told the buffer stays, and no save makes a file for it; so also when the whole moved and the file is not there.
+    fn settle_places(&mut self, happened: bool, places: Vec<(PathBuf, PathBuf, Place)>) {
+        for (old, new, at) in places {
+            match at {
+                Place::New if !happened => self.after_move(&old, &new, false, &[]),
+                Place::Unknown => {
+                    if let Some(v) = self.vault.as_mut() {
+                        v.unplaced.insert(if happened { new } else { old });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tell_done(&mut self, tree: &TreeGuard, (rel, to): (PathBuf, PathBuf), tell: Tell, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         match tell {
-            Tell::Renamed { notice } => self.tell_renamed(&rel, &to, notice, &changed, &failed),
+            Tell::Renamed { notice } => self.tell_renamed(&rel, &to, notice, changed, failed),
             Tell::Moved { into, person } => {
-                self.tell_moved(&rel, &to, &into, &changed, &failed);
+                self.tell_moved(&rel, &to, &into, changed, failed);
                 // the person note is made inside the same hold as the move: a sync cannot get in between (SYNC-145)
-                if let (Some(p), Some(tree)) = (&person, tree) {
+                if let Some(p) = &person {
                     self.make_person_note(tree, &to, p.created.as_deref());
                 }
             }
+            Tell::Trashed { .. } | Tell::Restored { .. } | Tell::Finding(_) => {}
         }
     }
 
@@ -430,6 +744,15 @@ impl ShaleApp {
         let Some(v) = self.vault.as_ref() else { return };
         v.settle_waiting(tree, &move_journal::default_base());
         self.waiting_changed();
+    }
+
+    /// What waits to be written into a file follows that file (VAULT-072): downloads, uploads and group updates.
+    pub(super) fn follow_waiting_work(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        self.link_downloads.moved(remap);
+        self.history.groups.moved(remap);
+        if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+            self.dms.moved(&root, remap);
+        }
     }
 
     /// What [`Self::settle_waiting`] could not do without the lock is done as soon as it is free. Asked in every frame: the move job is polled only while a move runs.
@@ -512,38 +835,18 @@ impl ShaleApp {
     }
 
     /// The end of the program: a move that has ended is followed, one that runs is left to itself (its journal finishes it at the next start)
-    /// and its lock is free as soon as its thread is done.
+    /// and its lock is free as soon as its thread is done. The buffers then still name the old paths, so nothing is written from them any more:
+    /// what is not saved goes to the recovery folder.
     pub(crate) fn move_job_at_end(&mut self) {
         if matches!(self.move_job.stage, Some(Stage::Running { .. })) {
             self.move_job_poll(0.0);
         }
+        self.move_job.left |= matches!(self.move_job.stage, Some(Stage::Running { .. }));
         self.move_job.stage = None;
     }
 
-    /// Before the window sees the input of a frame: while a move runs nothing typed, clicked, dropped or pasted reaches it. The question of a
-    /// close (VAULT-074) and the Cancel button of the wait for the lock are the exceptions.
-    pub(crate) fn hold_input(&mut self, raw: &mut egui::RawInput) {
-        if !self.move_job.running() || self.close_hold.asking() {
-            return;
-        }
-        let waiting = self.move_job.waiting();
-        let button = self.move_job.cancel_at.filter(|_| waiting);
-        // releases go through, so that a button, key or finger that was down does not stay down for egui; no view is drawn that could use one
-        raw.events.retain(|e| match e {
-            egui::Event::PointerMoved(_) | egui::Event::PointerGone | egui::Event::WindowFocused(_) => true,
-            egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: false, .. } => true,
-            egui::Event::Touch { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
-            egui::Event::MouseWheel { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, .. } => true,
-            egui::Event::PointerButton { pos, .. } => button.is_some_and(|r| r.contains(*pos)),
-            egui::Event::Key { key: egui::Key::Escape, .. } => waiting,
-            _ => false,
-        });
-        raw.dropped_files.clear();
-        raw.hovered_files.clear();
-    }
-
     /// Whether this frame is not the window's usual one: a session that ends has saved everything and holds the files (DATA-038), and while a move runs
-    /// only its overlay is drawn, so nothing else reads or writes the vault (VAULT-072).
+    /// only what [`ShaleApp::move_frame`] calls runs (VAULT-072).
     pub(super) fn frame_taken(&mut self, ui: &mut egui::Ui) -> bool {
         if self.program_end.ended_by_system() {
             return true;
@@ -553,51 +856,6 @@ impl ShaleApp {
             self.move_frame(ui);
         }
         moving
-    }
-
-    /// The whole frame while a move runs: the job's next step, the overlay, the question of a close and the notices.
-    pub(crate) fn move_frame(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        crate::overlay::begin_frame(&ctx);
-        if self.ctx.is_none() {
-            self.ctx = Some(ctx.clone());
-        }
-        self.move_job_poll(ctx.input(|i| i.time));
-        self.move_overlay(&ctx);
-        self.close_hold_ui(&ctx);
-        self.paint_notices(ui);
-        if self.move_job.running() {
-            ctx.request_repaint_after(LOOK);
-        } else {
-            ctx.request_repaint();
-        }
-    }
-
-    fn move_overlay(&mut self, ctx: &egui::Context) {
-        let Some((from, to)) = self.move_job.names() else { return };
-        let waiting = self.move_job.waiting();
-        let mut cancel = None;
-        let shown = crate::dialog::Dialog::new("move-job", tr("move-job-title")).width(420.0).show_with_footer(
-            ctx,
-            &mut cancel,
-            |ui, _| {
-                crate::theme::paragraph(ui, tr_args("move-job-body", &[("from", from.as_str()), ("to", to.as_str())]));
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(if waiting { tr("move-job-waiting") } else { tr("move-job-working") });
-                });
-                crate::theme::hint(ui, tr("move-job-no-input"));
-            },
-            |ui, cancel| {
-                if waiting {
-                    *cancel = Some(ui.button(tr("close-hold-cancel")));
-                }
-            },
-        );
-        self.move_job.cancel_at = cancel.as_ref().map(|b| b.rect);
-        if waiting && (shown.should_close() || cancel.is_some_and(|b| b.clicked())) {
-            self.cancel_waiting_move();
-        }
     }
 }
 
@@ -632,7 +890,7 @@ impl ShaleApp {
             if !self.move_job.running() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("the move job did not end");
     }
