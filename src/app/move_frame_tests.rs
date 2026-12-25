@@ -479,3 +479,80 @@ fn vault_073_a_restore_never_replaces_a_file_and_waits_for_the_lock() {
     assert_eq!(trashed(&w), ["the target\n"]);
     assert!(told(&w, "Could not restore"), "{:?}", w.app.toasts);
 }
+
+/// Findings that give `names` their new names, in the order given.
+fn findings(w: &mut W, names: &[(&str, &str)]) {
+    let found = names.iter().map(|(rel, to)| crate::vault_check::Finding { rel: PathBuf::from(rel), is_dir: w.dir.join(rel).is_dir(), reasons: vec![], proposed: Some((*to).into()) });
+    w.app.vault_check.result = Some(Ok(found.collect()));
+}
+
+/// Take the result of the check that runs again after "Rename all", as the settings tab does.
+fn checked(w: &mut W) {
+    crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || if w.app.vault_check.poll() { vec!["the vault check"] } else { vec![] });
+}
+
+// spec: VAULT-072, VAULT-028
+#[test]
+fn vault_072_rename_all_runs_as_one_job_under_one_hold_while_typing_goes_on() {
+    let mut w = note("rename-all");
+    fs::write(w.dir.join("Second.md"), "second\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    focus(&mut w);
+    findings(&mut w, &[(NOTE, NEW), ("Second.md", "Third.md")]);
+    let (open, shut) = channel::<()>();
+    w.app.move_job.hook = Some(Box::new(move || {
+        let _ = shut.recv();
+    }));
+    let takes = w.app.sync.tree.takes();
+    w.app.rename_findings(&[0, 1]);
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.move_job.running());
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-live".into())]);
+    finish(&mut w, open);
+    // (the second is that of the save before the check runs again)
+    assert_eq!(w.app.sync.tree.takes() - takes, 2, "one hold for both renames");
+    assert!(told(&w, "Renamed 2 files and folders"), "{:?}", w.app.toasts);
+    later(&mut w);
+    assert!(fs::read_to_string(w.dir.join(NEW)).unwrap().contains("typed-live"));
+    assert!(w.dir.join("Third.md").exists() && !w.dir.join(NOTE).exists() && !w.dir.join("Second.md").exists(), "{:?}", files(&w));
+    checked(&mut w);
+}
+
+// spec: VAULT-072, VAULT-028
+#[test]
+fn vault_072_rename_all_goes_on_after_a_rename_that_failed_or_was_lost() {
+    for lost in [false, true] {
+        let mut w = note(if lost { "rename-all-lost" } else { "rename-all-failed" });
+        fs::write(w.dir.join("Second.md"), "second\n").unwrap();
+        w.app.vault.as_mut().unwrap().rescan();
+        findings(&mut w, &[(NOTE, NEW), ("Gone.md", "Never.md"), ("Second.md", "Third.md")]);
+        match lost {
+            true => w.app.move_job.after = Some(Box::new(|| panic!("the job is lost"))),
+            false => w.app.move_job.fail = true,
+        }
+        w.app.rename_findings(&[0, 1, 2]);
+        w.app.finish_move_job();
+        assert!(w.dir.join(NEW).exists() && w.dir.join("Third.md").exists(), "lost {lost}: {:?}", files(&w));
+        assert!(told(&w, "Renamed 2 files and folders") && told(&w, "Not renamed: “Gone.md”"), "lost {lost}: {:?}", w.app.toasts);
+        assert_eq!(w.app.current_path(), Some(PathBuf::from(NEW)), "lost {lost}");
+        checked(&mut w);
+    }
+}
+
+// spec: VAULT-072, VAULT-028
+#[test]
+fn vault_072_rename_all_goes_on_after_a_rename_that_moved_nothing() {
+    let mut w = note("rename-all-refused");
+    fs::write(w.dir.join("Second.md"), "second\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    findings(&mut w, &[(NOTE, NEW), ("Second.md", "Third.md")]);
+    // (the name is taken by someone else after the job has chosen it)
+    let taken = w.dir.join(NEW);
+    w.app.move_job.hook = Some(Box::new(move || fs::write(taken, "theirs\n").unwrap()));
+    w.app.rename_findings(&[0, 1]);
+    w.app.finish_move_job();
+    assert_eq!(fs::read_to_string(w.dir.join(NEW)).unwrap(), "theirs\n", "not written over");
+    assert!(w.dir.join(NOTE).exists() && w.dir.join("Third.md").exists(), "{:?}", files(&w));
+    assert!(told(&w, "Renamed 1 file or folder") && told(&w, &format!("Not renamed: “{NOTE}”")), "{:?}", w.app.toasts);
+    checked(&mut w);
+}

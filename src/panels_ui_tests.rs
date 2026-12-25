@@ -1271,6 +1271,7 @@ fn vault_028_settings_vault_checks_names_in_the_background_and_renames_one_or_al
     let seen = p.look(Show::Modals);
     let first = seen.iter().filter(|(r, l, _)| *r == egui::accesskit::Role::Button && l == "Rename").map(|x| x.2).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a Rename button");
     p.click_rect(Show::Modals, first, PointerButton::Primary);
+    p.app.finish_move_job();
     let shown = labels_until(&mut p, "1 name would not work on Windows or macOS");
     assert!(p.dir.join(format!("{a2}.md")).exists() && !p.dir.join(&a_md).exists());
     assert_eq!(std::fs::read_to_string(p.dir.join("Linker.md")).unwrap(), format!("[[{a2}]] [[{c}]]\n"), "links are rewritten");
@@ -1283,6 +1284,7 @@ fn vault_028_settings_vault_checks_names_in_the_background_and_renames_one_or_al
     assert!(p.dir.join(&c_md).exists());
     p.click(Show::Modals, "Rename all…");
     p.click(Show::Modals, "Rename all");
+    p.app.finish_move_job();
     labels_until(&mut p, "All names work on Windows and macOS.");
     assert!(p.dir.join(format!("{c2}.md")).exists() && !p.dir.join(&c_md).exists());
     assert_eq!(std::fs::read_to_string(p.dir.join("Linker.md")).unwrap(), format!("[[{a2}]] [[{c2}]]\n"));

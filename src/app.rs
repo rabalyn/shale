@@ -334,6 +334,7 @@ mod paperless_token;
 #[cfg(test)]
 mod paperless_token_tests;
 mod program_end;
+mod rename_all_job;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
