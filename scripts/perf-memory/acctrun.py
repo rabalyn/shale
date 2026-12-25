@@ -244,6 +244,9 @@ def cli_signin(env):
     if "@anna:shale.test" not in chat_book(env):
         raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
     env.fence.stop(env.g["quit_timeout_s"])
+    # what the sign-in itself put into the store: the first sync may be over before the first sample of the measured start (syncwatch.Watch.base)
+    env.base_rows = syncwatch.growth("matrix", data_dir(env), env.vault)
+    env.rec["durations"]["store_rows_before"] = env.base_rows
 
 
 def wait_chat_entry(env):
@@ -321,6 +324,7 @@ def first_sync(env, names=("first-sync", "after-sync")):
     wait_window(env)
     env.first = {"state": "none", "values": None}
     watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
+    watch.base = getattr(env, "base_rows", None)
     runone.shot(env, "start")
     since, step = time.time() - 1, None
     if env.plan["workload"] == "forge":

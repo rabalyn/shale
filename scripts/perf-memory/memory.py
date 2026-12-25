@@ -136,6 +136,7 @@ def apply_dry(cfg, points):
     sizes = cfg["dry_run"]["sizes"]
     out["sampler"].update({k: v for k, v in cfg["dry_run"].items() if k in out["sampler"]})
     out["run"]["stop_s"] = cfg["dry_run"]["stop_s"]
+    out["accounts"]["quiet_min"] = cfg["dry_run"]["quiet_min"]
     out["accounts"]["cap_after_s"] = sizes.get("cap_after_s", out["accounts"]["cap_after_s"])
     small = []
     for p in points:

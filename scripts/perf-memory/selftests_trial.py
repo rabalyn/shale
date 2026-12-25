@@ -122,3 +122,37 @@ def the_matrix_copy_is_reached_on_port_443():
 
     env = stacks.Stacks("/r", None, runner=lambda *a, **k: (0, "", ""), kept=None).env_of("matrix", "tiny", "/f")
     assert env["SHALE_MATRIX_ENV_PUBLIC_PORT"] == "443" and accounts.MATRIX_ADDRESS == "https://matrix.shale.test"
+
+
+@test
+def a_sync_that_is_over_before_the_first_sample_is_still_seen_as_done():
+    """spec: DEV-209. The Matrix sign is the store going quiet after it grew: it grew before the first sample when the sync was short."""
+    import syncwatch
+
+    for base, want in ((None, "going"), (100, "done"), (164, "going")):
+        w = syncwatch.Watch({"sign": "quiet", "count": 20}, 60, 0.05)
+        w.base = base
+        for t in range(0, 80, 10):
+            w.feed(float(t), 1.0, 164)
+        assert w.state() == want, (base, w.state())
+
+
+@test
+def the_dry_run_can_reach_the_quiet_sign():
+    """spec: DEV-209. Its window has to be shorter than the time at which the run is stopped."""
+    import memory
+
+    cfg = memory.load_cfg()
+    out, _ = memory.apply_dry(cfg, [])
+    quiet_s = out["accounts"]["quiet_min"] * 60
+    assert quiet_s * 2 <= out["run"]["stop_s"]
+    import syncwatch
+
+    # polls as they come (the poll plus the time of one look): the window has to fill
+    w = syncwatch.Watch({"sign": "quiet", "count": 1}, quiet_s, 0.05)
+    w.base = 0
+    t = 5.0
+    while t < out["run"]["stop_s"] and w.state() != "done":
+        w.feed(t, 1.0, 100)
+        t += out["accounts"]["sync_poll_s"] + 0.02
+    assert w.state() == "done"
